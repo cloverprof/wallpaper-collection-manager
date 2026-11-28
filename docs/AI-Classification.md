@@ -1,35 +1,34 @@
 # AI classification guide
 
-Give this Markdown file and an export from Wallpaper Collection to your AI assistant. The assistant can use the instructions below to prepare a rules file.
-
 ## Use the guide
 
-1. Open **规则与数据** (Rules and Data).
-2. Select **导出 AI 分类数据…** (Export AI classification data). Export the full library or the current filtered results.
-3. Give the exported JSON and this guide to your AI assistant. Review the rules that the assistant returns.
-4. Select **导入分类规则…** (Import classification rules). Check the rule counts in the preview, then apply the file.
+1. Filter the library to the results you want to fix. For missing works, open **作品待确认** (Unconfirmed work). For missing characters, start with a known work.
+2. In **规则与数据** (Rules and Data), select **导出 AI 分类数据…** (Export AI classification data). Choose **导出当前结果** (Export current results) when available.
+3. Give the exported JSON and this guide to the assistant. If the assistant requests a visual check, supply a preview or video frame for that item.
+4. Review the returned JSON file. In **规则与数据**, select **导入分类规则…** (Import classification rules) and check the rule counts before you apply the file.
 
 ## Instructions for the AI
 
-### Identify works and characters in five passes
+### Reduce the data before you classify
 
-Read the export's `entries`, `titleKeywords`, and `rules`. Keep confirmed labels and carry unresolved or conflicting labels to the next pass. A wallpaper can have a confirmed work and an unknown character.
+- If you can run a script, use it to read the export and reuse explicit assignments and unambiguous aliases from `rules`. Keep any confirmed work when only the character is missing.
+- Group unresolved entries that share a distinctive clue and the same work context. Use `titleKeywords` to find clues and reuse lookups across matching entries. Apply a label only where the evidence supports that item.
+- For each group, give the model only the Workshop IDs, titles, known work, and relevant tags or candidates. Keep the full export and existing rules in files.
 
-1. **Keyword classification.** Apply the existing rules to each wallpaper title. Use known work context when a character alias requires it.
-2. **Keyword search.** Search distinctive terms from unresolved titles and `titleKeywords`. Add the known work, when available, to narrow the search. Verify alternate names before you add them to the rules.
-3. **Title search.** Search the full title and look up its Workshop ID. Compare the Workshop page and relevant work or character sources. Use a per-item assignment when the result applies to just one wallpaper.
-4. **Small VLM.** If you have a small vision-language model (VLM) and a preview or video frame, use them to check remaining matches. If the work is known, check characters from that work. Record the visible clues.
-5. **Large VLM.** If you have a larger VLM, use it for cases that still have weak or conflicting evidence. Provide the image, title, and plausible candidates. Ask which visible details support each proposed label.
+### Choose the check that can resolve each label
 
-The JSON export provides metadata. Supply previews or video frames separately for the visual passes. If a pass needs a tool or input you lack, continue with the passes you can run. Leave a label unresolved if the evidence is still too weak.
+1. **Text.** Start with the title and Workshop tags. If a lookup can resolve the label, use the Workshop ID, a distinctive full title, or the key terms with the known work. Pick the strongest query first. Read only the evidence you need.
+2. **Small vision-language model (VLM).** If an image can resolve a generic title or a text conflict, use a small or local VLM. Send one clear preview or frame. If the work is known, limit the character candidates to that work.
+3. **Larger VLM.** If a visible detail can settle a case the smaller model leaves open, ask a larger VLM for a label and one short clue. Supply the image and any remaining candidates.
 
-### Prepare the rules file
+The export supplies metadata. Use media supplied separately for visual checks. Stop when the evidence supports the label. If the available checks leave it uncertain, leave that label unresolved.
 
-- Start with the export's existing `rules` object and keep its `version`. Preserve existing rules and assignments unless the evidence supports a correction.
-- Reuse work and character IDs. Add translated names and alternate spellings to `aliases`. Use `requiresWork` when a character alias needs context from its work.
-- Use `items` for confirmed matches on individual wallpapers. Use the Workshop ID as the key and refer to existing IDs in `workIds`, `characters`, and `sceneryIds`.
-- For visual matches, put the evidence source in `vision.source` and a short visible clue in `vision.clue`.
-- Use the complete updated `rules` object as the root of the JSON file. Include `version`, `works`, `scenery`, and `items`.
+### Merge the changes and save the rules
+
+- Have the model return only new or changed assignments and aliases. Reuse work and character IDs. Use `requiresWork` for character names that need work context.
+- Use `items` with Workshop IDs for per-item matches. For visual evidence, use `vision.source` and an optional short `vision.clue`.
+- Merge the changes into the export's existing `rules` with a script when available. Preserve `version` and every existing field that the changes do not affect. Check that each reference points to an existing ID.
+- Save the complete merged `rules` object as a standalone JSON file for import. If you can only return text, return the compact changes and tell the user to merge them into `rules` before import.
 
 ## Example rules file
 
