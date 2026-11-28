@@ -11,17 +11,24 @@ Give this Markdown file and an export from Wallpaper Collection to your AI assis
 
 ## Instructions for the AI
 
-### Identify the work and character
+### Identify works and characters in five passes
 
-1. Read the export's `entries` and `titleKeywords`. Use titles, alternate names, and Workshop tags as clues. Check each wallpaper individually.
-2. If a title is ambiguous and you can browse, look up its Workshop ID or check a reliable source for the work. Check that the character belongs to that work.
-3. If the user supplies a preview or a frame, use visible details to check uncertain matches. Leave entries unresolved when the evidence is too weak.
+Read the export's `entries`, `titleKeywords`, and `rules`. Keep confirmed labels and carry unresolved or conflicting labels to the next pass. A wallpaper can have a confirmed work and an unknown character.
+
+1. **Keyword classification.** Apply the existing rules to each wallpaper title. Use known work context when a character alias requires it.
+2. **Keyword search.** Search distinctive terms from unresolved titles and `titleKeywords`. Add the known work, when available, to narrow the search. Verify alternate names before you add them to the rules.
+3. **Title search.** Search the full title and look up its Workshop ID. Compare the Workshop page and relevant work or character sources. Use a per-item assignment when the result applies to just one wallpaper.
+4. **Small VLM.** If you have a small vision-language model (VLM) and a preview or video frame, use them to check remaining matches. If the work is known, check characters from that work. Record the visible clues.
+5. **Large VLM.** If you have a larger VLM, use it for cases that still have weak or conflicting evidence. Provide the image, title, and plausible candidates. Ask which visible details support each proposed label.
+
+The JSON export provides metadata. Supply previews or video frames separately for the visual passes. If a pass needs a tool or input you lack, continue with the passes you can run. Leave a label unresolved if the evidence is still too weak.
 
 ### Prepare the rules file
 
 - Start with the export's existing `rules` object and keep its `version`. Preserve existing rules and assignments unless the evidence supports a correction.
 - Reuse work and character IDs. Add translated names and alternate spellings to `aliases`. Use `requiresWork` when a character alias needs context from its work.
 - Use `items` for confirmed matches on individual wallpapers. Use the Workshop ID as the key and refer to existing IDs in `workIds`, `characters`, and `sceneryIds`.
+- For visual matches, put the evidence source in `vision.source` and a short visible clue in `vision.clue`.
 - Use the complete updated `rules` object as the root of the JSON file. Include `version`, `works`, `scenery`, and `items`.
 
 ## Example rules file
