@@ -1,0 +1,153 @@
+using WallArchivist.Services;
+
+namespace WallArchivist.Classification;
+
+internal sealed class ClassificationFolderPath
+{
+    private readonly List<FacetOption> _folders = [];
+    private readonly Dictionary<int, FacetKind> _groupingByDepth = [];
+
+    public IReadOnlyList<FacetOption> Folders => _folders;
+    public IReadOnlyDictionary<int, FacetKind> Groupings => _groupingByDepth;
+    public int Depth => _folders.Count;
+    public FacetKey[] Filters => _folders.Select(folder => folder.Key).ToArray();
+
+    public FacetKind? Grouping => _groupingByDepth.TryGetValue(Depth, out var kind) && CanGroupBy(kind) ? kind
+        : Depth == 0 ? FacetKind.Work
+        : _folders[^1].Key.Kind == FacetKind.Work && CanGroupBy(FacetKind.Character) ? FacetKind.Character
+        : null;
+
+    public bool CanGroupBy(FacetKind kind) => Enum.IsDefined(kind) && _folders.All(folder => folder.Key.Kind != kind);
+
+    public bool TrySetGrouping(FacetKind kind)
+    {
+        if (!CanGroupBy(kind)) return false;
+        _groupingByDepth[Depth] = kind;
+        return true;
+    }
+
+    public void RestoreGroupings(IReadOnlyDictionary<int, FacetKind> groupings)
+    {
+        _groupingByDepth.Clear();
+        foreach (var (depth, kind) in groupings) _groupingByDepth[depth] = kind;
+    }
+
+    public bool TryOpen(FacetOption folder)
+    {
+        if (folder.Count < 2 || folder.Key.Kind != Grouping) return false;
+        _folders.Add(folder);
+        return true;
+    }
+
+    public void RestoreFolders(IEnumerable<SavedGalleryFolder> folders)
+    {
+        _folders.Clear();
+        foreach (var folder in folders)
+        {
+            if (!CanGroupBy(folder.Key.Kind)) break;
+            _folders.Add(new(folder.Key, folder.Name, 0));
+        }
+    }
+
+    public void GoTo(int depth) => _folders.RemoveRange(depth, Depth - depth);
+}
+
+internal sealed class ClassificationFolderContents
+{
+    private readonly HashSet<FacetKey> _flattened = [];
+
+    public ClassificationFolderContents(IReadOnlyList<FacetOption> options,
+        IReadOnlyList<WallpaperInfo>? parentScope = null,
+        Func<WallpaperInfo, IReadOnlySet<FacetKey>, bool>? isInFolder = null)
+    {
+        var folders = options.Where(option => option.Count > 1).ToArray();
+        if (parentScope is not null && isInFolder is not null)
+        {
+            _flattened.UnionWith(folders.Where(folder => folder.Count == parentScope.Count).Select(folder => folder.Key));
+            foreach (var sameCount in folders.Where(folder => folder.Count < parentScope.Count)
+                .GroupBy(folder => folder.Count).Where(group => group.Skip(1).Any()))
+            {
+                foreach (var sameMembers in sameCount.GroupBy(folder => MemberSignature(folder, parentScope, isInFolder))
+                    .Where(group => group.Skip(1).Any()))
+                    _flattened.UnionWith(sameMembers.Select(folder => folder.Key));
+            }
+        }
+
+        Folders = folders.Where(folder => !_flattened.Contains(folder.Key)).ToArray();
+        Singles = options.Where(option => option.Count == 1 && option.CoverWallpaperKey is not null)
+            .GroupBy(option => option.CoverWallpaperKey!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.OrdinalIgnoreCase);
+    }
+
+    public FacetOption[] Folders { get; }
+    public IReadOnlyDictionary<string, FacetOption[]> Singles { get; }
+    public bool HasFlattenedFolders => _flattened.Count > 0;
+
+    private static string MemberSignature(FacetOption folder, IReadOnlyList<WallpaperInfo> scope,
+        Func<WallpaperInfo, IReadOnlySet<FacetKey>, bool> isInFolder)
+    {
+        var key = new HashSet<FacetKey> { folder.Key };
+        var members = Enumerable.Range(0, scope.Count).Where(index => isInFolder(scope[index], key));
+        return string.Join(',', members);
+    }
+
+    public IEnumerable<(WallpaperInfo Wallpaper, FacetOption[]? SingleCategories)> DirectWallpapers(
+        IEnumerable<WallpaperInfo> wallpapers, bool includeUngrouped,
+        Func<WallpaperInfo, IReadOnlySet<FacetKey>, bool> isInFolder)
+    {
+        var folderKeys = Folders.Select(folder => folder.Key).ToHashSet();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var wallpaper in wallpapers)
+        {
+            var path = wallpaper.ProjectJsonPath;
+            if (path is not null && !seen.Add(path)) continue;
+            if (path is not null && Singles.TryGetValue(path, out var categories))
+                yield return (wallpaper, categories);
+            else if ((includeUngrouped || HasFlattenedFolders && isInFolder(wallpaper, _flattened))
+                && (folderKeys.Count == 0 || !isInFolder(wallpaper, folderKeys)))
+                yield return (wallpaper, null);
+        }
+    }
+}
+
+internal sealed record HiddenClassificationFolder(FacetKey Key, string Name);
+
+internal sealed record ClassificationFolderCover(FacetKey[] Path, string WallpaperIdentity)
+{
+    public bool IsChildOf(IReadOnlyList<FacetKey> parent) =>
+        Path.Length == parent.Count + 1 && Path.Take(parent.Count).SequenceEqual(parent);
+
+    public static string? IdentityOf(WallpaperInfo wallpaper) => wallpaper.WorkshopId is { } id
+        ? $"workshop:{id}" : wallpaper.ProjectJsonPath;
+
+    public static int PriorityOf(WallpaperInfo wallpaper, string? preferredIdentity = null)
+    {
+        if (string.IsNullOrEmpty(wallpaper.PreviewPath)) return int.MaxValue;
+        if (preferredIdentity is not null && string.Equals(IdentityOf(wallpaper), preferredIdentity, StringComparison.OrdinalIgnoreCase))
+            return -1;
+        return wallpaper.EffectiveRating switch
+        {
+            WallpaperContentRating.Everyone => 0,
+            WallpaperContentRating.Questionable => 1,
+            WallpaperContentRating.Mature => 3,
+            _ => 2
+        };
+    }
+}
+
+internal sealed record ClassificationDirectorySettings(Dictionary<int, FacetKind> Groupings,
+    HiddenClassificationFolder[] HiddenFolders, ClassificationFolderCover[] Covers)
+{
+    public GallerySortRule[] SortRules { get; init; } = [];
+    public SavedGalleryView[] SavedViews { get; init; } = [];
+    public SceneryShortcut? SceneryShortcut { get; init; }
+
+    public string? CoverFor(IReadOnlyList<FacetKey> path) =>
+        Covers.LastOrDefault(cover => cover.Path.SequenceEqual(path))?.WallpaperIdentity;
+
+    public ClassificationDirectorySettings WithCover(FacetKey[] path, string? identity)
+    {
+        var remaining = Covers.Where(cover => !cover.Path.SequenceEqual(path));
+        return this with { Covers = identity is null ? remaining.ToArray() : [.. remaining, new(path, identity)] };
+    }
+}

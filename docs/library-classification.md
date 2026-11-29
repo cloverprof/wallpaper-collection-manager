@@ -93,8 +93,8 @@
 使用 .NET 10 SDK，在仓库根目录运行下面两条命令。
 
 ```powershell
-dotnet build WallpaperDockWinUI/WallpaperDockWinUI.csproj -c Release -r win-x64 -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -p:SelfContained=true
-dotnet run --project tests/WallpaperDock.ClassificationChecks -c Release
+dotnet build WallArchivist/WallArchivist.csproj -c Release -r win-x64 -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -p:SelfContained=true
+dotnet run --project tests/WallArchivist.ClassificationChecks -c Release
 ```
 
 运行生成的 `WallArchivist.exe`。要用独立的配置目录试用，可以在启动前设置 `WALLARCHIVIST_DATA_DIRECTORY`，再用 `--windowed` 启动。应用从该目录读取分类、收藏和播放列表。

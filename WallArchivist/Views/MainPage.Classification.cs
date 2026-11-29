@@ -1,0 +1,595 @@
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+using WallArchivist.ViewModels;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
+
+namespace WallArchivist.Views;
+
+public sealed partial class MainPage
+{
+    private sealed record FacetChoice(FacetKind Kind)
+    {
+        public override string ToString() => UiText.Format($"按{FacetName(Kind)}");
+    }
+
+    private sealed record DirectoryView(WallpaperGalleryEntry[] Entries, int FolderCount)
+    {
+        public int DirectWallpaperCount => Entries.Length - FolderCount;
+    }
+
+    private readonly ClassificationFolderPath _folderPath = new();
+    private readonly FacetChoice[] _folderGroupings = Enum.GetValues<FacetKind>().Select(kind => new FacetChoice(kind)).ToArray();
+    private CancellationTokenSource? _workshopLookup;
+    private bool _editingClassification;
+    private bool _showFolderWallpapers;
+    private bool _updatingFolderNavigation;
+    private bool _galleryRefreshQueued;
+
+    private bool IsShowingClassificationFolders => ClassificationPanel.Visibility == Visibility.Visible
+        && _folderPath.Grouping is not null && !_showFolderWallpapers && ViewModel.WorkshopFavoriteFilter is null;
+
+    internal static string FacetName(FacetKind kind) => kind switch
+    {
+        FacetKind.Work => UiText.Get("作品"),
+        FacetKind.Character => UiText.Get("角色"),
+        FacetKind.Author => UiText.Get("工坊作者"),
+        FacetKind.Type => UiText.Get("壁纸类型"),
+        FacetKind.Scenery => UiText.Get("景色主题"),
+        FacetKind.WorkshopTag => UiText.Get("工坊原标签"),
+        FacetKind.Preference => UiText.Get("原有喜好"),
+        FacetKind.TitleKeyword => UiText.Get("标题关键词"),
+        FacetKind.Custom => UiText.Get("自定义标签"),
+        _ => kind.ToString()
+    };
+
+    private void ClassificationToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool open = ((ToggleButton)sender).IsChecked == true;
+        SetPendingReviewsVisible(false);
+        SetClassificationPanelOpen(open);
+    }
+
+    private void MissingCharacterToggle_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel.MissingCharacterOnly = MissingCharacterToggle.IsChecked == true;
+        UpdateUI(resetScroll: true);
+    }
+
+    private void SetClassificationPanelOpen(bool open)
+    {
+        ClassificationToggle.IsChecked = open;
+        ClassificationPanel.Visibility = open && !ViewModel.GeneralSceneryOnly ? Visibility.Visible : Visibility.Collapsed;
+        GoToClassificationFolder(0);
+    }
+
+    private void ClassificationKind_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingFolderNavigation || ClassificationKind.SelectedItem is not FacetChoice choice) return;
+        if (!_folderPath.TrySetGrouping(choice.Kind))
+        {
+            UpdateClassificationNavigation();
+            return;
+        }
+        try { ViewModel.SaveClassificationGrouping(_folderPath.Depth, choice.Kind); }
+        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"分组方式保存失败。{ex.Message}")); }
+        _showFolderWallpapers = false;
+        UpdateClassificationNavigation();
+        UpdateUI(resetScroll: true);
+    }
+
+    private void ClassificationFolderSearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_updatingFolderNavigation && !_applyingSavedGalleryView && IsShowingClassificationFolders)
+            UpdateUI(resetScroll: true);
+    }
+
+    private void OpenClassificationFolder(FacetOption folder)
+    {
+        if (IsShowingClassificationFolders && _folderPath.TryOpen(folder)) ApplyClassificationFolder();
+    }
+
+    private void ClassificationUp_Click(object sender, RoutedEventArgs e)
+    {
+        if (_folderPath.Depth > 0) GoToClassificationFolder(_folderPath.Depth - 1);
+    }
+
+    private void ClassificationBreadcrumb_ItemClicked(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs e)
+    {
+        if (e.Index >= 0 && e.Index < _folderPath.Depth) GoToClassificationFolder(e.Index);
+    }
+
+    private void ClassificationShowWallpapers_Click(object sender, RoutedEventArgs e)
+    {
+        _showFolderWallpapers = !_showFolderWallpapers;
+        UpdateUI(resetScroll: true);
+    }
+
+    private void ClassificationJumpToWallpapers_Click(object sender, RoutedEventArgs e)
+    {
+        var firstWallpaper = WallpaperList.Items.OfType<WallpaperGalleryEntry>().FirstOrDefault(entry => entry.Folder is null);
+        if (firstWallpaper is not null) WallpaperList.ScrollIntoView(firstWallpaper, ScrollIntoViewAlignment.Leading);
+    }
+
+    private void ClassificationToolbar_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double width = e.NewSize.Width;
+        if (width <= 0 || width == e.PreviousSize.Width) return;
+        bool stacked = width < 840;
+        Grid.SetRow(ClassificationControls, stacked ? 1 : 0);
+        Grid.SetColumn(ClassificationControls, stacked ? 0 : 2);
+        Grid.SetColumnSpan(ClassificationControls, stacked ? 3 : 1);
+        ClassificationControls.Margin = stacked ? new Thickness(0, 4, 0, 0) : new Thickness(0);
+        ClassificationFolderSearch.Width = stacked ? double.NaN : Math.Clamp(width * 0.21, 160, 280);
+        ClassificationFolderSearch.PlaceholderText = width < 430 ? UiText.Get("搜索")
+            : stacked ? UiText.Get("搜本层") : UiText.Get("搜索本层分类");
+        ClassificationKind.MaxWidth = width < 430 ? 124 : 180;
+        UpdateClassificationViewCaption();
+        ClassificationSummary.Visibility = stacked ? Visibility.Collapsed : Visibility.Visible;
+        ClassificationCompactSummary.Visibility = stacked ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateClassificationViewCaption()
+    {
+        bool showingFolders = ClassificationFolderSearch.Visibility == Visibility.Visible;
+        string caption = showingFolders ? UiText.Get("全部壁纸") : UiText.Get("返回分类");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ClassificationShowWallpapers, caption);
+        ClassificationShowWallpapers.Content = ClassificationToolbar.ActualWidth is > 0 and < 430 && UiText.IsEnglish
+            ? (showingFolders ? "All" : "Folders") : caption;
+    }
+
+    private void ClassificationNavigation_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => e.Handled = true;
+
+    private void GoToClassificationFolder(int depth)
+    {
+        _folderPath.GoTo(depth);
+        ApplyClassificationFolder();
+    }
+
+    private void ApplyClassificationFolder()
+    {
+        _showFolderWallpapers = false;
+        ViewModel.SetClassificationFilters(_folderPath.Filters);
+        UpdateClassificationNavigation();
+        UpdateUI(resetScroll: true);
+    }
+
+    private void UpdateClassificationNavigation()
+    {
+        _updatingFolderNavigation = true;
+        try
+        {
+            ClassificationBreadcrumb.ItemsSource = new[] { UiText.Get("壁纸库") }.Concat(_folderPath.Folders.Select(folder => folder.Name)).ToArray();
+            var choices = _folderGroupings.Where(choice => _folderPath.CanGroupBy(choice.Kind)).ToArray();
+            ClassificationKind.ItemsSource = choices;
+            ClassificationKind.SelectedItem = choices.FirstOrDefault(choice => choice.Kind == _folderPath.Grouping);
+            ClassificationFolderSearch.Text = "";
+        }
+        finally { _updatingFolderNavigation = false; }
+    }
+
+    private DirectoryView? RefreshClassificationBrowser()
+    {
+        ToolTipService.SetToolTip(MissingCharacterToggle, ViewModel.MissingCharacterOnly
+            ? UiText.Get("关闭角色标签筛选，显示当前范围内的所有壁纸。")
+            : UiText.Get("筛出已有作品标签、缺少角色标签的壁纸。进入作品文件夹后，只检查该作品的角色。"));
+        var grouping = _folderPath.Grouping;
+        var query = ClassificationFolderSearch.Text;
+        bool showFolderViewToggle = grouping is not null;
+        DirectoryView? directory = null;
+        if (!ViewModel.IsLoading && IsShowingClassificationFolders && grouping is { } kind)
+        {
+            var scope = ViewModel.Wallpapers.Where(wallpaper => wallpaper.ProjectJsonPath is not null)
+                .DistinctBy(wallpaper => wallpaper.ProjectJsonPath, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            bool IsInFolder(WallpaperInfo wallpaper, IReadOnlySet<FacetKey> keys) =>
+                ViewModel.IsInClassificationFolder(wallpaper, kind, keys);
+            var contents = new ClassificationFolderContents(ViewModel.ClassificationFolderOptions(kind, query, scope),
+                _folderPath.Depth > 0 ? scope : null, IsInFolder);
+            bool searching = !string.IsNullOrWhiteSpace(query);
+            if (contents.Folders.Length > 0 || contents.Singles.Count > 0 || contents.HasFlattenedFolders || searching)
+            {
+                var byPath = scope.ToDictionary(wallpaper => wallpaper.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
+                var folderEntries = contents.Folders.Select(folder => new WallpaperGalleryEntry(
+                    folder.CoverWallpaperKey is { } path ? byPath.GetValueOrDefault(path) : null, folder));
+                var wallpaperEntries = contents.DirectWallpapers(ViewModel.Wallpapers, includeUngrouped: !searching, IsInFolder)
+                    .Select(entry => new WallpaperGalleryEntry(entry.Wallpaper, SingleCategories: entry.SingleCategories));
+                directory = new DirectoryView([.. folderEntries, .. wallpaperEntries], contents.Folders.Length);
+            }
+            else
+                showFolderViewToggle = false;
+        }
+
+        bool canNavigate = !ViewModel.IsLoading && !_isBatchMode;
+        ClassificationUp.IsEnabled = canNavigate && _folderPath.Depth > 0;
+        ClassificationBreadcrumb.IsEnabled = canNavigate;
+        ClassificationKind.IsEnabled = canNavigate && ClassificationKind.Items.Count > 0;
+        ClassificationFolderSearch.Visibility = directory is not null ? Visibility.Visible : Visibility.Collapsed;
+        ClassificationShowWallpapers.IsEnabled = !ViewModel.IsLoading && ViewModel.WorkshopFavoriteFilter is null;
+        ClassificationShowWallpapers.Visibility = showFolderViewToggle ? Visibility.Visible : Visibility.Collapsed;
+        UpdateClassificationViewCaption();
+        ToolTipService.SetToolTip(ClassificationShowWallpapers, directory is not null
+            ? UiText.Get("直接浏览当前范围的所有壁纸，包括子分类里的壁纸。") : UiText.Get("按当前分组方式返回分类文件夹。"));
+        ClassificationRestoreHiddenAction.IsEnabled = canNavigate && ViewModel.HiddenClassificationFolders.Count > 0;
+        bool canJump = directory is { FolderCount: > 0, DirectWallpaperCount: > 0 };
+        ClassificationJumpToWallpapers.Visibility = canJump ? Visibility.Visible : Visibility.Collapsed;
+        if (canJump) ClassificationJumpToWallpapers.Content = UiText.Format($"本层 {directory!.DirectWallpaperCount:N0} 张");
+        ClassificationSummary.Text = ViewModel.IsLoading
+            ? UiText.Get("正在读取壁纸库…")
+            : directory is { FolderCount: > 0 } ? UiText.Format($"{directory.FolderCount:N0} 个文件夹 · 共 {ViewModel.Wallpapers.Count:N0} 张")
+            : directory is not null ? UiText.Format($"本层 {directory.DirectWallpaperCount:N0} 张 · 共 {ViewModel.Wallpapers.Count:N0} 张")
+            : UiText.Format($"本层 {ViewModel.Wallpapers.Count:N0} 张壁纸");
+        ClassificationCompactSummary.Text = ViewModel.IsLoading ? UiText.Get("正在读取…") : UiText.Format($"{ViewModel.Wallpapers.Count:N0} 张");
+        ToolTipService.SetToolTip(ClassificationCompactSummary, ClassificationSummary.Text);
+        if (ClassificationNoticeText.Visibility == Visibility.Collapsed && ViewModel.ClassificationNotice is { } notice)
+            ShowClassificationNotice(notice);
+        return directory;
+    }
+
+    private void Gallery_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
+    {
+        if (_isBatchMode || e.OriginalSource is not DependencyObject source
+            || FindParentOfType<GridViewItem>(source) is not { Content: WallpaperGalleryEntry entry } container)
+            return;
+
+        MenuFlyout menu;
+        if (entry.Folder is { } folder)
+        {
+            menu = new MenuFlyout();
+            var open = new MenuFlyoutItem { Text = UiText.Get("打开文件夹"), Icon = new SymbolIcon(Symbol.Folder) };
+            open.Click += (_, _) => OpenClassificationFolder(folder);
+            menu.Items.Add(open);
+            var addToPlaylist = new MenuFlyoutSubItem { Text = UiText.Get("加入播放列表"), Icon = new SymbolIcon(Symbol.Add) };
+            PopulatePlaylistTargets(addToPlaylist.Items, ResolveGalleryPlaylistSelection([entry]));
+            menu.Items.Add(addToPlaylist);
+            var parentPath = _folderPath.Filters;
+            menu.Items.Add(CreateFolderNamingAction([.. parentPath, folder.Key], folder.Name));
+            if (parentPath.Length > 0 && entry.Wallpaper is { } cover
+                && CreateFolderCoverAction(parentPath, _folderPath.Folders[^1].Name, cover, setParentCover: true) is { } parentCover)
+                menu.Items.Add(parentCover);
+            if (CreateFolderCoverAction([.. parentPath, folder.Key], folder.Name) is { } resetCover)
+                menu.Items.Add(resetCover);
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(CreateFolderAction(folder, includeName: false));
+        }
+        else if (entry.Wallpaper is { } wallpaper && container.ContentTemplateRoot is WallpaperItem card)
+        {
+            var coverAction = _showingPendingReviews || _folderPath.Depth == 0 ? null
+                : CreateFolderCoverAction(_folderPath.Filters, _folderPath.Folders[^1].Name, wallpaper);
+            menu = card.CreateWallpaperMenu(wallpaper, CreateSingletonActions(entry.SingleCategories),
+                coverAction, CreateUnsubscribeAction(wallpaper), CreateWallpaperNamingAction(wallpaper));
+            if (_showingPendingReviews)
+            {
+                var review = new MenuFlyoutItem { Text = UiText.Get("确认标签…"), IsEnabled = ViewModel.CanReviewClassification };
+                ToolTipService.SetToolTip(review, UiText.Get("查看分类依据，修改或确认这张壁纸的标签。"));
+                review.Click += async (_, _) => await OpenWallpaperReviewAsync(wallpaper);
+                menu.Items.Insert(0, review);
+            }
+        }
+        else return;
+
+        if (menu.Items.Count == 0) return;
+        if (e.TryGetPosition(container, out var position)) menu.ShowAt(container, position);
+        else menu.ShowAt(container);
+        e.Handled = true;
+    }
+
+    private MenuFlyoutItem? CreateFolderCoverAction(FacetKey[] path, string name, WallpaperInfo? wallpaper = null,
+        bool setParentCover = false)
+    {
+        string? identity = wallpaper is null ? null : ClassificationFolderCover.IdentityOf(wallpaper);
+        if (wallpaper is not null && (string.IsNullOrEmpty(wallpaper.PreviewPath) || identity is null)) return null;
+        string? saved = ViewModel.ClassificationCoverFor(path);
+        if (identity is null && saved is null) return null;
+
+        bool sameCover = string.Equals(identity, saved, StringComparison.OrdinalIgnoreCase);
+        bool reset = identity is null || (sameCover && !setParentCover);
+        var action = new MenuFlyoutItem
+        {
+            Text = reset ? UiText.Get("恢复自动封面") : UiText.Get("设为本文件夹封面"),
+            Icon = new SymbolIcon(reset ? Symbol.Refresh : Symbol.Pictures)
+        };
+        if (setParentCover)
+        {
+            action.Text = sameCover ? UiText.Format($"已设为「{name}」封面") : UiText.Format($"设为「{name}」封面");
+            action.IsEnabled = !sameCover;
+        }
+        ToolTipService.SetToolTip(action, reset ? UiText.Format($"让「{name}」重新自动选择封面。") : UiText.Format($"在「{name}」的封面上显示这张预览图。"));
+        action.Click += (_, _) =>
+        {
+            try
+            {
+                ViewModel.SetClassificationFolderCover(path, reset ? null : identity);
+                if (wallpaper is null) UpdateUI();
+                ShowClassificationNotice(reset ? UiText.Format($"已恢复「{name}」的自动封面。") : UiText.Format($"已设为「{name}」的封面。"));
+            }
+            catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"封面保存失败。{ex.Message}")); }
+        };
+        return action;
+    }
+
+    private void Gallery_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject source && FindParentOfType<GridViewItem>(source) is not null)
+            e.Handled = true;
+    }
+
+    private MenuFlyoutItemBase? CreateSingletonActions(IReadOnlyList<FacetOption>? options)
+    {
+        if (options is not { Count: > 0 }) return null;
+        if (options.Count == 1) return CreateFolderAction(options[0], includeName: true);
+        var submenu = new MenuFlyoutSubItem { Text = UiText.Get("管理分类") };
+        foreach (var option in options) submenu.Items.Add(CreateFolderAction(option, includeName: true));
+        return submenu;
+    }
+
+    private MenuFlyoutItem CreateFolderAction(FacetOption option, bool includeName)
+    {
+        if (ViewModel.LocalManualGroup(option) is { } group)
+        {
+            var delete = new MenuFlyoutItem
+            {
+                Text = includeName ? UiText.Format($"删除分组「{group}」…") : UiText.Get("删除分组…"),
+                Icon = new SymbolIcon(Symbol.Delete)
+            };
+            delete.Click += async (_, _) => await DeleteManualGroupAsync(group);
+            return delete;
+        }
+
+        var hide = new MenuFlyoutItem { Text = includeName ? UiText.Format($"隐藏「{option.Name}」") : UiText.Get("隐藏分类") };
+        hide.Click += (_, _) =>
+        {
+            try
+            {
+                ViewModel.HideClassificationFolder(option);
+                UpdateUI();
+                ShowClassificationNotice(UiText.Format($"已隐藏「{option.Name}」。可在「规则与数据」中恢复。"));
+            }
+            catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"隐藏失败。{ex.Message}")); }
+        };
+        return hide;
+    }
+
+    private async Task DeleteManualGroupAsync(string groupName)
+    {
+        if (_editingClassification || XamlRoot is null) return;
+        _editingClassification = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = UiText.Format($"删除分组「{groupName}」？"), XamlRoot = XamlRoot,
+                Content = UiText.Get("这会移除分组，以及库中壁纸对它的分组标记。"),
+                PrimaryButtonText = UiText.Get("删除分组"), CloseButtonText = UiText.Get("取消"), DefaultButton = ContentDialogButton.Close
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+            ViewModel.DeleteGroup(groupName);
+            int depth = Array.IndexOf(_folderPath.Filters, MainViewModel.ManualGroupKey(groupName));
+            if (depth >= 0) GoToClassificationFolder(depth);
+            else UpdateUI();
+            ShowClassificationNotice(UiText.Format($"已删除分组「{groupName}」。"));
+        }
+        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"删除分组失败。{ex.Message}")); }
+        finally { _editingClassification = false; }
+    }
+
+    private async void ClassificationRestoreHidden_Click(object sender, RoutedEventArgs e)
+    {
+        if (_editingClassification || ViewModel.HiddenClassificationFolders.Count == 0) return;
+        _editingClassification = true;
+        try
+        {
+            var list = new ListView { SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 300 };
+            foreach (var folder in ViewModel.HiddenClassificationFolders.OrderBy(folder => folder.Name, StringComparer.CurrentCulture))
+                list.Items.Add(new ListViewItem { Content = $"{FacetName(folder.Key.Kind)} · {folder.Name}", Tag = folder.Key });
+
+            var dialog = new ContentDialog
+            {
+                Title = UiText.Get("恢复隐藏的分类"), Content = list, XamlRoot = XamlRoot,
+                PrimaryButtonText = UiText.Get("恢复所选"), CloseButtonText = UiText.Get("取消"), IsPrimaryButtonEnabled = false
+            };
+            list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedItems.Count > 0;
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+            ViewModel.RestoreClassificationFolders(list.SelectedItems.Cast<ListViewItem>().Select(item => (FacetKey)item.Tag));
+            UpdateUI();
+            ShowClassificationNotice(UiText.Get("已恢复所选分类。"));
+        }
+        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"恢复失败。{ex.Message}")); }
+        finally { _editingClassification = false; }
+    }
+
+    private void ShowClassificationNotice(string message)
+    {
+        ClassificationNoticeText.Text = message;
+        ClassificationNoticeText.Visibility = Visibility.Visible;
+    }
+
+    internal async Task RefreshClassificationOnOpenAsync()
+    {
+        if (_editingClassification || _workshopLookup is not null) return;
+        var previousNotice = ViewModel.ClassificationNotice;
+        try
+        {
+            if (!await ViewModel.RefreshClassificationRulesAsync()) return;
+            if (ViewModel.ClassificationNotice is { } notice)
+                ShowClassificationNotice(notice);
+            else if (previousNotice is not null && ClassificationNoticeText.Text == previousNotice)
+                ClassificationNoticeText.Visibility = Visibility.Collapsed;
+            UpdateUI();
+        }
+        catch (Exception error) when (IsClassificationError(error))
+        {
+            ShowClassificationNotice(UiText.Format($"无法重新读取分类规则。{error.Message}"));
+        }
+    }
+
+    private async void ClassificationEdit_Click(object sender, RoutedEventArgs e)
+    {
+        if (_editingClassification || _workshopLookup is not null || ViewModel.IsLoading) return;
+        _editingClassification = true;
+        try
+        {
+            var editor = new TextBox
+            {
+                Text = ViewModel.ClassificationRulesJson, AcceptsReturn = true, FontFamily = new("Consolas"),
+                TextWrapping = TextWrapping.Wrap, Height = 300, Header = UiText.Get("分类规则 JSON")
+            };
+            var feedback = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var content = new StackPanel { Spacing = 8 };
+            content.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("作品下可以添加角色。名称与别名都能匹配，同一项目可归入多个标签。"),
+                TextWrapping = TextWrapping.Wrap
+            });
+            content.Children.Add(editor);
+            content.Children.Add(feedback);
+            var dialog = new ContentDialog
+            {
+                Title = UiText.Get("分类规则"), XamlRoot = XamlRoot, Content = content,
+                PrimaryButtonText = UiText.Get("保存并重新分类"), CloseButtonText = UiText.Get("关闭")
+            };
+            dialog.PrimaryButtonClick += async (_, args) =>
+            {
+                var deferral = args.GetDeferral();
+                try { await ApplyImportedRulesAsync(editor.Text); }
+                catch (Exception ex) when (IsClassificationError(ex))
+                {
+                    args.Cancel = true;
+                    feedback.Text = ex.Message;
+                }
+                finally { deferral.Complete(); }
+            };
+            await dialog.ShowAsync();
+        }
+        finally { _editingClassification = false; }
+    }
+
+    private async void ClassificationImport_Click(object sender, RoutedEventArgs e)
+    {
+        if (_editingClassification || _workshopLookup is not null || ViewModel.IsLoading) return;
+        _editingClassification = true;
+        try
+        {
+            var picker = new FileOpenPicker();
+            picker.FileTypeFilter.Add(".json");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+            string json = await Task.Run(() => ClassificationStore.ReadRuleText(file.Path));
+            var rules = await Task.Run(() => ClassificationRules.Parse(json));
+            var dialog = new ContentDialog
+            {
+                Title = UiText.Get("应用导入规则"), XamlRoot = XamlRoot,
+                Content = UiText.Format($"文件含 {rules.Works?.Length ?? 0} 个作品、{rules.Scenery?.Length ?? 0} 个景色规则，")
+                    + UiText.Format($"以及 {rules.Items?.Count ?? 0} 条指定归类。应用后会保留上一版规则备份。"),
+                PrimaryButtonText = UiText.Get("应用规则"), CloseButtonText = UiText.Get("取消")
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary) await ApplyImportedRulesAsync(json);
+        }
+        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"导入失败。{ex.Message}")); }
+        finally { _editingClassification = false; }
+    }
+
+    private async Task ApplyImportedRulesAsync(string json)
+    {
+        await ViewModel.ImportClassificationRulesAsync(json);
+        GoToClassificationFolder(0);
+        ShowClassificationNotice(UiText.Get("规则已保存，壁纸已重新分类。"));
+    }
+
+    private async void ClassificationExport_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsLoading) return;
+        try
+        {
+            bool currentResults = false;
+            if (ViewModel.Wallpapers.Count > 0 && ViewModel.Wallpapers.Count < ViewModel.LibraryCount)
+            {
+                var scope = new ContentDialog
+                {
+                    Title = UiText.Get("选择导出范围"), XamlRoot = XamlRoot,
+                    Content = UiText.Format($"当前范围有 {ViewModel.Wallpapers.Count:N0} 张壁纸。"),
+                    PrimaryButtonText = UiText.Get("导出当前结果"), SecondaryButtonText = UiText.Get("导出全库"), CloseButtonText = UiText.Get("取消")
+                };
+                var result = await scope.ShowAsync();
+                if (result == ContentDialogResult.None) return;
+                currentResults = result == ContentDialogResult.Primary;
+            }
+            var picker = new FileSavePicker { SuggestedFileName = "wallarchivist-classification-input" };
+            picker.FileTypeChoices.Add(UiText.Get("分类数据"), new List<string> { ".json" });
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
+            var file = await picker.PickSaveFileAsync();
+            if (file is null) return;
+            await ViewModel.ExportClassificationDataAsync(file.Path, currentResults);
+            ShowClassificationNotice(UiText.Get("已导出标题、作者、类型、工坊标签及当前规则。"));
+        }
+        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"导出失败。{ex.Message}")); }
+    }
+
+    private async void ClassificationAuthors_Click(object sender, RoutedEventArgs e)
+    {
+        if (_workshopLookup is { } active)
+        {
+            active.Cancel();
+            return;
+        }
+        if (_editingClassification || ViewModel.IsLoading || ViewModel.LibraryCount == 0) return;
+        var direct = new CheckBox { Content = UiText.Get("直连 Steam（系统代理无法访问时）") };
+        var currentResults = new CheckBox
+        {
+            Content = UiText.Get("只查询当前范围"),
+            IsEnabled = ViewModel.Wallpapers.Count > 0 && ViewModel.Wallpapers.Count < ViewModel.LibraryCount
+        };
+        var options = new StackPanel { Spacing = 8 };
+        options.Children.Add(new TextBlock
+        {
+            Text = UiText.Get("向 Steam 查询工坊项目的上传者和标签。分类规则和喜好留在本机。"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        options.Children.Add(currentResults);
+        options.Children.Add(direct);
+        var route = new ContentDialog
+        {
+            Title = UiText.Get("补全工坊作者"), XamlRoot = XamlRoot, Content = options,
+            PrimaryButtonText = UiText.Get("开始查询"), CloseButtonText = UiText.Get("取消")
+        };
+        if (await route.ShowAsync() != ContentDialogResult.Primary) return;
+        using var cancellation = new CancellationTokenSource();
+        _workshopLookup = cancellation;
+        ClassificationAuthorsAction.Text = UiText.Get("停止查询作者");
+        ShowClassificationNotice(UiText.Get("正在向 Steam 查询工坊作者…"));
+        try
+        {
+            var (known, named) = await ViewModel.RefreshWorkshopAuthorsAsync(
+                new Progress<string>(message => ShowClassificationNotice(message)), cancellation.Token,
+                direct.IsChecked == true, currentResults.IsChecked == true);
+            ShowClassificationNotice(UiText.Format($"识别到 {known:N0} 张的工坊作者，其中 {named:N0} 张显示作者名称。"));
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            ShowClassificationNotice(UiText.Get("已停止查询。完成的部分已保存。"));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or KeyNotFoundException
+            or InvalidOperationException || IsClassificationError(ex))
+        {
+            ShowClassificationNotice(UiText.Get("Steam 查询未完成。已取得的作者仍可筛选，可以稍后重试。"));
+        }
+        finally
+        {
+            _workshopLookup = null;
+            ClassificationAuthorsAction.Text = UiText.Get("从 Steam 补全工坊作者");
+            UpdateUI();
+        }
+    }
+
+    private static bool IsClassificationError(Exception error) =>
+        error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
+            or System.Runtime.InteropServices.COMException;
+}

@@ -1,6 +1,6 @@
 # WallArchivist
 
-**给 Wallpaper Engine 壁纸库用的 Windows 管理工具。** 按作品、角色和风景浏览工坊订阅，用壁纸集收纳喜欢的图，再一键送进播放列表。平时可以把它停靠在屏幕右侧。
+**给 Wallpaper Engine 壁纸库用的 Windows 管理工具。** WallArchivist 从 WallpaperDock 的侧栏和壁纸切换做起，加入了按作品、角色和风景分层分类、AI 规则导入、壁纸集、批量整理、播放列表编辑和中英切换。
 
 [下载 Windows x64 便携版](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest) · [English](docs/README.en.md) · [AI 分类指南](docs/AI-Classification.md)
 
@@ -72,8 +72,8 @@
 使用 Windows、.NET 10 SDK 和 Windows SDK。在仓库根目录运行以下命令。
 
 ```powershell
-dotnet run --project tests/WallpaperDock.ClassificationChecks -c Release
-dotnet publish WallpaperDockWinUI/WallpaperDockWinUI.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:PublishProfile= -p:WindowsAppSDKSelfContained=true -p:DebugType=none -p:DebugSymbols=false -o publish/win-x64
+dotnet run --project tests/WallArchivist.ClassificationChecks -c Release
+dotnet publish WallArchivist/WallArchivist.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:PublishProfile= -p:WindowsAppSDKSelfContained=true -p:DebugType=none -p:DebugSymbols=false -o publish/win-x64
 ```
 
 ## 关于和许可

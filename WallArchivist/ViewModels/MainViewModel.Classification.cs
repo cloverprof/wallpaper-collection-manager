@@ -1,0 +1,470 @@
+using System.IO;
+using System.Text.Json;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+
+namespace WallArchivist.ViewModels;
+
+public partial class MainViewModel
+{
+    private readonly ClassificationStore _classificationStore = new(LocalDataPaths.ProfileDirectory,
+        Path.Combine(AppContext.BaseDirectory, "Assets", "ClassificationRules.json"), LocalDataPaths.ClassificationRecoveryDirectory);
+    private readonly SemaphoreSlim _classificationUpdate = new(1);
+    private ClassificationRules _classificationRules = new(ClassificationRules.CurrentVersion, [], [], null);
+    private string? _classificationRevision;
+    private bool _personalRulesLoaded;
+    private ClassificationIndex? _classificationIndex;
+    private IReadOnlyList<FacetKey> _classificationFilters = [];
+    private Dictionary<string, List<string>> _enginePreferences = new(StringComparer.Ordinal);
+    private WorkshopCache _workshopCache = new();
+    private IReadOnlyDictionary<ulong, uint> _subscriptionTimes = new Dictionary<ulong, uint>();
+    private ClassificationDirectorySettings _directorySettings = new([], [], []);
+    private Dictionary<string, WallpaperTagOverrides> _wallpaperTagOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private bool _tagOverridesReadable = true;
+    private bool _missingCharacterOnly;
+    private const string ManualGroupPrefix = "手动分组：";
+    private const string LocalFavoriteLabel = AppIdentity.Name + " 收藏";
+
+    public string? ClassificationNotice { get; private set; }
+    public int LibraryCount => _wallpapers.Count;
+    public string ClassificationRulesJson => _classificationRules.ToJson();
+    internal IReadOnlyList<HiddenClassificationFolder> HiddenClassificationFolders => _directorySettings.HiddenFolders;
+    internal IReadOnlyDictionary<int, FacetKind> ClassificationFolderGroupings => _directorySettings.Groupings;
+    internal IReadOnlyList<GallerySortRule> GallerySortRules => _directorySettings.SortRules;
+    internal bool SortsBySubscriptionTime => GallerySortRules.Any(rule => rule.Field == GallerySortField.SubscriptionTime);
+    internal IReadOnlyList<SavedGalleryView> SavedGalleryViews => _directorySettings.SavedViews;
+    internal SceneryShortcut? GeneralSceneryShortcut => _directorySettings.SceneryShortcut;
+
+    internal void SaveGeneralSceneryShortcut(SceneryShortcut? shortcut)
+    {
+        if (shortcut is not null && SceneryShortcut.Normalize(shortcut) is null)
+            throw new InvalidOperationException(UiText.Get("请选择可在应用中使用的快捷键。"));
+        if (shortcut != GeneralSceneryShortcut)
+            SaveDirectorySettings(_directorySettings with { SceneryShortcut = shortcut });
+    }
+
+    internal void SaveGalleryView(SavedGalleryView view)
+    {
+        if (SavedGalleryViews.Any(item => string.Equals(item.Name, view.Name, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException(UiText.Get("已有这个名称的视图。"));
+        SaveDirectorySettings(_directorySettings with { SavedViews = [.. SavedGalleryViews, view] });
+    }
+
+    internal void RemoveGalleryView(string name) => SaveDirectorySettings(_directorySettings with
+    {
+        SavedViews = SavedGalleryViews.Where(view => !string.Equals(view.Name, name, StringComparison.OrdinalIgnoreCase)).ToArray()
+    });
+
+    internal bool MissingCharacterOnly
+    {
+        get => _missingCharacterOnly;
+        set
+        {
+            if (_missingCharacterOnly == value) return;
+            _missingCharacterOnly = value;
+            FilterWallpapers();
+        }
+    }
+
+    internal void SaveGallerySortRules(GallerySortRule[] rules)
+    {
+        if (!GallerySortRules.SequenceEqual(rules))
+            SaveDirectorySettings(_directorySettings with { SortRules = rules });
+    }
+
+    internal void SetSubscriptionTimes(IReadOnlyDictionary<ulong, uint> times) => _subscriptionTimes = times;
+
+    internal uint SubscriptionTimeOf(WallpaperInfo wallpaper) =>
+        _subscriptionTimes.GetValueOrDefault(WorkshopSubscriptions.IdOf(wallpaper));
+
+    private Task InitializeClassificationAsync(IEnumerable<string> libraryPaths) =>
+        WithClassificationUpdateAsync(async () =>
+    {
+        LoadedClassificationRules? loaded = null;
+        string? notice = null;
+        try
+        {
+            loaded = await Task.Run(_classificationStore.ReadRules);
+            notice = loaded.Notice;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            notice = UiText.Get("无法加载关键词规则。仍可以按作者、类型和原有标签筛选。");
+        }
+        var cache = await Task.Run(_classificationStore.ReadWorkshopCache);
+        _directorySettings = await Task.Run(_classificationStore.ReadDirectorySettings);
+        try
+        {
+            _wallpaperTagOverrides = await Task.Run(_classificationStore.ReadTagOverrides);
+            _tagOverridesReadable = true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            _tagOverridesReadable = false;
+            notice = UiText.Get("手动标签无法读取。请检查配置目录下的 classification.manual.json。");
+        }
+        _enginePreferences = await Task.Run(() => EnginePreferences.Read(libraryPaths));
+        var rules = loaded?.Rules ?? new ClassificationRules(ClassificationRules.CurrentVersion, [], [], null);
+        await RebuildClassificationAsync(rules, cache);
+        _classificationRevision = loaded?.Revision;
+        _personalRulesLoaded = loaded?.IsLocal == true;
+        ClassificationNotice = notice;
+    });
+
+    internal async Task<bool> RefreshClassificationRulesAsync()
+    {
+        if (IsLoading || _classificationIndex is null || !await _classificationUpdate.WaitAsync(0))
+            return false;
+
+        try
+        {
+            var loaded = await Task.Run(_classificationStore.ReadRules);
+            bool changed = loaded.Revision != _classificationRevision;
+            // The running instance may hold a newer revision than the recovery file.
+            if (changed && _personalRulesLoaded && loaded.Notice is not null) return false;
+
+            var notice = _tagOverridesReadable ? loaded.Notice : ClassificationNotice;
+            if (!changed && notice == ClassificationNotice) return false;
+            if (changed)
+            {
+                await RebuildClassificationAsync(loaded.Rules, _workshopCache);
+                _classificationRevision = loaded.Revision;
+                _personalRulesLoaded = loaded.IsLocal;
+            }
+            ClassificationNotice = notice;
+            if (changed) FilterWallpapers();
+            return true;
+        }
+        finally { _classificationUpdate.Release(); }
+    }
+
+    private async Task WithClassificationUpdateAsync(Func<Task> update)
+    {
+        await _classificationUpdate.WaitAsync();
+        try { await update(); }
+        finally { _classificationUpdate.Release(); }
+    }
+
+    private async Task RebuildClassificationAsync(ClassificationRules rules, WorkshopCache cache, bool saveRules = false)
+    {
+        var wallpapers = _wallpapers.Where(wallpaper => wallpaper.ProjectJsonPath is not null).ToArray();
+        var snapshot = wallpapers.Select(wallpaper => IndexInput(wallpaper, cache)).ToArray();
+        var index = await Task.Run(() => new ClassificationIndex(snapshot, rules));
+        if (saveRules)
+        {
+            _classificationRevision = await Task.Run(() => _classificationStore.SaveRules(rules));
+            _personalRulesLoaded = true;
+        }
+        for (int i = 0; i < wallpapers.Length; i++)
+        {
+            wallpapers[i].WorkshopRating = WallpaperContentRatings.FromTags(snapshot[i].WorkshopTags);
+            if (ClassificationFolderCover.IdentityOf(wallpapers[i]) is { } identity
+                && _wallpaperTagOverrides.TryGetValue(identity, out var edits))
+                index.ApplyTagOverrides(snapshot[i].Key, edits);
+        }
+        _classificationRules = rules;
+        _workshopCache = cache;
+        _classificationIndex = index;
+        RefreshClassificationReviews();
+    }
+
+    private static ClassificationInput IndexInput(WallpaperInfo wallpaper, WorkshopCache cache)
+    {
+        var metadata = wallpaper.WorkshopId is { } id ? cache.Items.GetValueOrDefault(id) : null;
+        string? name = metadata?.AuthorId is { } authorId ? cache.Names.GetValueOrDefault(authorId) : null;
+        var tags = wallpaper.WorkshopTags.Concat(metadata?.Tags ?? [])
+            .Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return new ClassificationInput(wallpaper.ProjectJsonPath!, wallpaper.WorkshopId, wallpaper.Title ?? "",
+            wallpaper.Alias, wallpaper.WallpaperType, tags, [], metadata?.AuthorId,
+            string.IsNullOrWhiteSpace(name) ? wallpaper.ProjectAuthor : name);
+    }
+
+    public void SetClassificationFilters(IReadOnlyList<FacetKey> filters)
+    {
+        _classificationFilters = filters.ToArray();
+        FilterWallpapers();
+    }
+
+    private List<WallpaperInfo> FilterByClassification(List<WallpaperInfo> wallpapers, bool useFolderFilters = true)
+    {
+        var normalSearch = TextKey.Normalize(SearchText);
+        var literalSearch = SearchText.Trim();
+        var filters = useFolderFilters ? _classificationFilters : [];
+        bool missingCharacter = useFolderFilters && MissingCharacterOnly;
+        if (literalSearch.Length == 0 && filters.Count == 0 && !missingCharacter) return wallpapers;
+        var indexedFilters = filters.Where(filter => filter.Kind != FacetKind.Preference).ToArray();
+        var preferences = filters.Where(filter => filter.Kind == FacetKind.Preference).ToArray();
+        var work = indexedFilters.Where(filter => filter.Kind == FacetKind.Work).Select(filter => (FacetKey?)filter).FirstOrDefault();
+        return wallpapers.Where(wallpaper =>
+        {
+            bool LiteralMatch() => (wallpaper.Title?.Contains(literalSearch, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (wallpaper.CustomDisplayName?.Contains(literalSearch, StringComparison.OrdinalIgnoreCase) ?? false);
+            if (_classificationIndex is { } index && wallpaper.ProjectJsonPath is { } path)
+            {
+                if (!index.Matches(path, indexedFilters) || missingCharacter && !index.IsMissingCharacter(path, work))
+                    return false;
+                if (literalSearch.Length > 0 && !LiteralMatch() && (normalSearch.Length == 0
+                    || (!index.Matches(path, [], normalSearch)
+                        && !TextKey.Normalize(wallpaper.CustomDisplayName).Contains(normalSearch, StringComparison.Ordinal)
+                        && !Preferences(wallpaper).Any(label => TextKey.Normalize(label).Contains(normalSearch, StringComparison.Ordinal)
+                            || PreferenceKey(label).Contains(normalSearch, StringComparison.Ordinal)))))
+                    return false;
+                return MatchesPreferences(wallpaper, preferences);
+            }
+            return !missingCharacter && indexedFilters.Length == 0 && preferences.Length == 0
+                && (literalSearch.Length == 0 || LiteralMatch());
+        }).ToList();
+    }
+
+    private bool MatchesPreferences(WallpaperInfo wallpaper, IReadOnlyList<FacetKey> preferences) =>
+        preferences.All(filter => Preferences(wallpaper).Any(value => PreferenceKey(value) == filter.Id));
+
+    internal IReadOnlyList<FacetOption> ClassificationFolderOptions(FacetKind kind, string query, IReadOnlyList<WallpaperInfo> scope,
+        IReadOnlyList<FacetKey>? folderPath = null)
+    {
+        var filters = folderPath ?? _classificationFilters;
+        var preferredCovers = _directorySettings.Covers.Where(cover => cover.IsChildOf(filters))
+            .GroupBy(cover => cover.Path[^1]).ToDictionary(group => group.Key, group => group.Last().WallpaperIdentity);
+        int CoverPriority(FacetKey folder, WallpaperInfo wallpaper) =>
+            ClassificationFolderCover.PriorityOf(wallpaper, preferredCovers.GetValueOrDefault(folder));
+
+        IReadOnlyList<FacetOption> options;
+        if (kind == FacetKind.Preference) options = PreferenceFolderOptions(scope, query, CoverPriority, filters);
+        else
+        {
+            var byPath = scope.ToDictionary(wallpaper => wallpaper.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
+            options = _classificationIndex?.Options(kind, scope.Select(wallpaper => wallpaper.ProjectJsonPath!),
+                filters, query, limit: int.MaxValue,
+                coverPriority: (folder, path) => CoverPriority(folder, byPath[path]),
+                subscriptionTimeFor: SortsBySubscriptionTime ? path => SubscriptionTimeOf(byPath[path]) : null) ?? [];
+        }
+        if (HiddenClassificationFolders.Count == 0) return options;
+
+        var hiddenKeys = HiddenClassificationFolders.Select(folder => folder.Key).ToHashSet();
+        return options.Where(option => !hiddenKeys.Contains(option.Key)).ToArray();
+    }
+
+    private IReadOnlyList<FacetOption> PreferenceFolderOptions(IReadOnlyList<WallpaperInfo> scope, string query,
+        Func<FacetKey, WallpaperInfo, int> coverPriority, IReadOnlyList<FacetKey> filters)
+    {
+        var normalizedQuery = TextKey.Normalize(query);
+        bool includeSubscriptionTimes = SortsBySubscriptionTime;
+        return scope.SelectMany(wallpaper => Preferences(wallpaper).DistinctBy(PreferenceKey)
+                .Select(preference => (Name: preference, Wallpaper: wallpaper)))
+            .GroupBy(entry => PreferenceKey(entry.Name), StringComparer.Ordinal)
+            .Where(group => (group.Key.Contains(normalizedQuery, StringComparison.Ordinal)
+                || TextKey.Normalize(group.First().Name).Contains(normalizedQuery, StringComparison.Ordinal))
+                && !filters.Contains(new FacetKey(FacetKind.Preference, group.Key)))
+            .Select(group =>
+            {
+                var key = new FacetKey(FacetKind.Preference, group.Key);
+                var cover = group.MinBy(entry => coverPriority(key, entry.Wallpaper));
+                return new FacetOption(key, group.First().Name, group.Count(), cover.Wallpaper.ProjectJsonPath)
+                {
+                    LatestSubscriptionTime = includeSubscriptionTimes ? group.Max(entry => SubscriptionTimeOf(entry.Wallpaper)) : 0
+                };
+            })
+            .OrderByDescending(option => option.Count).ThenBy(option => option.Name).ToArray();
+    }
+
+    internal bool IsInClassificationFolder(WallpaperInfo wallpaper, FacetKind kind, IReadOnlySet<FacetKey> folderKeys)
+    {
+        if (kind == FacetKind.Preference)
+            return Preferences(wallpaper).Any(preference => folderKeys.Contains(new FacetKey(kind, PreferenceKey(preference))));
+        return wallpaper.ProjectJsonPath is { } path && _classificationIndex?.MatchesAnyOption(path, kind, folderKeys) == true;
+    }
+
+    internal string? ClassificationCoverFor(IReadOnlyList<FacetKey> path) => _directorySettings.CoverFor(path);
+
+    internal void SetClassificationFolderCover(FacetKey[] path, string? wallpaperIdentity) =>
+        SaveDirectorySettings(_directorySettings.WithCover(path, wallpaperIdentity));
+
+    internal string? LocalManualGroup(FacetOption option)
+    {
+        if (option.Key.Kind != FacetKind.Preference || !option.Name.StartsWith(ManualGroupPrefix, StringComparison.Ordinal))
+            return null;
+        var name = option.Name[ManualGroupPrefix.Length..];
+        return name is not ("All" or "Favorites") && Groups.Contains(name, StringComparer.Ordinal) ? name : null;
+    }
+
+    internal static FacetKey ManualGroupKey(string groupName) =>
+        new(FacetKind.Preference, TextKey.Normalize(ManualGroupPrefix + groupName));
+
+    internal void HideClassificationFolder(FacetOption option) => SaveDirectorySettings(_directorySettings with
+    {
+        HiddenFolders = [.. HiddenClassificationFolders.Where(folder => folder.Key != option.Key), new(option.Key, option.Name)]
+    });
+
+    internal void RestoreClassificationFolders(IEnumerable<FacetKey> keys)
+    {
+        var restored = keys.ToHashSet();
+        SaveDirectorySettings(_directorySettings with
+        {
+            HiddenFolders = HiddenClassificationFolders.Where(folder => !restored.Contains(folder.Key)).ToArray()
+        });
+    }
+
+    internal void SaveClassificationGrouping(int depth, FacetKind kind)
+    {
+        if (_directorySettings.Groupings.TryGetValue(depth, out var saved) && saved == kind) return;
+        var groupings = new Dictionary<int, FacetKind>(_directorySettings.Groupings) { [depth] = kind };
+        SaveDirectorySettings(_directorySettings with { Groupings = groupings });
+    }
+
+    private void SaveDirectorySettings(ClassificationDirectorySettings settings)
+    {
+        _classificationStore.SaveDirectorySettings(settings);
+        _directorySettings = settings;
+    }
+
+    public IReadOnlyList<ClassificationTag> ClassificationTags(WallpaperInfo wallpaper)
+    {
+        var tags = _classificationIndex?.GetTags(wallpaper.ProjectJsonPath ?? "") ?? [];
+        var preferences = Preferences(wallpaper, includeUnmarked: false).Select(value =>
+            new ClassificationTag(new FacetKey(FacetKind.Preference, PreferenceKey(value)), value, UiText.Get("已有标记")));
+        return tags.Where(tag => tag.Key.Id.Length > 0).Concat(preferences).DistinctBy(tag => tag.Key)
+            .OrderBy(tag => tag.Key.Kind).ThenBy(tag => tag.Name).ToArray();
+    }
+
+    internal bool CanEditWallpaperTags => !IsLoading && _classificationIndex is not null;
+
+    internal IReadOnlyList<ClassificationTag> WallpaperTagChoices() => _classificationIndex?.EditableTags().ToArray() ?? [];
+
+    internal IReadOnlyList<ClassificationTag> AutomaticWallpaperTags(WallpaperInfo wallpaper) =>
+        _classificationIndex?.GetAutomaticTags(wallpaper.ProjectJsonPath ?? "")
+            .Where(tag => WallpaperTagOverrides.CanEdit(tag.Key)).ToArray() ?? [];
+
+    internal bool HasWallpaperTagOverrides(WallpaperInfo wallpaper) =>
+        ClassificationFolderCover.IdentityOf(wallpaper) is { } identity && _wallpaperTagOverrides.ContainsKey(identity);
+
+    internal void SaveWallpaperTags(WallpaperInfo wallpaper, IReadOnlySet<FacetKey> original,
+        IReadOnlyDictionary<FacetKey, ClassificationTag> selected, bool reset)
+    {
+        if (!_tagOverridesReadable)
+            throw new InvalidDataException(UiText.Get("无法读取手动标签文件，请修复配置目录下的 classification.manual.json 后重试。"));
+        if (_classificationIndex is not { } index || ClassificationFolderCover.IdentityOf(wallpaper) is not { } identity
+            || wallpaper.ProjectJsonPath is not { } path || !_wallpapers.Contains(wallpaper))
+            throw new InvalidOperationException(UiText.Get("这张壁纸已不在当前壁纸库，请刷新后重试。"));
+
+        var previous = _wallpaperTagOverrides.GetValueOrDefault(identity);
+        var automatic = index.GetAutomaticTags(path);
+        // A concurrent metadata refresh can add or change an untouched tag while the editor is open.
+        var effective = reset ? selected.Values : index.GetTags(path)
+            .Where(tag => !original.Contains(tag.Key) || selected.ContainsKey(tag.Key))
+            .Concat(selected.Values.Where(tag => !original.Contains(tag.Key)));
+        var edits = WallpaperTagOverrides.FromSelection(automatic, reset ? null : previous, effective);
+        SaveWallpaperTagChanges(index, new Dictionary<string, WallpaperTagOverrides>(StringComparer.OrdinalIgnoreCase)
+        {
+            [identity] = edits
+        });
+    }
+
+    internal int AddWallpaperTags(IReadOnlyList<WallpaperInfo> wallpapers, IEnumerable<ClassificationTag> selection)
+    {
+        if (!_tagOverridesReadable)
+            throw new InvalidDataException(UiText.Get("无法读取手动标签文件。"));
+        if (!CanEditWallpaperTags || _classificationIndex is not { } index)
+            throw new InvalidOperationException(UiText.Get("壁纸库正在更新，请稍后重试。"));
+
+        var tags = selection.Where(tag => WallpaperTagOverrides.CanEdit(tag.Key)).DistinctBy(tag => tag.Key).ToArray();
+        if (tags.Length == 0) return 0;
+        var library = _wallpapers.ToHashSet();
+        var changes = new Dictionary<string, WallpaperTagOverrides>(StringComparer.OrdinalIgnoreCase);
+        foreach (var wallpaper in wallpapers)
+        {
+            if (ClassificationFolderCover.IdentityOf(wallpaper) is not { } identity
+                || wallpaper.ProjectJsonPath is not { } path || !library.Contains(wallpaper))
+                throw new InvalidOperationException(UiText.Get("所选壁纸已发生变化，请重新选择。"));
+            var effective = index.GetTags(path);
+            var existing = effective.Select(tag => tag.Key).ToHashSet();
+            if (tags.All(tag => existing.Contains(tag.Key))) continue;
+            changes[identity] = WallpaperTagOverrides.FromSelection(index.GetAutomaticTags(path),
+                _wallpaperTagOverrides.GetValueOrDefault(identity), effective.Concat(tags));
+        }
+        if (changes.Count > 0) SaveWallpaperTagChanges(index, changes);
+        return changes.Count;
+    }
+
+    private void SaveWallpaperTagChanges(ClassificationIndex index, Dictionary<string, WallpaperTagOverrides> changes)
+    {
+        var records = new Dictionary<string, WallpaperTagOverrides>(_wallpaperTagOverrides, StringComparer.OrdinalIgnoreCase);
+        foreach (var (identity, edits) in changes)
+        {
+            if (edits.IsEmpty) records.Remove(identity);
+            else records[identity] = edits;
+        }
+        _classificationStore.SaveTagOverrides(records);
+        _wallpaperTagOverrides = records;
+
+        foreach (var item in _wallpapers)
+            if (item.ProjectJsonPath is { } path && ClassificationFolderCover.IdentityOf(item) is { } identity
+                && changes.ContainsKey(identity))
+                index.ApplyTagOverrides(path, records.GetValueOrDefault(identity));
+        RefreshClassificationReviews();
+        FilterWallpapers();
+    }
+
+    private IEnumerable<string> Preferences(WallpaperInfo wallpaper, bool includeUnmarked = true)
+    {
+        if (wallpaper.IsFavorite) yield return LocalFavoriteLabel;
+        if (wallpaper.Category is { Length: > 0 } category && category != "All")
+            yield return $"手动分类：{category}";
+        foreach (string group in wallpaper.Groups ?? []) yield return ManualGroupPrefix + group;
+        if (wallpaper.WorkshopId is { } id && _enginePreferences.TryGetValue(id, out var settings))
+            foreach (string setting in settings) yield return setting;
+        if (includeUnmarked && !wallpaper.IsFavorite && wallpaper.Category is null or "" or "All"
+            && wallpaper.Groups is not { Count: > 0 }
+            && (wallpaper.WorkshopId is null || !_enginePreferences.ContainsKey(wallpaper.WorkshopId)))
+            yield return "无本地喜好标记";
+    }
+
+    // Keep saved folder, cover, and filter keys from WallpaperDock profiles.
+    private static string PreferenceKey(string label) => label == LocalFavoriteLabel ? "wallpaperdock 收藏" : TextKey.Normalize(label);
+
+    public async Task ImportClassificationRulesAsync(string json)
+    {
+        if (System.Text.Encoding.UTF8.GetByteCount(json) > ClassificationStore.MaxRuleBytes)
+            throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
+        var rules = await Task.Run(() => ClassificationRules.Parse(json));
+        await WithClassificationUpdateAsync(async () =>
+        {
+            await RebuildClassificationAsync(rules, _workshopCache, saveRules: true);
+            ClassificationNotice = null;
+            SetClassificationFilters([]);
+        });
+    }
+
+    public async Task<(int Known, int Named)> RefreshWorkshopAuthorsAsync(
+        IProgress<string> progress, CancellationToken cancellationToken, bool direct, bool currentResults)
+    {
+        var ids = (currentResults ? Wallpapers : _wallpapers)
+            .Select(wallpaper => wallpaper.WorkshopId).OfType<string>().Distinct().ToArray();
+        var cache = await Task.Run(_classificationStore.ReadWorkshopCache);
+        try
+        {
+            await SteamWorkshopCatalog.RefreshAsync(ids, cache, _classificationStore.SaveWorkshopCache,
+                progress, cancellationToken, direct);
+        }
+        finally
+        {
+            await WithClassificationUpdateAsync(async () =>
+            {
+                await RebuildClassificationAsync(_classificationRules, cache);
+                FilterWallpapers();
+            });
+        }
+        var authors = ids.Select(id => cache.Items.GetValueOrDefault(id)?.AuthorId).OfType<string>().ToArray();
+        return (authors.Length, authors.Count(id => !string.IsNullOrWhiteSpace(cache.Names.GetValueOrDefault(id))));
+    }
+
+    public async Task ExportClassificationDataAsync(string filePath, bool currentResults)
+    {
+        var inputs = (currentResults ? Wallpapers : _wallpapers)
+            .Where(wallpaper => wallpaper.WorkshopId != null && wallpaper.ProjectJsonPath != null)
+            .Select(wallpaper => IndexInput(wallpaper, _workshopCache)).ToArray();
+        var keywords = currentResults ? TitleKeywords.Collect(inputs.Select(item => TextKey.Normalize(item.Title)))
+            : _classificationIndex?.FrequentKeywords ?? [];
+        await using var stream = File.Create(filePath);
+        await ClassificationExchange.WriteAsync(stream, inputs, keywords, _classificationRules);
+    }
+}

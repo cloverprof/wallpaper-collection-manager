@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Application
+    x:Class="WallArchivist.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:local="using:WallArchivist"
+    xmlns:converters="using:WallArchivist.Converters"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+                <!-- Other merged dictionaries here -->
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Application theme color palettes (Light / Dark) -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <Color x:Key="BackgroundColor">#FFFFFFFF</Color>
+                    <Color x:Key="SurfaceColor">#FFF3F4F6</Color>
+                    <Color x:Key="PrimaryColor">#4F46E5</Color>
+                    <Color x:Key="TextPrimaryColor">#0F172A</Color>
+                    <Color x:Key="TextSecondaryColor">#475569</Color>
+                    <Color x:Key="WallpaperTitleColor">#0F172A</Color>
+                    <Color x:Key="BadgeTextColor">#FFFFFFFF</Color>
+                    <Color x:Key="ErrorColor">#F87171</Color>
+                    <Color x:Key="BorderColor">#1F374151</Color>
+
+                    <SolidColorBrush x:Key="BackgroundBrush" Color="{StaticResource BackgroundColor}" />
+                    <SolidColorBrush x:Key="ErrorBrush" Color="{StaticResource ErrorColor}" />
+                    <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource SurfaceColor}" />
+                    <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource PrimaryColor}" />
+                    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}" />
+                    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}" />
+                    <SolidColorBrush x:Key="WallpaperTitleBrush" Color="{StaticResource WallpaperTitleColor}" />
+                    <SolidColorBrush x:Key="TitleShadowBrush" Color="#66000000" />
+                    <SolidColorBrush x:Key="BadgeTextBrush" Color="{StaticResource BadgeTextColor}" />
+                    <SolidColorBrush x:Key="BorderBrush" Color="{StaticResource BorderColor}" />
+                    <SolidColorBrush x:Key="PrimaryActionForegroundBrush" Color="#FFFFFFFF" />
+                </ResourceDictionary>
+
+                <ResourceDictionary x:Key="Dark">
+                    <Color x:Key="BackgroundColor">#FF0B0B0B</Color>
+                    <Color x:Key="SurfaceColor">#FF121212</Color>
+                    <Color x:Key="PrimaryColor">#7C3AED</Color>
+                    <Color x:Key="TextPrimaryColor">#FFFFFFFF</Color>
+                    <Color x:Key="TextSecondaryColor">#D1D5DB</Color>
+                    <Color x:Key="WallpaperTitleColor">#FFFFFFFF</Color>
+                    <Color x:Key="BadgeTextColor">#FFFFFFFF</Color>
+                    <Color x:Key="ErrorColor">#F87171</Color>
+                    <Color x:Key="BorderColor">#30FFFFFF</Color>
+
+                    <SolidColorBrush x:Key="BackgroundBrush" Color="{StaticResource BackgroundColor}" />
+                    <SolidColorBrush x:Key="ErrorBrush" Color="{StaticResource ErrorColor}" />
+                    <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource SurfaceColor}" />
+                    <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource PrimaryColor}" />
+                    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}" />
+                    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}" />
+                    <SolidColorBrush x:Key="WallpaperTitleBrush" Color="{StaticResource WallpaperTitleColor}" />
+                    <SolidColorBrush x:Key="TitleShadowBrush" Color="#66000000" />
+                    <SolidColorBrush x:Key="BadgeTextBrush" Color="{StaticResource BadgeTextColor}" />
+                    <SolidColorBrush x:Key="BorderBrush" Color="{StaticResource BorderColor}" />
+                    <SolidColorBrush x:Key="PrimaryActionForegroundBrush" Color="#FFFFFFFF" />
+                </ResourceDictionary>
+
+                <ResourceDictionary x:Key="Default">
+                    <!-- Default to Light -->
+                    <Color x:Key="BackgroundColor">#FFFFFFFF</Color>
+                    <Color x:Key="SurfaceColor">#FFF3F4F6</Color>
+                    <Color x:Key="PrimaryColor">#4F46E5</Color>
+                    <Color x:Key="TextPrimaryColor">#0F172A</Color>
+                    <Color x:Key="TextSecondaryColor">#475569</Color>
+                    <Color x:Key="WallpaperTitleColor">#0F172A</Color>
+                    <Color x:Key="BadgeTextColor">#FFFFFFFF</Color>
+                    <Color x:Key="ErrorColor">#F87171</Color>
+                    <Color x:Key="BorderColor">#1F374151</Color>
+
+                    <SolidColorBrush x:Key="BackgroundBrush" Color="{StaticResource BackgroundColor}" />
+                    <SolidColorBrush x:Key="ErrorBrush" Color="{StaticResource ErrorColor}" />
+                    <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource SurfaceColor}" />
+                    <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource PrimaryColor}" />
+                    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}" />
+                    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}" />
+                    <SolidColorBrush x:Key="WallpaperTitleBrush" Color="{StaticResource WallpaperTitleColor}" />
+                    <SolidColorBrush x:Key="TitleShadowBrush" Color="#66000000" />
+                    <SolidColorBrush x:Key="BadgeTextBrush" Color="{StaticResource BadgeTextColor}" />
+                    <SolidColorBrush x:Key="BorderBrush" Color="{StaticResource BorderColor}" />
+                    <SolidColorBrush x:Key="PrimaryActionForegroundBrush" Color="#FFFFFFFF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
+            <!-- Fallback brushes for resources that may be referenced during XAML parsing. These ensure dialogs don't crash if theme resources aren't available yet. -->
+            <SolidColorBrush x:Key="ErrorBrush" Color="#F87171" />
+
+            <x:Double x:Key="AppFontSize">14</x:Double>
+
+            <!-- 转换器 -->
+            <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
+            <converters:StringEqualsConverter x:Key="StringEqualsConverter" />
+            <converters:CountToVisibilityConverter x:Key="CountToVisibilityConverter" />
+
+            <Style x:Key="MyLabel" TargetType="TextBlock">
+                <Setter Property="Foreground"
+                        Value="{ThemeResource TextPrimaryBrush}" />
+            </Style>
+
+            <Style x:Key="Action" TargetType="Button">
+                <Setter Property="FontSize"
+                        Value="{StaticResource AppFontSize}" />
+                <Setter Property="Padding"
+                        Value="14,10" />
+            </Style>
+
+            <Style x:Key="PrimaryAction"
+                   TargetType="Button"
+                   BasedOn="{StaticResource Action}">
+                <Setter Property="Background"
+                        Value="{ThemeResource PrimaryBrush}" />
+                <Setter Property="CornerRadius"
+                        Value="8" />
+                <Setter Property="Foreground"
+                        Value="{ThemeResource PrimaryActionForegroundBrush}" />
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

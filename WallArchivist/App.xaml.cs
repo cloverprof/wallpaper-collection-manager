@@ -1,0 +1,418 @@
+using Microsoft.UI.Dispatching;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Windows.AppLifecycle;
+using Microsoft.UI.Xaml.Navigation;
+using Microsoft.UI.Windowing;
+using System;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using WallArchivist.Services;
+using WallArchivist.ViewModels;
+using Windows.Graphics;
+
+namespace WallArchivist
+{
+    /// <summary>
+    /// Provides application-specific behavior to supplement the default Application class.
+    /// </summary>
+    public partial class App : Application
+    {
+        private Window window = Window.Current;
+        private IAutoHideService? _autoHideService;
+        private ITrayIconService? _trayIconService;
+        private DispatcherQueueTimer? _dockMemoryReleaseTimer;
+
+        private AppInstance? _instance;
+        private WindowMode? _windowMode;
+        private RectInt32? _normalWindowBounds;
+        private bool _windowedMaximized;
+        private bool _switchingWindowMode;
+        private bool _cleanedUp;
+
+        private enum WindowMode { Dock, Windowed, Fullscreen }
+
+        internal event EventHandler? WindowModeChanging;
+        internal event EventHandler? WindowModeChanged;
+        internal void OpenWindowedMode() => SetWindowMode(WindowMode.Windowed);
+        internal void OpenDockMode() => SetWindowMode(WindowMode.Dock);
+        internal bool IsDockEnabled => IsDockMode && _autoHideService?.IsRunning == true;
+
+        internal void CloseDockMode()
+        {
+            if (IsDockEnabled) ParkDock();
+        }
+
+        private void ParkDock()
+        {
+            _autoHideService?.Stop();
+            window.AppWindow.Hide();
+            SetDockPreviewsPaused(true);
+        }
+
+        private void SetDockPreviewsPaused(bool paused)
+        {
+            if (window.Content is Frame { Content: MainPage page }) page.SetWallpaperPreviewsPaused(paused);
+            _dockMemoryReleaseTimer?.Stop();
+            if (!paused) return;
+            if (_dockMemoryReleaseTimer is null)
+            {
+                _dockMemoryReleaseTimer = window.DispatcherQueue.CreateTimer();
+                _dockMemoryReleaseTimer.IsRepeating = false;
+                _dockMemoryReleaseTimer.Interval = TimeSpan.FromSeconds(2);
+                // Let Windows make inactive sidebar pages available to a foreground application.
+                _dockMemoryReleaseTimer.Tick += (_, _) => _ = EmptyWorkingSet(GetCurrentProcess());
+            }
+            _dockMemoryReleaseTimer.Start();
+        }
+
+        public void ToggleWindowMode() => SetWindowMode(IsDockMode ? WindowMode.Fullscreen : WindowMode.Dock);
+
+        /// <summary>
+        /// Gets the current <see cref="App"/> instance in use
+        /// </summary>
+        public static new App Current => (App)Application.Current;
+
+        /// <summary>
+        /// Gets the <see cref="IServiceProvider"/> instance to resolve application services.
+        /// </summary>
+        public IServiceProvider Services { get; }
+
+        /// <summary>
+        /// Gets the main window instance
+        /// </summary>
+        public Window MainWindow => window;
+        internal bool IsDockMode => _windowMode is null or WindowMode.Dock;
+        internal static string AppIconPath => Path.Combine(AppContext.BaseDirectory, "Assets", "Icons", "wallpaper-folder.ico");
+
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AllowSetForegroundWindow(uint processId);
+
+        /// <summary>
+        /// Initializes the singleton application object.  This is the first line of authored code
+        /// executed, and as such is the logical equivalent of main() or WinMain().
+        /// </summary>
+        public App()
+        {
+            UiText.Initialize();
+            this.InitializeComponent();
+            Services = ConfigureServices();
+
+            // Global exception capture for diagnosing startup crashes
+            this.UnhandledException += App_UnhandledException;
+            AppDomain.CurrentDomain.UnhandledException += CurrentDomain_UnhandledException;
+            TaskScheduler.UnobservedTaskException += TaskScheduler_UnobservedTaskException;
+        }
+
+        /// <summary>
+        /// Configures the services for the application.
+        /// </summary>
+        private static IServiceProvider ConfigureServices() 
+        {
+            var services = new ServiceCollection();
+
+            // Register services
+            services.AddSingleton<ISteamLibraryService, SteamLibraryService>();
+            services.AddSingleton<IWallpaperService, WallpaperEngineService>();
+            services.AddSingleton<IAutoHideService, AutoHideService>();
+            services.AddSingleton<IImageCacheService, ImageCacheService>();
+            services.AddSingleton<IMonitorService, MonitorService>();
+            services.AddSingleton<IColorService, ColorService>();
+            services.AddSingleton<IThemeService, ThemeService>();
+            services.AddSingleton<IFavoritesService, FavoritesService>();
+            services.AddSingleton<ITrayIconService, TrayIconService>();
+
+            // Register view models
+            services.AddSingleton<MainViewModel>();
+
+            return services.BuildServiceProvider();
+        }
+
+        /// <summary>
+        /// Invoked when the application is launched normally by the end user.  Other entry points
+        /// will be used such as when the application is launched to open a specific file.
+        /// </summary>
+        /// <param name="e">Details about the launch request and process.</param>
+        protected override async void OnLaunched(LaunchActivatedEventArgs e)
+        {
+            string[] args = Environment.GetCommandLineArgs();
+
+            string profilePath = Path.TrimEndingDirectorySeparator(LocalDataPaths.ProfileDirectory).ToUpperInvariant();
+            string profileKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profilePath)));
+            _instance = AppInstance.FindOrRegisterForKey(profileKey);
+            if (!_instance.IsCurrent)
+            {
+                AllowSetForegroundWindow(_instance.ProcessId);
+                await _instance.RedirectActivationToAsync(AppInstance.GetCurrent().GetActivatedEventArgs());
+                Exit();
+                return;
+            }
+
+            foreach (var text in UiText.XamlResources()) Resources[text.Key] = text.Value;
+            window ??= new Window();
+            window.Closed += (_, _) => Cleanup();
+            window.AppWindow.Closing += MainWindowClosing;
+            window.AppWindow.Changed += AppWindowChanged;
+            _instance.Activated += RedirectedActivation;
+            if (File.Exists(AppIconPath)) window.AppWindow.SetIcon(AppIconPath);
+
+            _autoHideService = Services.GetRequiredService<IAutoHideService>();
+            bool windowed = args.Contains("--windowed", StringComparer.OrdinalIgnoreCase);
+            bool fullscreen = args.Contains("--fullscreen", StringComparer.OrdinalIgnoreCase);
+            SetWindowMode(fullscreen ? WindowMode.Fullscreen : windowed ? WindowMode.Windowed : WindowMode.Dock, activate: false);
+
+            _trayIconService = Services.GetRequiredService<ITrayIconService>();
+            _trayIconService.Initialize(window);
+            _trayIconService.Show();
+
+            if (window.Content is not Frame rootFrame)
+            {
+                rootFrame = new Frame();
+                rootFrame.NavigationFailed += OnNavigationFailed;
+                window.Content = rootFrame;
+            }
+
+            Services.GetService<IThemeService>()?.ApplyThemeTo(rootFrame);
+            _ = rootFrame.Navigate(typeof(MainPage), e.Arguments);
+            window.Activate();
+        }
+
+        internal void ChangeLanguage(bool english)
+        {
+            if (UiText.IsEnglish == english) return;
+            UiText.SavePreference(english);
+            try
+            {
+                string profile = Path.TrimEndingDirectorySeparator(LocalDataPaths.ProfileDirectory);
+                if (profile.EndsWith('\\')) profile += "\\";
+                string mode = _windowMode switch
+                {
+                    WindowMode.Windowed => " --windowed",
+                    WindowMode.Fullscreen => " --fullscreen",
+                    _ => ""
+                };
+                var failure = AppInstance.Restart($"--profile \"{profile}\"{mode}");
+                throw new InvalidOperationException(UiText.Format($"无法重新打开应用。{failure}"));
+            }
+            catch
+            {
+                UiText.SavePreference(UiText.IsEnglish);
+                throw;
+            }
+        }
+
+        private void MainWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+        {
+            if (_cleanedUp) return;
+            args.Cancel = true;
+            if (IsDockMode) ParkDock();
+            else sender.Hide();
+        }
+
+        private void RedirectedActivation(object? sender, AppActivationArguments activation)
+        {
+            if (activation.Data is not Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs launch) return;
+            bool windowed = launch.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Any(arg => arg.Trim('"').Equals("--windowed", StringComparison.OrdinalIgnoreCase));
+            window.DispatcherQueue.TryEnqueue(() => SetWindowMode(windowed ? WindowMode.Windowed : WindowMode.Dock));
+        }
+
+        private void SetWindowMode(WindowMode mode, bool activate = true)
+        {
+            bool changed = _windowMode != mode;
+            if (changed || mode == WindowMode.Dock)
+            {
+                RememberWindowPlacement();
+                if (changed) WindowModeChanging?.Invoke(this, EventArgs.Empty);
+                _switchingWindowMode = true;
+                try
+                {
+                    _autoHideService?.Stop();
+                    if (mode != WindowMode.Dock && _windowMode == WindowMode.Dock
+                        && window.AppWindow.Presenter is OverlappedPresenter dockPresenter)
+                        dockPresenter.IsAlwaysOnTop = false;
+                    switch (mode)
+                    {
+                        case WindowMode.Dock:
+                            ConfigureWindowAsDock();
+                            _autoHideService?.Initialize(window, SetDockPreviewsPaused);
+                            _autoHideService?.Start();
+                            break;
+                        case WindowMode.Windowed:
+                            ConfigureWindowAsWindowed();
+                            break;
+                        case WindowMode.Fullscreen:
+                            window.AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+                            window.AppWindow.IsShownInSwitchers = false;
+                            window.Title = UiText.Format($"{AppIdentity.Name} · 全屏模式");
+                            break;
+                    }
+                    _windowMode = mode;
+                }
+                finally { _switchingWindowMode = false; }
+                if (changed) WindowModeChanged?.Invoke(this, EventArgs.Empty);
+            }
+            if (!activate) return;
+            SetDockPreviewsPaused(false);
+            if (window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+                presenter.Restore();
+            window.AppWindow.Show();
+            window.Activate();
+            if (window.Content is Frame { Content: MainPage page })
+                _ = page.RefreshClassificationOnOpenAsync();
+        }
+
+        private void AppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+        {
+            if (!_switchingWindowMode && (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange))
+                RememberWindowPlacement();
+        }
+
+        private void RememberWindowPlacement()
+        {
+            var appWindow = window.AppWindow;
+            if (_windowMode != WindowMode.Windowed || appWindow.Presenter is not OverlappedPresenter presenter
+                || presenter.State == OverlappedPresenterState.Minimized)
+                return;
+            _windowedMaximized = presenter.State == OverlappedPresenterState.Maximized;
+            if (_windowedMaximized) return;
+            var position = appWindow.Position;
+            var size = appWindow.Size;
+            _normalWindowBounds = new RectInt32(position.X, position.Y, size.Width, size.Height);
+        }
+
+        private double WindowScale()
+        {
+            uint dpi = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(window));
+            return dpi > 0 ? dpi / 96.0 : 1.0;
+        }
+
+        private void ConfigureWindowAsDock()
+        {
+            var area = DisplayArea.GetFromWindowId(window.AppWindow.Id, DisplayAreaFallback.Nearest);
+            var screen = area.WorkArea;
+            int width = Math.Min(screen.Width, (int)Math.Round(336 * WindowScale()));
+            var presenter = OverlappedPresenter.Create();
+            presenter.IsMinimizable = false;
+            presenter.IsMaximizable = false;
+            presenter.IsResizable = false;
+            presenter.IsAlwaysOnTop = true;
+            presenter.SetBorderAndTitleBar(false, false);
+            window.AppWindow.SetPresenter(presenter);
+            window.AppWindow.MoveAndResize(new RectInt32(screen.X + screen.Width - width, screen.Y, width, screen.Height), area);
+            window.AppWindow.IsShownInSwitchers = false;
+            window.Title = UiText.Format($"{AppIdentity.Name} · 分类侧栏");
+            if (window.SystemBackdrop is null)
+            {
+                try { window.SystemBackdrop = new Microsoft.UI.Xaml.Media.DesktopAcrylicBackdrop(); }
+                catch { window.SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop(); }
+            }
+        }
+
+        private void ConfigureWindowAsWindowed()
+        {
+            var area = _normalWindowBounds is { } saved
+                ? DisplayArea.GetFromRect(saved, DisplayAreaFallback.Nearest)
+                : DisplayArea.GetFromWindowId(window.AppWindow.Id, DisplayAreaFallback.Nearest);
+            var screen = area.WorkArea;
+            var origin = area.OuterBounds;
+            double scale = WindowScale();
+            int width = Math.Min(screen.Width, _normalWindowBounds?.Width ?? (int)Math.Round(1040 * scale));
+            int height = Math.Min(screen.Height, _normalWindowBounds?.Height ?? (int)Math.Round(760 * scale));
+            int x = _normalWindowBounds is { } bounds ? bounds.X - origin.X : screen.X + (screen.Width - width) / 2;
+            int y = _normalWindowBounds is { } placement ? placement.Y - origin.Y : screen.Y + (screen.Height - height) / 2;
+            x = Math.Clamp(x, screen.X, screen.X + screen.Width - width);
+            y = Math.Clamp(y, screen.Y, screen.Y + screen.Height - height);
+            window.AppWindow.SetPresenter(AppWindowPresenterKind.Default);
+            var presenter = window.AppWindow.Presenter as OverlappedPresenter;
+            presenter?.SetBorderAndTitleBar(true, true);
+            window.SetTitleBar(null);
+            window.ExtendsContentIntoTitleBar = false;
+            if (AppWindowTitleBar.IsCustomizationSupported()) window.AppWindow.TitleBar.ResetToDefault();
+            if (presenter is { State: not OverlappedPresenterState.Restored }) presenter.Restore();
+            window.AppWindow.IsShownInSwitchers = true;
+            window.SystemBackdrop = null;
+            window.Title = AppIdentity.Name;
+            window.AppWindow.MoveAndResize(new RectInt32(x, y, width, height), area);
+            _normalWindowBounds = new RectInt32(x + origin.X, y + origin.Y, width, height);
+            if (_windowedMaximized) presenter?.Maximize();
+        }
+
+        /// <summary>
+        /// Invoked when Navigation to a certain page fails
+        /// </summary>
+        /// <param name="sender">The Frame which failed navigation</param>
+        /// <param name="e">Details about the navigation failure</param>
+        void OnNavigationFailed(object sender, NavigationFailedEventArgs e)
+        {
+            throw new Exception("Failed to load Page " + e.SourcePageType.FullName);
+        }
+
+        /// <summary>
+        /// Clean up resources when the application exits
+        /// </summary>
+        public void Cleanup()
+        {
+            if (_cleanedUp) return;
+            _cleanedUp = true;
+            window.AppWindow.Changed -= AppWindowChanged;
+            if (_instance is { IsCurrent: true })
+            {
+                _instance.Activated -= RedirectedActivation;
+                _instance.UnregisterKey();
+            }
+            // Stop auto-hide service
+            _autoHideService?.Stop();
+            _dockMemoryReleaseTimer?.Stop();
+
+            // Clean up tray icon service
+            _trayIconService?.Dispose();
+
+            // 修复：ThemeService 实现了 IDisposable（订阅了 UISettings.ColorValuesChanged），
+            // 但 Cleanup 从未调用其 Dispose，导致系统主题变化回调在应用退出后仍被持有。
+            var themeService = Services.GetService<IThemeService>();
+            themeService?.Dispose();
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern nint GetCurrentProcess();
+
+        [DllImport("kernel32.dll", EntryPoint = "K32EmptyWorkingSet")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool EmptyWorkingSet(nint process);
+
+        private void App_UnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+        {
+            try
+            {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "CrashLog_UnhandledException.txt"), e.Exception.ToString());
+            }
+            catch { }
+        }
+
+        private void CurrentDomain_UnhandledException(object sender, System.UnhandledExceptionEventArgs e)
+        {
+            try
+            {
+                var ex = e.ExceptionObject as Exception;
+                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "CrashLog_CurrentDomain.txt"), ex?.ToString() ?? "null");
+            }
+            catch { }
+        }
+
+        private void TaskScheduler_UnobservedTaskException(object sender, System.Threading.Tasks.UnobservedTaskExceptionEventArgs e)
+        {
+            try
+            {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "CrashLog_TaskScheduler.txt"), e.Exception.ToString());
+            }
+            catch { }
+        }
+    }
+}

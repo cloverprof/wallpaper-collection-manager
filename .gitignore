@@ -82,7 +82,7 @@ publish/
 
 # 安装配置和输出
 Output/
-WallpaperDock.iss
+WallArchivist.iss
 
 # 本地化文件
 *.xlf
@@ -94,7 +94,7 @@ WallpaperDock.iss
 # 其他临时文件
 *.cache
 *.manifest
-!WallpaperDockWinUI/app.manifest
+!WallArchivist/app.manifest
 *.local
 WallArchivist.profile.txt
 classification.manual.json

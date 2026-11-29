@@ -1,6 +1,6 @@
 # WallArchivist
 
-WallArchivist is a Windows companion for Wallpaper Engine. Find Workshop wallpapers by series, character, creator, or scenery. Organize them into sets and send them to playlists.
+WallArchivist is a Windows companion for Wallpaper Engine. It builds on WallpaperDock’s sidebar and wallpaper switching. It adds folder classification, AI rules, wallpaper sets, batch actions, playlist editing, and a bilingual interface.
 
 [Download for Windows x64](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest) · [简体中文](../README.md) · [AI classification guide](AI-Classification.md)
 

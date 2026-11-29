@@ -1,0 +1,405 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Page
+    x:Class="WallArchivist.Views.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:WallArchivist.Views">
+    <Page.Content>
+        <Grid x:Name="MainGrid" Background="Transparent">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Grid x:Name="CategoryBar" Grid.Row="0" Padding="16,8,16,8" ColumnSpacing="8"
+                  SizeChanged="CategoryBar_SizeChanged" DoubleTapped="ClassificationNavigation_DoubleTapped">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <ToggleButton x:Name="ClassificationToggle" Content="{StaticResource Text_Folders}" Height="34" Padding="8,0" CornerRadius="8"
+                                  Click="ClassificationToggle_Click" AutomationProperties.Name="{StaticResource Text_Folders}"
+                                  ToolTipService.ToolTip="{StaticResource Text_ShowOrHideFoldersBrowseByWork}" />
+                    <ToggleButton x:Name="WallpaperSetsToggle" Content="{StaticResource Text_WallpaperSets}" Height="34" Padding="8,0" CornerRadius="8"
+                                  Click="WallpaperSetsToggle_Click" AutomationProperties.Name="{StaticResource Text_WallpaperSets}"
+                                  ToolTipService.ToolTip="{StaticResource Text_OpenYourWallpaperSetsToCreateFolders}" />
+                </StackPanel>
+
+                <Grid x:Name="SearchBar" Grid.Column="1" ColumnSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="SearchBox" PlaceholderText="{StaticResource Text_SearchWallpapersOrCategories}" Height="34" MinWidth="0"
+                             VerticalContentAlignment="Center" CornerRadius="8"
+                             AutomationProperties.Name="{StaticResource Text_SearchWallpapersOrCategories}" />
+                    <Button x:Name="MicrophoneButton" Grid.Column="1" Width="34" Height="34" Padding="0"
+                            CornerRadius="8" ToolTipService.ToolTip="{StaticResource Text_VoiceSearch}" AutomationProperties.Name="{StaticResource Text_VoiceSearch}">
+                        <SymbolIcon x:Name="VoiceIcon" Symbol="Microphone" />
+                    </Button>
+                </Grid>
+
+                <StackPanel x:Name="BrowseOptions" Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <DropDownButton x:Name="AgeRatingButton" Content="{StaticResource Text_AgeRating}" Height="34" Padding="8,0" CornerRadius="8"
+                                        AutomationProperties.Name="{StaticResource Text_AgeRating}"
+                                        ToolTipService.ToolTip="{StaticResource Text_ChooseAgeRatingsOrTurnOnG}">
+                            <DropDownButton.Flyout>
+                                <Flyout x:Name="AgeRatingFlyout" Placement="BottomEdgeAlignedLeft">
+                                    <StackPanel MinWidth="218" Spacing="8">
+                                        <StackPanel Spacing="2">
+                                            <CheckBox x:Name="EveryoneRating" Content="{StaticResource Text_EveryoneG}" MinWidth="0" />
+                                            <CheckBox x:Name="GuidanceRating" Content="{StaticResource Text_ParentalGuidancePG13}" MinWidth="0" />
+                                            <CheckBox x:Name="MatureRating" Content="{StaticResource Text_MatureR18}" MinWidth="0" />
+                                            <CheckBox x:Name="UnknownRating" Content="{StaticResource Text_UnknownRating}" MinWidth="0"
+                                                      ToolTipService.ToolTip="{StaticResource Text_ShowWallpapersWithoutAKnownRating}" />
+                                        </StackPanel>
+                                        <Border Height="1" Background="{ThemeResource BorderBrush}" />
+                                        <ToggleButton x:Name="SceneryModeToggle" Content="{StaticResource Text_GRatedSceneryOnly}"
+                                                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                      Checked="SceneryModeToggle_Changed" Unchecked="SceneryModeToggle_Changed"
+                                                      ToolTipService.ToolTip="{StaticResource Text_ShowGRatedWallpapersWithAScenery}" />
+                                        <Grid ColumnSpacing="4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="SceneryShortcutButton" Content="{StaticResource Text_SetShortcut}" Click="SceneryShortcutButton_Click"
+                                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                                            <Button x:Name="ClearSceneryShortcutButton" Grid.Column="1" Content="{StaticResource Text_Clear}"
+                                                    IsEnabled="False" Click="ClearSceneryShortcutButton_Click"
+                                                    AutomationProperties.Name="{StaticResource Text_ClearGRatedSceneryShortcut}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Flyout>
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
+                        <ToggleButton x:Name="MissingCharacterToggle" Height="34" Padding="8,0" CornerRadius="8"
+                                      Click="MissingCharacterToggle_Click" AutomationProperties.Name="{StaticResource Text_MissingCharacterTags}"
+                                      ToolTipService.ToolTip="{StaticResource Text_ShowWallpapersWithAWorkTagAnd}">
+                            <StackPanel Orientation="Horizontal">
+                                <SymbolIcon x:Name="MissingCharacterIcon" Symbol="Contact" Visibility="Collapsed" />
+                                <TextBlock x:Name="MissingCharacterLabel" Text="{StaticResource Text_MissingCharacterTags}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </ToggleButton>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <Button x:Name="GallerySortButton" Height="34" Padding="8,0" CornerRadius="8"
+                                Click="GallerySortButton_Click" AutomationProperties.Name="{StaticResource Text_Sort}"
+                                ToolTipService.ToolTip="{StaticResource Text_SortByFolderSizeNameOrSteam}">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <Grid Width="16" Height="16" VerticalAlignment="Center">
+                                    <Viewbox x:Name="GallerySortIcon" Stretch="Uniform">
+                                        <SymbolIcon Symbol="Sort" />
+                                    </Viewbox>
+                                    <ProgressRing x:Name="GallerySortProgress" Width="16" Height="16"
+                                                  IsActive="False" Visibility="Collapsed" />
+                                </Grid>
+                                <TextBlock x:Name="GallerySortLabel" Text="{StaticResource Text_Sort}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="GalleryViewsButton" Height="34" Padding="8,0" CornerRadius="8"
+                                Click="GalleryViewsButton_Click" AutomationProperties.Name="{StaticResource Text_SavedViews}"
+                                ToolTipService.ToolTip="{StaticResource Text_SaveTheCurrentFolderFiltersAndSort}">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <SymbolIcon Symbol="View" />
+                                <TextBlock x:Name="GalleryViewsLabel" Text="{StaticResource Text_SavedViews}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+
+                <Grid x:Name="LibraryActions" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,0" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <ToggleButton x:Name="BatchOperationsButton" Height="34" Padding="8,0" CornerRadius="8"
+                                          Click="BatchOperationsButton_Click" AutomationProperties.Name="{StaticResource Text_MultiSelect}"
+                                          ToolTipService.ToolTip="{StaticResource Text_SelectMultipleWallpapersForBulkActionsOr}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <SymbolIcon Symbol="SelectAll" />
+                                    <TextBlock x:Name="BatchOperationsLabel" Text="{StaticResource Text_MultiSelect}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </ToggleButton>
+                            <Button x:Name="GalleryNamingButton" Height="34" Padding="8,0" CornerRadius="8"
+                                    Click="GalleryNamingButton_Click" AutomationProperties.Name="{StaticResource Text_BatchRename}"
+                                    ToolTipService.ToolTip="{StaticResource Text_GenerateDisplayNamesFromTagsReviewThe}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <SymbolIcon Symbol="Rename" />
+                                    <TextBlock x:Name="GalleryNamingLabel" Text="{StaticResource Text_BatchRename}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ClassificationDataButton" Height="34" Padding="8,0" CornerRadius="8"
+                                    AutomationProperties.Name="{StaticResource Text_RulesData}"
+                                    ToolTipService.ToolTip="{StaticResource Text_ManageClassificationRulesWorkshopDataAndConfiguration}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <SymbolIcon Symbol="Document" />
+                                    <TextBlock x:Name="ClassificationDataLabel" Text="{StaticResource Text_RulesData}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem Text="{StaticResource Text_ViewOrEditRules}" Click="ClassificationEdit_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_OpenTheCurrentRulesToViewOr}" />
+                                        <MenuFlyoutItem Text="{StaticResource Text_ImportClassificationRules}" Click="ClassificationImport_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_ChooseARulesJSONFileAndReview}" />
+                                        <MenuFlyoutItem Text="{StaticResource Text_ExportAIClassificationData}" Click="ClassificationExport_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_SaveWorkshopTitlesTagsAndRulesFor}" />
+                                        <MenuFlyoutItem x:Name="ClassificationRestoreHiddenAction" Text="{StaticResource Text_RestoreHiddenCategories}"
+                                                        IsEnabled="False" Click="ClassificationRestoreHidden_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_ChooseHiddenFoldersToShowAgain}" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem x:Name="ClassificationAuthorsAction" Text="{StaticResource Text_FetchWorkshopAuthorsFromSteam}"
+                                                        Click="ClassificationAuthors_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_FetchWorkshopAuthorsAndTagsFromSteam}" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="{StaticResource Text_ExportConfigurationBackup}" Click="LibraryBackupExport_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_SaveRulesFolderSettingsAndPreferencesTo}" />
+                                        <MenuFlyoutItem Text="{StaticResource Text_RestoreFromBackup}" Click="LibraryBackupRestore_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_ChooseABackupAndReviewItBefore}" />
+                                        <MenuFlyoutItem Text="{StaticResource Text_CompareSimilarWallpapers}" Click="SimilarWallpapers_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_FindSimilarWallpaperPreviewsAndCompareThem}" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                        </StackPanel>
+                        <StackPanel x:Name="SubscriptionActions" Orientation="Horizontal" Spacing="4">
+                            <Button x:Name="CheckWorkshopButton" Height="34" Padding="8,0" CornerRadius="8"
+                                    Click="CheckWorkshopButton_Click" AutomationProperties.Name="{StaticResource Text_CheckSubscriptions}"
+                                    ToolTipService.ToolTip="{StaticResource Text_CheckForNewDownloadsFromSteamSuggest}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <Grid Width="16" Height="16" VerticalAlignment="Center">
+                                        <Viewbox x:Name="CheckWorkshopIcon" Stretch="Uniform">
+                                            <SymbolIcon Symbol="Refresh" />
+                                        </Viewbox>
+                                        <ProgressRing x:Name="CheckWorkshopProgress" Width="16" Height="16"
+                                                      IsActive="False" Visibility="Collapsed" />
+                                    </Grid>
+                                    <TextBlock x:Name="CheckWorkshopLabel" Text="{StaticResource Text_CheckSubscriptions}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <ToggleButton x:Name="PendingReviewButton" Height="34" Padding="8,0" CornerRadius="8"
+                                          Checked="PendingReviewButton_Changed" Unchecked="PendingReviewButton_Changed"
+                                          AutomationProperties.Name="{StaticResource Text_ReviewTags}"
+                                          ToolTipService.ToolTip="{StaticResource Text_ReviewSuggestedTagsForNewlySubscribedWallpapers}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <Grid Width="16" Height="16" VerticalAlignment="Center">
+                                        <Viewbox Stretch="Uniform"><SymbolIcon Symbol="List" /></Viewbox>
+                                        <Ellipse x:Name="PendingReviewDot" Width="6" Height="6" HorizontalAlignment="Right"
+                                                 VerticalAlignment="Top" Fill="{ThemeResource SystemFillColorCriticalBrush}"
+                                                 Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
+                                    </Grid>
+                                    <TextBlock x:Name="PendingReviewLabel" Text="{StaticResource Text_ReviewTags}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </ToggleButton>
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                        <Button x:Name="SchedulePlayButton" Height="34" Padding="8,0" CornerRadius="8"
+                                Click="SchedulePlayButton_Click" AutomationProperties.Name="{StaticResource Text_PlaylistsAndTimedPlayback}"
+                                ToolTipService.ToolTip="{StaticResource Text_ManagePlaylistsAndTimedWallpaperChanges}">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <SymbolIcon Symbol="Play" />
+                                <TextBlock x:Name="SchedulePlayLabel" Text="{StaticResource Text_Playlists}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="OpenWallpaperEngineButton" Height="34" Padding="8,0" CornerRadius="8"
+                                Click="OpenWallpaperEngineButton_Click" AutomationProperties.Name="{StaticResource Text_OpenWallpaperEngine}"
+                                ToolTipService.ToolTip="{StaticResource Text_SwitchToTheWallpaperEngineWindow}">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <FontIcon Glyph="&#xE8A7;" FontSize="16" />
+                                <TextBlock x:Name="WallpaperEngineLabel" Text="Wallpaper Engine" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <TextBlock x:Name="PlaybackStatusText" Margin="4,0,0,0" VerticalAlignment="Center" MaxWidth="136"
+                                   Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Grid>
+
+                <StackPanel x:Name="WindowActions" Grid.Row="1" Grid.Column="2" Margin="0,6,0,0"
+                            HorizontalAlignment="Right" Orientation="Horizontal" Spacing="4">
+                    <Button x:Name="SettingsButton" Width="34" Height="34" Padding="0" CornerRadius="8"
+                            Click="SettingsButton_Click" AutomationProperties.Name="{StaticResource Text_Settings}" ToolTipService.ToolTip="{StaticResource Text_Settings}">
+                        <SymbolIcon Symbol="Setting" />
+                    </Button>
+                    <Button x:Name="WindowModeButton" Width="34" Height="34" Padding="0" CornerRadius="8"
+                            Click="WindowModeButton_Click">
+                        <FontIcon x:Name="WindowModeIcon" Glyph="&#xE8A7;" FontSize="16" />
+                    </Button>
+                    <Button x:Name="CloseSidebarButton" Width="34" Height="34" Padding="0" CornerRadius="8"
+                            Click="CloseSidebar_Click" Visibility="Collapsed" AutomationProperties.Name="{StaticResource Text_CloseSidebar}"
+                            ToolTipService.ToolTip="{StaticResource Text_HideTheSidebarReopenItFromThe}">
+                        <SymbolIcon Symbol="Cancel" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <Border Grid.Row="0" VerticalAlignment="Bottom" Height="1" Background="{ThemeResource BorderBrush}"
+                    Opacity="0.5" Margin="12,0" IsHitTestVisible="False" />
+            <Grid x:Name="LibrarySurface" Grid.Row="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border x:Name="ClassificationPanel" Visibility="Collapsed" Margin="16,0,16,6"
+                        BorderBrush="{ThemeResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,5,0,6"
+                        DoubleTapped="ClassificationNavigation_DoubleTapped">
+                    <StackPanel Spacing="4">
+                        <Grid x:Name="ClassificationToolbar" ColumnSpacing="8" SizeChanged="ClassificationToolbar_SizeChanged">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="ClassificationUp" Width="34" Height="34" Padding="0" CornerRadius="8"
+                                        Click="ClassificationUp_Click" ToolTipService.ToolTip="{StaticResource Text_GoToTheParentCategory}"
+                                        AutomationProperties.Name="{StaticResource Text_UpOneLevel}">
+                                    <SymbolIcon Symbol="Up" />
+                                </Button>
+                                <BreadcrumbBar x:Name="ClassificationBreadcrumb" Grid.Column="1" VerticalAlignment="Center"
+                                               ItemClicked="ClassificationBreadcrumb_ItemClicked" AutomationProperties.Name="{StaticResource Text_FolderPath}">
+                                    <BreadcrumbBar.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" MaxWidth="180" TextTrimming="CharacterEllipsis" />
+                                        </DataTemplate>
+                                    </BreadcrumbBar.ItemTemplate>
+                                </BreadcrumbBar>
+                            </Grid>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Grid VerticalAlignment="Center">
+                                    <TextBlock x:Name="ClassificationSummary" FontSize="12"
+                                               Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
+                                    <TextBlock x:Name="ClassificationCompactSummary" FontSize="12" Visibility="Collapsed"
+                                               Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
+                                </Grid>
+                                <HyperlinkButton x:Name="ClassificationJumpToWallpapers" Visibility="Collapsed"
+                                                 Foreground="{ThemeResource TextPrimaryBrush}" Padding="4,0"
+                                                 Click="ClassificationJumpToWallpapers_Click"
+                                                 ToolTipService.ToolTip="{StaticResource Text_JumpToWallpapersShownAtThisLevel}" />
+                            </StackPanel>
+                            <Grid x:Name="ClassificationControls" Grid.Column="2" ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="ClassificationKind" MinWidth="84" Height="34" PlaceholderText="{StaticResource Text_GroupBy}"
+                                          SelectionChanged="ClassificationKind_SelectionChanged"
+                                          AutomationProperties.Name="{StaticResource Text_GroupSubfoldersBy}"
+                                          ToolTipService.ToolTip="{StaticResource Text_ChooseHowToGroupSubfolders}" />
+                                <TextBox x:Name="ClassificationFolderSearch" Grid.Column="1" Width="216" MinWidth="0" Height="34" CornerRadius="8"
+                                         PlaceholderText="{StaticResource Text_SearchCurrentFolder}" TextChanged="ClassificationFolderSearch_TextChanged"
+                                         AutomationProperties.Name="{StaticResource Text_SearchCurrentFolder}" />
+                                <Button x:Name="ClassificationShowWallpapers" Grid.Column="2" Content="{StaticResource Text_AllWallpapers}"
+                                        Height="34" Padding="8,0" CornerRadius="8" Click="ClassificationShowWallpapers_Click"
+                                        ToolTipService.ToolTip="{StaticResource Text_BrowseAllWallpapersInThisCategoryAnd}" />
+                            </Grid>
+                        </Grid>
+                        <TextBlock x:Name="ClassificationNoticeText" TextWrapping="Wrap" Visibility="Collapsed"
+                                   Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                </Border>
+                <Border x:Name="PendingReviewPanel" Visibility="Collapsed" Margin="16,0,16,8"
+                        BorderBrush="{ThemeResource BorderBrush}" BorderThickness="0,1,0,1" Padding="0,10"
+                        DoubleTapped="ClassificationNavigation_DoubleTapped">
+                    <StackPanel Spacing="8">
+                        <TextBlock x:Name="PendingReviewSummary" FontWeight="SemiBold" TextWrapping="Wrap"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <TextBlock x:Name="PendingReviewInstructions" Text="{StaticResource Text_SelectAWallpaperToReviewEditOr}" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextSecondaryBrush}" />
+                        <TextBlock x:Name="PendingReviewFeedback" TextWrapping="Wrap" Visibility="Collapsed"
+                                   Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="SceneryModePanel" Visibility="Collapsed" Margin="16,0,16,8"
+                        BorderBrush="{ThemeResource BorderBrush}" BorderThickness="0,1,0,1" Padding="0,8"
+                        DoubleTapped="ClassificationNavigation_DoubleTapped">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{StaticResource Text_GRatedSceneryOnly}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <Button Grid.Column="1" Content="{StaticResource Text_ExitMode}" Click="ExitSceneryMode_Click"
+                                ToolTipService.ToolTip="{StaticResource Text_ExitGRatedSceneryToRestoreYour}" />
+                    </Grid>
+                </Border>
+
+                <!-- 批量工具栏 (默认隐藏) -->
+                <Grid x:Name="BatchToolbarContainer" Grid.Row="1" Visibility="Collapsed">
+                    <!-- 批量工具栏将在这里动态创建 -->
+                </Grid>
+
+                <!-- 壁纸列表 -->
+                <ProgressRing x:Name="LoadingRing" Grid.Row="2" Width="36" Height="36" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Visible" />
+
+                <GridView x:Name="WallpaperList" Grid.Row="2" IsItemClickEnabled="True" SelectionMode="None" Visibility="Collapsed"
+                          Padding="12,4,12,12" SizeChanged="WallpaperList_SizeChanged"
+                          ContextRequested="Gallery_ContextRequested" DoubleTapped="Gallery_DoubleTapped"
+                          AutomationProperties.Name="{StaticResource Text_WallpapersAndFolders}" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <GridView.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsWrapGrid Orientation="Horizontal" ItemWidth="212" ItemHeight="180" />
+                        </ItemsPanelTemplate>
+                    </GridView.ItemsPanel>
+                    <GridView.ItemContainerStyle>
+                        <Style TargetType="GridViewItem">
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="4" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                            <Setter Property="CornerRadius" Value="8" />
+                        </Style>
+                    </GridView.ItemContainerStyle>
+                    <GridView.ItemTemplate>
+                        <DataTemplate x:DataType="views:WallpaperGalleryEntry">
+                            <views:WallpaperItem Entry="{x:Bind}" />
+                        </DataTemplate>
+                    </GridView.ItemTemplate>
+                </GridView>
+
+                <!-- 空状态：图标 + 文字 + 副文案 -->
+                <StackPanel x:Name="EmptyText" Grid.Row="2" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                    <Viewbox Width="48" Height="48">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="M3,5 L21,5 A1,1 0 0 1 22,6 L22,18 A1,1 0 0 1 21,19 L3,19 A1,1 0 0 1 2,18 L2,6 A1,1 0 0 1 3,5 Z"
+                                  Stroke="{ThemeResource TextSecondaryBrush}" StrokeThickness="1.2" Fill="Transparent" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            <Path Data="M3,17 L9,11 L13,15 L17,11 L21,15"
+                                  Stroke="{ThemeResource TextSecondaryBrush}" StrokeThickness="1.2" Fill="Transparent" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                            <Ellipse Canvas.Left="16.5" Canvas.Top="7.5" Width="2.4" Height="2.4" Fill="{ThemeResource TextSecondaryBrush}"/>
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock x:Name="GalleryEmptyTitle" Text="{StaticResource Text_NoWallpapersFound}" FontSize="16" FontWeight="SemiBold"
+                               Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock x:Name="GalleryEmptyHint" Text="{StaticResource Text_CheckTheSteamWorkshopPathOrChange}" FontSize="12"
+                               TextWrapping="Wrap" TextAlignment="Center" Margin="16,0"
+                               Foreground="{ThemeResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+            <Border x:Name="WallpaperSetsHost" Grid.Row="1" Visibility="Collapsed" />
+        </Grid>
+    </Page.Content>
+</Page>

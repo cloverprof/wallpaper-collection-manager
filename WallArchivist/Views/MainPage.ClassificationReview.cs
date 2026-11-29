@@ -1,0 +1,109 @@
+using Microsoft.UI.Xaml.Automation;
+using WallArchivist.Services;
+
+namespace WallArchivist.Views;
+
+public sealed partial class MainPage
+{
+    private bool _checkingWorkshop;
+    private bool _showingPendingReviews;
+    private bool _classificationOpenBeforeReview;
+    private string? _pendingReviewFeedback;
+
+    private async void CheckWorkshopButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_checkingWorkshop || ViewModel.IsLoading) return;
+        _checkingWorkshop = true;
+        UpdateWorkshopCheckButton();
+        string message;
+        try
+        {
+            int added = await ViewModel.CheckNewSubscriptionsAsync();
+            message = added == 0 ? UiText.Get("没有新订阅的壁纸。") : UiText.Format($"已将 {added:N0} 张新壁纸加入待确认分类。");
+        }
+        catch (Exception error) when (IsClassificationError(error) || error is InvalidOperationException)
+        {
+            message = UiText.Format($"检查失败。{error.Message}");
+        }
+        finally
+        {
+            _checkingWorkshop = false;
+            UpdateWorkshopCheckButton();
+        }
+        if (_showingPendingReviews)
+        {
+            _pendingReviewFeedback = message;
+            UpdateUI();
+        }
+        else ShowToastNotification(UiText.Get("检查新订阅"), message);
+    }
+
+    private void UpdateWorkshopCheckButton()
+    {
+        CheckWorkshopButton.IsEnabled = !_checkingWorkshop && !ViewModel.IsLoading;
+        CheckWorkshopIcon.Visibility = _checkingWorkshop ? Visibility.Collapsed : Visibility.Visible;
+        CheckWorkshopProgress.Visibility = _checkingWorkshop ? Visibility.Visible : Visibility.Collapsed;
+        CheckWorkshopProgress.IsActive = _checkingWorkshop;
+    }
+
+    private void PendingReviewButton_Changed(object sender, RoutedEventArgs e)
+    {
+        bool visible = PendingReviewButton.IsChecked == true;
+        if (visible == _showingPendingReviews) return;
+        SetPendingReviewsVisible(visible);
+        UpdateUI(resetScroll: true);
+    }
+
+    private void SetPendingReviewsVisible(bool visible)
+    {
+        if (_showingPendingReviews == visible) return;
+        if (visible)
+        {
+            if (_isBatchMode) SetBatchMode(false);
+            _classificationOpenBeforeReview = ClassificationPanel.Visibility == Visibility.Visible;
+            _pendingReviewFeedback = null;
+        }
+        _showingPendingReviews = visible;
+        PendingReviewButton.IsChecked = visible;
+        PendingReviewPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        bool classificationOpen = !visible && _classificationOpenBeforeReview;
+        ClassificationToggle.IsChecked = classificationOpen;
+        ClassificationPanel.Visibility = classificationOpen ? Visibility.Visible : Visibility.Collapsed;
+        UpdateToolbarLayout();
+    }
+
+    private void UpdatePendingReviewControls(int visibleCount)
+    {
+        UpdateWorkshopCheckButton();
+        int count = ViewModel.PendingReviewCount;
+        PendingReviewDot.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        string summary = count == 0 ? UiText.Get("暂无待确认壁纸") : UiText.Format($"{count:N0} 张待确认");
+        string description = _showingPendingReviews ? UiText.Get("关闭待确认列表，返回之前浏览的壁纸库。")
+            : UiText.Format($"查看新订阅的标签建议，逐张修改或确认。{summary}。");
+        AutomationProperties.SetHelpText(PendingReviewButton, description);
+        ToolTipService.SetToolTip(PendingReviewButton, description);
+        if (!_showingPendingReviews) return;
+
+        PendingReviewSummary.Text = ViewModel.IsLoading ? UiText.Get("正在读取待确认记录…")
+            : visibleCount < count ? UiText.Format($"{summary} · 显示 {visibleCount:N0} 张") : summary;
+        PendingReviewSummary.Visibility = count > 0 || ViewModel.IsLoading ? Visibility.Visible : Visibility.Collapsed;
+        PendingReviewInstructions.Visibility = visibleCount > 0 && !ViewModel.IsLoading ? Visibility.Visible : Visibility.Collapsed;
+        string? message = ViewModel.ClassificationReviewNotice ?? _pendingReviewFeedback;
+        PendingReviewFeedback.Text = message ?? "";
+        PendingReviewFeedback.Visibility = message is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private async Task OpenWallpaperReviewAsync(WallpaperInfo wallpaper)
+    {
+        if (_editingClassification || !ViewModel.CanReviewClassification || XamlRoot is not { } root) return;
+        if (ViewModel.ReviewRevisionOf(wallpaper) is not { } revision) return;
+        _editingClassification = true;
+        try { await new ClassificationTagEditor(ViewModel, wallpaper, root, revision).ShowAsync(); }
+        finally
+        {
+            _editingClassification = false;
+            UpdateUI();
+        }
+    }
+
+}

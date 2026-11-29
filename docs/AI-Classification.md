@@ -20,7 +20,7 @@ For example, `Stella Sora` and `星塔旅人` refer to the same work. `GPT` and 
 
 ## Reuse and add keywords
 
-In the portable package, `Assets/ClassificationRules.json` contains the starter work, character, and scenery rules. In source, the file is at `WallpaperDockWinUI/Assets/ClassificationRules.json`. If the user has a local rules file, the export carries those current rules.
+In the portable package, `Assets/ClassificationRules.json` contains the starter work, character, and scenery rules. In source, the file is at `WallArchivist/Assets/ClassificationRules.json`. If the user has a local rules file, the export carries those current rules.
 
 - Use one stable ID for each work and character. Add spelling variants and translations to `aliases`.
 - Set `requiresWork: true` when a character name needs an established work. Set `matchWholeWords: true` for a short name that needs word boundaries.

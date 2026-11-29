@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\WallArchivist\Classification\*.cs" Link="Classification\%(Filename)%(Extension)" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperEngineService.cs" Link="WallpaperEngineService.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperContentRatings.cs" Link="WallpaperContentRatings.cs" />
+    <Compile Include="..\..\WallArchivist\Services\SteamLibraryService.cs" Link="SteamLibraryService.cs" />
+    <Compile Include="..\..\WallArchivist\Services\FavoritesService.cs" Link="FavoritesService.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopWallpaperReference.cs" Link="WorkshopWallpaperReference.cs" />
+    <Compile Include="..\..\WallArchivist\Services\LocalDataPaths.cs" Link="LocalDataPaths.cs" />
+    <Compile Include="..\..\WallArchivist\Services\AppIdentity.cs" Link="AppIdentity.cs" />
+    <Compile Include="..\..\WallArchivist\Services\UiText.cs" Link="UiText.cs" />
+    <EmbeddedResource Include="..\..\WallArchivist\Assets\UiText.json" LogicalName="WallArchivist.UiText.json" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperEnginePlaylists.cs" Link="WallpaperEnginePlaylists.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopSubscriptions*.cs" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

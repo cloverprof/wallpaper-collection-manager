@@ -1,0 +1,133 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
+using System.Xml;
+
+namespace WallArchivist.Classification;
+
+internal sealed record WorkshopItemMetadata(string? AuthorId, string[]? Tags, DateTimeOffset CheckedAt);
+internal sealed class WorkshopCache
+{
+    public Dictionary<string, WorkshopItemMetadata> Items { get; init; } = new(StringComparer.Ordinal);
+    public Dictionary<string, string> Names { get; init; } = new(StringComparer.Ordinal);
+}
+
+internal static class SteamWorkshopCatalog
+{
+    private static readonly Uri DetailsUrl = new("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/");
+    private static readonly HttpClient SystemClient = CreateClient(useProxy: true);
+    private static readonly HttpClient DirectClient = CreateClient(useProxy: false);
+
+    private static HttpClient CreateClient(bool useProxy) => new(new HttpClientHandler
+    {
+        UseCookies = false,
+        UseProxy = useProxy,
+        AutomaticDecompression = DecompressionMethods.All
+    }) { Timeout = TimeSpan.FromSeconds(18) };
+
+    public static async Task RefreshAsync(IEnumerable<string> workshopIds, WorkshopCache cache,
+        Action<WorkshopCache> checkpoint, IProgress<string>? progress, CancellationToken cancellationToken,
+        bool direct = false, int maximumProfileLookups = 40)
+    {
+        var client = direct ? DirectClient : SystemClient;
+        var ids = workshopIds.Where(id => ulong.TryParse(id, out _)).Distinct(StringComparer.Ordinal).ToArray();
+        var stale = ids.Where(id => !cache.Items.TryGetValue(id, out var entry)
+            || entry.CheckedAt < DateTimeOffset.UtcNow.AddDays(entry.AuthorId is null ? -7 : -30)).ToArray();
+        int checkedCount = 0;
+        foreach (var batch in stale.Chunk(75))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var fields = new List<KeyValuePair<string, string>> { new("itemcount", batch.Length.ToString()) };
+            for (int i = 0; i < batch.Length; i++)
+                fields.Add(new($"publishedfileids[{i}]", batch[i]));
+            using var form = new FormUrlEncodedContent(fields);
+            using var response = await client.PostAsync(DetailsUrl, form, cancellationToken).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var results = document.RootElement.GetProperty("response").GetProperty("publishedfiledetails");
+            var requested = batch.ToHashSet(StringComparer.Ordinal);
+            foreach (var result in results.EnumerateArray())
+            {
+                string? itemId = ReadString(result, "publishedfileid");
+                if (itemId is null || !requested.Contains(itemId)) continue;
+                bool available = result.TryGetProperty("result", out var state) && state.TryGetInt32(out int code)
+                    && code == 1 && result.TryGetProperty("consumer_app_id", out var app)
+                    && app.TryGetInt32(out int appId) && appId == 431960;
+                if (!available)
+                {
+                    if (!cache.Items.ContainsKey(itemId))
+                        cache.Items[itemId] = new WorkshopItemMetadata(null, null, DateTimeOffset.UtcNow);
+                    continue;
+                }
+                string? author = ReadString(result, "creator");
+                string[] tags = result.TryGetProperty("tags", out var tagsValue) && tagsValue.ValueKind == JsonValueKind.Array
+                    ? tagsValue.EnumerateArray().Select(tag => ReadString(tag, "tag"))
+                        .Where(tag => !string.IsNullOrWhiteSpace(tag)).Cast<string>().ToArray() : [];
+                cache.Items[itemId] = new WorkshopItemMetadata(
+                    ulong.TryParse(author, out ulong owner) && owner != 0 ? author : null, tags, DateTimeOffset.UtcNow);
+            }
+            checkpoint(cache);
+            checkedCount += batch.Length;
+            progress?.Report($"查询工坊项目 {checkedCount:N0}/{stale.Length:N0}");
+            await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+        }
+
+        // One request per creator, starting with authors that occur most often in this library.
+        var authors = ids.Select(id => cache.Items.GetValueOrDefault(id)?.AuthorId)
+            .Where(id => id is not null).Cast<string>()
+            .GroupBy(id => id, StringComparer.Ordinal)
+            .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.Ordinal)
+            .Select(group => group.Key).Where(id => !cache.Names.ContainsKey(id)).Take(maximumProfileLookups).ToArray();
+        int profileCount = 0;
+        foreach (string author in authors)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string? name;
+            try
+            {
+                using var response = await client.GetAsync($"https://steamcommunity.com/profiles/{author}?xml=1",
+                    cancellationToken).ConfigureAwait(false);
+                if ((int)response.StatusCode == 429) break;
+                if (!response.IsSuccessStatusCode) continue;
+                string xml = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                name = ParseProfileName(xml, author);
+            }
+            catch (Exception ex) when ((ex is HttpRequestException or XmlException or OperationCanceledException)
+                && !cancellationToken.IsCancellationRequested)
+            {
+                continue;
+            }
+            // Empty value records an unavailable name. The stable author ID still works as a filter.
+            cache.Names[author] = name ?? "";
+            profileCount++;
+            if (profileCount % 8 == 0) checkpoint(cache);
+            progress?.Report($"读取作者名称 {profileCount:N0}/{authors.Length:N0}");
+        }
+        checkpoint(cache);
+    }
+
+    internal static string? ParseProfileName(string xml, string expectedAuthor)
+    {
+        try
+        {
+            using var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = 512_000
+            });
+            var profile = System.Xml.Linq.XDocument.Load(reader).Root;
+            if (profile?.Name.LocalName != "profile" || profile.Element("steamID64")?.Value.Trim() != expectedAuthor)
+                return null;
+            string? name = profile.Element("steamID")?.Value.Trim();
+            return name is { Length: > 0 and <= 200 } ? name : null;
+        }
+        catch (XmlException) { return null; }
+    }
+
+    private static string? ReadString(JsonElement item, string property) =>
+        item.ValueKind == JsonValueKind.Object && item.TryGetProperty(property, out var value)
+            && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+}

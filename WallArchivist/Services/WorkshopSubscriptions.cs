@@ -1,0 +1,218 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+
+namespace WallArchivist.Services;
+
+internal sealed record WorkshopUnsubscribeResult(IReadOnlySet<ulong> Succeeded, IReadOnlySet<ulong> AlreadyAbsent,
+    IReadOnlySet<ulong> Unconfirmed, IReadOnlySet<ulong> NotAttempted);
+
+internal static partial class WorkshopSubscriptions
+{
+    private const uint AppId = 431960;
+    private static readonly object Gate = new();
+
+    public static ulong IdOf(WallpaperInfo wallpaper) =>
+        ulong.TryParse(wallpaper.WorkshopId, NumberStyles.None, CultureInfo.InvariantCulture, out ulong id) ? id : 0;
+
+    public static Task<WorkshopUnsubscribeResult> UnsubscribeAsync(string? executable,
+        IReadOnlyList<ulong> ids, IProgress<int>? progress, CancellationToken cancellation) =>
+        Task.Run(() =>
+        {
+            lock (Gate) return Unsubscribe(executable, ids, progress, cancellation);
+        });
+
+    private static WorkshopUnsubscribeResult Unsubscribe(string? executable, IReadOnlyList<ulong> ids,
+        IProgress<int>? progress, CancellationToken cancellation)
+    {
+        var requested = ids.Where(id => id != 0).Distinct().ToArray();
+        var succeeded = new HashSet<ulong>();
+        var unconfirmed = new HashSet<ulong>();
+        var notAttempted = requested.ToHashSet();
+        if (notAttempted.Count == 0 || cancellation.IsCancellationRequested)
+            return new(succeeded, new HashSet<ulong>(), unconfirmed, notAttempted);
+
+        using var steam = new SteamWorkshopClient(executable);
+        var subscribed = steam.Subscribed();
+        var absent = requested.Where(id => !subscribed.Contains(id)).ToHashSet();
+        notAttempted.ExceptWith(absent);
+        progress?.Report(absent.Count);
+        foreach (var chunk in requested.Where(subscribed.Contains).Chunk(8))
+        {
+            if (cancellation.IsCancellationRequested) break;
+            steam.Unsubscribe(chunk, succeeded, unconfirmed);
+            notAttempted.ExceptWith(chunk);
+            progress?.Report(requested.Length - notAttempted.Count);
+            // Stop sending new requests if a whole batch received no successful Steam acknowledgement.
+            if (chunk.All(unconfirmed.Contains)) break;
+        }
+        return new(succeeded, absent, unconfirmed, notAttempted);
+    }
+
+    private sealed partial class SteamWorkshopClient : IDisposable
+    {
+        // Steamworks SDK RemoteStorageUnsubscribePublishedFileResult_t (Windows callback packing).
+        [StructLayout(LayoutKind.Sequential, Pack = 8)]
+        private struct UnsubscribeCallback
+        {
+            public int Result;
+            public ulong PublishedFileId;
+        }
+
+        private const int UnsubscribeCallbackId = 1315;
+        private const int ResultOk = 1;
+        private readonly nint _library;
+        private readonly nint _utils;
+        private readonly nint _ugc;
+        private readonly ApiVoid _shutdown;
+        private readonly ApiVoid _pump;
+        private readonly ApiCount _subscribedCount;
+        private readonly ApiSubscribed _subscribedItems;
+        private readonly ApiUnsubscribe _unsubscribe;
+        private readonly ApiCallComplete _callComplete;
+        private readonly ApiCallResult _callResult;
+
+        public SteamWorkshopClient(string? executable)
+        {
+            if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable))
+                throw new InvalidOperationException(UiText.Get("未找到 Wallpaper Engine 安装目录。"));
+            string libraryName = RuntimeInformation.ProcessArchitecture switch
+            {
+                Architecture.X64 => "steam_api64.dll",
+                Architecture.X86 => "steam_api.dll",
+                _ => throw new InvalidOperationException(UiText.Get("当前应用架构无法连接 Wallpaper Engine 的 Steam 接口。"))
+            };
+            string libraryPath = Path.Combine(Path.GetDirectoryName(executable)!, "bin", libraryName);
+            _library = NativeLibrary.Load(libraryPath, typeof(WorkshopSubscriptions).Assembly,
+                DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32);
+            bool initialized = false;
+            try
+            {
+                _shutdown = Export<ApiVoid>("SteamAPI_Shutdown");
+                _pump = Export<ApiVoid>("SteamAPI_RunCallbacks");
+                var getAppId = Export<ApiAppId>("SteamAPI_ISteamUtils_GetAppID");
+                _subscribedCount = Export<ApiCount>("SteamAPI_ISteamUGC_GetNumSubscribedItems");
+                _subscribedItems = Export<ApiSubscribed>("SteamAPI_ISteamUGC_GetSubscribedItems");
+                _unsubscribe = Export<ApiUnsubscribe>("SteamAPI_ISteamUGC_UnsubscribeItem");
+                _callComplete = Export<ApiCallComplete>("SteamAPI_ISteamUtils_IsAPICallCompleted");
+                _callResult = Export<ApiCallResult>("SteamAPI_ISteamUtils_GetAPICallResult");
+                Initialize();
+                initialized = true;
+                _utils = Export<ApiInterface>("SteamAPI_SteamUtils_v010")();
+                _ugc = NativeLibrary.TryGetExport(_library, "SteamAPI_SteamUGC_v020", out nint ugcExport)
+                    ? Marshal.GetDelegateForFunctionPointer<ApiInterface>(ugcExport)()
+                    : Export<ApiInterface>("SteamAPI_SteamUGC_v021")();
+                if (_utils == 0 || _ugc == 0 || getAppId(_utils) != AppId)
+                    throw new InvalidOperationException(UiText.Get("Steam 当前连接的应用不是 Wallpaper Engine。"));
+            }
+            catch
+            {
+                if (initialized) _shutdown!();
+                NativeLibrary.Free(_library);
+                throw;
+            }
+        }
+
+        private void Initialize()
+        {
+            const string appIdVariable = "SteamAppId";
+            const string gameIdVariable = "SteamGameId";
+            string? previousAppId = Environment.GetEnvironmentVariable(appIdVariable);
+            string? previousGameId = Environment.GetEnvironmentVariable(gameIdVariable);
+            string id = AppId.ToString(CultureInfo.InvariantCulture);
+            nint error = Marshal.AllocHGlobal(1024);
+            try
+            {
+                Environment.SetEnvironmentVariable(appIdVariable, id);
+                Environment.SetEnvironmentVariable(gameIdVariable, id);
+                int status = Export<ApiInit>("SteamAPI_InitFlat")(error);
+                if (status != 0)
+                    throw new InvalidOperationException(UiText.Get("无法连接 Steam。请确认 Steam 已登录，且当前账号拥有 Wallpaper Engine。"));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(appIdVariable, previousAppId);
+                Environment.SetEnvironmentVariable(gameIdVariable, previousGameId);
+                Marshal.FreeHGlobal(error);
+            }
+        }
+
+        public HashSet<ulong> Subscribed()
+        {
+            _pump();
+            var items = new ulong[_subscribedCount(_ugc, true)];
+            if (items.Length == 0) return [];
+            var count = _subscribedItems(_ugc, items, (uint)items.Length, true);
+            return items.Take((int)Math.Min(count, (uint)items.Length)).Where(id => id != 0).ToHashSet();
+        }
+
+        public void Unsubscribe(ulong[] ids, HashSet<ulong> succeeded, HashSet<ulong> unconfirmed)
+        {
+            RunItemCalls(ids, id => _unsubscribe(_ugc, id), ConfirmUnsubscribe, succeeded, unconfirmed);
+        }
+
+        private bool ConfirmUnsubscribe(ulong id, ulong call) =>
+            _callResult(_utils, call, out var result, Marshal.SizeOf<UnsubscribeCallback>(),
+                UnsubscribeCallbackId, out bool failed) && !failed && result.PublishedFileId == id && result.Result == ResultOk;
+
+        private void RunItemCalls(ulong[] ids, Func<ulong, ulong> send, Func<ulong, ulong, bool> confirm,
+            HashSet<ulong> succeeded, HashSet<ulong> unconfirmed)
+        {
+            var pending = ids.ToDictionary(id => id, send);
+            foreach (ulong id in ids.Where(id => pending[id] == 0))
+            {
+                pending.Remove(id);
+                unconfirmed.Add(id);
+            }
+            var deadline = Stopwatch.StartNew();
+            while (pending.Count > 0 && deadline.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                _pump();
+                foreach (var (id, call) in pending.ToArray())
+                {
+                    if (!_callComplete(_utils, call, out bool failed)) continue;
+                    pending.Remove(id);
+                    if (!failed && confirm(id, call))
+                        succeeded.Add(id);
+                    else unconfirmed.Add(id);
+                }
+                if (pending.Count > 0) Thread.Sleep(60);
+            }
+            unconfirmed.UnionWith(pending.Keys);
+        }
+
+        private T Export<T>(string name) where T : Delegate =>
+            Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(_library, name));
+
+        public void Dispose()
+        {
+            _shutdown();
+            NativeLibrary.Free(_library);
+        }
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int ApiInit(nint errorBuffer);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate void ApiVoid();
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate nint ApiInterface();
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate uint ApiAppId(nint self);
+        // The last argument is used by recent interfaces and is ignored by the older Windows C ABI.
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate uint ApiCount(nint self, [MarshalAs(UnmanagedType.I1)] bool includeDisabled);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate uint ApiSubscribed(nint self, [Out] ulong[] items, uint count,
+            [MarshalAs(UnmanagedType.I1)] bool includeDisabled);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate ulong ApiUnsubscribe(nint self, ulong id);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        private delegate bool ApiCallComplete(nint self, ulong call, [MarshalAs(UnmanagedType.I1)] out bool failed);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        private delegate bool ApiCallResult(nint self, ulong call, out UnsubscribeCallback callback, int size,
+            int expected, [MarshalAs(UnmanagedType.I1)] out bool failed);
+    }
+}
