@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\WallpaperDockWinUI\Classification\*.cs" Link="Classification\%(Filename)%(Extension)" />
+    <Compile Include="..\..\WallpaperDockWinUI\Services\WallpaperEngineService.cs" Link="WallpaperEngineService.cs" />
+    <Compile Include="..\..\WallpaperDockWinUI\Services\WallpaperContentRatings.cs" Link="WallpaperContentRatings.cs" />
+    <Compile Include="..\..\WallpaperDockWinUI\Services\SteamLibraryService.cs" Link="SteamLibraryService.cs" />
+    <Compile Include="..\..\WallpaperDockWinUI\Services\FavoritesService.cs" Link="FavoritesService.cs" />
+    <Compile Include="..\..\WallpaperDockWinUI\Services\LocalDataPaths.cs" Link="LocalDataPaths.cs" />
+    <Compile Include="..\..\WallpaperDockWinUI\Services\AppIdentity.cs" Link="AppIdentity.cs" />
+    <Compile Include="..\..\WallpaperDockWinUI\Services\WallpaperEnginePlaylists.cs" Link="WallpaperEnginePlaylists.cs" />
+    <Compile Include="..\..\WallpaperDockWinUI\Services\WorkshopSubscriptions.cs" Link="WorkshopSubscriptions.cs" />
+  </ItemGroup>
+</Project>

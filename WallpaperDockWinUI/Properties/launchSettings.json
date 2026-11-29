@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "WallArchivist (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "WallArchivist (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

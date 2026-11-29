@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "works": [
+    {
+      "id": "genshin",
+      "name": "原神",
+      "aliases": ["Genshin Impact", "Genshin", "げんしん"],
+      "characters": [
+        { "id": "furina", "name": "芙宁娜", "aliases": ["Furina", "フリーナ"] },
+        { "id": "nahida", "name": "纳西妲", "aliases": ["Nahida", "ナヒーダ"] },
+        { "id": "hu-tao", "name": "胡桃", "aliases": ["Hu Tao", "フータオ"], "requiresWork": true }
+      ]
+    },
+    {
+      "id": "wuthering-waves",
+      "name": "鸣潮",
+      "aliases": ["Wuthering Waves", "WutheringWaves", "WuWa", "めいちょう"],
+      "characters": [
+        { "id": "phrolova", "name": "弗洛洛", "aliases": ["Phrolova", "フローヴァ"] },
+        { "id": "jinhsi", "name": "今汐", "aliases": ["Jinhsi"] },
+        { "id": "changli", "name": "长离", "aliases": ["Changli", "長離"] },
+        { "id": "cartethyia", "name": "卡提希娅", "aliases": ["Cartethyia", "カルテジア"] }
+      ]
+    },
+    {
+      "id": "arknights",
+      "name": "明日方舟",
+      "aliases": ["Arknights", "アークナイツ"],
+      "characters": [
+        { "id": "amiya", "name": "阿米娅", "aliases": ["Amiya", "アーミヤ"] },
+        { "id": "muelsyse", "name": "缪尔赛思", "aliases": ["Muelsyse", "ミュルジス"] }
+      ]
+    },
+    {
+      "id": "laid-back-camp",
+      "name": "摇曳露营",
+      "aliases": ["ゆるキャン", "Yuru Camp", "Laid-Back Camp"],
+      "characters": [
+        { "id": "rin", "name": "志摩凛", "aliases": ["志摩リン", "Shima Rin", "Rin Shima"] },
+        { "id": "nadeshiko", "name": "各务原抚子", "aliases": ["各務原なでしこ", "Kagamihara Nadeshiko", "Nadeshiko Kagamihara"] }
+      ]
+    }
+  ],
+  "scenery": [
+    { "id": "rain", "name": "雨景", "aliases": ["雨天", "下雨", "雨夜", "雨中", "暴雨", "梅雨", "Rain", "Rainy", "Rainfall", "雨の日"] },
+    { "id": "snow", "name": "雪景", "aliases": ["下雪", "雪夜", "雪天", "雪山", "雪地", "雪中", "飘雪", "Snowy", "Snowfall", "Blizzard", "雪景色"] },
+    { "id": "night", "name": "夜景", "aliases": ["夜空", "星空", "雨夜", "雪夜", "星夜", "深夜", "月下", "Night Sky", "Nightscape", "Midnight", "Starry Night"] },
+    { "id": "forest", "name": "森林", "aliases": ["树林", "树海", "Forest", "Woodland"] },
+    { "id": "coast", "name": "海岸", "aliases": ["海边", "海滩", "沙滩", "海浪", "Seaside", "Ocean Waves", "Coastline", "Beach", "海辺"] },
+    { "id": "mountains", "name": "山景", "aliases": ["山脉", "雪山", "高山", "山峰", "Mountain", "Mountains", "Alpine"] },
+    { "id": "sunset", "name": "日落", "aliases": ["晚霞", "落日", "Sunset", "Golden Hour", "夕焼け"] },
+    { "id": "space", "name": "太空", "aliases": ["宇宙", "星系", "星云", "黑洞", "Outer Space", "Galaxy", "Nebula", "Black Hole"] },
+    { "id": "cyberpunk", "name": "赛博朋克", "aliases": ["Cyberpunk", "夜之城", "Night City", "霓虹都市"] },
+    { "id": "cherry-blossom", "name": "樱花", "aliases": ["Cherry Blossom", "Cherry Blossoms", "桜並木"] },
+    { "id": "pixel", "name": "像素风", "aliases": ["像素", "Pixel Art", "8-bit", "16-bit", "ドット絵"] }
+  ]
+}
