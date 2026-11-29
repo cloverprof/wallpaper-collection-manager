@@ -1,0 +1,29 @@
+using WallpaperDockWinUI.Services;
+
+namespace WallpaperDockWinUI.Classification;
+
+internal sealed record SavedGalleryFolder(FacetKey Key, string Name);
+
+internal sealed record SavedGalleryView(string Name, SavedGalleryFolder[] Folders, Dictionary<int, FacetKind> Groupings,
+    int RatingMode, bool MissingCharacterOnly, string SearchText, string FolderSearch, bool ClassificationOpen,
+    bool ShowWallpapers, GallerySortRule[] SortRules, WallpaperRatingFilter? AgeRatings = null)
+{
+    public WallpaperRatingFilter GetAgeRatings() => AgeRatings is { } filter && (filter & ~WallpaperRatingFilter.All) == 0
+        ? filter : WallpaperContentRatings.FromLegacyFilter(RatingMode);
+
+    public static SavedGalleryView[] Normalize(IEnumerable<SavedGalleryView>? views) =>
+        (views ?? []).OfType<SavedGalleryView>()
+        .Where(view => !string.IsNullOrWhiteSpace(view.Name) && view.Name.Trim().Length <= 60)
+        .Select(view => view with
+        {
+            Name = view.Name.Trim(),
+            Folders = (view.Folders ?? []).OfType<SavedGalleryFolder>()
+                .TakeWhile(folder => Enum.IsDefined(folder.Key.Kind) && !string.IsNullOrWhiteSpace(folder.Key.Id)
+                    && !string.IsNullOrWhiteSpace(folder.Name)).ToArray(),
+            Groupings = (view.Groupings ?? []).Where(pair => pair.Key >= 0 && Enum.IsDefined(pair.Value))
+                .ToDictionary(pair => pair.Key, pair => pair.Value),
+            SearchText = view.SearchText ?? "",
+            FolderSearch = view.FolderSearch ?? "",
+            SortRules = GallerySortRule.Normalize(view.SortRules)
+        }).DistinctBy(view => view.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+}

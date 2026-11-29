@@ -8,7 +8,7 @@ namespace WallpaperDockWinUI.Services;
 internal sealed record WorkshopUnsubscribeResult(IReadOnlySet<ulong> Succeeded, IReadOnlySet<ulong> AlreadyAbsent,
     IReadOnlySet<ulong> Unconfirmed, IReadOnlySet<ulong> NotAttempted);
 
-internal static class WorkshopSubscriptions
+internal static partial class WorkshopSubscriptions
 {
     private const uint AppId = 431960;
     private static readonly object Gate = new();
@@ -50,7 +50,7 @@ internal static class WorkshopSubscriptions
         return new(succeeded, absent, unconfirmed, notAttempted);
     }
 
-    private sealed class SteamWorkshopClient : IDisposable
+    private sealed partial class SteamWorkshopClient : IDisposable
     {
         // Steamworks SDK RemoteStorageUnsubscribePublishedFileResult_t (Windows callback packing).
         [StructLayout(LayoutKind.Sequential, Pack = 8)]
@@ -76,12 +76,12 @@ internal static class WorkshopSubscriptions
         public SteamWorkshopClient(string? executable)
         {
             if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable))
-                throw new InvalidOperationException("未找到 Wallpaper Engine 安装目录。");
+                throw new InvalidOperationException(UiText.Get("未找到 Wallpaper Engine 安装目录。"));
             string libraryName = RuntimeInformation.ProcessArchitecture switch
             {
                 Architecture.X64 => "steam_api64.dll",
                 Architecture.X86 => "steam_api.dll",
-                _ => throw new InvalidOperationException("当前应用架构无法连接 Wallpaper Engine 的 Steam 接口。")
+                _ => throw new InvalidOperationException(UiText.Get("当前应用架构无法连接 Wallpaper Engine 的 Steam 接口。"))
             };
             string libraryPath = Path.Combine(Path.GetDirectoryName(executable)!, "bin", libraryName);
             _library = NativeLibrary.Load(libraryPath, typeof(WorkshopSubscriptions).Assembly,
@@ -104,7 +104,7 @@ internal static class WorkshopSubscriptions
                     ? Marshal.GetDelegateForFunctionPointer<ApiInterface>(ugcExport)()
                     : Export<ApiInterface>("SteamAPI_SteamUGC_v021")();
                 if (_utils == 0 || _ugc == 0 || getAppId(_utils) != AppId)
-                    throw new InvalidOperationException("Steam 当前连接的应用不是 Wallpaper Engine。");
+                    throw new InvalidOperationException(UiText.Get("Steam 当前连接的应用不是 Wallpaper Engine。"));
             }
             catch
             {
@@ -128,7 +128,7 @@ internal static class WorkshopSubscriptions
                 Environment.SetEnvironmentVariable(gameIdVariable, id);
                 int status = Export<ApiInit>("SteamAPI_InitFlat")(error);
                 if (status != 0)
-                    throw new InvalidOperationException("无法连接 Steam。请确认 Steam 已登录，且当前账号拥有 Wallpaper Engine。");
+                    throw new InvalidOperationException(UiText.Get("无法连接 Steam。请确认 Steam 已登录，且当前账号拥有 Wallpaper Engine。"));
             }
             finally
             {
@@ -149,7 +149,17 @@ internal static class WorkshopSubscriptions
 
         public void Unsubscribe(ulong[] ids, HashSet<ulong> succeeded, HashSet<ulong> unconfirmed)
         {
-            var pending = ids.ToDictionary(id => id, id => _unsubscribe(_ugc, id));
+            RunItemCalls(ids, id => _unsubscribe(_ugc, id), ConfirmUnsubscribe, succeeded, unconfirmed);
+        }
+
+        private bool ConfirmUnsubscribe(ulong id, ulong call) =>
+            _callResult(_utils, call, out var result, Marshal.SizeOf<UnsubscribeCallback>(),
+                UnsubscribeCallbackId, out bool failed) && !failed && result.PublishedFileId == id && result.Result == ResultOk;
+
+        private void RunItemCalls(ulong[] ids, Func<ulong, ulong> send, Func<ulong, ulong, bool> confirm,
+            HashSet<ulong> succeeded, HashSet<ulong> unconfirmed)
+        {
+            var pending = ids.ToDictionary(id => id, send);
             foreach (ulong id in ids.Where(id => pending[id] == 0))
             {
                 pending.Remove(id);
@@ -163,8 +173,7 @@ internal static class WorkshopSubscriptions
                 {
                     if (!_callComplete(_utils, call, out bool failed)) continue;
                     pending.Remove(id);
-                    if (!failed && _callResult(_utils, call, out var result, Marshal.SizeOf<UnsubscribeCallback>(),
-                            UnsubscribeCallbackId, out failed) && !failed && result.PublishedFileId == id && result.Result == ResultOk)
+                    if (!failed && confirm(id, call))
                         succeeded.Add(id);
                     else unconfirmed.Add(id);
                 }

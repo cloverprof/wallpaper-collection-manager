@@ -1,0 +1,219 @@
+<UserControl
+    x:Class="WallpaperDockWinUI.Views.WallpaperSetsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:classification="using:WallpaperDockWinUI.Classification"
+    xmlns:views="using:WallpaperDockWinUI.Views"
+    DoubleTapped="Sets_DoubleTapped">
+    <UserControl.Resources>
+        <Style x:Key="SetListItemStyle" TargetType="ListViewItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="MinHeight" Value="44" />
+        </Style>
+        <DataTemplate x:Key="SetPreviewTemplate" x:DataType="views:WallpaperSetRow">
+            <Grid ColumnSpacing="10" MinHeight="44">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="58" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Width="58" Height="42" CornerRadius="6" Background="{ThemeResource SurfaceBrush}">
+                    <Grid>
+                        <SymbolIcon Symbol="{x:Bind Icon}" Foreground="{ThemeResource TextSecondaryBrush}" />
+                        <Image x:Name="SetThumbnail" Stretch="UniformToFill" Loaded="Thumbnail_Loaded"
+                               DataContextChanged="Thumbnail_DataContextChanged" />
+                    </Grid>
+                </Border>
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis"
+                               ToolTipService.ToolTip="{x:Bind Title}" />
+                    <TextBlock Text="{x:Bind Detail}" Visibility="{x:Bind DetailVisibility}"
+                               Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Padding="12,8,12,10" RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="SetBackButton" Width="36" Height="34" Padding="0" CornerRadius="8"
+                    Click="Back_Click" AutomationProperties.Name="{StaticResource Text_UpOneLevel2}" ToolTipService.ToolTip="{StaticResource Text_GoToTheParentFolderOrPrevious}">
+                <SymbolIcon Symbol="Back" />
+            </Button>
+            <BreadcrumbBar x:Name="SetBreadcrumb" Grid.Column="1" VerticalAlignment="Center"
+                           AutomationProperties.Name="{StaticResource Text_WallpaperSetPath}" ItemClicked="Breadcrumb_ItemClicked">
+                <BreadcrumbBar.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" MaxWidth="176" TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                </BreadcrumbBar.ItemTemplate>
+            </BreadcrumbBar>
+        </Grid>
+
+        <Grid x:Name="DirectoryPanel" Grid.Row="1" RowSpacing="8" SizeChanged="DirectoryPanel_SizeChanged">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="NewSetButton" Content="{StaticResource Text_NewWallpaperSet}" MinHeight="34" CornerRadius="8"
+                        Style="{ThemeResource AccentButtonStyle}" Click="NewSet_Click"
+                        ToolTipService.ToolTip="{StaticResource Text_CreateASetForWallpapersYouChoose}" />
+                <StackPanel x:Name="FolderActions" Orientation="Horizontal" Spacing="6" Visibility="Collapsed">
+                    <Button x:Name="PickWallpapersButton" Content="{StaticResource Text_AddWallpapers}" MinHeight="34" CornerRadius="8"
+                            Style="{ThemeResource AccentButtonStyle}" Click="PickWallpapers_Click"
+                            ToolTipService.ToolTip="{StaticResource Text_ChooseOneOrMoreWallpapersToAdd}" />
+                    <Button x:Name="ChooseImportButton" Content="{StaticResource Text_ImportCategory}" MinHeight="34" CornerRadius="8"
+                            Click="ChooseImport_Click" ToolTipService.ToolTip="{StaticResource Text_ChooseACategoryAndAddItsWallpapers}" />
+                    <Button x:Name="NewSetFolderButton" Width="36" MinHeight="34" Padding="0" CornerRadius="8"
+                            Click="NewFolder_Click" AutomationProperties.Name="{StaticResource Text_NewFolder}"
+                            ToolTipService.ToolTip="{StaticResource Text_CreateASubfolderHere}">
+                        <SymbolIcon Symbol="NewFolder" />
+                    </Button>
+                </StackPanel>
+                <ToggleButton x:Name="SelectSetRowsButton" Grid.Column="1" Content="{StaticResource Text_MultiSelect2}" MinHeight="34" CornerRadius="8"
+                              Click="SelectSetRows_Click" ToolTipService.ToolTip="{StaticResource Text_SelectWallpapersFoldersOrSetsToAdd}" />
+            </Grid>
+            <StackPanel x:Name="SetPlaylistActions" Grid.Row="1" Spacing="5" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Button x:Name="SelectAllSetRowsButton" Content="{StaticResource Text_SelectAll}" MinHeight="34" CornerRadius="8"
+                            Click="SelectAllSetRows_Click" />
+                    <Button x:Name="AddSelectedToPlaylistButton" Content="{StaticResource Text_AddToPlaylist}" MinHeight="34" CornerRadius="8"
+                            Style="{ThemeResource AccentButtonStyle}" Click="AddSelectedToPlaylist_Click" IsEnabled="False" />
+                </StackPanel>
+                <TextBlock x:Name="SetPlaylistSelectionText" Foreground="{ThemeResource TextSecondaryBrush}" />
+            </StackPanel>
+            <ListView x:Name="SetDirectoryList" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="True"
+                      ItemClick="Directory_ItemClick" SelectionChanged="SetDirectorySelection_Changed"
+                      ItemContainerStyle="{StaticResource SetListItemStyle}"
+                      AutomationProperties.Name="{StaticResource Text_WallpaperSetContents}" ScrollViewer.HorizontalScrollMode="Disabled">
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="views:WallpaperSetRow">
+                        <Grid ColumnSpacing="6" ContextRequested="Row_ContextRequested">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ContentPresenter Content="{x:Bind}" ContentTemplate="{StaticResource SetPreviewTemplate}" />
+                            <Button Grid.Column="1" Width="30" Height="30" Padding="0" CornerRadius="6"
+                                    Background="Transparent" BorderThickness="0" Click="RowMenu_Click"
+                                    AutomationProperties.Name="{x:Bind MenuName}" ToolTipService.ToolTip="{StaticResource Text_OpenActionsForThisItem}">
+                                <SymbolIcon Symbol="More" />
+                            </Button>
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+            <TextBlock x:Name="DirectoryEmpty" Grid.Row="2" Margin="6,4" TextWrapping="Wrap"
+                       Foreground="{ThemeResource TextSecondaryBrush}" IsHitTestVisible="False" />
+        </Grid>
+
+        <Grid x:Name="PickerPanel" Grid.Row="1" RowSpacing="8" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBox x:Name="SetPickerSearch" PlaceholderText="{StaticResource Text_SearchWallpapersOrCategories}" TextChanged="PickerSearch_TextChanged"
+                     AutomationProperties.Name="{StaticResource Text_SearchAvailableWallpapers}" />
+            <Grid Grid.Row="1" ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="PickedCount" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="SelectPickerResultsButton" Grid.Column="1" Content="{StaticResource Text_SelectResults}" Click="SelectPickerResults_Click"
+                        ToolTipService.ToolTip="{StaticResource Text_SelectAllWallpapersInTheCurrentResults}" />
+            </Grid>
+            <ListView x:Name="SetWallpaperPicker" Grid.Row="2" SelectionMode="Multiple"
+                      SelectionChanged="Picker_SelectionChanged" ItemTemplate="{StaticResource SetPreviewTemplate}"
+                      ItemContainerStyle="{StaticResource SetListItemStyle}" AutomationProperties.Name="{StaticResource Text_AvailableWallpapers}" />
+            <TextBlock x:Name="PickerEmpty" Grid.Row="2" Margin="6,4" TextWrapping="Wrap" IsHitTestVisible="False"
+                       Foreground="{ThemeResource TextSecondaryBrush}" />
+            <Button x:Name="AddPickedButton" Grid.Row="3" MinHeight="34" HorizontalAlignment="Stretch" CornerRadius="8"
+                    Style="{ThemeResource AccentButtonStyle}" Click="AddPicked_Click"
+                    ToolTipService.ToolTip="{StaticResource Text_AddTheSelectedWallpapersToThisFolder}" />
+        </Grid>
+
+        <Grid x:Name="ImportSourcePanel" Grid.Row="1" RowSpacing="8" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock x:Name="ImportSourceLocation" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+            <ComboBox x:Name="SetSourceKind" Grid.Row="1" Header="{StaticResource Text_GroupBy2}" MinWidth="0" HorizontalAlignment="Stretch"
+                      SelectionChanged="SourceKind_SelectionChanged" AutomationProperties.Name="{StaticResource Text_CategorySourceType}" />
+            <TextBox x:Name="SetSourceSearch" Grid.Row="2" PlaceholderText="{StaticResource Text_SearchFoldersAtThisLevel}"
+                     TextChanged="SourceSearch_TextChanged" AutomationProperties.Name="{StaticResource Text_SearchCategoryFolders}" />
+            <ListView x:Name="SetSourceList" Grid.Row="3" SelectionMode="None" IsItemClickEnabled="True"
+                      ItemClick="SourceList_ItemClick" ItemContainerStyle="{StaticResource SetListItemStyle}"
+                      AutomationProperties.Name="{StaticResource Text_ImportSourceFolders}">
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="classification:FacetOption">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="24" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <SymbolIcon Symbol="Folder" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind CountLabel}" Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12" />
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+            <TextBlock x:Name="SourceEmpty" Grid.Row="3" Margin="6,4" Text="{StaticResource Text_NoMatchingFoldersAtThisLevel}" TextWrapping="Wrap"
+                       Foreground="{ThemeResource TextSecondaryBrush}" IsHitTestVisible="False" />
+            <Button x:Name="UseSourceFolderButton" Grid.Row="4" Content="{StaticResource Text_UseCurrentCategory}" MinHeight="34" CornerRadius="8"
+                    HorizontalAlignment="Stretch" Style="{ThemeResource AccentButtonStyle}" Click="UseSourceFolder_Click"
+                    ToolTipService.ToolTip="{StaticResource Text_SelectThisCategoryThenSetHowIts}" />
+        </Grid>
+
+        <Grid x:Name="ImportRulesPanel" Grid.Row="1" RowSpacing="8" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <StackPanel Spacing="4">
+                <TextBlock Text="{StaticResource Text_ImportLevels}" FontSize="16" FontWeight="SemiBold" />
+                <TextBlock x:Name="ImportRulesSummary" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                           Foreground="{ThemeResource TextSecondaryBrush}" />
+            </StackPanel>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="10">
+                    <StackPanel x:Name="ImportLevelControls" Spacing="8" />
+                    <TextBlock Text="{StaticResource Text_WallpapersWithoutAMatchAtTheNext}" TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextSecondaryBrush}" />
+                </StackPanel>
+            </ScrollViewer>
+            <Button x:Name="ImportIntoSetButton" Grid.Row="2" MinHeight="34" CornerRadius="8" HorizontalAlignment="Stretch"
+                    Style="{ThemeResource AccentButtonStyle}" Click="ImportIntoSet_Click"
+                    ToolTipService.ToolTip="{StaticResource Text_AddTheseWallpapersToTheSetUsing}" />
+        </Grid>
+
+        <TextBlock x:Name="SetStatusText" Grid.Row="2" TextWrapping="Wrap" Visibility="Collapsed"
+                   Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
+    </Grid>
+</UserControl>

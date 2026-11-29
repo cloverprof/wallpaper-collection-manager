@@ -100,6 +100,7 @@ namespace WallpaperDockWinUI
         /// </summary>
         public App()
         {
+            UiText.Initialize();
             this.InitializeComponent();
             Services = ConfigureServices();
 
@@ -153,6 +154,7 @@ namespace WallpaperDockWinUI
                 return;
             }
 
+            foreach (var text in UiText.XamlResources()) Resources[text.Key] = text.Value;
             window ??= new Window();
             window.Closed += (_, _) => Cleanup();
             window.AppWindow.Closing += MainWindowClosing;
@@ -162,7 +164,8 @@ namespace WallpaperDockWinUI
 
             _autoHideService = Services.GetRequiredService<IAutoHideService>();
             bool windowed = args.Contains("--windowed", StringComparer.OrdinalIgnoreCase);
-            SetWindowMode(windowed ? WindowMode.Windowed : WindowMode.Dock, activate: false);
+            bool fullscreen = args.Contains("--fullscreen", StringComparer.OrdinalIgnoreCase);
+            SetWindowMode(fullscreen ? WindowMode.Fullscreen : windowed ? WindowMode.Windowed : WindowMode.Dock, activate: false);
 
             _trayIconService = Services.GetRequiredService<ITrayIconService>();
             _trayIconService.Initialize(window);
@@ -178,6 +181,30 @@ namespace WallpaperDockWinUI
             Services.GetService<IThemeService>()?.ApplyThemeTo(rootFrame);
             _ = rootFrame.Navigate(typeof(MainPage), e.Arguments);
             window.Activate();
+        }
+
+        internal void ChangeLanguage(bool english)
+        {
+            if (UiText.IsEnglish == english) return;
+            UiText.SavePreference(english);
+            try
+            {
+                string profile = Path.TrimEndingDirectorySeparator(LocalDataPaths.ProfileDirectory);
+                if (profile.EndsWith('\\')) profile += "\\";
+                string mode = _windowMode switch
+                {
+                    WindowMode.Windowed => " --windowed",
+                    WindowMode.Fullscreen => " --fullscreen",
+                    _ => ""
+                };
+                var failure = AppInstance.Restart($"--profile \"{profile}\"{mode}");
+                throw new InvalidOperationException(UiText.Format($"无法重新打开应用。{failure}"));
+            }
+            catch
+            {
+                UiText.SavePreference(UiText.IsEnglish);
+                throw;
+            }
         }
 
         private void MainWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -223,7 +250,7 @@ namespace WallpaperDockWinUI
                         case WindowMode.Fullscreen:
                             window.AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
                             window.AppWindow.IsShownInSwitchers = false;
-                            window.Title = $"{AppIdentity.Name} · 全屏模式";
+                            window.Title = UiText.Format($"{AppIdentity.Name} · 全屏模式");
                             break;
                     }
                     _windowMode = mode;
@@ -270,7 +297,7 @@ namespace WallpaperDockWinUI
         {
             var area = DisplayArea.GetFromWindowId(window.AppWindow.Id, DisplayAreaFallback.Nearest);
             var screen = area.WorkArea;
-            int width = Math.Min(screen.Width, (int)Math.Round(280 * WindowScale()));
+            int width = Math.Min(screen.Width, (int)Math.Round(336 * WindowScale()));
             var presenter = OverlappedPresenter.Create();
             presenter.IsMinimizable = false;
             presenter.IsMaximizable = false;
@@ -280,7 +307,7 @@ namespace WallpaperDockWinUI
             window.AppWindow.SetPresenter(presenter);
             window.AppWindow.MoveAndResize(new RectInt32(screen.X + screen.Width - width, screen.Y, width, screen.Height), area);
             window.AppWindow.IsShownInSwitchers = false;
-            window.Title = $"{AppIdentity.Name} · 分类侧栏";
+            window.Title = UiText.Format($"{AppIdentity.Name} · 分类侧栏");
             if (window.SystemBackdrop is null)
             {
                 try { window.SystemBackdrop = new Microsoft.UI.Xaml.Media.DesktopAcrylicBackdrop(); }

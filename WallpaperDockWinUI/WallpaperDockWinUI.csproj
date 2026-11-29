@@ -17,7 +17,7 @@
         <RootNamespace>WallpaperDockWinUI</RootNamespace>
         <AssemblyName>WallArchivist</AssemblyName>
         <Product>WallArchivist</Product>
-        <Version>0.1.0</Version>
+        <Version>0.2.0</Version>
 
         <!-- App Options -->
         <UseRidGraph>true</UseRidGraph>
@@ -32,6 +32,7 @@
     <ItemGroup>
         <Content Include="Assets\Icons\wallpaper-folder.ico" CopyToOutputDirectory="PreserveNewest" />
         <Content Include="Assets\ClassificationRules.json" CopyToOutputDirectory="PreserveNewest" />
+        <EmbeddedResource Include="Assets\UiText.json" LogicalName="WallArchivist.UiText.json" />
         <Content Include="..\docs\AI-Classification.md" Link="AI-Classification.md"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="Assets\SplashScreen.scale-200.png" />

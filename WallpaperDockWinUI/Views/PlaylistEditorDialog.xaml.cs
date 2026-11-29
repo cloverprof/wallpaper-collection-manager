@@ -14,6 +14,7 @@ namespace WallpaperDockWinUI.Views
         private MainViewModel? _viewModel;
         private IWallpaperService? _wallpaperService;
         private string? _currentPlaylist;
+        internal bool OpenEnginePlaylists { get; private set; }
 
         public PlaylistEditorDialog()
         {
@@ -22,6 +23,12 @@ namespace WallpaperDockWinUI.Views
             
             // 添加点击外部关闭的功能
             this.Closing += PlaylistEditorDialog_Closing;
+        }
+
+        private void OpenEnginePlaylists_Click(object sender, RoutedEventArgs e)
+        {
+            OpenEnginePlaylists = true;
+            Hide();
         }
         
         // 处理对话框关闭事件
@@ -58,7 +65,7 @@ namespace WallpaperDockWinUI.Views
                 else
                 {
                     // 暂无播放列表
-                    PlaylistComboBox.ItemsSource = new List<string> { "暂无播放列表" };
+                    PlaylistComboBox.ItemsSource = new List<string> { UiText.Get("暂无播放列表") };
                     PlaylistComboBox.SelectedIndex = 0;
                     PlaylistComboBox.IsEnabled = false;
                 }
@@ -80,7 +87,7 @@ namespace WallpaperDockWinUI.Views
         private void PlaylistComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             // 加载选中的播放列表内容
-            if (PlaylistComboBox.SelectedItem is string playlistName && _viewModel != null && playlistName != "暂无播放列表")
+            if (PlaylistComboBox.SelectedItem is string playlistName && _viewModel?.Playlists.Contains(playlistName) == true)
             {
                 _currentPlaylist = playlistName;
                 LoadPlaylistContent(playlistName);
@@ -131,7 +138,7 @@ namespace WallpaperDockWinUI.Views
         private async void NewPlaylistButton_Click(object sender, RoutedEventArgs e)
         {
             // 弹出新建播放列表对话框
-            var dlg = new InputDialog { TitleText = "新建播放列表", Input = string.Empty };
+            var dlg = new InputDialog { TitleText = UiText.Get("新建播放列表"), Input = string.Empty };
             dlg.RequireNonEmpty = true;
 
             // 显示对话框
@@ -171,7 +178,7 @@ namespace WallpaperDockWinUI.Views
             if (_viewModel != null && PlaylistComboBox.SelectedItem is string selectedPlaylist)
             {
                 // 弹出重命名对话框
-                var dlg = new InputDialog { TitleText = "重命名播放列表", Input = selectedPlaylist };
+                var dlg = new InputDialog { TitleText = UiText.Get("重命名播放列表"), Input = selectedPlaylist };
                 dlg.RequireNonEmpty = true;
 
                 bool ok = await dlg.ShowCenteredAsync();
@@ -203,10 +210,10 @@ namespace WallpaperDockWinUI.Views
                 // 创建自定义确认对话框
                 var confirmDialog = new ContentDialog
                 {
-                    Title = "确认删除",
-                    Content = $"确定要删除播放列表 '{selectedPlaylist}' 吗？",
-                    PrimaryButtonText = "确定",
-                    SecondaryButtonText = "取消"
+                    Title = UiText.Get("确认删除"),
+                    Content = UiText.Format($"确定要删除播放列表 '{selectedPlaylist}' 吗？"),
+                    PrimaryButtonText = UiText.Get("确定"),
+                    SecondaryButtonText = UiText.Get("取消")
                 };
 
                 // 确保设置 XamlRoot
@@ -240,7 +247,7 @@ namespace WallpaperDockWinUI.Views
                         else
                         {
                             // 暂无播放列表
-                            PlaylistComboBox.ItemsSource = new List<string> { "暂无播放列表" };
+                            PlaylistComboBox.ItemsSource = new List<string> { UiText.Get("暂无播放列表") };
                             PlaylistComboBox.SelectedIndex = 0;
                             PlaylistComboBox.IsEnabled = false;
                             _currentPlaylist = null;
@@ -267,7 +274,7 @@ namespace WallpaperDockWinUI.Views
                         }
                         else
                         {
-                            PlaylistComboBox.ItemsSource = new List<string> { "暂无播放列表" };
+                            PlaylistComboBox.ItemsSource = new List<string> { UiText.Get("暂无播放列表") };
                             PlaylistComboBox.SelectedIndex = 0;
                             PlaylistComboBox.IsEnabled = false;
                             _currentPlaylist = null;
@@ -316,7 +323,7 @@ namespace WallpaperDockWinUI.Views
                 // 开始播放
                 _viewModel.StartPlaylistPlayback(_currentPlaylist, interval, playOrder);
                 // 显示成功消息
-                var toastWindow = new ToastNotificationWindow("成功", "播放列表已开始播放");
+                var toastWindow = new ToastNotificationWindow(UiText.Get("成功"), UiText.Get("播放列表已开始播放"));
                 toastWindow.ShowWithoutActivation();
             }
         }
@@ -328,7 +335,7 @@ namespace WallpaperDockWinUI.Views
             {
                 _viewModel.StopPlaylistPlayback();
                 // 显示成功消息
-                var toastWindow = new ToastNotificationWindow("成功", "播放列表已停止播放");
+                var toastWindow = new ToastNotificationWindow(UiText.Get("成功"), UiText.Get("播放列表已停止播放"));
                 toastWindow.ShowWithoutActivation();
             }
         }
@@ -365,12 +372,12 @@ namespace WallpaperDockWinUI.Views
             {
                 if (_viewModel.IsPlaying && !string.IsNullOrEmpty(_viewModel.CurrentPlayingPlaylist))
                 {
-                    PlaybackStatusText.Text = $"正在播放: {_viewModel.CurrentPlayingPlaylist} (间隔: {_viewModel.PlayInterval}秒)";
+                    PlaybackStatusText.Text = UiText.Format($"正在播放: {_viewModel.CurrentPlayingPlaylist} (间隔: {_viewModel.PlayInterval}秒)");
                     PlaybackStatusText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Green);
                 }
                 else
                 {
-                    PlaybackStatusText.Text = "未播放";
+                    PlaybackStatusText.Text = UiText.Get("未播放");
                     PlaybackStatusText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray);
                 }
             }

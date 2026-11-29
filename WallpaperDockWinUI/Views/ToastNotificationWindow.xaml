@@ -36,7 +36,7 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="TitleText" Text="标题" 
+                    <TextBlock x:Name="TitleText" Text="{StaticResource Text_Title}"
                                Style="{StaticResource BodyStrongTextBlockStyle}" 
                                FontSize="14" VerticalAlignment="Center"/>
                     <Button Grid.Column="1" Click="CloseButton_Click" 
@@ -46,7 +46,7 @@
                     </Button>
                 </Grid>
                 <TextBlock x:Name="MessageText" 
-                           Text="这是一条很长的消息内容..." 
+                           Text="{StaticResource Text_NotificationMessage}"
                            Style="{StaticResource BodyTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                            TextWrapping="Wrap" 
@@ -54,9 +54,9 @@
                            FontSize="13"
                            LineHeight="20"/>
                 <StackPanel x:Name="ActionPanel" Orientation="Horizontal" Spacing="12" Margin="0,8,0,0">
-                    <HyperlinkButton Content="语音设置" Click="SpeechPrivacyLink_Click" 
+                    <HyperlinkButton Content="{StaticResource Text_SpeechSettings}" Click="SpeechPrivacyLink_Click"
                                      Padding="0" FontSize="12" Height="24"/>
-                    <HyperlinkButton Content="麦克风设置" Click="MicrophonePrivacyLink_Click" 
+                    <HyperlinkButton Content="{StaticResource Text_MicrophoneSettings}" Click="MicrophonePrivacyLink_Click"
                                      Padding="0" FontSize="12" Height="24"/>
                 </StackPanel>
             </StackPanel>

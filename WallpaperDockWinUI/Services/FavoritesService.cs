@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.ComponentModel;
 using WallpaperDockWinUI.Classification;
 
@@ -23,6 +24,7 @@ namespace WallpaperDockWinUI.Services
         // 元数据操作
         string? GetAlias(string projectJsonPath);
         void SetAlias(string projectJsonPath, string? alias);
+        IReadOnlyDictionary<string, WallpaperMetadata> SetDisplayNames(IReadOnlyDictionary<string, (string? Previous, string? Name)> changes);
         bool IsR18(string projectJsonPath);
         void SetR18(string projectJsonPath, bool isR18);
         List<string>? GetGroups(string projectJsonPath);
@@ -54,7 +56,23 @@ namespace WallpaperDockWinUI.Services
 
     // 元数据记录：Alias/R18 标记/分组列表。提升为顶级 public record
     // 以便 IFavoritesService 的批量加载接口能直接返回该类型。
-    public record WallpaperMetadata(string? Alias, bool IsR18, List<string>? Groups);
+    public record WallpaperMetadata(string? Alias, bool IsR18, List<string>? Groups)
+    {
+        // An empty override restores the original title while retaining the legacy classification hint.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? DisplayNameOverride { get; init; }
+
+        internal string? CustomDisplayName => ResolveDisplayName(Alias, DisplayNameOverride);
+
+        internal static string? ResolveDisplayName(string? legacyAlias, string? displayNameOverride)
+        {
+            string? name = displayNameOverride ?? legacyAlias;
+            return string.IsNullOrWhiteSpace(name) ? null : name;
+        }
+
+        internal WallpaperMetadata WithDisplayName(string? name) =>
+            this with { DisplayNameOverride = name ?? (string.IsNullOrWhiteSpace(Alias) ? null : "") };
+    }
 
     public class FavoritesService : IFavoritesService
     {
@@ -62,6 +80,8 @@ namespace WallpaperDockWinUI.Services
         private readonly string _categoriesFilePath;
         private readonly string _metadataFilePath;
         private readonly string _groupsFilePath;
+        private readonly object _metadataLock = new();
+        private static readonly WallpaperMetadata EmptyMetadata = new(null, false, null);
 
         // 实现 DataChanged 事件
         public event EventHandler<DataChangedEventArgs>? DataChanged;
@@ -83,34 +103,39 @@ namespace WallpaperDockWinUI.Services
             _groupsFilePath = Path.Combine(appFolderPath, "groups.json");
         }
 
-        private System.Collections.Generic.Dictionary<string, WallpaperMetadata> LoadAllMetadata()
+        private Dictionary<string, WallpaperMetadata> ReadMetadata()
         {
             try
             {
-                if (File.Exists(_metadataFilePath))
-                {
-                    string json = File.ReadAllText(_metadataFilePath);
-                    var dict = JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string, WallpaperMetadata>>(json);
-                    return dict ?? new System.Collections.Generic.Dictionary<string, WallpaperMetadata>();
-                }
+                using var stream = new FileStream(_metadataFilePath, FileMode.Open, FileAccess.Read,
+                    FileShare.Read | FileShare.Delete);
+                var metadata = JsonSerializer.Deserialize<Dictionary<string, WallpaperMetadata>>(stream);
+                if (metadata is null || metadata.Values.Any(item => item is null))
+                    throw new InvalidDataException("壁纸元数据格式有误。");
+                return metadata;
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error reading metadata: {ex.Message}");
-            }
-            return new System.Collections.Generic.Dictionary<string, WallpaperMetadata>();
+            catch (FileNotFoundException) { return []; }
         }
 
-        private void SaveAllMetadata(System.Collections.Generic.Dictionary<string, WallpaperMetadata> dict)
+        private Dictionary<string, WallpaperMetadata> LoadAllMetadata()
         {
-            try
+            try { return ReadMetadata(); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
             {
-                string json = JsonSerializer.Serialize(dict);
-                File.WriteAllText(_metadataFilePath, json);
+                Console.WriteLine($"Error reading metadata: {error.Message}");
+                return [];
             }
-            catch (Exception ex)
+        }
+
+        private Dictionary<string, WallpaperMetadata>? UpdateMetadata(
+            Func<Dictionary<string, WallpaperMetadata>, bool> update, bool keepBackup = false)
+        {
+            lock (_metadataLock)
             {
-                Console.WriteLine($"Error saving metadata: {ex.Message}");
+                var metadata = ReadMetadata();
+                if (!update(metadata)) return null;
+                ClassificationStore.WriteAtomic(_metadataFilePath, JsonSerializer.Serialize(metadata), keepBackup);
+                return metadata;
             }
         }
 
@@ -119,8 +144,9 @@ namespace WallpaperDockWinUI.Services
             try
             {
                 var dict = LoadAllMetadata();
+                projectJsonPath = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
                 if (dict.ContainsKey(projectJsonPath))
-                    return dict[projectJsonPath].Alias;
+                    return dict[projectJsonPath].CustomDisplayName;
             }
             catch { }
             return null;
@@ -130,12 +156,38 @@ namespace WallpaperDockWinUI.Services
         {
             try
             {
-                var dict = LoadAllMetadata();
-                dict[projectJsonPath] = new WallpaperMetadata(alias, dict.ContainsKey(projectJsonPath) ? dict[projectJsonPath].IsR18 : false, dict.ContainsKey(projectJsonPath) ? dict[projectJsonPath].Groups : null);
-                SaveAllMetadata(dict);
+                UpdateMetadata(dict =>
+                {
+                    var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
+                    var existing = dict.GetValueOrDefault(key) ?? EmptyMetadata;
+                    dict[key] = existing with { Alias = alias, DisplayNameOverride = null };
+                    return true;
+                });
                 OnDataChanged("metadata");
             }
             catch { }
+        }
+
+        public IReadOnlyDictionary<string, WallpaperMetadata> SetDisplayNames(
+            IReadOnlyDictionary<string, (string? Previous, string? Name)> changes)
+        {
+            if (changes.Count == 0) return ReadMetadata();
+            return UpdateMetadata(metadata =>
+            {
+                var updates = new Dictionary<string, WallpaperMetadata>();
+                foreach (var (path, change) in changes)
+                {
+                    var key = WorkshopWallpaperReference.ExistingKey(metadata, path);
+                    var existing = metadata.GetValueOrDefault(key) ?? EmptyMetadata;
+                    if (existing.CustomDisplayName != change.Previous)
+                        throw new InvalidOperationException("预览后有壁纸名称发生变化。请重新读取壁纸库再预览。");
+                    var updated = existing.WithDisplayName(change.Name);
+                    if (!updates.TryAdd(key, updated) && updates[key] != updated)
+                        throw new InvalidOperationException("同一张工坊壁纸在多个位置有不同的命名结果。请选择其中一个位置再应用。");
+                }
+                foreach (var (key, updated) in updates) metadata[key] = updated;
+                return true;
+            }, keepBackup: true)!;
         }
 
         public bool IsR18(string projectJsonPath)
@@ -143,6 +195,7 @@ namespace WallpaperDockWinUI.Services
             try
             {
                 var dict = LoadAllMetadata();
+                projectJsonPath = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
                 if (dict.ContainsKey(projectJsonPath))
                     return dict[projectJsonPath].IsR18;
             }
@@ -154,9 +207,13 @@ namespace WallpaperDockWinUI.Services
         {
             try
             {
-                var dict = LoadAllMetadata();
-                dict[projectJsonPath] = new WallpaperMetadata(dict.ContainsKey(projectJsonPath) ? dict[projectJsonPath].Alias : null, isR18, dict.ContainsKey(projectJsonPath) ? dict[projectJsonPath].Groups : null);
-                SaveAllMetadata(dict);
+                UpdateMetadata(dict =>
+                {
+                    var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
+                    var existing = dict.GetValueOrDefault(key) ?? EmptyMetadata;
+                    dict[key] = existing with { IsR18 = isR18 };
+                    return true;
+                });
                 OnDataChanged("metadata");
             }
             catch { }
@@ -167,6 +224,7 @@ namespace WallpaperDockWinUI.Services
             try
             {
                 var dict = LoadAllMetadata();
+                projectJsonPath = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
                 if (dict.ContainsKey(projectJsonPath))
                     return dict[projectJsonPath].Groups;
             }
@@ -178,16 +236,17 @@ namespace WallpaperDockWinUI.Services
         {
             try
             {
-                var dict = LoadAllMetadata();
-                var existingMetadata = dict.ContainsKey(projectJsonPath) ? dict[projectJsonPath] : new WallpaperMetadata(null, false, null);
-                var groups = existingMetadata.Groups ?? new List<string>();
-                if (!groups.Contains(groupName))
+                if (UpdateMetadata(dict =>
                 {
+                    var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
+                    var existing = dict.GetValueOrDefault(key) ?? EmptyMetadata;
+                    var groups = existing.Groups ?? [];
+                    if (groups.Contains(groupName)) return false;
                     groups.Add(groupName);
-                    dict[projectJsonPath] = new WallpaperMetadata(existingMetadata.Alias, existingMetadata.IsR18, groups);
-                    SaveAllMetadata(dict);
+                    dict[key] = existing with { Groups = groups };
+                    return true;
+                }) is not null)
                     OnDataChanged("metadata");
-                }
             }
             catch { }
         }
@@ -196,19 +255,15 @@ namespace WallpaperDockWinUI.Services
         {
             try
             {
-                var dict = LoadAllMetadata();
-                if (dict.ContainsKey(projectJsonPath))
+                if (UpdateMetadata(dict =>
                 {
-                    var existingMetadata = dict[projectJsonPath];
-                    var groups = existingMetadata.Groups ?? new List<string>();
-                    if (groups.Contains(groupName))
-                    {
-                        groups.Remove(groupName);
-                        dict[projectJsonPath] = new WallpaperMetadata(existingMetadata.Alias, existingMetadata.IsR18, groups.Count > 0 ? groups : null);
-                        SaveAllMetadata(dict);
-                        OnDataChanged("metadata");
-                    }
-                }
+                    var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
+                    if (!dict.TryGetValue(key, out var existing) || existing.Groups is not { } groups
+                        || !groups.Remove(groupName)) return false;
+                    dict[key] = existing with { Groups = groups.Count > 0 ? groups : null };
+                    return true;
+                }) is not null)
+                    OnDataChanged("metadata");
             }
             catch { }
         }
@@ -217,14 +272,14 @@ namespace WallpaperDockWinUI.Services
         {
             try
             {
-                var dict = LoadAllMetadata();
-                if (dict.ContainsKey(projectJsonPath))
+                if (UpdateMetadata(dict =>
                 {
-                    var existingMetadata = dict[projectJsonPath];
-                    dict[projectJsonPath] = new WallpaperMetadata(existingMetadata.Alias, existingMetadata.IsR18, null);
-                    SaveAllMetadata(dict);
+                    var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
+                    if (!dict.TryGetValue(key, out var existing)) return false;
+                    dict[key] = existing with { Groups = null };
+                    return true;
+                }) is not null)
                     OnDataChanged("metadata");
-                }
             }
             catch { }
         }
@@ -288,20 +343,19 @@ namespace WallpaperDockWinUI.Services
             var groups = File.Exists(_groupsFilePath)
                 ? JsonSerializer.Deserialize<List<string>>(File.ReadAllText(_groupsFilePath)) ?? [] : [];
             bool removedGroup = groups.RemoveAll(group => group == groupName) > 0;
-            var metadata = File.Exists(_metadataFilePath)
-                ? JsonSerializer.Deserialize<Dictionary<string, WallpaperMetadata>>(File.ReadAllText(_metadataFilePath)) ?? [] : [];
-            bool removedAssignments = false;
-            foreach (var key in metadata.Keys.ToArray())
+            bool removedAssignments = UpdateMetadata(metadata =>
             {
-                var wallpaper = metadata[key];
-                if (wallpaper?.Groups is { } assigned && assigned.RemoveAll(group => group == groupName) > 0)
+                bool changed = false;
+                foreach (var key in metadata.Keys.ToArray())
                 {
+                    var wallpaper = metadata[key];
+                    if (wallpaper.Groups is not { } assigned || assigned.RemoveAll(group => group == groupName) == 0) continue;
                     if (assigned.Count == 0) metadata[key] = wallpaper with { Groups = null };
-                    removedAssignments = true;
+                    changed = true;
                 }
-            }
+                return changed;
+            }) is not null;
 
-            if (removedAssignments) ClassificationStore.WriteAtomic(_metadataFilePath, JsonSerializer.Serialize(metadata));
             if (removedGroup) ClassificationStore.WriteAtomic(_groupsFilePath, JsonSerializer.Serialize(groups));
             if (removedAssignments || removedGroup) OnDataChanged("groups");
         }
@@ -328,24 +382,18 @@ namespace WallpaperDockWinUI.Services
                     SaveGroups(groups);
 
                     // 更新所有使用该分组的壁纸的分组信息
-                    var metadata = LoadAllMetadata();
-                    foreach (var key in metadata.Keys)
+                    UpdateMetadata(metadata =>
                     {
-                        var wallpaperMetadata = metadata[key];
-                        if (wallpaperMetadata.Groups != null && wallpaperMetadata.Groups.Contains(oldGroupName))
+                        bool changed = false;
+                        foreach (var key in metadata.Keys.ToArray())
                         {
-                            var newGroups = new List<string>(wallpaperMetadata.Groups);
-                            newGroups.Remove(oldGroupName);
-                            // 修复：壁纸可能同时属于 oldGroupName 和 newGroupName，
-                            // 重命名后会重复包含 newGroupName。先移除再添加，保证唯一。
-                            if (!newGroups.Contains(newGroupName))
-                            {
-                                newGroups.Add(newGroupName);
-                            }
-                            metadata[key] = new WallpaperMetadata(wallpaperMetadata.Alias, wallpaperMetadata.IsR18, newGroups);
+                            var wallpaper = metadata[key];
+                            if (wallpaper.Groups is not { } assigned || !assigned.Remove(oldGroupName)) continue;
+                            if (!assigned.Contains(newGroupName)) assigned.Add(newGroupName);
+                            changed = true;
                         }
-                    }
-                    SaveAllMetadata(metadata);
+                        return changed;
+                    });
 
                     OnDataChanged("groups");
                 }
@@ -419,7 +467,7 @@ namespace WallpaperDockWinUI.Services
             try
             {
                 List<string> favorites = GetFavorites();
-                if (!favorites.Contains(projectJsonPath))
+                if (!favorites.Contains(projectJsonPath) && !favorites.Contains(WorkshopWallpaperReference.ForPath(projectJsonPath)))
                 {
                     favorites.Add(projectJsonPath);
                     SaveFavorites(favorites);
@@ -437,9 +485,9 @@ namespace WallpaperDockWinUI.Services
             try
             {
                 List<string> favorites = GetFavorites();
-                if (favorites.Contains(projectJsonPath))
+                string reference = WorkshopWallpaperReference.ForPath(projectJsonPath);
+                if (favorites.RemoveAll(item => item == projectJsonPath || item == reference) > 0)
                 {
-                    favorites.Remove(projectJsonPath);
                     SaveFavorites(favorites);
                     OnDataChanged("favorites");
                 }
@@ -455,7 +503,7 @@ namespace WallpaperDockWinUI.Services
             try
             {
                 List<string> favorites = GetFavorites();
-                return favorites.Contains(projectJsonPath);
+                return favorites.Contains(projectJsonPath) || favorites.Contains(WorkshopWallpaperReference.ForPath(projectJsonPath));
             }
             catch (Exception ex)
             {
@@ -493,9 +541,10 @@ namespace WallpaperDockWinUI.Services
                 {
                     string json = File.ReadAllText(_categoriesFilePath);
                     var categoriesData = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
-                    if (categoriesData != null && categoriesData.ContainsKey(projectJsonPath))
+                    if (categoriesData is not null && categoriesData.TryGetValue(
+                            WorkshopWallpaperReference.ExistingKey(categoriesData, projectJsonPath), out var category))
                     {
-                        return categoriesData[projectJsonPath];
+                        return category;
                     }
                 }
             }
@@ -517,7 +566,7 @@ namespace WallpaperDockWinUI.Services
                     categoriesData = JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? new Dictionary<string, string>();
                 }
 
-                categoriesData[projectJsonPath] = category;
+                categoriesData[WorkshopWallpaperReference.ExistingKey(categoriesData, projectJsonPath)] = category;
                 SaveCategories(categoriesData);
                 OnDataChanged("categories");
             }

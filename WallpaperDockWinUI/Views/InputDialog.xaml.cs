@@ -1,3 +1,4 @@
+using WallpaperDockWinUI.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Windowing;
@@ -58,7 +59,7 @@ namespace WallpaperDockWinUI.Views
             string? err = null;
             if (RequireNonEmpty && string.IsNullOrEmpty(text))
             {
-                err = "名称不能为空";
+                err = UiText.Get("名称不能为空");
             }
             else if (Validator != null)
             {

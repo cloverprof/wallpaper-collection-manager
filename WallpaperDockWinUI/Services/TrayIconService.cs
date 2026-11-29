@@ -110,15 +110,15 @@ namespace WallpaperDockWinUI.Services
             const uint idDock = 5;
             const uint idCloseDock = 6;
 
-            AppendMenu(hMenu, MF_STRING, idWindow, "打开窗口");
+            AppendMenu(hMenu, MF_STRING, idWindow, UiText.Get("打开窗口"));
             bool dockEnabled = App.Current.IsDockEnabled;
-            AppendMenu(hMenu, MF_STRING, idDock, dockEnabled ? "显示侧栏" : "开启侧栏");
-            AppendMenu(hMenu, MF_STRING | (dockEnabled ? 0 : MF_GRAYED), idCloseDock, "关闭侧栏");
+            AppendMenu(hMenu, MF_STRING, idDock, dockEnabled ? UiText.Get("显示侧栏") : UiText.Get("开启侧栏"));
+            AppendMenu(hMenu, MF_STRING | (dockEnabled ? 0 : MF_GRAYED), idCloseDock, UiText.Get("关闭侧栏"));
             AppendMenu(hMenu, MF_SEPARATOR, 0, null);
-            AppendMenu(hMenu, MF_STRING, idSettings, "打开配置目录");
-            AppendMenu(hMenu, MF_STRING, idAbout, "关于");
+            AppendMenu(hMenu, MF_STRING, idSettings, UiText.Get("打开配置目录"));
+            AppendMenu(hMenu, MF_STRING, idAbout, UiText.Get("关于"));
             AppendMenu(hMenu, MF_SEPARATOR, 0, null);
-            AppendMenu(hMenu, MF_STRING, idExit, "退出");
+            AppendMenu(hMenu, MF_STRING, idExit, UiText.Get("退出"));
 
             // Set foreground window to ensure menu appears
             SetForegroundWindow(_windowHandle);
@@ -204,8 +204,8 @@ namespace WallpaperDockWinUI.Services
                     try
                     {
                         // 使用简单的 Win32 MessageBox 作为临时解决方案
-                        MessageBox(_windowHandle, $"{AppIdentity.Name} {AppIdentity.Version}\nWallpaper Engine 壁纸管理器\n\n基于 WallpaperDock（© 2026 SpacervalLam，MIT）",
-                            $"关于 {AppIdentity.Name}", MB_OK | MB_ICONINFORMATION);
+                        MessageBox(_windowHandle, UiText.Format($"{AppIdentity.Name} {AppIdentity.Version}\nWallpaper Engine 壁纸管理器\n\n基于 WallpaperDock（© 2026 SpacervalLam，MIT）"),
+                            UiText.Format($"关于 {AppIdentity.Name}"), MB_OK | MB_ICONINFORMATION);
                     }
                     catch (Exception ex)
                     {

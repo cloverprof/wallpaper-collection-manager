@@ -15,7 +15,7 @@ public sealed partial class MainPage
 {
     private sealed record FacetChoice(FacetKind Kind)
     {
-        public override string ToString() => FacetName(Kind);
+        public override string ToString() => UiText.Format($"按{FacetName(Kind)}");
     }
 
     private sealed record DirectoryView(WallpaperGalleryEntry[] Entries, int FolderCount)
@@ -32,32 +32,39 @@ public sealed partial class MainPage
     private bool _galleryRefreshQueued;
 
     private bool IsShowingClassificationFolders => ClassificationPanel.Visibility == Visibility.Visible
-        && _folderPath.Grouping is not null && !_showFolderWallpapers && !_isBatchMode;
+        && _folderPath.Grouping is not null && !_showFolderWallpapers && ViewModel.WorkshopFavoriteFilter is null;
 
     internal static string FacetName(FacetKind kind) => kind switch
     {
-        FacetKind.Work => "作品",
-        FacetKind.Character => "角色",
-        FacetKind.Author => "工坊作者",
-        FacetKind.Type => "壁纸类型",
-        FacetKind.Scenery => "景色主题",
-        FacetKind.WorkshopTag => "工坊原标签",
-        FacetKind.Preference => "原有喜好",
-        FacetKind.TitleKeyword => "标题关键词",
-        FacetKind.Custom => "自定义标签",
+        FacetKind.Work => UiText.Get("作品"),
+        FacetKind.Character => UiText.Get("角色"),
+        FacetKind.Author => UiText.Get("工坊作者"),
+        FacetKind.Type => UiText.Get("壁纸类型"),
+        FacetKind.Scenery => UiText.Get("景色主题"),
+        FacetKind.WorkshopTag => UiText.Get("工坊原标签"),
+        FacetKind.Preference => UiText.Get("原有喜好"),
+        FacetKind.TitleKeyword => UiText.Get("标题关键词"),
+        FacetKind.Custom => UiText.Get("自定义标签"),
         _ => kind.ToString()
     };
 
     private void ClassificationToggle_Click(object sender, RoutedEventArgs e)
     {
-        SetClassificationPanelOpen(((ToggleButton)sender).IsChecked == true);
+        bool open = ((ToggleButton)sender).IsChecked == true;
+        SetPendingReviewsVisible(false);
+        SetClassificationPanelOpen(open);
+    }
+
+    private void MissingCharacterToggle_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel.MissingCharacterOnly = MissingCharacterToggle.IsChecked == true;
+        UpdateUI(resetScroll: true);
     }
 
     private void SetClassificationPanelOpen(bool open)
     {
         ClassificationToggle.IsChecked = open;
-        DockClassificationToggle.IsChecked = open;
-        ClassificationPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        ClassificationPanel.Visibility = open && !ViewModel.GeneralSceneryOnly ? Visibility.Visible : Visibility.Collapsed;
         GoToClassificationFolder(0);
     }
 
@@ -70,7 +77,7 @@ public sealed partial class MainPage
             return;
         }
         try { ViewModel.SaveClassificationGrouping(_folderPath.Depth, choice.Kind); }
-        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice($"分组方式保存失败。{ex.Message}"); }
+        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"分组方式保存失败。{ex.Message}")); }
         _showFolderWallpapers = false;
         UpdateClassificationNavigation();
         UpdateUI(resetScroll: true);
@@ -78,7 +85,8 @@ public sealed partial class MainPage
 
     private void ClassificationFolderSearch_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (!_updatingFolderNavigation && IsShowingClassificationFolders) UpdateUI(resetScroll: true);
+        if (!_updatingFolderNavigation && !_applyingSavedGalleryView && IsShowingClassificationFolders)
+            UpdateUI(resetScroll: true);
     }
 
     private void OpenClassificationFolder(FacetOption folder)
@@ -110,11 +118,29 @@ public sealed partial class MainPage
 
     private void ClassificationToolbar_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        bool wide = e.NewSize.Width >= 580;
-        ClassificationGroupingLabel.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-        Grid.SetRow(ClassificationFolderSearch, wide ? 0 : 1);
-        Grid.SetColumn(ClassificationFolderSearch, wide ? 1 : 0);
-        Grid.SetColumnSpan(ClassificationFolderSearch, wide ? 1 : 3);
+        double width = e.NewSize.Width;
+        if (width <= 0 || width == e.PreviousSize.Width) return;
+        bool stacked = width < 840;
+        Grid.SetRow(ClassificationControls, stacked ? 1 : 0);
+        Grid.SetColumn(ClassificationControls, stacked ? 0 : 2);
+        Grid.SetColumnSpan(ClassificationControls, stacked ? 3 : 1);
+        ClassificationControls.Margin = stacked ? new Thickness(0, 4, 0, 0) : new Thickness(0);
+        ClassificationFolderSearch.Width = stacked ? double.NaN : Math.Clamp(width * 0.21, 160, 280);
+        ClassificationFolderSearch.PlaceholderText = width < 430 ? UiText.Get("搜索")
+            : stacked ? UiText.Get("搜本层") : UiText.Get("搜索本层分类");
+        ClassificationKind.MaxWidth = width < 430 ? 124 : 180;
+        UpdateClassificationViewCaption();
+        ClassificationSummary.Visibility = stacked ? Visibility.Collapsed : Visibility.Visible;
+        ClassificationCompactSummary.Visibility = stacked ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateClassificationViewCaption()
+    {
+        bool showingFolders = ClassificationFolderSearch.Visibility == Visibility.Visible;
+        string caption = showingFolders ? UiText.Get("全部壁纸") : UiText.Get("返回分类");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ClassificationShowWallpapers, caption);
+        ClassificationShowWallpapers.Content = ClassificationToolbar.ActualWidth is > 0 and < 430 && UiText.IsEnglish
+            ? (showingFolders ? "All" : "Folders") : caption;
     }
 
     private void ClassificationNavigation_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => e.Handled = true;
@@ -138,7 +164,7 @@ public sealed partial class MainPage
         _updatingFolderNavigation = true;
         try
         {
-            ClassificationBreadcrumb.ItemsSource = new[] { "壁纸库" }.Concat(_folderPath.Folders.Select(folder => folder.Name)).ToArray();
+            ClassificationBreadcrumb.ItemsSource = new[] { UiText.Get("壁纸库") }.Concat(_folderPath.Folders.Select(folder => folder.Name)).ToArray();
             var choices = _folderGroupings.Where(choice => _folderPath.CanGroupBy(choice.Kind)).ToArray();
             ClassificationKind.ItemsSource = choices;
             ClassificationKind.SelectedItem = choices.FirstOrDefault(choice => choice.Kind == _folderPath.Grouping);
@@ -149,6 +175,9 @@ public sealed partial class MainPage
 
     private DirectoryView? RefreshClassificationBrowser()
     {
+        ToolTipService.SetToolTip(MissingCharacterToggle, ViewModel.MissingCharacterOnly
+            ? UiText.Get("关闭角色标签筛选，显示当前范围内的所有壁纸。")
+            : UiText.Get("筛出已有作品标签、缺少角色标签的壁纸。进入作品文件夹后，只检查该作品的角色。"));
         var grouping = _folderPath.Grouping;
         var query = ClassificationFolderSearch.Text;
         bool showFolderViewToggle = grouping is not null;
@@ -181,20 +210,22 @@ public sealed partial class MainPage
         ClassificationBreadcrumb.IsEnabled = canNavigate;
         ClassificationKind.IsEnabled = canNavigate && ClassificationKind.Items.Count > 0;
         ClassificationFolderSearch.Visibility = directory is not null ? Visibility.Visible : Visibility.Collapsed;
-        ClassificationShowWallpapers.IsEnabled = canNavigate;
+        ClassificationShowWallpapers.IsEnabled = !ViewModel.IsLoading && ViewModel.WorkshopFavoriteFilter is null;
         ClassificationShowWallpapers.Visibility = showFolderViewToggle ? Visibility.Visible : Visibility.Collapsed;
-        ClassificationShowWallpapers.Content = directory is not null ? "查看全部壁纸" : "返回分类";
+        UpdateClassificationViewCaption();
+        ToolTipService.SetToolTip(ClassificationShowWallpapers, directory is not null
+            ? UiText.Get("直接浏览当前范围的所有壁纸，包括子分类里的壁纸。") : UiText.Get("按当前分组方式返回分类文件夹。"));
         ClassificationRestoreHiddenAction.IsEnabled = canNavigate && ViewModel.HiddenClassificationFolders.Count > 0;
         bool canJump = directory is { FolderCount: > 0, DirectWallpaperCount: > 0 };
         ClassificationJumpToWallpapers.Visibility = canJump ? Visibility.Visible : Visibility.Collapsed;
-        bool dock = App.Current.IsDockMode;
-        if (canJump) ClassificationJumpToWallpapers.Content = dock
-            ? $"本层 {directory!.DirectWallpaperCount:N0} 张" : $"本层 {directory!.DirectWallpaperCount:N0} 张壁纸";
+        if (canJump) ClassificationJumpToWallpapers.Content = UiText.Format($"本层 {directory!.DirectWallpaperCount:N0} 张");
         ClassificationSummary.Text = ViewModel.IsLoading
-            ? "正在读取壁纸库…"
-            : directory is { FolderCount: > 0 } ? $"{directory.FolderCount:N0} 个文件夹 · {(dock ? "" : "共 ")}{ViewModel.Wallpapers.Count:N0} 张"
-            : directory is not null ? $"本层 {directory.DirectWallpaperCount:N0} 张 · 共 {ViewModel.Wallpapers.Count:N0} 张"
-            : $"本层 {ViewModel.Wallpapers.Count:N0} 张壁纸";
+            ? UiText.Get("正在读取壁纸库…")
+            : directory is { FolderCount: > 0 } ? UiText.Format($"{directory.FolderCount:N0} 个文件夹 · 共 {ViewModel.Wallpapers.Count:N0} 张")
+            : directory is not null ? UiText.Format($"本层 {directory.DirectWallpaperCount:N0} 张 · 共 {ViewModel.Wallpapers.Count:N0} 张")
+            : UiText.Format($"本层 {ViewModel.Wallpapers.Count:N0} 张壁纸");
+        ClassificationCompactSummary.Text = ViewModel.IsLoading ? UiText.Get("正在读取…") : UiText.Format($"{ViewModel.Wallpapers.Count:N0} 张");
+        ToolTipService.SetToolTip(ClassificationCompactSummary, ClassificationSummary.Text);
         if (ClassificationNoticeText.Visibility == Visibility.Collapsed && ViewModel.ClassificationNotice is { } notice)
             ShowClassificationNotice(notice);
         return directory;
@@ -210,19 +241,35 @@ public sealed partial class MainPage
         if (entry.Folder is { } folder)
         {
             menu = new MenuFlyout();
-            var open = new MenuFlyoutItem { Text = "打开文件夹", Icon = new SymbolIcon(Symbol.Folder) };
+            var open = new MenuFlyoutItem { Text = UiText.Get("打开文件夹"), Icon = new SymbolIcon(Symbol.Folder) };
             open.Click += (_, _) => OpenClassificationFolder(folder);
             menu.Items.Add(open);
-            if (CreateFolderCoverAction([.. _folderPath.Filters, folder.Key], folder.Name) is { } resetCover)
+            var addToPlaylist = new MenuFlyoutSubItem { Text = UiText.Get("加入播放列表"), Icon = new SymbolIcon(Symbol.Add) };
+            PopulatePlaylistTargets(addToPlaylist.Items, ResolveGalleryPlaylistSelection([entry]));
+            menu.Items.Add(addToPlaylist);
+            var parentPath = _folderPath.Filters;
+            menu.Items.Add(CreateFolderNamingAction([.. parentPath, folder.Key], folder.Name));
+            if (parentPath.Length > 0 && entry.Wallpaper is { } cover
+                && CreateFolderCoverAction(parentPath, _folderPath.Folders[^1].Name, cover, setParentCover: true) is { } parentCover)
+                menu.Items.Add(parentCover);
+            if (CreateFolderCoverAction([.. parentPath, folder.Key], folder.Name) is { } resetCover)
                 menu.Items.Add(resetCover);
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(CreateFolderAction(folder, includeName: false));
         }
         else if (entry.Wallpaper is { } wallpaper && container.ContentTemplateRoot is WallpaperItem card)
         {
-            var coverAction = _folderPath.Depth == 0 ? null
+            var coverAction = _showingPendingReviews || _folderPath.Depth == 0 ? null
                 : CreateFolderCoverAction(_folderPath.Filters, _folderPath.Folders[^1].Name, wallpaper);
-            menu = card.CreateWallpaperMenu(wallpaper, CreateSingletonActions(entry.SingleCategories), coverAction);
+            menu = card.CreateWallpaperMenu(wallpaper, CreateSingletonActions(entry.SingleCategories),
+                coverAction, CreateUnsubscribeAction(wallpaper), CreateWallpaperNamingAction(wallpaper));
+            if (_showingPendingReviews)
+            {
+                var review = new MenuFlyoutItem { Text = UiText.Get("确认标签…"), IsEnabled = ViewModel.CanReviewClassification };
+                ToolTipService.SetToolTip(review, UiText.Get("查看分类依据，修改或确认这张壁纸的标签。"));
+                review.Click += async (_, _) => await OpenWallpaperReviewAsync(wallpaper);
+                menu.Items.Insert(0, review);
+            }
         }
         else return;
 
@@ -232,28 +279,36 @@ public sealed partial class MainPage
         e.Handled = true;
     }
 
-    private MenuFlyoutItem? CreateFolderCoverAction(FacetKey[] path, string name, WallpaperInfo? wallpaper = null)
+    private MenuFlyoutItem? CreateFolderCoverAction(FacetKey[] path, string name, WallpaperInfo? wallpaper = null,
+        bool setParentCover = false)
     {
         string? identity = wallpaper is null ? null : ClassificationFolderCover.IdentityOf(wallpaper);
         if (wallpaper is not null && (string.IsNullOrEmpty(wallpaper.PreviewPath) || identity is null)) return null;
         string? saved = ViewModel.ClassificationCoverFor(path);
         if (identity is null && saved is null) return null;
 
-        bool reset = identity is null || string.Equals(identity, saved, StringComparison.OrdinalIgnoreCase);
+        bool sameCover = string.Equals(identity, saved, StringComparison.OrdinalIgnoreCase);
+        bool reset = identity is null || (sameCover && !setParentCover);
         var action = new MenuFlyoutItem
         {
-            Text = reset ? "恢复自动封面" : "设为本文件夹封面",
+            Text = reset ? UiText.Get("恢复自动封面") : UiText.Get("设为本文件夹封面"),
             Icon = new SymbolIcon(reset ? Symbol.Refresh : Symbol.Pictures)
         };
+        if (setParentCover)
+        {
+            action.Text = sameCover ? UiText.Format($"已设为「{name}」封面") : UiText.Format($"设为「{name}」封面");
+            action.IsEnabled = !sameCover;
+        }
+        ToolTipService.SetToolTip(action, reset ? UiText.Format($"让「{name}」重新自动选择封面。") : UiText.Format($"在「{name}」的封面上显示这张预览图。"));
         action.Click += (_, _) =>
         {
             try
             {
                 ViewModel.SetClassificationFolderCover(path, reset ? null : identity);
                 if (wallpaper is null) UpdateUI();
-                ShowClassificationNotice(reset ? $"已恢复「{name}」的自动封面。" : $"已设为「{name}」的封面。");
+                ShowClassificationNotice(reset ? UiText.Format($"已恢复「{name}」的自动封面。") : UiText.Format($"已设为「{name}」的封面。"));
             }
-            catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice($"封面保存失败。{ex.Message}"); }
+            catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"封面保存失败。{ex.Message}")); }
         };
         return action;
     }
@@ -268,7 +323,7 @@ public sealed partial class MainPage
     {
         if (options is not { Count: > 0 }) return null;
         if (options.Count == 1) return CreateFolderAction(options[0], includeName: true);
-        var submenu = new MenuFlyoutSubItem { Text = "管理分类" };
+        var submenu = new MenuFlyoutSubItem { Text = UiText.Get("管理分类") };
         foreach (var option in options) submenu.Items.Add(CreateFolderAction(option, includeName: true));
         return submenu;
     }
@@ -279,23 +334,23 @@ public sealed partial class MainPage
         {
             var delete = new MenuFlyoutItem
             {
-                Text = includeName ? $"删除分组「{group}」…" : "删除分组…",
+                Text = includeName ? UiText.Format($"删除分组「{group}」…") : UiText.Get("删除分组…"),
                 Icon = new SymbolIcon(Symbol.Delete)
             };
             delete.Click += async (_, _) => await DeleteManualGroupAsync(group);
             return delete;
         }
 
-        var hide = new MenuFlyoutItem { Text = includeName ? $"隐藏「{option.Name}」" : "隐藏分类" };
+        var hide = new MenuFlyoutItem { Text = includeName ? UiText.Format($"隐藏「{option.Name}」") : UiText.Get("隐藏分类") };
         hide.Click += (_, _) =>
         {
             try
             {
                 ViewModel.HideClassificationFolder(option);
                 UpdateUI();
-                ShowClassificationNotice($"已隐藏「{option.Name}」。可在「规则与数据」中恢复。");
+                ShowClassificationNotice(UiText.Format($"已隐藏「{option.Name}」。可在「规则与数据」中恢复。"));
             }
-            catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice($"隐藏失败。{ex.Message}"); }
+            catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"隐藏失败。{ex.Message}")); }
         };
         return hide;
     }
@@ -308,9 +363,9 @@ public sealed partial class MainPage
         {
             var dialog = new ContentDialog
             {
-                Title = $"删除分组「{groupName}」？", XamlRoot = XamlRoot,
-                Content = "这会移除分组，以及库中壁纸对它的分组标记。",
-                PrimaryButtonText = "删除分组", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
+                Title = UiText.Format($"删除分组「{groupName}」？"), XamlRoot = XamlRoot,
+                Content = UiText.Get("这会移除分组，以及库中壁纸对它的分组标记。"),
+                PrimaryButtonText = UiText.Get("删除分组"), CloseButtonText = UiText.Get("取消"), DefaultButton = ContentDialogButton.Close
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
@@ -318,9 +373,9 @@ public sealed partial class MainPage
             int depth = Array.IndexOf(_folderPath.Filters, MainViewModel.ManualGroupKey(groupName));
             if (depth >= 0) GoToClassificationFolder(depth);
             else UpdateUI();
-            ShowClassificationNotice($"已删除分组「{groupName}」。");
+            ShowClassificationNotice(UiText.Format($"已删除分组「{groupName}」。"));
         }
-        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice($"删除分组失败。{ex.Message}"); }
+        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"删除分组失败。{ex.Message}")); }
         finally { _editingClassification = false; }
     }
 
@@ -336,17 +391,17 @@ public sealed partial class MainPage
 
             var dialog = new ContentDialog
             {
-                Title = "恢复隐藏的分类", Content = list, XamlRoot = XamlRoot,
-                PrimaryButtonText = "恢复所选", CloseButtonText = "取消", IsPrimaryButtonEnabled = false
+                Title = UiText.Get("恢复隐藏的分类"), Content = list, XamlRoot = XamlRoot,
+                PrimaryButtonText = UiText.Get("恢复所选"), CloseButtonText = UiText.Get("取消"), IsPrimaryButtonEnabled = false
             };
             list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedItems.Count > 0;
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
             ViewModel.RestoreClassificationFolders(list.SelectedItems.Cast<ListViewItem>().Select(item => (FacetKey)item.Tag));
             UpdateUI();
-            ShowClassificationNotice("已恢复所选分类。");
+            ShowClassificationNotice(UiText.Get("已恢复所选分类。"));
         }
-        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice($"恢复失败。{ex.Message}"); }
+        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"恢复失败。{ex.Message}")); }
         finally { _editingClassification = false; }
     }
 
@@ -371,7 +426,7 @@ public sealed partial class MainPage
         }
         catch (Exception error) when (IsClassificationError(error))
         {
-            ShowClassificationNotice($"无法重新读取分类规则。{error.Message}");
+            ShowClassificationNotice(UiText.Format($"无法重新读取分类规则。{error.Message}"));
         }
     }
 
@@ -384,21 +439,21 @@ public sealed partial class MainPage
             var editor = new TextBox
             {
                 Text = ViewModel.ClassificationRulesJson, AcceptsReturn = true, FontFamily = new("Consolas"),
-                TextWrapping = TextWrapping.Wrap, Height = 300, Header = "分类规则 JSON"
+                TextWrapping = TextWrapping.Wrap, Height = 300, Header = UiText.Get("分类规则 JSON")
             };
             var feedback = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var content = new StackPanel { Spacing = 8 };
             content.Children.Add(new TextBlock
             {
-                Text = "作品下可以添加角色。名称与别名都能匹配，同一项目可归入多个标签。",
+                Text = UiText.Get("作品下可以添加角色。名称与别名都能匹配，同一项目可归入多个标签。"),
                 TextWrapping = TextWrapping.Wrap
             });
             content.Children.Add(editor);
             content.Children.Add(feedback);
             var dialog = new ContentDialog
             {
-                Title = "分类规则", XamlRoot = XamlRoot, Content = content,
-                PrimaryButtonText = "保存并重新分类", CloseButtonText = "关闭"
+                Title = UiText.Get("分类规则"), XamlRoot = XamlRoot, Content = content,
+                PrimaryButtonText = UiText.Get("保存并重新分类"), CloseButtonText = UiText.Get("关闭")
             };
             dialog.PrimaryButtonClick += async (_, args) =>
             {
@@ -431,14 +486,14 @@ public sealed partial class MainPage
             var rules = await Task.Run(() => ClassificationRules.Parse(json));
             var dialog = new ContentDialog
             {
-                Title = "应用导入规则", XamlRoot = XamlRoot,
-                Content = $"文件含 {rules.Works?.Length ?? 0} 个作品、{rules.Scenery?.Length ?? 0} 个景色规则，"
-                    + $"以及 {rules.Items?.Count ?? 0} 条指定归类。应用后会保留上一版规则备份。",
-                PrimaryButtonText = "应用规则", CloseButtonText = "取消"
+                Title = UiText.Get("应用导入规则"), XamlRoot = XamlRoot,
+                Content = UiText.Format($"文件含 {rules.Works?.Length ?? 0} 个作品、{rules.Scenery?.Length ?? 0} 个景色规则，")
+                    + UiText.Format($"以及 {rules.Items?.Count ?? 0} 条指定归类。应用后会保留上一版规则备份。"),
+                PrimaryButtonText = UiText.Get("应用规则"), CloseButtonText = UiText.Get("取消")
             };
             if (await dialog.ShowAsync() == ContentDialogResult.Primary) await ApplyImportedRulesAsync(json);
         }
-        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice($"导入失败。{ex.Message}"); }
+        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"导入失败。{ex.Message}")); }
         finally { _editingClassification = false; }
     }
 
@@ -446,7 +501,7 @@ public sealed partial class MainPage
     {
         await ViewModel.ImportClassificationRulesAsync(json);
         GoToClassificationFolder(0);
-        ShowClassificationNotice("规则已保存，壁纸已重新分类。");
+        ShowClassificationNotice(UiText.Get("规则已保存，壁纸已重新分类。"));
     }
 
     private async void ClassificationExport_Click(object sender, RoutedEventArgs e)
@@ -459,23 +514,23 @@ public sealed partial class MainPage
             {
                 var scope = new ContentDialog
                 {
-                    Title = "选择导出范围", XamlRoot = XamlRoot,
-                    Content = $"当前范围有 {ViewModel.Wallpapers.Count:N0} 张壁纸。",
-                    PrimaryButtonText = "导出当前结果", SecondaryButtonText = "导出全库", CloseButtonText = "取消"
+                    Title = UiText.Get("选择导出范围"), XamlRoot = XamlRoot,
+                    Content = UiText.Format($"当前范围有 {ViewModel.Wallpapers.Count:N0} 张壁纸。"),
+                    PrimaryButtonText = UiText.Get("导出当前结果"), SecondaryButtonText = UiText.Get("导出全库"), CloseButtonText = UiText.Get("取消")
                 };
                 var result = await scope.ShowAsync();
                 if (result == ContentDialogResult.None) return;
                 currentResults = result == ContentDialogResult.Primary;
             }
             var picker = new FileSavePicker { SuggestedFileName = "wallpaperdock-classification-input" };
-            picker.FileTypeChoices.Add("分类数据", new List<string> { ".json" });
+            picker.FileTypeChoices.Add(UiText.Get("分类数据"), new List<string> { ".json" });
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
             var file = await picker.PickSaveFileAsync();
             if (file is null) return;
             await ViewModel.ExportClassificationDataAsync(file.Path, currentResults);
-            ShowClassificationNotice("已导出标题、作者、类型、工坊标签及当前规则。");
+            ShowClassificationNotice(UiText.Get("已导出标题、作者、类型、工坊标签及当前规则。"));
         }
-        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice($"导出失败。{ex.Message}"); }
+        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"导出失败。{ex.Message}")); }
     }
 
     private async void ClassificationAuthors_Click(object sender, RoutedEventArgs e)
@@ -486,50 +541,50 @@ public sealed partial class MainPage
             return;
         }
         if (_editingClassification || ViewModel.IsLoading || ViewModel.LibraryCount == 0) return;
-        var direct = new CheckBox { Content = "直连 Steam（系统代理无法访问时）" };
+        var direct = new CheckBox { Content = UiText.Get("直连 Steam（系统代理无法访问时）") };
         var currentResults = new CheckBox
         {
-            Content = "只查询当前范围",
+            Content = UiText.Get("只查询当前范围"),
             IsEnabled = ViewModel.Wallpapers.Count > 0 && ViewModel.Wallpapers.Count < ViewModel.LibraryCount
         };
         var options = new StackPanel { Spacing = 8 };
         options.Children.Add(new TextBlock
         {
-            Text = "向 Steam 查询工坊项目的上传者和标签。分类规则和喜好留在本机。",
+            Text = UiText.Get("向 Steam 查询工坊项目的上传者和标签。分类规则和喜好留在本机。"),
             TextWrapping = TextWrapping.Wrap
         });
         options.Children.Add(currentResults);
         options.Children.Add(direct);
         var route = new ContentDialog
         {
-            Title = "补全工坊作者", XamlRoot = XamlRoot, Content = options,
-            PrimaryButtonText = "开始查询", CloseButtonText = "取消"
+            Title = UiText.Get("补全工坊作者"), XamlRoot = XamlRoot, Content = options,
+            PrimaryButtonText = UiText.Get("开始查询"), CloseButtonText = UiText.Get("取消")
         };
         if (await route.ShowAsync() != ContentDialogResult.Primary) return;
         using var cancellation = new CancellationTokenSource();
         _workshopLookup = cancellation;
-        ClassificationAuthorsAction.Text = "停止查询作者";
-        ShowClassificationNotice("正在向 Steam 查询工坊作者…");
+        ClassificationAuthorsAction.Text = UiText.Get("停止查询作者");
+        ShowClassificationNotice(UiText.Get("正在向 Steam 查询工坊作者…"));
         try
         {
             var (known, named) = await ViewModel.RefreshWorkshopAuthorsAsync(
                 new Progress<string>(message => ShowClassificationNotice(message)), cancellation.Token,
                 direct.IsChecked == true, currentResults.IsChecked == true);
-            ShowClassificationNotice($"识别到 {known:N0} 张的工坊作者，其中 {named:N0} 张显示作者名称。");
+            ShowClassificationNotice(UiText.Format($"识别到 {known:N0} 张的工坊作者，其中 {named:N0} 张显示作者名称。"));
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            ShowClassificationNotice("已停止查询。完成的部分已保存。");
+            ShowClassificationNotice(UiText.Get("已停止查询。完成的部分已保存。"));
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or KeyNotFoundException
             or InvalidOperationException || IsClassificationError(ex))
         {
-            ShowClassificationNotice("Steam 查询未完成。已取得的作者仍可筛选，可以稍后重试。");
+            ShowClassificationNotice(UiText.Get("Steam 查询未完成。已取得的作者仍可筛选，可以稍后重试。"));
         }
         finally
         {
             _workshopLookup = null;
-            ClassificationAuthorsAction.Text = "从 Steam 补全工坊作者";
+            ClassificationAuthorsAction.Text = UiText.Get("从 Steam 补全工坊作者");
             UpdateUI();
         }
     }

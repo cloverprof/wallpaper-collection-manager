@@ -11,9 +11,12 @@
     <Compile Include="..\..\WallpaperDockWinUI\Services\WallpaperContentRatings.cs" Link="WallpaperContentRatings.cs" />
     <Compile Include="..\..\WallpaperDockWinUI\Services\SteamLibraryService.cs" Link="SteamLibraryService.cs" />
     <Compile Include="..\..\WallpaperDockWinUI\Services\FavoritesService.cs" Link="FavoritesService.cs" />
+    <Compile Include="..\..\WallpaperDockWinUI\Services\WorkshopWallpaperReference.cs" Link="WorkshopWallpaperReference.cs" />
     <Compile Include="..\..\WallpaperDockWinUI\Services\LocalDataPaths.cs" Link="LocalDataPaths.cs" />
     <Compile Include="..\..\WallpaperDockWinUI\Services\AppIdentity.cs" Link="AppIdentity.cs" />
+    <Compile Include="..\..\WallpaperDockWinUI\Services\UiText.cs" Link="UiText.cs" />
+    <EmbeddedResource Include="..\..\WallpaperDockWinUI\Assets\UiText.json" LogicalName="WallArchivist.UiText.json" />
     <Compile Include="..\..\WallpaperDockWinUI\Services\WallpaperEnginePlaylists.cs" Link="WallpaperEnginePlaylists.cs" />
-    <Compile Include="..\..\WallpaperDockWinUI\Services\WorkshopSubscriptions.cs" Link="WorkshopSubscriptions.cs" />
+    <Compile Include="..\..\WallpaperDockWinUI\Services\WorkshopSubscriptions*.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

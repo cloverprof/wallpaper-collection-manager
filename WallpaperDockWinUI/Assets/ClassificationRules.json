@@ -1,57 +1,646 @@
 {
   "version": 1,
   "works": [
-    {
-      "id": "genshin",
-      "name": "原神",
-      "aliases": ["Genshin Impact", "Genshin", "げんしん"],
-      "characters": [
-        { "id": "furina", "name": "芙宁娜", "aliases": ["Furina", "フリーナ"] },
-        { "id": "nahida", "name": "纳西妲", "aliases": ["Nahida", "ナヒーダ"] },
-        { "id": "hu-tao", "name": "胡桃", "aliases": ["Hu Tao", "フータオ"], "requiresWork": true }
-      ]
-    },
-    {
-      "id": "wuthering-waves",
-      "name": "鸣潮",
-      "aliases": ["Wuthering Waves", "WutheringWaves", "WuWa", "めいちょう"],
-      "characters": [
-        { "id": "phrolova", "name": "弗洛洛", "aliases": ["Phrolova", "フローヴァ"] },
-        { "id": "jinhsi", "name": "今汐", "aliases": ["Jinhsi"] },
-        { "id": "changli", "name": "长离", "aliases": ["Changli", "長離"] },
-        { "id": "cartethyia", "name": "卡提希娅", "aliases": ["Cartethyia", "カルテジア"] }
-      ]
-    },
-    {
-      "id": "arknights",
-      "name": "明日方舟",
-      "aliases": ["Arknights", "アークナイツ"],
-      "characters": [
-        { "id": "amiya", "name": "阿米娅", "aliases": ["Amiya", "アーミヤ"] },
-        { "id": "muelsyse", "name": "缪尔赛思", "aliases": ["Muelsyse", "ミュルジス"] }
-      ]
-    },
-    {
-      "id": "laid-back-camp",
-      "name": "摇曳露营",
-      "aliases": ["ゆるキャン", "Yuru Camp", "Laid-Back Camp"],
-      "characters": [
-        { "id": "rin", "name": "志摩凛", "aliases": ["志摩リン", "Shima Rin", "Rin Shima"] },
-        { "id": "nadeshiko", "name": "各务原抚子", "aliases": ["各務原なでしこ", "Kagamihara Nadeshiko", "Nadeshiko Kagamihara"] }
-      ]
-    }
+    {"id": "aeons-echo", "name": "星神少女", "aliases": ["Aeons Echo", "Aeon Fantasy 星神少女"]},
+    {"id": "alchemy-stars", "name": "白夜极光", "aliases": ["Alchemy Stars", "白夜極光"], "characters": [
+      {"id": "beryl", "name": "柏乃", "aliases": ["Beryl"], "requiresWork": true},
+      {"id": "carleen", "name": "卡莲", "aliases": ["Carleen"], "requiresWork": true}
+    ]},
+    {"id": "amakano", "name": "甜蜜女友", "aliases": ["アマカノ", "Amakano"], "characters": [
+      {"id": "shion", "name": "柳木诗梦", "aliases": ["柳木詩夢"]},
+      {"id": "yuimi", "name": "黑姬结灯", "aliases": ["黒姫結灯", "Kurohime Yuhi"]}
+    ]},
+    {"id": "anchor-panic", "name": "锚点降临", "aliases": ["錨點降臨", "Anchor Panic", "アンカーパニック"]},
+    {"id": "arcaea", "name": "Arcaea", "aliases": ["韵律源点", "アーケア"], "characters": [
+      {"id": "alice", "name": "爱丽丝", "aliases": ["Alice", "アリス"], "requiresWork": true},
+      {"id": "saya", "name": "咲弥", "aliases": ["Saya", "サヤ"], "requiresWork": true}
+    ]},
+    {"id": "ark-recode", "name": "星陨计划", "aliases": ["Ark Re:Code", "アークレコード"], "characters": [
+      {"id": "lucifer", "name": "露西芙尔", "aliases": []}
+    ]},
+    {"id": "arknights", "name": "明日方舟", "aliases": ["Arknights", "アークナイツ", "明日方舟R18", "Rhine Lab", "莱茵生命"], "characters": [
+      {"id": "amiya", "name": "阿米娅", "aliases": ["Amiya", "アーミヤ"]},
+      {"id": "angelina", "name": "安洁莉娜", "aliases": ["安潔莉娜", "安心院安洁莉娜", "Angelina"]},
+      {"id": "astesia", "name": "星极", "aliases": ["Astesia", "アステシア"]},
+      {"id": "cantabile", "name": "晓歌", "aliases": ["Cantabile"], "requiresWork": true},
+      {"id": "degenbrecher", "name": "锏", "aliases": ["Degenbrecher", "デーゲンブレヒャー"], "requiresWork": true},
+      {"id": "dorothy", "name": "多萝西", "aliases": ["Dorothy"], "requiresWork": true},
+      {"id": "exusiai", "name": "能天使", "aliases": ["Exusiai", "エクシア"]},
+      {"id": "kaltsit", "name": "凯尔希", "aliases": ["Kal'tsit", "ケルシー"]},
+      {"id": "kazemaru", "name": "风丸", "aliases": ["Kazemaru", "カゼマル"]},
+      {"id": "la-pluma", "name": "羽毛笔", "aliases": ["La Pluma", "ラ・プルマ"]},
+      {"id": "lappland", "name": "拉普兰德", "aliases": ["Lappland", "ラップランド"]},
+      {"id": "mlynar", "name": "玛恩纳", "aliases": ["Młynar", "Mlynar", "ムリナール"]},
+      {"id": "muelsyse", "name": "缪尔赛思", "aliases": ["Muelsyse", "ミュルジス"]},
+      {"id": "priestess", "name": "普瑞赛斯", "aliases": ["普瑞塞斯", "Priestess", "Præstess"]},
+      {"id": "reed", "name": "苇草", "aliases": ["ラフシニー", "焰影苇草"]},
+      {"id": "saileach", "name": "琴柳", "aliases": ["Saileach", "サイラッハ"]},
+      {"id": "shu", "name": "黍", "aliases": ["Shu", "シュウ"], "requiresWork": true},
+      {"id": "skadi", "name": "斯卡蒂", "aliases": ["Skadi", "スカジ"], "requiresWork": true},
+      {"id": "texas", "name": "德克萨斯", "aliases": ["Texas", "テキサス"], "requiresWork": true},
+      {"id": "vision-dusk", "name": "夕", "aliases": ["dusk"], "requiresWork": true, "matchWholeWords": true},
+      {"id": "vision-platinum", "name": "白金", "aliases": ["platinum", "欣特莱雅"], "requiresWork": true},
+      {"id": "vision-schwarz", "name": "Schwarz", "aliases": [], "requiresWork": true},
+      {"id": "vision-w", "name": "W", "aliases": [], "requiresWork": true}
+    ]},
+    {"id": "arknights-endfield", "name": "明日方舟：终末地", "aliases": ["终末地", "終末地", "Arknights Endfield", "エンドフィールド"], "characters": [
+      {"id": "qi", "name": "祀", "aliases": ["Qi"], "requiresWork": true, "matchWholeWords": true},
+      {"id": "zhuang-fangyi", "name": "庄方宜", "aliases": ["莊方宜", "Zhuang Fangyi"]}
+    ]},
+    {"id": "ash-arms", "name": "灰烬战线", "aliases": ["Ash Arms", "アッシュアームズ"]},
+    {"id": "ash-echoes", "name": "白荆回廊", "aliases": ["Ash Echoes"]},
+    {"id": "atri", "name": "ATRI -My Dear Moments-", "aliases": ["亚托莉 我挚爱的时光", "アトリ マイディアモーメント"], "characters": [
+      {"id": "atri", "name": "亚托莉", "aliases": ["アトリ"]}
+    ]},
+    {"id": "azur-lane", "name": "碧蓝航线", "aliases": ["碧藍航線", "Azur Lane", "AzurLane", "アズールレーン", "Azure Lane"], "characters": [
+      {"id": "a2", "name": "A2", "aliases": ["尤尔哈 A 型二号"], "requiresWork": true},
+      {"id": "admiral-nakhimov", "name": "纳希莫夫海军上将", "aliases": ["Admiral Nakhimov"], "requiresWork": true},
+      {"id": "admiral-zenker", "name": "曾克海军上将", "aliases": ["Admiral Zenker"], "requiresWork": true},
+      {"id": "alabama", "name": "阿拉巴马", "aliases": ["Alabama"], "requiresWork": true},
+      {"id": "albion", "name": "阿尔比恩", "aliases": ["Albion"], "requiresWork": true},
+      {"id": "alsace", "name": "阿尔萨斯", "aliases": ["Alsace"], "requiresWork": true},
+      {"id": "amagi", "name": "天城", "aliases": ["Amagi"], "requiresWork": true},
+      {"id": "anchorage", "name": "安克雷奇", "aliases": ["Anchorage"], "requiresWork": true},
+      {"id": "arromanches", "name": "阿罗芒什", "aliases": ["Arromanches"], "requiresWork": true},
+      {"id": "atago", "name": "爱宕", "aliases": ["Atago", "愛宕"], "requiresWork": true},
+      {"id": "ayase", "name": "绫濑", "aliases": ["Ayase"], "requiresWork": true},
+      {"id": "azuchi", "name": "安土", "aliases": ["Azuchi"], "requiresWork": true},
+      {"id": "azuma", "name": "吾妻", "aliases": ["Azuma"], "requiresWork": true},
+      {"id": "belfast", "name": "贝尔法斯特", "aliases": ["Belfast", "ベルファスト"], "requiresWork": true},
+      {"id": "belleau-wood", "name": "贝劳森林", "aliases": ["Belleau Wood"], "requiresWork": true},
+      {"id": "bismarck", "name": "俾斯麦", "aliases": ["Bismarck", "ビスマルク"], "requiresWork": true},
+      {"id": "black-rock-shooter", "name": "黑岩射手", "aliases": ["Black★Rock Shooter"], "requiresWork": true},
+      {"id": "cherbourg", "name": "瑟堡", "aliases": ["Cherbourg"], "requiresWork": true},
+      {"id": "chino", "name": "千乃", "aliases": [], "requiresWork": true},
+      {"id": "choukai", "name": "鸟海", "aliases": ["Choukai"], "requiresWork": true},
+      {"id": "de-zeven-provincien", "name": "七省", "aliases": ["De Zeven Provinciën", "De Zeven Provincien"], "requiresWork": true},
+      {"id": "duguay-trouin", "name": "迪盖·特鲁因", "aliases": ["Duguay-Trouin"], "requiresWork": true},
+      {"id": "emden", "name": "埃姆登", "aliases": ["Emden", "埃玛"], "requiresWork": true},
+      {"id": "enterprise", "name": "企业", "aliases": ["Enterprise", "エンタープライズ"], "requiresWork": true},
+      {"id": "essex", "name": "埃塞克斯", "aliases": ["Essex"], "requiresWork": true},
+      {"id": "franklin", "name": "富兰克林", "aliases": ["Franklin"], "requiresWork": true},
+      {"id": "gloucester", "name": "格罗斯特", "aliases": ["Gloucester"], "requiresWork": true},
+      {"id": "golden-hind", "name": "金鹿号", "aliases": ["Golden Hind"], "requiresWork": true},
+      {"id": "guichen", "name": "吉尚", "aliases": ["Guichen"], "requiresWork": true},
+      {"id": "hakuhou", "name": "白凤", "aliases": [], "requiresWork": true},
+      {"id": "hood", "name": "胡德", "aliases": ["Hood", "フッド"], "requiresWork": true},
+      {"id": "hua-li", "name": "华丽", "aliases": [], "requiresWork": true},
+      {"id": "ilisi", "name": "伊莉丝", "aliases": [], "requiresWork": true},
+      {"id": "illustrious", "name": "光辉", "aliases": ["Illustrious"], "requiresWork": true, "matchWholeWords": true},
+      {"id": "jian-wu", "name": "建武", "aliases": ["Jian Wu"], "requiresWork": true},
+      {"id": "kansas", "name": "堪萨斯", "aliases": ["Kansas"], "requiresWork": true},
+      {"id": "kashino", "name": "樫野", "aliases": ["Kashino"], "requiresWork": true},
+      {"id": "kronstadt", "name": "喀琅施塔得", "aliases": ["Kronshtadt", "Kronstadt"], "requiresWork": true},
+      {"id": "lexington-ii", "name": "列克星敦II", "aliases": ["列克星敦 II", "Lexington II"], "requiresWork": true},
+      {"id": "lion", "name": "狮", "aliases": ["Lion"], "requiresWork": true, "matchWholeWords": true},
+      {"id": "lyme", "name": "莱姆号", "aliases": ["Lyme"], "requiresWork": true},
+      {"id": "mainz", "name": "美因茨", "aliases": ["Mainz"], "requiresWork": true},
+      {"id": "marco-polo", "name": "马可·波罗", "aliases": ["Marco Polo"], "requiresWork": true},
+      {"id": "misaki", "name": "海咲", "aliases": ["Misaki"], "requiresWork": true},
+      {"id": "musashi", "name": "武藏", "aliases": ["Musashi"], "requiresWork": true},
+      {"id": "napoli", "name": "那不勒斯", "aliases": ["Napoli"], "requiresWork": true},
+      {"id": "nayoro", "name": "名寄", "aliases": ["Nayoro"], "requiresWork": true},
+      {"id": "new-jersey", "name": "新泽西", "aliases": ["New Jersey", "ニュージャージー"], "requiresWork": true},
+      {"id": "origami", "name": "鸢一折纸", "aliases": ["Origami Tobiichi"], "requiresWork": true},
+      {"id": "patty", "name": "派蒂", "aliases": [], "requiresWork": true},
+      {"id": "pearl", "name": "珍珠号", "aliases": ["Pearl"], "requiresWork": true},
+      {"id": "queen-annes-revenge", "name": "安妮女王复仇号", "aliases": ["Queen Anne's Revenge"], "requiresWork": true},
+      {"id": "redoubtable", "name": "红色山脉", "aliases": ["Redoutable"], "requiresWork": true},
+      {"id": "scylla", "name": "斯库拉", "aliases": ["Scylla"], "requiresWork": true},
+      {"id": "shinano", "name": "信浓", "aliases": ["Shinano"], "requiresWork": true},
+      {"id": "tallinn", "name": "塔林", "aliases": ["Tallinn"], "requiresWork": true},
+      {"id": "tiger", "name": "虎", "aliases": ["Tiger"], "requiresWork": true, "matchWholeWords": true},
+      {"id": "trinidad", "name": "特立尼达", "aliases": ["Trinidad"], "requiresWork": true},
+      {"id": "vicksburg", "name": "维克斯堡", "aliases": ["Vicksburg"], "requiresWork": true},
+      {"id": "vision-aegir", "name": "Aegir", "aliases": [], "requiresWork": true},
+      {"id": "vision-implacable", "name": "怨仇", "aliases": ["implacable"], "requiresWork": true},
+      {"id": "vision-laffey", "name": "Laffey", "aliases": [], "requiresWork": true},
+      {"id": "vision-manjuu", "name": "Manjuu", "aliases": [], "requiresWork": true},
+      {"id": "vision-st-louis", "name": "圣路易斯", "aliases": ["st louis"], "requiresWork": true},
+      {"id": "vision-takao", "name": "Takao", "aliases": [], "requiresWork": true},
+      {"id": "voroshilov", "name": "伏罗希洛夫", "aliases": ["Voroshilov"], "requiresWork": true},
+      {"id": "xiangdi", "name": "香迪", "aliases": [], "requiresWork": true},
+      {"id": "york", "name": "约克", "aliases": ["York"], "requiresWork": true, "matchWholeWords": true},
+      {"id": "yorktown-ii", "name": "约克城II", "aliases": ["约克城 II", "Yorktown II"], "requiresWork": true},
+      {"id": "z52", "name": "Z52", "aliases": ["Z 52"], "requiresWork": true}
+    ]},
+    {"id": "azur-promilia", "name": "蓝色星原：旅谣", "aliases": ["蓝色星原", "Azur Promilia", "アズールプロミリア"], "characters": [
+      {"id": "annice", "name": "艾妮丝", "aliases": [], "requiresWork": true},
+      {"id": "misha", "name": "米砂", "aliases": ["Misha"], "requiresWork": true}
+    ]},
+    {"id": "bang-dream", "name": "BanG Dream! 系列", "aliases": ["MyGO", "Ave Mujica", "AveMujica"], "characters": [
+      {"id": "ai-05957c4331a9", "name": "长崎爽世", "aliases": ["Soyo Nagasaki"], "matchTitle": false},
+      {"id": "ai-297542050ed5", "name": "三角初华", "aliases": ["三角初華", "Uika Misumi", "Doloris"], "matchTitle": false},
+      {"id": "ai-5f010cd0ca8f", "name": "八幡海铃", "aliases": ["八幡海鈴", "Umiri Yahata", "Timoris"], "matchTitle": false},
+      {"id": "ai-61a9729ed54e", "name": "祐天寺若麦", "aliases": ["祐天寺にゃむ", "Nyamu Yutenji", "Amoris"], "matchTitle": false},
+      {"id": "ai-6c0593fcd6b5", "name": "椎名立希", "aliases": ["Taki Shiina"], "matchTitle": false},
+      {"id": "anon", "name": "千早爱音", "aliases": ["千早 愛音", "Anon Chihaya", "Chihaya Anon", "MyGo 爱音"]},
+      {"id": "mutsumi", "name": "若叶睦", "aliases": ["若葉 睦", "Mutsumi Wakaba", "Wakaba Mutsumi"]},
+      {"id": "rana", "name": "要乐奈", "aliases": ["要 楽奈", "Rana Kaname", "Kaname Rana"]},
+      {"id": "sakiko", "name": "丰川祥子", "aliases": ["豊川 祥子", "Sakiko Togawa", "Togawa Sakiko"]},
+      {"id": "tomori", "name": "高松灯", "aliases": ["高松 燈", "Tomori Takamatsu", "Takamatsu Tomori", "Tomorin", "偷摸零"]}
+    ]},
+    {"id": "bishoujo-mangekyou", "name": "美少女万华镜", "aliases": ["美少女万華鏡", "Bishoujo Mangekyou"], "characters": [
+      {"id": "shirayukihime", "name": "白雪姬", "aliases": ["白雪姫", "Shirayukihime"], "matchTitle": false}
+    ]},
+    {"id": "black-rock-shooter", "name": "黑岩射手", "aliases": ["Black Rock Shooter", "ブラック ロックシューター"], "characters": [
+      {"id": "brs", "name": "黑岩射手", "aliases": ["Black★Rock Shooter"], "requiresWork": true}
+    ]},
+    {"id": "blade-runner", "name": "银翼杀手", "aliases": ["Blade Runner 2049", "银翼杀手2049"]},
+    {"id": "bleach", "name": "BLEACH 死神", "aliases": ["BLEACH", "死神千年血战篇"], "characters": [
+      {"id": "rukia", "name": "朽木露琪亚", "aliases": ["露琪亚", "Rukia Kuchiki", "Kuchiki Rukia", "朽木ルキア"]}
+    ]},
+    {"id": "blue-archive", "name": "蔚蓝档案", "aliases": ["蔚藍檔案", "碧蓝档案", "碧藍檔案", "Blue Archive", "ブルーアーカイブ"], "characters": [
+      {"id": "hina", "name": "空崎日奈", "aliases": ["Sorasaki Hina", "空崎ヒナ"]},
+      {"id": "hoshino", "name": "小鸟游星野", "aliases": ["Takanashi Hoshino", "小鳥遊ホシノ"]},
+      {"id": "kisaki", "name": "龙华妃咲", "aliases": ["龍華妃咲", "竜華キサキ", "Ryuuka Kisaki", "Ryuuge Kisaki"]},
+      {"id": "mari", "name": "伊落玛丽", "aliases": ["伊落マリー", "Mari Iochi", "Iochi Mari"]},
+      {"id": "midori", "name": "才羽绿", "aliases": ["Saiba Midori", "才羽ミドリ"]},
+      {"id": "mika", "name": "圣园未花", "aliases": ["Misono Mika", "聖園ミカ"]},
+      {"id": "momoi", "name": "才羽桃井", "aliases": ["Saiba Momoi", "才羽モモイ"]},
+      {"id": "mutsuki", "name": "浅黄睦月", "aliases": ["Asagi Mutsuki", "浅黄ムツキ"]},
+      {"id": "rio", "name": "调月莉音", "aliases": ["Tsukatsuki Rio", "調月リオ"]},
+      {"id": "shiroko", "name": "砂狼白子", "aliases": ["Sunaookami Shiroko", "砂狼シロコ"]},
+      {"id": "toki", "name": "飞鸟马时", "aliases": ["Asuma Toki", "飛鳥馬トキ"]},
+      {"id": "vision-akane", "name": "Akane", "aliases": [], "requiresWork": true},
+      {"id": "vision-asuna", "name": "一之濑明日奈", "aliases": ["asuna", "Asuna Ichinose", "Ichinose Asuna", "一之瀬アスナ"]},
+      {"id": "vision-toki", "name": "Toki", "aliases": [], "requiresWork": true},
+      {"id": "yuuka", "name": "早濑优香", "aliases": ["Hayase Yuuka", "早瀬ユウカ"]}
+    ]},
+    {"id": "bocchi", "name": "孤独摇滚", "aliases": ["孤獨搖滾", "ぼっち・ざ・ろっく", "Bocchi the Rock", "后藤一里"], "characters": [
+      {"id": "ryo", "name": "山田凉", "aliases": ["山田 リョウ", "Ryo Yamada", "Ryou Yamada", "Yamada Ryo"]}
+    ]},
+    {"id": "book-of-yog", "name": "伊盖之书", "aliases": ["Book of Yog"]},
+    {"id": "brown-dust-2", "name": "棕色尘埃 2", "aliases": ["棕色尘埃2", "棕色塵埃2", "Brown Dust 2", "BrownDust2", "Brown Dust II", "ブラウンダスト2", "棕色尘埃电脑壁纸", "BrownDust 2"], "characters": [
+      {"id": "aquila", "name": "阿奇拉", "aliases": ["Aquila"]},
+      {"id": "blade", "name": "布莱德", "aliases": ["Blade"], "requiresWork": true},
+      {"id": "dalvi", "name": "黛尔菲", "aliases": ["Dalvi"], "requiresWork": true},
+      {"id": "diana", "name": "黛安娜", "aliases": ["Diana"], "requiresWork": true},
+      {"id": "eclipse", "name": "艾莉丝", "aliases": ["Eclipse"], "requiresWork": true},
+      {"id": "elise", "name": "爱丽洁", "aliases": ["Elise"]},
+      {"id": "granhildr", "name": "格兰希特", "aliases": ["Granhildr"]},
+      {"id": "justia", "name": "悠丝缇亚", "aliases": ["Justia", "ユースティア"]},
+      {"id": "levia", "name": "莱维亚", "aliases": ["Levia"]},
+      {"id": "liberata", "name": "莉贝尔塔", "aliases": ["Liberata"], "requiresWork": true},
+      {"id": "loen", "name": "罗安", "aliases": ["Loen"], "requiresWork": true},
+      {"id": "scheherazade", "name": "莎赫拉查德", "aliases": ["Scheherazade", "シェラザード"], "requiresWork": true},
+      {"id": "sylvia", "name": "席比雅", "aliases": ["Sylvia"]},
+      {"id": "teresse", "name": "泰瑞丝", "aliases": ["Teresse"]},
+      {"id": "tyr", "name": "提尔", "aliases": ["Tyr"], "requiresWork": true},
+      {"id": "ventana", "name": "班塔纳", "aliases": ["Ventana"]}
+    ]},
+    {"id": "call-sign-kedr", "name": "雪松（Callsign Kedr）", "aliases": ["Позывной Кедр", "Callsign Kedr"]},
+    {"id": "chainsaw-man", "name": "链锯人", "aliases": ["电锯人", "Chainsaw Man", "チェンソーマン"], "characters": [
+      {"id": "reze", "name": "蕾塞", "aliases": ["Reze", "レゼ"], "requiresWork": true}
+    ]},
+    {"id": "cosmic-princess-kaguya", "name": "超时空辉夜姬！", "aliases": ["超時空輝夜姫", "超时空辉耀姬", "Cosmic Princess Kaguya"], "characters": [
+      {"id": "yachiyo", "name": "月见八千代", "aliases": ["月見ヤチヨ", "月見 ヤチヨ", "Yachiyo Tsukimi", "Tsukimi Yachiyo"]}
+    ]},
+    {"id": "counter-strike-printstream", "name": "CS 印花集拟人", "aliases": []},
+    {"id": "cream-vtuber", "name": "库莉姆 Cream", "aliases": ["库莉姆Cream"], "characters": [
+      {"id": "cream", "name": "库莉姆Cream", "aliases": ["库莉姆 Cream"]}
+    ]},
+    {"id": "cross-core", "name": "交错战线", "aliases": ["交錯戰線", "DAIBLOS CORE", "ダイブロスコア", "ダイプロスコア", "CROSS CORE"], "characters": [
+      {"id": "operator", "name": "总队长", "aliases": [], "requiresWork": true}
+    ]},
+    {"id": "cyberpunk-2077", "name": "赛博朋克 2077", "aliases": ["Cyberpunk 2077", "赛博朋克2077"]},
+    {"id": "date-a-live", "name": "约会大作战", "aliases": ["Date A Live", "デート ア ライブ"], "characters": [
+      {"id": "kurumi", "name": "时崎狂三", "aliases": ["時崎 狂三", "Kurumi Tokisaki", "Tokisaki Kurumi"]},
+      {"id": "origami", "name": "鸢一折纸", "aliases": ["鳶一 折紙", "Origami Tobiichi"]}
+    ]},
+    {"id": "delta-force", "name": "三角洲行动", "aliases": ["Delta Force Hawk Ops"], "characters": [
+      {"id": "luna", "name": "露娜", "aliases": ["Luna"], "requiresWork": true}
+    ]},
+    {"id": "destiny-child", "name": "天命之子", "aliases": ["Destiny Child", "命运之子", "デスティニーチャイルド", "데스티니 차일드"], "characters": [
+      {"id": "anubis", "name": "阿努比斯", "aliases": ["Anubis"], "requiresWork": true},
+      {"id": "bari", "name": "巴里", "aliases": ["Bari"], "requiresWork": true},
+      {"id": "glinda", "name": "格琳达", "aliases": ["Glinda"], "requiresWork": true},
+      {"id": "kubera", "name": "俱毗罗", "aliases": ["쿠베라", "Kubera"], "requiresWork": true},
+      {"id": "messier", "name": "梅西耶", "aliases": ["Messier"], "requiresWork": true},
+      {"id": "metis", "name": "墨提斯", "aliases": ["Metis"], "requiresWork": true},
+      {"id": "neptune", "name": "海王星", "aliases": ["Neptune"], "requiresWork": true},
+      {"id": "nezha", "name": "哪吒", "aliases": ["Nezha"], "requiresWork": true},
+      {"id": "nicole", "name": "妮可", "aliases": ["Nicole"], "requiresWork": true}
+    ]},
+    {"id": "detective-conan", "name": "名侦探柯南", "aliases": ["Detective Conan", "Case Closed", "名探偵コナン"], "characters": [
+      {"id": "ai-haibara", "name": "灰原哀", "aliases": ["灰原 哀", "Ai Haibara", "Haibara Ai"]}
+    ]},
+    {"id": "doa-xtreme", "name": "死或生：沙滩排球", "aliases": ["Dead or Alive Xtreme", "Venus Vacation", "维纳斯假期"], "characters": [
+      {"id": "misaki", "name": "海咲", "aliases": ["Misaki"], "requiresWork": true}
+    ]},
+    {"id": "douluo-dalu", "name": "斗罗大陆", "aliases": ["Soul Land", "Douluo Dalu"], "characters": [
+      {"id": "qian-renxue", "name": "千仞雪", "aliases": ["Qian Renxue"]}
+    ]},
+    {"id": "dragon-raja", "name": "龙族：卡塞尔之门", "aliases": ["卡塞尔之门", "卡塞爾之門", "Cassell's Gate", "龙族·", "龍族·"]},
+    {"id": "dragon-traveler", "name": "龙魂旅人", "aliases": ["龍魂旅人", "Dragon Traveler"]},
+    {"id": "duet-night-abyss", "name": "二重螺旋", "aliases": ["Duet Night Abyss"]},
+    {"id": "dungeon-fighter-online", "name": "地下城与勇士", "aliases": ["DNF", "Dungeon Fighter Online"], "characters": [
+      {"id": "redeemer", "name": "救世主", "aliases": ["Redeemer"], "requiresWork": true}
+    ]},
+    {"id": "dysphoria", "name": "知郁 DYSPHORIA", "aliases": []},
+    {"id": "echocalypse", "name": "绯色回响", "aliases": ["緋色回響", "Echocalypse", "緋紅の神約"]},
+    {"id": "eclipse-saga", "name": "解神者", "aliases": ["Eclipse Saga", "エクリプスサーガ"]},
+    {"id": "edgerunners", "name": "赛博朋克：边缘行者", "aliases": ["Cyberpunk Edgerunner", "Cyberpunk Edgerunners", "赛博朋克边缘行者", "Edgerunner Lucy", "Lucy Edgerunners"], "characters": [
+      {"id": "lucy", "name": "露西", "aliases": ["Lucy Kushinada", "Lucy", "露西·库希纳达"], "requiresWork": true}
+    ]},
+    {"id": "eighty-six", "name": "86—不存在的战区—", "aliases": ["86 エイティシックス", "86 EIGHTY SIX"]},
+    {"id": "elden-ring", "name": "艾尔登法环", "aliases": ["Elden Ring", "EldenRing", "エルデンリング"], "characters": [
+      {"id": "melina", "name": "梅琳娜", "aliases": ["Melina", "メリナ"], "requiresWork": true},
+      {"id": "ranni", "name": "菈妮", "aliases": ["Ranni", "ラニ"]}
+    ]},
+    {"id": "embers", "name": "辉烬", "aliases": ["辉烬Embers"]},
+    {"id": "eminence-in-shadow", "name": "想要成为影之实力者！", "aliases": ["影之实力者", "The Eminence in Shadow", "陰の実力者になりたくて"], "characters": [
+      {"id": "alpha", "name": "阿尔法", "aliases": ["Alpha", "アルファ"], "requiresWork": true},
+      {"id": "beta", "name": "贝塔", "aliases": ["Beta", "ベータ"], "requiresWork": true},
+      {"id": "delta", "name": "德尔塔", "aliases": ["Delta", "デルタ"], "requiresWork": true},
+      {"id": "epsilon", "name": "伊普西龙", "aliases": ["Epsilon", "イプシロン"], "requiresWork": true},
+      {"id": "eta", "name": "伊塔", "aliases": ["Eta", "イータ"], "requiresWork": true},
+      {"id": "gamma", "name": "伽玛", "aliases": ["Gamma", "ガンマ"], "requiresWork": true},
+      {"id": "zeta", "name": "泽塔", "aliases": ["Zeta", "ゼータ"], "requiresWork": true}
+    ]},
+    {"id": "end-of-abyss", "name": "深空之眼", "aliases": ["Aether Gazer", "エーテルゲイザー"], "characters": [
+      {"id": "gengchen", "name": "庚辰", "aliases": ["太一·庚辰", "Gengchen"], "matchTitle": false}
+    ]},
+    {"id": "evangelion", "name": "新世纪福音战士", "aliases": ["Evangelion", "エヴァンゲリオン"], "characters": [
+      {"id": "rei", "name": "绫波丽", "aliases": ["綾波レイ", "綾波 レイ", "Ayanami Rei", "Rei Ayanami"]}
+    ]},
+    {"id": "fate", "name": "Fate 系列", "aliases": ["Fate/Grand Order", "Fate/stay night", "FGO", "玛修", "斯卡哈", "奥伯龙·", "阿尔托莉雅"]},
+    {"id": "fellow-moon", "name": "新月同行", "aliases": ["Fellow Moon"]},
+    {"id": "final-fantasy-vii", "name": "最终幻想 VII", "aliases": ["最终幻想7", "Final Fantasy VII", "Final Fantasy 7", "FFVII", "FF7"], "characters": [
+      {"id": "aerith", "name": "爱丽丝·盖恩斯巴勒", "aliases": ["Aerith Gainsborough", "Aerith"], "requiresWork": true},
+      {"id": "tifa", "name": "蒂法", "aliases": ["Tifa Lockhart", "Tifa"], "requiresWork": true}
+    ]},
+    {"id": "fox-spirit-matchmaker", "name": "狐妖小红娘", "aliases": ["Fox Spirit Matchmaker"], "characters": [
+      {"id": "honghong", "name": "涂山红红", "aliases": []}
+    ]},
+    {"id": "frieren", "name": "葬送的芙莉莲", "aliases": ["葬送的芙莉蓮", "葬送のフリーレン", "Frieren"], "characters": [
+      {"id": "frieren", "name": "芙莉莲", "aliases": ["フリーレン"]}
+    ]},
+    {"id": "fx-senshi-kurumi", "name": "FX 战士久留美", "aliases": ["FX战士久留美", "FX戦士くるみちゃん"]},
+    {"id": "garden-of-sinners", "name": "空之境界", "aliases": ["Kara no Kyoukai", "The Garden of Sinners"], "characters": [
+      {"id": "ryougi-shiki", "name": "两仪式", "aliases": ["両儀式", "Ryougi Shiki", "Shiki Ryougi"]}
+    ]},
+    {"id": "genshin", "name": "原神", "aliases": ["Genshin Impact", "Genshin", "げんしん"], "characters": [
+      {"id": "ayaka", "name": "神里绫华", "aliases": ["Kamisato Ayaka", "神里綾華"]},
+      {"id": "clorinde", "name": "克洛琳德", "aliases": ["Clorinde", "クロリンデ"]},
+      {"id": "columbina", "name": "哥伦比娅", "aliases": ["Columbina", "コロンビーナ", "哥倫比婭"]},
+      {"id": "furina", "name": "芙宁娜", "aliases": ["Furina", "フリーナ"]},
+      {"id": "ganyu", "name": "甘雨", "aliases": ["Ganyu"], "requiresWork": true},
+      {"id": "hu-tao", "name": "胡桃", "aliases": ["Hu Tao", "フータオ"], "requiresWork": true},
+      {"id": "keqing", "name": "刻晴", "aliases": ["Keqing"]},
+      {"id": "kokomi", "name": "珊瑚宫心海", "aliases": ["Sangonomiya Kokomi", "珊瑚宮心海"]},
+      {"id": "layla", "name": "莱依拉", "aliases": ["レイラ"]},
+      {"id": "lumine", "name": "荧", "aliases": ["Lumine", "蛍"], "requiresWork": true, "matchWholeWords": true},
+      {"id": "mavuika", "name": "玛薇卡", "aliases": ["Mavuika", "マーヴィカ"]},
+      {"id": "miko", "name": "八重神子", "aliases": ["Yae Miko"]},
+      {"id": "nahida", "name": "纳西妲", "aliases": ["Nahida", "ナヒーダ"]},
+      {"id": "odette", "name": "奥黛塔", "aliases": ["Odette Suepechiva", "オデット"]},
+      {"id": "raiden", "name": "雷电将军", "aliases": ["Raiden Shogun", "雷電将軍"]},
+      {"id": "sandrone", "name": "桑多涅", "aliases": ["Sandrone", "サンドローネ"]},
+      {"id": "shenhe", "name": "申鹤", "aliases": ["Shenhe", "申鶴"]},
+      {"id": "skirk", "name": "丝柯克", "aliases": ["Skirk", "スカーク"]},
+      {"id": "yoimiya", "name": "宵宫", "aliases": ["Yoimiya", "宵宮"]}
+    ]},
+    {"id": "ghost-blade", "name": "鬼刀", "aliases": ["Ghost Blade", "GhostBlade by WLOP"], "characters": [
+      {"id": "hai-qinyan", "name": "海琴烟", "aliases": ["冰公主海琴烟", "Yan the Ice Princess"]}
+    ]},
+    {"id": "girl-wars", "name": "少女战争", "aliases": ["少女戰爭", "Girl Wars", "少女ウォーズ"]},
+    {"id": "girls-band-cry", "name": "少女乐队的呐喊", "aliases": ["Girls Band Cry", "哭泣少女乐队", "少女乐团呐喊吧", "ガールズバンドクライ", "Togenashi Togeari", "トゲナシトゲアリ"], "characters": [
+      {"id": "subaru", "name": "安和昴", "aliases": ["安和 すばる", "安和すばる", "Subaru Awa", "Awa Subaru"]}
+    ]},
+    {"id": "girls-frontline", "name": "少女前线（初代）", "aliases": ["Girls' Frontline: Angular Gyrus", "Girls' Frontline: Shattered Connexion"], "characters": [
+      {"id": "ai-8882e6193369", "name": "HK416", "aliases": ["416", "HK 416"], "matchTitle": false},
+      {"id": "apc556", "name": "APC556", "aliases": ["APC 556"], "matchTitle": false},
+      {"id": "ar-18", "name": "AR-18", "aliases": ["AR18"], "matchTitle": false},
+      {"id": "isomer", "name": "Isomer（异构体）", "aliases": ["Isomer", "异构体"], "matchTitle": false},
+      {"id": "pa15", "name": "PA-15（芙洛伦）", "aliases": ["PA-15", "芙洛伦", "PA15"], "requiresWork": true}
+    ]},
+    {"id": "girls-frontline-2", "name": "少女前线 2：追放", "aliases": ["少女前线2", "少前2追放", "少前2 追放", "Girls Frontline 2 Exilium", "ドルフロ2"], "characters": [
+      {"id": "florence", "name": "芙洛伦", "aliases": ["Florence", "PA-15"], "requiresWork": true}
+    ]},
+    {"id": "goddess-paradise", "name": "女神乐园", "aliases": ["女神樂園", "Goddess Paradise", "ガーデス·パラダイス"]},
+    {"id": "guardian-tales", "name": "坎公骑冠剑", "aliases": ["Guardian Tales", "坎特伯雷公主", "ガデテル"]},
+    {"id": "haze-reverb", "name": "苍雾世界", "aliases": ["蒼霧世界", "Haze Reverb", "ハツリバーブ"], "characters": [
+      {"id": "mai", "name": "东风舞希", "aliases": ["東風舞希"]}
+    ]},
+    {"id": "hololive", "name": "Hololive", "aliases": ["ホロライブ", "星街彗星", "Hoshimachi Suisei", "白上吹雪", "Shirakami Fubuki"]},
+    {"id": "honkai-impact-3", "name": "崩坏 3", "aliases": ["崩坏3", "崩壞3", "崩坏三", "Honkai Impact", "崩壊3rd"], "characters": [
+      {"id": "elysia", "name": "爱莉希雅", "aliases": ["Elysia", "エリシア"]},
+      {"id": "kiana", "name": "琪亚娜", "aliases": ["Kiana Kaslana", "キアナ"]},
+      {"id": "mei", "name": "雷电芽衣", "aliases": ["Raiden Mei", "雷電芽衣"]},
+      {"id": "seele", "name": "希儿", "aliases": ["Seele", "ゼーレ"], "requiresWork": true}
+    ]},
+    {"id": "horizon-walker", "name": "地平线行者", "aliases": ["Horizon Walker", "ホライゾンウォーカー"]},
+    {"id": "hoshino-alice-illustrations", "name": "星野爱丽丝插画", "aliases": [], "characters": [
+      {"id": "hoshino-alice", "name": "星野爱丽丝", "aliases": [], "matchTitle": false}
+    ]},
+    {"id": "icey", "name": "ICEY", "aliases": ["ICEY艾希"]},
+    {"id": "idle-angels", "name": "放置天使", "aliases": ["Idle Angels"]},
+    {"id": "idle-huntress", "name": "Idle Huntress", "aliases": ["ドラゴンとガールズ交響曲", "Dragon Huntress"], "characters": [
+      {"id": "copernicus", "name": "哥白尼", "aliases": ["Copernicus"], "requiresWork": true}
+    ]},
+    {"id": "in-zoi", "name": "inZOI", "aliases": ["云族裔"]},
+    {"id": "infinity-nikki", "name": "无限暖暖", "aliases": ["Infinity Nikki", "無限暖暖"]},
+    {"id": "isekaijoucho", "name": "异世界情绪", "aliases": ["Isekaijoucho", "Isekaijōcho", "ヰ世界情緒"]},
+    {"id": "jujutsu-kaisen", "name": "咒术回战", "aliases": ["Jujutsu Kaisen", "呪術廻戦"]},
+    {"id": "k-on", "name": "轻音少女", "aliases": ["K-ON", "けいおん"], "characters": [
+      {"id": "mio", "name": "秋山澪", "aliases": ["秋山 澪", "Mio Akiyama", "Akiyama Mio"]}
+    ]},
+    {"id": "kaisen-of-girls", "name": "少女回战", "aliases": ["Kaisen of Girls", "少女廻戦"], "characters": [
+      {"id": "bai-qi", "name": "白起", "aliases": ["杀神白起"], "requiresWork": true},
+      {"id": "feng-xiaolian", "name": "冯小怜", "aliases": [], "requiresWork": true},
+      {"id": "xiahou-yue", "name": "夏侯月", "aliases": [], "requiresWork": true}
+    ]},
+    {"id": "kings-avatar", "name": "全职高手", "aliases": ["The King s Avatar", "Quanzhi Gaoshou"], "characters": [
+      {"id": "su-mucheng", "name": "苏沐橙", "aliases": ["Su Mucheng"]}
+    ]},
+    {"id": "laid-back-camp", "name": "摇曳露营", "aliases": ["ゆるキャン", "Yuru Camp", "Laid-Back Camp", "搖曳露營"], "characters": [
+      {"id": "nadeshiko", "name": "各务原抚子", "aliases": ["各務原なでしこ", "Kagamihara Nadeshiko", "Nadeshiko Kagamihara"]},
+      {"id": "rin", "name": "志摩凛", "aliases": ["志摩リン", "Shima Rin", "Rin Shima"]}
+    ]},
+    {"id": "last-origin", "name": "最后的起源", "aliases": ["Last Origin", "ラストオリジン", "最後的起源", "ラスオリ", "라스트 오리진"], "characters": [
+      {"id": "muse", "name": "缪斯", "aliases": ["뮤즈", "Muse"], "requiresWork": true}
+    ]},
+    {"id": "legend-of-aoqi", "name": "奥奇传说", "aliases": ["奧奇傳說", "Legend Of Aoqi"]},
+    {"id": "lifeafter", "name": "明日之后", "aliases": ["LifeAfter"], "characters": [
+      {"id": "xigua", "name": "夕瓜", "aliases": [], "requiresWork": true}
+    ]},
+    {"id": "llm-personification", "name": "大模型拟人", "aliases": ["大模型娘", "LLM personification"], "characters": [
+      {"id": "claude", "name": "Claude", "aliases": ["Claude 娘"], "matchTitle": false},
+      {"id": "deepseek", "name": "DeepSeek", "aliases": ["DeepSeek 娘", "DS 娘", "大肥鱼", "鲸鱼娘", "深度求索"], "matchTitle": false},
+      {"id": "gpt", "name": "GPT", "aliases": ["ChatGPT", "GPT 娘"], "matchTitle": false}
+    ]},
+    {"id": "lycoris-recoil", "name": "莉可丽丝", "aliases": ["Lycoris Recoil", "リコリス リコイル", "LycoReco"], "characters": [
+      {"id": "chisato", "name": "锦木千束", "aliases": ["錦木千束", "錦木 千束", "Chisato Nishikigi", "Nishikigi Chisato"]},
+      {"id": "takina", "name": "井上泷奈", "aliases": ["井之上泷奈", "井ノ上たきな", "Takina Inoue", "Inoue Takina"]}
+    ]},
+    {"id": "madoka-magica", "name": "魔法少女小圆", "aliases": ["魔法少女まどか マギカ", "Madoka Magica"], "characters": [
+      {"id": "madoka", "name": "鹿目圆", "aliases": ["鹿目まどか", "Madoka Kaname", "Kaname Madoka"]}
+    ]},
+    {"id": "magical-girl-witch-trials", "name": "魔法少女的魔女审判", "aliases": ["魔法少女ノ魔女裁判", "Magical Girl Witch Trials"]},
+    {"id": "mahjong-hime", "name": "雀姬", "aliases": ["雀姬麻将", "Mahjong Hime"]},
+    {"id": "mahjong-soul", "name": "雀魂", "aliases": ["Mahjong Soul", "じゃんたま", "一姬·"]},
+    {"id": "mei-fei-se-wu", "name": "妹妃色舞", "aliases": []},
+    {"id": "memento-mori", "name": "MementoMori", "aliases": ["Memento Mori", "メメントモリ"]},
+    {"id": "millsage", "name": "Millsage", "aliases": ["Missage", "ミルサージュ"], "characters": [
+      {"id": "ai-691b9c5734cf", "name": "滨崎真帆", "aliases": ["浜崎まほろ", "Mahoro Hamasaki"], "matchTitle": false},
+      {"id": "ai-922afcdf72ad", "name": "和泉朋花", "aliases": ["和泉 朋花", "Houka Izumi"], "matchTitle": false},
+      {"id": "ai-c369e2502219", "name": "汐见萤", "aliases": ["汐見蛍", "Hotaru Shiomi"], "matchTitle": false}
+    ]},
+    {"id": "ming-jiang-sha", "name": "名将杀", "aliases": ["MingJiangSha"], "characters": [
+      {"id": "zhang-chunhua", "name": "张春华", "aliases": [], "requiresWork": true}
+    ]},
+    {"id": "miss-neko", "name": "Miss Neko", "aliases": ["Miss Neko 3"]},
+    {"id": "monster-hunter", "name": "怪物猎人", "aliases": ["Monster Hunter", "MonsterHunter", "モンスターハンター"]},
+    {"id": "muse-dash", "name": "喵斯快跑", "aliases": ["Muse Dash", "MuseDash"]},
+    {"id": "needy-streamer", "name": "主播女孩重度依赖", "aliases": ["主播女孩重度依賴", "Needy Streamer Overload", "Needy Girl Overdose", "超てんちゃん"]},
+    {"id": "neural-cloud", "name": "少前：云图计划", "aliases": ["云图计划", "雲圖計劃", "Neural Cloud", "ニューラルクラウド"], "characters": [
+      {"id": "florence", "name": "芙洛伦", "aliases": ["Florence"], "requiresWork": true}
+    ]},
+    {"id": "neverness-to-everness", "name": "异环", "aliases": ["Neverness to Everness"], "characters": [
+      {"id": "lacrimosa", "name": "安魂曲", "aliases": ["Lacrimosa"], "requiresWork": true},
+      {"id": "shinku", "name": "真红", "aliases": ["Shinku"], "requiresWork": true},
+      {"id": "xun", "name": "浔", "aliases": [], "requiresWork": true},
+      {"id": "zankou", "name": "残虹", "aliases": ["Zankou"], "requiresWork": true}
+    ]},
+    {"id": "nientum", "name": "Nientum - Op.ZERO", "aliases": ["ニエンタム"]},
+    {"id": "nier", "name": "尼尔系列", "aliases": ["尼尔机械纪元", "尼爾自動人形", "Nier Automata", "NieR", "ニーア オートマタ"], "characters": [
+      {"id": "2b", "name": "2B", "aliases": ["YoRHa No.2 Type B", "尤尔哈二号B型"], "requiresWork": true},
+      {"id": "a2", "name": "A2", "aliases": ["YoRHa Type A No.2", "尤尔哈 A 型二号"], "requiresWork": true}
+    ]},
+    {"id": "nikke", "name": "胜利女神：妮姬", "aliases": ["胜利女神", "勝利女神", "NIKKE", "妮姬", "メガニケ", "NIKKE The Goddess of Victory", "勝利の女神NIKKE"], "characters": [
+      {"id": "ai-cf2c6c275920", "name": "爱丽丝", "aliases": ["Alice"], "matchTitle": false},
+      {"id": "anis", "name": "阿妮斯", "aliases": ["Anis", "アニス"], "requiresWork": true},
+      {"id": "cinderella", "name": "灰姑娘", "aliases": ["Cinderella", "シンデレラ"], "requiresWork": true},
+      {"id": "dorothy", "name": "桃乐丝", "aliases": ["Dorothy", "ドロシー"], "requiresWork": true},
+      {"id": "liberalio", "name": "莉贝雷里奥", "aliases": ["Liberalio", "リバーレリオ"]},
+      {"id": "mihara", "name": "米哈拉", "aliases": ["Mihara", "ミハラ"], "requiresWork": true},
+      {"id": "modernia", "name": "玛丽安", "aliases": ["Modernia", "モダニア", "三日月玛丽安", "Marian", "マリアン"], "requiresWork": true},
+      {"id": "privaty", "name": "普丽瓦蒂", "aliases": ["Privaty", "プリバティ"]},
+      {"id": "rapi", "name": "拉毗", "aliases": ["Rapi", "ラピ"]},
+      {"id": "red-hood", "name": "小红帽", "aliases": ["Red Hood", "レッドフード"], "matchTitle": false},
+      {"id": "scarlet", "name": "红莲", "aliases": ["Scarlet", "紅蓮"], "requiresWork": true}
+    ]},
+    {"id": "nikki-series", "name": "暖暖系列", "aliases": ["暖暖Nikki"]},
+    {"id": "one-thousand-year-elf", "name": "千年之旅", "aliases": ["One Thousand Year Elf", "せんたび"]},
+    {"id": "onmyoji-card-game", "name": "阴阳师：百闻牌", "aliases": ["百闻牌", "Onmyoji The Card Game"], "characters": [
+      {"id": "ji", "name": "季", "aliases": [], "requiresWork": true, "matchWholeWords": true}
+    ]},
+    {"id": "oshi-no-ko", "name": "我推的孩子", "aliases": ["Oshi no Ko", "推しの子"], "characters": [
+      {"id": "ai-hoshino", "name": "星野爱", "aliases": ["星野 アイ", "Hoshino Ai", "Ai Hoshino"]}
+    ]},
+    {"id": "overwatch", "name": "守望先锋", "aliases": ["鬥陣特攻", "Overwatch"], "characters": [
+      {"id": "dva", "name": "D.Va", "aliases": ["DVa"]},
+      {"id": "tracer", "name": "猎空", "aliases": ["Tracer", "トレーサー"], "requiresWork": true},
+      {"id": "widowmaker", "name": "黑百合", "aliases": ["Widowmaker", "ウィドウメイカー"]}
+    ]},
+    {"id": "path-to-nowhere", "name": "无期迷途", "aliases": ["無期迷途", "Path to Nowhere"]},
+    {"id": "persona", "name": "女神异闻录", "aliases": ["女神異聞錄", "Persona 5", "Persona 3", "ペルソナ"]},
+    {"id": "pokemon", "name": "宝可梦", "aliases": ["Pokémon", "Pokemon", "精灵宝可梦", "ポケットモンスター"], "characters": [
+      {"id": "lillie", "name": "莉莉艾", "aliases": ["Lillie", "リーリエ"], "requiresWork": true}
+    ]},
+    {"id": "portal", "name": "传送门（Portal）", "aliases": ["Aperture Science", "Portal 2", "传送门2"]},
+    {"id": "princess-connect", "name": "公主连结！Re:Dive", "aliases": ["公主连结", "Princess Connect", "PrincessConnect", "プリコネ", "プリンセスコネクト"], "characters": [
+      {"id": "arachne", "name": "阿剌克涅", "aliases": ["阿拉克涅", "Arachne", "アラクネ"], "requiresWork": true},
+      {"id": "shinatsu", "name": "志那都", "aliases": ["Shinatsu", "シナツ"], "requiresWork": true},
+      {"id": "yukino", "name": "雪野", "aliases": ["ユキノ", "Yukino"], "requiresWork": true}
+    ]},
+    {"id": "project-sekai", "name": "世界计划 彩色舞台", "aliases": ["Project Sekai", "PJSK", "PJSekai", "世界计划", "プロジェクトセカイ", "HATSUNE MIKU COLORFUL STAGE"], "characters": [
+      {"id": "kanade", "name": "宵崎奏", "aliases": ["宵崎 奏", "Kanade Yoisaki", "Yoisaki Kanade"]},
+      {"id": "mafuyu", "name": "朝比奈真冬", "aliases": ["朝比奈 まふゆ", "Mafuyu Asahina", "Asahina Mafuyu"]},
+      {"id": "nene", "name": "草薙宁宁", "aliases": ["草薙寧々", "Nene Kusanagi", "Kusanagi Nene"]},
+      {"id": "saki", "name": "天马咲希", "aliases": ["天馬 咲希", "Saki Tenma", "Tenma Saki"]}
+    ]},
+    {"id": "punishing-gray-raven", "name": "战双帕弥什", "aliases": ["戰雙帕彌什", "战双", "Punishing Gray Raven", "パニシング", "卡列尼娜", "赛琳娜·希声", "七实·芒星之迹"], "characters": [
+      {"id": "bianca", "name": "比安卡", "aliases": ["Bianca", "ビアンカ"], "requiresWork": true},
+      {"id": "karenina", "name": "卡列尼娜", "aliases": ["Karenina", "カレニーナ"]},
+      {"id": "leia", "name": "莱亚·祈星", "aliases": ["莱亚祈星", "Leia"]},
+      {"id": "liv", "name": "丽芙", "aliases": ["Liv", "リーフ"], "requiresWork": true},
+      {"id": "lucia", "name": "露西亚", "aliases": ["Lucia", "ルシア"], "requiresWork": true},
+      {"id": "luna", "name": "露娜", "aliases": ["Luna", "ルナ"], "requiresWork": true},
+      {"id": "nanami", "name": "七实", "aliases": ["Nanami", "ナナミ"], "requiresWork": true},
+      {"id": "selena", "name": "赛琳娜", "aliases": ["Selena", "セレーナ"], "requiresWork": true}
+    ]},
+    {"id": "re-zero", "name": "Re:从零开始的异世界生活", "aliases": ["从零开始的异世界生活", "Re Zero Starting Life in Another World", "リゼロ"], "characters": [
+      {"id": "emilia", "name": "爱蜜莉雅", "aliases": ["爱蜜莉亚", "艾米莉娅", "Emiria"]},
+      {"id": "rem", "name": "雷姆", "aliases": ["Rem", "レム"], "requiresWork": true}
+    ]},
+    {"id": "resonance-solstice", "name": "雷索纳斯", "aliases": ["雷索納斯", "Resonance Solstice", "無限号列車"]},
+    {"id": "reverse-1999", "name": "重返未来：1999", "aliases": ["重返未来1999", "重返未來1999", "Reverse 1999", "リバース1999"], "characters": [
+      {"id": "sonetto", "name": "十四行诗", "aliases": ["Sonetto"], "requiresWork": true}
+    ]},
+    {"id": "riichi-city", "name": "麻雀一番街", "aliases": ["Riichi City"]},
+    {"id": "sanguosha", "name": "三国杀", "aliases": ["War of the Three Kingdoms", "Sanguosha"], "characters": [
+      {"id": "diaochan", "name": "貂蝉", "aliases": ["神貂蝉"], "requiresWork": true}
+    ]},
+    {"id": "shadowverse", "name": "影之诗（2016）", "aliases": ["Shadowverse Classic", "Shadowverse (2016)"], "characters": [
+      {"id": "alice", "name": "爱丽丝", "aliases": ["不可思议的探求者·爱丽丝", "Alice Wonderland Explorer"], "requiresWork": true}
+    ]},
+    {"id": "shadowverse-worlds-beyond", "name": "影之诗：超凡世界", "aliases": ["影之诗超凡世界", "Shadowverse Worlds Beyond", "シャドウバース ワールズビヨンド"], "characters": [
+      {"id": "noin", "name": "诺茵华薇儿", "aliases": ["诺茵华薇儿 迷歌侦探"]}
+    ]},
+    {"id": "silver-and-blood", "name": "银与绯", "aliases": ["Silver and Blood", "シルバー アンド ブラッド"], "characters": [
+      {"id": "darcello", "name": "达尔卡罗", "aliases": []}
+    ]},
+    {"id": "silver-city", "name": "白银之城", "aliases": ["Silver Palace"]},
+    {"id": "snowbreak", "name": "尘白禁区", "aliases": ["塵白禁區", "Snowbreak", "スノウブレイク"], "characters": [
+      {"id": "acacia", "name": "安卡希雅", "aliases": ["Acacia", "アカシア"]},
+      {"id": "chenxing", "name": "辰星", "aliases": ["姬辰星", "Ji Chenxing"], "requiresWork": true},
+      {"id": "fenny", "name": "芬妮", "aliases": ["Fenny", "ファニー"], "requiresWork": true},
+      {"id": "katya", "name": "凯茜娅", "aliases": ["Katya", "カーシア", "凯西娅"]},
+      {"id": "lyfe", "name": "里芙", "aliases": ["Lyfe", "リフ"]},
+      {"id": "tess", "name": "苔丝", "aliases": ["Tess"], "requiresWork": true},
+      {"id": "vidya", "name": "薇蒂雅", "aliases": ["Vidya"]},
+      {"id": "yao", "name": "肴", "aliases": ["Yao"], "requiresWork": true}
+    ]},
+    {"id": "space-hunter", "name": "时空猎人", "aliases": ["Space Hunter", "时空猎人3", "Space Hunter 3"], "characters": [
+      {"id": "daphne", "name": "黛芙妮", "aliases": ["Daphne"], "requiresWork": true}
+    ]},
+    {"id": "star-lusts", "name": "星欲少女", "aliases": ["Star Lusts"]},
+    {"id": "star-rail", "name": "崩坏：星穹铁道", "aliases": ["星穹铁道", "星穹鐵道", "Star Rail", "Honkai Star Rail", "崩坏星穹铁道"], "characters": [
+      {"id": "acheron", "name": "黄泉", "aliases": ["Acheron"], "requiresWork": true},
+      {"id": "castorice", "name": "遐蝶", "aliases": ["Castorice", "キャストリス"]},
+      {"id": "cerydra", "name": "刻律德菈", "aliases": ["Cerydra"]},
+      {"id": "cipher", "name": "赛飞儿", "aliases": ["Cipher"], "requiresWork": true},
+      {"id": "cyrene", "name": "昔涟", "aliases": ["Cyrene"]},
+      {"id": "firefly", "name": "流萤", "aliases": ["Firefly", "ホタル"], "requiresWork": true},
+      {"id": "hyacine", "name": "风堇", "aliases": ["Hyacine"]},
+      {"id": "hysilens", "name": "海瑟音", "aliases": ["Hysilens"]},
+      {"id": "jingliu", "name": "镜流", "aliases": ["Jingliu", "鏡流"]},
+      {"id": "kafka", "name": "卡芙卡", "aliases": ["Kafka", "カフカ"], "requiresWork": true},
+      {"id": "ruan-mei", "name": "阮·梅", "aliases": ["阮梅", "Ruan Mei"]},
+      {"id": "silver-wolf", "name": "银狼", "aliases": ["Silver Wolf", "銀狼"], "requiresWork": true},
+      {"id": "sparkle", "name": "花火", "aliases": ["Sparkle"], "requiresWork": true}
+    ]},
+    {"id": "stardom-riichi-mahjong", "name": "雀星", "aliases": ["STARDOM RIICHI MAHJONG", "ジャンスター"]},
+    {"id": "starward", "name": "星之翼", "aliases": ["Starward", "星の翼"]},
+    {"id": "steam-autumn-sale-2024", "name": "Steam 秋季特卖 2024", "aliases": ["Autumn Sale 2024", "Steam Autumn Sale 2024"]},
+    {"id": "steins-gate", "name": "命运石之门", "aliases": ["命運石之門", "Steins;Gate", "真由理", "牧濑红莉栖", "牧瀬紅莉栖", "Kurisu"], "characters": [
+      {"id": "kurisu", "name": "牧濑红莉栖", "aliases": ["牧瀬紅莉栖", "Kurisu Makise", "Kurisu"]}
+    ]},
+    {"id": "stella-sora", "name": "星塔旅人", "aliases": ["Stella Sora", "ステラソラ"], "characters": [
+      {"id": "ai-4b2dbce8231f", "name": "苍兰", "aliases": ["蒼蘭"], "matchTitle": false},
+      {"id": "ai-cfd832b1e1bd", "name": "柯洛妮丝", "aliases": ["绯春柯洛妮丝", "緋春柯洛妮絲"], "matchTitle": false},
+      {"id": "otoha", "name": "乙叶", "aliases": ["乙葉", "Otoha"], "requiresWork": true}
+    ]},
+    {"id": "stellar-blade", "name": "剑星", "aliases": ["Stellar Blade", "星刃"], "characters": [
+      {"id": "eve", "name": "伊芙", "aliases": ["Eve"], "requiresWork": true},
+      {"id": "raven", "name": "渡鸦", "aliases": ["Raven"], "requiresWork": true}
+    ]},
+    {"id": "strinova", "name": "卡拉彼丘", "aliases": ["卡拉比丘", "Strinova"]},
+    {"id": "suzume", "name": "铃芽之旅", "aliases": ["铃芽户缔", "すずめの戸締まり", "Suzume no Tojimari"], "characters": [
+      {"id": "suzume", "name": "岩户铃芽", "aliases": ["岩戸鈴芽", "Suzume Iwato"], "requiresWork": true}
+    ]},
+    {"id": "sword-of-convallaria", "name": "铃兰之剑", "aliases": ["Sword of Convallaria"], "characters": [
+      {"id": "samantha", "name": "萨曼莎", "aliases": ["Samantha"], "requiresWork": true}
+    ]},
+    {"id": "terraria", "name": "泰拉瑞亚", "aliases": ["Terraria"]},
+    {"id": "things-remain", "name": "物华弥新", "aliases": ["物華彌新", "Things Remain"]},
+    {"id": "touhou", "name": "东方 Project", "aliases": ["东方Project", "東方Project", "東方 Project", "Touhou"], "characters": [
+      {"id": "marisa", "name": "雾雨魔理沙", "aliases": ["霧雨魔理沙", "Kirisame Marisa", "Marisa Kirisame"]},
+      {"id": "reimu", "name": "博丽灵梦", "aliases": ["博麗霊夢", "Hakurei Reimu", "Reimu Hakurei"]},
+      {"id": "sakuya", "name": "十六夜咲夜", "aliases": ["Izayoi Sakuya", "Sakuya Izayoi"]}
+    ]},
+    {"id": "tower-of-fantasy", "name": "幻塔", "aliases": ["Tower of Fantasy"], "characters": [
+      {"id": "alyss", "name": "爱丽丝", "aliases": ["Alyss", "アリス"], "requiresWork": true},
+      {"id": "nemesis", "name": "奈美西斯", "aliases": ["Nemesis"], "requiresWork": true}
+    ]},
+    {"id": "uma-musume", "name": "赛马娘", "aliases": ["賽馬娘", "ウマ娘", "Uma Musume", "米浴", "东海帝皇", "目白麦昆"]},
+    {"id": "vampire-survivors", "name": "吸血鬼幸存者", "aliases": ["Vampire Survivors"]},
+    {"id": "violet-evergarden", "name": "紫罗兰永恒花园", "aliases": ["紫羅蘭永恆花園", "Violet Evergarden", "ヴァイオレット・エヴァーガーデン"]},
+    {"id": "vocaloid", "name": "初音与 VOCALOID", "aliases": ["初音", "Hatsune Miku", "VOCALOID", "镜音", "鏡音", "巡音", "Megurine Luka", "Kagamine", "雪未来", "SNOW MIKU"], "characters": [
+      {"id": "len", "name": "镜音连", "aliases": ["鏡音レン", "Kagamine Len"]},
+      {"id": "luka", "name": "巡音流歌", "aliases": ["Megurine Luka", "巡音ルカ"]},
+      {"id": "miku", "name": "初音未来", "aliases": ["初音", "Hatsune Miku", "Miku", "初音ミク", "雪ミク", "Snow Miku", "雪未来", "Miku1"]},
+      {"id": "rin", "name": "镜音铃", "aliases": ["鏡音リン", "Kagamine Rin"]}
+    ]},
+    {"id": "vsinger", "name": "Vsinger 虚拟歌手", "aliases": ["Vsinger", "V家中国"], "characters": [
+      {"id": "luo-tianyi", "name": "洛天依", "aliases": ["Luo Tianyi", "Luotianyi", "洛 天依"]},
+      {"id": "yanhe", "name": "言和", "aliases": ["Yanhe"], "requiresWork": true},
+      {"id": "yuezheng-ling", "name": "乐正绫", "aliases": ["Yuezheng Ling"]}
+    ]},
+    {"id": "wandering-witch", "name": "魔女之旅", "aliases": ["魔女の旅々", "Wandering Witch", "The Journey of Elaina"], "characters": [
+      {"id": "elaina", "name": "伊蕾娜", "aliases": ["Elaina", "イレイナ"]}
+    ]},
+    {"id": "witch-on-the-holy-night", "name": "魔法使之夜", "aliases": ["Witch on the Holy Night", "Mahoyo", "魔法使いの夜"], "characters": [
+      {"id": "aoko", "name": "苍崎青子", "aliases": ["蒼崎青子", "Aoko Aozaki", "Aozaki Aoko"]}
+    ]},
+    {"id": "wuthering-waves", "name": "鸣潮", "aliases": ["Wuthering Waves", "WutheringWaves", "WuWa", "めいちょう", "鳴潮", "Wuthering Wave"], "characters": [
+      {"id": "aemeath", "name": "爱弥斯", "aliases": ["Aemeath", "エイメス"]},
+      {"id": "camellya", "name": "椿", "aliases": ["Camellya", "ツバキ"], "requiresWork": true},
+      {"id": "cantabile", "name": "夏空", "aliases": ["Ciaccona", "シャコンヌ"]},
+      {"id": "cantarella", "name": "坎特蕾拉", "aliases": ["Cantarella", "坎特雷拉"]},
+      {"id": "carlotta", "name": "珂莱塔", "aliases": ["Carlotta", "カルロッタ"]},
+      {"id": "cartethyia", "name": "卡提希娅", "aliases": ["Cartethyia", "カルテジア"]},
+      {"id": "changli", "name": "长离", "aliases": ["Changli", "長離"]},
+      {"id": "chisa", "name": "千咲", "aliases": ["Chisa"]},
+      {"id": "galbrena", "name": "嘉贝莉娜", "aliases": ["Galbrena", "ガルブレーナ"]},
+      {"id": "hiyuki", "name": "绯雪", "aliases": ["Hiyuki"]},
+      {"id": "iuno", "name": "尤诺", "aliases": ["Iuno", "ユーノ"], "requiresWork": true},
+      {"id": "jinhsi", "name": "今汐", "aliases": ["Jinhsi"]},
+      {"id": "lucy", "name": "露西", "aliases": ["Lucy", "露西·库希纳达", "Lucy Kushinada"], "requiresWork": true},
+      {"id": "lupa", "name": "露帕", "aliases": ["Lupa", "ルパ"]},
+      {"id": "lynae", "name": "琳奈", "aliases": ["Lynae", "薄荷糖", "Peppermint"], "requiresWork": true},
+      {"id": "mornye", "name": "莫宁", "aliases": ["Mornye", "Mornyé"]},
+      {"id": "phoebe", "name": "菲比", "aliases": ["Phoebe", "フィービー"], "requiresWork": true},
+      {"id": "phrolova", "name": "弗洛洛", "aliases": ["Phrolova", "フローヴァ"]},
+      {"id": "qingxiao", "name": "清宵", "aliases": ["Qingxiao", "清霄"]},
+      {"id": "roccia", "name": "洛可可", "aliases": ["Roccia", "ロココ"], "requiresWork": true},
+      {"id": "sanhua", "name": "散华", "aliases": ["散華", "Sanhua"], "matchTitle": false},
+      {"id": "shorekeeper", "name": "守岸人", "aliases": ["The Shorekeeper", "Shorekeeper", "ショアキーパー"]},
+      {"id": "sigrika", "name": "西格莉卡", "aliases": ["Sigrika"]},
+      {"id": "suisui", "name": "穗穗", "aliases": ["Suisui"]},
+      {"id": "yangyang", "name": "秧秧", "aliases": ["秧秧 玄翎", "Yangyang Xuanling", "Yangyang"], "requiresWork": true},
+      {"id": "zani", "name": "赞妮", "aliases": ["Zani", "ザンニー"]}
+    ]},
+    {"id": "yog-sothoths-yard", "name": "犹格索托斯的庭院", "aliases": ["Yog Sothoth's Yard"], "characters": [
+      {"id": "te-liboka", "name": "特莉波卡", "aliases": []}
+    ]},
+    {"id": "yu-gi-oh", "name": "游戏王", "aliases": ["Yu-Gi-Oh", "Yugioh", "游戏王Master Duel", "Master Duel", "遊戯王"], "characters": [
+      {"id": "kagari", "name": "闪刀姬－篝", "aliases": ["闪刀姬篝", "Sky Striker Ace Kagari", "閃刀姫 カガリ"]},
+      {"id": "masquerena", "name": "I:P 百变莱娜", "aliases": ["I:P Masquerena", "I:P Mascarena", "I:P莱娜", "I:P 莱娜", "百变莱娜"]},
+      {"id": "sky-striker-zero", "name": "闪刀姬＝零萝", "aliases": ["Sky Striker Ace Zero", "閃刀姫 ゼロ"], "requiresWork": true},
+      {"id": "underworld-goddess", "name": "闭锁世界的冥神", "aliases": ["Underworld Goddess of the Closed World", "閉ザサレシ世界ノ冥神"]}
+    ]},
+    {"id": "zelda", "name": "塞尔达传说", "aliases": ["塞尔达", "薩爾達", "Zelda", "BOTW", "TOTK", "海拉鲁", "Hyrule", "The Legend of Zelda", "The Legend of Zelda Breath of the Wild", "Breath of the Wild", "Tears of the Kingdom"], "characters": [
+      {"id": "link", "name": "林克", "aliases": ["Link", "リンク"], "requiresWork": true},
+      {"id": "princess-zelda", "name": "塞尔达公主", "aliases": ["Princess Zelda", "ゼルダ姫"], "requiresWork": true}
+    ]},
+    {"id": "zenless-zone-zero", "name": "绝区零", "aliases": ["絕區零", "Zenless Zone Zero"], "characters": [
+      {"id": "burnice", "name": "柏妮思", "aliases": ["Burnice", "バーニス"]},
+      {"id": "ellen", "name": "艾莲·乔", "aliases": ["艾莲", "Ellen Joe", "エレン・ジョー"]},
+      {"id": "jane", "name": "简·杜", "aliases": ["Jane Doe"], "requiresWork": true},
+      {"id": "miyabi", "name": "星见雅", "aliases": ["Hoshimi Miyabi", "星見雅"]},
+      {"id": "nicole", "name": "妮可·德玛拉", "aliases": ["Nicole Demara"]},
+      {"id": "phoenix", "name": "菲尼克斯", "aliases": ["Phoenix"], "requiresWork": true},
+      {"id": "remielle", "name": "蕾米埃尔", "aliases": ["Remielle"]},
+      {"id": "velina", "name": "维琳娜·艾嘉德", "aliases": ["维琳娜", "Velina Airgid", "Velina Aegard", "ヴェリナ・エガード"]},
+      {"id": "yanagi", "name": "月城柳", "aliases": ["Tsukishiro Yanagi"]},
+      {"id": "ye-shunguang", "name": "叶瞬光", "aliases": ["Ye Shunguang"]},
+      {"id": "zhu-yuan", "name": "朱鸢", "aliases": ["Zhu Yuan", "朱鳶"]}
+    ]}
   ],
   "scenery": [
-    { "id": "rain", "name": "雨景", "aliases": ["雨天", "下雨", "雨夜", "雨中", "暴雨", "梅雨", "Rain", "Rainy", "Rainfall", "雨の日"] },
-    { "id": "snow", "name": "雪景", "aliases": ["下雪", "雪夜", "雪天", "雪山", "雪地", "雪中", "飘雪", "Snowy", "Snowfall", "Blizzard", "雪景色"] },
-    { "id": "night", "name": "夜景", "aliases": ["夜空", "星空", "雨夜", "雪夜", "星夜", "深夜", "月下", "Night Sky", "Nightscape", "Midnight", "Starry Night"] },
-    { "id": "forest", "name": "森林", "aliases": ["树林", "树海", "Forest", "Woodland"] },
-    { "id": "coast", "name": "海岸", "aliases": ["海边", "海滩", "沙滩", "海浪", "Seaside", "Ocean Waves", "Coastline", "Beach", "海辺"] },
-    { "id": "mountains", "name": "山景", "aliases": ["山脉", "雪山", "高山", "山峰", "Mountain", "Mountains", "Alpine"] },
-    { "id": "sunset", "name": "日落", "aliases": ["晚霞", "落日", "Sunset", "Golden Hour", "夕焼け"] },
-    { "id": "space", "name": "太空", "aliases": ["宇宙", "星系", "星云", "黑洞", "Outer Space", "Galaxy", "Nebula", "Black Hole"] },
-    { "id": "cyberpunk", "name": "赛博朋克", "aliases": ["Cyberpunk", "夜之城", "Night City", "霓虹都市"] },
-    { "id": "cherry-blossom", "name": "樱花", "aliases": ["Cherry Blossom", "Cherry Blossoms", "桜並木"] },
-    { "id": "pixel", "name": "像素风", "aliases": ["像素", "Pixel Art", "8-bit", "16-bit", "ドット絵"] }
+    {"id": "rain", "name": "雨景", "aliases": ["雨天", "下雨", "雨夜", "雨中", "暴雨", "梅雨", "Rain", "Rainy", "Rainfall", "雨の日"]},
+    {"id": "snow", "name": "雪景", "aliases": ["下雪", "雪夜", "雪天", "雪山", "雪地", "雪中", "飘雪", "Snowy", "Snowfall", "Blizzard", "雪景色"]},
+    {"id": "night", "name": "夜景", "aliases": ["夜空", "星空", "雨夜", "雪夜", "星夜", "深夜", "月下", "Night Sky", "Nightscape", "Midnight", "Starry Night"]},
+    {"id": "forest", "name": "森林", "aliases": ["树林", "树海", "Forest", "Woodland"]},
+    {"id": "coast", "name": "海岸", "aliases": ["海边", "海滩", "沙滩", "海浪", "Seaside", "Ocean Waves", "Coastline", "Beach", "海辺"]},
+    {"id": "mountains", "name": "山景", "aliases": ["山脉", "雪山", "高山", "山峰", "Mountain", "Mountains", "Alpine"]},
+    {"id": "sunset", "name": "日落", "aliases": ["晚霞", "落日", "Sunset", "Golden Hour", "夕焼け"]},
+    {"id": "space", "name": "太空", "aliases": ["宇宙", "星系", "星云", "黑洞", "Outer Space", "Galaxy", "Nebula", "Black Hole"]},
+    {"id": "cyberpunk", "name": "赛博朋克", "aliases": ["Cyberpunk", "夜之城", "Night City", "霓虹都市"]},
+    {"id": "cherry-blossom", "name": "樱花", "aliases": ["Cherry Blossom", "Cherry Blossoms", "桜並木"]},
+    {"id": "pixel", "name": "像素风", "aliases": ["像素", "Pixel Art", "8-bit", "16-bit", "ドット絵"]},
+    {"id": "natural-landscape", "name": "风景与自然", "aliases": ["Landscape", "Scenery", "大自然", "风景", "水波草地", "湖畔", "Lakeside", "瀑布", "Waterfall", "Aurora", "极光"]},
+    {"id": "city", "name": "都市", "aliases": ["雨夜都市", "都市夜景", "Cityscape", "Skyscrapers", "摩天大楼", "City Skyline", "高楼林立"]},
+    {"id": "cafe", "name": "咖啡馆", "aliases": ["Coffee Shop", "Café Interior", "咖啡店", "喫茶店"]},
+    {"id": "underwater", "name": "水下", "aliases": ["海底", "Underwater", "海底世界", "水中"]},
+    {"id": "lake", "name": "湖景", "aliases": ["湖畔", "湖泊", "Lakeside", "Lake View"]},
+    {"id": "clouds", "name": "云景", "aliases": ["云层", "云海", "Cloudscape", "Cloudy Sky"]},
+    {"id": "indoor", "name": "室内", "aliases": ["室内场景", "房间内景", "Indoor Scene", "Room Interior"]},
+    {"id": "flowers", "name": "花景", "aliases": ["花海", "花田", "Flower Field", "Flower Garden"]},
+    {"id": "fire", "name": "火焰", "aliases": ["篝火", "火焰特效", "Campfire", "Flame Effects"]},
+    {"id": "architecture", "name": "建筑", "aliases": ["建筑摄影", "建筑景观", "Architecture Photography", "Architectural Scene"]}
   ]
 }

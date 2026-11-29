@@ -8,6 +8,7 @@ internal sealed class ClassificationFolderPath
     private readonly Dictionary<int, FacetKind> _groupingByDepth = [];
 
     public IReadOnlyList<FacetOption> Folders => _folders;
+    public IReadOnlyDictionary<int, FacetKind> Groupings => _groupingByDepth;
     public int Depth => _folders.Count;
     public FacetKey[] Filters => _folders.Select(folder => folder.Key).ToArray();
 
@@ -36,6 +37,16 @@ internal sealed class ClassificationFolderPath
         if (folder.Count < 2 || folder.Key.Kind != Grouping) return false;
         _folders.Add(folder);
         return true;
+    }
+
+    public void RestoreFolders(IEnumerable<SavedGalleryFolder> folders)
+    {
+        _folders.Clear();
+        foreach (var folder in folders)
+        {
+            if (!CanGroupBy(folder.Key.Kind)) break;
+            _folders.Add(new(folder.Key, folder.Name, 0));
+        }
     }
 
     public void GoTo(int depth) => _folders.RemoveRange(depth, Depth - depth);
@@ -127,6 +138,10 @@ internal sealed record ClassificationFolderCover(FacetKey[] Path, string Wallpap
 internal sealed record ClassificationDirectorySettings(Dictionary<int, FacetKind> Groupings,
     HiddenClassificationFolder[] HiddenFolders, ClassificationFolderCover[] Covers)
 {
+    public GallerySortRule[] SortRules { get; init; } = [];
+    public SavedGalleryView[] SavedViews { get; init; } = [];
+    public SceneryShortcut? SceneryShortcut { get; init; }
+
     public string? CoverFor(IReadOnlyList<FacetKey> path) =>
         Covers.LastOrDefault(cover => cover.Path.SequenceEqual(path))?.WallpaperIdentity;
 

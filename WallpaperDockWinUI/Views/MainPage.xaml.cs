@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Microsoft.UI.Windowing;
 using System.Threading.Tasks;
+using WallpaperDockWinUI.Classification;
 using WallpaperDockWinUI.Services;
 using WallpaperDockWinUI.ViewModels;
 using WallpaperDockWinUI.Views;
@@ -27,17 +28,13 @@ namespace WallpaperDockWinUI.Views
         private Grid? _categoryBar;
         private Button? _allButton;
         private Button? _favoritesButton;
-        private ComboBox? _groupComboBox;
-        private ComboBox? _r18ComboBox;
         private Button? _microphoneButton;
-        private Button? _openWallpaperEngineButton;
-        private Button? _batchOperationsButton;
-        private Button? _schedulePlayButton;
         private Grid? _batchToolbarContainer;
         private TextBlock? _playbackStatusText;
 
         private GridView? _wallpaperList;
         private WallpaperGalleryEntry? _modeChangeAnchor;
+        private WallpaperSetsView? _wallpaperSetsView;
 
         // Speech recognition
         private SpeechRecognizer? _speechRecognizer;
@@ -102,38 +99,14 @@ namespace WallpaperDockWinUI.Views
             App.Current.WindowModeChanged += UpdateAfterWindowModeChange;
 
             // 初始化引用
-            _groupComboBox = GroupComboBox;
-            _r18ComboBox = R18ComboBox;
             _wallpaperList = WallpaperList;
             _searchBox = SearchBox;
             _microphoneButton = MicrophoneButton;
-            _openWallpaperEngineButton = OpenWallpaperEngineButton;
-            _batchOperationsButton = BatchOperationsButton;
-            _schedulePlayButton = SchedulePlayButton;
             _batchToolbarContainer = BatchToolbarContainer;
             _playbackStatusText = PlaybackStatusText;
             
             UpdateToolbarLayout();
             UpdateWindowModeButton();
-
-            // 为按钮添加悬浮提示
-            if (_openWallpaperEngineButton != null)
-            {
-                ToolTip toolTip = new ToolTip { Content = "打开 Wallpaper Engine" };
-                ToolTipService.SetToolTip(_openWallpaperEngineButton, toolTip);
-            }
-
-            if (_batchOperationsButton != null)
-            {
-                ToolTip toolTip = new ToolTip { Content = "批量操作" };
-                ToolTipService.SetToolTip(_batchOperationsButton, toolTip);
-            }
-
-            if (_schedulePlayButton != null)
-            {
-                ToolTip toolTip = new ToolTip { Content = "播放列表" };
-                ToolTipService.SetToolTip(_schedulePlayButton, toolTip);
-            }
 
             // 设置搜索框事件
             _searchBox.TextChanged += SearchBox_TextChanged;
@@ -141,159 +114,7 @@ namespace WallpaperDockWinUI.Views
             // 设置麦克风按钮事件
             _microphoneButton.Click += MicrophoneButton_Click;
 
-            // 设置打开 Wallpaper Engine 按钮事件
-            _openWallpaperEngineButton.Click += OpenWallpaperEngineButton_Click;
-
-            // 设置批量操作按钮事件
-            _batchOperationsButton.Click += BatchOperationsButton_Click;
-
-            // 设置定时播放设置按钮事件
-            _schedulePlayButton.Click += SchedulePlayButton_Click;
-
-            // 设置分组下拉框
-            _groupComboBox.ItemsSource = ViewModel.Groups;
-            _groupComboBox.SelectedItem = ViewModel.SelectedGroup;
-            _groupComboBox.SelectionChanged += (s, e) =>
-            {
-                if (_groupComboBox.SelectedItem is string g)
-                {
-                    ViewModel.SelectedGroup = g;
-                    UpdateUI();
-                }
-            };
-
-            // 创建一个简单的右键菜单
-            MenuFlyout contextMenu = new MenuFlyout();
-
-            // 添加刷新分组选项
-            MenuFlyoutItem refreshItem = new MenuFlyoutItem {
-                Text = "刷新分组",
-                Icon = new SymbolIcon(Symbol.Refresh)
-            };
-            refreshItem.Click += (s, e) => {
-                ViewModel.LoadGroups();
-            };
-            contextMenu.Items.Add(refreshItem);
-
-            // 添加分隔符
-            contextMenu.Items.Add(new MenuFlyoutSeparator());
-
-            // 添加管理分组选项
-            MenuFlyoutItem manageGroupsItem = new MenuFlyoutItem {
-                Text = "管理分组",
-                Icon = new SymbolIcon(Symbol.Manage)
-            };
-            manageGroupsItem.Click += async (s, e) => {
-                // 显示分组管理对话框或菜单
-                MenuFlyout manageMenu = new MenuFlyout();
-                
-                // 添加新增分组选项
-                MenuFlyoutItem addGroupItem = new MenuFlyoutItem {
-                    Text = "新增分组",
-                    Icon = new SymbolIcon(Symbol.Add)
-                };
-                addGroupItem.Click += async (s2, e2) => {
-                    var dlg = new InputDialog { TitleText = "新增分组", Input = string.Empty };
-                    dlg.RequireNonEmpty = true;
-                    
-                    bool ok = await dlg.ShowCenteredAsync();
-                    if (ok)
-                    {
-                        string groupName = dlg.Input?.Trim() ?? string.Empty;
-                        if (!string.IsNullOrWhiteSpace(groupName))
-                        {
-                            ViewModel.AddGroup(groupName);
-                        }
-                    }
-                };
-                manageMenu.Items.Add(addGroupItem);
-                
-                // 添加分隔符
-                manageMenu.Items.Add(new MenuFlyoutSeparator());
-                
-                // 添加现有分组及其操作
-                bool hasCustomGroups = false;
-                foreach (var group in ViewModel.Groups) {
-                    if (group == "All" || group == "Favorites")
-                        continue;
-                    
-                    hasCustomGroups = true;
-                    
-                    MenuFlyoutSubItem groupItem = new MenuFlyoutSubItem {
-                        Text = group
-                    };
-                    
-                    // 删除分组选项
-                    MenuFlyoutItem deleteItem = new MenuFlyoutItem {
-                        Text = "删除",
-                        Icon = new SymbolIcon(Symbol.Delete)
-                    };
-                    deleteItem.Click += async (_, _) => await DeleteManualGroupAsync(group);
-                    groupItem.Items.Add(deleteItem);
-                    
-                    // 重命名分组选项
-                    MenuFlyoutItem renameItem = new MenuFlyoutItem {
-                        Text = "重命名",
-                        Icon = new SymbolIcon(Symbol.Edit)
-                    };
-                    renameItem.Click += async (s2, e2) => {
-                        var dlg = new InputDialog { TitleText = "重命名分组", Input = group };
-                        dlg.RequireNonEmpty = true;
-                        
-                        var existingGroups = ViewModel.Groups.Where(g => g != "All" && g != "Favorites").ToList();
-                        dlg.Validator = (text) => {
-                            if (string.IsNullOrWhiteSpace(text))
-                                return "名称不能为空";
-                            if (text != group && existingGroups.Contains(text))
-                                return "分组名称已存在";
-                            return null;
-                        };
-                        
-                        bool ok = await dlg.ShowCenteredAsync();
-                        if (ok)
-                        {
-                            string newGroupName = dlg.Input?.Trim() ?? string.Empty;
-                            if (!string.IsNullOrWhiteSpace(newGroupName) && newGroupName != group)
-                            {
-                                ViewModel.RenameGroup(group, newGroupName);
-                            }
-                        }
-                    };
-                    groupItem.Items.Add(renameItem);
-                    
-                    manageMenu.Items.Add(groupItem);
-                }
-                
-                // 如果没有自定义分组，添加提示
-                if (!hasCustomGroups) {
-                    MenuFlyoutItem noGroupsItem = new MenuFlyoutItem {
-                        Text = "暂无自定义分组",
-                        IsEnabled = false
-                    };
-                    manageMenu.Items.Add(noGroupsItem);
-                }
-                
-                // 显示管理菜单
-                manageMenu.ShowAt(_groupComboBox);
-            };
-            contextMenu.Items.Add(manageGroupsItem);
-            
-            // 为 ComboBox 添加右键菜单
-            _groupComboBox.ContextFlyout = contextMenu;
-
-            // 设置R18筛选
-            _r18ComboBox.Items.Add(new ComboBoxItem { Content = "全部", Tag = ViewModels.MainViewModel.R18FilterMode.All });
-            _r18ComboBox.Items.Add(new ComboBoxItem { Content = "隐藏R18", Tag = ViewModels.MainViewModel.R18FilterMode.Hide });
-            _r18ComboBox.Items.Add(new ComboBoxItem { Content = "仅R18", Tag = ViewModels.MainViewModel.R18FilterMode.Only });
-            _r18ComboBox.SelectedIndex = 0;
-            _r18ComboBox.SelectionChanged += (s, e) =>
-            {
-                if (_r18ComboBox.SelectedItem is ComboBoxItem item && item.Tag is ViewModels.MainViewModel.R18FilterMode mode)
-                {
-                    ViewModel.R18Mode = mode;
-                    UpdateUI();
-                }
-            };
+            InitializeAgeRatingFilters();
 
             _wallpaperList.Loaded += (_, _) =>
             {
@@ -330,6 +151,7 @@ namespace WallpaperDockWinUI.Views
             
             // 更新播放状态显示
             UpdatePlaybackStatusDisplay();
+            await RefreshSortSubscriptionTimesAsync();
             
         }
 
@@ -355,29 +177,20 @@ namespace WallpaperDockWinUI.Views
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
+            if (_applyingSavedGalleryView) return;
             ViewModel.SearchText = _searchBox.Text;
             UpdateUI();
         }
 
         private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
-            // 当 ViewModel 通知 Groups 集合已更改时
-            if (e.PropertyName == nameof(MainViewModel.Groups))
-            {
-                if (_groupComboBox != null)
-                {
-                    // 重新绑定数据源以强制 UI 刷新下拉列表内容
-                    _groupComboBox.ItemsSource = null; // 先清空，防止某些情况下 UI 不重绘
-                    _groupComboBox.ItemsSource = ViewModel.Groups;
-                    _groupComboBox.SelectedItem = ViewModel.SelectedGroup;
-                }
-            }
             // 当播放状态相关属性变化时
-            else if (e.PropertyName == nameof(MainViewModel.IsPlaying) || e.PropertyName == nameof(MainViewModel.CurrentPlayingPlaylist))
+            if (e.PropertyName == nameof(MainViewModel.IsPlaying) || e.PropertyName == nameof(MainViewModel.CurrentPlayingPlaylist))
             {
                 UpdatePlaybackStatusDisplay();
             }
-            else if ((e.PropertyName is nameof(MainViewModel.Wallpapers) or nameof(MainViewModel.IsLoading)) && !_galleryRefreshQueued)
+            else if ((e.PropertyName is nameof(MainViewModel.Wallpapers) or nameof(MainViewModel.IsLoading)
+                or nameof(MainViewModel.PendingReviewCount)) && !_galleryRefreshQueued)
             {
                 _galleryRefreshQueued = DispatcherQueue.TryEnqueue(() =>
                 {
@@ -410,25 +223,14 @@ namespace WallpaperDockWinUI.Views
                         _searchBox.Foreground = searchTpb;
                 }
 
-                // ComboBox styles
-                if (_groupComboBox != null && res.ContainsKey("SurfaceBrush") && res["SurfaceBrush"] is SolidColorBrush cbBrush)
+                if (AgeRatingButton is not null && res.ContainsKey("SurfaceBrush") && res["SurfaceBrush"] is SolidColorBrush ratingSurface)
                 {
-                    var cbc = cbBrush.Color;
-                    _groupComboBox.Background = new SolidColorBrush(Color.FromArgb(180, cbc.R, cbc.G, cbc.B));
-                    if (res.ContainsKey("BorderBrush") && res["BorderBrush"] is SolidColorBrush cbb)
-                        _groupComboBox.BorderBrush = cbb;
-                    if (res.ContainsKey("TextPrimaryBrush") && res["TextPrimaryBrush"] is SolidColorBrush cbt)
-                        _groupComboBox.Foreground = cbt;
-                }
-
-                if (_r18ComboBox != null && res.ContainsKey("SurfaceBrush") && res["SurfaceBrush"] is SolidColorBrush r18Brush)
-                {
-                    var r18c = r18Brush.Color;
-                    _r18ComboBox.Background = new SolidColorBrush(Color.FromArgb(180, r18c.R, r18c.G, r18c.B));
-                    if (res.ContainsKey("BorderBrush") && res["BorderBrush"] is SolidColorBrush r18bb)
-                        _r18ComboBox.BorderBrush = r18bb;
-                    if (res.ContainsKey("TextPrimaryBrush") && res["TextPrimaryBrush"] is SolidColorBrush r18t)
-                        _r18ComboBox.Foreground = r18t;
+                    var color = ratingSurface.Color;
+                    AgeRatingButton.Background = new SolidColorBrush(Color.FromArgb(180, color.R, color.G, color.B));
+                    if (res.ContainsKey("BorderBrush") && res["BorderBrush"] is SolidColorBrush ratingBorder)
+                        AgeRatingButton.BorderBrush = ratingBorder;
+                    if (res.ContainsKey("TextPrimaryBrush") && res["TextPrimaryBrush"] is SolidColorBrush ratingText)
+                        AgeRatingButton.Foreground = ratingText;
                 }
 
                 // Category buttons / text color
@@ -484,15 +286,25 @@ namespace WallpaperDockWinUI.Views
         private void UpdateUI(bool resetScroll = false)
         {
             _galleryRefreshQueued = false;
-            var directory = RefreshClassificationBrowser();
+            bool sceneryOnly = ViewModel.GeneralSceneryOnly;
+            var directory = _showingPendingReviews || sceneryOnly ? null : RefreshClassificationBrowser();
+            var wallpapers = _showingPendingReviews ? ViewModel.VisiblePendingReviews() : ViewModel.Wallpapers;
             var entries = ViewModel.IsLoading ? [] : directory?.Entries
-                ?? ViewModel.Wallpapers.Select(wallpaper => new WallpaperGalleryEntry(wallpaper)).ToArray();
-            var selection = _isBatchMode ? SelectedGalleryWallpapers().ToHashSet() : null;
+                ?? wallpapers.Select(wallpaper => new WallpaperGalleryEntry(wallpaper)).ToArray();
+            UpdatePendingReviewControls(wallpapers.Count);
+            UpdateSceneryShortcutBinding();
+            GallerySortButton.IsEnabled = !ViewModel.IsLoading;
+            GalleryNamingButton.IsEnabled = !sceneryOnly && !ViewModel.IsLoading && ViewModel.LibraryCount > 0;
+            entries = SortGalleryEntries(entries);
+            var selected = _isBatchMode ? WallpaperList.SelectedItems.OfType<WallpaperGalleryEntry>().ToArray() : [];
             WallpaperList.ItemsSource = entries;
-            if (selection is { Count: > 0 })
+            if (selected.Length > 0)
             {
+                var folders = selected.Select(entry => entry.Folder?.Key).OfType<FacetKey>().ToHashSet();
+                var selection = selected.Where(entry => entry.Folder is null).Select(entry => entry.Wallpaper).ToHashSet();
                 foreach (var entry in entries)
-                    if (entry.Wallpaper is { } wallpaper && selection.Contains(wallpaper)) WallpaperList.SelectedItems.Add(entry);
+                    if (entry.Folder is { } folder ? folders.Contains(folder.Key) : selection.Contains(entry.Wallpaper))
+                        WallpaperList.SelectedItems.Add(entry);
             }
             UpdateBatchToolbarState();
 
@@ -500,11 +312,35 @@ namespace WallpaperDockWinUI.Views
             WallpaperList.Visibility = entries.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             bool showEmpty = !ViewModel.IsLoading && entries.Length == 0;
             EmptyText.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
-            if (showEmpty)
+            if (showEmpty && sceneryOnly)
             {
-                GalleryEmptyTitle.Text = directory is null || ViewModel.Wallpapers.Count == 0 ? "没有找到壁纸" : "没有匹配的分类";
-                GalleryEmptyHint.Text = directory is null ? "检查工坊路径或调整搜索条件后重试。"
-                    : "可以换一种分组，或打开「查看全部壁纸」。";
+                GalleryEmptyTitle.Text = UiText.Get("没有找到大众级风景壁纸");
+                GalleryEmptyHint.Text = string.IsNullOrWhiteSpace(SearchBox.Text)
+                    ? UiText.Get("此模式显示带景色主题标签的已下载大众级壁纸。")
+                    : UiText.Get("清空搜索可查看所有大众级风景壁纸。");
+            }
+            else if (showEmpty && _showingPendingReviews)
+            {
+                GalleryEmptyTitle.Text = ViewModel.PendingReviewCount == 0 ? UiText.Get("暂无待确认壁纸") : UiText.Get("当前筛选下没有待确认壁纸");
+                GalleryEmptyHint.Text = ViewModel.PendingReviewCount == 0
+                    ? UiText.Get("Steam 下载完成后，点顶部「检查新订阅」。")
+                    : UiText.Get("清空搜索或调整内容分级，即可查看其他待确认壁纸。");
+            }
+            else if (showEmpty && ViewModel.AgeRatings == WallpaperRatingFilter.None)
+            {
+                GalleryEmptyTitle.Text = UiText.Get("尚未勾选年龄分级");
+                GalleryEmptyHint.Text = UiText.Get("打开「年龄分级」，勾选要显示的分级。");
+            }
+            else if (showEmpty && ViewModel.WorkshopFavoriteFilter is not null)
+            {
+                GalleryEmptyTitle.Text = UiText.Get("当前范围没有已收藏的壁纸");
+                GalleryEmptyHint.Text = UiText.Get("调整筛选条件，或在「我的收藏」关闭收藏筛选。");
+            }
+            else if (showEmpty)
+            {
+                GalleryEmptyTitle.Text = directory is null || ViewModel.Wallpapers.Count == 0 ? UiText.Get("没有找到壁纸") : UiText.Get("没有匹配的分类");
+                GalleryEmptyHint.Text = directory is null ? UiText.Get("检查工坊路径或调整搜索条件后重试。")
+                    : UiText.Get("可以换一种分组，或打开「查看全部壁纸」。");
             }
 
             if (resetScroll)
@@ -512,9 +348,10 @@ namespace WallpaperDockWinUI.Views
                 StopInertia();
                 _wallpaperScrollViewer?.ChangeView(null, 0, null, disableAnimation: true);
             }
+            if (WallpaperSetsHost.Visibility == Visibility.Visible) _wallpaperSetsView?.RefreshLibrary();
         }
 
-        private void WallpaperList_ItemClick(object sender, ItemClickEventArgs e)
+        private async void WallpaperList_ItemClick(object sender, ItemClickEventArgs e)
         {
             if (_isBatchMode || _isDraggingGallery || e.ClickedItem is not WallpaperGalleryEntry entry) return;
             if (entry.Folder is { } folder)
@@ -524,8 +361,14 @@ namespace WallpaperDockWinUI.Views
             }
 
             if (entry.Wallpaper is not { } wallpaper) return;
+            if (_showingPendingReviews) await OpenWallpaperReviewAsync(wallpaper);
+            else ApplyGalleryWallpaper(wallpaper, this);
+        }
+
+        private void ApplyGalleryWallpaper(WallpaperInfo wallpaper, FrameworkElement anchor)
+        {
             ViewModel.SelectedWallpaper = wallpaper;
-            if (ViewModel.Monitors.Count > 1) ShowMonitorSelectionMenu(wallpaper);
+            if (ViewModel.Monitors.Count > 1) ShowMonitorSelectionMenu(anchor);
             else ViewModel.SwitchWallpaper();
         }
 
@@ -735,7 +578,7 @@ namespace WallpaperDockWinUI.Views
             catch { }
         }
 
-        private void ShowMonitorSelectionMenu(WallpaperInfo wallpaper)
+        private void ShowMonitorSelectionMenu(FrameworkElement anchor)
         {
             // Create a menu flyout for monitor selection
             MenuFlyout menuFlyout = new MenuFlyout();
@@ -758,7 +601,7 @@ namespace WallpaperDockWinUI.Views
             }
 
             // Show the menu flyout at the cursor position
-            menuFlyout.ShowAt(this);
+            menuFlyout.ShowAt(anchor);
         }
 
         private async void MicrophoneButton_Click(object sender, RoutedEventArgs e)
@@ -779,7 +622,7 @@ namespace WallpaperDockWinUI.Views
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"Error in MicrophoneButton_Click: {ex.Message}");
-                ShowToastNotification("错误", $"麦克风按钮点击失败: {ex.Message}", true);
+                ShowToastNotification(UiText.Get("错误"), UiText.Format($"麦克风按钮点击失败: {ex.Message}"), true);
             }
         }
 
@@ -818,7 +661,7 @@ namespace WallpaperDockWinUI.Views
             {
                 System.Diagnostics.Debug.WriteLine($"Error starting speech recognition: {ex.Message}, HResult: {ex.HResult}");
                 _isListening = false; // 确保状态复位
-                ShowToastNotification("语音识别错误", $"语音识别启动失败: {ex.Message}\n错误代码: {ex.HResult.ToString("X8")}", true);
+                ShowToastNotification(UiText.Get("语音识别错误"), UiText.Format($"语音识别启动失败: {ex.Message}\n错误代码: {ex.HResult.ToString("X8")}"), true);
             }
         }
 
@@ -897,7 +740,7 @@ namespace WallpaperDockWinUI.Views
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"停止语音识别异常: {ex.Message}");
-                ShowToastNotification("错误", $"停止语音识别失败: {ex.Message}", true);
+                ShowToastNotification(UiText.Get("错误"), UiText.Format($"停止语音识别失败: {ex.Message}"), true);
             }
             finally
             {
@@ -909,10 +752,10 @@ namespace WallpaperDockWinUI.Views
 
         private void UpdateMicrophoneButtonState(bool isListening)
         {
-            string action = isListening ? "停止语音搜索" : "语音搜索";
+            string action = isListening ? UiText.Get("停止语音搜索") : UiText.Get("语音搜索");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(MicrophoneButton, action);
             ToolTipService.SetToolTip(MicrophoneButton, action);
-            SearchBox.PlaceholderText = isListening ? "正在听…" : "搜索壁纸或分类词";
+            SearchBox.PlaceholderText = isListening ? UiText.Get("正在听…") : SearchPlaceholder();
             if (isListening && App.Current.Resources.TryGetValue("PrimaryBrush", out var accent) && accent is Brush brush)
                 VoiceIcon.Foreground = brush;
             else
@@ -921,63 +764,111 @@ namespace WallpaperDockWinUI.Views
 
         private void CategoryBar_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateToolbarLayout();
 
+        private string SearchPlaceholder() => CategoryBar.ActualWidth is > 0 and < 480
+            ? UiText.Get("搜索壁纸") : UiText.Get("搜索壁纸或分类词");
+
         private void UpdateToolbarLayout()
         {
             double width = CategoryBar.ActualWidth;
             bool dock = App.Current.IsDockMode;
-            bool compact = dock || (width > 0 && width < 470);
-            GroupComboBox.Width = dock ? double.NaN : compact ? 76 : 124;
-            R18ComboBox.Width = dock ? double.NaN : compact ? 80 : 96;
-            DockClassificationToggle.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
-            DockFiltersToggle.Visibility = DockClassificationToggle.Visibility;
-            ClassificationToggle.Visibility = dock ? Visibility.Collapsed : Visibility.Visible;
-            DockGroupLabel.Visibility = DockClassificationToggle.Visibility;
-            DockRatingLabel.Visibility = DockClassificationToggle.Visibility;
-            Grid.SetRow(LibraryFilterOptions, dock ? 1 : 0);
-            Grid.SetColumnSpan(LibraryFilterOptions, dock ? 5 : 2);
-            LibraryFilterOptions.HorizontalAlignment = dock ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-            LibraryFilterOptions.ColumnSpacing = dock ? 8 : 4;
-            LibraryFilterOptions.RowSpacing = dock ? 4 : 0;
-            SearchBar.Padding = dock ? new Thickness(12, 8, 12, 12) : new Thickness(16, 8, 16, 12);
-            ClassificationPanel.Margin = dock ? new Thickness(12, 0, 12, 8) : new Thickness(16, 0, 16, 8);
-            UpdateLibraryFilterVisibility();
-            WideToolbarActions.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            CompactToolbarActions.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
-            CompactCloseSidebarAction.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
-            PlaybackStatusText.Visibility = width >= 640 ? Visibility.Visible : Visibility.Collapsed;
-            UpdateBatchToolbarLayout(compact);
+            bool compact = dock || (width > 0 && width < (UiText.IsEnglish ? 920 : 820));
+            bool inSets = WallpaperSetsToggle.IsChecked == true;
+            bool sceneryOnly = ViewModel?.GeneralSceneryOnly == true;
+
+            bool stackOptions = compact && !inSets;
+            CategoryBar.Padding = dock ? new Thickness(12, 8, 12, 8) : new Thickness(16, 8, 16, 8);
+            Grid.SetColumnSpan(SearchBar, stackOptions ? 2 : 1);
+            Grid.SetRow(BrowseOptions, stackOptions ? 1 : 0);
+            Grid.SetColumn(BrowseOptions, stackOptions ? 0 : inSets ? 1 : 2);
+            Grid.SetColumnSpan(BrowseOptions, stackOptions ? 2 : 1);
+            BrowseOptions.Margin = stackOptions ? new Thickness(0, 6, 0, 0) : new Thickness(0);
+            BrowseOptions.HorizontalAlignment = inSets ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            Grid.SetRow(WindowActions, inSets ? 0 : 1);
+            WindowActions.Margin = inSets ? new Thickness(0) : new Thickness(0, 6, 0, 0);
+            Grid.SetRow(LibraryActions, stackOptions ? 2 : 1);
+            Grid.SetColumnSpan(LibraryActions, 3);
+            LibraryActions.Margin = new Thickness(0, 6, stackOptions || inSets ? 0 : 80, 0);
+
+            AgeRatingButton.Content = sceneryOnly ? (compact ? UiText.Get("风景") : UiText.Get("大众级风景")) : (compact ? UiText.Get("分级") : UiText.Get("年龄分级"));
+            bool characterFilterIconOnly = compact && width is > 0 and < 380;
+            MissingCharacterLabel.Text = compact ? UiText.Get("缺角色") : UiText.Get("待补角色标签");
+            MissingCharacterIcon.Visibility = characterFilterIconOnly ? Visibility.Visible : Visibility.Collapsed;
+            SetCompactCommand(MissingCharacterToggle, MissingCharacterLabel, characterFilterIconOnly);
+            WallpaperSetsToggle.Content = compact && UiText.IsEnglish ? "Sets" : UiText.Get("壁纸集");
+            if (!_isListening) SearchBox.PlaceholderText = SearchPlaceholder();
+            SearchBar.Visibility = inSets ? Visibility.Collapsed : Visibility.Visible;
+            ClassificationToggle.Visibility = inSets || sceneryOnly ? Visibility.Collapsed : Visibility.Visible;
+            MissingCharacterToggle.Visibility = inSets || _showingPendingReviews || sceneryOnly ? Visibility.Collapsed : Visibility.Visible;
+            PendingReviewButton.Visibility = WallpaperSetsToggle.Visibility = sceneryOnly ? Visibility.Collapsed : Visibility.Visible;
+            SubscriptionActions.Visibility = inSets ? Visibility.Collapsed : Visibility.Visible;
+            ClassificationPanel.Margin = dock ? new Thickness(12, 0, 12, 6) : new Thickness(16, 0, 16, 6);
+            PendingReviewPanel.Margin = SceneryModePanel.Margin = ClassificationPanel.Margin;
+            GallerySortButton.Visibility = inSets ? Visibility.Collapsed : Visibility.Visible;
+            GalleryViewsButton.Visibility = BatchOperationsButton.Visibility = inSets || sceneryOnly ? Visibility.Collapsed : Visibility.Visible;
+            GalleryNamingButton.Visibility = sceneryOnly ? Visibility.Collapsed : Visibility.Visible;
+            CloseSidebarButton.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
+            SetCompactCommand(GallerySortButton, GallerySortLabel, compact);
+            SetCompactCommand(GalleryViewsButton, GalleryViewsLabel, compact);
+            SetCompactCommand(BatchOperationsButton, BatchOperationsLabel, compact);
+            SetCompactCommand(GalleryNamingButton, GalleryNamingLabel, compact);
+            SetCompactCommand(ClassificationDataButton, ClassificationDataLabel, compact);
+            SetCompactCommand(CheckWorkshopButton, CheckWorkshopLabel, compact);
+            SetCompactCommand(PendingReviewButton, PendingReviewLabel, compact);
+            SetCompactCommand(SchedulePlayButton, SchedulePlayLabel, compact);
+            SetCompactCommand(OpenWallpaperEngineButton, WallpaperEngineLabel, compact);
+            PlaybackStatusText.Visibility = width >= (UiText.IsEnglish ? 1120 : 900) ? Visibility.Visible : Visibility.Collapsed;
+            UpdateBatchToolbarLayout(width);
         }
 
-        private void DockFiltersToggle_Click(object sender, RoutedEventArgs e) => UpdateLibraryFilterVisibility();
+        private static void SetCompactCommand(Control button, TextBlock label, bool compact)
+        {
+            button.Width = compact ? 34 : double.NaN;
+            button.Padding = compact ? new Thickness(0) : new Thickness(8, 0, 8, 0);
+            label.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private void WallpaperSetsToggle_Click(object sender, RoutedEventArgs e) =>
+            SetWallpaperSetsOpen(WallpaperSetsToggle.IsChecked == true);
+
+        private void SetWallpaperSetsOpen(bool open)
+        {
+            WallpaperSetsToggle.IsChecked = open;
+            StopInertia();
+            LibrarySurface.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
+            WallpaperSetsHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            ToolTipService.SetToolTip(WallpaperSetsToggle, open ? UiText.Get("关闭壁纸集，返回壁纸库。")
+                : UiText.Get("打开你创建的壁纸集。可新建文件夹、挑选壁纸或导入分类。"));
+            if (open)
+            {
+                _wallpaperSetsView ??= new WallpaperSetsView(ViewModel, ApplyGalleryWallpaper, PopulatePlaylistTargets);
+                WallpaperSetsHost.Child ??= _wallpaperSetsView;
+                _wallpaperSetsView.Open();
+            }
+            UpdateToolbarLayout();
+        }
 
         private void CloseSidebar_Click(object sender, RoutedEventArgs e) => App.Current.CloseDockMode();
 
         internal void SetWallpaperPreviewsPaused(bool paused)
         {
             if (App.Current.Services.GetService(typeof(IImageCacheService)) is not IImageCacheService imageCache
-                || !imageCache.SetPaused(paused) || WallpaperList.ItemsPanelRoot is not { } panel)
+                || !imageCache.SetPaused(paused))
                 return;
 
+            _wallpaperSetsView?.RefreshThumbnails();
+            if (WallpaperList.ItemsPanelRoot is not { } panel) return;
             foreach (var child in panel.Children)
             {
                 if (child is GridViewItem { ContentTemplateRoot: WallpaperItem item }) item.RefreshPreview();
             }
         }
 
-        private void UpdateLibraryFilterVisibility()
-        {
-            bool dock = App.Current.IsDockMode;
-            bool expanded = DockFiltersToggle.IsChecked == true;
-            LibraryFilterOptions.Visibility = !dock || expanded ? Visibility.Visible : Visibility.Collapsed;
-            CategoryBar.RowSpacing = dock && expanded ? 8 : 0;
-        }
-
         private void UpdateWindowModeButton()
         {
             bool dock = App.Current.IsDockMode;
-            string action = dock ? "打开窗口" : "返回侧栏";
+            string action = dock ? UiText.Get("打开窗口") : UiText.Get("返回侧栏");
             WindowModeIcon.Glyph = dock ? "\uE8A7" : "\uE90F";
-            ToolTipService.SetToolTip(WindowModeButton, action);
+            ToolTipService.SetToolTip(WindowModeButton, dock ? UiText.Get("切换到窗口模式") : UiText.Get("返回侧栏模式"));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(WindowModeButton, action);
         }
 
@@ -1024,14 +915,16 @@ namespace WallpaperDockWinUI.Views
                 {
                     if (ViewModel.IsPlaying && !string.IsNullOrEmpty(ViewModel.CurrentPlayingPlaylist))
                     {
-                        _playbackStatusText.Text = $"正在播放: {ViewModel.CurrentPlayingPlaylist}";
+                        _playbackStatusText.Text = UiText.Format($"正在播放: {ViewModel.CurrentPlayingPlaylist}");
                         _playbackStatusText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Green);
                     }
                     else
                     {
-                        _playbackStatusText.Text = "未播放";
+                        _playbackStatusText.Text = UiText.Get("未播放");
                         _playbackStatusText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray);
                     }
+                    ToolTipService.SetToolTip(_playbackStatusText, UiText.Format($"壁纸播放状态 · {_playbackStatusText.Text}"));
+                    ToolTipService.SetToolTip(SchedulePlayButton, UiText.Format($"播放列表 · {_playbackStatusText.Text}"));
                 }
             }
             catch (Exception ex)
@@ -1095,47 +988,30 @@ namespace WallpaperDockWinUI.Views
                 else
                 {
                     Console.WriteLine("错误：无法获取 Wallpaper Engine 服务");
-                    ShowToastNotification("错误", "无法获取 Wallpaper Engine 服务");
+                    ShowToastNotification(UiText.Get("错误"), UiText.Get("无法获取 Wallpaper Engine 服务"));
                 }
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"错误：打开 Wallpaper Engine 失败: {ex.Message}");
-                ShowToastNotification("错误", $"打开 Wallpaper Engine 失败: {ex.Message}");
+                ShowToastNotification(UiText.Get("错误"), UiText.Format($"打开 Wallpaper Engine 失败: {ex.Message}"));
             }
         }
 
-        private void BatchOperationsButton_Click(object sender, RoutedEventArgs e)
+        private void BatchOperationsButton_Click(object sender, RoutedEventArgs e) => SetBatchMode(!_isBatchMode);
+
+        private void SetBatchMode(bool enabled, bool preserveFavoriteFilter = false)
         {
+            if (_isBatchMode == enabled) return;
             try
             {
                 bool wasShowingFolders = IsShowingClassificationFolders;
                 // 切换批量操作模式
-                _isBatchMode = !_isBatchMode;
-                CompactBatchAction.IsChecked = _isBatchMode;
-
-                // 更新批量操作按钮的图标颜色
-                if (_batchOperationsButton != null)
-                {
-                    // 遍历视觉树找到图标元素并修改颜色
-                    if (_batchOperationsButton.Content is Viewbox viewbox)
-                    {
-                        if (viewbox.Child is Canvas canvas)
-                        {
-                            foreach (var child in canvas.Children)
-                            {
-                                if (child is Rectangle rect)
-                                {
-                                    rect.Stroke = new SolidColorBrush(_isBatchMode ? Microsoft.UI.Colors.Blue : Microsoft.UI.Colors.Gray);
-                                }
-                                else if (child is Microsoft.UI.Xaml.Shapes.Path path)
-                                {
-                                    path.Stroke = new SolidColorBrush(_isBatchMode ? Microsoft.UI.Colors.Blue : Microsoft.UI.Colors.Gray);
-                                }
-                            }
-                        }
-                    }
-                }
+                _isBatchMode = enabled;
+                BatchOperationsButton.IsChecked = _isBatchMode;
+                string description = _isBatchMode ? UiText.Get("退出多选模式，清空当前选择。")
+                    : UiText.Get("多选壁纸做批量操作，或选择文件夹加入播放列表。");
+                ToolTipService.SetToolTip(BatchOperationsButton, description);
 
                 // 显示或隐藏批量工具栏
                 if (_isBatchMode)
@@ -1172,13 +1048,15 @@ namespace WallpaperDockWinUI.Views
 
                 }
 
-                if (wasShowingFolders != IsShowingClassificationFolders) UpdateUI();
+                bool clearedFavorites = !_isBatchMode && !preserveFavoriteFilter && ViewModel.WorkshopFavoriteFilter is not null;
+                if (clearedFavorites) ViewModel.SetWorkshopFavoriteFilter(null);
+                if (wasShowingFolders != IsShowingClassificationFolders || clearedFavorites) UpdateUI();
                 else RefreshClassificationBrowser();
                 UpdateBatchToolbarState();
             }
             catch (Exception ex)
             {
-                ShowToastNotification("切换批量操作失败", ex.Message);
+                ShowToastNotification(UiText.Get("切换批量操作失败"), ex.Message);
             }
         }
 
@@ -1193,14 +1071,20 @@ namespace WallpaperDockWinUI.Views
                     RowSpacing = 4
                 };
 
-                for (int i = 0; i < 5; i++) _batchToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                for (int i = 0; i < 3; i++) _batchToolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                for (int i = 0; i < 7; i++) _batchToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                for (int i = 0; i < 4; i++) _batchToolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-                AddBatchToolbarButton(_batchToolbar, 0, "全选", SelectAllButton_Click);
-                AddBatchToolbarButton(_batchToolbar, 1, "加入播放列表", AddToPlaylistButton_Click);
-                AddBatchToolbarButton(_batchToolbar, 2, "取消订阅…", BatchUnsubscribeButton_Click);
-                AddBatchToolbarButton(_batchToolbar, 3, "加入分组", AddToGroupButton_Click);
-                AddBatchToolbarButton(_batchToolbar, 4, "本次隐藏", BatchHideButton_Click);
+                AddBatchToolbarButton(_batchToolbar, 0, UiText.Get("全选"), UiText.Get("选中当前显示的壁纸和文件夹。"), SelectAllButton_Click);
+                _workshopFavoritesButton = AddBatchToolbarButton(_batchToolbar, 1, UiText.Get("我的收藏"),
+                    UiText.Get("筛选 Wallpaper Engine 收藏，或批量更改所选壁纸的收藏状态。"), WorkshopFavoritesButton_Click);
+                AddBatchToolbarButton(_batchToolbar, 2, UiText.Get("批量补标签"), UiText.Get("给选中的壁纸加上同一组标签。"), BatchAddTagsButton_Click);
+                _addToPlaylistButton = AddBatchToolbarButton(_batchToolbar, 3, UiText.Get("加入播放列表"),
+                    UiText.Get("把选中的壁纸和文件夹里的壁纸加入播放列表。"), AddToPlaylistButton_Click);
+                AddBatchToolbarButton(_batchToolbar, 4, UiText.Get("加入分组"), UiText.Get("选择本地分组，整理当前选中的壁纸。"), AddToGroupButton_Click);
+                AddBatchToolbarButton(_batchToolbar, 5, UiText.Get("取消订阅…"),
+                    UiText.Get("先核对所选壁纸，再从当前 Steam 账号取消工坊订阅。"), BatchUnsubscribeButton_Click);
+                AddBatchToolbarButton(_batchToolbar, 6, UiText.Get("暂时隐藏"),
+                    UiText.Get("暂时移走所选壁纸。重新加载壁纸库后恢复显示。"), BatchHideButton_Click);
 
                 _batchSelectionCount = new TextBlock { FontSize = 13 };
                 var toolbar = new StackPanel { Spacing = 6, Margin = new Thickness(16, 0, 16, 8) };
@@ -1209,7 +1093,7 @@ namespace WallpaperDockWinUI.Views
                 _batchToolbarContainer.Children.Clear();
                 _batchToolbarContainer.Children.Add(toolbar);
                 WallpaperList.SelectionChanged += (_, _) => UpdateBatchToolbarState();
-                UpdateBatchToolbarLayout(CategoryBar.ActualWidth < 470);
+                UpdateBatchToolbarLayout(CategoryBar.ActualWidth);
                 UpdateBatchToolbarState();
                 _batchToolbarContainer.Visibility = Visibility.Visible;
             }
@@ -1220,10 +1104,10 @@ namespace WallpaperDockWinUI.Views
             }
         }
 
-        private void UpdateBatchToolbarLayout(bool compact)
+        private void UpdateBatchToolbarLayout(double width)
         {
             if (_batchToolbar is null) return;
-            int columns = compact ? 2 : 5;
+            int columns = width switch { >= 600 => 7, >= 465 => 4, >= 350 => 3, _ => 2 };
             for (int i = 0; i < _batchToolbar.Children.Count; i++)
             {
                 if (_batchToolbar.Children[i] is not FrameworkElement button) continue;
@@ -1234,17 +1118,29 @@ namespace WallpaperDockWinUI.Views
 
         private void UpdateBatchToolbarState()
         {
+            GalleryViewsButton.IsEnabled = !_isBatchMode && !_showingPendingReviews && !ViewModel.GeneralSceneryOnly && !ViewModel.IsLoading;
             if (!_isBatchMode || _batchToolbar is null || _batchSelectionCount is null) return;
             int count = WallpaperList.SelectedItems.Count;
+            int wallpaperCount = SelectedGalleryWallpapers().Count();
+            int folderCount = count - wallpaperCount;
             bool allSelected = count > 0 && count == WallpaperList.Items.Count;
-            _batchSelectionCount.Text = count == 0 ? "选择要操作的壁纸" : $"已选 {count:N0} 张壁纸";
+            string selection = (folderCount, wallpaperCount) switch
+            {
+                (0, 0) => UiText.Get("选择壁纸或文件夹"),
+                (0, _) => UiText.Format($"已选 {wallpaperCount:N0} 张壁纸"),
+                (_, 0) => UiText.Format($"已选 {folderCount:N0} 个文件夹"),
+                _ => UiText.Format($"已选 {folderCount:N0} 个文件夹 · {wallpaperCount:N0} 张壁纸")
+            };
+            _batchSelectionCount.Text = ViewModel.WorkshopFavoriteFilter is null ? selection : UiText.Format($"我的收藏 · {selection}");
             if (_batchToolbar.Children[0] is Button selectAll)
             {
-                selectAll.Content = allSelected ? "清空选择" : "全选";
+                selectAll.Content = allSelected ? UiText.Get("清空选择") : UiText.Get("全选");
+                ToolTipService.SetToolTip(selectAll, allSelected ? UiText.Get("取消当前批量选择。") : UiText.Get("选中当前显示的壁纸和文件夹。"));
                 selectAll.IsEnabled = WallpaperList.Items.Count > 0;
             }
             foreach (var button in _batchToolbar.Children.Skip(1).OfType<Button>())
-                button.IsEnabled = count > 0;
+                button.IsEnabled = button == _workshopFavoritesButton ? !ViewModel.IsLoading
+                    : button == _addToPlaylistButton ? count > 0 : wallpaperCount > 0;
         }
 
         private void HideBatchToolbar()
@@ -1260,7 +1156,8 @@ namespace WallpaperDockWinUI.Views
             }
         }
 
-        private void AddBatchToolbarButton(Grid parent, int column, string text, RoutedEventHandler clickHandler)
+        private Button AddBatchToolbarButton(Grid parent, int column, string text, string description,
+            RoutedEventHandler clickHandler)
         {
             Button button = new Button
             {
@@ -1272,8 +1169,10 @@ namespace WallpaperDockWinUI.Views
                 CornerRadius = new Microsoft.UI.Xaml.CornerRadius(4)
             };
             button.Click += clickHandler;
+            ToolTipService.SetToolTip(button, description);
             Grid.SetColumn(button, column);
             parent.Children.Add(button);
+            return button;
         }
 
         private void AddToGroupButton_Click(object sender, RoutedEventArgs e)
@@ -1305,11 +1204,11 @@ namespace WallpaperDockWinUI.Views
                         groupMenu.Items.Add(new MenuFlyoutSeparator());
 
                         // 添加新建分组选项
-                        MenuFlyoutItem newGroupItem = new MenuFlyoutItem { Text = "新建分组" };
+                        MenuFlyoutItem newGroupItem = new MenuFlyoutItem { Text = UiText.Get("新建分组") };
                         newGroupItem.Click += async (s, args) =>
                         {
                             // 弹出新建分组对话框
-                            var dlg = new InputDialog { TitleText = "新建分组", Input = string.Empty };
+                            var dlg = new InputDialog { TitleText = UiText.Get("新建分组"), Input = string.Empty };
                             dlg.RequireNonEmpty = true;
 
                             bool ok = await dlg.ShowCenteredAsync();
@@ -1333,12 +1232,12 @@ namespace WallpaperDockWinUI.Views
                 }
                 else
                 {
-                    ShowToastNotification("提示", "请先选择要添加到分组的壁纸");
+                    ShowToastNotification(UiText.Get("提示"), UiText.Get("请先选择要添加到分组的壁纸"));
                 }
             }
             catch (Exception ex)
             {
-                ShowToastNotification("错误", $"批量添加分组失败: {ex.Message}");
+                ShowToastNotification(UiText.Get("错误"), UiText.Format($"批量添加分组失败: {ex.Message}"));
             }
         }
 
@@ -1355,13 +1254,13 @@ namespace WallpaperDockWinUI.Views
                         foreach (var wallpaper in selected) vm.AddWallpaperToGroup(wallpaper, groupName);
                         // 刷新分组和过滤，确保 UI 即时更新
                         vm.RefreshGroupsAndFilter();
-                        ShowToastNotification("成功", $"已将 {selected.Length} 张壁纸添加到分组「{groupName}」。");
+                        ShowToastNotification(UiText.Get("成功"), UiText.Format($"已将 {selected.Length} 张壁纸添加到分组「{groupName}」。"));
                     }
                 }
             }
             catch (Exception ex)
             {
-                ShowToastNotification("错误", $"添加到分组失败: {ex.Message}");
+                ShowToastNotification(UiText.Get("错误"), UiText.Format($"添加到分组失败: {ex.Message}"));
             }
         }
 
@@ -1370,7 +1269,7 @@ namespace WallpaperDockWinUI.Views
             var selected = SelectedGalleryWallpapers().ToArray();
             if (selected.Length == 0)
             {
-                ShowToastNotification("提示", "请先选择要隐藏的壁纸。");
+                ShowToastNotification(UiText.Get("提示"), UiText.Get("请先选择要隐藏的壁纸。"));
                 return;
             }
 
@@ -1378,9 +1277,9 @@ namespace WallpaperDockWinUI.Views
             {
                 var confirm = new ContentDialog
                 {
-                    Title = "暂时隐藏所选壁纸",
-                    Content = $"本次隐藏 {selected.Length} 张。重新加载壁纸库后会恢复显示。",
-                    PrimaryButtonText = "隐藏", CloseButtonText = "取消", XamlRoot = XamlRoot,
+                    Title = UiText.Get("暂时隐藏所选壁纸"),
+                    Content = UiText.Format($"本次隐藏 {selected.Length} 张。重新加载壁纸库后会恢复显示。"),
+                    PrimaryButtonText = UiText.Get("隐藏"), CloseButtonText = UiText.Get("取消"), XamlRoot = XamlRoot,
                     DefaultButton = ContentDialogButton.Close
                 };
                 if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
@@ -1388,11 +1287,11 @@ namespace WallpaperDockWinUI.Views
                 WallpaperList.SelectedItems.Clear();
                 int count = ViewModel.RemoveWallpapers(selected);
                 UpdateUI();
-                ShowToastNotification("已隐藏", $"本次隐藏 {count} 张壁纸。");
+                ShowToastNotification(UiText.Get("已隐藏"), UiText.Format($"本次隐藏 {count} 张壁纸。"));
             }
             catch (Exception error)
             {
-                ShowToastNotification("错误", $"批量隐藏失败。{error.Message}");
+                ShowToastNotification(UiText.Get("错误"), UiText.Format($"批量隐藏失败。{error.Message}"));
             }
         }
 
@@ -1410,7 +1309,7 @@ namespace WallpaperDockWinUI.Views
             }
             catch (Exception ex)
             {
-                ShowToastNotification("错误", $"全选失败: {ex.Message}");
+                ShowToastNotification(UiText.Get("错误"), UiText.Format($"全选失败: {ex.Message}"));
             }
         }
 
@@ -1418,6 +1317,7 @@ namespace WallpaperDockWinUI.Views
 
         private async void SchedulePlayButton_Click(object sender, RoutedEventArgs e)
         {
+            if (_batchOperationRunning || XamlRoot is null) return;
             try
             {
                 // 打开播放列表编辑器对话框
@@ -1431,10 +1331,18 @@ namespace WallpaperDockWinUI.Views
                 
                 // 显示对话框
                 await dialog.ShowAsync();
+                if (dialog.OpenEnginePlaylists)
+                {
+                    var store = new WallpaperEnginePlaylists(WallpaperEngineExecutable());
+                    var engineEditor = new EnginePlaylistEditorDialog(store, ViewModel.WallpaperSetLibrary) { XamlRoot = XamlRoot };
+                    FitBatchDialog(engineEditor);
+                    engineEditor.FitEntries(XamlRoot.Size.Height);
+                    await engineEditor.ShowAsync();
+                }
             }
             catch (Exception ex)
             {
-                ShowToastNotification("错误", $"打开播放列表编辑器失败: {ex.Message}");
+                ShowToastNotification(UiText.Get("错误"), UiText.Format($"打开播放列表编辑器失败: {ex.Message}"));
             }
         }
     }

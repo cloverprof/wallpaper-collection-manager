@@ -1,38 +1,44 @@
 # AI classification guide
 
-## Use the guide
+## Export and import
 
-1. Filter the library to the results you want to fix. For missing works, open **作品待确认** (Unconfirmed work). For missing characters, start with a known work.
-2. In **规则与数据** (Rules and Data), select **导出 AI 分类数据…** (Export AI classification data). Choose **导出当前结果** (Export current results) when available.
-3. Give the exported JSON and this guide to the assistant. If the assistant requests a visual check, supply a preview or video frame for that item.
-4. Review the returned JSON file. In **规则与数据**, select **导入分类规则…** (Import classification rules) and check the rule counts before you apply the file.
+1. Open **作品待确认** (Unconfirmed work) to find missing works. If you need to identify a character, start with one known work.
+2. Open **规则与数据** (Rules and Data). Select **导出 AI 分类数据…** (Export AI classification data). If the dialog offers a scope, select **导出当前结果** (Export current results).
+3. Give the JSON export and this guide to your AI or script. If a case needs a visual check, supply a preview or a clear video frame for its Workshop ID.
+4. Ask for a complete, merged rules JSON file. Open **导入分类规则…** (Import classification rules) and check the rule counts before you apply it. Then check a few changed entries with **查看标签** (View tags).
 
-## Instructions for the AI
+The export contains `entries`, `titleKeywords`, and your current `rules`. Filtered exports limit `entries`. Keep the full rules object to preserve assignments outside the filter.
 
-### Reduce the data before you classify
+## Resolve missing labels
 
-- If you can run a script, use it to read the export and reuse explicit assignments and unambiguous aliases from `rules`. Keep any confirmed work when only the character is missing.
-- Group unresolved entries that share a distinctive clue and the same work context. Use `titleKeywords` to find clues and reuse lookups across matching entries. Apply a label only where the evidence supports that item.
-- For each group, give the model only the Workshop IDs, titles, known work, and relevant tags or candidates. Keep the full export and existing rules in files.
+1. **Use local rules and title clues.** Read the JSON with a script if one is available. Keep confirmed labels and reuse existing IDs and aliases. Use `titleKeywords` to find repeated clues. Group titles by a distinctive term and work context. Use the same lookup for the group, then check which entries it supports. Keep each model request to the IDs, titles, and relevant clues.
+2. **Look up the remaining text clues.** Use the Workshop ID or a distinctive title. Check the Workshop description, linked artwork, or creator credits. If a name is ambiguous, check a primary work or character source. Keep original names and translations on one rule. If a phrase appears in several wallpapers, check the creator or source before you group them as a series.
+3. **Check images selectively.** Start with a clear preview or a video frame. If a video starts on a blank screen, use a later frame. If the work is known, limit the character candidates to that work. A small or local vision model can suggest candidates and visible clues. Use a second view, a stronger model, or reverse image search only to resolve a specific doubt. Check a visual candidate against the original image or a reliable character reference.
+4. **Record the result at the level the evidence supports.** Keep several works or characters when the image shows a confirmed crossover. If the evidence supports only a subject, use a tag such as `题材 · 风景` or `题材 · 动漫人物`. To show subject groups under **作品** (Work), create a `topic-…` work and assign it by Workshop ID. Leave the exact source and character fields open until you have evidence.
 
-### Choose the check that can resolve each label
+For example, `Stella Sora` and `星塔旅人` refer to the same work. `GPT` and `Claude` need context and a visual clue for a personification label. Titles such as `Dream View` can help find a series when the source links the entries.
 
-1. **Text.** Start with the title and Workshop tags. If a lookup can resolve the label, use the Workshop ID, a distinctive full title, or the key terms with the known work. Pick the strongest query first. Read only the evidence you need.
-2. **Small vision-language model (VLM).** If an image can resolve a generic title or a text conflict, use a small or local VLM. Send one clear preview or frame. If the work is known, limit the character candidates to that work.
-3. **Larger VLM.** If a visible detail can settle a case the smaller model leaves open, ask a larger VLM for a label and one short clue. Supply the image and any remaining candidates.
+## Reuse and add keywords
 
-The export supplies metadata. Use media supplied separately for visual checks. Stop when the evidence supports the label. If the available checks leave it uncertain, leave that label unresolved.
+In the portable package, `Assets/ClassificationRules.json` contains the starter work, character, and scenery rules. In source, the file is at `WallpaperDockWinUI/Assets/ClassificationRules.json`. If the user has a local rules file, the export carries those current rules.
 
-### Merge the changes and save the rules
+- Use one stable ID for each work and character. Add spelling variants and translations to `aliases`.
+- Set `requiresWork: true` when a character name needs an established work. Set `matchWholeWords: true` for a short name that needs word boundaries.
+- Set `matchTitle: false` for a character whose aliases are useful for lookup and whose assignments need review. Assign that character through `items` when you have evidence.
+- Use scene names and aliases for visible setting clues. Use `customTags` for subjects, style, or content such as `动漫人物`, `音频可视化`, and `桌面工具`.
+- Keep resolution, animation, and common style words as search clues. Use a new automatic alias only if you can check an expected match and a near miss.
 
-- Have the model return only new or changed assignments and aliases. Reuse work and character IDs. Use `requiresWork` for character names that need work context.
-- Use `items` with Workshop IDs for per-item matches. For visual evidence, use `vision.source` and an optional short `vision.clue`.
-- Merge the changes into the export's existing `rules` with a script when available. Preserve `version` and every existing field that the changes do not affect. Check that each reference points to an existing ID.
-- Save the complete merged `rules` object as a standalone JSON file for import. If you can only return text, return the compact changes and tell the user to merge them into `rules` before import.
+## Write a file that WallArchivist can import
 
-## Example rules file
+1. Return only proposed changes from each model request. Use the Workshop ID to merge each change into `rules.items`.
+2. Keep the current `version`, rule IDs, and assignments outside the changes. Add new rule definitions before you reference them.
+3. For a reviewed work, write a short clue in `workEvidence` under its work ID. For a character, add `evidence` to the character reference. If you use a visual check, add `vision.source` and an optional `vision.clue`.
+4. If a title causes a false work or character match, review all work and character labels for that item. Put the correct labels in `items` and set `replaceTitleWorksAndCharacters: true` on that item.
+5. Save the full `rules` object at the root of the output file. Check that each work, character, and scenery reference resolves in that file.
 
-This example uses a sample Workshop ID and fictional names.
+## Importable example
+
+The Workshop ID and names below are examples.
 
 ```json
 {
@@ -52,13 +58,23 @@ This example uses a sample Workshop ID and fictional names.
       ]
     }
   ],
-  "scenery": [],
+  "scenery": [
+    { "id": "rain", "name": "雨景", "aliases": ["雨夜", "Rain"] }
+  ],
   "items": {
     "123456789": {
       "workIds": ["example-series"],
+      "workEvidence": { "example-series": "Workshop description names the series" },
       "characters": [
-        { "workId": "example-series", "characterId": "example-character" }
-      ]
+        {
+          "workId": "example-series",
+          "characterId": "example-character",
+          "evidence": "The official reference shows the same hair ornament and uniform"
+        }
+      ],
+      "sceneryIds": ["rain"],
+      "customTags": ["动漫人物"],
+      "vision": { "source": "Workshop preview", "clue": "Rain falls behind the character" }
     }
   }
 }

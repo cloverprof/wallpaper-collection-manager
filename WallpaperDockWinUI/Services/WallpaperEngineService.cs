@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
 
 namespace WallpaperDockWinUI.Services
 {
@@ -27,12 +28,17 @@ namespace WallpaperDockWinUI.Services
 
         // 新增元数据字段（UI / 本地设置）
         public string? Alias { get; set; }
+        internal string? DisplayNameOverride { get; set; }
+        internal string? CustomDisplayName => WallpaperMetadata.ResolveDisplayName(Alias, DisplayNameOverride);
+        internal string OriginalDisplayName => string.IsNullOrWhiteSpace(Title) ? UiText.Get("未命名壁纸") : Title;
+        [JsonIgnore]
+        public string DisplayName => CustomDisplayName ?? OriginalDisplayName;
         public bool IsR18 { get; set; }
         public List<string>? Groups { get; set; }
 
         public override string ToString()
         {
-            return Title ?? "Unknown Wallpaper";
+            return DisplayName;
         }
 
         public override bool Equals(object? obj)
@@ -76,15 +82,19 @@ namespace WallpaperDockWinUI.Services
 
     public interface IWallpaperService
     {
-        List<WallpaperInfo> ScanWallpapers(string workshopPath);
+        List<WallpaperInfo> ScanWallpapers(string workshopPath,
+            IReadOnlyDictionary<string, WallpaperInfo>? loadedProjects = null);
         void SwitchWallpaper(string projectJsonPath, int monitorIndex = -1);
         string? GetWallpaperEnginePath();
         void OpenWallpaperEngineMainWindow();
+        Task OpenWallpaperConfigurationAsync(WallpaperInfo wallpaper);
     }
 
     public class WallpaperEngineService : IWallpaperService
     {
         private readonly ISteamLibraryService _steamLibraryService;
+        private readonly SemaphoreSlim _configurationGate = new(1, 1);
+        private int _configurationRequest;
 
         public WallpaperEngineService(ISteamLibraryService steamLibraryService)
         {
@@ -111,7 +121,8 @@ namespace WallpaperDockWinUI.Services
             return null;
         }
 
-        public List<WallpaperInfo> ScanWallpapers(string workshopPath)
+        public List<WallpaperInfo> ScanWallpapers(string workshopPath,
+            IReadOnlyDictionary<string, WallpaperInfo>? loadedProjects = null)
         {
             List<WallpaperInfo> wallpapers = new List<WallpaperInfo>();
 
@@ -125,6 +136,11 @@ namespace WallpaperDockWinUI.Services
                     string projectJsonPath = Path.Combine(dir, "project.json");
                     if (File.Exists(projectJsonPath))
                     {
+                        if (loadedProjects?.TryGetValue(projectJsonPath, out var existing) == true)
+                        {
+                            wallpapers.Add(existing);
+                            continue;
+                        }
                         try
                         {
                             // Read and parse project.json
@@ -251,6 +267,89 @@ namespace WallpaperDockWinUI.Services
             catch (Exception ex)
             {
                 Console.WriteLine($"Error switching wallpaper: {ex.Message}");
+            }
+        }
+
+        public async Task OpenWallpaperConfigurationAsync(WallpaperInfo wallpaper)
+        {
+            if (!File.Exists(wallpaper.ProjectJsonPath))
+                throw new FileNotFoundException(UiText.Get("找不到这张壁纸的本地文件，请刷新壁纸库后重试。"));
+
+            const string workshopPrefix = "workshop:";
+            string reference = WorkshopWallpaperReference.ForWallpaper(wallpaper);
+            if (!reference.StartsWith(workshopPrefix, StringComparison.Ordinal))
+                throw new InvalidOperationException(UiText.Get("找不到这张壁纸的 Steam 工坊 ID。"));
+
+            string executable = GetWallpaperEnginePath()
+                ?? throw new InvalidOperationException(UiText.Get("未找到 Wallpaper Engine，请确认它已通过 Steam 安装。"));
+
+            int request = Interlocked.Increment(ref _configurationRequest);
+            await _configurationGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (request != Volatile.Read(ref _configurationRequest)) return;
+
+                IntPtr browser = GetWallpaperBrowserWindow();
+                if (browser == IntPtr.Zero)
+                {
+                    using var startup = StartEngineProcess(executable);
+                    var wait = Stopwatch.StartNew();
+                    do
+                    {
+                        await Task.Delay(100).ConfigureAwait(false);
+                        browser = GetWallpaperBrowserWindow();
+                    }
+                    while (browser == IntPtr.Zero && wait.Elapsed < TimeSpan.FromSeconds(10));
+
+                    if (browser == IntPtr.Zero)
+                        throw new InvalidOperationException(UiText.Get("Wallpaper Engine 的壁纸窗口未能打开。"));
+
+                    // The native window appears before its wallpaper list can accept a selection.
+                    await Task.Delay(1500).ConfigureAwait(false);
+                }
+
+                if (request != Volatile.Read(ref _configurationRequest) || GetWallpaperBrowserWindow() != browser) return;
+
+                using var command = StartEngineProcess(executable, "-control", "revealWallpaper", "-id",
+                    reference[workshopPrefix.Length..]);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try
+                {
+                    await command.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+                {
+                    throw new InvalidOperationException(UiText.Get("Wallpaper Engine 暂未响应，等窗口加载后再试。"));
+                }
+                if (command.ExitCode != 0)
+                    throw new InvalidOperationException(UiText.Format($"Wallpaper Engine 未能定位壁纸（退出码 {command.ExitCode}）。"));
+            }
+            finally { _configurationGate.Release(); }
+        }
+
+        private static Process StartEngineProcess(string executable, params string[] arguments)
+        {
+            var startInfo = new ProcessStartInfo(executable)
+            {
+                WorkingDirectory = Path.GetDirectoryName(executable)!,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            foreach (string argument in arguments) startInfo.ArgumentList.Add(argument);
+            return Process.Start(startInfo) ?? throw new InvalidOperationException(UiText.Get("无法启动 Wallpaper Engine。"));
+        }
+
+        private static IntPtr GetWallpaperBrowserWindow()
+        {
+            var processes = Process.GetProcessesByName("wallpaperui");
+            try
+            {
+                return processes.FirstOrDefault(process => process.MainWindowTitle == "Wallpaper UI")?.MainWindowHandle
+                    ?? IntPtr.Zero;
+            }
+            finally
+            {
+                foreach (var process in processes) process.Dispose();
             }
         }
 

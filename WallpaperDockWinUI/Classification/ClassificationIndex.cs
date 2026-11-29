@@ -6,7 +6,8 @@ public sealed record ClassificationTag(FacetKey Key, string Name, string Evidenc
     IReadOnlyList<string>? SearchAliases = null, string? NameInWork = null);
 public sealed record FacetOption(FacetKey Key, string Name, int Count, string? CoverWallpaperKey = null)
 {
-    public string CountLabel => $"{Count:N0} 张壁纸";
+    internal uint LatestSubscriptionTime { get; init; }
+    public string CountLabel => Services.UiText.Format($"{Count:N0} 张壁纸");
     public override string ToString() => $"{Name}（{Count}）";
 }
 
@@ -197,24 +198,36 @@ public sealed class ClassificationIndex
             || kind == FacetKind.Work && options.Contains(UnconfirmedWork) && Matches(entry, UnconfirmedWork);
     }
 
+    internal bool IsMissingCharacter(string key, FacetKey? work)
+    {
+        if (!_entries.TryGetValue(key, out var entry)) return false;
+        if (work is { } selected)
+            return entry.Tags.ContainsKey(selected)
+                && !entry.Tags.Keys.Any(tag => WallpaperTagOverrides.ParentWork(tag) == selected);
+        return entry.Tags.Keys.Any(tag => tag.Kind == FacetKind.Work)
+            && entry.Tags.Keys.All(tag => tag.Kind != FacetKind.Character);
+    }
+
     public IReadOnlyList<FacetOption> Options(
         FacetKind kind, IEnumerable<string> candidateKeys, IReadOnlyList<FacetKey> selected, string query = "", int limit = 40,
-        Func<FacetKey, string, int>? coverPriority = null)
+        Func<FacetKey, string, int>? coverPriority = null, Func<string, uint>? subscriptionTimeFor = null)
     {
         string normalizedQuery = TextKey.Normalize(query);
-        var choices = new Dictionary<FacetKey, (string Name, int Count, string CoverWallpaperKey, int CoverPriority)>();
+        var choices = new Dictionary<FacetKey,
+            (string Name, int Count, string CoverWallpaperKey, int CoverPriority, uint LatestSubscriptionTime)>();
         var selectedSet = selected.ToHashSet();
         var work = kind == FacetKind.Character ? selected.LastOrDefault(filter => filter.Kind == FacetKind.Work) : default;
         string? workPrefix = string.IsNullOrEmpty(work.Id) ? null : work.Id + "/";
         foreach (var key in candidateKeys.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (!_entries.TryGetValue(key, out var entry)) continue;
+            uint subscriptionTime = subscriptionTimeFor?.Invoke(key) ?? 0;
             if (kind == FacetKind.TitleKeyword)
             {
                 // Show the literal query when typed so a keyword can be used even if it occurs only once.
                 var keywords = normalizedQuery.Length == 0 ? FrequentKeywords : new[] { normalizedQuery };
                 foreach (var term in keywords)
-                    if (Matches(entry, new FacetKey(kind, term))) Count(new FacetKey(kind, term), term, key);
+                    if (Matches(entry, new FacetKey(kind, term))) Count(new FacetKey(kind, term), term, key, subscriptionTime);
                 continue;
             }
             foreach (var tag in entry.Tags.Values)
@@ -226,12 +239,12 @@ public sealed class ClassificationIndex
                     !tag.Key.Id.Contains(normalizedQuery, StringComparison.Ordinal) &&
                     tag.SearchAliases?.Any(term => term.Contains(normalizedQuery, StringComparison.Ordinal)) != true)
                     continue;
-                Count(tag.Key, workPrefix is not null ? tag.NameInWork ?? tag.Name : tag.Name, key);
+                Count(tag.Key, workPrefix is not null ? tag.NameInWork ?? tag.Name : tag.Name, key, subscriptionTime);
             }
             // A missing work is filterable without assigning it a guessed name.
             if (kind == FacetKind.Work && "作品待确认".Contains(normalizedQuery, StringComparison.Ordinal)
                 && entry.Tags.Keys.All(tag => tag.Kind != kind))
-                Count(UnconfirmedWork, "作品待确认", key);
+                Count(UnconfirmedWork, "作品待确认", key, subscriptionTime);
         }
 
         var ranked = choices.OrderByDescending(pair =>
@@ -244,18 +257,26 @@ public sealed class ClassificationIndex
         return ranked.Take(limit).Select(pair => new FacetOption(pair.Key,
             duplicateAuthors?.Contains(pair.Value.Name) == true && pair.Key.Id.Length >= 5
                 ? $"{pair.Value.Name} · {pair.Key.Id[^5..]}" : pair.Value.Name,
-            pair.Value.Count, pair.Value.CoverWallpaperKey)).ToArray();
+            pair.Value.Count, pair.Value.CoverWallpaperKey)
+            { LatestSubscriptionTime = pair.Value.LatestSubscriptionTime }).ToArray();
 
-        void Count(FacetKey key, string name, string wallpaperKey)
+        void Count(FacetKey key, string name, string wallpaperKey, uint subscriptionTime)
         {
             if (selectedSet.Contains(key)) return;
             int priority = coverPriority?.Invoke(key, wallpaperKey) ?? 0;
             if (!choices.TryGetValue(key, out var previous))
-                choices[key] = (name, 1, wallpaperKey, priority);
+                choices[key] = (name, 1, wallpaperKey, priority, subscriptionTime);
             else
-                choices[key] = priority < previous.CoverPriority
-                    ? (previous.Name, previous.Count + 1, wallpaperKey, priority)
-                    : (previous.Name, previous.Count + 1, previous.CoverWallpaperKey, previous.CoverPriority);
+            {
+                previous.Count++;
+                previous.LatestSubscriptionTime = Math.Max(previous.LatestSubscriptionTime, subscriptionTime);
+                if (priority < previous.CoverPriority)
+                {
+                    previous.CoverWallpaperKey = wallpaperKey;
+                    previous.CoverPriority = priority;
+                }
+                choices[key] = previous;
+            }
         }
     }
 

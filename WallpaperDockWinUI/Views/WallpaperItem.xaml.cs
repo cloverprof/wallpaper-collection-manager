@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -61,7 +62,8 @@ public sealed partial class WallpaperItem : UserControl
             PreviewImage.Source = replacement;
     }
 
-    internal MenuFlyout CreateWallpaperMenu(WallpaperInfo wallpaper, MenuFlyoutItemBase? classificationAction, MenuFlyoutItem? coverAction)
+    internal MenuFlyout CreateWallpaperMenu(WallpaperInfo wallpaper, MenuFlyoutItemBase? classificationAction,
+        MenuFlyoutItem? coverAction, MenuFlyoutItem? unsubscribeAction, MenuFlyoutItem namingAction)
     {
         var services = App.Current.Services;
         var favorites = services.GetService(typeof(IFavoritesService)) as IFavoritesService;
@@ -73,10 +75,10 @@ public sealed partial class WallpaperItem : UserControl
         var monitors = viewModel?.Monitors;
         if (monitors is { Count: > 1 })
         {
-            var screens = new MenuFlyoutSubItem { Text = "设置到屏幕" };
+            var screens = new MenuFlyoutSubItem { Text = UiText.Get("设置到屏幕") };
             foreach (var monitor in monitors)
             {
-                var apply = new MenuFlyoutItem { Text = $"屏幕 {monitor.Index + 1} · {monitor.Name}" };
+                var apply = new MenuFlyoutItem { Text = UiText.Format($"屏幕 {monitor.Index + 1} · {monitor.Name}") };
                 apply.Click += (_, _) => wallpaperService?.SwitchWallpaper(projectPath, monitor.Index);
                 screens.Items.Add(apply);
             }
@@ -84,16 +86,28 @@ public sealed partial class WallpaperItem : UserControl
         }
         else
         {
-            var apply = new MenuFlyoutItem { Text = "设为壁纸" };
+            var apply = new MenuFlyoutItem { Text = UiText.Get("设为壁纸") };
             apply.Click += (_, _) => wallpaperService?.SwitchWallpaper(projectPath);
             menu.Items.Add(apply);
         }
+        var configure = new MenuFlyoutItem { Text = UiText.Get("配置此壁纸…"), IsEnabled = wallpaperService is not null };
+        configure.Click += async (_, _) =>
+        {
+            if (wallpaperService is null) return;
+            try { await wallpaperService.OpenWallpaperConfigurationAsync(wallpaper); }
+            catch (Exception error) when (error is IOException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
+            {
+                ShowToast(UiText.Get("无法打开壁纸配置"), error.Message);
+            }
+        };
+        menu.Items.Add(configure);
 
         if (coverAction is not null) menu.Items.Add(coverAction);
         menu.Items.Add(CreateClassificationMenu(wallpaper, viewModel?.ClassificationTags(wallpaper) ?? []));
         if (viewModel?.CanEditWallpaperTags == true)
         {
-            var edit = new MenuFlyoutItem { Text = "编辑标签…" };
+            var edit = new MenuFlyoutItem { Text = UiText.Get("编辑标签…") };
+            ToolTipService.SetToolTip(edit, UiText.Get("给这张壁纸添加或移除标签。"));
             edit.Click += async (_, _) =>
             {
                 if (XamlRoot is { } root) await new ClassificationTagEditor(viewModel, wallpaper, root).ShowAsync();
@@ -103,11 +117,9 @@ public sealed partial class WallpaperItem : UserControl
         if (classificationAction is not null) menu.Items.Add(classificationAction);
         menu.Items.Add(new MenuFlyoutSeparator());
 
-        var rename = new MenuFlyoutItem { Text = "重命名…" };
-        rename.Click += async (_, _) => await ShowRenameDialogAsync(wallpaper, projectPath, favorites, viewModel);
-        menu.Items.Add(rename);
+        menu.Items.Add(namingAction);
 
-        var groups = new MenuFlyoutSubItem { Text = "加入分组", MaxHeight = 380 };
+        var groups = new MenuFlyoutSubItem { Text = UiText.Get("加入分组"), MaxHeight = 380 };
         foreach (var group in favorites?.GetAllGroups() ?? [])
         {
             var member = new ToggleMenuFlyoutItem { Text = group, IsChecked = wallpaper.Groups?.Contains(group) == true };
@@ -125,12 +137,12 @@ public sealed partial class WallpaperItem : UserControl
             groups.Items.Add(member);
         }
         if (groups.Items.Count > 0) groups.Items.Add(new MenuFlyoutSeparator());
-        var addGroup = new MenuFlyoutItem { Text = "新增分组…" };
+        var addGroup = new MenuFlyoutItem { Text = UiText.Get("新增分组…") };
         addGroup.Click += async (_, _) => await ShowNewGroupDialogAsync(wallpaper, favorites, viewModel);
         groups.Items.Add(addGroup);
         menu.Items.Add(groups);
 
-        var rating = new ToggleMenuFlyoutItem { Text = "手动标记为 R18", IsChecked = wallpaper.IsR18 };
+        var rating = new ToggleMenuFlyoutItem { Text = UiText.Get("手动标记为 R18"), IsChecked = wallpaper.IsR18 };
         rating.Click += (_, _) =>
         {
             wallpaper.IsR18 = rating.IsChecked;
@@ -141,7 +153,8 @@ public sealed partial class WallpaperItem : UserControl
         menu.Items.Add(rating);
 
         menu.Items.Add(new MenuFlyoutSeparator());
-        var delete = new MenuFlyoutItem { Text = "删除本地文件…", Icon = new SymbolIcon(Symbol.Delete) };
+        if (unsubscribeAction is not null) menu.Items.Add(unsubscribeAction);
+        var delete = new MenuFlyoutItem { Text = UiText.Get("删除本地文件 (不建议)"), Icon = new SymbolIcon(Symbol.Delete) };
         delete.Click += async (_, _) => await DeleteWallpaperAsync(projectPath, viewModel);
         menu.Items.Add(delete);
         return menu;
@@ -149,16 +162,17 @@ public sealed partial class WallpaperItem : UserControl
 
     private MenuFlyoutSubItem CreateClassificationMenu(WallpaperInfo wallpaper, IReadOnlyList<ClassificationTag> tags)
     {
-        var submenu = new MenuFlyoutSubItem { Text = "查看标签", MaxHeight = 380 };
+        var submenu = new MenuFlyoutSubItem { Text = UiText.Get("查看标签"), MaxHeight = 380 };
+        ToolTipService.SetToolTip(submenu, UiText.Get("查看这张壁纸的分类标签及其依据。"));
         if (tags.Count == 0)
         {
-            submenu.Items.Add(new MenuFlyoutItem { Text = "暂无标签", IsEnabled = false });
+            submenu.Items.Add(new MenuFlyoutItem { Text = UiText.Get("暂无标签"), IsEnabled = false });
             return submenu;
         }
 
         if (tags.Count > 1)
         {
-            var all = new MenuFlyoutItem { Text = "全部标签与依据…" };
+            var all = new MenuFlyoutItem { Text = UiText.Get("全部标签与依据…") };
             all.Click += async (_, _) => await ShowClassificationAsync(wallpaper, tags);
             submenu.Items.Add(all);
             submenu.Items.Add(new MenuFlyoutSeparator());
@@ -186,28 +200,13 @@ public sealed partial class WallpaperItem : UserControl
         var list = new TextBlock { Text = string.Join("\n\n", lines), TextWrapping = TextWrapping.Wrap };
         var dialog = new ContentDialog
         {
-            Title = wallpaper.Alias ?? wallpaper.Title ?? "壁纸标签",
+            Title = wallpaper.DisplayName,
             Content = new ScrollViewer { MaxHeight = 360, Content = list },
             XamlRoot = root,
-            CloseButtonText = "关闭",
+            CloseButtonText = UiText.Get("关闭"),
             DefaultButton = ContentDialogButton.Close
         };
         await dialog.ShowAsync();
-    }
-
-    private async Task ShowRenameDialogAsync(WallpaperInfo wallpaper, string projectPath,
-        IFavoritesService? favorites, MainViewModel? viewModel)
-    {
-        var dialog = new InputDialog
-        {
-            TitleText = "重命名", Input = wallpaper.Alias ?? wallpaper.Title ?? "", RequireNonEmpty = true
-        };
-        if (!await ShowInputDialogAsync(dialog)) return;
-
-        wallpaper.Alias = string.IsNullOrWhiteSpace(dialog.Input) ? null : dialog.Input.Trim();
-        favorites?.SetAlias(projectPath, wallpaper.Alias);
-        if (ReferenceEquals(Entry?.Wallpaper, wallpaper)) UpdateEntry();
-        viewModel?.RefreshFilters();
     }
 
     private async Task ShowNewGroupDialogAsync(WallpaperInfo wallpaper, IFavoritesService? favorites, MainViewModel? viewModel)
@@ -216,10 +215,10 @@ public sealed partial class WallpaperItem : UserControl
         var existing = favorites.GetAllGroups().Select(NormalizeGroupName).ToHashSet(StringComparer.InvariantCultureIgnoreCase);
         var dialog = new InputDialog
         {
-            TitleText = "新增分组", Input = "", RequireNonEmpty = true,
+            TitleText = UiText.Get("新增分组"), Input = "", RequireNonEmpty = true,
             Validator = text => NormalizeGroupName(text) is { Length: > 0 } name
-                ? existing.Contains(name) ? "分组已存在" : null
-                : "名称不能为空"
+                ? existing.Contains(name) ? UiText.Get("分组已存在") : null
+                : UiText.Get("名称不能为空")
         };
         if (!await ShowInputDialogAsync(dialog)) return;
 
@@ -234,7 +233,7 @@ public sealed partial class WallpaperItem : UserControl
         try { return await dialog.ShowCenteredAsync(); }
         catch (Exception error)
         {
-            ShowToast("无法打开输入框", error.Message);
+            ShowToast(UiText.Get("无法打开输入框"), error.Message);
             return false;
         }
     }
@@ -252,8 +251,8 @@ public sealed partial class WallpaperItem : UserControl
         if (XamlRoot is null) return;
         var dialog = new ContentDialog
         {
-            Title = "删除本地壁纸文件", Content = "这会永久删除这张壁纸的整个本地文件夹。",
-            PrimaryButtonText = "删除", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot
+            Title = UiText.Get("删除本地壁纸文件"), Content = UiText.Get("这会永久删除这张壁纸的整个本地文件夹。"),
+            PrimaryButtonText = UiText.Get("删除"), CloseButtonText = UiText.Get("取消"), DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
@@ -262,16 +261,16 @@ public sealed partial class WallpaperItem : UserControl
             var directory = Path.GetDirectoryName(projectPath);
             if (directory is null || !Directory.Exists(directory))
             {
-                ShowToast("删除失败", "找不到该壁纸的本地文件夹。");
+                ShowToast(UiText.Get("删除失败"), UiText.Get("找不到该壁纸的本地文件夹。"));
                 return;
             }
             Directory.Delete(directory, recursive: true);
             if (viewModel is not null) await viewModel.RefreshWallpapers();
-            ShowToast("已删除", "已删除本地壁纸文件。");
+            ShowToast(UiText.Get("已删除"), UiText.Get("已删除本地壁纸文件。"));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            ShowToast("删除失败", error.Message);
+            ShowToast(UiText.Get("删除失败"), error.Message);
         }
     }
 

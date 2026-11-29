@@ -6,10 +6,12 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
-    Title="播放列表编辑器"
-    CloseButtonText="关闭"
+    Title="{StaticResource Text_PlaylistEditor}"
+    CloseButtonText="{StaticResource Text_Close}"
     DefaultButton="Close">
     <StackPanel Spacing="16">
+        <Button Content="{StaticResource Text_WallpaperEnginePlaylists}" Click="OpenEnginePlaylists_Click"
+                ToolTipService.ToolTip="{StaticResource Text_ReadAndEditPlaylistsSavedInWallpaper}" />
         <!-- 播放列表选择和管理 -->
         <Grid>
             <Grid.ColumnDefinitions>
@@ -19,9 +21,9 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <ComboBox x:Name="PlaylistComboBox" Grid.Column="0" MinWidth="80" Margin="0,0,10,0" HorizontalAlignment="Stretch" />
-            <Button x:Name="NewPlaylistButton" Grid.Column="1" Content="新建" Click="NewPlaylistButton_Click" Margin="0,0,5,0" />
-            <Button x:Name="RenamePlaylistButton" Grid.Column="2" Content="重命名" Click="RenamePlaylistButton_Click" Margin="0,0,5,0" />
-            <Button x:Name="DeletePlaylistButton" Grid.Column="3" Content="删除" Click="DeletePlaylistButton_Click" />
+            <Button x:Name="NewPlaylistButton" Grid.Column="1" Content="{StaticResource Text_New}" Click="NewPlaylistButton_Click" Margin="0,0,5,0" />
+            <Button x:Name="RenamePlaylistButton" Grid.Column="2" Content="{StaticResource Text_Rename}" Click="RenamePlaylistButton_Click" Margin="0,0,5,0" />
+            <Button x:Name="DeletePlaylistButton" Grid.Column="3" Content="{StaticResource Text_Delete}" Click="DeletePlaylistButton_Click" />
         </Grid>
 
         <!-- 播放列表内容 -->
@@ -30,7 +32,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-            <TextBlock Grid.Row="0" Text="播放列表内容" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,0,0,8" />
+            <TextBlock Grid.Row="0" Text="{StaticResource Text_PlaylistContents}" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,0,0,8" />
             <ListView x:Name="PlaylistListView" Grid.Row="1" CanReorderItems="True" AllowDrop="True" ReorderMode="Enabled" MaxHeight="300" ScrollViewer.VerticalScrollBarVisibility="Auto">
                 <ListView.ItemTemplate>
                     <DataTemplate>
@@ -39,8 +41,9 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="{Binding Title}" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Content="删除" Click="RemoveFromPlaylistButton_Click" Tag="{Binding}" />
+                            <TextBlock Grid.Column="0" Text="{Binding DisplayName}" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+                            <Button Grid.Column="1" Content="{StaticResource Text_Delete}" Click="RemoveFromPlaylistButton_Click" Tag="{Binding}" />
                         </Grid>
                     </DataTemplate>
                 </ListView.ItemTemplate>
@@ -55,7 +58,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <TextBlock Grid.Row="0" Text="定时策略设置" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,0,0,8" />
+            <TextBlock Grid.Row="0" Text="{StaticResource Text_PlaybackSettings}" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,0,0,8" />
             
             <!-- 切换间隔 -->
             <Grid Grid.Row="1" Margin="0,0,0,8">
@@ -63,15 +66,15 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="切换间隔：" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBlock Grid.Column="0" Text="{StaticResource Text_SwitchInterval}" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <ComboBox x:Name="IntervalComboBox" Grid.Column="1">
-                    <ComboBoxItem Content="5分钟" Tag="300" />
-                    <ComboBoxItem Content="10分钟" Tag="600" />
-                    <ComboBoxItem Content="15分钟" Tag="900" />
-                    <ComboBoxItem Content="30分钟" Tag="1800" />
-                    <ComboBoxItem Content="1小时" Tag="3600" />
-                    <ComboBoxItem Content="2小时" Tag="7200" />
-                    <ComboBoxItem Content="自定义" Tag="custom" />
+                    <ComboBoxItem Content="{StaticResource Text_5Minutes}" Tag="300" />
+                    <ComboBoxItem Content="{StaticResource Text_10Minutes}" Tag="600" />
+                    <ComboBoxItem Content="{StaticResource Text_15Minutes}" Tag="900" />
+                    <ComboBoxItem Content="{StaticResource Text_30Minutes}" Tag="1800" />
+                    <ComboBoxItem Content="{StaticResource Text_1Hour}" Tag="3600" />
+                    <ComboBoxItem Content="{StaticResource Text_2Hours}" Tag="7200" />
+                    <ComboBoxItem Content="{StaticResource Text_Custom}" Tag="custom" />
                 </ComboBox>
             </Grid>
             
@@ -82,9 +85,9 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="自定义间隔：" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <TextBox x:Name="CustomIntervalTextBox" Grid.Column="1" Margin="0,0,8,0" PlaceholderText="输入秒数" />
-                <TextBlock Grid.Column="2" Text="秒" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="0" Text="{StaticResource Text_CustomInterval}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox x:Name="CustomIntervalTextBox" Grid.Column="1" Margin="0,0,8,0" PlaceholderText="{StaticResource Text_EnterSeconds}" />
+                <TextBlock Grid.Column="2" Text="{StaticResource Text_S}" VerticalAlignment="Center" />
             </Grid>
             
             <!-- 播放顺序 -->
@@ -93,10 +96,10 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="播放顺序：" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBlock Grid.Column="0" Text="{StaticResource Text_PlaybackOrder}" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <ComboBox x:Name="PlayOrderComboBox" Grid.Column="1">
-                    <ComboBoxItem Content="顺序播放" Tag="Sequential" />
-                    <ComboBoxItem Content="随机播放" Tag="Random" />
+                    <ComboBoxItem Content="{StaticResource Text_InOrder}" Tag="Sequential" />
+                    <ComboBoxItem Content="{StaticResource Text_Shuffle}" Tag="Random" />
                 </ComboBox>
             </Grid>
         </Grid>
@@ -107,14 +110,14 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="当前状态：" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <TextBlock Grid.Column="0" Text="{StaticResource Text_Status}" VerticalAlignment="Center" Margin="0,0,8,0" />
             <TextBlock x:Name="PlaybackStatusText" Grid.Column="1" VerticalAlignment="Center" FontSize="14" />
         </Grid>
 
         <!-- 控制按钮 -->
         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,8,0,0">
-            <Button x:Name="StartPlaybackButton" Content="开始播放" Click="StartPlaybackButton_Click" />
-            <Button x:Name="StopPlaybackButton" Content="停止播放" Click="StopPlaybackButton_Click" />
+            <Button x:Name="StartPlaybackButton" Content="{StaticResource Text_Play}" Click="StartPlaybackButton_Click" />
+            <Button x:Name="StopPlaybackButton" Content="{StaticResource Text_StopPlaying}" Click="StopPlaybackButton_Click" />
         </StackPanel>
     </StackPanel>
 </ContentDialog>

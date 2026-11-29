@@ -17,6 +17,9 @@ namespace WallpaperDockWinUI.ViewModels
         private readonly IMonitorService _monitorService;
         private readonly IColorService _colorService;
         private readonly IFavoritesService _favoritesService;
+        private readonly SemaphoreSlim _wallpaperLoad = new(1);
+        private readonly HashSet<string> _removedWorkshopProjects = new(StringComparer.OrdinalIgnoreCase);
+        private bool _workshopSnapshotReady;
 
         private List<WallpaperInfo> _wallpapers = new List<WallpaperInfo>();
         private List<WallpaperInfo> _filteredWallpapers = new List<WallpaperInfo>();
@@ -128,6 +131,7 @@ namespace WallpaperDockWinUI.ViewModels
             LoadMonitors();
             LoadCategories();
             LoadGroups();
+            _directorySettings = _classificationStore.ReadDirectorySettings();
         }
         
         private void FavoritesService_DataChanged(object? sender, Services.DataChangedEventArgs e)
@@ -153,42 +157,63 @@ namespace WallpaperDockWinUI.ViewModels
             }
         }
 
-        public async Task LoadWallpapersAsync()
+        public Task LoadWallpapersAsync() => LoadWallpapersAsync(checkNewSubscriptions: false);
+
+        internal async Task<int> CheckNewSubscriptionsAsync()
         {
-            IsLoading = true;
+            int added = await LoadWallpapersAsync(checkNewSubscriptions: true);
+            if (ClassificationReviewNotice is { } message) throw new InvalidOperationException(message);
+            return added;
+        }
+
+        private async Task<int> LoadWallpapersAsync(bool checkNewSubscriptions)
+        {
+            await _wallpaperLoad.WaitAsync();
+            if (!checkNewSubscriptions) IsLoading = true;
             try
             {
-                // Get all Steam library paths
-                List<string> libraryPaths = _steamLibraryService.GetAllSteamLibraryPaths();
-                if (libraryPaths.Count == 0)
+                var loaded = checkNewSubscriptions ? _wallpapers.Where(wallpaper => wallpaper.ProjectJsonPath is not null)
+                    .ToDictionary(wallpaper => wallpaper.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase) : null;
+                var (libraryPaths, foundLibrary, allWallpapers) = await Task.Run(() =>
                 {
-                    Console.WriteLine("Error: Could not find any Steam library paths.");
-                    return;
-                }
-
-                // Find Wallpaper Engine workshop directories
-                List<string> workshopPaths = new List<string>();
-                foreach (string libraryPath in libraryPaths)
-                {
-                    string workshopPath = System.IO.Path.Combine(libraryPath, "steamapps", "workshop", "content", "431960");
-                    if (System.IO.Directory.Exists(workshopPath))
+                    var libraries = _steamLibraryService.GetAllSteamLibraryPaths();
+                    bool found = false;
+                    var scanned = new List<WallpaperInfo>();
+                    foreach (string library in libraries)
                     {
-                        workshopPaths.Add(workshopPath);
+                        string steamApps = Path.Combine(library, "steamapps");
+                        string workshop = Path.Combine(steamApps, "workshop", "content", "431960");
+                        if (Directory.Exists(workshop))
+                        {
+                            found = true;
+                            scanned.AddRange(_wallpaperService.ScanWallpapers(workshop, loaded));
+                        }
+                        else if (File.Exists(Path.Combine(steamApps, "appmanifest_431960.acf")))
+                        {
+                            found = true;
+                        }
                     }
-                }
+                    return (libraries, found, scanned);
+                });
 
-                if (workshopPaths.Count == 0)
+                if (!foundLibrary)
                 {
-                    Console.WriteLine("Error: Could not find any Wallpaper Engine workshop directories.");
-                    return;
+                    if (checkNewSubscriptions) throw new InvalidOperationException(UiText.Get("未找到 Wallpaper Engine 的 Steam 工坊资料库。"));
+                    Console.WriteLine("Error: Could not find the Wallpaper Engine workshop library.");
+                    return 0;
                 }
-
-                // Scan and parse wallpaper information from all workshop directories
-                List<WallpaperInfo> allWallpapers = new List<WallpaperInfo>();
-                foreach (string workshopPath in workshopPaths)
+                if (!checkNewSubscriptions) _removedWorkshopProjects.Clear();
+                else if (_removedWorkshopProjects.Count > 0)
                 {
-                    allWallpapers.AddRange(_wallpaperService.ScanWallpapers(workshopPath));
+                    var scannedPaths = allWallpapers.Select(wallpaper => wallpaper.ProjectJsonPath).OfType<string>()
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    _removedWorkshopProjects.RemoveWhere(path => !scannedPaths.Contains(path) && !File.Exists(path));
+                    allWallpapers.RemoveAll(wallpaper => wallpaper.ProjectJsonPath is { } path
+                        && _removedWorkshopProjects.Contains(path));
                 }
+                if (checkNewSubscriptions && _classificationIndex is not null && allWallpapers.SequenceEqual(_wallpapers))
+                    return RefreshClassificationReviews(includeNewSubscriptions: true);
+                IsLoading = true;
 
                 // 批量加载收藏/分类/元数据，避免在循环内逐项调用 IsFavorite/GetCategory/GetAlias 等
                 // 这些方法每次都会重新读取 favorites.json / categories.json / metadata.json，
@@ -200,18 +225,21 @@ namespace WallpaperDockWinUI.ViewModels
                 foreach (var wallpaper in allWallpapers)
                 {
                     string path = wallpaper.ProjectJsonPath!;
-                    wallpaper.IsFavorite = favoritesSet.Contains(path);
-                    wallpaper.Category = categoryMap.TryGetValue(path, out var cat) ? cat : "All";
+                    string reference = WorkshopWallpaperReference.ForWallpaper(wallpaper);
+                    wallpaper.IsFavorite = favoritesSet.Contains(path) || favoritesSet.Contains(reference);
+                    wallpaper.Category = categoryMap.GetValueOrDefault(path) ?? categoryMap.GetValueOrDefault(reference) ?? "All";
 
-                    if (metadataMap.TryGetValue(path, out var meta))
+                    if (metadataMap.TryGetValue(path, out var meta) || metadataMap.TryGetValue(reference, out meta))
                     {
                         wallpaper.Alias = meta.Alias;
+                        wallpaper.DisplayNameOverride = meta.DisplayNameOverride;
                         wallpaper.IsR18 = meta.IsR18;
                         wallpaper.Groups = meta.Groups != null ? new List<string>(meta.Groups) : null;
                     }
                     else
                     {
                         wallpaper.Alias = null;
+                        wallpaper.DisplayNameOverride = null;
                         wallpaper.IsR18 = false;
                         wallpaper.Groups = null;
                     }
@@ -253,16 +281,22 @@ namespace WallpaperDockWinUI.ViewModels
                 deduped.AddRange(allWallpapers.Where(w => string.IsNullOrEmpty(w.ProjectJsonPath)));
 
                 _wallpapers = deduped;
+                _workshopSnapshotReady = true;
+                ReattachPlaylistWallpapers();
                 await InitializeClassificationAsync(libraryPaths);
                 FilterWallpapers();
+                return checkNewSubscriptions ? RefreshClassificationReviews(includeNewSubscriptions: true) : 0;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error loading wallpapers: {ex.Message}");
+                if (checkNewSubscriptions) throw;
+                return 0;
             }
             finally
             {
                 IsLoading = false;
+                _wallpaperLoad.Release();
             }
         }
 
@@ -279,10 +313,10 @@ namespace WallpaperDockWinUI.ViewModels
             Categories = categories;
         }
 
-        // Groups and R18 filtering
+        // Manual groups and content rating
         private List<string> _groups = new List<string>();
-        private string _selectedGroup = "All";
-        private R18FilterMode _r18Mode = R18FilterMode.All;
+        private WallpaperRatingFilter _ageRatings = WallpaperRatingFilter.All;
+        private bool _generalSceneryOnly;
 
         public enum R18FilterMode
         {
@@ -341,35 +375,35 @@ namespace WallpaperDockWinUI.ViewModels
             set => SetProperty(ref _groups, value);
         }
 
-        public string SelectedGroup
+        internal WallpaperRatingFilter AgeRatings
         {
-            get => _selectedGroup;
+            get => _ageRatings;
             set
             {
-                if (SetProperty(ref _selectedGroup, value))
-                {
-                    FilterWallpapers();
-                }
+                if (SetProperty(ref _ageRatings, value)) FilterWallpapers();
+            }
+        }
+
+        internal bool GeneralSceneryOnly
+        {
+            get => _generalSceneryOnly;
+            set
+            {
+                if (SetProperty(ref _generalSceneryOnly, value)) FilterWallpapers();
             }
         }
 
         public R18FilterMode R18Mode
         {
-            get => _r18Mode;
-            set
-            {
-                if (SetProperty(ref _r18Mode, value))
-                {
-                    FilterWallpapers();
-                }
-            }
+            get => AgeRatings == WallpaperRatingFilter.Mature ? R18FilterMode.Only
+                : AgeRatings.Allows(WallpaperContentRating.Mature) ? R18FilterMode.All : R18FilterMode.Hide;
+            set => AgeRatings = WallpaperContentRatings.FromLegacyFilter((int)value);
         }
 
-        // 保持向后兼容
         public bool ShowR18
         {
-            get => _r18Mode != R18FilterMode.Hide;
-            set => _r18Mode = value ? R18FilterMode.All : R18FilterMode.Hide;
+            get => AgeRatings.Allows(WallpaperContentRating.Mature);
+            set => R18Mode = value ? R18FilterMode.All : R18FilterMode.Hide;
         }
 
         public void LoadGroups()
@@ -409,7 +443,6 @@ namespace WallpaperDockWinUI.ViewModels
                     wallpaper.Groups = null;
             }
 
-            if (SelectedGroup == groupName) SelectedGroup = "All";
             RefreshGroupsAndFilter();
         }
 
@@ -420,28 +453,6 @@ namespace WallpaperDockWinUI.ViewModels
                 _favoritesService.AddGroup(groupName);
                 LoadGroups();
                 FilterWallpapers();
-            }
-        }
-
-        public void RenameGroup(string oldGroupName, string newGroupName)
-        {
-            if (string.IsNullOrWhiteSpace(oldGroupName) || string.IsNullOrWhiteSpace(newGroupName))
-                return;
-            
-            if (oldGroupName == newGroupName)
-                return;
-            
-            // 跳过默认分组
-            if (oldGroupName == "All" || oldGroupName == "Favorites")
-                return;
-            
-            // 通过 FavoritesService 重命名分组
-            _favoritesService.RenameGroup(oldGroupName, newGroupName);
-            
-            // 如果重命名的是当前选中的分组，更新选中分组
-            if (SelectedGroup == oldGroupName)
-            {
-                SelectedGroup = newGroupName;
             }
         }
 
@@ -495,8 +506,23 @@ namespace WallpaperDockWinUI.ViewModels
             }
         }
 
+        internal IReadOnlySet<ulong>? WorkshopFavoriteFilter { get; private set; }
+
+        internal void SetWorkshopFavoriteFilter(IReadOnlySet<ulong>? ids)
+        {
+            if (ReferenceEquals(WorkshopFavoriteFilter, ids)) return;
+            WorkshopFavoriteFilter = ids;
+            FilterWallpapers();
+        }
+
         private void FilterWallpapers()
         {
+            if (GeneralSceneryOnly)
+            {
+                Wallpapers = FilterByClassification(_wallpapers.Where(MatchesGeneralScenery).ToList(), useFolderFilters: false);
+                return;
+            }
+
             var filtered = _wallpapers;
 
             // Filter by category
@@ -509,32 +535,23 @@ namespace WallpaperDockWinUI.ViewModels
                 filtered = filtered.Where(w => w.Category == SelectedCategory).ToList();
             }
 
-            // Filter by group (if selected)
-            if (!string.IsNullOrWhiteSpace(SelectedGroup) && SelectedGroup != "All")
-            {
-                filtered = filtered.Where(w => w.Groups != null && w.Groups.Contains(SelectedGroup)).ToList();
-            }
+            if (WorkshopFavoriteFilter is { } favorites)
+                filtered = filtered.Where(w => favorites.Contains(WorkshopSubscriptions.IdOf(w))).ToList();
 
-            // Filter R18 items based on mode
-            switch (R18Mode)
-            {
-                case R18FilterMode.Hide:
-                    filtered = filtered.Where(w => w.EffectiveRating != WallpaperContentRating.Mature).ToList();
-                    break;
-                case R18FilterMode.Only:
-                    filtered = filtered.Where(w => w.EffectiveRating == WallpaperContentRating.Mature).ToList();
-                    break;
-                case R18FilterMode.All:
-                default:
-                    // Show all wallpapers (including R18)
-                    break;
-            }
+            if (AgeRatings != WallpaperRatingFilter.All)
+                filtered = filtered.Where(MatchesContentRating).ToList();
 
             // Filter by search text
             filtered = FilterByClassification(filtered);
 
             Wallpapers = filtered;
         }
+
+        internal bool MatchesContentRating(WallpaperInfo wallpaper) => AgeRatings.Allows(wallpaper.EffectiveRating);
+
+        private bool MatchesGeneralScenery(WallpaperInfo wallpaper) =>
+            wallpaper.EffectiveRating == WallpaperContentRating.Everyone && wallpaper.ProjectJsonPath is { } path
+            && _classificationIndex?.GetTags(path).Any(tag => tag.Key.Kind == Classification.FacetKind.Scenery) == true;
 
         protected bool SetProperty<T>(ref T storage, T value, [CallerMemberName] string? propertyName = null)
         {
@@ -664,7 +681,7 @@ namespace WallpaperDockWinUI.ViewModels
         {
             bool exists = _playlists.Contains(playlistName, StringComparer.Ordinal);
             if (string.IsNullOrWhiteSpace(playlistName) || create == exists)
-                throw new InvalidOperationException(exists ? "此播放列表已存在。" : "找不到所选播放列表。");
+                throw new InvalidOperationException(exists ? UiText.Get("此播放列表已存在。") : UiText.Get("找不到所选播放列表。"));
 
             var current = _playlistContents.GetValueOrDefault(playlistName) ?? [];
             var existing = current.ToHashSet();
@@ -789,7 +806,9 @@ namespace WallpaperDockWinUI.ViewModels
             SavePlaybackConfig();
         }
 
-        public void StopPlaylistPlayback()
+        public void StopPlaylistPlayback() => StopPlaylistPlayback(save: true);
+
+        private void StopPlaylistPlayback(bool save)
         {
             if (_playlistTimer != null)
             {
@@ -805,7 +824,7 @@ namespace WallpaperDockWinUI.ViewModels
             OnPropertyChanged(nameof(IsPlaying));
 
             // 保存播放配置
-            SavePlaybackConfig();
+            if (save) SavePlaybackConfig();
         }
 
         private void PlaylistTimer_Tick(object sender, object e)
@@ -845,9 +864,9 @@ namespace WallpaperDockWinUI.ViewModels
 
             // 播放壁纸
             var wallpaper = playlist[nextIndex];
-            if (wallpaper != null && !string.IsNullOrEmpty(wallpaper.ProjectJsonPath))
+            if (wallpaper?.ProjectJsonPath is { } path && Path.IsPathFullyQualified(path) && File.Exists(path))
             {
-                _wallpaperService.SwitchWallpaper(wallpaper.ProjectJsonPath);
+                _wallpaperService.SwitchWallpaper(path);
             }
         }
 
@@ -932,7 +951,13 @@ namespace WallpaperDockWinUI.ViewModels
         {
             var selected = wallpapers.ToHashSet();
             int removed = _wallpapers.RemoveAll(selected.Contains);
-            if (removed > 0) FilterWallpapers();
+            if (removed > 0)
+            {
+                // Keep hides and recent unsubscriptions out of a new-subscription check.
+                _removedWorkshopProjects.UnionWith(selected.Select(wallpaper => wallpaper.ProjectJsonPath).OfType<string>());
+                RefreshClassificationReviews();
+                FilterWallpapers();
+            }
             return removed;
         }
     }

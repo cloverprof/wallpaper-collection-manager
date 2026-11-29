@@ -1,6 +1,13 @@
 using WallpaperDockWinUI.Classification;
 using WallpaperDockWinUI.Services;
 
+if (args is ["--steam-favorites-read-only", var favoritesEngine])
+{
+    var favorites = await WorkshopSubscriptions.ReadFavoritesAsync(favoritesEngine, CancellationToken.None);
+    Console.WriteLine($"Steam returned {favorites.Count:N0} Wallpaper Engine favorites.");
+    return;
+}
+
 if (args is ["--steam-read-only", var engine])
 {
     // UInt64.MaxValue is not a Steam Workshop ID. Preflight must skip it without sending a request.
@@ -406,6 +413,7 @@ try
     File.WriteAllText(manualFile, "{");
     Check(ruleStore.ReadTagOverrides()["workshop:6"].Removed.Contains(waves), "Manual tag settings recover from their previous save");
     CheckNativePlaylists(tempProfile);
+    WallpaperSetChecks.Run(tempProfile.FullName, Check);
     Check(ruleStore.ReadRules() is { Rules.Works.Length: 0, Notice: not null },
         "The starter rules are identified when no local rules exist");
     File.WriteAllText(primary, sampleRules);
@@ -455,7 +463,8 @@ try
     var folderStore = new ClassificationStore(tempProfile.FullName, "unused.json");
     var hidden = new HiddenClassificationFolder(waves, "鸣潮");
     File.WriteAllText(Path.Combine(tempProfile.FullName, "classification.directory.json"), """{"groupings":{},"hiddenFolders":[]}""");
-    Check(folderStore.ReadDirectorySettings().Covers.Length == 0, "Older profiles load with automatic covers");
+    Check(folderStore.ReadDirectorySettings() is { Covers.Length: 0, SceneryShortcut: null },
+        "Older profiles load with automatic covers and no scenery shortcut");
     var settings = new ClassificationDirectorySettings(new() { [0] = FacetKind.Author, [2] = FacetKind.Type }, [hidden], []);
     folderStore.SaveDirectorySettings(settings.WithCover([waves], "workshop:22").WithCover([author, waves], "workshop:21"));
     var saved = folderStore.ReadDirectorySettings();
@@ -472,6 +481,24 @@ try
     Check(folderStore.ReadDirectorySettings() is { HiddenFolders.Length: 0, Groupings.Count: 2 },
         "Restoring a hidden folder preserves the layer order");
 
+    var legacyView = new SavedGalleryView("Legacy", [], [], 1, false, "", "", true, false, []);
+    var mixedRatings = WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Mature;
+    var sceneryShortcut = new SceneryShortcut(120, Control: true);
+    folderStore.SaveDirectorySettings(saved with
+    {
+        SceneryShortcut = sceneryShortcut,
+        SavedViews = [legacyView, legacyView with { Name = "Mixed ratings", AgeRatings = mixedRatings }]
+    });
+    var ratingSettings = folderStore.ReadDirectorySettings();
+    Check(ratingSettings.SceneryShortcut == sceneryShortcut
+        && SceneryShortcut.Normalize(new(115, Alt: true)) is null,
+        "The optional shortcut round-trips without accepting a system shortcut");
+    Check(ratingSettings.SavedViews[0].GetAgeRatings().Allows(WallpaperContentRating.Unknown)
+        && !ratingSettings.SavedViews[0].GetAgeRatings().Allows(WallpaperContentRating.Mature)
+        && ratingSettings.SavedViews[1].GetAgeRatings() == mixedRatings
+        && !mixedRatings.Allows(WallpaperContentRating.Questionable),
+        "Legacy modes keep their behavior and saved views preserve a multi-rating selection");
+
     Environment.SetEnvironmentVariable(profileVariable, tempProfile.FullName);
     File.WriteAllText(fixturePath, "{}");
     var favorites = new FavoritesService();
@@ -486,6 +513,7 @@ try
     Check(favorites.GetAllGroups().SequenceEqual(["Keep"]) && favorites.GetGroups(fixturePath)?.SequenceEqual(["Keep"]) == true
         && favorites.GetGroups(offlinePath) is null && favorites.GetAlias(fixturePath) == "Kept title" && File.Exists(fixturePath),
         "Deleting a manual group clears saved assignments only, including unavailable items");
+    WallpaperNamingChecks.Run(tempProfile.FullName, favorites, fixturePath, Check);
 
     var workshopFixture = tempProfile.CreateSubdirectory("123");
     var workshopProject = Path.Combine(workshopFixture.FullName, "project.json");
@@ -508,11 +536,12 @@ try
 finally
 {
     Environment.SetEnvironmentVariable(profileVariable, originalProfile);
-    foreach (var name in new[] { "classification.directory.json", "groups.json", "metadata.json", "project.json",
+    foreach (var name in new[] { "classification.directory.json", "groups.json", "metadata.json", "metadata.json.previous", "project.json",
         LocalDataPaths.InstallationProfileFile, LocalDataPaths.LegacyInstallationProfileFile, "default-rules.json",
         LocalDataPaths.InstallationRecoveryFile,
         "classification.rules.json", "classification.rules.json.previous", "classification.rules.json.last-good",
-        "classification.manual.json", "classification.manual.json.previous" })
+        "classification.manual.json", "classification.manual.json.previous",
+        WallpaperSetStore.FileName, WallpaperSetStore.FileName + ".previous" })
         File.Delete(Path.Combine(tempProfile.FullName, name));
     foreach (string testDirectory in new[] { installedData, recoveryDirectory }.Where(Directory.Exists))
     {
@@ -525,6 +554,7 @@ finally
     if (Directory.Exists(settingsFolder)) Directory.Delete(settingsFolder);
     tempProfile.Delete();
 }
+ClassificationReviewChecks.Run();
 Console.WriteLine("Classification checks passed.");
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)
@@ -562,6 +592,46 @@ static void CheckNativePlaylists(DirectoryInfo tempProfile)
         Check(savedBrowser.GetProperty("view").GetString() == "grid"
             && savedBrowser.GetProperty("playlists")[0].GetProperty("items")[0].GetString()?.EndsWith("/scene.pkg") == true
             && File.Exists(configPath + ".previous"), "Updating playlists preserves other Engine settings and creates a backup");
+
+        var editedConfig = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(configPath))!;
+        var lists = editedConfig[Environment.UserName]!["general"]!["browser"]!["playlists"]!.AsArray();
+        var missingItem = System.Text.Json.Nodes.JsonNode.Parse("""{"file":"X:/not-installed/video.mp4","custom":42}""")!;
+        lists[0]!["items"]!.AsArray().Add(missingItem.DeepClone());
+        lists[0]!["settings"]!["customSetting"] = true;
+        var cloudItem = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"name":"Cloud queue","syncid":9876543210,"items":["W:/cloud/scene.pkg"],"settings":{"delay":123},"cloudData":true}
+            """)!;
+        lists.Add(cloudItem.DeepClone());
+        File.WriteAllText(configPath, editedConfig.ToJsonString());
+
+        var original = service.ReadPlaylist("Test queue");
+        Check(original.Items.Count == 2 && WallpaperEnginePlaylists.PlaylistItemFile(original.Items[1]) == "X:/not-installed/video.mp4",
+            "Reading a native playlist includes object entries for wallpapers missing from the local library");
+        service.Save(original, original.Name, [original.Items[1], original.Items[0]]);
+        var reordered = service.ReadPlaylist(original.Name);
+        Check(System.Text.Json.Nodes.JsonNode.DeepEquals(reordered.Items[0], missingItem),
+            "Reordering preserves an entry's native representation and unknown fields");
+        bool rejectedStaleEdit = false;
+        try { service.Save(original, original.Name, [original.Items[0]]); }
+        catch (InvalidOperationException) { rejectedStaleEdit = true; }
+        Check(rejectedStaleEdit && service.ReadPlaylist(original.Name).Items.Count == 2,
+            "A stale edit cannot overwrite a newer native playlist");
+
+        service.Save(reordered, "Renamed queue", [reordered.Items[0]]);
+        var renamed = service.ReadPlaylist("Renamed queue");
+        Check(renamed.Items.Count == 1 && renamed.Data["settings"]!["customSetting"]!.GetValue<bool>()
+            && !service.ReadPlaylists().Any(item => item.Name == original.Name),
+            "Renaming and removing entries keeps playback settings and replaces the existing playlist");
+
+        var cloud = service.ReadPlaylist("Cloud queue");
+        Check(cloud.CloudManaged, "Steam Cloud IDs larger than Int32 are recognized");
+        service.Save(cloud, "Cloud local copy", cloud.Items.ToArray());
+        var localCopy = service.ReadPlaylist("Cloud local copy");
+        Check(!localCopy.CloudManaged && localCopy.Data["syncDisabled"]!.GetValue<bool>()
+            && localCopy.Data["syncid"] is null && localCopy.Data["settings"]!["delay"]!.GetValue<int>() == 123
+            && System.Text.Json.Nodes.JsonNode.DeepEquals(localCopy.Items, cloud.Items)
+            && System.Text.Json.Nodes.JsonNode.DeepEquals(service.ReadPlaylist(cloud.Name).Data, cloudItem),
+            "Editing a Steam Cloud playlist creates a local copy and preserves the original cloud entry");
     }
     finally
     {
