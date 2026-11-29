@@ -1,6 +1,16 @@
 # WallArchivist
 
-**给 Wallpaper Engine 壁纸库用的 Windows 管理工具。** WallArchivist 从 WallpaperDock 的侧栏和壁纸切换做起，加入了按作品、角色和风景分层分类、AI 规则导入、壁纸集、批量整理、播放列表编辑和中英切换。
+**为解决 Wallpaper Engine 壁纸无法分类，难以寻找而生的 Windows 管理工具。** 用AI协助给壁纸打标签分类，按作品IP，角色，作者等、浏览对比工坊订阅，批量操作，一键切换壁纸、开启配置界面。用自定义壁纸集收纳喜欢的图，再一键送进播放列表。
+
+下了 2,000 多张壁纸，根本找不到想看的那张，这个程序就是为了解决这件事。因为**Wallpaper Engine作者的标题和标签极其混乱，信息残缺，关键词识别脚本恐怕无法达到理想效果。因此**分类也建议让 AI 帮你，项目中附了一份[给 AI 的 Markdown 分类规则](https://github.com/cloverprof/wallpaper-collection-manager/blob/main/docs/AI-Classification.md)。让你的harness读取然后识别你的壁纸吧！
+
+不过，真的有神人能下 2,231张壁纸吗？咦？是我？
+
+分类系统的逻辑是让每个壁纸都有自己的标签，而你可以通过选择按照哪种类型的标签分类，在分类一级后可以选择下一步的标签类型
+
+例：选择作品|进入碧蓝航线文件夹→选择角色|进入新泽西文件夹→找到全部新泽西壁纸
+
+人的贪欲永无止境，所以，下个痛快
 
 [下载 Windows x64 便携版](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest) · [English](docs/README.en.md) · [AI 分类指南](docs/AI-Classification.md)
 
@@ -78,9 +88,7 @@ dotnet publish WallArchivist/WallArchivist.csproj -c Release -r win-x64 --self-c
 
 ## 关于和许可
 
-这是个用 AI 制作的 Wallpaper Engine 外置管理程序。下了 2,000 多张壁纸，不分类就找不到想看的那张，这个程序就是为了解决这件事。分类也建议让 AI 帮你，毕竟关键词不全。项目附了一份[给 AI 的 Markdown 分类规则](docs/AI-Classification.md)。
-
-不过，真的有神人能下 2,000 张壁纸吗？咦？是我？
+这是个用 AI 制作的 Wallpaper Engine 外置管理程序。
 
 WallArchivist 基于 SpacervalLam 的 [WallpaperDock](https://github.com/SpacervalLam/wallpaperdock)。原作者的版权声明和 MIT 许可全文保存在 [LICENSE](LICENSE)，也随便携包分发。便携包的 `licenses/` 目录收录随包运行时及第三方库的许可和声明。
 
