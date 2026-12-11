@@ -5,23 +5,44 @@ namespace WallArchivist.Classification;
 internal enum WallpaperNamingMode { Prefix, Replace, Restore }
 
 internal sealed record WallpaperNamingRule(WallpaperNamingMode Mode, IReadOnlyList<FacetKind> Kinds,
-    string Separator, bool RequireAllKinds, bool Overwrite)
+    string Separator, bool RequireAllKinds, bool Overwrite,
+    bool SkipTitleMatches = true, bool SkipAliasMatches = false)
 {
     public string? Generate(WallpaperInfo wallpaper, IReadOnlyList<ClassificationTag> tags)
     {
         var parts = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool hadAnyTag = false;
+        string normalizedTitle = Mode == WallpaperNamingMode.Prefix ? TextKey.Normalize(wallpaper.Title) : "";
+
         foreach (var kind in Kinds)
         {
-            var labels = tags.Where(tag => tag.Key.Kind == kind && tag.Key.Id.Length > 0)
-                .Select(tag => (tag.NameInWork ?? tag.Name).Trim())
-                .Where(label => label.Length > 0).ToArray();
-            if (RequireAllKinds && labels.Length == 0) return null;
-            string part = string.Join("、", labels.Where(seen.Add));
-            if (part.Length > 0) parts.Add(part);
+            var matching = tags.Where(tag => tag.Key.Kind == kind && tag.Key.Id.Length > 0)
+                .Select(tag => (Tag: tag, Label: (tag.NameInWork ?? tag.Name).Trim()))
+                .Where(entry => entry.Label.Length > 0).ToArray();
+            if (RequireAllKinds && matching.Length == 0) return null;
+            if (matching.Length > 0) hadAnyTag = true;
+
+            var labels = new List<string>();
+            foreach (var entry in matching)
+            {
+                if (Mode == WallpaperNamingMode.Prefix && SkipTitleMatches
+                    && WallpaperDisplayPrefixSettings.IsTagAlreadyInTitle(
+                        normalizedTitle, entry.Label, entry.Tag.SearchAliases, SkipAliasMatches))
+                    continue;
+                if (seen.Add(entry.Label))
+                    labels.Add(entry.Label);
+            }
+
+            if (labels.Count > 0) parts.Add(string.Join("、", labels));
         }
 
-        if (parts.Count == 0) return null;
+        if (!hadAnyTag) return null;
+        if (parts.Count == 0)
+            return Mode == WallpaperNamingMode.Prefix && !string.IsNullOrWhiteSpace(wallpaper.Title)
+                ? wallpaper.Title
+                : null;
+
         string labelText = string.Join(Separator, parts);
         if (Mode == WallpaperNamingMode.Replace || string.IsNullOrWhiteSpace(wallpaper.Title)) return labelText;
 

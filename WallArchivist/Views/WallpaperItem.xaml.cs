@@ -40,6 +40,9 @@ public sealed partial class WallpaperItem : UserControl
         FolderCountText.Visibility = FolderIcon.Visibility = isFolder ? Visibility.Visible : Visibility.Collapsed;
         PreviewPlaceholder.Symbol = isFolder ? Symbol.Folder : Symbol.Pictures;
         R18Badge.Visibility = entry?.Wallpaper?.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
+        bool hasSize = !string.IsNullOrEmpty(entry?.SizeBadge);
+        SizeBadgeText.Text = entry?.SizeBadge ?? "";
+        SizeBadge.Visibility = hasSize ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(this, entry?.AccessibleName ?? "");
         RefreshPreview();
     }
@@ -101,6 +104,26 @@ public sealed partial class WallpaperItem : UserControl
             }
         };
         menu.Items.Add(configure);
+
+        var openFolder = new MenuFlyoutItem { Text = UiText.Get("打开本地文件夹"), Icon = new SymbolIcon(Symbol.Folder) };
+        ToolTipService.SetToolTip(openFolder, UiText.Get("在文件资源管理器中定位这张壁纸的文件。"));
+        openFolder.Click += (_, _) => OpenWallpaperLocation(projectPath);
+        menu.Items.Add(openFolder);
+
+        if (WorkshopSubscriptions.IdOf(wallpaper) is var workshopId && workshopId != 0)
+        {
+            var openWorkshop = new MenuFlyoutItem { Text = UiText.Get("打开工坊页面"), Icon = new SymbolIcon(Symbol.Globe) };
+            ToolTipService.SetToolTip(openWorkshop, UiText.Get("在浏览器里打开这张壁纸的 Steam 工坊页。"));
+            openWorkshop.Click += async (_, _) =>
+            {
+                try { await Windows.System.Launcher.LaunchUriAsync(new Uri($"https://steamcommunity.com/sharedfiles/filedetails/?id={workshopId}")); }
+                catch (Exception error) when (error is IOException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
+                {
+                    ShowToast(UiText.Get("无法打开工坊页面"), error.Message);
+                }
+            };
+            menu.Items.Add(openWorkshop);
+        }
 
         if (coverAction is not null) menu.Items.Add(coverAction);
         menu.Items.Add(CreateClassificationMenu(wallpaper, viewModel?.ClassificationTags(wallpaper) ?? []));
@@ -271,6 +294,24 @@ public sealed partial class WallpaperItem : UserControl
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             ShowToast(UiText.Get("删除失败"), error.Message);
+        }
+    }
+
+    internal static void OpenWallpaperLocation(string? projectPath)
+    {
+        if (string.IsNullOrWhiteSpace(projectPath)) return;
+        try
+        {
+            string? target = File.Exists(projectPath) ? projectPath : Path.GetDirectoryName(projectPath);
+            if (string.IsNullOrWhiteSpace(target)) return;
+            var startInfo = File.Exists(target)
+                ? new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{target}\"") { UseShellExecute = true }
+                : new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{target}\"") { UseShellExecute = true };
+            System.Diagnostics.Process.Start(startInfo);
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
+        {
+            ShowToast(UiText.Get("无法打开本地文件夹"), error.Message);
         }
     }
 

@@ -17,7 +17,7 @@
         <RootNamespace>WallArchivist</RootNamespace>
         <AssemblyName>WallArchivist</AssemblyName>
         <Product>WallArchivist</Product>
-        <Version>0.2.1</Version>
+        <Version>0.3.0</Version>
 
         <!-- App Options -->
         <UseRidGraph>true</UseRidGraph>

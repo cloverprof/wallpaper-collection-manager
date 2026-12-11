@@ -35,6 +35,7 @@ namespace WallArchivist.Services
         public string DisplayName => CustomDisplayName ?? OriginalDisplayName;
         public bool IsR18 { get; set; }
         public List<string>? Groups { get; set; }
+        internal long CachedDiskBytes { get; set; }
 
         public override string ToString()
         {
@@ -83,7 +84,8 @@ namespace WallArchivist.Services
     public interface IWallpaperService
     {
         List<WallpaperInfo> ScanWallpapers(string workshopPath,
-            IReadOnlyDictionary<string, WallpaperInfo>? loadedProjects = null);
+            IReadOnlyDictionary<string, WallpaperInfo>? loadedProjects = null,
+            WallpaperScanCache? scanCache = null);
         void SwitchWallpaper(string projectJsonPath, int monitorIndex = -1);
         string? GetWallpaperEnginePath();
         void OpenWallpaperEngineMainWindow();
@@ -122,91 +124,32 @@ namespace WallArchivist.Services
         }
 
         public List<WallpaperInfo> ScanWallpapers(string workshopPath,
-            IReadOnlyDictionary<string, WallpaperInfo>? loadedProjects = null)
+            IReadOnlyDictionary<string, WallpaperInfo>? loadedProjects = null,
+            WallpaperScanCache? scanCache = null)
         {
             List<WallpaperInfo> wallpapers = new List<WallpaperInfo>();
 
             try
             {
-                // Get all subdirectories (each is a wallpaper)
                 string[] subdirectories = Directory.GetDirectories(workshopPath);
+                Array.Sort(subdirectories, StringComparer.OrdinalIgnoreCase);
 
-                foreach (string dir in subdirectories)
+                if (scanCache is null)
                 {
-                    string projectJsonPath = Path.Combine(dir, "project.json");
-                    if (File.Exists(projectJsonPath))
+                    foreach (string dir in subdirectories)
                     {
-                        if (loadedProjects?.TryGetValue(projectJsonPath, out var existing) == true)
-                        {
-                            wallpapers.Add(existing);
-                            continue;
-                        }
-                        try
-                        {
-                            // Read and parse project.json
-                            string jsonContent = File.ReadAllText(projectJsonPath);
-                            ProjectJson? projectJson = JsonSerializer.Deserialize<ProjectJson>(jsonContent);
-
-                            if (projectJson != null)
-                            {
-                                WallpaperInfo wallpaper = new WallpaperInfo
-                                {
-                                    Title = projectJson.title,
-                                    ProjectJsonPath = projectJsonPath,
-                                    WorkshopId = ulong.TryParse(Path.GetFileName(dir), out var workshopId)
-                                        ? workshopId.ToString() : null,
-                                    WallpaperType = projectJson.type.ValueKind == JsonValueKind.String
-                                        ? projectJson.type.GetString()
-                                        : projectJson.preset.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
-                                            ? null : "preset",
-                                    ProjectAuthor = projectJson.author.ValueKind == JsonValueKind.String
-                                        ? projectJson.author.GetString() : null,
-                                    ProjectRating = WallpaperContentRatings.Parse(projectJson.contentrating.ValueKind == JsonValueKind.String
-                                        ? projectJson.contentrating.GetString() : null),
-                                    WorkshopTags = projectJson.tags.ValueKind == JsonValueKind.Array
-                                        ? projectJson.tags.EnumerateArray().Where(tag => tag.ValueKind == JsonValueKind.String)
-                                            .Select(tag => tag.GetString()!).ToArray() : []
-                                };
-
-                                // Get preview image path
-                                if (!string.IsNullOrEmpty(projectJson.preview))
-                                {
-                                    string previewPath = Path.Combine(dir, projectJson.preview);
-                                    if (File.Exists(previewPath))
-                                    {
-                                        wallpaper.PreviewPath = previewPath;
-                                    }
-                                    else
-                                    {
-                                        // Try common preview image names
-                                        string[] commonPreviews = { "preview.jpg", "preview.png", "preview.gif" };
-                                        foreach (string previewName in commonPreviews)
-                                        {
-                                            string commonPreviewPath = Path.Combine(dir, previewName);
-                                            if (File.Exists(commonPreviewPath))
-                                            {
-                                                wallpaper.PreviewPath = commonPreviewPath;
-                                                break;
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Get theme color
-                                if (projectJson.general != null && projectJson.general.subtheme != null)
-                                {
-                                    wallpaper.ThemeColor = projectJson.general.subtheme.schemecolor;
-                                }
-
-                                wallpapers.Add(wallpaper);
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            Console.WriteLine($"Error parsing project.json in {dir}: {ex.Message}");
-                        }
+                        if (ScanWallpaperDirectory(dir, loadedProjects, scanCache: null) is { } wallpaper)
+                            wallpapers.Add(wallpaper);
                     }
+                    return wallpapers;
                 }
+
+                var slots = new WallpaperInfo?[subdirectories.Length];
+                System.Threading.Tasks.Parallel.For(0, subdirectories.Length,
+                    new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 8 },
+                    index => slots[index] = ScanWallpaperDirectory(subdirectories[index], loadedProjects, scanCache));
+                foreach (var wallpaper in slots)
+                    if (wallpaper is not null) wallpapers.Add(wallpaper);
             }
             catch (Exception ex)
             {
@@ -214,6 +157,124 @@ namespace WallArchivist.Services
             }
 
             return wallpapers;
+        }
+
+        private static WallpaperInfo? ScanWallpaperDirectory(string dir,
+            IReadOnlyDictionary<string, WallpaperInfo>? loadedProjects, WallpaperScanCache? scanCache)
+        {
+            string projectJsonPath = Path.Combine(dir, "project.json");
+            var projectFile = new FileInfo(projectJsonPath);
+            if (!projectFile.Exists) return null;
+
+            if (loadedProjects?.TryGetValue(projectJsonPath, out var existing) == true)
+            {
+                if (scanCache is not null && existing.CachedDiskBytes <= 0)
+                    existing.CachedDiskBytes = WallArchivist.Classification.WallpaperDiskSize.MeasureWallpaperBytes(projectJsonPath);
+                return existing;
+            }
+
+            string? workshopIdText = ulong.TryParse(Path.GetFileName(dir), out var workshopId)
+                ? workshopId.ToString() : null;
+
+            long projectWriteTicks = projectFile.LastWriteTimeUtc.Ticks;
+            long projectLength = projectFile.Length;
+            long dirWriteTicks = scanCache is not null ? Directory.GetLastWriteTimeUtc(dir).Ticks : 0;
+
+            if (scanCache is not null && scanCache.TryGet(projectJsonPath, out var cached)
+                && cached.ProjectWriteTicks == projectWriteTicks
+                && cached.ProjectFileLength == projectLength
+                && (string.IsNullOrEmpty(cached.PreviewPath) || File.Exists(cached.PreviewPath)))
+            {
+                long totalBytes = cached.DirectoryWriteTicks == dirWriteTicks && cached.TotalBytes > 0
+                    ? cached.TotalBytes
+                    : WallArchivist.Classification.WallpaperDiskSize.MeasureWallpaperBytes(projectJsonPath);
+                if (totalBytes != cached.TotalBytes || cached.DirectoryWriteTicks != dirWriteTicks)
+                    scanCache.Set(projectJsonPath, cached with { DirectoryWriteTicks = dirWriteTicks, TotalBytes = totalBytes });
+
+                return new WallpaperInfo
+                {
+                    Title = cached.Title,
+                    PreviewPath = cached.PreviewPath,
+                    ProjectJsonPath = projectJsonPath,
+                    ThemeColor = cached.ThemeColor,
+                    WorkshopId = workshopIdText,
+                    WallpaperType = cached.WallpaperType,
+                    ProjectAuthor = cached.ProjectAuthor,
+                    ProjectRating = (WallpaperContentRating)cached.ProjectRating,
+                    WorkshopTags = cached.WorkshopTags ?? [],
+                    CachedDiskBytes = totalBytes
+                };
+            }
+
+            try
+            {
+                string jsonContent = File.ReadAllText(projectJsonPath);
+                ProjectJson? projectJson = JsonSerializer.Deserialize<ProjectJson>(jsonContent);
+                if (projectJson is null) return null;
+
+                string[] workshopTags = projectJson.tags.ValueKind == JsonValueKind.Array
+                    ? projectJson.tags.EnumerateArray().Where(tag => tag.ValueKind == JsonValueKind.String)
+                        .Select(tag => tag.GetString()!).ToArray() : [];
+                string? wallpaperType = projectJson.type.ValueKind == JsonValueKind.String
+                    ? projectJson.type.GetString()
+                    : projectJson.preset.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
+                        ? null : "preset";
+                string? projectAuthor = projectJson.author.ValueKind == JsonValueKind.String
+                    ? projectJson.author.GetString() : null;
+                var projectRating = WallpaperContentRatings.Parse(projectJson.contentrating.ValueKind == JsonValueKind.String
+                    ? projectJson.contentrating.GetString() : null);
+
+                string? previewPath = null;
+                if (!string.IsNullOrEmpty(projectJson.preview))
+                {
+                    string candidate = Path.Combine(dir, projectJson.preview);
+                    if (File.Exists(candidate)) previewPath = candidate;
+                    else
+                    {
+                        foreach (string previewName in new[] { "preview.jpg", "preview.png", "preview.gif" })
+                        {
+                            string commonPreviewPath = Path.Combine(dir, previewName);
+                            if (File.Exists(commonPreviewPath))
+                            {
+                                previewPath = commonPreviewPath;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                string? themeColor = projectJson.general?.subtheme?.schemecolor;
+                long diskBytes = scanCache is not null
+                    ? WallArchivist.Classification.WallpaperDiskSize.MeasureWallpaperBytes(projectJsonPath)
+                    : 0;
+
+                if (scanCache is not null)
+                {
+                    scanCache.Set(projectJsonPath, new CachedWallpaperScan(
+                        projectWriteTicks, projectLength, dirWriteTicks, diskBytes,
+                        projectJson.title, previewPath, themeColor, wallpaperType,
+                        projectAuthor, (int)projectRating, workshopTags));
+                }
+
+                return new WallpaperInfo
+                {
+                    Title = projectJson.title,
+                    PreviewPath = previewPath,
+                    ProjectJsonPath = projectJsonPath,
+                    ThemeColor = themeColor,
+                    WorkshopId = workshopIdText,
+                    WallpaperType = wallpaperType,
+                    ProjectAuthor = projectAuthor,
+                    ProjectRating = projectRating,
+                    WorkshopTags = workshopTags,
+                    CachedDiskBytes = diskBytes
+                };
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error parsing project.json in {dir}: {ex.Message}");
+                return null;
+            }
         }
 
         public void SwitchWallpaper(string projectJsonPath, int monitorIndex = -1)

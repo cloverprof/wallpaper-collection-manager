@@ -17,18 +17,19 @@ public interface IImageCacheService
 
 public sealed class ImageCacheService : IImageCacheService
 {
-    private sealed class Thumbnail(BitmapImage firstFrame)
+    private sealed class Thumbnail(BitmapImage firstFrame, LinkedListNode<string> node)
     {
         public BitmapImage FirstFrame { get; } = firstFrame;
+        public LinkedListNode<string> Node { get; } = node;
         public Task<WriteableBitmap?>? Fallback { get; set; }
     }
 
     private sealed record GifFrame(int Width, int Height, byte[] Pixels);
 
     private const int DecodeHeight = 224;
-    private const int Capacity = 160;
+    private const int Capacity = 400;
     private readonly Dictionary<string, Thumbnail> _cache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Queue<string> _insertionOrder = new();
+    private readonly LinkedList<string> _lruOrder = new();
     private readonly SemaphoreSlim _gifDecodeSlots = new(3);
     private bool _paused;
     private int _previewGeneration;
@@ -41,7 +42,7 @@ public sealed class ImageCacheService : IImageCacheService
         {
             _previewGeneration++;
             _cache.Clear();
-            _insertionOrder.Clear();
+            _lruOrder.Clear();
         }
         return true;
     }
@@ -54,8 +55,12 @@ public sealed class ImageCacheService : IImageCacheService
         {
             string fullPath = Path.GetFullPath(imagePath);
             if (_cache.TryGetValue(fullPath, out var cached))
+            {
+                _lruOrder.Remove(cached.Node);
+                _lruOrder.AddLast(cached.Node);
                 return cached.Fallback is { IsCompletedSuccessfully: true, Result: { } replacement }
                     ? replacement : cached.FirstFrame;
+            }
             if (!File.Exists(fullPath)) return null;
 
             // WinUI derives the width from the original aspect ratio.
@@ -65,9 +70,13 @@ public sealed class ImageCacheService : IImageCacheService
                 AutoPlay = false,
                 UriSource = new Uri(fullPath)
             };
-            if (_cache.Count == Capacity) _cache.Remove(_insertionOrder.Dequeue());
-            _cache.Add(fullPath, new(thumbnail));
-            _insertionOrder.Enqueue(fullPath);
+            while (_cache.Count >= Capacity && _lruOrder.First is { } oldest)
+            {
+                _cache.Remove(oldest.Value);
+                _lruOrder.RemoveFirst();
+            }
+            var node = _lruOrder.AddLast(fullPath);
+            _cache.Add(fullPath, new(thumbnail, node));
             return thumbnail;
         }
         catch (Exception error) when (error is ArgumentException or UriFormatException or IOException

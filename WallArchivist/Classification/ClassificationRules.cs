@@ -16,7 +16,7 @@ public sealed record ItemLabels(
     VisualEvidence? Vision = null, Dictionary<string, string>? WorkEvidence = null,
     bool? ReplaceTitleWorksAndCharacters = null);
 
-public sealed record ClassificationRules(
+public sealed partial record ClassificationRules(
     int Version, WorkRule[]? Works, NameRule[]? Scenery, Dictionary<string, ItemLabels>? Items)
 {
     public const int CurrentVersion = 1;

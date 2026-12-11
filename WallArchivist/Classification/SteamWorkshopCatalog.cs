@@ -23,12 +23,13 @@ internal static class SteamWorkshopCatalog
     {
         UseCookies = false,
         UseProxy = useProxy,
+        Proxy = useProxy ? HttpClient.DefaultProxy : null,
         AutomaticDecompression = DecompressionMethods.All
     }) { Timeout = TimeSpan.FromSeconds(18) };
 
     public static async Task RefreshAsync(IEnumerable<string> workshopIds, WorkshopCache cache,
         Action<WorkshopCache> checkpoint, IProgress<string>? progress, CancellationToken cancellationToken,
-        bool direct = false, int maximumProfileLookups = 40)
+        bool direct = false, int maximumProfileLookups = 800)
     {
         var client = direct ? DirectClient : SystemClient;
         var ids = workshopIds.Where(id => ulong.TryParse(id, out _)).Distinct(StringComparer.Ordinal).ToArray();
@@ -74,37 +75,68 @@ internal static class SteamWorkshopCatalog
             await Task.Delay(100, cancellationToken).ConfigureAwait(false);
         }
 
-        // One request per creator, starting with authors that occur most often in this library.
+        // Bounded concurrent creator lookups, starting with authors that occur most often in this library.
         var authors = ids.Select(id => cache.Items.GetValueOrDefault(id)?.AuthorId)
             .Where(id => id is not null).Cast<string>()
             .GroupBy(id => id, StringComparer.Ordinal)
             .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.Ordinal)
             .Select(group => group.Key).Where(id => !cache.Names.ContainsKey(id)).Take(maximumProfileLookups).ToArray();
         int profileCount = 0;
-        foreach (string author in authors)
+        int hitRateLimit = 0;
+        object cacheLock = new();
+        using var gate = new SemaphoreSlim(6);
+        var tasks = authors.Select(async author =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            string? name;
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                using var response = await client.GetAsync($"https://steamcommunity.com/profiles/{author}?xml=1",
-                    cancellationToken).ConfigureAwait(false);
-                if ((int)response.StatusCode == 429) break;
-                if (!response.IsSuccessStatusCode) continue;
-                string xml = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                name = ParseProfileName(xml, author);
+                if (Volatile.Read(ref hitRateLimit) != 0) return;
+                cancellationToken.ThrowIfCancellationRequested();
+                string? name = null;
+                try
+                {
+                    var fallbackClient = ReferenceEquals(client, SystemClient) ? DirectClient : SystemClient;
+                    HttpResponseMessage? response = null;
+                    try
+                    {
+                        response = await client.GetAsync($"https://steamcommunity.com/profiles/{author}?xml=1",
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+                    {
+                        response = await fallbackClient.GetAsync($"https://steamcommunity.com/profiles/{author}?xml=1",
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    using (response)
+                    {
+                        if ((int)response.StatusCode == 429)
+                        {
+                            Interlocked.Exchange(ref hitRateLimit, 1);
+                            return;
+                        }
+                        if (!response.IsSuccessStatusCode) return;
+                        string xml = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                        name = ParseProfileName(xml, author);
+                    }
+                }
+                catch (Exception ex) when ((ex is HttpRequestException or XmlException or OperationCanceledException)
+                    && !cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                // Empty value records an unavailable name. The stable author ID still works as a filter.
+                int done;
+                lock (cacheLock)
+                {
+                    cache.Names[author] = name ?? "";
+                    done = ++profileCount;
+                    if (done % 24 == 0) checkpoint(cache);
+                }
+                progress?.Report($"读取作者名称 {done:N0}/{authors.Length:N0}");
             }
-            catch (Exception ex) when ((ex is HttpRequestException or XmlException or OperationCanceledException)
-                && !cancellationToken.IsCancellationRequested)
-            {
-                continue;
-            }
-            // Empty value records an unavailable name. The stable author ID still works as a filter.
-            cache.Names[author] = name ?? "";
-            profileCount++;
-            if (profileCount % 8 == 0) checkpoint(cache);
-            progress?.Report($"读取作者名称 {profileCount:N0}/{authors.Length:N0}");
-        }
+            finally { gate.Release(); }
+        }).ToArray();
+        await Task.WhenAll(tasks).ConfigureAwait(false);
         checkpoint(cache);
     }
 

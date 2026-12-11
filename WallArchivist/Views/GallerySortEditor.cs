@@ -15,6 +15,7 @@ internal sealed class GallerySortEditor : StackPanel
     private static readonly SortChoice[] Choices =
     [
         new(GallerySortField.WallpaperCount, UiText.Get("文件夹壁纸数量")),
+        new(GallerySortField.DiskSize, UiText.Get("壁纸占用大小")),
         new(GallerySortField.Name, UiText.Get("字母 / 拼音")),
         new(GallerySortField.SubscriptionTime, UiText.Get("订阅时间"))
     ];
@@ -91,8 +92,15 @@ internal sealed class GallerySortEditor : StackPanel
                 row.Direction.SelectedIndex = rule?.Descending == true ? 1 : 0;
                 enabled = rule is not null;
             }
-            _subscriptionHint.Visibility = used.Contains(GallerySortField.SubscriptionTime)
-                ? Visibility.Visible : Visibility.Collapsed;
+            bool hasSub = used.Contains(GallerySortField.SubscriptionTime);
+            bool hasDisk = used.Contains(GallerySortField.DiskSize);
+            _subscriptionHint.Text = (hasDisk, hasSub) switch
+            {
+                (true, true) => UiText.Get("文件夹按总占用大小和最新订阅时间排序，并在卡片角上显示大小。"),
+                (true, false) => UiText.Get("文件夹按其中壁纸的总占用大小排序，并在卡片角上显示大小。"),
+                _ => UiText.Get("文件夹按其中最新的订阅时间排序。")
+            };
+            _subscriptionHint.Visibility = hasSub || hasDisk ? Visibility.Visible : Visibility.Collapsed;
         }
         finally
         {
@@ -103,6 +111,7 @@ internal sealed class GallerySortEditor : StackPanel
     private static string[] DirectionLabels(GallerySortField? field) => field switch
     {
         GallerySortField.WallpaperCount => [UiText.Get("少到多"), UiText.Get("多到少")],
+        GallerySortField.DiskSize => [UiText.Get("小到大"), UiText.Get("大到小")],
         GallerySortField.Name => [UiText.Get("A 到 Z"), UiText.Get("Z 到 A")],
         GallerySortField.SubscriptionTime => [UiText.Get("早到晚"), UiText.Get("晚到早")],
         _ => [UiText.Get("正序"), UiText.Get("倒序")]

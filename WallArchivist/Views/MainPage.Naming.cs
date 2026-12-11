@@ -23,14 +23,14 @@ public sealed partial class MainPage
         if (_isBatchMode && SelectedGalleryWallpapers().ToArray() is { Length: > 0 } selected)
             scopes.Add(new(UiText.Get("已选壁纸"), selected));
 
-        await ShowNamingDialogAsync(UiText.Get("批量改显示名"), scopes);
+        await ShowNamingDialogAsync(UiText.Get("前缀与显示名设置"), scopes, startInBatchTab: false);
     }
 
     private MenuFlyoutItem CreateFolderNamingAction(FacetKey[] path, string name)
     {
         var item = new MenuFlyoutItem { Text = UiText.Get("批量改显示名…"), Icon = new SymbolIcon(Symbol.Rename) };
         ToolTipService.SetToolTip(item, UiText.Get("按标签为此分类及其子文件夹中的壁纸生成显示名。"));
-        item.Click += async (_, _) => await ShowNamingDialogAsync(UiText.Get("批量改此文件夹的显示名"), [FolderNamingScope(path, name)]);
+        item.Click += async (_, _) => await ShowNamingDialogAsync(UiText.Get("批量改此文件夹的显示名"), [FolderNamingScope(path, name)], startInBatchTab: true);
         return item;
     }
 
@@ -45,15 +45,23 @@ public sealed partial class MainPage
         return item;
     }
 
-    private async Task ShowNamingDialogAsync(string title, IReadOnlyList<WallpaperNamingScope> scopes)
+    private async Task ShowNamingDialogAsync(string title, IReadOnlyList<WallpaperNamingScope> scopes, bool startInBatchTab = true)
     {
         if (XamlRoot is not { } root || ViewModel.IsLoading) return;
         try
         {
-            var dialog = new WallpaperNamingDialog(ViewModel, root, title, scopes);
+            var dialog = new WallpaperNamingDialog(ViewModel, root, title, scopes, startInBatchTab);
             FitBatchDialog(dialog);
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary && dialog.SavedCount > 0)
-                ShowToastNotification(UiText.Get("显示名称已保存"), UiText.Format($"已更新 {dialog.SavedCount:N0} 张壁纸。"));
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            {
+                if (dialog.SavedPrefixSettings)
+                {
+                    UpdateUI();
+                    ShowToastNotification(UiText.Get("前缀显示规则已保存"), UiText.Get("壁纸列表已按新规则刷新。"));
+                }
+                else if (dialog.SavedCount > 0)
+                    ShowToastNotification(UiText.Get("显示名称已保存"), UiText.Format($"已更新 {dialog.SavedCount:N0} 张壁纸。"));
+            }
         }
         catch (Exception error) when (IsBatchError(error))
         {

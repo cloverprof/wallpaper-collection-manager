@@ -1,3 +1,4 @@
+using WallArchivist.Classification;
 using WallArchivist.Services;
 
 namespace WallArchivist.Views;
@@ -25,6 +26,7 @@ public sealed partial class MainPage
                 ShowToastNotification(UiText.Get("相似壁纸对比"), UiText.Format($"已比较 {result.Compared:N0} / {result.Total:N0} 张预览，未发现相似组。"));
                 return;
             }
+            _batchOperationRunning = false;
             await ShowSimilarWallpapersAsync(result);
         }
         catch (OperationCanceledException) { }
@@ -34,85 +36,151 @@ public sealed partial class MainPage
 
     private async Task ShowSimilarWallpapersAsync(SimilarWallpaperScan result)
     {
-        var choices = new ComboBox
-        {
-            Header = UiText.Format($"已比较 {result.Compared:N0} / {result.Total:N0} 张预览"),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            ItemsSource = result.Groups.Select((group, index) => UiText.Format($"第 {index + 1:N0} 组 · {group.Length:N0} 张")).ToArray()
-        };
-        var comparisons = new Grid { ColumnSpacing = 10, RowSpacing = 12 };
-        comparisons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        comparisons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var groups = result.Groups.Select(group => group.ToList()).ToList();
+        int currentIndex = 0;
         var images = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
-        choices.SelectionChanged += (_, _) =>
+        var wallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
+
+        while (groups.Count > 0 && XamlRoot is { } root)
         {
-            if (choices.SelectedIndex < 0) return;
-            comparisons.Children.Clear();
-            comparisons.RowDefinitions.Clear();
-            var group = result.Groups[choices.SelectedIndex];
-            for (int i = 0; i < group.Length; i++)
+            currentIndex = Math.Clamp(currentIndex, 0, groups.Count - 1);
+            WallpaperInfo? pendingUnsubscribe = null;
+
+            var choices = new ComboBox
             {
-                if (i % 2 == 0) comparisons.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                var match = group[i];
-                var wallpaper = match.Wallpaper;
-                var preview = new Image
+                Header = UiText.Format($"已比较 {result.Compared:N0} / {result.Total:N0} 张预览 · 剩余 {groups.Count:N0} 组"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                ItemsSource = groups.Select((group, index) => UiText.Format($"第 {index + 1:N0} 组 · {group.Count:N0} 张")).ToArray()
+            };
+            var comparisons = new Grid { ColumnSpacing = 10, RowSpacing = 12 };
+            comparisons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            comparisons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var body = new StackPanel { Spacing = 12 };
+            body.Children.Add(choices);
+            body.Children.Add(new ScrollViewer
+            {
+                Content = comparisons, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = Math.Clamp(root.Size.Height - 220, 140, 500)
+            });
+            var dialog = new ContentDialog
+            {
+                Title = UiText.Get("相似壁纸对比"), XamlRoot = root, Content = body, CloseButtonText = UiText.Get("关闭")
+            };
+            FitBatchDialog(dialog);
+
+            choices.SelectionChanged += (_, _) =>
+            {
+                if (choices.SelectedIndex < 0) return;
+                currentIndex = choices.SelectedIndex;
+                comparisons.Children.Clear();
+                comparisons.RowDefinitions.Clear();
+                var group = groups[currentIndex];
+                for (int i = 0; i < group.Count; i++)
                 {
-                    Source = images?.GetThumbnail(wallpaper.PreviewPath), Height = XamlRoot.Size.Width < 360 ? 104 : 148,
-                    Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform
-                };
-                preview.ImageOpened += async (_, _) =>
-                {
-                    if (images is null || preview.Source is not Microsoft.UI.Xaml.Media.Imaging.BitmapImage firstFrame) return;
-                    var fallback = await images.GetGifFallbackAsync(firstFrame);
-                    if (fallback is not null && ReferenceEquals(preview.Source, firstFrame)) preview.Source = fallback;
-                };
-                var title = new TextBlock
-                {
-                    Text = wallpaper.Alias ?? wallpaper.Title ?? UiText.Get("未命名壁纸"),
-                    TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2
-                };
-                ToolTipService.SetToolTip(title, title.Text);
-                var panel = new StackPanel { Spacing = 4 };
-                panel.Children.Add(preview);
-                panel.Children.Add(title);
-                panel.Children.Add(new TextBlock { Text = FormatFolderSize(match.FolderBytes), FontSize = 12 });
-                if (WorkshopSubscriptions.IdOf(wallpaper) is var id && id != 0)
-                {
-                    var workshop = new HyperlinkButton
+                    if (i % 2 == 0) comparisons.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    var match = group[i];
+                    var wallpaper = match.Wallpaper;
+                    var preview = new Image
                     {
-                        Content = UiText.Get("工坊页面"), Padding = new Thickness(0, 4, 0, 4),
-                        NavigateUri = new Uri($"https://steamcommunity.com/sharedfiles/filedetails/?id={id}")
+                        Source = images?.GetThumbnail(wallpaper.PreviewPath), Height = root.Size.Width < 360 ? 104 : 148,
+                        Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform
                     };
-                    ToolTipService.SetToolTip(workshop, UiText.Get("在浏览器里打开这张壁纸的 Steam 工坊页。"));
-                    panel.Children.Add(workshop);
+                    preview.ImageOpened += async (_, _) =>
+                    {
+                        if (images is null || preview.Source is not Microsoft.UI.Xaml.Media.Imaging.BitmapImage firstFrame) return;
+                        var fallback = await images.GetGifFallbackAsync(firstFrame);
+                        if (fallback is not null && ReferenceEquals(preview.Source, firstFrame)) preview.Source = fallback;
+                    };
+                    var title = new TextBlock
+                    {
+                        Text = wallpaper.DisplayName,
+                        TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2
+                    };
+                    ToolTipService.SetToolTip(title, title.Text);
+
+                    long bytes = match.FolderBytes ?? ViewModel.DiskSizeOf(wallpaper);
+                    string sizeText = bytes > 0 ? WallpaperDiskSize.FormatCompact(bytes) : UiText.Get("大小未知");
+                    var metaParts = new List<string>();
+                    if (SimilarWallpaperTypeLabel(wallpaper.WallpaperType) is { Length: > 0 } typeLabel)
+                        metaParts.Add(typeLabel);
+                    metaParts.Add(sizeText);
+                    if (wallpaper.IsFavorite) metaParts.Add(UiText.Get("已收藏"));
+
+                    var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                    if (wallpaper.ProjectJsonPath is { Length: > 0 } projectPath)
+                    {
+                        var apply = new Button { Content = UiText.Get("设为壁纸"), Padding = new Thickness(8, 3, 8, 3), FontSize = 12 };
+                        apply.Click += (_, _) => wallpaperService?.SwitchWallpaper(projectPath);
+                        actions.Children.Add(apply);
+
+                        var openDir = new Button { Content = UiText.Get("本地目录"), Padding = new Thickness(8, 3, 8, 3), FontSize = 12 };
+                        openDir.Click += (_, _) => WallpaperItem.OpenWallpaperLocation(projectPath);
+                        actions.Children.Add(openDir);
+                    }
+
+                    var links = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                    if (WorkshopSubscriptions.IdOf(wallpaper) is var id && id != 0)
+                    {
+                        var workshop = new HyperlinkButton
+                        {
+                            Content = UiText.Get("工坊页面"), Padding = new Thickness(0, 2, 0, 2), FontSize = 12,
+                            NavigateUri = new Uri($"https://steamcommunity.com/sharedfiles/filedetails/?id={id}")
+                        };
+                        ToolTipService.SetToolTip(workshop, UiText.Get("在浏览器里打开这张壁纸的 Steam 工坊页。"));
+                        links.Children.Add(workshop);
+
+                        var unsub = new Button { Content = UiText.Get("取消订阅…"), Padding = new Thickness(8, 3, 8, 3), FontSize = 12 };
+                        ToolTipService.SetToolTip(unsub, UiText.Get("从当前 Steam 账号退订这张壁纸，完成后返回剩余相似组。"));
+                        unsub.Click += (_, _) =>
+                        {
+                            pendingUnsubscribe = wallpaper;
+                            dialog.Hide();
+                        };
+                        links.Children.Add(unsub);
+                    }
+
+                    var panel = new StackPanel { Spacing = 4 };
+                    panel.Children.Add(preview);
+                    panel.Children.Add(title);
+                    panel.Children.Add(new TextBlock { Text = string.Join(" · ", metaParts), FontSize = 12 });
+                    if (actions.Children.Count > 0) panel.Children.Add(actions);
+                    if (links.Children.Count > 0) panel.Children.Add(links);
+                    Grid.SetColumn(panel, i % 2);
+                    Grid.SetRow(panel, i / 2);
+                    comparisons.Children.Add(panel);
                 }
-                Grid.SetColumn(panel, i % 2);
-                Grid.SetRow(panel, i / 2);
-                comparisons.Children.Add(panel);
+            };
+            choices.SelectedIndex = currentIndex;
+            await dialog.ShowAsync();
+
+            if (pendingUnsubscribe is null) break;
+
+            int beforeCount = ViewModel.LibraryCount;
+            await UnsubscribeWallpapersAsync([pendingUnsubscribe]);
+            if (ViewModel.LibraryCount < beforeCount)
+            {
+                string? removedPath = pendingUnsubscribe.ProjectJsonPath;
+                ulong removedId = WorkshopSubscriptions.IdOf(pendingUnsubscribe);
+                foreach (var group in groups)
+                {
+                    group.RemoveAll(item =>
+                        (removedPath is not null && string.Equals(item.Wallpaper.ProjectJsonPath, removedPath, StringComparison.OrdinalIgnoreCase))
+                        || (removedId != 0 && WorkshopSubscriptions.IdOf(item.Wallpaper) == removedId));
+                }
+                groups.RemoveAll(group => group.Count < 2);
             }
-        };
-        choices.SelectedIndex = 0;
-        var body = new StackPanel { Spacing = 12 };
-        body.Children.Add(choices);
-        body.Children.Add(new ScrollViewer
-        {
-            Content = comparisons, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            MaxHeight = Math.Clamp(XamlRoot.Size.Height - 220, 140, 480)
-        });
-        var dialog = new ContentDialog
-        {
-            Title = UiText.Get("相似壁纸对比"), XamlRoot = XamlRoot, Content = body, CloseButtonText = UiText.Get("关闭")
-        };
-        FitBatchDialog(dialog);
-        await dialog.ShowAsync();
+        }
     }
 
-    private static string FormatFolderSize(long? size) => size switch
+    private static string SimilarWallpaperTypeLabel(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
     {
-        null => UiText.Get("大小未知"),
-        >= 1_000_000_000 => $"{size.Value / 1_000_000_000d:0.##} GB",
-        >= 1_000_000 => $"{size.Value / 1_000_000d:0.##} MB",
-        >= 1_000 => $"{size.Value / 1_000d:0.##} KB",
-        _ => $"{size.Value:N0} B"
+        "scene" => UiText.Get("场景"),
+        "video" => UiText.Get("视频"),
+        "web" => UiText.Get("网页"),
+        "application" => UiText.Get("应用"),
+        "preset" => UiText.Get("预设"),
+        "image" => UiText.Get("图片"),
+        _ => ""
     };
 }

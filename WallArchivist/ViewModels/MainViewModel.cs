@@ -179,6 +179,7 @@ namespace WallArchivist.ViewModels
                     var libraries = _steamLibraryService.GetAllSteamLibraryPaths();
                     bool found = false;
                     var scanned = new List<WallpaperInfo>();
+                    var scanCache = WallpaperScanCache.Load(LocalDataPaths.ProfileDirectory);
                     foreach (string library in libraries)
                     {
                         string steamApps = Path.Combine(library, "steamapps");
@@ -186,12 +187,19 @@ namespace WallArchivist.ViewModels
                         if (Directory.Exists(workshop))
                         {
                             found = true;
-                            scanned.AddRange(_wallpaperService.ScanWallpapers(workshop, loaded));
+                            scanned.AddRange(_wallpaperService.ScanWallpapers(workshop, loaded, scanCache));
                         }
                         else if (File.Exists(Path.Combine(steamApps, "appmanifest_431960.acf")))
                         {
                             found = true;
                         }
+                    }
+                    if (found)
+                    {
+                        var active = scanned.Select(w => w.ProjectJsonPath).OfType<string>()
+                            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        scanCache.Prune(active);
+                        scanCache.SaveIfDirty();
                     }
                     return (libraries, found, scanned);
                 });
@@ -281,6 +289,7 @@ namespace WallArchivist.ViewModels
                 deduped.AddRange(allWallpapers.Where(w => string.IsNullOrEmpty(w.ProjectJsonPath)));
 
                 _wallpapers = deduped;
+                SeedDiskSizesFromScan(deduped);
                 _workshopSnapshotReady = true;
                 ReattachPlaylistWallpapers();
                 await InitializeClassificationAsync(libraryPaths);

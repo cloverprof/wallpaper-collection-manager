@@ -194,7 +194,8 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
         {
             SortRules = GallerySortRule.Normalize(settings.SortRules),
             SavedViews = SavedGalleryView.Normalize(settings.SavedViews),
-            SceneryShortcut = SceneryShortcut.Normalize(settings.SceneryShortcut)
+            SceneryShortcut = SceneryShortcut.Normalize(settings.SceneryShortcut),
+            DisplayPrefixes = WallpaperDisplayPrefixSettings.Normalize(settings.DisplayPrefixes)
         };
     }
 

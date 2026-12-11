@@ -18,6 +18,7 @@ public partial class MainViewModel
     private Dictionary<string, List<string>> _enginePreferences = new(StringComparer.Ordinal);
     private WorkshopCache _workshopCache = new();
     private IReadOnlyDictionary<ulong, uint> _subscriptionTimes = new Dictionary<ulong, uint>();
+    private IReadOnlyDictionary<string, long> _diskSizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
     private ClassificationDirectorySettings _directorySettings = new([], [], []);
     private Dictionary<string, WallpaperTagOverrides> _wallpaperTagOverrides = new(StringComparer.OrdinalIgnoreCase);
     private bool _tagOverridesReadable = true;
@@ -32,8 +33,50 @@ public partial class MainViewModel
     internal IReadOnlyDictionary<int, FacetKind> ClassificationFolderGroupings => _directorySettings.Groupings;
     internal IReadOnlyList<GallerySortRule> GallerySortRules => _directorySettings.SortRules;
     internal bool SortsBySubscriptionTime => GallerySortRules.Any(rule => rule.Field == GallerySortField.SubscriptionTime);
+    internal bool SortsByDiskSize => GallerySortRules.Any(rule => rule.Field == GallerySortField.DiskSize);
+    internal bool HasUnmeasuredDiskSizes => SortsByDiskSize
+        && _wallpapers.Any(wallpaper => wallpaper.ProjectJsonPath is { Length: > 0 } path && !_diskSizes.ContainsKey(path));
     internal IReadOnlyList<SavedGalleryView> SavedGalleryViews => _directorySettings.SavedViews;
     internal SceneryShortcut? GeneralSceneryShortcut => _directorySettings.SceneryShortcut;
+    internal WallpaperDisplayPrefixSettings DisplayPrefixSettings => _directorySettings.DisplayPrefixes;
+
+    internal void SaveDisplayPrefixSettings(WallpaperDisplayPrefixSettings settings)
+    {
+        var normalized = WallpaperDisplayPrefixSettings.Normalize(settings);
+        SaveDirectorySettings(_directorySettings with { DisplayPrefixes = normalized });
+    }
+
+    internal string FormatGalleryWallpaperTitle(WallpaperInfo wallpaper, WallpaperDisplayContext context,
+        IReadOnlyList<FacetKey> folderFilters, IReadOnlySet<FacetKey>? uniformScopeTags = null,
+        IReadOnlyList<string>? folderNames = null) =>
+        _directorySettings.DisplayPrefixes.FormatDisplayTitle(
+            wallpaper, ClassificationTags(wallpaper), context, folderFilters, uniformScopeTags, folderNames);
+
+    internal HashSet<FacetKey> UniformClassificationTags(IReadOnlyList<WallpaperInfo> scope)
+    {
+        if (!_directorySettings.DisplayPrefixes.SkipUniformScopeTags || scope.Count < 2 || _classificationIndex is null)
+            return [];
+
+        HashSet<FacetKey>? common = null;
+        int counted = 0;
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var wallpaper in scope)
+        {
+            if (wallpaper.ProjectJsonPath is not { Length: > 0 } path || !seenPaths.Add(path))
+                continue;
+            counted++;
+            var keys = _classificationIndex.GetTags(path)
+                .Where(tag => tag.Key.Id.Length > 0)
+                .Select(tag => tag.Key);
+            if (common is null)
+                common = keys.ToHashSet();
+            else
+                common.IntersectWith(keys);
+            if (common.Count == 0)
+                return [];
+        }
+        return counted >= 2 && common is not null ? common : [];
+    }
 
     internal void SaveGeneralSceneryShortcut(SceneryShortcut? shortcut)
     {
@@ -76,6 +119,48 @@ public partial class MainViewModel
 
     internal uint SubscriptionTimeOf(WallpaperInfo wallpaper) =>
         _subscriptionTimes.GetValueOrDefault(WorkshopSubscriptions.IdOf(wallpaper));
+
+    internal long DiskSizeOf(WallpaperInfo wallpaper) =>
+        wallpaper.ProjectJsonPath is { Length: > 0 } path
+            ? (_diskSizes.TryGetValue(path, out var bytes) ? bytes : wallpaper.CachedDiskBytes)
+            : wallpaper.CachedDiskBytes;
+
+    internal long TotalDiskSizeOf(IEnumerable<WallpaperInfo> wallpapers)
+    {
+        long total = 0;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var wallpaper in wallpapers)
+        {
+            if (wallpaper.ProjectJsonPath is { Length: > 0 } path && !seen.Add(path)) continue;
+            long bytes = DiskSizeOf(wallpaper);
+            if (bytes > 0) total += bytes;
+        }
+        return total;
+    }
+
+    private void SeedDiskSizesFromScan(IEnumerable<WallpaperInfo> wallpapers)
+    {
+        var map = new Dictionary<string, long>(_diskSizes, StringComparer.OrdinalIgnoreCase);
+        foreach (var wallpaper in wallpapers)
+        {
+            if (wallpaper.ProjectJsonPath is { Length: > 0 } path && wallpaper.CachedDiskBytes > 0)
+                map[path] = wallpaper.CachedDiskBytes;
+        }
+        _diskSizes = map;
+    }
+
+    internal string? FormatWallpaperSizeBadge(WallpaperInfo wallpaper) =>
+        SortsByDiskSize && DiskSizeOf(wallpaper) is > 0 and var bytes ? WallpaperDiskSize.FormatCompact(bytes) : null;
+
+    internal async Task<bool> RefreshDiskSizesAsync()
+    {
+        var snapshot = _wallpapers.ToArray();
+        var current = _diskSizes;
+        if (snapshot.All(wallpaper => wallpaper.ProjectJsonPath is not { Length: > 0 } path || current.ContainsKey(path)))
+            return false;
+        _diskSizes = await Task.Run(() => WallpaperDiskSize.MeasureMissing(snapshot, current));
+        return true;
+    }
 
     private Task InitializeClassificationAsync(IEnumerable<string> libraryPaths) =>
         WithClassificationUpdateAsync(async () =>
@@ -236,7 +321,8 @@ public partial class MainViewModel
             options = _classificationIndex?.Options(kind, scope.Select(wallpaper => wallpaper.ProjectJsonPath!),
                 filters, query, limit: int.MaxValue,
                 coverPriority: (folder, path) => CoverPriority(folder, byPath[path]),
-                subscriptionTimeFor: SortsBySubscriptionTime ? path => SubscriptionTimeOf(byPath[path]) : null) ?? [];
+                subscriptionTimeFor: SortsBySubscriptionTime ? path => SubscriptionTimeOf(byPath[path]) : null,
+                diskSizeFor: SortsByDiskSize ? path => DiskSizeOf(byPath[path]) : null) ?? [];
         }
         if (HiddenClassificationFolders.Count == 0) return options;
 
@@ -249,6 +335,7 @@ public partial class MainViewModel
     {
         var normalizedQuery = TextKey.Normalize(query);
         bool includeSubscriptionTimes = SortsBySubscriptionTime;
+        bool includeDiskSizes = SortsByDiskSize;
         return scope.SelectMany(wallpaper => Preferences(wallpaper).DistinctBy(PreferenceKey)
                 .Select(preference => (Name: preference, Wallpaper: wallpaper)))
             .GroupBy(entry => PreferenceKey(entry.Name), StringComparer.Ordinal)
@@ -261,7 +348,8 @@ public partial class MainViewModel
                 var cover = group.MinBy(entry => coverPriority(key, entry.Wallpaper));
                 return new FacetOption(key, group.First().Name, group.Count(), cover.Wallpaper.ProjectJsonPath)
                 {
-                    LatestSubscriptionTime = includeSubscriptionTimes ? group.Max(entry => SubscriptionTimeOf(entry.Wallpaper)) : 0
+                    LatestSubscriptionTime = includeSubscriptionTimes ? group.Max(entry => SubscriptionTimeOf(entry.Wallpaper)) : 0,
+                    TotalBytes = includeDiskSizes ? group.Sum(entry => DiskSizeOf(entry.Wallpaper)) : 0
                 };
             })
             .OrderByDescending(option => option.Count).ThenBy(option => option.Name).ToArray();
@@ -431,6 +519,71 @@ public partial class MainViewModel
             await RebuildClassificationAsync(rules, _workshopCache, saveRules: true);
             ClassificationNotice = null;
             SetClassificationFilters([]);
+        });
+    }
+
+    internal async Task RenameClassificationCategoryAsync(FacetKey key, string newName, bool keepOldNameAsAlias)
+    {
+        await WithClassificationUpdateAsync(async () =>
+        {
+            var updated = await Task.Run(() => _classificationRules.RenameCategory(key, newName, keepOldNameAsAlias));
+            await RebuildClassificationAsync(updated, _workshopCache, saveRules: true);
+            ClassificationNotice = null;
+            FilterWallpapers();
+        });
+    }
+
+    internal async Task MergeClassificationCategoryAsync(FacetKey source, FacetKey target, bool keepSourceNameAsAlias)
+    {
+        await WithClassificationUpdateAsync(async () =>
+        {
+            var updated = await Task.Run(() => _classificationRules.MergeCategory(source, target, keepSourceNameAsAlias));
+            await RebuildClassificationAsync(updated, _workshopCache, saveRules: true);
+
+            // Remap manual tag overrides and directory settings referencing the merged source key.
+            if (_tagOverridesReadable && _wallpaperTagOverrides.Count > 0)
+            {
+                var targetTag = _classificationIndex?.EditableTags().FirstOrDefault(tag => tag.Key == target);
+                var remapped = new Dictionary<string, WallpaperTagOverrides>(_wallpaperTagOverrides, StringComparer.OrdinalIgnoreCase);
+                bool overridesChanged = false;
+                foreach (var (identity, edits) in _wallpaperTagOverrides)
+                {
+                    bool hasAdded = edits.Added.Any(t => t.Key == source);
+                    bool hasRemoved = edits.Removed.Contains(source);
+                    if (!hasAdded && !hasRemoved) continue;
+                    var added = edits.Added.Where(t => t.Key != source).ToList();
+                    if (hasAdded && targetTag is not null && added.All(t => t.Key != target))
+                        added.Add(targetTag);
+                    var removed = edits.Removed.Where(k => k != source).ToList();
+                    var next = new WallpaperTagOverrides(added.ToArray(), removed.ToArray());
+                    if (next.IsEmpty) remapped.Remove(identity);
+                    else remapped[identity] = next;
+                    overridesChanged = true;
+                }
+                if (overridesChanged)
+                {
+                    _classificationStore.SaveTagOverrides(remapped);
+                    _wallpaperTagOverrides = remapped;
+                    if (_classificationIndex is { } idx)
+                    {
+                        foreach (var item in _wallpapers)
+                            if (item.ProjectJsonPath is { } p && ClassificationFolderCover.IdentityOf(item) is { } id)
+                                idx.ApplyTagOverrides(p, remapped.GetValueOrDefault(id));
+                    }
+                }
+            }
+
+            bool dirChanged = _directorySettings.HiddenFolders.Any(h => h.Key == source)
+                || _directorySettings.Covers.Any(c => c.Path.Contains(source));
+            if (dirChanged)
+            {
+                var hidden = _directorySettings.HiddenFolders.Where(h => h.Key != source).ToArray();
+                var covers = _directorySettings.Covers.Where(c => !c.Path.Contains(source)).ToArray();
+                SaveDirectorySettings(_directorySettings with { HiddenFolders = hidden, Covers = covers });
+            }
+
+            ClassificationNotice = null;
+            FilterWallpapers();
         });
     }
 

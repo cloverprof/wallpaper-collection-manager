@@ -1,86 +1,112 @@
 # WallArchivist
 
-WallArchivist is a Windows companion for Wallpaper Engine. It builds on WallpaperDock’s sidebar and wallpaper switching. It adds folder classification, AI rules, wallpaper sets, batch actions, playlist editing, and a bilingual interface.
+WallArchivist is an all-in-one Windows library manager for Wallpaper Engine, built for large collections with hundreds or thousands of subscriptions. Starting from WallpaperDock's sidebar and wallpaper switching, it adds multi-level tag classification, AI-assisted rule import/export, context-aware display prefixes, disk-size sorting and badges, in-place folder rename and merge, actionable similar-wallpaper deduplication, wallpaper sets, dual playlist editing, and a bilingual interface.
 
 [Download for Windows x64](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest) · [简体中文](../README.md) · [AI classification guide](AI-Classification.md)
 
-![WallArchivist wallpaper gallery with a sample library](screenshots/library.jpg)
+![WallArchivist windowed gallery filtered to Everyone (G), showing wallpaper thumbnails, top-right disk size badges, and smart display prefixes](screenshots/library.jpg)
 
 ## Get started
 
-1. Install Steam and Wallpaper Engine. Wait for Steam to download your Workshop subscriptions.
-2. Download the Windows x64 ZIP from [Releases](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest). Extract all files to one folder.
-3. Open `WallArchivist.exe`. The app scans your Steam libraries for downloaded wallpapers. Use the tray menu to open the full window or sidebar.
+1. Install Steam and Wallpaper Engine, and wait for Steam to finish downloading your Workshop subscriptions.
+2. Download `WallArchivist-…-win-x64.zip` from [Releases](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest) and extract all files to one folder.
+3. Run `WallArchivist.exe`. WallArchivist scans your Steam libraries for downloaded Workshop wallpapers and caches metadata and folder sizes locally for fast subsequent startups. It opens in sidebar mode by default; switch to windowed mode from the tray menu or top-right window button (or launch directly with `--windowed`).
 
-The portable ZIP includes .NET and the Windows App SDK runtimes. [Supported Windows versions](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md)
+The portable ZIP bundles the .NET 10 and Windows App SDK runtimes. [Supported Windows versions](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md)
 
 ## Features
 
-### Browse and filter
+| What you want to do | Where to start |
+| --- | --- |
+| Browse by work, character, creator, or scenery | **Folders**, top search bar, **Search current folder** |
+| Find the largest wallpapers or folders on disk | **Sort → Disk size** (shows `K/M/G` badges in card corners) |
+| Show clean, context-aware title prefixes per folder level | **Prefixes & naming** |
+| Rename or merge classification folders in place | Right-click a Work / Character / Scenery folder → **Rename category…** / **Merge into another category…** |
+| Find visually similar wallpapers and unsubscribe directly | **Rules & data → Compare similar wallpapers** |
+| Jump back to a saved path, age filter, and sort order | **Saved views** |
+| Tag newly downloaded subscriptions or find missing characters | **Check subscriptions → Review tags**, **Missing character tags** |
+| Multi-select to tag, calculate total size, unsubscribe, or queue | **Multi-select**, **Wallpaper sets** |
+| Edit WallArchivist or Wallpaper Engine playlists | **Playlists**, **Playlists → Wallpaper Engine playlists** |
+| Export for AI classification, fetch creators, or back up settings | **Rules & data**, gear **Settings** menu |
 
-Open **Folders** and choose a grouping for the current level. Open a folder and choose another grouping. For example, open a rain folder under **By Scenery**, then choose **By Wallpaper type** and open the video folder.
+### Multi-level folders, in-place rename & merge, and search
 
-A wallpaper can appear in several folders when it has several tags. Choose any part of the folder path to go back. Select **All wallpapers** to include wallpapers from the current folder and its subfolders.
+Open **Folders** and pick a grouping dimension for the current level. Inside any folder, choose another dimension to drill down further—for example, **By Work → By Character**, or **By Scenery → By Wallpaper type**. Each dimension can be used once along a path.
+
+A wallpaper with multiple tags can appear in multiple folders. Click any breadcrumb segment to jump back, or select **All wallpapers** to flatten the current folder and its subfolders. Redundant single-child folders are automatically flattened.
 
 | Menu label | What it groups |
 | --- | --- |
-| **By Work** | A series, game, or other work. Rules match names and aliases in titles and display names. Imported rules can assign a work to a specific wallpaper. |
-| **By Character** | Characters linked to their works. Inside a work folder, this view shows characters from that work. Rules can require a work match for shared names. |
-| **By Workshop author** | The Steam Workshop uploader. Use **Rules & data → Fetch Workshop authors from Steam** to fill in public details. The app can show a Steam ID when a name is missing. |
-| **By Wallpaper type** | The project type, such as scene, video, web, application, preset, or image. |
-| **By Scenery** | Visual themes such as rain, snow, night, forest, or coast. Tags can come from title matches, imported rules, or manual edits. |
-| **By Workshop tag** | Tags from the wallpaper project and Steam Workshop, such as `Anime` or `Landscape`. Use them to browse existing Workshop categories. |
-| **By Favorites** | WallArchivist favorites, manual categories, and groups. This view also reads favorites, likes, and dislikes from Wallpaper Engine's local settings. |
-| **By Title keyword** | Common terms from wallpaper titles. Enter a rare term in **Search current folder** to match it against titles and display names. |
-| **By Custom tag** | Your own labels, such as `Low brightness` or `Office`. Add them to one wallpaper, apply them in bulk, or import them with rules. |
+| **By Work** | A series, game, or IP. Matches canonical names and multilingual aliases in titles and display names, or explicit Workshop ID assignments. Unmatched items appear in **Unconfirmed work**. |
+| **By Character** | Characters scoped to their works. Inside a work folder, only that work's characters are listed. Shared names can require a work match (`requiresWork`). |
+| **By Workshop author** | Steam Workshop uploaders. Use **Rules & data → Fetch Workshop authors from Steam** to fetch public creator names and Workshop tags with 6-way concurrency, optional current-scope filtering, and automatic/manual direct-connection fallback. |
+| **By Wallpaper type** | Project types from `project.json`: scene, video, web, application, preset, and image. |
+| **By Scenery** | Visual themes such as rain, snow, night, forest, or coast. |
+| **By Workshop tag** | Original tags from project files and Steam Workshop metadata (e.g., `Anime`, `Landscape`). |
+| **By Favorites** | WallArchivist favorites and manual groups alongside Wallpaper Engine's local favorites, likes, and dislikes. |
+| **By Title keyword** | Frequent title terms extracted from the library, plus on-the-fly matching for rare terms entered in **Search current folder**. |
+| **By Custom tag** | Your own labels (e.g., `Low brightness`, `Dual monitor`, `Office`), editable individually, in bulk, or via imported rules. |
 
-- Search by title, display name, or tag. Use the folder search to find a folder at the current level. The microphone button uses Windows speech recognition.
-- Combine sort rules for wallpaper count, name, and Steam subscription time. Save the current folder, filters, search, and sort rules as a named view.
-- Choose a wallpaper as a folder cover. Use the folder menu to return to the automatic cover.
+- **Right-click folder rename & merge.** Right-click any Work, Character, or Scenery folder to **Rename category…** or **Merge into another category…** (with keyword filtering for target folders). Changes are written atomically to `classification.rules.json`, can optionally preserve the old name as a matching alias, and automatically migrate item assignments and folder covers.
+- **Rich wallpaper context menu.** Right-click any wallpaper to apply it (choosing a monitor on multi-display setups), open Wallpaper Engine's configuration UI (**Configure wallpaper…**), reveal files in File Explorer (**Open local folder**), open the **Steam Workshop page**, pin it as the current folder cover, inspect/edit tags, manage groups, toggle manual R18, or unsubscribe.
+- **Dual search.** The top bar searches titles, display names, aliases, and tags (with Windows speech recognition via the microphone button); **Search current folder** filters folders at the current depth.
 
-![Classification folders and their cover images](screenshots/classification.jpg)
+![Classification folders grouped by work with Everyone (G) filter enabled, showing real folder covers, item counts, disk size badges, and total library size](screenshots/classification.jpg)
 
-### Tag and organize
+### Disk-size sorting, capacity badges, and saved views
 
-1. Right-click a wallpaper, select **View tags**, and choose a tag to see its source. For example, a tag may come from a matched name, imported rule, Workshop record, or manual edit.
-2. Use **Edit tags…** to search by name or alias, then add or remove tags. You can also create work, character, scenery, and custom tags.
-3. Save your edits to update the folders and search. Manual edits stay in your local profile after you import new rules. Select **Restore automatic tags** and save to reset that wallpaper's tags.
+- **Multi-level sorting.** Click **Sort** to combine up to three sort rules across **Wallpaper count**, **Disk size**, **Name (alphabetical)**, and **Subscription date** (ascending or descending).
+- **Top-right `K/M/G` size badges.** Whenever **Disk size** is active in your sort rules, each wallpaper card displays its folder size (`512K`, `63M`, `1.5G`) in the top-right corner, and each folder card aggregates the deduplicated total disk usage of its wallpapers. Remove Disk size from sorting to hide the badges automatically.
+- **Live total size summaries.** The folder toolbar displays the deduplicated total disk usage of the current view (e.g., `· 58.9G`), and **Multi-select** dynamically sums the total size of all selected wallpapers and folders.
+- **Saved views.** Save the current folder path, grouping, age rating filter, search text, and sort rules as a named view for one-click recall.
 
-After Steam downloads new subscriptions, select **Check subscriptions**. Open **Review tags** to inspect the suggestions one wallpaper at a time. Use **Missing character tags** to find wallpapers with a work tag that still need character tags.
+### Context-aware display prefixes & batch renaming
 
-Use batch actions to add the same tags, manage favorites, or unsubscribe from selected wallpapers. You can also compare similar previews. Preview display names generated from tags before you apply them.
+Open **Prefixes & naming** to automatically prepend helpful work/character context where needed—without repeating redundant names or modifying original Steam titles:
 
-Use a wallpaper set to keep a custom folder structure. Import an existing category or add wallpapers individually.
+- **Three prefix modes:**
+  - **Smart by folder level (recommended):** By default shows `Work · Character · Title` for root single items, `Character · Title` for single items inside a work folder, no prefix inside a character folder, and `Character · Title` in flat / All wallpapers view. Each level's tag list and order are fully customizable.
+  - **Uniform prefix everywhere:** Applies one consistent tag combination across all levels.
+  - **Off:** Shows clean original titles (or manual custom names).
+- **Flexible separators & live preview:** Choose middle dot (`·`), full-width brackets (`【】`), square brackets (`[]`), hyphen, slash, vertical bar, space, or a custom separator with real-time multi-scenario previews.
+- **Five-layer deduplication:** Automatically skips prefixes when the title already contains the tag name, matches a multilingual alias, repeats the current folder path, is shared by every item in the current folder/filter scope (such as flattened single-character folders), or belongs to a generic placeholder work (`topic-…`).
+- **Fixed batch rename & restore:** Switch tabs inside the same dialog to preview and write fixed custom display names in bulk (whole library, current folder, filtered results, or selection) or restore original Workshop titles at any time.
 
-### Use Wallpaper Engine playlists
+![Prefixes and display name settings dialog showing context-aware folder level rules, deduplication options, and live previews](screenshots/prefix-rules.jpg)
 
-1. Select folders, wallpapers, or a complete wallpaper set. Choose **Add to playlist**.
-2. Select a WallArchivist or Wallpaper Engine playlist. The app includes wallpapers in subfolders and skips duplicates.
-3. Open **Playlists → Wallpaper Engine playlists** to read existing lists. Rename a local list, reorder wallpapers, or remove entries.
-4. Save a Steam Cloud list as a local copy. Exit Wallpaper Engine from the system tray before WallArchivist writes a local list.
+### Tag review, new subscriptions, and actionable similar-wallpaper comparison
 
-WallArchivist also plays its own lists with a set interval and play order.
+1. **Inspect tag evidence.** Right-click a wallpaper and choose **View tags** to see why each tag matched (title alias, imported rule, Workshop cache, visual evidence, or manual edit).
+2. **Edit & protect manual tags.** Use **Edit tags…** to search by name or alias, add/remove tags, or create new work, character, scenery, and custom tags. Manual overrides live in `classification.manual.json` and survive future rule imports; click **Restore automatic tags** to reset.
+3. **New subscription queue & gap finder.** After Steam finishes downloading, click **Check subscriptions** and review suggestions one by one in **Review tags**. Use **Missing character tags** to locate wallpapers that have a work tag but still lack a character tag.
+4. **Batch actions & actionable similar-wallpaper deduplication.** Use **Multi-select** to bulk-add tags, edit favorites/groups, add folders to playlists, or batch-unsubscribe from Steam Workshop. Open **Rules & data → Compare similar wallpapers** to scan previews in the current view and inspect matching groups side by side with wallpaper type, `K/M/G` disk size, and favorite status—plus one-click **Set as wallpaper**, **Open folder**, **Workshop page**, and **Unsubscribe…** (automatically removing unsubscribed items and staying in the comparison dialog for the remaining groups).
 
-![Wallpaper Engine playlist editor with sample wallpapers](screenshots/playlists.jpg)
+### Wallpaper sets and dual playlist editing
 
-### Use the sidebar
+**Wallpaper sets** let you organize custom multi-level folder hierarchies (e.g., `Work → Low brightness`) by picking individual wallpapers or importing existing classification categories with their subfolder structure. Sets store lightweight references rather than duplicating files.
 
-The full window and sidebar share your search, folder, selection, and scroll position. Open the sidebar from the tray menu or the window mode button.
+1. **Queue anything.** Right-click a folder, multi-select folders and wallpapers, or select folders/sets inside **Wallpaper sets**, then click **Add to playlist**.
+2. **Target either engine.** Add to WallArchivist's built-in timed playlists or directly to local Wallpaper Engine playlists; subfolders are expanded and duplicates are skipped automatically.
+3. **Edit & schedule.** Open **Playlists** to manage WallArchivist's timed rotation (5 minutes to 2 hours or custom seconds, sequential or shuffle). Open **Playlists → Wallpaper Engine playlists** to inspect, rename, reorder, or prune local Wallpaper Engine playlists, or save Steam Cloud playlists as local copies (exit Wallpaper Engine from the tray when prompted before saving).
 
-Filter by age rating. Enable **G-rated scenery** to show general-audience wallpapers with scenery tags. Set a shortcut in the age rating menu.
+![WallArchivist playlist editor showing G-rated wallpapers and timed playback controls](screenshots/playlists.jpg)
 
-Choose a display when you apply a wallpaper. Change the interface language under **Settings → Language**. The app reopens and saves your choice.
+### Sidebar mode, age ratings, bilingual UI, and performance
 
-![WallArchivist sidebar in English](screenshots/sidebar.jpg)
+- **Shared window & sidebar state.** Window and sidebar modes share search, folder path, selection, and scroll position. Hover the right edge of the screen to summon a parked sidebar; fullscreen apps automatically park the sidebar and release thumbnail memory.
+- **Age rating combinations & G-rated scenery mode.** Freely combine **Everyone (G)**, **Parental Guidance (PG-13)**, **Mature (R-18)**, and **Unknown rating** under **Age rating**. Turn on **G-rated scenery** (with an optional custom keyboard shortcut) to jump straight to general-audience scenery wallpapers and restore your prior filters on exit.
+- **Multi-monitor & bilingual UI.** Choose target monitors when applying wallpapers. Switch between Simplified Chinese and English under **Settings → Language** (the app reopens automatically and remembers your preference).
+- **Built for 2,000+ wallpaper libraries.** Parallel 8-thread scanning persists metadata and folder sizes to `workshop.scan-cache.json` for near-instant cold startups, paired with a 400-entry true LRU thumbnail cache and automatic non-blank frame fallback for dark-intro GIF previews.
 
-### Add rules and back up settings
+![WallArchivist sidebar in English filtered to Everyone (G), displaying real folder covers and compact controls](screenshots/sidebar.jpg)
 
-Open **Rules & data** to export titles, Workshop tags, keywords, and rules. Use an AI tool or script of your choice to extend the rules. Import the updated JSON file. [AI classification guide](AI-Classification.md)
+### AI rules and configuration backup
 
-The settings menu can export or restore a configuration backup. The default profile folder is `%LOCALAPPDATA%\WallArchivist`. Use `--profile "path"` for a separate profile.
+- **Bring your own AI or script.** Open **Rules & data → Export AI classification data…** to export Workshop IDs, titles, authors, types, Workshop tags, frequent keywords, and current rules for the whole library or current filter, then re-import the updated rules JSON via **Import classification rules…**. See the [AI classification guide](AI-Classification.md).
+- **Backup & portable profiles.** Export or restore full configuration backups from **Rules & data** or the settings menu. The default profile lives in `%LOCALAPPDATA%\WallArchivist`; pass `--profile "path"` or set `WALLARCHIVIST_DATA_DIRECTORY` for isolated profiles.
 
 ## Build and license
 
 See the [build commands](../README.md#从源码构建). WallArchivist is based on SpacervalLam's [WallpaperDock](https://github.com/SpacervalLam/wallpaperdock). The original copyright and MIT license are in [LICENSE](../LICENSE). The portable ZIP includes licenses and notices for bundled components in `licenses/`.
 
-WallArchivist is an independent tool. The screenshots use sample wallpapers made for the demo library.
+WallArchivist is an independent third-party tool. Steam, Wallpaper Engine, and Workshop content belong to their respective owners.

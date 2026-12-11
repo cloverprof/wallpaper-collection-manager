@@ -34,6 +34,22 @@ public sealed partial class MainPage
     private bool IsShowingClassificationFolders => ClassificationPanel.Visibility == Visibility.Visible
         && _folderPath.Grouping is not null && !_showFolderWallpapers && ViewModel.WorkshopFavoriteFilter is null;
 
+    private (WallpaperDisplayContext Context, IReadOnlyList<FacetKey> Filters) CurrentDisplayPrefixContext(bool hasDirectoryView)
+    {
+        bool inClassification = !_showingPendingReviews && !ViewModel.GeneralSceneryOnly
+            && ClassificationPanel.Visibility == Visibility.Visible;
+        if (!inClassification)
+            return (WallpaperDisplayContext.FlatView, []);
+        var filters = _folderPath.Filters;
+        if (filters.Any(filter => filter.Kind == FacetKind.Character))
+            return (WallpaperDisplayContext.InsideCharacterFolder, filters);
+        if (filters.Length > 0)
+            return (WallpaperDisplayContext.WorkSingle, filters);
+        return hasDirectoryView && !_showFolderWallpapers
+            ? (WallpaperDisplayContext.RootSingle, filters)
+            : (WallpaperDisplayContext.FlatView, []);
+    }
+
     internal static string FacetName(FacetKind kind) => kind switch
     {
         FacetKind.Work => UiText.Get("作品"),
@@ -196,9 +212,16 @@ public sealed partial class MainPage
             {
                 var byPath = scope.ToDictionary(wallpaper => wallpaper.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
                 var folderEntries = contents.Folders.Select(folder => new WallpaperGalleryEntry(
-                    folder.CoverWallpaperKey is { } path ? byPath.GetValueOrDefault(path) : null, folder));
+                    folder.CoverWallpaperKey is { } path ? byPath.GetValueOrDefault(path) : null, folder,
+                    SizeBadge: ViewModel.SortsByDiskSize && folder.TotalBytes > 0
+                        ? WallpaperDiskSize.FormatCompact(folder.TotalBytes) : null));
+                var (prefixContext, prefixFilters) = CurrentDisplayPrefixContext(hasDirectoryView: true);
+                var uniformTags = ViewModel.UniformClassificationTags(scope);
+                var folderNames = _folderPath.Folders.Select(folder => folder.Name).ToArray();
                 var wallpaperEntries = contents.DirectWallpapers(ViewModel.Wallpapers, includeUngrouped: !searching, IsInFolder)
-                    .Select(entry => new WallpaperGalleryEntry(entry.Wallpaper, SingleCategories: entry.SingleCategories));
+                    .Select(entry => new WallpaperGalleryEntry(entry.Wallpaper, SingleCategories: entry.SingleCategories,
+                        DisplayTitle: ViewModel.FormatGalleryWallpaperTitle(entry.Wallpaper, prefixContext, prefixFilters, uniformTags, folderNames),
+                        SizeBadge: ViewModel.FormatWallpaperSizeBadge(entry.Wallpaper)));
                 directory = new DirectoryView([.. folderEntries, .. wallpaperEntries], contents.Folders.Length);
             }
             else
@@ -219,12 +242,15 @@ public sealed partial class MainPage
         bool canJump = directory is { FolderCount: > 0, DirectWallpaperCount: > 0 };
         ClassificationJumpToWallpapers.Visibility = canJump ? Visibility.Visible : Visibility.Collapsed;
         if (canJump) ClassificationJumpToWallpapers.Content = UiText.Format($"本层 {directory!.DirectWallpaperCount:N0} 张");
+        long scopeBytes = ViewModel.IsLoading ? 0 : ViewModel.TotalDiskSizeOf(ViewModel.Wallpapers);
+        string sizeSuffix = scopeBytes > 0 ? $" · {WallpaperDiskSize.FormatCompact(scopeBytes)}" : "";
         ClassificationSummary.Text = ViewModel.IsLoading
             ? UiText.Get("正在读取壁纸库…")
-            : directory is { FolderCount: > 0 } ? UiText.Format($"{directory.FolderCount:N0} 个文件夹 · 共 {ViewModel.Wallpapers.Count:N0} 张")
-            : directory is not null ? UiText.Format($"本层 {directory.DirectWallpaperCount:N0} 张 · 共 {ViewModel.Wallpapers.Count:N0} 张")
-            : UiText.Format($"本层 {ViewModel.Wallpapers.Count:N0} 张壁纸");
-        ClassificationCompactSummary.Text = ViewModel.IsLoading ? UiText.Get("正在读取…") : UiText.Format($"{ViewModel.Wallpapers.Count:N0} 张");
+            : directory is { FolderCount: > 0 } ? UiText.Format($"{directory.FolderCount:N0} 个文件夹 · 共 {ViewModel.Wallpapers.Count:N0} 张") + sizeSuffix
+            : directory is not null ? UiText.Format($"本层 {directory.DirectWallpaperCount:N0} 张 · 共 {ViewModel.Wallpapers.Count:N0} 张") + sizeSuffix
+            : UiText.Format($"本层 {ViewModel.Wallpapers.Count:N0} 张壁纸") + sizeSuffix;
+        ClassificationCompactSummary.Text = ViewModel.IsLoading ? UiText.Get("正在读取…")
+            : UiText.Format($"{ViewModel.Wallpapers.Count:N0} 张") + sizeSuffix;
         ToolTipService.SetToolTip(ClassificationCompactSummary, ClassificationSummary.Text);
         if (ClassificationNoticeText.Visibility == Visibility.Collapsed && ViewModel.ClassificationNotice is { } notice)
             ShowClassificationNotice(notice);
@@ -249,6 +275,18 @@ public sealed partial class MainPage
             menu.Items.Add(addToPlaylist);
             var parentPath = _folderPath.Filters;
             menu.Items.Add(CreateFolderNamingAction([.. parentPath, folder.Key], folder.Name));
+            if (ClassificationRules.CanEditCategory(folder.Key))
+            {
+                var renameFolder = new MenuFlyoutItem { Text = UiText.Get("重命名此分类…"), Icon = new SymbolIcon(Symbol.Edit) };
+                ToolTipService.SetToolTip(renameFolder, UiText.Get("修改这个作品或角色文件夹的名称并保存到分类规则。"));
+                renameFolder.Click += async (_, _) => await RenameClassificationFolderAsync(folder);
+                menu.Items.Add(renameFolder);
+
+                var mergeFolder = new MenuFlyoutItem { Text = UiText.Get("合并到其他分类…"), Icon = new SymbolIcon(Symbol.Switch) };
+                ToolTipService.SetToolTip(mergeFolder, UiText.Get("把这个文件夹里的壁纸和别名合并到另一个同级分类中。"));
+                mergeFolder.Click += async (_, _) => await MergeClassificationFolderAsync(folder);
+                menu.Items.Add(mergeFolder);
+            }
             if (parentPath.Length > 0 && entry.Wallpaper is { } cover
                 && CreateFolderCoverAction(parentPath, _folderPath.Folders[^1].Name, cover, setParentCover: true) is { } parentCover)
                 menu.Items.Add(parentCover);
@@ -587,6 +625,192 @@ public sealed partial class MainPage
             ClassificationAuthorsAction.Text = UiText.Get("从 Steam 补全工坊作者");
             UpdateUI();
         }
+    }
+
+    private async Task RenameClassificationFolderAsync(FacetOption folder)
+    {
+        if (_editingClassification || ViewModel.IsLoading || XamlRoot is not { } root) return;
+        _editingClassification = true;
+        try
+        {
+            string shortName = folder.Key.Kind == FacetKind.Character && folder.Name.Contains('›')
+                ? folder.Name.Split('›')[^1].Trim()
+                : folder.Name.Trim();
+            var nameBox = new TextBox
+            {
+                Header = UiText.Format($"新名称（原名称：{shortName}）"),
+                Text = shortName,
+                MaxLength = 200
+            };
+            bool isPlaceholder = folder.Key.Id.Contains("/visual-", StringComparison.OrdinalIgnoreCase)
+                || folder.Key.Id.StartsWith("topic-", StringComparison.OrdinalIgnoreCase);
+            var keepAlias = new CheckBox
+            {
+                Content = UiText.Get("将原名称保留为匹配别名"),
+                IsChecked = !isPlaceholder
+            };
+            var errorText = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            var body = new StackPanel { Spacing = 10 };
+            body.Children.Add(nameBox);
+            body.Children.Add(keepAlias);
+            body.Children.Add(errorText);
+
+            var dialog = new ContentDialog
+            {
+                Title = UiText.Get("重命名此分类"),
+                XamlRoot = root,
+                Content = body,
+                PrimaryButtonText = UiText.Get("保存"),
+                CloseButtonText = UiText.Get("取消"),
+                DefaultButton = ContentDialogButton.Primary,
+                IsPrimaryButtonEnabled = false
+            };
+            FitBatchDialog(dialog);
+
+            void UpdateEnabled()
+            {
+                errorText.Visibility = Visibility.Collapsed;
+                string proposed = nameBox.Text.Trim();
+                dialog.IsPrimaryButtonEnabled = proposed.Length > 0
+                    && !string.Equals(proposed, shortName, StringComparison.Ordinal);
+            }
+
+            nameBox.TextChanged += (_, _) => UpdateEnabled();
+            dialog.Opened += (_, _) =>
+            {
+                nameBox.Focus(FocusState.Programmatic);
+                nameBox.SelectAll();
+            };
+
+            string? savedName = null;
+            dialog.PrimaryButtonClick += async (_, args) =>
+            {
+                var deferral = args.GetDeferral();
+                try
+                {
+                    string targetName = nameBox.Text.Trim();
+                    await ViewModel.RenameClassificationCategoryAsync(folder.Key, targetName, keepAlias.IsChecked == true);
+                    savedName = targetName;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException || IsClassificationError(ex))
+                {
+                    args.Cancel = true;
+                    errorText.Text = ex.Message;
+                    errorText.Visibility = Visibility.Visible;
+                }
+                finally { deferral.Complete(); }
+            };
+
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary && savedName is not null)
+            {
+                UpdateUI();
+                ShowToastNotification(UiText.Get("分类已重命名"), UiText.Format($"{shortName} → {savedName}"));
+            }
+        }
+        finally { _editingClassification = false; }
+    }
+
+    private async Task MergeClassificationFolderAsync(FacetOption folder)
+    {
+        if (_editingClassification || ViewModel.IsLoading || XamlRoot is not { } root) return;
+        _editingClassification = true;
+        try
+        {
+            var scope = ViewModel.Wallpapers.Where(w => w.ProjectJsonPath is not null)
+                .DistinctBy(w => w.ProjectJsonPath, StringComparer.OrdinalIgnoreCase).ToArray();
+            var allTargets = ViewModel.ClassificationFolderOptions(folder.Key.Kind, "", scope)
+                .Where(opt => ClassificationRules.CanEditCategory(opt.Key) && opt.Key != folder.Key)
+                .OrderByDescending(opt => opt.Count).ThenBy(opt => opt.Name, GalleryNameComparer)
+                .ToArray();
+
+            if (allTargets.Length == 0)
+            {
+                ShowToastNotification(UiText.Get("合并分类"), UiText.Get("当前层级没有可合并的其他同类分类。"));
+                return;
+            }
+
+            var filterBox = new TextBox
+            {
+                Header = UiText.Format($"将“{folder.Name}”（{folder.Count:N0} 张）合并到"),
+                PlaceholderText = UiText.Get("输入关键词筛选目标分类")
+            };
+            var targetList = new ListView
+            {
+                MaxHeight = 240,
+                SelectionMode = ListViewSelectionMode.Single,
+                ItemsSource = allTargets
+            };
+            bool isPlaceholder = folder.Key.Id.Contains("/visual-", StringComparison.OrdinalIgnoreCase)
+                || folder.Key.Id.StartsWith("topic-", StringComparison.OrdinalIgnoreCase);
+            var keepAlias = new CheckBox
+            {
+                Content = UiText.Get("将原名称并入目标分类的匹配别名"),
+                IsChecked = !isPlaceholder
+            };
+            var errorText = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            var body = new StackPanel { Spacing = 10 };
+            body.Children.Add(filterBox);
+            body.Children.Add(targetList);
+            body.Children.Add(keepAlias);
+            body.Children.Add(errorText);
+
+            var dialog = new ContentDialog
+            {
+                Title = UiText.Get("合并到其他分类"),
+                XamlRoot = root,
+                Content = body,
+                PrimaryButtonText = UiText.Get("确认合并"),
+                CloseButtonText = UiText.Get("取消"),
+                DefaultButton = ContentDialogButton.Close,
+                IsPrimaryButtonEnabled = false
+            };
+            FitBatchDialog(dialog);
+
+            filterBox.TextChanged += (_, _) =>
+            {
+                string q = TextKey.Normalize(filterBox.Text);
+                targetList.ItemsSource = q.Length == 0
+                    ? allTargets
+                    : allTargets.Where(opt => TextKey.Normalize(opt.Name).Contains(q, StringComparison.Ordinal)
+                        || opt.Key.Id.Contains(q, StringComparison.OrdinalIgnoreCase)).ToArray();
+                dialog.IsPrimaryButtonEnabled = targetList.SelectedItem is FacetOption;
+            };
+            targetList.SelectionChanged += (_, _) =>
+            {
+                errorText.Visibility = Visibility.Collapsed;
+                dialog.IsPrimaryButtonEnabled = targetList.SelectedItem is FacetOption;
+            };
+
+            FacetOption? mergedInto = null;
+            dialog.PrimaryButtonClick += async (_, args) =>
+            {
+                if (targetList.SelectedItem is not FacetOption chosen)
+                {
+                    args.Cancel = true;
+                    return;
+                }
+                var deferral = args.GetDeferral();
+                try
+                {
+                    await ViewModel.MergeClassificationCategoryAsync(folder.Key, chosen.Key, keepAlias.IsChecked == true);
+                    mergedInto = chosen;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException || IsClassificationError(ex))
+                {
+                    args.Cancel = true;
+                    errorText.Text = ex.Message;
+                    errorText.Visibility = Visibility.Visible;
+                }
+                finally { deferral.Complete(); }
+            };
+
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary && mergedInto is not null)
+            {
+                UpdateUI();
+                ShowToastNotification(UiText.Get("分类已合并"), UiText.Format($"{folder.Name} → {mergedInto.Name}"));
+            }
+        }
+        finally { _editingClassification = false; }
     }
 
     private static bool IsClassificationError(Exception error) =>

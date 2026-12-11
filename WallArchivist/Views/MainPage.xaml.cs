@@ -289,8 +289,16 @@ namespace WallArchivist.Views
             bool sceneryOnly = ViewModel.GeneralSceneryOnly;
             var directory = _showingPendingReviews || sceneryOnly ? null : RefreshClassificationBrowser();
             var wallpapers = _showingPendingReviews ? ViewModel.VisiblePendingReviews() : ViewModel.Wallpapers;
+            var (prefixContext, prefixFilters) = CurrentDisplayPrefixContext(hasDirectoryView: false);
+            var uniformTags = directory is null ? ViewModel.UniformClassificationTags(wallpapers) : [];
+            var folderNames = directory is null && ClassificationPanel.Visibility == Visibility.Visible
+                ? _folderPath.Folders.Select(folder => folder.Name).ToArray() : [];
             var entries = ViewModel.IsLoading ? [] : directory?.Entries
-                ?? wallpapers.Select(wallpaper => new WallpaperGalleryEntry(wallpaper)).ToArray();
+                ?? wallpapers.Select(wallpaper => new WallpaperGalleryEntry(wallpaper,
+                    DisplayTitle: ViewModel.FormatGalleryWallpaperTitle(wallpaper, prefixContext, prefixFilters, uniformTags, folderNames),
+                    SizeBadge: ViewModel.FormatWallpaperSizeBadge(wallpaper))).ToArray();
+            if (!ViewModel.IsLoading && ViewModel.HasUnmeasuredDiskSizes)
+                _ = RefreshSortDiskSizesAsync();
             UpdatePendingReviewControls(wallpapers.Count);
             UpdateSceneryShortcutBinding();
             GallerySortButton.IsEnabled = !ViewModel.IsLoading;
@@ -1131,6 +1139,13 @@ namespace WallArchivist.Views
                 (_, 0) => UiText.Format($"已选 {folderCount:N0} 个文件夹"),
                 _ => UiText.Format($"已选 {folderCount:N0} 个文件夹 · {wallpaperCount:N0} 张壁纸")
             };
+            if (count > 0)
+            {
+                var resolved = ResolveGalleryPlaylistSelection(WallpaperList.SelectedItems.OfType<WallpaperGalleryEntry>());
+                long selectedBytes = ViewModel.TotalDiskSizeOf(resolved.Wallpapers);
+                if (selectedBytes > 0)
+                    selection += UiText.Format($" · 合计 {WallpaperDiskSize.FormatCompact(selectedBytes)}");
+            }
             _batchSelectionCount.Text = ViewModel.WorkshopFavoriteFilter is null ? selection : UiText.Format($"我的收藏 · {selection}");
             if (_batchToolbar.Children[0] is Button selectAll)
             {

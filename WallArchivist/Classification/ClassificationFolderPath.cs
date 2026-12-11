@@ -141,6 +141,7 @@ internal sealed record ClassificationDirectorySettings(Dictionary<int, FacetKind
     public GallerySortRule[] SortRules { get; init; } = [];
     public SavedGalleryView[] SavedViews { get; init; } = [];
     public SceneryShortcut? SceneryShortcut { get; init; }
+    public WallpaperDisplayPrefixSettings DisplayPrefixes { get; init; } = WallpaperDisplayPrefixSettings.Default;
 
     public string? CoverFor(IReadOnlyList<FacetKey> path) =>
         Covers.LastOrDefault(cover => cover.Path.SequenceEqual(path))?.WallpaperIdentity;

@@ -10,6 +10,7 @@ public sealed partial class MainPage
     private static readonly StringComparer GalleryNameComparer =
         StringComparer.Create(CultureInfo.GetCultureInfo("zh-CN"), ignoreCase: true);
     private bool _readingSortSubscriptionTimes;
+    private bool _readingSortDiskSizes;
     private DateTimeOffset _subscriptionTimesReadAt;
 
     private void GallerySortButton_Click(object sender, RoutedEventArgs e)
@@ -64,6 +65,8 @@ public sealed partial class MainPage
                     : sorted.ThenBy(entry => entry.Name, GalleryNameComparer),
                 GallerySortField.SubscriptionTime =>
                     sorted.ThenBy(EntrySubscriptionTime, SubscriptionTimeComparer(rule.Descending)),
+                GallerySortField.DiskSize =>
+                    sorted.ThenBy(EntryDiskSize, DiskSizeComparer(rule.Descending)),
                 _ => sorted
             };
         }
@@ -76,6 +79,12 @@ public sealed partial class MainPage
         return entry.Wallpaper is { } wallpaper ? ViewModel.SubscriptionTimeOf(wallpaper) : 0;
     }
 
+    private long EntryDiskSize(WallpaperGalleryEntry entry)
+    {
+        if (entry.Folder is { } folder) return folder.TotalBytes;
+        return entry.Wallpaper is { } wallpaper ? ViewModel.DiskSizeOf(wallpaper) : 0;
+    }
+
     private static IComparer<uint> SubscriptionTimeComparer(bool descending) =>
         Comparer<uint>.Create((left, right) =>
         {
@@ -85,8 +94,46 @@ public sealed partial class MainPage
             return descending ? right.CompareTo(left) : left.CompareTo(right);
         });
 
+    private static IComparer<long> DiskSizeComparer(bool descending) =>
+        Comparer<long>.Create((left, right) =>
+        {
+            if (left == right) return 0;
+            if (left <= 0) return 1;
+            if (right <= 0) return -1;
+            return descending ? right.CompareTo(left) : left.CompareTo(right);
+        });
+
+    private async Task RefreshSortDiskSizesAsync()
+    {
+        if (_readingSortDiskSizes || !ViewModel.HasUnmeasuredDiskSizes) return;
+
+        _readingSortDiskSizes = true;
+        GallerySortIcon.Visibility = Visibility.Collapsed;
+        GallerySortProgress.Visibility = Visibility.Visible;
+        GallerySortProgress.IsActive = true;
+        var description = ToolTipService.GetToolTip(GallerySortButton);
+        ToolTipService.SetToolTip(GallerySortButton, UiText.Get("正在统计壁纸占用大小"));
+        try
+        {
+            bool updated = await ViewModel.RefreshDiskSizesAsync();
+            if (updated && ViewModel.SortsByDiskSize) UpdateUI();
+        }
+        finally
+        {
+            _readingSortDiskSizes = false;
+            if (!_readingSortSubscriptionTimes)
+            {
+                GallerySortProgress.IsActive = false;
+                GallerySortProgress.Visibility = Visibility.Collapsed;
+                GallerySortIcon.Visibility = Visibility.Visible;
+            }
+            ToolTipService.SetToolTip(GallerySortButton, description);
+        }
+    }
+
     private async Task RefreshSortSubscriptionTimesAsync()
     {
+        await RefreshSortDiskSizesAsync();
         if (_readingSortSubscriptionTimes || !ViewModel.SortsBySubscriptionTime
             || DateTimeOffset.UtcNow - _subscriptionTimesReadAt < TimeSpan.FromMinutes(2)) return;
 

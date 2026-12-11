@@ -555,7 +555,58 @@ finally
     tempProfile.Delete();
 }
 ClassificationReviewChecks.Run();
+CheckEnglishTranslations();
 Console.WriteLine("Classification checks passed.");
+
+static void CheckEnglishTranslations()
+{
+    var dir = new DirectoryInfo(AppContext.BaseDirectory);
+    while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
+        dir = dir.Parent;
+    Check(dir is not null, "Locate repository root for UiText.json localization check");
+
+    string appDir = Path.Combine(dir!.FullName, "WallArchivist");
+    string jsonPath = Path.Combine(appDir, "Assets", "UiText.json");
+    using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(jsonPath));
+    var english = doc.RootElement.GetProperty("English").EnumerateObject()
+        .ToDictionary(p => p.Name, p => p.Value.GetString() ?? "", StringComparer.Ordinal);
+    var missing = new SortedSet<string>(StringComparer.Ordinal);
+
+    foreach (var resource in doc.RootElement.GetProperty("Resources").EnumerateObject())
+    {
+        string value = resource.Value.GetString() ?? "";
+        if (!english.TryGetValue(value, out var translated) || string.IsNullOrWhiteSpace(translated))
+            missing.Add($"Resource:{resource.Name} => {value}");
+    }
+
+    var getPattern = new System.Text.RegularExpressions.Regex(@"UiText\.Get\(\s*""((?:\\.|[^""\\])*)""\s*\)");
+    var fmtPattern = new System.Text.RegularExpressions.Regex(@"UiText\.Format\(\s*\$""((?:\\.|[^""\\])*)""\s*\)");
+    var holePattern = new System.Text.RegularExpressions.Regex(@"\{([^{}:]+)(:[^{}]+)?\}");
+
+    foreach (string csFile in Directory.EnumerateFiles(appDir, "*.cs", SearchOption.AllDirectories))
+    {
+        if (csFile.Contains("\\bin\\", StringComparison.OrdinalIgnoreCase)
+            || csFile.Contains("\\obj\\", StringComparison.OrdinalIgnoreCase))
+            continue;
+        string code = File.ReadAllText(csFile);
+        foreach (System.Text.RegularExpressions.Match match in getPattern.Matches(code))
+        {
+            string key = System.Text.RegularExpressions.Regex.Unescape(match.Groups[1].Value);
+            if (!english.TryGetValue(key, out var translated) || string.IsNullOrWhiteSpace(translated))
+                missing.Add($"Get:{Path.GetFileName(csFile)} => {key}");
+        }
+        foreach (System.Text.RegularExpressions.Match match in fmtPattern.Matches(code))
+        {
+            int idx = 0;
+            string template = holePattern.Replace(match.Groups[1].Value, hole => $"{{{idx++}{hole.Groups[2].Value}}}");
+            string key = System.Text.RegularExpressions.Regex.Unescape(template);
+            if (!english.TryGetValue(key, out var translated) || string.IsNullOrWhiteSpace(translated))
+                missing.Add($"Format:{Path.GetFileName(csFile)} => {key}");
+        }
+    }
+
+    Check(missing.Count == 0, $"All UI strings have English translations in UiText.json (missing: {string.Join(" | ", missing.Take(5))})");
+}
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)
 {
