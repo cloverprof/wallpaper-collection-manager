@@ -1,0 +1,604 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using WallArchivist.Services;
+
+namespace WallArchivist.Classification;
+
+public sealed record PatchMergeSummary(
+    int AddedWorks,
+    int UpdatedWorks,
+    int AddedCharacters,
+    int AddedScenery,
+    int UpsertedItems)
+{
+    public bool HasChanges => AddedWorks + UpdatedWorks + AddedCharacters + AddedScenery + UpsertedItems > 0;
+}
+
+public sealed partial record ClassificationRules
+{
+    private static readonly Regex ValidIdPattern = new(@"\A[a-z0-9][a-z0-9_-]{0,79}\z", RegexOptions.Compiled);
+    private static readonly Regex CodeFencePattern = new(@"```(?:json|jsonc)?\s*(\{[\s\S]*?\})\s*```", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    public (ClassificationRules Rules, PatchMergeSummary Summary) MergeWithPatch(string rawText)
+    {
+        string payload = ExtractJsonPayload(rawText);
+        ClassificationRules patch = ParsePatchPayload(payload);
+
+        var works = (Works ?? []).ToList();
+        var workIndexById = new Dictionary<string, int>(StringComparer.Ordinal);
+        var workIdByNormalizedName = new Dictionary<string, string?>(StringComparer.Ordinal);
+        for (int i = 0; i < works.Count; i++)
+        {
+            workIndexById[works[i].Id] = i;
+            RegisterUnambiguous(workIdByNormalizedName, works[i].Name, works[i].Id);
+            foreach (string alias in works[i].Aliases ?? [])
+                RegisterUnambiguous(workIdByNormalizedName, alias, works[i].Id);
+        }
+
+        var scenery = (Scenery ?? []).ToList();
+        var sceneryIndexById = new Dictionary<string, int>(StringComparer.Ordinal);
+        var sceneryIdByNormalizedName = new Dictionary<string, string?>(StringComparer.Ordinal);
+        for (int i = 0; i < scenery.Count; i++)
+        {
+            sceneryIndexById[scenery[i].Id] = i;
+            RegisterUnambiguous(sceneryIdByNormalizedName, scenery[i].Name, scenery[i].Id);
+            foreach (string alias in scenery[i].Aliases ?? [])
+                RegisterUnambiguous(sceneryIdByNormalizedName, alias, scenery[i].Id);
+        }
+
+        var workIdRemap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var charIdRemap = new Dictionary<(string WorkId, string RawCharId), string>();
+        var sceneryIdRemap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        int addedWorks = 0, updatedWorks = 0, addedCharacters = 0, addedScenery = 0;
+
+        foreach (var patchWork in patch.Works ?? [])
+        {
+            if (patchWork is null) continue;
+            string rawWorkId = (patchWork.Id ?? "").Trim();
+            string patchWorkName = (patchWork.Name ?? "").Trim();
+            if (string.IsNullOrEmpty(rawWorkId) && string.IsNullOrEmpty(patchWorkName)) continue;
+
+            string resolvedWorkId = ResolveWorkTargetId(rawWorkId, patchWorkName, workIndexById, workIdByNormalizedName);
+            if (!string.IsNullOrEmpty(rawWorkId)) workIdRemap[rawWorkId] = resolvedWorkId;
+            if (!string.IsNullOrEmpty(patchWorkName)) workIdRemap[patchWorkName] = resolvedWorkId;
+
+            if (workIndexById.TryGetValue(resolvedWorkId, out int existingIdx))
+            {
+                var current = works[existingIdx];
+                bool workModified = false;
+
+                var extraWorkAliases = new List<string>(patchWork.Aliases ?? []);
+                if (!string.IsNullOrEmpty(patchWorkName)
+                    && !string.Equals(patchWorkName, current.Name, StringComparison.OrdinalIgnoreCase))
+                    extraWorkAliases.Add(patchWorkName);
+
+                var mergedAliases = MergeAliases(current.Aliases, extraWorkAliases, current.Name);
+                if (!SequenceEqualIgnoreCase(current.Aliases, mergedAliases))
+                    workModified = true;
+
+                var chars = (current.Characters ?? []).ToList();
+                var charIndexById = new Dictionary<string, int>(StringComparer.Ordinal);
+                var charIdByName = new Dictionary<string, string?>(StringComparer.Ordinal);
+                for (int ci = 0; ci < chars.Count; ci++)
+                {
+                    charIndexById[chars[ci].Id] = ci;
+                    RegisterUnambiguous(charIdByName, chars[ci].Name, chars[ci].Id);
+                    foreach (string a in chars[ci].Aliases ?? [])
+                        RegisterUnambiguous(charIdByName, a, chars[ci].Id);
+                }
+
+                foreach (var patchChar in patchWork.Characters ?? [])
+                {
+                    if (patchChar is null) continue;
+                    string rawCharId = (patchChar.Id ?? "").Trim();
+                    string patchCharName = (patchChar.Name ?? "").Trim();
+                    if (string.IsNullOrEmpty(rawCharId) && string.IsNullOrEmpty(patchCharName)) continue;
+
+                    string resolvedCharId = ResolveCharacterTargetId(rawCharId, patchCharName, resolvedWorkId, charIndexById, charIdByName);
+                    if (!string.IsNullOrEmpty(rawCharId)) charIdRemap[(resolvedWorkId, rawCharId.ToLowerInvariant())] = resolvedCharId;
+                    if (!string.IsNullOrEmpty(patchCharName)) charIdRemap[(resolvedWorkId, patchCharName.ToLowerInvariant())] = resolvedCharId;
+
+                    if (charIndexById.TryGetValue(resolvedCharId, out int ci))
+                    {
+                        var curChar = chars[ci];
+                        var extraCharAliases = new List<string>(patchChar.Aliases ?? []);
+                        if (!string.IsNullOrEmpty(patchCharName)
+                            && !string.Equals(patchCharName, curChar.Name, StringComparison.OrdinalIgnoreCase))
+                            extraCharAliases.Add(patchCharName);
+                        var mergedCharAliases = MergeAliases(curChar.Aliases, extraCharAliases, curChar.Name);
+                        bool reqWork = curChar.RequiresWork || patchChar.RequiresWork;
+                        bool wholeWords = curChar.MatchWholeWords || patchChar.MatchWholeWords;
+                        bool? matchTitle = patchChar.MatchTitle ?? curChar.MatchTitle;
+                        if (!SequenceEqualIgnoreCase(curChar.Aliases, mergedCharAliases)
+                            || reqWork != curChar.RequiresWork
+                            || wholeWords != curChar.MatchWholeWords
+                            || matchTitle != curChar.MatchTitle)
+                        {
+                            chars[ci] = curChar with
+                            {
+                                Aliases = mergedCharAliases,
+                                RequiresWork = reqWork,
+                                MatchWholeWords = wholeWords,
+                                MatchTitle = matchTitle
+                            };
+                            workModified = true;
+                        }
+                    }
+                    else
+                    {
+                        string displayName = !string.IsNullOrEmpty(patchCharName) ? patchCharName : resolvedCharId;
+                        var newChar = new CharacterRule(
+                            resolvedCharId,
+                            displayName,
+                            MergeAliases(null, patchChar.Aliases ?? [], displayName),
+                            patchChar.RequiresWork,
+                            patchChar.MatchWholeWords,
+                            patchChar.MatchTitle);
+                        charIndexById[resolvedCharId] = chars.Count;
+                        RegisterUnambiguous(charIdByName, newChar.Name, newChar.Id);
+                        chars.Add(newChar);
+                        addedCharacters++;
+                        workModified = true;
+                    }
+                }
+
+                if (workModified)
+                {
+                    works[existingIdx] = current with
+                    {
+                        Aliases = mergedAliases,
+                        Characters = chars.Count > 0 ? chars.ToArray() : null
+                    };
+                    updatedWorks++;
+                }
+            }
+            else
+            {
+                string displayName = !string.IsNullOrEmpty(patchWorkName) ? patchWorkName : resolvedWorkId;
+                var newChars = new List<CharacterRule>();
+                var seenCharIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var patchChar in patchWork.Characters ?? [])
+                {
+                    if (patchChar is null) continue;
+                    string rawCharId = (patchChar.Id ?? "").Trim();
+                    string patchCharName = (patchChar.Name ?? "").Trim();
+                    if (string.IsNullOrEmpty(rawCharId) && string.IsNullOrEmpty(patchCharName)) continue;
+
+                    string cSlug = NormalizeNewSlug(!string.IsNullOrEmpty(rawCharId) ? rawCharId : patchCharName, resolvedWorkId);
+                    if (!seenCharIds.Add(cSlug)) continue;
+                    if (!string.IsNullOrEmpty(rawCharId)) charIdRemap[(resolvedWorkId, rawCharId.ToLowerInvariant())] = cSlug;
+                    if (!string.IsNullOrEmpty(patchCharName)) charIdRemap[(resolvedWorkId, patchCharName.ToLowerInvariant())] = cSlug;
+
+                    string cName = !string.IsNullOrEmpty(patchCharName) ? patchCharName : cSlug;
+                    newChars.Add(new CharacterRule(
+                        cSlug,
+                        cName,
+                        MergeAliases(null, patchChar.Aliases ?? [], cName),
+                        patchChar.RequiresWork,
+                        patchChar.MatchWholeWords,
+                        patchChar.MatchTitle));
+                    addedCharacters++;
+                }
+
+                var newWork = new WorkRule(
+                    resolvedWorkId,
+                    displayName,
+                    MergeAliases(null, patchWork.Aliases ?? [], displayName),
+                    newChars.Count > 0 ? newChars.ToArray() : null);
+                workIndexById[resolvedWorkId] = works.Count;
+                RegisterUnambiguous(workIdByNormalizedName, newWork.Name, newWork.Id);
+                foreach (string a in newWork.Aliases ?? [])
+                    RegisterUnambiguous(workIdByNormalizedName, a, newWork.Id);
+                works.Add(newWork);
+                addedWorks++;
+            }
+        }
+
+        foreach (var patchScenery in patch.Scenery ?? [])
+        {
+            if (patchScenery is null) continue;
+            string rawId = (patchScenery.Id ?? "").Trim();
+            string patchName = (patchScenery.Name ?? "").Trim();
+            if (string.IsNullOrEmpty(rawId) && string.IsNullOrEmpty(patchName)) continue;
+
+            string resolvedId = ResolveSceneryTargetId(rawId, patchName, sceneryIndexById, sceneryIdByNormalizedName);
+            if (!string.IsNullOrEmpty(rawId)) sceneryIdRemap[rawId] = resolvedId;
+            if (!string.IsNullOrEmpty(patchName)) sceneryIdRemap[patchName] = resolvedId;
+
+            if (sceneryIndexById.TryGetValue(resolvedId, out int idx))
+            {
+                var cur = scenery[idx];
+                var extra = new List<string>(patchScenery.Aliases ?? []);
+                if (!string.IsNullOrEmpty(patchName)
+                    && !string.Equals(patchName, cur.Name, StringComparison.OrdinalIgnoreCase))
+                    extra.Add(patchName);
+                var merged = MergeAliases(cur.Aliases, extra, cur.Name);
+                if (!SequenceEqualIgnoreCase(cur.Aliases, merged))
+                    scenery[idx] = cur with { Aliases = merged };
+            }
+            else
+            {
+                string displayName = !string.IsNullOrEmpty(patchName) ? patchName : resolvedId;
+                var added = new NameRule(resolvedId, displayName, MergeAliases(null, patchScenery.Aliases ?? [], displayName));
+                sceneryIndexById[resolvedId] = scenery.Count;
+                RegisterUnambiguous(sceneryIdByNormalizedName, added.Name, added.Id);
+                scenery.Add(added);
+                addedScenery++;
+            }
+        }
+
+        // Build final character lookup maps after all works/characters are merged
+        var charsByWork = new Dictionary<string, (HashSet<string> Ids, Dictionary<string, string?> ByName)>(StringComparer.Ordinal);
+        foreach (var work in works)
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            var byName = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var ch in work.Characters ?? [])
+            {
+                ids.Add(ch.Id);
+                RegisterUnambiguous(byName, ch.Name, ch.Id);
+                foreach (string a in ch.Aliases ?? [])
+                    RegisterUnambiguous(byName, a, ch.Id);
+            }
+            charsByWork[work.Id] = (ids, byName);
+        }
+
+        var items = Items is null
+            ? new Dictionary<string, ItemLabels>(StringComparer.Ordinal)
+            : new Dictionary<string, ItemLabels>(Items, StringComparer.Ordinal);
+        int upsertedItems = 0;
+
+        foreach (var (rawKey, rawLabels) in patch.Items ?? [])
+        {
+            if (rawLabels is null) continue;
+            string itemId = (rawKey ?? "").Trim();
+            if (itemId.StartsWith("workshop:", StringComparison.OrdinalIgnoreCase))
+                itemId = itemId["workshop:".Length..].Trim();
+            if (!ulong.TryParse(itemId, out ulong numericId) || numericId == 0)
+                throw new InvalidDataException(UiText.Format($"无效的创意工坊项目 ID：{rawKey}"));
+            itemId = numericId.ToString();
+
+            var resolvedWorkIds = new List<string>();
+            var workIdSeen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string rawWid in rawLabels.WorkIds ?? [])
+            {
+                string wid = ResolveWorkReference(rawWid, workIdRemap, workIndexById, workIdByNormalizedName);
+                if (workIdSeen.Add(wid)) resolvedWorkIds.Add(wid);
+            }
+
+            var resolvedChars = new List<CharacterReference>();
+            foreach (var chRef in rawLabels.Characters ?? [])
+            {
+                if (chRef is null) continue;
+                string wid = ResolveWorkReference(chRef.WorkId ?? "", workIdRemap, workIndexById, workIdByNormalizedName);
+                string cid = ResolveCharacterReference(wid, chRef.CharacterId ?? "", charIdRemap, charsByWork);
+                string? ev = string.IsNullOrWhiteSpace(chRef.Evidence) ? null : TrimText(chRef.Evidence, 200);
+                resolvedChars.Add(new CharacterReference(wid, cid, ev));
+            }
+
+            Dictionary<string, string>? resolvedWorkEvidence = null;
+            if (rawLabels.WorkEvidence is { Count: > 0 })
+            {
+                resolvedWorkEvidence = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var (rawWid, ev) in rawLabels.WorkEvidence)
+                {
+                    if (string.IsNullOrWhiteSpace(ev)) continue;
+                    string wid = ResolveWorkReference(rawWid, workIdRemap, workIndexById, workIdByNormalizedName);
+                    string trimmedEv = TrimText(ev, 200);
+                    if (ValidText(trimmedEv))
+                    {
+                        resolvedWorkEvidence[wid] = trimmedEv;
+                        if (workIdSeen.Add(wid)) resolvedWorkIds.Add(wid);
+                    }
+                }
+                if (resolvedWorkEvidence.Count == 0) resolvedWorkEvidence = null;
+            }
+
+            var resolvedScenery = new List<string>();
+            var scenerySeen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string rawSid in rawLabels.SceneryIds ?? [])
+            {
+                string sid = ResolveSceneryReference(rawSid, sceneryIdRemap, sceneryIndexById, sceneryIdByNormalizedName);
+                if (scenerySeen.Add(sid)) resolvedScenery.Add(sid);
+            }
+
+            var resolvedCustom = (rawLabels.CustomTags ?? [])
+                .Select(tag => TrimText(tag ?? "", 200))
+                .Where(ValidText)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            VisualEvidence? resolvedVision = null;
+            if (rawLabels.Vision is { } vis && !string.IsNullOrWhiteSpace(vis.Source))
+            {
+                string srcText = TrimText(vis.Source, 200);
+                if (ValidText(srcText))
+                {
+                    string? clue = string.IsNullOrWhiteSpace(vis.Clue) ? null : TrimText(vis.Clue, 240);
+                    resolvedVision = new VisualEvidence(srcText, clue);
+                }
+            }
+
+            var normalizedPatch = new ItemLabels(
+                resolvedWorkIds.Count > 0 ? resolvedWorkIds.ToArray() : null,
+                resolvedChars.Count > 0 ? DeduplicateCharacterRefs(resolvedChars) : null,
+                resolvedScenery.Count > 0 ? resolvedScenery.ToArray() : null,
+                resolvedCustom.Length > 0 ? resolvedCustom : null,
+                resolvedVision,
+                resolvedWorkEvidence,
+                rawLabels.ReplaceTitleWorksAndCharacters);
+
+            if (items.TryGetValue(itemId, out var prev) && normalizedPatch.ReplaceTitleWorksAndCharacters != true)
+            {
+                items[itemId] = MergeItemLabels(prev, normalizedPatch);
+            }
+            else
+            {
+                items[itemId] = normalizedPatch;
+            }
+            upsertedItems++;
+        }
+
+        var mergedRules = new ClassificationRules(
+            CurrentVersion,
+            works.Count > 0 ? works.ToArray() : null,
+            scenery.Count > 0 ? scenery.ToArray() : null,
+            items.Count > 0 ? items : null);
+
+        var validated = Parse(mergedRules.ToJson());
+        return (validated, new PatchMergeSummary(addedWorks, updatedWorks, addedCharacters, addedScenery, upsertedItems));
+    }
+
+    private static string ExtractJsonPayload(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            throw new InvalidDataException(UiText.Get("内容为空，未检测到有效的规则 JSON。"));
+
+        string trimmed = raw.Trim().TrimStart('\uFEFF');
+        var fenceMatch = CodeFencePattern.Match(trimmed);
+        if (fenceMatch.Success)
+            trimmed = fenceMatch.Groups[1].Value.Trim();
+
+        if (!trimmed.StartsWith('{'))
+        {
+            int first = trimmed.IndexOf('{');
+            int last = trimmed.LastIndexOf('}');
+            if (first >= 0 && last > first)
+                trimmed = trimmed[first..(last + 1)];
+        }
+        return trimmed;
+    }
+
+    private static ClassificationRules ParsePatchPayload(string json)
+    {
+        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions
+        {
+            AllowTrailingCommas = true,
+            CommentHandling = JsonCommentHandling.Skip
+        });
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException(UiText.Get("规则 JSON 根节点必须是对象。"));
+
+        JsonElement target = doc.RootElement;
+        bool hasRuleSections = HasPropertyIgnoreCase(target, "works")
+            || HasPropertyIgnoreCase(target, "scenery")
+            || HasPropertyIgnoreCase(target, "items");
+        if (!hasRuleSections && TryGetPropertyIgnoreCase(target, "rules", out var unwrapped) && unwrapped.ValueKind == JsonValueKind.Object)
+            target = unwrapped;
+
+        if (TryGetPropertyIgnoreCase(target, "version", out var verProp)
+            && (verProp.ValueKind != JsonValueKind.Number || !verProp.TryGetInt32(out int v) || v != CurrentVersion))
+            throw new InvalidDataException(UiText.Get("规则文件的 version 必须为 1。"));
+
+        var parsed = target.Deserialize<ClassificationRules>(JsonOptions)
+            ?? throw new InvalidDataException(UiText.Get("无法解析规则 JSON。"));
+        return parsed with { Version = CurrentVersion };
+    }
+
+    private static bool HasPropertyIgnoreCase(JsonElement obj, string name) =>
+        TryGetPropertyIgnoreCase(obj, name, out _);
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+        value = default;
+        return false;
+    }
+
+    private static void RegisterUnambiguous(Dictionary<string, string?> map, string? label, string id)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return;
+        string norm = TextKey.Normalize(label);
+        if (norm.Length == 0) return;
+        if (!map.TryGetValue(norm, out string? existing))
+            map[norm] = id;
+        else if (existing is not null && !string.Equals(existing, id, StringComparison.Ordinal))
+            map[norm] = null;
+    }
+
+    private static string ResolveWorkTargetId(string rawId, string name,
+        Dictionary<string, int> byId, Dictionary<string, string?> byNormName)
+    {
+        if (!string.IsNullOrEmpty(rawId) && byId.ContainsKey(rawId)) return rawId;
+        string slug = TryNormalizeSlug(rawId, null);
+        if (slug.Length > 0 && byId.ContainsKey(slug)) return slug;
+        if (!string.IsNullOrEmpty(rawId) && byNormName.TryGetValue(TextKey.Normalize(rawId), out var fromRaw) && fromRaw is not null)
+            return fromRaw;
+        if (!string.IsNullOrEmpty(name) && byNormName.TryGetValue(TextKey.Normalize(name), out var fromName) && fromName is not null)
+            return fromName;
+        return NormalizeNewSlug(!string.IsNullOrEmpty(rawId) ? rawId : name, null);
+    }
+
+    private static string ResolveCharacterTargetId(string rawId, string name, string workId,
+        Dictionary<string, int> byId, Dictionary<string, string?> byNormName)
+    {
+        string stripped = StripWorkPrefix(rawId, workId);
+        if (stripped.Length > 0 && byId.ContainsKey(stripped)) return stripped;
+        string slug = TryNormalizeSlug(stripped, workId);
+        if (slug.Length > 0 && byId.ContainsKey(slug)) return slug;
+        if (stripped.Length > 0 && byNormName.TryGetValue(TextKey.Normalize(stripped), out var fromRaw) && fromRaw is not null)
+            return fromRaw;
+        if (!string.IsNullOrEmpty(name) && byNormName.TryGetValue(TextKey.Normalize(name), out var fromName) && fromName is not null)
+            return fromName;
+        return NormalizeNewSlug(stripped.Length > 0 ? stripped : name, workId);
+    }
+
+    private static string ResolveSceneryTargetId(string rawId, string name,
+        Dictionary<string, int> byId, Dictionary<string, string?> byNormName)
+    {
+        if (!string.IsNullOrEmpty(rawId) && byId.ContainsKey(rawId)) return rawId;
+        string slug = TryNormalizeSlug(rawId, null);
+        if (slug.Length > 0 && byId.ContainsKey(slug)) return slug;
+        if (!string.IsNullOrEmpty(rawId) && byNormName.TryGetValue(TextKey.Normalize(rawId), out var fromRaw) && fromRaw is not null)
+            return fromRaw;
+        if (!string.IsNullOrEmpty(name) && byNormName.TryGetValue(TextKey.Normalize(name), out var fromName) && fromName is not null)
+            return fromName;
+        return NormalizeNewSlug(!string.IsNullOrEmpty(rawId) ? rawId : name, null);
+    }
+
+    private static string ResolveWorkReference(string raw, Dictionary<string, string> remap,
+        Dictionary<string, int> byId, Dictionary<string, string?> byNormName)
+    {
+        string trimmed = (raw ?? "").Trim();
+        if (remap.TryGetValue(trimmed, out var remapped)) return remapped;
+        if (byId.ContainsKey(trimmed)) return trimmed;
+        string slug = TryNormalizeSlug(trimmed, null);
+        if (slug.Length > 0 && byId.ContainsKey(slug)) return slug;
+        if (byNormName.TryGetValue(TextKey.Normalize(trimmed), out var byName) && byName is not null)
+            return byName;
+        return slug.Length > 0 ? slug : trimmed;
+    }
+
+    private static string ResolveCharacterReference(string workId, string rawChar,
+        Dictionary<(string WorkId, string RawCharId), string> remap,
+        Dictionary<string, (HashSet<string> Ids, Dictionary<string, string?> ByName)> charsByWork)
+    {
+        string trimmed = StripWorkPrefix((rawChar ?? "").Trim(), workId);
+        if (remap.TryGetValue((workId, trimmed.ToLowerInvariant()), out var remapped)) return remapped;
+        if (remap.TryGetValue((workId, (rawChar ?? "").Trim().ToLowerInvariant()), out remapped)) return remapped;
+        if (charsByWork.TryGetValue(workId, out var lookup))
+        {
+            if (lookup.Ids.Contains(trimmed)) return trimmed;
+            string slug = TryNormalizeSlug(trimmed, workId);
+            if (slug.Length > 0 && lookup.Ids.Contains(slug)) return slug;
+            if (lookup.ByName.TryGetValue(TextKey.Normalize(trimmed), out var byName) && byName is not null)
+                return byName;
+            return slug.Length > 0 ? slug : trimmed;
+        }
+        return trimmed;
+    }
+
+    private static string ResolveSceneryReference(string raw, Dictionary<string, string> remap,
+        Dictionary<string, int> byId, Dictionary<string, string?> byNormName)
+    {
+        string trimmed = (raw ?? "").Trim();
+        if (remap.TryGetValue(trimmed, out var remapped)) return remapped;
+        if (byId.ContainsKey(trimmed)) return trimmed;
+        string slug = TryNormalizeSlug(trimmed, null);
+        if (slug.Length > 0 && byId.ContainsKey(slug)) return slug;
+        if (byNormName.TryGetValue(TextKey.Normalize(trimmed), out var byName) && byName is not null)
+            return byName;
+        return slug.Length > 0 ? slug : trimmed;
+    }
+
+    private static string StripWorkPrefix(string raw, string? workId)
+    {
+        string trimmed = (raw ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed)) return "";
+        if (!string.IsNullOrEmpty(workId) && trimmed.StartsWith(workId + "/", StringComparison.OrdinalIgnoreCase))
+            return trimmed[(workId.Length + 1)..].Trim();
+        int slash = trimmed.LastIndexOf('/');
+        return slash >= 0 && slash < trimmed.Length - 1 ? trimmed[(slash + 1)..].Trim() : trimmed;
+    }
+
+    private static string TryNormalizeSlug(string raw, string? stripWorkPrefix)
+    {
+        string input = stripWorkPrefix is not null ? StripWorkPrefix(raw, stripWorkPrefix) : (raw ?? "").Trim();
+        if (input.Length == 0) return "";
+        var sb = new StringBuilder(input.Length);
+        bool prevDash = false;
+        foreach (char ch in input.ToLowerInvariant())
+        {
+            if (ch is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_')
+            {
+                sb.Append(ch);
+                prevDash = false;
+            }
+            else if (ch is '-' or ' ' or '.' or '/' or ':')
+            {
+                if (sb.Length > 0 && !prevDash)
+                {
+                    sb.Append('-');
+                    prevDash = true;
+                }
+            }
+        }
+        string slug = sb.ToString().Trim('-', '_');
+        if (slug.Length > 80) slug = slug[..80].TrimEnd('-', '_');
+        return ValidIdPattern.IsMatch(slug) ? slug : "";
+    }
+
+    private static string NormalizeNewSlug(string raw, string? stripWorkPrefix)
+    {
+        string slug = TryNormalizeSlug(raw, stripWorkPrefix);
+        if (slug.Length > 0) return slug;
+        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes((raw ?? "").Trim()))).ToLowerInvariant();
+        return "r-" + hash[..10];
+    }
+
+    private static ItemLabels MergeItemLabels(ItemLabels prev, ItemLabels patch)
+    {
+        var workIds = (prev.WorkIds ?? []).Concat(patch.WorkIds ?? []).Distinct(StringComparer.Ordinal).ToArray();
+        var chars = DeduplicateCharacterRefs((prev.Characters ?? []).Concat(patch.Characters ?? []));
+        var sceneryIds = (prev.SceneryIds ?? []).Concat(patch.SceneryIds ?? []).Distinct(StringComparer.Ordinal).ToArray();
+        var customTags = (prev.CustomTags ?? []).Concat(patch.CustomTags ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+        Dictionary<string, string>? workEvidence = null;
+        if (prev.WorkEvidence is { Count: > 0 } || patch.WorkEvidence is { Count: > 0 })
+        {
+            workEvidence = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (k, v) in prev.WorkEvidence ?? []) workEvidence[k] = v;
+            foreach (var (k, v) in patch.WorkEvidence ?? []) workEvidence[k] = v;
+        }
+
+        return new ItemLabels(
+            workIds.Length > 0 ? workIds : null,
+            chars.Length > 0 ? chars : null,
+            sceneryIds.Length > 0 ? sceneryIds : null,
+            customTags.Length > 0 ? customTags : null,
+            patch.Vision ?? prev.Vision,
+            workEvidence,
+            patch.ReplaceTitleWorksAndCharacters ?? prev.ReplaceTitleWorksAndCharacters);
+    }
+
+    private static CharacterReference[] DeduplicateCharacterRefs(IEnumerable<CharacterReference> refs) =>
+        refs.GroupBy(r => (r.WorkId, r.CharacterId))
+            .Select(group => group.LastOrDefault(r => !string.IsNullOrWhiteSpace(r.Evidence)) ?? group.Last())
+            .ToArray();
+
+    private static string TrimText(string value, int maxLen)
+    {
+        string t = value.Trim();
+        return t.Length > maxLen ? t[..maxLen].TrimEnd() : t;
+    }
+
+    private static bool SequenceEqualIgnoreCase(string[]? left, string[]? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null || left.Length != right.Length) return false;
+        for (int i = 0; i < left.Length; i++)
+            if (!string.Equals(left[i], right[i], StringComparison.OrdinalIgnoreCase)) return false;
+        return true;
+    }
+}

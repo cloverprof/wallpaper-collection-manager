@@ -511,7 +511,7 @@ public sealed partial class MainPage
 
     private async void ClassificationImport_Click(object sender, RoutedEventArgs e)
     {
-        if (_editingClassification || _workshopLookup is not null || ViewModel.IsLoading) return;
+        if (_editingClassification || _workshopLookup is not null || ViewModel.IsLoading || XamlRoot is null) return;
         _editingClassification = true;
         try
         {
@@ -521,18 +521,82 @@ public sealed partial class MainPage
             var file = await picker.PickSingleFileAsync();
             if (file is null) return;
             string json = await Task.Run(() => ClassificationStore.ReadRuleText(file.Path));
-            var rules = await Task.Run(() => ClassificationRules.Parse(json));
+            var patchSummary = await Task.Run(() => ViewModel.PreviewRulePatch(json));
+
+            ClassificationRules? fullRules = null;
+            try { fullRules = await Task.Run(() => ClassificationRules.Parse(json)); }
+            catch (Exception ex) when (IsClassificationError(ex)) { }
+
+            string summaryText = FormatPatchSummary(patchSummary);
+            if (fullRules is not null)
+                summaryText += "\n" + UiText.Format($"（完整文件内容：共 {fullRules.Works?.Length ?? 0} 个作品、{fullRules.Scenery?.Length ?? 0} 个景色、{fullRules.Items?.Count ?? 0} 条单张归类）");
+
             var dialog = new ContentDialog
             {
-                Title = UiText.Get("应用导入规则"), XamlRoot = XamlRoot,
-                Content = UiText.Format($"文件含 {rules.Works?.Length ?? 0} 个作品、{rules.Scenery?.Length ?? 0} 个景色规则，")
-                    + UiText.Format($"以及 {rules.Items?.Count ?? 0} 条指定归类。应用后会保留上一版规则备份。"),
-                PrimaryButtonText = UiText.Get("应用规则"), CloseButtonText = UiText.Get("取消")
+                Title = UiText.Get("应用导入规则"),
+                XamlRoot = XamlRoot,
+                Content = new TextBlock { Text = summaryText, TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = UiText.Get("增量合并（推荐）"),
+                SecondaryButtonText = fullRules is not null ? UiText.Get("全量替换") : null,
+                CloseButtonText = UiText.Get("取消"),
+                DefaultButton = ContentDialogButton.Primary
             };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary) await ApplyImportedRulesAsync(json);
+            var choice = await dialog.ShowAsync();
+            if (choice == ContentDialogResult.Primary)
+                await ApplyMergedRulesAsync(json);
+            else if (choice == ContentDialogResult.Secondary && fullRules is not null)
+                await ApplyImportedRulesAsync(json);
         }
         catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"导入失败。{ex.Message}")); }
         finally { _editingClassification = false; }
+    }
+
+    private async void ClassificationPasteMerge_Click(object sender, RoutedEventArgs e)
+    {
+        if (_editingClassification || _workshopLookup is not null || ViewModel.IsLoading || XamlRoot is null) return;
+        _editingClassification = true;
+        try
+        {
+            var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+            if (!content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text))
+            {
+                ShowClassificationNotice(UiText.Get("剪贴板中没有文本。请先复制 AI 输出的 JSON。"));
+                return;
+            }
+            string rawText = await content.GetTextAsync();
+            if (string.IsNullOrWhiteSpace(rawText))
+            {
+                ShowClassificationNotice(UiText.Get("剪贴板中没有文本。请先复制 AI 输出的 JSON。"));
+                return;
+            }
+            var patchSummary = await Task.Run(() => ViewModel.PreviewRulePatch(rawText));
+            var dialog = new ContentDialog
+            {
+                Title = UiText.Get("合并剪贴板中的 AI 规则"),
+                XamlRoot = XamlRoot,
+                Content = new TextBlock { Text = FormatPatchSummary(patchSummary), TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = UiText.Get("合并应用"),
+                CloseButtonText = UiText.Get("取消"),
+                DefaultButton = ContentDialogButton.Primary
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+                await ApplyMergedRulesAsync(rawText);
+        }
+        catch (Exception ex) when (IsClassificationError(ex) || ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            ShowClassificationNotice(UiText.Format($"合并失败。{ex.Message}"));
+        }
+        finally { _editingClassification = false; }
+    }
+
+    private static string FormatPatchSummary(PatchMergeSummary summary) =>
+        UiText.Format($"将增量合并：新增作品 {summary.AddedWorks:N0} 个、扩充作品 {summary.UpdatedWorks:N0} 个、新增角色 {summary.AddedCharacters:N0} 个、新增景色 {summary.AddedScenery:N0} 个、更新单张归类 {summary.UpsertedItems:N0} 条。未提及的旧规则与手动标签都会保留，并自动备份上一版。");
+
+    private async Task ApplyMergedRulesAsync(string rawText)
+    {
+        var summary = await ViewModel.MergeClassificationRulesAsync(rawText);
+        UpdateUI();
+        ShowClassificationNotice(UiText.Format($"已增量合并：+{summary.AddedWorks:N0} 作品、+{summary.AddedCharacters:N0} 角色、{summary.UpsertedItems:N0} 条归类，壁纸已重新分类。"));
     }
 
     private async Task ApplyImportedRulesAsync(string json)
@@ -544,30 +608,95 @@ public sealed partial class MainPage
 
     private async void ClassificationExport_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.IsLoading) return;
+        if (ViewModel.IsLoading || XamlRoot is null) return;
         try
         {
-            bool currentResults = false;
-            if (ViewModel.Wallpapers.Count > 0 && ViewModel.Wallpapers.Count < ViewModel.LibraryCount)
+            bool hasFilter = ViewModel.Wallpapers.Count > 0 && ViewModel.Wallpapers.Count < ViewModel.LibraryCount;
+            var scopeBox = new ComboBox
             {
-                var scope = new ContentDialog
+                Header = UiText.Get("导出范围"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                ItemsSource = hasFilter
+                    ? new[]
+                    {
+                        UiText.Format($"当前筛选结果（{ViewModel.Wallpapers.Count:N0} 张，推荐）"),
+                        UiText.Format($"整个壁纸库（{ViewModel.LibraryCount:N0} 张）")
+                    }
+                    : new[] { UiText.Format($"整个壁纸库（{ViewModel.LibraryCount:N0} 张）") },
+                SelectedIndex = 0
+            };
+            var formatBox = new ComboBox
+            {
+                Header = UiText.Get("导出格式（按你的 AI 选择）"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                ItemsSource = new[]
                 {
-                    Title = UiText.Get("选择导出范围"), XamlRoot = XamlRoot,
-                    Content = UiText.Format($"当前范围有 {ViewModel.Wallpapers.Count:N0} 张壁纸。"),
-                    PrimaryButtonText = UiText.Get("导出当前结果"), SecondaryButtonText = UiText.Get("导出全库"), CloseButtonText = UiText.Get("取消")
-                };
-                var result = await scope.ShowAsync();
-                if (result == ContentDialogResult.None) return;
-                currentResults = result == ContentDialogResult.Primary;
-            }
+                    UiText.Get("省流紧凑 JSON（推荐 · 省 80%+ Token，适配 Agent 与文件上传）"),
+                    UiText.Get("网页聊天框分批提示包（每批 75 条 TXT · 适配 DeepSeek 等 8K 输出）"),
+                    UiText.Get("完整数据与全量规则 JSON（含全部历史单张归类）")
+                },
+                SelectedIndex = 0
+            };
+            var sheetsCheck = new CheckBox
+            {
+                Content = UiText.Get("同时导出编号预览拼图（每张 20 格 JPG，供看图 AI 识别无标题壁纸）"),
+                IsChecked = false
+            };
+            var body = new StackPanel { Spacing = 10 };
+            body.Children.Add(scopeBox);
+            body.Children.Add(formatBox);
+            body.Children.Add(sheetsCheck);
+
+            var optionsDialog = new ContentDialog
+            {
+                Title = UiText.Get("导出 AI 分类数据"),
+                XamlRoot = XamlRoot,
+                Content = body,
+                PrimaryButtonText = UiText.Get("下一步"),
+                CloseButtonText = UiText.Get("取消"),
+                DefaultButton = ContentDialogButton.Primary
+            };
+            FitBatchDialog(optionsDialog);
+            if (await optionsDialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+            bool currentResults = hasFilter && scopeBox.SelectedIndex == 0;
+            var format = formatBox.SelectedIndex switch
+            {
+                1 => AiExportFormat.ChatBatches,
+                2 => AiExportFormat.FullLegacyJson,
+                _ => AiExportFormat.CompactJson
+            };
+            bool exportSheets = sheetsCheck.IsChecked == true;
+
             var picker = new FileSavePicker { SuggestedFileName = "wallarchivist-classification-input" };
             picker.FileTypeChoices.Add(UiText.Get("分类数据"), new List<string> { ".json" });
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
             var file = await picker.PickSaveFileAsync();
             if (file is null) return;
-            await ViewModel.ExportClassificationDataAsync(file.Path, currentResults);
-            ShowClassificationNotice(UiText.Get("已导出标题、作者、类型、工坊标签及当前规则。"));
+
+            MainViewModel.AiExportSummary summary;
+            if (exportSheets)
+            {
+                summary = await ShowBatchProgressAsync(
+                    UiText.Get("导出 AI 分类数据"),
+                    UiText.Get("正在写入数据与预览拼图…"),
+                    (progress, token) => ViewModel.ExportClassificationDataAsync(file.Path, currentResults, format, exportSheets, progress, token));
+            }
+            else
+            {
+                summary = await ViewModel.ExportClassificationDataAsync(file.Path, currentResults, format, exportSheets);
+            }
+
+            string notice = (summary.BatchFiles, summary.ContactSheets) switch
+            {
+                (> 0, > 0) => UiText.Format($"已导出 {summary.EntryCount:N0} 条（含 {summary.BatchFiles:N0} 个分批提示包与 {summary.ContactSheets:N0} 张 20 格预览拼图）。"),
+                (> 0, 0) => UiText.Format($"已导出 {summary.EntryCount:N0} 条（含 {summary.BatchFiles:N0} 个聊天框分批提示包，直接复制给 AI 后点「从剪贴板合并」）。"),
+                (0, > 0) => UiText.Format($"已导出 {summary.EntryCount:N0} 条及 {summary.ContactSheets:N0} 张 20 格编号预览拼图。"),
+                _ => UiText.Format($"已导出 {summary.EntryCount:N0} 条 AI 分类数据。")
+            };
+            ShowClassificationNotice(notice);
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"导出失败。{ex.Message}")); }
     }
 

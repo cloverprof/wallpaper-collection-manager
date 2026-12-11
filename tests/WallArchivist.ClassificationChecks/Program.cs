@@ -555,6 +555,7 @@ finally
     tempProfile.Delete();
 }
 ClassificationReviewChecks.Run();
+AiClassificationWorkflowChecks.Run(Check);
 CheckEnglishTranslations();
 Console.WriteLine("Classification checks passed.");
 

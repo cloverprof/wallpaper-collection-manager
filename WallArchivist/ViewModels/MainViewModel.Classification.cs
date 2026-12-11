@@ -509,6 +509,8 @@ public partial class MainViewModel
     // Keep saved folder, cover, and filter keys from WallpaperDock profiles.
     private static string PreferenceKey(string label) => label == LocalFavoriteLabel ? "wallpaperdock 收藏" : TextKey.Normalize(label);
 
+    public sealed record AiExportSummary(int EntryCount, int BatchFiles, int ContactSheets, string? CompanionFolder);
+
     public async Task ImportClassificationRulesAsync(string json)
     {
         if (System.Text.Encoding.UTF8.GetByteCount(json) > ClassificationStore.MaxRuleBytes)
@@ -520,6 +522,27 @@ public partial class MainViewModel
             ClassificationNotice = null;
             SetClassificationFilters([]);
         });
+    }
+
+    public PatchMergeSummary PreviewRulePatch(string rawText)
+    {
+        if (System.Text.Encoding.UTF8.GetByteCount(rawText) > ClassificationStore.MaxRuleBytes)
+            throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
+        return _classificationRules.MergeWithPatch(rawText).Summary;
+    }
+
+    public async Task<PatchMergeSummary> MergeClassificationRulesAsync(string rawText)
+    {
+        if (System.Text.Encoding.UTF8.GetByteCount(rawText) > ClassificationStore.MaxRuleBytes)
+            throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
+        var (merged, summary) = await Task.Run(() => _classificationRules.MergeWithPatch(rawText));
+        await WithClassificationUpdateAsync(async () =>
+        {
+            await RebuildClassificationAsync(merged, _workshopCache, saveRules: true);
+            ClassificationNotice = null;
+            FilterWallpapers();
+        });
+        return summary;
     }
 
     internal async Task RenameClassificationCategoryAsync(FacetKey key, string newName, bool keepOldNameAsAlias)
@@ -610,14 +633,57 @@ public partial class MainViewModel
         return (authors.Length, authors.Count(id => !string.IsNullOrWhiteSpace(cache.Names.GetValueOrDefault(id))));
     }
 
-    public async Task ExportClassificationDataAsync(string filePath, bool currentResults)
+    public async Task<AiExportSummary> ExportClassificationDataAsync(
+        string filePath,
+        bool currentResults,
+        AiExportFormat format = AiExportFormat.CompactJson,
+        bool exportContactSheets = false,
+        IProgress<string>? progress = null,
+        CancellationToken cancellation = default)
     {
-        var inputs = (currentResults ? Wallpapers : _wallpapers)
+        var sourceWallpapers = (currentResults ? Wallpapers : _wallpapers)
             .Where(wallpaper => wallpaper.WorkshopId != null && wallpaper.ProjectJsonPath != null)
-            .Select(wallpaper => IndexInput(wallpaper, _workshopCache)).ToArray();
+            .ToArray();
+        var inputs = sourceWallpapers.Select(wallpaper => IndexInput(wallpaper, _workshopCache)).ToArray();
         var keywords = currentResults ? TitleKeywords.Collect(inputs.Select(item => TextKey.Normalize(item.Title)))
             : _classificationIndex?.FrequentKeywords ?? [];
-        await using var stream = File.Create(filePath);
-        await ClassificationExchange.WriteAsync(stream, inputs, keywords, _classificationRules);
+
+        int batchFiles = 0;
+        string? companionFolder = null;
+        switch (format)
+        {
+            case AiExportFormat.CompactJson:
+            {
+                await using var stream = File.Create(filePath);
+                await ClassificationExchange.WriteCompactAsync(stream, inputs, keywords, _classificationRules, _classificationIndex);
+                break;
+            }
+            case AiExportFormat.ChatBatches:
+            {
+                var (batchDir, count) = await ClassificationExchange.WriteChatBatchesAsync(
+                    filePath, inputs, keywords, _classificationRules, _classificationIndex);
+                batchFiles = count;
+                companionFolder = batchDir;
+                break;
+            }
+            default:
+            {
+                await using var stream = File.Create(filePath);
+                await ClassificationExchange.WriteAsync(stream, inputs, keywords, _classificationRules);
+                break;
+            }
+        }
+
+        int sheets = 0;
+        if (exportContactSheets && sourceWallpapers.Length > 0)
+        {
+            string parentDir = Path.GetDirectoryName(filePath) ?? ".";
+            string stem = Path.GetFileNameWithoutExtension(filePath);
+            string sheetsDir = Path.Combine(parentDir, $"{stem}-sheets");
+            sheets = await ContactSheetExporter.ExportSheetsAsync(sheetsDir, sourceWallpapers, progress, cancellation);
+            companionFolder ??= sheetsDir;
+        }
+
+        return new AiExportSummary(inputs.Length, batchFiles, sheets, companionFolder);
     }
 }

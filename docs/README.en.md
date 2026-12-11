@@ -27,7 +27,7 @@ The portable ZIP bundles the .NET 10 and Windows App SDK runtimes. [Supported Wi
 | Tag newly downloaded subscriptions or find missing characters | **Check subscriptions → Review tags**, **Missing character tags** |
 | Multi-select to tag, calculate total size, unsubscribe, or queue | **Multi-select**, **Wallpaper sets** |
 | Edit WallArchivist or Wallpaper Engine playlists | **Playlists**, **Playlists → Wallpaper Engine playlists** |
-| Export for AI classification, fetch creators, or back up settings | **Rules & data**, gear **Settings** menu |
+| Export for multi-AI classification, paste-merge, or back up | **Rules & data** (compact/batch/contact-sheet export, **Merge AI rules from clipboard…**), gear **Settings** |
 
 ### Multi-level folders, in-place rename & merge, and search
 
@@ -100,9 +100,10 @@ Open **Prefixes & naming** to automatically prepend helpful work/character conte
 
 ![WallArchivist sidebar in English filtered to Everyone (G), displaying real folder covers and compact controls](screenshots/sidebar.jpg)
 
-### AI rules and configuration backup
+### Multi-AI classification and configuration backup
 
-- **Bring your own AI or script.** Open **Rules & data → Export AI classification data…** to export Workshop IDs, titles, authors, types, Workshop tags, frequent keywords, and current rules for the whole library or current filter, then re-import the updated rules JSON via **Import classification rules…**. See the [AI classification guide](AI-Classification.md).
+- **Built for every AI workflow (web chatboxes to coding agents).** Open **Rules & data → Export AI classification data…** and pick from three modes: **Compact delta-ready JSON** (omits historical `rules.items` to save 80%+ tokens), **Web chat batch prompt pack** (generates Round-1 alias expansion + 75-item TXT batches for 8K-output web chats like DeepSeek), or **Full legacy JSON**. Optionally check **Also export numbered preview contact sheets (20/JPG)** so multimodal vision AIs can identify untitled wallpapers 20 at a time.
+- **One-click clipboard & delta merge.** Copy an AI's delta JSON reply and choose **Rules & data → Merge AI rules from clipboard…** (auto-strips Markdown code fences and normalizes common ID quirks), or use **Import classification rules…** in **Merge delta (recommended)** or **Replace all** mode without losing unmentioned rules or manual tag overrides. See the [AI classification guide](AI-Classification.md) for the 4-stage funnel and copy-ready prompts.
 - **Backup & portable profiles.** Export or restore full configuration backups from **Rules & data** or the settings menu. The default profile lives in `%LOCALAPPDATA%\WallArchivist`; pass `--profile "path"` or set `WALLARCHIVIST_DATA_DIRECTORY` for isolated profiles.
 
 ## Build and license

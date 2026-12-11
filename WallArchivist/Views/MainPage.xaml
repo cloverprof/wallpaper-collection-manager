@@ -153,6 +153,8 @@
                                                         ToolTipService.ToolTip="{StaticResource Text_OpenTheCurrentRulesToViewOr}" />
                                         <MenuFlyoutItem Text="{StaticResource Text_ImportClassificationRules}" Click="ClassificationImport_Click"
                                                         ToolTipService.ToolTip="{StaticResource Text_ChooseARulesJSONFileAndReview}" />
+                                        <MenuFlyoutItem Text="{StaticResource Text_PasteAndMergeAIRules}" Click="ClassificationPasteMerge_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_PasteDeltaRulesJSONFromClipboardAnd}" />
                                         <MenuFlyoutItem Text="{StaticResource Text_ExportAIClassificationData}" Click="ClassificationExport_Click"
                                                         ToolTipService.ToolTip="{StaticResource Text_SaveWorkshopTitlesTagsAndRulesFor}" />
                                         <MenuFlyoutItem x:Name="ClassificationRestoreHiddenAction" Text="{StaticResource Text_RestoreHiddenCategories}"
