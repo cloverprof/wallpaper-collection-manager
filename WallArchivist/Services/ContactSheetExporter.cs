@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using WallArchivist.Classification;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
 
@@ -37,6 +38,8 @@ internal static class ContactSheetExporter
     public static async Task<int> ExportSheetsAsync(
         string outputDirectory,
         IReadOnlyList<WallpaperInfo> wallpapers,
+        ClassificationRules? rules = null,
+        ClassificationIndex? index = null,
         IProgress<string>? progress = null,
         CancellationToken cancellation = default)
     {
@@ -50,6 +53,7 @@ internal static class ContactSheetExporter
         indexLines.AppendLine("# WallArchivist 20-Grid Preview Contact Sheets Index");
         indexLines.AppendLine("# Format: Sheet | Slot | WorkshopId | Title | Type | Author");
         indexLines.AppendLine();
+        var promptEntries = new List<(string SheetName, int Slot, string WorkshopId, string Title, string[]? MatchedWorks)>(items.Length);
 
         for (int sheetIndex = 0; sheetIndex < totalSheets; sheetIndex++)
         {
@@ -94,13 +98,31 @@ internal static class ContactSheetExporter
                 string safeTitle = (wp.Title ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim();
                 string safeAuthor = (wp.ProjectAuthor ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim();
                 indexLines.AppendLine($"{sheetName} | #{slot + 1:D2} | {wp.WorkshopId} | {safeTitle} | {wp.WallpaperType ?? ""} | {safeAuthor}");
+
+                string[]? matchedWorks = null;
+                if (index is not null && wp.ProjectJsonPath is { Length: > 0 } key)
+                {
+                    var ids = index.GetTags(key)
+                        .Where(t => t.Key.Kind == FacetKind.Work && t.Key.Id.Length > 0)
+                        .Select(t => t.Key.Id)
+                        .Distinct(StringComparer.Ordinal)
+                        .ToArray();
+                    if (ids.Length > 0) matchedWorks = ids;
+                }
+                promptEntries.Add((sheetName, slot + 1, wp.WorkshopId!, safeTitle, matchedWorks));
             }
 
             string outFile = Path.Combine(outputDirectory, sheetName);
             await SaveJpegAsync(outFile, canvas, SheetWidth, SheetHeight);
         }
 
-        await File.WriteAllTextAsync(Path.Combine(outputDirectory, "sheets-index.txt"), indexLines.ToString(), new UTF8Encoding(false), cancellation);
+        var utf8NoBom = new UTF8Encoding(false);
+        await File.WriteAllTextAsync(Path.Combine(outputDirectory, "sheets-index.txt"), indexLines.ToString(), utf8NoBom, cancellation);
+        if (rules is not null)
+        {
+            string promptText = ClassificationExchange.BuildVisionSheetsPromptFile(rules, promptEntries);
+            await File.WriteAllTextAsync(Path.Combine(outputDirectory, "00-vision-prompt.txt"), promptText, utf8NoBom, cancellation);
+        }
         return totalSheets;
     }
 

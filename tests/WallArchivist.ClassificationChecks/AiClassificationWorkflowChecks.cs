@@ -145,10 +145,116 @@ internal static class AiClassificationWorkflowChecks
                 && File.Exists(Path.Combine(batchDir, "batch-001.txt"))
                 && File.Exists(Path.Combine(batchDir, "batch-002.txt")),
                 "Chat batch exporter generates Round-1 alias pack and chunked batch files");
+
+            string batch1Text = File.ReadAllText(Path.Combine(batchDir, "batch-001.txt"));
+            check(batch1Text.Contains("【本批高相关作品与现有角色 ID（必须优先复用，严禁给同角色另起新 ID）】", StringComparison.Ordinal)
+                && batch1Text.Contains("new-jersey=新泽西", StringComparison.Ordinal),
+                "Batch prompt pre-screens and expands relevant work character rosters");
         }
         finally
         {
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
         }
+
+        // 4. v0.3.2 anti-poisoning, 1-char CJK requiresWork, bidirectional character alignment, and vision prompt tests
+        string guardPatch = """
+        {
+          "version": 1,
+          "works": [
+            {
+              "id": "azur-lane",
+              "name": "碧蓝航线",
+              "aliases": ["4K", "Live2D", "动态壁纸", "A", "舰B"],
+              "characters": [
+                {
+                  "id": "nj-duplicate",
+                  "name": "Black Dragon",
+                  "aliases": ["新泽西", "60FPS"]
+                },
+                {
+                  "id": "ying",
+                  "name": "影",
+                  "aliases": ["Shadow", "壁纸"]
+                }
+              ]
+            },
+            {
+              "id": "yuru-camp",
+              "name": "摇曳露营",
+              "aliases": ["Wallpaper", "Yuru Camp"],
+              "characters": [
+                {
+                  "id": "rin",
+                  "name": "凛",
+                  "aliases": ["Shima Rin", "HD"]
+                }
+              ]
+            },
+            {
+              "id": "topic-landscape",
+              "name": "风景景色",
+              "aliases": []
+            }
+          ],
+          "items": {
+            "40004": {
+              "workIds": ["azur-lane"],
+              "characters": [{ "workId": "azur-lane", "characterId": "nj-duplicate" }]
+            }
+          }
+        }
+        """;
+        var (guarded, guardSummary) = merged2.MergeWithPatch(guardPatch);
+        check(guardSummary.SkippedGenericAliases == 8,
+            $"MergeWithPatch filters generic poison aliases accurately (got {guardSummary.SkippedGenericAliases})");
+
+        var guardedAzur = guarded.Works!.Single(w => w.Id == "azur-lane");
+        check(guardedAzur.Aliases!.Contains("舰B")
+            && !guardedAzur.Aliases.Contains("4K")
+            && !guardedAzur.Aliases.Contains("Live2D")
+            && !guardedAzur.Aliases.Contains("动态壁纸")
+            && !guardedAzur.Aliases.Contains("A"),
+            "MergeWithPatch keeps valid work aliases while stripping poison aliases");
+        check(guardedAzur.Characters!.Count(c => c.Id == "new-jersey") == 1
+            && guardedAzur.Characters!.All(c => c.Id != "nj-duplicate")
+            && guardedAzur.Characters!.Single(c => c.Id == "new-jersey").Aliases!.Contains("Black Dragon")
+            && guarded.Items!["40004"].Characters!.Single().CharacterId == "new-jersey",
+            "MergeWithPatch aligns same-work character via patch alias matching existing primary name and remaps items");
+
+        var singleCharExistingWork = guardedAzur.Characters!.Single(c => c.Id == "ying");
+        var singleCharNewWork = guarded.Works!.Single(w => w.Id == "yuru-camp").Characters!.Single(c => c.Id == "rin");
+        check(singleCharExistingWork.RequiresWork && singleCharNewWork.RequiresWork,
+            "MergeWithPatch defaults 1-character CJK names to RequiresWork = true in both existing and new works");
+
+        // Pre-screening should detect relevant work from unconfirmed title text (not yet in matchedWorks) and skip topic-*
+        var prescreenInputs = new[]
+        {
+            new ClassificationInput("k3", "50005", "Shima Rin camping night", null, "Scene", [], [], "a3", "AuthorC")
+        };
+        string tmpDir2 = Path.Combine(Path.GetTempPath(), "wallarchivist-prescreen-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tmpDir2);
+            var (batchDir2, _) = ClassificationExchange.WriteChatBatchesAsync(
+                Path.Combine(tmpDir2, "export.json"), prescreenInputs, [], guarded, index: null, batchSize: 10).GetAwaiter().GetResult();
+            string batchText2 = File.ReadAllText(Path.Combine(batchDir2, "batch-001.txt"));
+            check(batchText2.Contains("yuru-camp (摇曳露营): rin=凛", StringComparison.Ordinal)
+                && !batchText2.Contains("- topic-landscape (", StringComparison.Ordinal),
+                "Batch pre-screening expands relevant works matched via character aliases and skips topic-* works");
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir2)) Directory.Delete(tmpDir2, recursive: true);
+        }
+
+        string visionPrompt = ClassificationExchange.BuildVisionSheetsPromptFile(guarded, [
+            ("sheet-001.jpg", 1, "40004", "Untitled 4K", ["azur-lane"]),
+            ("sheet-001.jpg", 2, "50005", "123456", null)
+        ]);
+        check(visionPrompt.Contains("=== sheet-001.jpg ===", StringComparison.Ordinal)
+            && visionPrompt.Contains("#01 | 40004 | Untitled 4K | work:azur-lane", StringComparison.Ordinal)
+            && visionPrompt.Contains("#02 | 50005 | 123456", StringComparison.Ordinal)
+            && visionPrompt.Contains("new-jersey=新泽西", StringComparison.Ordinal),
+            "BuildVisionSheetsPromptFile generates per-sheet lookup blocks and matched-work character rosters");
     }
 }

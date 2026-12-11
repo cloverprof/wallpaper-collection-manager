@@ -589,8 +589,13 @@ public sealed partial class MainPage
         finally { _editingClassification = false; }
     }
 
-    private static string FormatPatchSummary(PatchMergeSummary summary) =>
-        UiText.Format($"将增量合并：新增作品 {summary.AddedWorks:N0} 个、扩充作品 {summary.UpdatedWorks:N0} 个、新增角色 {summary.AddedCharacters:N0} 个、新增景色 {summary.AddedScenery:N0} 个、更新单张归类 {summary.UpsertedItems:N0} 条。未提及的旧规则与手动标签都会保留，并自动备份上一版。");
+    private static string FormatPatchSummary(PatchMergeSummary summary)
+    {
+        string text = UiText.Format($"将增量合并：新增作品 {summary.AddedWorks:N0} 个、扩充作品 {summary.UpdatedWorks:N0} 个、新增角色 {summary.AddedCharacters:N0} 个、新增景色 {summary.AddedScenery:N0} 个、更新单张归类 {summary.UpsertedItems:N0} 条。未提及的旧规则与手动标签都会保留，并自动备份上一版。");
+        if (summary.SkippedGenericAliases > 0)
+            text += "\n" + UiText.Format($"（已自动过滤 {summary.SkippedGenericAliases:N0} 个泛词别名）");
+        return text;
+    }
 
     private async Task ApplyMergedRulesAsync(string rawText)
     {
@@ -606,23 +611,82 @@ public sealed partial class MainPage
         ShowClassificationNotice(UiText.Get("规则已保存，壁纸已重新分类。"));
     }
 
+    private async void ClassificationOpenTutorial_Click(object sender, RoutedEventArgs e)
+    {
+        await OpenAiTutorialAsync();
+    }
+
+    private async Task OpenAiTutorialAsync()
+    {
+        try
+        {
+            string baseDir = AppContext.BaseDirectory;
+            string[] candidates =
+            [
+                Path.Combine(baseDir, "AI-Classification-Tutorial.md"),
+                Path.Combine(baseDir, "docs", "AI-Classification-Tutorial.md"),
+                Path.GetFullPath(Path.Combine(baseDir, "..", "docs", "AI-Classification-Tutorial.md"))
+            ];
+            string? localFile = candidates.FirstOrDefault(File.Exists);
+            if (localFile is not null)
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(localFile)
+                {
+                    UseShellExecute = true
+                });
+                return;
+            }
+            await Windows.System.Launcher.LaunchUriAsync(
+                new Uri("https://github.com/cloverprof/wallpaper-collection-manager/blob/main/docs/AI-Classification-Tutorial.md"));
+        }
+        catch (Exception ex) when (IsClassificationError(ex) || ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            ShowClassificationNotice(UiText.Format($"无法打开教程文件。{ex.Message}"));
+        }
+    }
+
+    private static void OpenExportDestination(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"")
+                {
+                    UseShellExecute = true
+                });
+                return;
+            }
+            WallpaperItem.OpenWallpaperLocation(path);
+        }
+        catch (Exception ex) when (IsClassificationError(ex) || ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+        }
+    }
+
     private async void ClassificationExport_Click(object sender, RoutedEventArgs e)
     {
         if (ViewModel.IsLoading || XamlRoot is null) return;
         try
         {
             bool hasFilter = ViewModel.Wallpapers.Count > 0 && ViewModel.Wallpapers.Count < ViewModel.LibraryCount;
+            var (unconfirmedCount, missingCharCount) = ViewModel.CountAiExportCandidates();
+
+            var scopeOptions = new List<(AiExportScope Scope, string Label)>();
+            if (hasFilter)
+                scopeOptions.Add((AiExportScope.CurrentFiltered, UiText.Format($"当前筛选结果（{ViewModel.Wallpapers.Count:N0} 张，推荐）")));
+            if (unconfirmedCount > 0)
+                scopeOptions.Add((AiExportScope.UnconfirmedWorksOnly, UiText.Format($"仅未确认作品（{unconfirmedCount:N0} 张 · 首轮最省 Token）")));
+            if (missingCharCount > 0)
+                scopeOptions.Add((AiExportScope.MissingCharactersInKnownWorks, UiText.Format($"已知作品但缺角色（{missingCharCount:N0} 张 · 第二轮补角色）")));
+            scopeOptions.Add((AiExportScope.EntireLibrary, UiText.Format($"整个壁纸库（{ViewModel.LibraryCount:N0} 张）")));
+
             var scopeBox = new ComboBox
             {
                 Header = UiText.Get("导出范围"),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                ItemsSource = hasFilter
-                    ? new[]
-                    {
-                        UiText.Format($"当前筛选结果（{ViewModel.Wallpapers.Count:N0} 张，推荐）"),
-                        UiText.Format($"整个壁纸库（{ViewModel.LibraryCount:N0} 张）")
-                    }
-                    : new[] { UiText.Format($"整个壁纸库（{ViewModel.LibraryCount:N0} 张）") },
+                ItemsSource = scopeOptions.Select(o => o.Label).ToArray(),
                 SelectedIndex = 0
             };
             var formatBox = new ComboBox
@@ -639,13 +703,27 @@ public sealed partial class MainPage
             };
             var sheetsCheck = new CheckBox
             {
-                Content = UiText.Get("同时导出编号预览拼图（每张 20 格 JPG，供看图 AI 识别无标题壁纸）"),
+                Content = UiText.Get("同时导出编号预览拼图（每张 20 格 JPG + 配套看图提示词）"),
                 IsChecked = false
             };
+            var openFolderCheck = new CheckBox
+            {
+                Content = UiText.Get("导出完成后打开所在文件夹"),
+                IsChecked = true
+            };
+            var tutorialLink = new HyperlinkButton
+            {
+                Content = UiText.Get("不知道选哪个？打开 AI 分类上手教程"),
+                Padding = new Thickness(0, 2, 0, 0)
+            };
+            tutorialLink.Click += async (_, _) => await OpenAiTutorialAsync();
+
             var body = new StackPanel { Spacing = 10 };
             body.Children.Add(scopeBox);
             body.Children.Add(formatBox);
             body.Children.Add(sheetsCheck);
+            body.Children.Add(openFolderCheck);
+            body.Children.Add(tutorialLink);
 
             var optionsDialog = new ContentDialog
             {
@@ -659,7 +737,7 @@ public sealed partial class MainPage
             FitBatchDialog(optionsDialog);
             if (await optionsDialog.ShowAsync() != ContentDialogResult.Primary) return;
 
-            bool currentResults = hasFilter && scopeBox.SelectedIndex == 0;
+            var scope = scopeOptions[Math.Clamp(scopeBox.SelectedIndex, 0, scopeOptions.Count - 1)].Scope;
             var format = formatBox.SelectedIndex switch
             {
                 1 => AiExportFormat.ChatBatches,
@@ -667,6 +745,7 @@ public sealed partial class MainPage
                 _ => AiExportFormat.CompactJson
             };
             bool exportSheets = sheetsCheck.IsChecked == true;
+            bool openAfterExport = openFolderCheck.IsChecked == true;
 
             var picker = new FileSavePicker { SuggestedFileName = "wallarchivist-classification-input" };
             picker.FileTypeChoices.Add(UiText.Get("分类数据"), new List<string> { ".json" });
@@ -680,12 +759,15 @@ public sealed partial class MainPage
                 summary = await ShowBatchProgressAsync(
                     UiText.Get("导出 AI 分类数据"),
                     UiText.Get("正在写入数据与预览拼图…"),
-                    (progress, token) => ViewModel.ExportClassificationDataAsync(file.Path, currentResults, format, exportSheets, progress, token));
+                    (progress, token) => ViewModel.ExportClassificationDataAsync(file.Path, scope, format, exportSheets, progress, token));
             }
             else
             {
-                summary = await ViewModel.ExportClassificationDataAsync(file.Path, currentResults, format, exportSheets);
+                summary = await ViewModel.ExportClassificationDataAsync(file.Path, scope, format, exportSheets);
             }
+
+            if (openAfterExport)
+                OpenExportDestination(summary.CompanionFolder ?? summary.ExportPath);
 
             string notice = (summary.BatchFiles, summary.ContactSheets) switch
             {

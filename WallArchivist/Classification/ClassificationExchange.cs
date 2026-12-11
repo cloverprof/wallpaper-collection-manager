@@ -12,6 +12,14 @@ public enum AiExportFormat
     FullLegacyJson
 }
 
+public enum AiExportScope
+{
+    CurrentFiltered,
+    UnconfirmedWorksOnly,
+    MissingCharactersInKnownWorks,
+    EntireLibrary
+}
+
 internal static class ClassificationExchange
 {
     private static readonly JsonSerializerOptions CompactJsonOptions = new(JsonSerializerDefaults.Web)
@@ -158,14 +166,12 @@ internal static class ClassificationExchange
             sb.AppendLine("6. 格式：{\"version\":1,\"works\":[...],\"items\":{\"工坊ID\":{\"workIds\":[\"work-id\"],\"characters\":[{\"workId\":\"work-id\",\"characterId\":\"char-id\"}],\"sceneryIds\":[\"rain\"]}}}");
             sb.AppendLine();
 
-            var relevantWorks = slice
-                .SelectMany(item => ResolveMatchedWorkIds(item, index) ?? [])
-                .Distinct(StringComparer.Ordinal)
-                .ToHashSet(StringComparer.Ordinal);
+            var relevantWorks = SelectRelevantWorksForBatch(slice, rules, index, maxExpanded: 25);
+            var relevantIds = relevantWorks.Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
             if (relevantWorks.Count > 0)
             {
-                sb.AppendLine("【本批已命中作品的现有角色 ID（优先复用）】");
-                foreach (var w in (rules.Works ?? []).Where(w => relevantWorks.Contains(w.Id)))
+                sb.AppendLine("【本批高相关作品与现有角色 ID（必须优先复用，严禁给同角色另起新 ID）】");
+                foreach (var w in relevantWorks)
                 {
                     string chars = w.Characters is { Length: > 0 }
                         ? string.Join(", ", w.Characters.Select(c => $"{c.Id}={c.Name}"))
@@ -175,8 +181,8 @@ internal static class ClassificationExchange
                 sb.AppendLine();
             }
 
-            sb.AppendLine("【已有作品 ID 参考】");
-            AppendCompactCatalog(sb, rules, includeCharacters: false);
+            sb.AppendLine(relevantWorks.Count > 0 ? "【其余已有作品 ID 参考】" : "【已有作品 ID 参考】");
+            AppendCompactCatalog(sb, rules, includeCharacters: false, excludeWorkIds: relevantIds);
             sb.AppendLine();
             sb.AppendLine("【已有景色 ID 参考】");
             sb.AppendLine(string.Join(" | ", (rules.Scenery ?? []).Select(s => $"{s.Id}={s.Name}")));
@@ -200,6 +206,147 @@ internal static class ClassificationExchange
         return (batchDir, batchCount);
     }
 
+    public static string BuildVisionSheetsPromptFile(
+        ClassificationRules rules,
+        IReadOnlyList<(string SheetName, int Slot, string WorkshopId, string Title, string[]? MatchedWorks)> entries)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("# WallArchivist 20 格预览拼图看图分类提示词（直接复制给看图 AI）");
+        sb.AppendLine("# 用法：每次上传 1-2 张 sheet-00X.jpg，复制下方【通用指令】+ 对应那一页的【sheet-00X.jpg 编号对照表】发给 ChatGPT / Gemini / Claude / 通义千问 / 豆包等看图 AI。");
+        sb.AppendLine("# 拿到 AI 返回的 ```json 代码块后，复制代码块，回 WallArchivist 点【规则与数据 → 从剪贴板合并 AI 规则…】。");
+        sb.AppendLine();
+        sb.AppendLine("=== 【通用指令（每次发送时一起复制）】 ===");
+        sb.AppendLine("你是 WallArchivist 壁纸看图分类助手。我会发给你若干张 4x5 共 20 格的壁纸预览拼图，每格顶部标有 `#序号  工坊ID`（与下方对照表一一对应）。");
+        sb.AppendLine("请逐格观察画面内容，结合下方标题与已有规则目录，只输出一个纯 JSON 增量补丁（放在 ```json 代码块内）：");
+        sb.AppendLine("1. 优先复用下方目录中已有的 workId / characterId / sceneryId；严禁给已存在作品或角色另起新 ID。");
+        sb.AppendLine("2. 引用已有规则时不要在 works 里重复抄写旧定义；仅把【新增的作品/角色】放进 works，并把单张结果放进 items（键必须是纯数字工坊 ID）。");
+        sb.AppendLine("3. 所有 id 仅限小写字母、数字、连字符 - 或下划线 _（正则 ^[a-z0-9][a-z0-9_-]{0,79}$）；易重名的单字角色名加 \"requiresWork\": true。");
+        sb.AppendLine("4. 一眼能认出的画面请省略 workEvidence / evidence / vision 以节省 Token；看不清或拿不准角色的格子【禁止瞎猜】，可仅标景色（sceneryIds）或用通用占位作品（topic-landscape / topic-anime-characters / topic-desktop-tools），也可直接跳过。");
+        sb.AppendLine("5. 同一拼图里如果多格属于同一已知作品但画风模糊，可先合并比对再归类。");
+        sb.AppendLine("6. 格式：{\"version\":1,\"works\":[...],\"items\":{\"工坊ID\":{\"workIds\":[\"work-id\"],\"characters\":[{\"workId\":\"work-id\",\"characterId\":\"char-id\"}],\"sceneryIds\":[\"rain\"]}}}");
+        sb.AppendLine();
+        sb.AppendLine("【现有作品 ID 简目】");
+        AppendCompactCatalog(sb, rules, includeCharacters: false);
+        sb.AppendLine();
+        sb.AppendLine("【现有景色 ID 简目】");
+        sb.AppendLine(string.Join(" | ", (rules.Scenery ?? []).Select(s => $"{s.Id}={s.Name}")));
+        sb.AppendLine();
+
+        var workById = (rules.Works ?? []).ToDictionary(w => w.Id, StringComparer.Ordinal);
+        foreach (var group in entries.GroupBy(e => e.SheetName, StringComparer.Ordinal))
+        {
+            sb.AppendLine($"=== {group.Key} ===");
+            var sheetWorks = group
+                .SelectMany(e => e.MatchedWorks ?? [])
+                .Where(id => !id.StartsWith("topic-", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.Ordinal)
+                .Select(id => workById.GetValueOrDefault(id))
+                .OfType<WorkRule>()
+                .Where(w => w.Characters is { Length: > 0 })
+                .Take(12)
+                .ToArray();
+            if (sheetWorks.Length > 0)
+            {
+                sb.AppendLine("【本页已命中作品的角色 ID（优先复用）】");
+                foreach (var w in sheetWorks)
+                    sb.AppendLine($"- {w.Id} ({w.Name}): {string.Join(", ", w.Characters!.Select(c => $"{c.Id}={c.Name}"))}");
+            }
+            foreach (var entry in group)
+            {
+                sb.Append($"#{entry.Slot:D2} | {entry.WorkshopId} | {SanitizeLine(entry.Title)}");
+                if (entry.MatchedWorks is { Length: > 0 })
+                    sb.Append(" | work:").Append(string.Join(",", entry.MatchedWorks));
+                sb.AppendLine();
+            }
+            sb.AppendLine();
+        }
+        return sb.ToString();
+    }
+
+    private static List<WorkRule> SelectRelevantWorksForBatch(
+        IReadOnlyList<ClassificationInput> slice,
+        ClassificationRules rules,
+        ClassificationIndex? index,
+        int maxExpanded = 25)
+    {
+        var works = rules.Works ?? [];
+        if (works.Length == 0 || slice.Count == 0) return [];
+
+        var matchedWorkIds = slice
+            .SelectMany(item => ResolveMatchedWorkIds(item, index) ?? [])
+            .ToHashSet(StringComparer.Ordinal);
+
+        var normalizedTexts = slice
+            .Select(item =>
+            {
+                string joined = item.WorkshopTags is { Count: > 0 }
+                    ? item.Title + " " + string.Join(' ', item.WorkshopTags)
+                    : item.Title;
+                return TextKey.Normalize(joined);
+            })
+            .Where(t => t.Length > 0)
+            .ToArray();
+
+        var scored = new List<(WorkRule Work, int Score)>();
+        foreach (var work in works)
+        {
+            if (work.Id.StartsWith("topic-", StringComparison.OrdinalIgnoreCase)) continue;
+            int score = 0;
+            if (matchedWorkIds.Contains(work.Id)) score += 1000;
+
+            if (MatchesAnyNormalizedTerm(normalizedTexts, work.Name, work.Aliases, minTermLen: 2, wholeWords: false))
+                score += 500;
+
+            bool charMatched = false;
+            foreach (var ch in work.Characters ?? [])
+            {
+                if (MatchesAnyNormalizedTerm(normalizedTexts, ch.Name, ch.Aliases, minTermLen: 2, wholeWords: ch.MatchWholeWords))
+                {
+                    charMatched = true;
+                    break;
+                }
+            }
+            if (charMatched) score += 300;
+
+            if (score > 0)
+                scored.Add((work, score + Math.Min(work.Characters?.Length ?? 0, 50)));
+        }
+
+        return scored
+            .OrderByDescending(entry => entry.Score)
+            .ThenBy(entry => entry.Work.Id, StringComparer.Ordinal)
+            .Take(maxExpanded)
+            .Select(entry => entry.Work)
+            .ToList();
+    }
+
+    private static bool MatchesAnyNormalizedTerm(
+        string[] texts,
+        string? primaryName,
+        string[]? aliases,
+        int minTermLen,
+        bool wholeWords)
+    {
+        if (texts.Length == 0) return false;
+        if (MatchesTermList(texts, primaryName, minTermLen, wholeWords)) return true;
+        foreach (string alias in aliases ?? [])
+        {
+            if (MatchesTermList(texts, alias, minTermLen, wholeWords)) return true;
+        }
+        return false;
+    }
+
+    private static bool MatchesTermList(string[] texts, string? rawTerm, int minTermLen, bool wholeWords)
+    {
+        string norm = TextKey.Normalize(rawTerm);
+        if (norm.Length < minTermLen) return false;
+        foreach (string text in texts)
+        {
+            if (TextKey.ContainsTerm(text, norm, wholeWords)) return true;
+        }
+        return false;
+    }
+
     private static string[]? ResolveMatchedWorkIds(ClassificationInput item, ClassificationIndex? index)
     {
         if (index is null) return null;
@@ -211,9 +358,11 @@ internal static class ClassificationExchange
         return ids.Length > 0 ? ids : null;
     }
 
-    private static void AppendCompactCatalog(StringBuilder sb, ClassificationRules rules, bool includeCharacters)
+    private static void AppendCompactCatalog(StringBuilder sb, ClassificationRules rules, bool includeCharacters, HashSet<string>? excludeWorkIds = null)
     {
-        var works = rules.Works ?? [];
+        var works = (rules.Works ?? [])
+            .Where(w => excludeWorkIds is null || !excludeWorkIds.Contains(w.Id))
+            .ToArray();
         if (works.Length == 0)
         {
             sb.AppendLine("(空)");

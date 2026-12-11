@@ -12,7 +12,8 @@ public sealed record PatchMergeSummary(
     int UpdatedWorks,
     int AddedCharacters,
     int AddedScenery,
-    int UpsertedItems)
+    int UpsertedItems,
+    int SkippedGenericAliases = 0)
 {
     public bool HasChanges => AddedWorks + UpdatedWorks + AddedCharacters + AddedScenery + UpsertedItems > 0;
 }
@@ -21,6 +22,13 @@ public sealed partial record ClassificationRules
 {
     private static readonly Regex ValidIdPattern = new(@"\A[a-z0-9][a-z0-9_-]{0,79}\z", RegexOptions.Compiled);
     private static readonly Regex CodeFencePattern = new(@"```(?:json|jsonc)?\s*(\{[\s\S]*?\})\s*```", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly HashSet<string> PoisonWorkAndCharacterAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "4k", "2k", "8k", "1080p", "720p", "60fps", "120fps", "30fps", "hdr", "uhd", "hd",
+        "live2d", "l2d", "wallpaper", "wallpapers", "wallpaper engine", "dynamic", "animated",
+        "anime", "game", "cg", "mv", "ost", "bgm", "scene", "video", "web",
+        "壁纸", "动态", "动态壁纸", "高清", "超清", "竖屏", "横屏", "宽屏", "带鱼屏", "双屏", "音频响应"
+    };
 
     public (ClassificationRules Rules, PatchMergeSummary Summary) MergeWithPatch(string rawText)
     {
@@ -53,7 +61,7 @@ public sealed partial record ClassificationRules
         var charIdRemap = new Dictionary<(string WorkId, string RawCharId), string>();
         var sceneryIdRemap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        int addedWorks = 0, updatedWorks = 0, addedCharacters = 0, addedScenery = 0;
+        int addedWorks = 0, updatedWorks = 0, addedCharacters = 0, addedScenery = 0, skippedGenericAliases = 0;
 
         foreach (var patchWork in patch.Works ?? [])
         {
@@ -71,9 +79,10 @@ public sealed partial record ClassificationRules
                 var current = works[existingIdx];
                 bool workModified = false;
 
-                var extraWorkAliases = new List<string>(patchWork.Aliases ?? []);
+                var extraWorkAliases = FilterSafeAliases(patchWork.Aliases, ref skippedGenericAliases);
                 if (!string.IsNullOrEmpty(patchWorkName)
-                    && !string.Equals(patchWorkName, current.Name, StringComparison.OrdinalIgnoreCase))
+                    && !string.Equals(patchWorkName, current.Name, StringComparison.OrdinalIgnoreCase)
+                    && !IsPoisonAlias(patchWorkName))
                     extraWorkAliases.Add(patchWorkName);
 
                 var mergedAliases = MergeAliases(current.Aliases, extraWorkAliases, current.Name);
@@ -83,10 +92,12 @@ public sealed partial record ClassificationRules
                 var chars = (current.Characters ?? []).ToList();
                 var charIndexById = new Dictionary<string, int>(StringComparer.Ordinal);
                 var charIdByName = new Dictionary<string, string?>(StringComparer.Ordinal);
+                var charIdByPrimaryName = new Dictionary<string, string?>(StringComparer.Ordinal);
                 for (int ci = 0; ci < chars.Count; ci++)
                 {
                     charIndexById[chars[ci].Id] = ci;
                     RegisterUnambiguous(charIdByName, chars[ci].Name, chars[ci].Id);
+                    RegisterUnambiguous(charIdByPrimaryName, chars[ci].Name, chars[ci].Id);
                     foreach (string a in chars[ci].Aliases ?? [])
                         RegisterUnambiguous(charIdByName, a, chars[ci].Id);
                 }
@@ -98,16 +109,18 @@ public sealed partial record ClassificationRules
                     string patchCharName = (patchChar.Name ?? "").Trim();
                     if (string.IsNullOrEmpty(rawCharId) && string.IsNullOrEmpty(patchCharName)) continue;
 
-                    string resolvedCharId = ResolveCharacterTargetId(rawCharId, patchCharName, resolvedWorkId, charIndexById, charIdByName);
+                    string resolvedCharId = ResolveCharacterTargetId(
+                        rawCharId, patchCharName, patchChar.Aliases, resolvedWorkId, charIndexById, charIdByName, charIdByPrimaryName);
                     if (!string.IsNullOrEmpty(rawCharId)) charIdRemap[(resolvedWorkId, rawCharId.ToLowerInvariant())] = resolvedCharId;
                     if (!string.IsNullOrEmpty(patchCharName)) charIdRemap[(resolvedWorkId, patchCharName.ToLowerInvariant())] = resolvedCharId;
 
                     if (charIndexById.TryGetValue(resolvedCharId, out int ci))
                     {
                         var curChar = chars[ci];
-                        var extraCharAliases = new List<string>(patchChar.Aliases ?? []);
+                        var extraCharAliases = FilterSafeAliases(patchChar.Aliases, ref skippedGenericAliases);
                         if (!string.IsNullOrEmpty(patchCharName)
-                            && !string.Equals(patchCharName, curChar.Name, StringComparison.OrdinalIgnoreCase))
+                            && !string.Equals(patchCharName, curChar.Name, StringComparison.OrdinalIgnoreCase)
+                            && !IsPoisonAlias(patchCharName))
                             extraCharAliases.Add(patchCharName);
                         var mergedCharAliases = MergeAliases(curChar.Aliases, extraCharAliases, curChar.Name);
                         bool reqWork = curChar.RequiresWork || patchChar.RequiresWork;
@@ -125,21 +138,29 @@ public sealed partial record ClassificationRules
                                 MatchWholeWords = wholeWords,
                                 MatchTitle = matchTitle
                             };
+                            foreach (string a in mergedCharAliases ?? [])
+                                RegisterUnambiguous(charIdByName, a, curChar.Id);
                             workModified = true;
                         }
                     }
                     else
                     {
                         string displayName = !string.IsNullOrEmpty(patchCharName) ? patchCharName : resolvedCharId;
+                        var safeCharAliases = FilterSafeAliases(patchChar.Aliases, ref skippedGenericAliases);
+                        bool requiresWork = patchChar.RequiresWork
+                            || (!patchChar.MatchWholeWords && TextKey.Normalize(displayName).Length == 1);
                         var newChar = new CharacterRule(
                             resolvedCharId,
                             displayName,
-                            MergeAliases(null, patchChar.Aliases ?? [], displayName),
-                            patchChar.RequiresWork,
+                            MergeAliases(null, safeCharAliases, displayName),
+                            requiresWork,
                             patchChar.MatchWholeWords,
                             patchChar.MatchTitle);
                         charIndexById[resolvedCharId] = chars.Count;
                         RegisterUnambiguous(charIdByName, newChar.Name, newChar.Id);
+                        RegisterUnambiguous(charIdByPrimaryName, newChar.Name, newChar.Id);
+                        foreach (string a in newChar.Aliases ?? [])
+                            RegisterUnambiguous(charIdByName, a, newChar.Id);
                         chars.Add(newChar);
                         addedCharacters++;
                         workModified = true;
@@ -159,6 +180,7 @@ public sealed partial record ClassificationRules
             else
             {
                 string displayName = !string.IsNullOrEmpty(patchWorkName) ? patchWorkName : resolvedWorkId;
+                var safeWorkAliases = FilterSafeAliases(patchWork.Aliases, ref skippedGenericAliases);
                 var newChars = new List<CharacterRule>();
                 var seenCharIds = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var patchChar in patchWork.Characters ?? [])
@@ -174,11 +196,14 @@ public sealed partial record ClassificationRules
                     if (!string.IsNullOrEmpty(patchCharName)) charIdRemap[(resolvedWorkId, patchCharName.ToLowerInvariant())] = cSlug;
 
                     string cName = !string.IsNullOrEmpty(patchCharName) ? patchCharName : cSlug;
+                    var safeCharAliases = FilterSafeAliases(patchChar.Aliases, ref skippedGenericAliases);
+                    bool requiresWork = patchChar.RequiresWork
+                        || (!patchChar.MatchWholeWords && TextKey.Normalize(cName).Length == 1);
                     newChars.Add(new CharacterRule(
                         cSlug,
                         cName,
-                        MergeAliases(null, patchChar.Aliases ?? [], cName),
-                        patchChar.RequiresWork,
+                        MergeAliases(null, safeCharAliases, cName),
+                        requiresWork,
                         patchChar.MatchWholeWords,
                         patchChar.MatchTitle));
                     addedCharacters++;
@@ -187,7 +212,7 @@ public sealed partial record ClassificationRules
                 var newWork = new WorkRule(
                     resolvedWorkId,
                     displayName,
-                    MergeAliases(null, patchWork.Aliases ?? [], displayName),
+                    MergeAliases(null, safeWorkAliases, displayName),
                     newChars.Count > 0 ? newChars.ToArray() : null);
                 workIndexById[resolvedWorkId] = works.Count;
                 RegisterUnambiguous(workIdByNormalizedName, newWork.Name, newWork.Id);
@@ -350,7 +375,32 @@ public sealed partial record ClassificationRules
             items.Count > 0 ? items : null);
 
         var validated = Parse(mergedRules.ToJson());
-        return (validated, new PatchMergeSummary(addedWorks, updatedWorks, addedCharacters, addedScenery, upsertedItems));
+        return (validated, new PatchMergeSummary(addedWorks, updatedWorks, addedCharacters, addedScenery, upsertedItems, skippedGenericAliases));
+    }
+
+    private static bool IsPoisonAlias(string? candidate)
+    {
+        string norm = TextKey.Normalize(candidate);
+        if (norm.Length == 0) return false;
+        if (norm.Length == 1 && char.IsAsciiLetterOrDigit(norm[0])) return true;
+        return PoisonWorkAndCharacterAliases.Contains(norm);
+    }
+
+    private static List<string> FilterSafeAliases(IEnumerable<string>? candidates, ref int skippedGenericAliases)
+    {
+        var result = new List<string>();
+        if (candidates is null) return result;
+        foreach (string raw in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            if (IsPoisonAlias(raw))
+            {
+                skippedGenericAliases++;
+                continue;
+            }
+            result.Add(raw);
+        }
+        return result;
     }
 
     private static string ExtractJsonPayload(string raw)
@@ -440,8 +490,8 @@ public sealed partial record ClassificationRules
         return NormalizeNewSlug(!string.IsNullOrEmpty(rawId) ? rawId : name, null);
     }
 
-    private static string ResolveCharacterTargetId(string rawId, string name, string workId,
-        Dictionary<string, int> byId, Dictionary<string, string?> byNormName)
+    private static string ResolveCharacterTargetId(string rawId, string name, string[]? patchAliases, string workId,
+        Dictionary<string, int> byId, Dictionary<string, string?> byNormName, Dictionary<string, string?> byPrimaryName)
     {
         string stripped = StripWorkPrefix(rawId, workId);
         if (stripped.Length > 0 && byId.ContainsKey(stripped)) return stripped;
@@ -451,6 +501,28 @@ public sealed partial record ClassificationRules
             return fromRaw;
         if (!string.IsNullOrEmpty(name) && byNormName.TryGetValue(TextKey.Normalize(name), out var fromName) && fromName is not null)
             return fromName;
+        if (patchAliases is { Length: > 0 })
+        {
+            string? matchedByAlias = null;
+            bool ambiguous = false;
+            foreach (string alias in patchAliases)
+            {
+                if (IsPoisonAlias(alias)) continue;
+                string normAlias = TextKey.Normalize(alias);
+                if (normAlias.Length == 0) continue;
+                if (byPrimaryName.TryGetValue(normAlias, out var existingId) && existingId is not null)
+                {
+                    if (matchedByAlias is null) matchedByAlias = existingId;
+                    else if (!string.Equals(matchedByAlias, existingId, StringComparison.Ordinal))
+                    {
+                        ambiguous = true;
+                        break;
+                    }
+                }
+            }
+            if (!ambiguous && matchedByAlias is not null)
+                return matchedByAlias;
+        }
         return NormalizeNewSlug(stripped.Length > 0 ? stripped : name, workId);
     }
 

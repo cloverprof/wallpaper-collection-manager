@@ -157,6 +157,8 @@
                                                         ToolTipService.ToolTip="{StaticResource Text_PasteDeltaRulesJSONFromClipboardAnd}" />
                                         <MenuFlyoutItem Text="{StaticResource Text_ExportAIClassificationData}" Click="ClassificationExport_Click"
                                                         ToolTipService.ToolTip="{StaticResource Text_SaveWorkshopTitlesTagsAndRulesFor}" />
+                                        <MenuFlyoutItem Text="{StaticResource Text_OpenAIClassificationTutorial}" Click="ClassificationOpenTutorial_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_OpenStepByStepAIClassificationTutorial}" />
                                         <MenuFlyoutItem x:Name="ClassificationRestoreHiddenAction" Text="{StaticResource Text_RestoreHiddenCategories}"
                                                         IsEnabled="False" Click="ClassificationRestoreHidden_Click"
                                                         ToolTipService.ToolTip="{StaticResource Text_ChooseHiddenFoldersToShowAgain}" />

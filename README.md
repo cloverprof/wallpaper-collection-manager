@@ -2,7 +2,7 @@
 
 **为解决 Wallpaper Engine 壁纸无法分类，难以寻找而生的多功能集成 Windows 管理工具。** 用AI协助给壁纸打标签分类，按作品IP，角色，作者等、浏览对比工坊订阅，批量取消订阅、加入喜欢，一键切换壁纸、开启配置界面，用自定义壁纸集收纳喜欢的图，再一键送进播放列表。
 
-下了 2,000 多张壁纸，根本找不到想看的那张，这个程序就是为了解决这件事。因为**Wallpaper Engine作者的标题和标签极其混乱，信息残缺，关键词识别脚本恐怕无法达到理想效果。因此**分类也建议让 AI 帮你，项目中附了一份[给 AI 的 Markdown 分类规则](https://github.com/cloverprof/wallpaper-collection-manager/blob/main/docs/AI-Classification.md)。让你的harness读取然后识别你的壁纸吧！
+下了 2,000 多张壁纸，根本找不到想看的那张，这个程序就是为了解决这件事。因为**Wallpaper Engine作者的标题和标签极其混乱，信息残缺，关键词识别脚本恐怕无法达到理想效果。因此**分类也建议让 AI 帮你，项目中附了[给人看的 AI 分类上手教程](https://github.com/cloverprof/wallpaper-collection-manager/blob/main/docs/AI-Classification-Tutorial.md)和[给 AI 的纯协议规则](https://github.com/cloverprof/wallpaper-collection-manager/blob/main/docs/AI-Classification.md)。让你的 DeepSeek、看图 AI 或 harness 读取然后识别你的壁纸吧！
 
 不过，真的有神人能下 2,231张壁纸吗？咦？是我？
 
@@ -13,7 +13,7 @@
 
 如果有想实现的功能就发issue吧！不过如果你自己搓好了新功能或修了BUG请务必发PR让我也能耍上
 
-[下载 Windows x64 便携版](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest) · [English](docs/README.en.md) · [AI 分类指南](docs/AI-Classification.md)
+[下载 Windows x64 便携版](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest) · [English](docs/README.en.md) · [AI 分类上手教程](docs/AI-Classification-Tutorial.md) · [AI 协议（给 AI 看）](docs/AI-Classification.md)
 
 ![WallArchivist 窗口模式，开启大众级（G）筛选，展示壁纸网格、右上角占用大小角标与智能显示前缀](docs/screenshots/library.jpg)
 
@@ -130,8 +130,8 @@
 
 ### 接入多类 AI 分类与配置备份
 
-- **适配从网页版 DeepSeek 到本地 Agent 的多种 AI。** 打开 **规则与数据 → 导出 AI 分类数据…**，按手头的 AI 任选三种格式：**省流紧凑 JSON**（砍掉庞大的旧单张归类，省 80%+ Token，适合 Agent 与文件上传）、**网页聊天框分批提示包**（自动切出第 1 轮扩充别名包与每批 75 条的 TXT，适配 DeepSeek 等 8K 输出网页框）或 **完整数据与全量规则 JSON**；还可勾选 **同时导出编号预览拼图（每张 20 格 JPG）**，把无标题壁纸批量拖给看图 AI 识别。
-- **剪贴板一键增量合并。** 复制 AI 回复的增量 JSON 代码块后，直接点 **规则与数据 → 从剪贴板合并 AI 规则…**（自动剥离 Markdown 代码围栏与常见 ID 格式误差，无需建文件）；**导入分类规则…** 也支持 **增量合并（推荐）** 与 **全量替换** 双模式，未提及的旧规则与手动标签都会保留并自动备份上一版。完整四阶省流漏斗与三套可直接复制的提示词见 [AI 分类指南](docs/AI-Classification.md)。
+- **适配从网页版 DeepSeek 到本地 Agent 的多种 AI。** 打开 **规则与数据 → 导出 AI 分类数据…**，支持四档智能范围筛选（**当前筛选结果**、**仅未确认作品**、**已知作品但缺角色**、**整个壁纸库**）与三种省流格式：**省流紧凑 JSON**（砍掉庞大的旧单张归类，省 80%+ Token）、**网页聊天框分批提示包**（自动切出第 1 轮扩充别名包与每批 75 条并预筛高相关角色表的 TXT，适配 DeepSeek 等 8K 输出网页框）或 **完整数据与全量规则 JSON**；勾选 **同时导出编号预览拼图（每张 20 格 JPG + 配套看图提示词）** 还会自动生成 `00-vision-prompt.txt`，直接复制给看图 AI 一次认 20 张。导出后可自动打开所在文件夹。
+- **剪贴板一键增量合并与防污染护栏。** 复制 AI 回复的增量 JSON 代码块后，直接点 **规则与数据 → 从剪贴板合并 AI 规则…**（自动剥离 Markdown 代码围栏、过滤 `4K`/`Live2D`/`壁纸` 等泛词别名、自动保护单字角色名并按同作品正名对齐防止角色分裂）；**导入分类规则…** 也支持 **增量合并（推荐）** 与 **全量替换** 双模式，未提及的旧规则与手动标签都会保留并自动备份上一版。文档已拆分为给人看的 [AI 分类上手教程](docs/AI-Classification-Tutorial.md)（也可在软件内点 **规则与数据 → 查看 AI 分类上手教程** 直接打开）与给 AI / Agent 看的纯执行协议 [AI-Classification.md](docs/AI-Classification.md)。
 - **导出与还原配置备份。** 在 **规则与数据** 或齿轮菜单中支持一键导出/还原配置备份包（包含规则、目录偏好、前缀设置、壁纸集、视图与喜好）。默认配置目录为 `%LOCALAPPDATA%\WallArchivist`，也支持通过 `--profile "配置目录"` 或环境变量 `WALLARCHIVIST_DATA_DIRECTORY` 运行多套独立配置。
 
 ## 从源码构建

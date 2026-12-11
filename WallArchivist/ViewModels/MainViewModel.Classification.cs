@@ -509,7 +509,34 @@ public partial class MainViewModel
     // Keep saved folder, cover, and filter keys from WallpaperDock profiles.
     private static string PreferenceKey(string label) => label == LocalFavoriteLabel ? "wallpaperdock 收藏" : TextKey.Normalize(label);
 
-    public sealed record AiExportSummary(int EntryCount, int BatchFiles, int ContactSheets, string? CompanionFolder);
+    public sealed record AiExportSummary(int EntryCount, int BatchFiles, int ContactSheets, string ExportPath, string? CompanionFolder);
+
+    public (int UnconfirmedWorks, int MissingCharactersInKnownWorks) CountAiExportCandidates()
+    {
+        int unconfirmed = 0, missingChars = 0;
+        foreach (var wp in _wallpapers)
+        {
+            if (wp.WorkshopId is null || wp.ProjectJsonPath is null) continue;
+            if (IsUnconfirmedWork(wp)) unconfirmed++;
+            if (IsMissingCharacterInKnownWork(wp)) missingChars++;
+        }
+        return (unconfirmed, missingChars);
+    }
+
+    private bool IsUnconfirmedWork(WallpaperInfo wallpaper)
+    {
+        if (_classificationIndex is null || wallpaper.ProjectJsonPath is not { } key) return true;
+        return !_classificationIndex.GetTags(key).Any(t => t.Key.Kind == FacetKind.Work && t.Key.Id.Length > 0);
+    }
+
+    private bool IsMissingCharacterInKnownWork(WallpaperInfo wallpaper)
+    {
+        if (_classificationIndex is null || wallpaper.ProjectJsonPath is not { } key) return false;
+        var tags = _classificationIndex.GetTags(key);
+        bool hasRealWork = tags.Any(t => t.Key.Kind == FacetKind.Work && t.Key.Id.Length > 0
+            && !t.Key.Id.StartsWith("topic-", StringComparison.OrdinalIgnoreCase));
+        return hasRealWork && !tags.Any(t => t.Key.Kind == FacetKind.Character && t.Key.Id.Length > 0);
+    }
 
     public async Task ImportClassificationRulesAsync(string json)
     {
@@ -635,18 +662,26 @@ public partial class MainViewModel
 
     public async Task<AiExportSummary> ExportClassificationDataAsync(
         string filePath,
-        bool currentResults,
+        AiExportScope scope,
         AiExportFormat format = AiExportFormat.CompactJson,
         bool exportContactSheets = false,
         IProgress<string>? progress = null,
         CancellationToken cancellation = default)
     {
-        var sourceWallpapers = (currentResults ? Wallpapers : _wallpapers)
+        IEnumerable<WallpaperInfo> selected = scope switch
+        {
+            AiExportScope.CurrentFiltered => Wallpapers,
+            AiExportScope.UnconfirmedWorksOnly => _wallpapers.Where(IsUnconfirmedWork),
+            AiExportScope.MissingCharactersInKnownWorks => _wallpapers.Where(IsMissingCharacterInKnownWork),
+            _ => _wallpapers
+        };
+        var sourceWallpapers = selected
             .Where(wallpaper => wallpaper.WorkshopId != null && wallpaper.ProjectJsonPath != null)
             .ToArray();
         var inputs = sourceWallpapers.Select(wallpaper => IndexInput(wallpaper, _workshopCache)).ToArray();
-        var keywords = currentResults ? TitleKeywords.Collect(inputs.Select(item => TextKey.Normalize(item.Title)))
-            : _classificationIndex?.FrequentKeywords ?? [];
+        var keywords = scope == AiExportScope.EntireLibrary
+            ? _classificationIndex?.FrequentKeywords ?? []
+            : TitleKeywords.Collect(inputs.Select(item => TextKey.Normalize(item.Title)));
 
         int batchFiles = 0;
         string? companionFolder = null;
@@ -680,10 +715,11 @@ public partial class MainViewModel
             string parentDir = Path.GetDirectoryName(filePath) ?? ".";
             string stem = Path.GetFileNameWithoutExtension(filePath);
             string sheetsDir = Path.Combine(parentDir, $"{stem}-sheets");
-            sheets = await ContactSheetExporter.ExportSheetsAsync(sheetsDir, sourceWallpapers, progress, cancellation);
+            sheets = await ContactSheetExporter.ExportSheetsAsync(
+                sheetsDir, sourceWallpapers, _classificationRules, _classificationIndex, progress, cancellation);
             companionFolder ??= sheetsDir;
         }
 
-        return new AiExportSummary(inputs.Length, batchFiles, sheets, companionFolder);
+        return new AiExportSummary(inputs.Length, batchFiles, sheets, filePath, companionFolder);
     }
 }
