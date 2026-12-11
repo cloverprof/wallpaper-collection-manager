@@ -210,6 +210,43 @@ internal sealed class WallpaperSetStore(string directory)
         }
     }
 
+    public WallpaperSetFolder ImportRootSet(WallpaperSetImport source)
+    {
+        var updated = CopyFolders();
+        var rootNames = Children(null).Select(folder => folder.Name).ToHashSet(NameComparer);
+        string baseName = string.IsNullOrWhiteSpace(source.Name) ? UiText.Get("分享壁纸集") : source.Name.Trim();
+        string rootName = baseName;
+        for (int suffix = 2; !rootNames.Add(rootName); suffix++) rootName = $"{baseName} ({suffix})";
+
+        var root = new WallpaperSetFolder(Guid.NewGuid(), null, rootName, source.Wallpapers);
+        updated.Add(root.Id, root);
+        var childNames = new HashSet<string>(NameComparer);
+        foreach (var child in source.Children) AddChild(root.Id, child, childNames);
+        Save(updated);
+        return root;
+
+        void AddChild(Guid parentId, WallpaperSetImport branch, HashSet<string> siblingNames)
+        {
+            string branchBase = string.IsNullOrWhiteSpace(branch.Name) ? UiText.Get("子文件夹") : branch.Name.Trim();
+            string name = branchBase;
+            for (int suffix = 2; !siblingNames.Add(name); suffix++) name = $"{branchBase} ({suffix})";
+            var folder = new WallpaperSetFolder(Guid.NewGuid(), parentId, name, branch.Wallpapers);
+            updated.Add(folder.Id, folder);
+            var nextNames = new HashSet<string>(NameComparer);
+            foreach (var grandChild in branch.Children) AddChild(folder.Id, grandChild, nextNames);
+        }
+    }
+
+    public WallpaperSetImport ExportSubtree(Guid folderId)
+    {
+        var folder = Get(folderId);
+        var children = Children(folderId)
+            .OrderBy(child => child.Name, NameComparer)
+            .Select(child => ExportSubtree(child.Id))
+            .ToArray();
+        return new(folder.Name, folder.Wallpapers, children);
+    }
+
     private string CheckName(Guid? parentId, string name, Guid? editing = null)
     {
         name = name.Trim();

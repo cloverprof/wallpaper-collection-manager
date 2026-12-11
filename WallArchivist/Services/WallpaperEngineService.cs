@@ -34,6 +34,9 @@ namespace WallArchivist.Services
         [JsonIgnore]
         public string DisplayName => CustomDisplayName ?? OriginalDisplayName;
         public bool IsR18 { get; set; }
+        public bool IsApproved { get; init; }
+        internal uint LocalCreatedUnix { get; init; }
+        internal uint LocalModifiedUnix { get; init; }
         public List<string>? Groups { get; set; }
         internal long CachedDiskBytes { get; set; }
 
@@ -69,6 +72,7 @@ namespace WallArchivist.Services
         public JsonElement author { get; set; }
         public JsonElement preset { get; set; }
         public JsonElement contentrating { get; set; }
+        public JsonElement approved { get; set; }
     }
 
     public class General
@@ -179,6 +183,8 @@ namespace WallArchivist.Services
             long projectWriteTicks = projectFile.LastWriteTimeUtc.Ticks;
             long projectLength = projectFile.Length;
             long dirWriteTicks = scanCache is not null ? Directory.GetLastWriteTimeUtc(dir).Ticks : 0;
+            uint localCreatedUnix = ToUnixSeconds(projectFile.CreationTimeUtc);
+            uint localModifiedUnix = ToUnixSeconds(projectFile.LastWriteTimeUtc);
 
             if (scanCache is not null && scanCache.TryGet(projectJsonPath, out var cached)
                 && cached.ProjectWriteTicks == projectWriteTicks
@@ -188,8 +194,17 @@ namespace WallArchivist.Services
                 long totalBytes = cached.DirectoryWriteTicks == dirWriteTicks && cached.TotalBytes > 0
                     ? cached.TotalBytes
                     : WallArchivist.Classification.WallpaperDiskSize.MeasureWallpaperBytes(projectJsonPath);
-                if (totalBytes != cached.TotalBytes || cached.DirectoryWriteTicks != dirWriteTicks)
-                    scanCache.Set(projectJsonPath, cached with { DirectoryWriteTicks = dirWriteTicks, TotalBytes = totalBytes });
+                bool isApproved;
+                if (cached.IsApproved is { } cachedApproved)
+                {
+                    isApproved = cachedApproved;
+                }
+                else
+                {
+                    isApproved = ReadApprovedFlag(projectJsonPath, cached.WorkshopTags ?? []);
+                }
+                if (totalBytes != cached.TotalBytes || cached.DirectoryWriteTicks != dirWriteTicks || cached.IsApproved is null)
+                    scanCache.Set(projectJsonPath, cached with { DirectoryWriteTicks = dirWriteTicks, TotalBytes = totalBytes, IsApproved = isApproved });
 
                 return new WallpaperInfo
                 {
@@ -202,7 +217,10 @@ namespace WallArchivist.Services
                     ProjectAuthor = cached.ProjectAuthor,
                     ProjectRating = (WallpaperContentRating)cached.ProjectRating,
                     WorkshopTags = cached.WorkshopTags ?? [],
-                    CachedDiskBytes = totalBytes
+                    CachedDiskBytes = totalBytes,
+                    IsApproved = isApproved,
+                    LocalCreatedUnix = localCreatedUnix,
+                    LocalModifiedUnix = localModifiedUnix
                 };
             }
 
@@ -244,6 +262,8 @@ namespace WallArchivist.Services
                 }
 
                 string? themeColor = projectJson.general?.subtheme?.schemecolor;
+                bool isApproved = projectJson.approved.ValueKind == JsonValueKind.True
+                    || workshopTags.Any(t => string.Equals(t, "Approved", StringComparison.OrdinalIgnoreCase));
                 long diskBytes = scanCache is not null
                     ? WallArchivist.Classification.WallpaperDiskSize.MeasureWallpaperBytes(projectJsonPath)
                     : 0;
@@ -253,7 +273,7 @@ namespace WallArchivist.Services
                     scanCache.Set(projectJsonPath, new CachedWallpaperScan(
                         projectWriteTicks, projectLength, dirWriteTicks, diskBytes,
                         projectJson.title, previewPath, themeColor, wallpaperType,
-                        projectAuthor, (int)projectRating, workshopTags));
+                        projectAuthor, (int)projectRating, workshopTags, isApproved));
                 }
 
                 return new WallpaperInfo
@@ -267,13 +287,41 @@ namespace WallArchivist.Services
                     ProjectAuthor = projectAuthor,
                     ProjectRating = projectRating,
                     WorkshopTags = workshopTags,
-                    CachedDiskBytes = diskBytes
+                    CachedDiskBytes = diskBytes,
+                    IsApproved = isApproved,
+                    LocalCreatedUnix = localCreatedUnix,
+                    LocalModifiedUnix = localModifiedUnix
                 };
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error parsing project.json in {dir}: {ex.Message}");
                 return null;
+            }
+        }
+
+        private static uint ToUnixSeconds(DateTime utcTime)
+        {
+            long seconds = new DateTimeOffset(DateTime.SpecifyKind(utcTime, DateTimeKind.Utc)).ToUnixTimeSeconds();
+            return seconds <= 0 ? 0u : (uint)Math.Min(seconds, uint.MaxValue);
+        }
+
+        private static bool ReadApprovedFlag(string projectJsonPath, string[] tags)
+        {
+            if (tags.Any(t => string.Equals(t, "Approved", StringComparison.OrdinalIgnoreCase)))
+                return true;
+            try
+            {
+                string raw = File.ReadAllText(projectJsonPath);
+                if (!raw.Contains("approved", StringComparison.OrdinalIgnoreCase)) return false;
+                using var doc = JsonDocument.Parse(raw);
+                return doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("approved", out var prop)
+                    && prop.ValueKind == JsonValueKind.True;
+            }
+            catch
+            {
+                return false;
             }
         }
 

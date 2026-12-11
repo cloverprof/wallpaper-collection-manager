@@ -19,11 +19,13 @@ The portable ZIP bundles the .NET 10 and Windows App SDK runtimes. [Supported Wi
 | What you want to do | Where to start |
 | --- | --- |
 | Browse by work, character, creator, or scenery | **Folders**, top search bar, **Search current folder** |
-| Find the largest wallpapers or folders on disk | **Sort → Disk size** (shows `K/M/G` badges in card corners) |
+| Sort by size, dates, Steam popularity, Approved trophy, or random | **Sort** (11-dimension multi-level sort with context-aware card badges) |
 | Show clean, context-aware title prefixes per folder level | **Prefixes & naming** |
 | Rename or merge classification folders in place | Right-click a Work / Character / Scenery folder → **Rename category…** / **Merge into another category…** |
 | Find visually similar wallpapers and unsubscribe directly | **Rules & data → Compare similar wallpapers** |
 | Jump back to a saved path, age filter, and sort order | **Saved views** |
+| Batch paste Workshop links/collections or search by name & cover | **Subscribe** (toolbar or **Rules & data → Workshop search & batch subscribe…**) |
+| Share curated wallpapers & classifications for one-click friend import | **Rules & data → Export / Import wallpaper share pack…**, folder context menus |
 | Tag newly downloaded subscriptions or find missing characters | **Check subscriptions → Review tags**, **Missing character tags** |
 | Multi-select to tag, calculate total size, unsubscribe, or queue | **Multi-select**, **Wallpaper sets** |
 | Edit WallArchivist or Wallpaper Engine playlists | **Playlists**, **Playlists → Wallpaper Engine playlists** |
@@ -53,10 +55,10 @@ A wallpaper with multiple tags can appear in multiple folders. Click any breadcr
 
 ![Classification folders grouped by work with Everyone (G) filter enabled, showing real folder covers, item counts, disk size badges, and total library size](screenshots/classification.jpg)
 
-### Disk-size sorting, capacity badges, and saved views
+### 11-dimension multi-level sorting, dynamic badges, and saved views
 
-- **Multi-level sorting.** Click **Sort** to combine up to three sort rules across **Wallpaper count**, **Disk size**, **Name (alphabetical)**, and **Subscription date** (ascending or descending).
-- **Top-right `K/M/G` size badges.** Whenever **Disk size** is active in your sort rules, each wallpaper card displays its folder size (`512K`, `63M`, `1.5G`) in the top-right corner, and each folder card aggregates the deduplicated total disk usage of its wallpapers. Remove Disk size from sorting to hide the badges automatically.
+- **11-dimension multi-level sorting.** Click **Sort** to combine up to three tie-breaking rules across **Wallpaper count**, **Disk size**, **Name (alphabetical)**, **Subscription date**, **Created date (published)**, **Modified date (last updated)**, **Workshop subscribers**, **Workshop favorites**, **Workshop rating**, **Approved trophy**, and **Random** (ascending or descending). Steam Workshop timestamps and stats persist to `workshop.stats-cache.json` for instant subsequent sorting, while Approved trophies scan directly from `project.json` offline.
+- **Context-aware top-right card badges.** Cards dynamically display the active primary sort metric (`K/M/G` disk size, subscribers, favorites, approval `%`, year-month/date, or `🏆 Approved`), while folder cards aggregate total size, top subscribers/favorites/rating, latest date, or approved wallpaper count. Badges hide automatically for Name/Count/Random sorting.
 - **Live total size summaries.** The folder toolbar displays the deduplicated total disk usage of the current view (e.g., `· 58.9G`), and **Multi-select** dynamically sums the total size of all selected wallpapers and folders.
 - **Saved views.** Save the current folder path, grouping, age rating filter, search text, and sort rules as a named view for one-click recall.
 
@@ -78,8 +80,10 @@ Open **Prefixes & naming** to automatically prepend helpful work/character conte
 
 1. **Inspect tag evidence.** Right-click a wallpaper and choose **View tags** to see why each tag matched (title alias, imported rule, Workshop cache, visual evidence, or manual edit).
 2. **Edit & protect manual tags.** Use **Edit tags…** to search by name or alias, add/remove tags, or create new work, character, scenery, and custom tags. Manual overrides live in `classification.manual.json` and survive future rule imports; click **Restore automatic tags** to reset.
-3. **New subscription queue & gap finder.** After Steam finishes downloading, click **Check subscriptions** and review suggestions one by one in **Review tags**. Use **Missing character tags** to locate wallpapers that have a work tag but still lack a character tag.
-4. **Batch actions & actionable similar-wallpaper deduplication.** Use **Multi-select** to bulk-add tags, edit favorites/groups, add folders to playlists, or batch-unsubscribe from Steam Workshop. Open **Rules & data → Compare similar wallpapers** to scan previews in the current view and inspect matching groups side by side with wallpaper type, `K/M/G` disk size, and favorite status—plus one-click **Set as wallpaper**, **Open folder**, **Workshop page**, and **Unsubscribe…** (automatically removing unsubscribed items and staying in the comparison dialog for the remaining groups).
+3. **Workshop search, visual comparison & batch link/collection subscribe.** Click **Subscribe** in the toolbar (or **Rules & data → Workshop search & batch subscribe…**) to query Steam directly: paste mixed links, IDs, or Steam Workshop Collection URLs (auto-expanded) to subscribe immediately or preview covers first; or search by single/multi-line wallpaper names with sort options (including Trending 1d/7d/30d/365d, Last updated, Most subscribed, Top rated), type, and explicit on-the-spot age-rating checkboxes, one-click **Auto-subscribe #1**, visual cover/size/rating cards with rich hover tooltips, live Steam download progress tracking, optional auto-apply on single download, and automatic refresh into **Review tags**.
+4. **Wallpaper share packs (export & one-click friend replication).** Export any folder, wallpaper set, filtered view, or full library via **Rules & data → Export wallpaper share pack…** (or right-click any category/set folder), choosing age ratings on the spot (R-18 unchecked by default; private favorites and local paths are never exported), optionally bundling nested set trees, custom display names, or a plain-text link list, or copying straight to clipboard. Recipients import via **Import wallpaper share pack…** or clipboard, choose ratings and work groups on the spot, and one-click subscribe missing wallpapers via Steam while non-destructively merging classifications and creating a dedicated Wallpaper Set.
+5. **New subscription queue & gap finder.** After Steam finishes downloading, click **Check subscriptions** and review suggestions one by one in **Review tags**. Use **Missing character tags** to locate wallpapers that have a work tag but still lack a character tag.
+6. **Batch actions & actionable similar-wallpaper deduplication.** Use **Multi-select** to bulk-add tags, edit favorites/groups, add folders to playlists, or batch-unsubscribe from Steam Workshop. Open **Rules & data → Compare similar wallpapers** to scan previews in the current view and inspect matching groups side by side with wallpaper type, `K/M/G` disk size, and favorite status—plus one-click **Set as wallpaper**, **Open folder**, **Workshop page**, and **Unsubscribe…** (automatically removing unsubscribed items and staying in the comparison dialog for the remaining groups).
 
 ### Wallpaper sets and dual playlist editing
 

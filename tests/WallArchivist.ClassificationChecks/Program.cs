@@ -556,6 +556,9 @@ finally
 }
 ClassificationReviewChecks.Run();
 AiClassificationWorkflowChecks.Run(Check);
+WorkshopDiscoveryChecks.Run(Check);
+WallpaperSharePackChecks.Run(Check);
+GallerySortingChecks.Run(Check);
 CheckEnglishTranslations();
 Console.WriteLine("Classification checks passed.");
 

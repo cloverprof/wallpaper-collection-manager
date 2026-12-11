@@ -18,6 +18,8 @@ public partial class MainViewModel
     private Dictionary<string, List<string>> _enginePreferences = new(StringComparer.Ordinal);
     private WorkshopCache _workshopCache = new();
     private IReadOnlyDictionary<ulong, uint> _subscriptionTimes = new Dictionary<ulong, uint>();
+    private IReadOnlyDictionary<ulong, WorkshopSubscribedStats> _workshopStats = WorkshopSubscriptions.ReadStatsCache(LocalDataPaths.ProfileDirectory);
+    private int _randomSortSeed = Random.Shared.Next(1, int.MaxValue);
     private IReadOnlyDictionary<string, long> _diskSizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
     private ClassificationDirectorySettings _directorySettings = new([], [], []);
     private Dictionary<string, WallpaperTagOverrides> _wallpaperTagOverrides = new(StringComparer.OrdinalIgnoreCase);
@@ -33,6 +35,10 @@ public partial class MainViewModel
     internal IReadOnlyDictionary<int, FacetKind> ClassificationFolderGroupings => _directorySettings.Groupings;
     internal IReadOnlyList<GallerySortRule> GallerySortRules => _directorySettings.SortRules;
     internal bool SortsBySubscriptionTime => GallerySortRules.Any(rule => rule.Field == GallerySortField.SubscriptionTime);
+    internal bool NeedsWorkshopSortStats => GallerySortRules.Any(rule => rule.Field is
+        GallerySortField.SubscriptionTime or GallerySortField.CreationTime or GallerySortField.UpdateTime
+        or GallerySortField.WorkshopSubscribers or GallerySortField.WorkshopFavorites
+        or GallerySortField.WorkshopScore or GallerySortField.ApprovedTrophy);
     internal bool SortsByDiskSize => GallerySortRules.Any(rule => rule.Field == GallerySortField.DiskSize);
     internal bool HasUnmeasuredDiskSizes => SortsByDiskSize
         && _wallpapers.Any(wallpaper => wallpaper.ProjectJsonPath is { Length: > 0 } path && !_diskSizes.ContainsKey(path));
@@ -117,8 +123,132 @@ public partial class MainViewModel
 
     internal void SetSubscriptionTimes(IReadOnlyDictionary<ulong, uint> times) => _subscriptionTimes = times;
 
-    internal uint SubscriptionTimeOf(WallpaperInfo wallpaper) =>
-        _subscriptionTimes.GetValueOrDefault(WorkshopSubscriptions.IdOf(wallpaper));
+    internal void SetWorkshopStats(IReadOnlyDictionary<ulong, WorkshopSubscribedStats> stats)
+    {
+        _workshopStats = stats;
+        _subscriptionTimes = stats
+            .Where(pair => pair.Value.SubscribedUnix != 0)
+            .ToDictionary(pair => pair.Key, pair => pair.Value.SubscribedUnix);
+        WorkshopSubscriptions.SaveStatsCache(LocalDataPaths.ProfileDirectory, stats);
+    }
+
+    internal void RerollRandomSortSeed() => _randomSortSeed = Random.Shared.Next(1, int.MaxValue);
+
+    internal int RandomRankOf(string? key)
+    {
+        unchecked
+        {
+            uint hash = (uint)_randomSortSeed ^ 2166136261u;
+            foreach (char ch in (key ?? "").ToLowerInvariant())
+            {
+                hash ^= ch;
+                hash *= 16777619u;
+            }
+            return (int)(hash & 0x7FFFFFFFu);
+        }
+    }
+
+    internal uint SubscriptionTimeOf(WallpaperInfo wallpaper)
+    {
+        ulong id = WorkshopSubscriptions.IdOf(wallpaper);
+        if (id != 0 && _workshopStats.TryGetValue(id, out var st) && st.SubscribedUnix != 0)
+            return st.SubscribedUnix;
+        return _subscriptionTimes.GetValueOrDefault(id);
+    }
+
+    internal uint CreationTimeOf(WallpaperInfo wallpaper)
+    {
+        ulong id = WorkshopSubscriptions.IdOf(wallpaper);
+        if (id != 0 && _workshopStats.TryGetValue(id, out var st) && st.CreatedUnix != 0)
+            return st.CreatedUnix;
+        return wallpaper.LocalCreatedUnix;
+    }
+
+    internal uint UpdateTimeOf(WallpaperInfo wallpaper)
+    {
+        ulong id = WorkshopSubscriptions.IdOf(wallpaper);
+        if (id != 0 && _workshopStats.TryGetValue(id, out var st) && st.UpdatedUnix != 0)
+            return st.UpdatedUnix;
+        return wallpaper.LocalModifiedUnix;
+    }
+
+    internal ulong WorkshopSubscribersOf(WallpaperInfo wallpaper) =>
+        WorkshopSubscriptions.IdOf(wallpaper) is var id && id != 0 && _workshopStats.TryGetValue(id, out var st)
+            ? st.Subscribers : 0;
+
+    internal ulong WorkshopLifetimeSubscribersOf(WallpaperInfo wallpaper) =>
+        WorkshopSubscriptions.IdOf(wallpaper) is var id && id != 0 && _workshopStats.TryGetValue(id, out var st)
+            ? st.LifetimeSubscribers : 0;
+
+    internal ulong WorkshopFavoritesOf(WallpaperInfo wallpaper) =>
+        WorkshopSubscriptions.IdOf(wallpaper) is var id && id != 0 && _workshopStats.TryGetValue(id, out var st)
+            ? st.Favorites : 0;
+
+    internal double WorkshopScoreOf(WallpaperInfo wallpaper) =>
+        WorkshopSubscriptions.IdOf(wallpaper) is var id && id != 0 && _workshopStats.TryGetValue(id, out var st)
+            ? st.EffectiveScore : 0.0;
+
+    internal int WorkshopApprovalPercentOf(WallpaperInfo wallpaper) =>
+        WorkshopSubscriptions.IdOf(wallpaper) is var id && id != 0 && _workshopStats.TryGetValue(id, out var st)
+            ? st.ApprovalPercent : 0;
+
+    internal uint WorkshopVotesUpOf(WallpaperInfo wallpaper) =>
+        WorkshopSubscriptions.IdOf(wallpaper) is var id && id != 0 && _workshopStats.TryGetValue(id, out var st)
+            ? st.VotesUp : 0;
+
+    internal bool IsApprovedOf(WallpaperInfo wallpaper)
+    {
+        if (wallpaper.IsApproved) return true;
+        ulong id = WorkshopSubscriptions.IdOf(wallpaper);
+        if (id != 0 && _workshopStats.TryGetValue(id, out var st) && st.AcceptedForUse) return true;
+        return wallpaper.WorkshopTags.Any(t => string.Equals(t, "Approved", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private WallpaperSortMetrics SortMetricsOf(WallpaperInfo wallpaper) => new(
+        SubscriptionTimeOf(wallpaper),
+        SortsByDiskSize ? DiskSizeOf(wallpaper) : 0,
+        CreationTimeOf(wallpaper),
+        UpdateTimeOf(wallpaper),
+        WorkshopSubscribersOf(wallpaper),
+        WorkshopFavoritesOf(wallpaper),
+        WorkshopScoreOf(wallpaper),
+        IsApprovedOf(wallpaper));
+
+    private GallerySortField? ActiveBadgeSortField()
+    {
+        foreach (var rule in GallerySortRules)
+        {
+            if (rule.Field is GallerySortField.DiskSize
+                or GallerySortField.WorkshopSubscribers
+                or GallerySortField.WorkshopFavorites
+                or GallerySortField.WorkshopScore
+                or GallerySortField.ApprovedTrophy
+                or GallerySortField.CreationTime
+                or GallerySortField.UpdateTime
+                or GallerySortField.SubscriptionTime)
+                return rule.Field;
+        }
+        return null;
+    }
+
+    private static string FormatCompactMetricCount(ulong value)
+    {
+        if (UiText.IsEnglish)
+        {
+            if (value >= 1_000_000) return $"{value / 1_000_000.0:0.#}M";
+            if (value >= 1_000) return $"{value / 1_000.0:0.#}K";
+            return value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+        }
+        if (value >= 10_000) return $"{value / 10_000.0:0.#}万";
+        return value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static string? FormatShortDate(uint unixSeconds, bool includeDay)
+    {
+        if (unixSeconds == 0) return null;
+        var dt = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).ToLocalTime();
+        return dt.ToString(includeDay ? "yyyy-MM-dd" : "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     internal long DiskSizeOf(WallpaperInfo wallpaper) =>
         wallpaper.ProjectJsonPath is { Length: > 0 } path
@@ -149,8 +279,86 @@ public partial class MainViewModel
         _diskSizes = map;
     }
 
-    internal string? FormatWallpaperSizeBadge(WallpaperInfo wallpaper) =>
-        SortsByDiskSize && DiskSizeOf(wallpaper) is > 0 and var bytes ? WallpaperDiskSize.FormatCompact(bytes) : null;
+    internal string? FormatWallpaperSizeBadge(WallpaperInfo wallpaper)
+    {
+        var active = ActiveBadgeSortField();
+        switch (active)
+        {
+            case GallerySortField.DiskSize:
+                return DiskSizeOf(wallpaper) is > 0 and var bytes ? WallpaperDiskSize.FormatCompact(bytes) : null;
+            case GallerySortField.WorkshopSubscribers:
+            {
+                ulong subs = WorkshopSubscribersOf(wallpaper);
+                if (subs == 0) return null;
+                string num = FormatCompactMetricCount(subs);
+                return UiText.Format($"{num} 订");
+            }
+            case GallerySortField.WorkshopFavorites:
+            {
+                ulong favs = WorkshopFavoritesOf(wallpaper);
+                if (favs == 0) return null;
+                string num = FormatCompactMetricCount(favs);
+                return UiText.Format($"{num} 藏");
+            }
+            case GallerySortField.WorkshopScore:
+            {
+                int pct = WorkshopApprovalPercentOf(wallpaper);
+                return pct > 0 ? $"{pct}%" : null;
+            }
+            case GallerySortField.ApprovedTrophy:
+                return IsApprovedOf(wallpaper) ? UiText.Get("🏆 精选") : null;
+            case GallerySortField.CreationTime:
+                return FormatShortDate(CreationTimeOf(wallpaper), includeDay: false);
+            case GallerySortField.UpdateTime:
+                return FormatShortDate(UpdateTimeOf(wallpaper), includeDay: false);
+            case GallerySortField.SubscriptionTime:
+                return FormatShortDate(SubscriptionTimeOf(wallpaper), includeDay: true);
+            default:
+                return null;
+        }
+    }
+
+    internal string? FormatFolderSortBadge(FacetOption folder)
+    {
+        var active = ActiveBadgeSortField();
+        switch (active)
+        {
+            case GallerySortField.DiskSize:
+                return folder.TotalBytes > 0 ? WallpaperDiskSize.FormatCompact(folder.TotalBytes) : null;
+            case GallerySortField.WorkshopSubscribers:
+            {
+                if (folder.MaxSubscribers == 0) return null;
+                string num = FormatCompactMetricCount(folder.MaxSubscribers);
+                return UiText.Format($"最高 {num}");
+            }
+            case GallerySortField.WorkshopFavorites:
+            {
+                if (folder.MaxFavorites == 0) return null;
+                string num = FormatCompactMetricCount(folder.MaxFavorites);
+                return UiText.Format($"最高 {num}");
+            }
+            case GallerySortField.WorkshopScore:
+            {
+                if (folder.BestScore <= 0) return null;
+                int pct = Math.Clamp((int)Math.Round(folder.BestScore * 100.0), 0, 100);
+                return UiText.Format($"最高 {pct}%");
+            }
+            case GallerySortField.ApprovedTrophy:
+            {
+                if (folder.ApprovedCount <= 0) return null;
+                int cnt = folder.ApprovedCount;
+                return UiText.Format($"🏆 {cnt:N0}");
+            }
+            case GallerySortField.CreationTime:
+                return FormatShortDate(folder.LatestCreationTime, includeDay: false);
+            case GallerySortField.UpdateTime:
+                return FormatShortDate(folder.LatestUpdateTime, includeDay: false);
+            case GallerySortField.SubscriptionTime:
+                return FormatShortDate(folder.LatestSubscriptionTime, includeDay: false);
+            default:
+                return null;
+        }
+    }
 
     internal async Task<bool> RefreshDiskSizesAsync()
     {
@@ -318,11 +526,11 @@ public partial class MainViewModel
         else
         {
             var byPath = scope.ToDictionary(wallpaper => wallpaper.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
+            bool needMetrics = GallerySortRules.Any(r => r.Field is not (GallerySortField.WallpaperCount or GallerySortField.Name or GallerySortField.Random));
             options = _classificationIndex?.Options(kind, scope.Select(wallpaper => wallpaper.ProjectJsonPath!),
                 filters, query, limit: int.MaxValue,
                 coverPriority: (folder, path) => CoverPriority(folder, byPath[path]),
-                subscriptionTimeFor: SortsBySubscriptionTime ? path => SubscriptionTimeOf(byPath[path]) : null,
-                diskSizeFor: SortsByDiskSize ? path => DiskSizeOf(byPath[path]) : null) ?? [];
+                metricsFor: needMetrics ? path => SortMetricsOf(byPath[path]) : null) ?? [];
         }
         if (HiddenClassificationFolders.Count == 0) return options;
 
@@ -334,8 +542,7 @@ public partial class MainViewModel
         Func<FacetKey, WallpaperInfo, int> coverPriority, IReadOnlyList<FacetKey> filters)
     {
         var normalizedQuery = TextKey.Normalize(query);
-        bool includeSubscriptionTimes = SortsBySubscriptionTime;
-        bool includeDiskSizes = SortsByDiskSize;
+        bool needMetrics = GallerySortRules.Any(r => r.Field is not (GallerySortField.WallpaperCount or GallerySortField.Name or GallerySortField.Random));
         return scope.SelectMany(wallpaper => Preferences(wallpaper).DistinctBy(PreferenceKey)
                 .Select(preference => (Name: preference, Wallpaper: wallpaper)))
             .GroupBy(entry => PreferenceKey(entry.Name), StringComparer.Ordinal)
@@ -346,10 +553,17 @@ public partial class MainViewModel
             {
                 var key = new FacetKey(FacetKind.Preference, group.Key);
                 var cover = group.MinBy(entry => coverPriority(key, entry.Wallpaper));
+                var metricsList = needMetrics ? group.Select(entry => SortMetricsOf(entry.Wallpaper)).ToArray() : [];
                 return new FacetOption(key, group.First().Name, group.Count(), cover.Wallpaper.ProjectJsonPath)
                 {
-                    LatestSubscriptionTime = includeSubscriptionTimes ? group.Max(entry => SubscriptionTimeOf(entry.Wallpaper)) : 0,
-                    TotalBytes = includeDiskSizes ? group.Sum(entry => DiskSizeOf(entry.Wallpaper)) : 0
+                    LatestSubscriptionTime = needMetrics ? metricsList.Max(m => m.SubscriptionTime) : 0,
+                    TotalBytes = needMetrics ? metricsList.Sum(m => m.DiskBytes) : 0,
+                    LatestCreationTime = needMetrics ? metricsList.Max(m => m.CreationTime) : 0,
+                    LatestUpdateTime = needMetrics ? metricsList.Max(m => m.UpdateTime) : 0,
+                    MaxSubscribers = needMetrics ? metricsList.Max(m => m.Subscribers) : 0,
+                    MaxFavorites = needMetrics ? metricsList.Max(m => m.Favorites) : 0,
+                    BestScore = needMetrics ? metricsList.Max(m => m.Score) : 0.0,
+                    ApprovedCount = needMetrics ? metricsList.Count(m => m.IsApproved) : 0
                 };
             })
             .OrderByDescending(option => option.Count).ThenBy(option => option.Name).ToArray();

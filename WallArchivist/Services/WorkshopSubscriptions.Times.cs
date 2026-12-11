@@ -1,10 +1,49 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using WallArchivist.Classification;
 
 namespace WallArchivist.Services;
 
+public sealed record WorkshopSubscribedStats(
+    uint SubscribedUnix,
+    uint CreatedUnix,
+    uint UpdatedUnix,
+    ulong Subscribers,
+    ulong LifetimeSubscribers,
+    ulong Favorites,
+    uint VotesUp,
+    uint VotesDown,
+    float Score,
+    bool AcceptedForUse)
+{
+    public int ApprovalPercent
+    {
+        get
+        {
+            ulong total = (ulong)VotesUp + VotesDown;
+            if (total > 0) return (int)Math.Round(VotesUp * 100.0 / total);
+            return Score > 0 ? Math.Clamp((int)Math.Round(Score * 100.0), 0, 100) : 0;
+        }
+    }
+
+    public double EffectiveScore
+    {
+        get
+        {
+            if (Score > 0) return Score;
+            ulong total = (ulong)VotesUp + VotesDown;
+            return total > 0 ? (double)VotesUp / total : 0.0;
+        }
+    }
+}
+
 internal static partial class WorkshopSubscriptions
 {
+    private const int StatsCacheVersion = 1;
+    private sealed record StatsCachePayload(int Version, Dictionary<string, WorkshopSubscribedStats> Entries);
+
     public static Task<IReadOnlyDictionary<ulong, uint>> ReadSubscriptionTimesAsync(string? executable) =>
         Task.Run<IReadOnlyDictionary<ulong, uint>>(() =>
         {
@@ -14,6 +53,60 @@ internal static partial class WorkshopSubscriptions
                 return steam.ReadSubscriptionTimes();
             }
         });
+
+    public static Task<IReadOnlyDictionary<ulong, WorkshopSubscribedStats>> ReadSubscribedStatsAsync(string? executable) =>
+        Task.Run<IReadOnlyDictionary<ulong, WorkshopSubscribedStats>>(() =>
+        {
+            lock (Gate)
+            {
+                using var steam = new SteamWorkshopClient(executable);
+                return steam.ReadSubscribedStats();
+            }
+        });
+
+    public static Dictionary<ulong, WorkshopSubscribedStats> ReadStatsCache(string profileDirectory)
+    {
+        var result = new Dictionary<ulong, WorkshopSubscribedStats>();
+        if (string.IsNullOrWhiteSpace(profileDirectory)) return result;
+        string path = Path.Combine(profileDirectory, "workshop.stats-cache.json");
+        try
+        {
+            if (!File.Exists(path)) return result;
+            var payload = JsonSerializer.Deserialize<StatsCachePayload>(
+                File.ReadAllText(path), ClassificationRules.JsonOptions);
+            if (payload is not { Version: StatsCacheVersion, Entries: not null }) return result;
+            foreach (var (key, value) in payload.Entries)
+            {
+                if (value is not null && ulong.TryParse(key, out ulong id) && id != 0)
+                    result[id] = value;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Debug.WriteLine($"Could not read workshop stats cache: {ex.Message}");
+        }
+        return result;
+    }
+
+    public static void SaveStatsCache(string profileDirectory, IReadOnlyDictionary<ulong, WorkshopSubscribedStats> stats)
+    {
+        if (string.IsNullOrWhiteSpace(profileDirectory)) return;
+        string path = Path.Combine(profileDirectory, "workshop.stats-cache.json");
+        try
+        {
+            var dict = new Dictionary<string, WorkshopSubscribedStats>(stats.Count, StringComparer.Ordinal);
+            foreach (var (id, value) in stats)
+            {
+                if (id != 0 && value is not null) dict[id.ToString()] = value;
+            }
+            var payload = new StatsCachePayload(StatsCacheVersion, dict);
+            ClassificationStore.WriteAtomic(path, JsonSerializer.Serialize(payload, ClassificationRules.JsonOptions));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Debug.WriteLine($"Could not write workshop stats cache: {ex.Message}");
+        }
+    }
 
     private sealed partial class SteamWorkshopClient
     {
@@ -34,15 +127,20 @@ internal static partial class WorkshopSubscriptions
             [FieldOffset(16)] public uint Total;
         }
 
-        // SteamUGCDetails_t on Windows stores the date added to the user list after the title,
-        // description, owner, and publication times. Reserve space for the rest of the native structure.
+        // SteamUGCDetails_t on Windows x64 (Pack = 8). Verified empirically against Wallpaper Engine's steam_api64.dll.
         [StructLayout(LayoutKind.Explicit, Size = 16_384)]
         private struct SubscriptionDetails
         {
             [FieldOffset(0)] public ulong Id;
             [FieldOffset(8)] public int Result;
             [FieldOffset(20)] public uint ConsumerAppId;
+            [FieldOffset(8168)] public uint CreatedUnix;
+            [FieldOffset(8172)] public uint UpdatedUnix;
             [FieldOffset(8176)] public uint AddedToUserList;
+            [FieldOffset(8185)] public byte AcceptedForUse;
+            [FieldOffset(9756)] public uint VotesUp;
+            [FieldOffset(9760)] public uint VotesDown;
+            [FieldOffset(9764)] public float Score;
         }
 
         public Dictionary<ulong, uint> ReadSubscriptionTimes()
@@ -55,8 +153,36 @@ internal static partial class WorkshopSubscriptions
             return times;
         }
 
+        public Dictionary<ulong, WorkshopSubscribedStats> ReadSubscribedStats()
+        {
+            var stats = new Dictionary<ulong, WorkshopSubscribedStats>();
+            var getStat = Export<ApiGetStatistic>("SteamAPI_ISteamUGC_GetQueryUGCStatistic");
+            ReadUserItemsWithHandle(SubscribedList, SubscriptionDateDescending, "工坊统计", (query, index, item) =>
+            {
+                getStat(_ugc, query, index, 0, out ulong subs);
+                getStat(_ugc, query, index, 1, out ulong favs);
+                getStat(_ugc, query, index, 3, out ulong uniqueSubs);
+                stats[item.Id] = new WorkshopSubscribedStats(
+                    item.AddedToUserList,
+                    item.CreatedUnix,
+                    item.UpdatedUnix,
+                    subs,
+                    uniqueSubs,
+                    favs,
+                    item.VotesUp,
+                    item.VotesDown,
+                    item.Score,
+                    item.AcceptedForUse != 0);
+            }, CancellationToken.None);
+            return stats;
+        }
+
         private void ReadUserItems(int list, int order, string description, Action<SubscriptionDetails> collect,
-            CancellationToken cancellation)
+            CancellationToken cancellation) =>
+            ReadUserItemsWithHandle(list, order, description, (_, _, item) => collect(item), cancellation);
+
+        private void ReadUserItemsWithHandle(int list, int order, string description,
+            Action<ulong, uint, SubscriptionDetails> collect, CancellationToken cancellation)
         {
             var getUser = NativeLibrary.TryGetExport(_library, "SteamAPI_SteamUser_v023", out nint userExport)
                 ? Marshal.GetDelegateForFunctionPointer<ApiInterface>(userExport)
@@ -113,7 +239,7 @@ internal static partial class WorkshopSubscriptions
                             {
                                 if (getResult(_ugc, query, index, out var item) && item.Result == ResultOk
                                     && item.ConsumerAppId == AppId && item.Id != 0)
-                                    collect(item);
+                                    collect(query, index, item);
                             }
                             pending.Remove(query);
                             release(_ugc, query);

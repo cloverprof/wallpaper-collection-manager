@@ -820,6 +820,7 @@ namespace WallArchivist.Views
             SetCompactCommand(BatchOperationsButton, BatchOperationsLabel, compact);
             SetCompactCommand(GalleryNamingButton, GalleryNamingLabel, compact);
             SetCompactCommand(ClassificationDataButton, ClassificationDataLabel, compact);
+            SetCompactCommand(SubscribeWorkshopButton, SubscribeWorkshopLabel, compact);
             SetCompactCommand(CheckWorkshopButton, CheckWorkshopLabel, compact);
             SetCompactCommand(PendingReviewButton, PendingReviewLabel, compact);
             SetCompactCommand(SchedulePlayButton, SchedulePlayLabel, compact);
@@ -848,7 +849,7 @@ namespace WallArchivist.Views
                 : UiText.Get("打开你创建的壁纸集。可新建文件夹、挑选壁纸或导入分类。"));
             if (open)
             {
-                _wallpaperSetsView ??= new WallpaperSetsView(ViewModel, ApplyGalleryWallpaper, PopulatePlaylistTargets);
+                _wallpaperSetsView ??= new WallpaperSetsView(ViewModel, ApplyGalleryWallpaper, PopulatePlaylistTargets, ExportWallpaperSetFolderAsSharePackAsync);
                 WallpaperSetsHost.Child ??= _wallpaperSetsView;
                 _wallpaperSetsView.Open();
             }

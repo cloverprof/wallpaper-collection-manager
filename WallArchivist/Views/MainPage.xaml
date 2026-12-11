@@ -163,9 +163,18 @@
                                                         IsEnabled="False" Click="ClassificationRestoreHidden_Click"
                                                         ToolTipService.ToolTip="{StaticResource Text_ChooseHiddenFoldersToShowAgain}" />
                                         <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="{StaticResource Text_WorkshopSearchAndBatchSubscribe}" Click="SubscribeWorkshopButton_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_PasteWorkshopLinksOrSearchWallpapersBy}" />
                                         <MenuFlyoutItem x:Name="ClassificationAuthorsAction" Text="{StaticResource Text_FetchWorkshopAuthorsFromSteam}"
                                                         Click="ClassificationAuthors_Click"
                                                         ToolTipService.ToolTip="{StaticResource Text_FetchWorkshopAuthorsAndTagsFromSteam}" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="{StaticResource Text_ExportWallpaperSharePack}" Click="SharePackExport_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_ExportWallpapersAndClassificationsAsASharePack}" />
+                                        <MenuFlyoutItem Text="{StaticResource Text_ImportWallpaperSharePack}" Click="SharePackImport_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_ImportASharePackToSubscribeAndReplicate}" />
+                                        <MenuFlyoutItem Text="{StaticResource Text_ImportSharePackFromClipboard}" Click="SharePackPasteImport_Click"
+                                                        ToolTipService.ToolTip="{StaticResource Text_ReadASharePackJSONFromClipboardAnd}" />
                                         <MenuFlyoutSeparator />
                                         <MenuFlyoutItem Text="{StaticResource Text_ExportConfigurationBackup}" Click="LibraryBackupExport_Click"
                                                         ToolTipService.ToolTip="{StaticResource Text_SaveRulesFolderSettingsAndPreferencesTo}" />
@@ -178,6 +187,14 @@
                             </Button>
                         </StackPanel>
                         <StackPanel x:Name="SubscriptionActions" Orientation="Horizontal" Spacing="4">
+                            <Button x:Name="SubscribeWorkshopButton" Height="34" Padding="8,0" CornerRadius="8"
+                                    Click="SubscribeWorkshopButton_Click" AutomationProperties.Name="{StaticResource Text_SubscribeFromWorkshop}"
+                                    ToolTipService.ToolTip="{StaticResource Text_PasteWorkshopLinksOrSearchWallpapersBy}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <SymbolIcon Symbol="Add" />
+                                    <TextBlock x:Name="SubscribeWorkshopLabel" Text="{StaticResource Text_SubscribeFromWorkshop}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                             <Button x:Name="CheckWorkshopButton" Height="34" Padding="8,0" CornerRadius="8"
                                     Click="CheckWorkshopButton_Click" AutomationProperties.Name="{StaticResource Text_CheckSubscriptions}"
                                     ToolTipService.ToolTip="{StaticResource Text_CheckForNewDownloadsFromSteamSuggest}">

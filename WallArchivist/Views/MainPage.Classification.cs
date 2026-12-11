@@ -213,8 +213,7 @@ public sealed partial class MainPage
                 var byPath = scope.ToDictionary(wallpaper => wallpaper.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
                 var folderEntries = contents.Folders.Select(folder => new WallpaperGalleryEntry(
                     folder.CoverWallpaperKey is { } path ? byPath.GetValueOrDefault(path) : null, folder,
-                    SizeBadge: ViewModel.SortsByDiskSize && folder.TotalBytes > 0
-                        ? WallpaperDiskSize.FormatCompact(folder.TotalBytes) : null));
+                    SizeBadge: ViewModel.FormatFolderSortBadge(folder)));
                 var (prefixContext, prefixFilters) = CurrentDisplayPrefixContext(hasDirectoryView: true);
                 var uniformTags = ViewModel.UniformClassificationTags(scope);
                 var folderNames = _folderPath.Folders.Select(folder => folder.Name).ToArray();
@@ -275,6 +274,15 @@ public sealed partial class MainPage
             menu.Items.Add(addToPlaylist);
             var parentPath = _folderPath.Filters;
             menu.Items.Add(CreateFolderNamingAction([.. parentPath, folder.Key], folder.Name));
+            var exportShareFolder = new MenuFlyoutItem { Text = UiText.Get("导出此分类为分享包…"), Icon = new SymbolIcon(Symbol.Share) };
+            ToolTipService.SetToolTip(exportShareFolder, UiText.Get("把这个文件夹下的壁纸及分类规则导出为分享包，发给好友一键下载并复刻分类。"));
+            FacetKey[] folderScopePath = [.. parentPath, folder.Key];
+            exportShareFolder.Click += async (_, _) =>
+            {
+                var members = ViewModel.AllLibraryWallpapersInFolder(folderScopePath);
+                await OpenSharePackExportAsync(members, folder.Name);
+            };
+            menu.Items.Add(exportShareFolder);
             if (ClassificationRules.CanEditCategory(folder.Key))
             {
                 var renameFolder = new MenuFlyoutItem { Text = UiText.Get("重命名此分类…"), Icon = new SymbolIcon(Symbol.Edit) };
@@ -521,6 +529,12 @@ public sealed partial class MainPage
             var file = await picker.PickSingleFileAsync();
             if (file is null) return;
             string json = await Task.Run(() => ClassificationStore.ReadRuleText(file.Path));
+            if (WallpaperSharePack.LooksLikeSharePack(json))
+            {
+                _editingClassification = false;
+                await OpenSharePackImportFromTextAsync(json);
+                return;
+            }
             var patchSummary = await Task.Run(() => ViewModel.PreviewRulePatch(json));
 
             ClassificationRules? fullRules = null;
@@ -567,6 +581,12 @@ public sealed partial class MainPage
             if (string.IsNullOrWhiteSpace(rawText))
             {
                 ShowClassificationNotice(UiText.Get("剪贴板中没有文本。请先复制 AI 输出的 JSON。"));
+                return;
+            }
+            if (WallpaperSharePack.LooksLikeSharePack(rawText))
+            {
+                _editingClassification = false;
+                await OpenSharePackImportFromTextAsync(rawText);
                 return;
             }
             var patchSummary = await Task.Run(() => ViewModel.PreviewRulePatch(rawText));

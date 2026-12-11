@@ -5,7 +5,14 @@ internal enum GallerySortField
     WallpaperCount,
     Name,
     SubscriptionTime,
-    DiskSize
+    DiskSize,
+    CreationTime,
+    UpdateTime,
+    WorkshopSubscribers,
+    WorkshopFavorites,
+    WorkshopScore,
+    ApprovedTrophy,
+    Random
 }
 
 internal sealed record GallerySortRule(GallerySortField Field, bool Descending)

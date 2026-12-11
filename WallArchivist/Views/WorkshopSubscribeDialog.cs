@@ -1,0 +1,1601 @@
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using Microsoft.UI;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+using WallArchivist.ViewModels;
+using Windows.Storage.Pickers;
+using Windows.System;
+using WinRT.Interop;
+
+namespace WallArchivist.Views;
+
+internal sealed class WorkshopSubscribeDialog : ContentDialog
+{
+    private sealed record SortChoice(WorkshopSearchSort Sort, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private sealed record TypeChoice(string? Tag, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private sealed class CardBinding
+    {
+        public required WorkshopRemoteItem Item { get; init; }
+        public required Border Root { get; init; }
+        public required Image Cover { get; init; }
+        public required TextBlock StatusBadgeText { get; init; }
+        public required Border StatusBadge { get; init; }
+        public required CheckBox SelectBox { get; init; }
+        public required StackPanel ActionRow { get; init; }
+        public required TextBlock TitleBlock { get; init; }
+    }
+
+    private static readonly HttpClient SystemPreviewClient = CreatePreviewClient(useProxy: true);
+    private static readonly HttpClient DirectPreviewClient = CreatePreviewClient(useProxy: false);
+
+    private readonly MainViewModel _viewModel;
+    private readonly IWallpaperService? _wallpaperService;
+    private readonly string? _engineExecutable;
+    private readonly Action _onLibraryUpdated;
+
+    private readonly Button _searchTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _linksTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
+    private readonly StackPanel _searchPanel = new() { Spacing = 8 };
+    private readonly StackPanel _linksPanel = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+
+    // Name search controls
+    private readonly TextBox _searchInput = new()
+    {
+        PlaceholderText = UiText.Get("输入壁纸名称、作品或角色关键词，回车开始搜索…"),
+        HorizontalAlignment = HorizontalAlignment.Stretch
+    };
+    private readonly Button _searchButton = new() { Content = UiText.Get("搜索比对"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _autoFirstButton = new() { Content = UiText.Get("自动订阅首项"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
+    private readonly CheckBox _batchNamesCheck = new() { Content = UiText.Get("多行批量搜名") };
+    private readonly ComboBox _sortBox = new() { MinWidth = 128 };
+    private readonly ComboBox _typeBox = new() { MinWidth = 108 };
+    private readonly CheckBox _ratingEveryone = new() { Content = UiText.Get("G"), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _ratingQuestionable = new() { Content = UiText.Get("PG-13"), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _ratingMature = new() { Content = UiText.Get("R-18"), MinWidth = 0, IsChecked = false };
+    private readonly CheckBox _ratingUnknown = new() { Content = UiText.Get("未知分级"), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _hideInstalledCheck = new() { Content = UiText.Get("隐藏已入库") };
+
+    // Batch link controls
+    private readonly TextBox _linksInput = new()
+    {
+        AcceptsReturn = true,
+        TextWrapping = TextWrapping.Wrap,
+        Height = 96,
+        PlaceholderText = UiText.Get("粘贴一个或多个 Steam 工坊链接、合集链接、steam:// 或工坊 ID（支持整段聊天记录直接粘贴，每行或任意分隔均可）")
+    };
+    private readonly Button _pasteClipboardButton = new() { Content = UiText.Get("粘贴剪贴板"), Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _importFileButton = new() { Content = UiText.Get("从文本文件导入…"), Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _openSharePackButton = new() { Content = UiText.Get("导入分享包…"), Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _clearLinksButton = new() { Content = UiText.Get("清空"), Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly TextBlock _linksCountText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _parseLinksButton = new() { Content = UiText.Get("解析封面与详情比对"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _directSubscribeButton = new() { Content = UiText.Get("直接一键订阅全部"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
+
+    // Shared status, results & footer controls
+    private readonly StackPanel _statusRow = new() { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
+    private readonly ProgressRing _busyRing = new() { Width = 16, Height = 16, IsActive = false, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _statusText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+    private readonly ScrollViewer _resultsScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private readonly Grid _cardsGrid = new() { ColumnSpacing = 10, RowSpacing = 10 };
+    private readonly TextBlock _emptyHint = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(12, 28, 12, 28) };
+
+    private readonly Grid _paginationRow = new() { ColumnSpacing = 8, Visibility = Visibility.Collapsed };
+    private readonly Button _prevPageButton = new() { Content = UiText.Get("上一页"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly TextBlock _pageInfoText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly Button _nextPageButton = new() { Content = UiText.Get("下一页"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+
+    private readonly Button _selectAllUnsubButton = new() { Content = UiText.Get("全选未订阅"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _clearSelectionButton = new() { Content = UiText.Get("清空选择"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly TextBlock _selectionSummaryText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly CheckBox _autoRefreshCheck = new() { Content = UiText.Get("下载完成后自动刷新入库并加入待确认分类"), IsChecked = true };
+    private readonly CheckBox _autoApplySingleCheck = new() { Content = UiText.Get("单张下载完成后自动设为桌面壁纸"), IsChecked = false };
+    private readonly Button _subscribeSelectedButton = new() { Content = UiText.Get("订阅并下载所选"), Height = 34, Padding = new Thickness(14, 0, 14, 0), CornerRadius = new CornerRadius(6), IsEnabled = false };
+
+    private readonly SortChoice[] _sortChoices =
+    [
+        new(WorkshopSearchSort.Relevance, UiText.Get("关键词相关")),
+        new(WorkshopSearchSort.TrendingDay, UiText.Get("今日热门（近 1 天）")),
+        new(WorkshopSearchSort.TrendingWeek, UiText.Get("本周热门（近 7 天）")),
+        new(WorkshopSearchSort.TrendingMonth, UiText.Get("本月热门（近 30 天）")),
+        new(WorkshopSearchSort.TrendingYear, UiText.Get("年度热门（近 365 天）")),
+        new(WorkshopSearchSort.MostSubscribed, UiText.Get("最多订阅")),
+        new(WorkshopSearchSort.TopRated, UiText.Get("最高评分")),
+        new(WorkshopSearchSort.MostRecent, UiText.Get("最新发布")),
+        new(WorkshopSearchSort.LastUpdated, UiText.Get("最近更新"))
+    ];
+
+    private readonly TypeChoice[] _typeChoices =
+    [
+        new(null, UiText.Get("全部类型")),
+        new("Scene", UiText.Get("场景")),
+        new("Video", UiText.Get("视频")),
+        new("Web", UiText.Get("网页")),
+        new("Application", UiText.Get("应用"))
+    ];
+
+    private readonly Dictionary<ulong, BitmapImage> _previewCache = new();
+    private readonly SemaphoreSlim _previewGate = new(6);
+    private readonly Dictionary<ulong, CardBinding> _cardBindings = new();
+    private readonly HashSet<ulong> _selectedIds = new();
+    private readonly HashSet<ulong> _trackedDownloads = new();
+    private readonly HashSet<ulong> _completedDownloads = new();
+    private readonly Dictionary<ulong, WorkshopDownloadStatus> _latestStatuses = new();
+
+    private List<WorkshopRemoteItem> _currentItems = [];
+    private WallpaperRatingFilter _ratingFilter;
+    private bool _isLinksMode;
+    private bool _isSearchPagination;
+    private string _lastSearchText = "";
+    private uint _currentPage = 1;
+    private uint _totalMatching;
+    private bool _isBusy;
+    private bool _suppressSelectionEvents;
+    private ulong _autoApplyTargetId;
+    private bool _hasUnrefreshedDownloads;
+    private CancellationTokenSource? _activeOpCts;
+    private CancellationTokenSource _previewCts = new();
+    private readonly DispatcherTimer _downloadPollTimer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
+    private bool _pollingDownloads;
+
+    public bool LibraryRefreshed { get; private set; }
+    public bool HasUnrefreshedDownloads => _hasUnrefreshedDownloads;
+    public bool RequestedSharePackImport { get; private set; }
+
+    public WorkshopSubscribeDialog(MainViewModel viewModel, IWallpaperService? wallpaperService, XamlRoot root, Action onLibraryUpdated)
+    {
+        _viewModel = viewModel;
+        _wallpaperService = wallpaperService;
+        _engineExecutable = wallpaperService?.GetWallpaperEnginePath();
+        _onLibraryUpdated = onLibraryUpdated;
+        _ratingFilter = WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Questionable | WallpaperRatingFilter.Unknown;
+
+        Title = UiText.Get("Steam 工坊搜索与批量订阅");
+        XamlRoot = root;
+        CloseButtonText = UiText.Get("关闭");
+        DefaultButton = ContentDialogButton.None;
+
+        ConfigureSizing(root);
+        InitializeControls();
+        Content = BuildLayout(root);
+        WireEvents();
+        UpdateModeVisuals();
+        UpdateLinksSummary();
+        UpdateSelectionSummary();
+        RenderEmptyState(UiText.Get("输入壁纸名称开始搜索比对，或切换到“批量链接 / 合集订阅”粘贴工坊链接。"));
+    }
+
+    private void ConfigureSizing(XamlRoot root)
+    {
+        double w = root.Size.Width;
+        if (w < 380)
+        {
+            Resources["ContentDialogMinWidth"] = Math.Max(220, w - 12);
+            Resources["ContentDialogMaxWidth"] = Math.Max(240, w - 8);
+            Resources["ContentDialogPadding"] = new Thickness(12);
+        }
+        else if (w < 680)
+        {
+            double target = Math.Max(340, w - 32);
+            Resources["ContentDialogMinWidth"] = target;
+            Resources["ContentDialogMaxWidth"] = target;
+        }
+        else
+        {
+            double target = Math.Min(960, w - 48);
+            Resources["ContentDialogMinWidth"] = Math.Min(760, target);
+            Resources["ContentDialogMaxWidth"] = target;
+        }
+    }
+
+    private void InitializeControls()
+    {
+        _searchTabButton.Content = UiText.Get("按名称搜索与比对");
+        _linksTabButton.Content = UiText.Get("批量链接 / 合集订阅");
+        ToolTipService.SetToolTip(_searchTabButton, UiText.Get("按壁纸名称搜索工坊，支持一键订阅首项、封面比对或每行批量搜名。"));
+        ToolTipService.SetToolTip(_linksTabButton, UiText.Get("批量粘贴工坊链接、合集链接或工坊 ID，自动识别并一键订阅下载。"));
+
+        ToolTipService.SetToolTip(_searchInput, UiText.Get("输入壁纸名称、角色或作品名；留空直接点搜索可浏览近期热门壁纸。"));
+        ToolTipService.SetToolTip(_searchButton, UiText.Get("获取工坊封面、体积、评分与标签，方便逐张比对后勾选下载。"));
+        ToolTipService.SetToolTip(_autoFirstButton, UiText.Get("搜索并自动订阅最匹配的第 1 张壁纸（多行模式则为每行自动订阅首项）。"));
+        ToolTipService.SetToolTip(_batchNamesCheck, UiText.Get("开启后可每行输入一个壁纸名称，批量自动订阅首项或每行展开前 4 个候选比对。"));
+
+        _sortBox.ItemsSource = _sortChoices;
+        _sortBox.SelectedIndex = 0;
+        AutomationProperties.SetName(_sortBox, UiText.Get("搜索排序"));
+        ToolTipService.SetToolTip(_sortBox, UiText.Get("选择工坊搜索结果的排序方式。"));
+
+        _typeBox.ItemsSource = _typeChoices;
+        _typeBox.SelectedIndex = 0;
+        AutomationProperties.SetName(_typeBox, UiText.Get("壁纸类型筛选"));
+        ToolTipService.SetToolTip(_typeBox, UiText.Get("按壁纸类型（场景、视频、网页、应用）筛选搜索结果。"));
+
+        ToolTipService.SetToolTip(_ratingEveryone, UiText.Get("允许在搜索结果中显示大众级（G）壁纸。"));
+        ToolTipService.SetToolTip(_ratingQuestionable, UiText.Get("允许在搜索结果中显示家长指导级（PG-13）壁纸。"));
+        ToolTipService.SetToolTip(_ratingMature, UiText.Get("允许在搜索结果中显示限制级（R-18）壁纸；默认不勾选，按需当场勾选。"));
+        ToolTipService.SetToolTip(_ratingUnknown, UiText.Get("允许在搜索结果中显示未标明分级的壁纸。"));
+
+        ToolTipService.SetToolTip(_hideInstalledCheck, UiText.Get("在候选列表中隐藏本地壁纸库里已经存在的项目。"));
+
+        ToolTipService.SetToolTip(_linksInput, UiText.Get("支持混合文本粘贴，自动过滤非工坊网址、分辨率和 17 位作者 ID，并自动展开工坊合集链接。"));
+        ToolTipService.SetToolTip(_pasteClipboardButton, UiText.Get("将剪贴板内容追加粘贴到输入框并立即统计工坊 ID。"));
+        ToolTipService.SetToolTip(_importFileButton, UiText.Get("从本地 .txt / .md / .csv 文件读取壁纸链接列表。"));
+        ToolTipService.SetToolTip(_openSharePackButton, UiText.Get("打开好友发来的 .wallshare.json 壁纸分享包，一键下载并复刻分类。"));
+        ToolTipService.SetToolTip(_clearLinksButton, UiText.Get("清空当前输入的链接内容。"));
+        ToolTipService.SetToolTip(_parseLinksButton, UiText.Get("先从 Steam 拉取每条链接的封面、大小、评分与合集子项，核对后再决定订阅哪些。"));
+        ToolTipService.SetToolTip(_directSubscribeButton, UiText.Get("跳过封面预览，直接展开合集并批量订阅所有未订阅项，同时触发 Steam 高优先级下载。"));
+
+        ToolTipService.SetToolTip(_prevPageButton, UiText.Get("查看上一页搜索结果。"));
+        ToolTipService.SetToolTip(_nextPageButton, UiText.Get("查看下一页搜索结果。"));
+        ToolTipService.SetToolTip(_selectAllUnsubButton, UiText.Get("一键勾选当前列表中尚未订阅的壁纸。"));
+        ToolTipService.SetToolTip(_clearSelectionButton, UiText.Get("取消勾选所有候选壁纸。"));
+        ToolTipService.SetToolTip(_autoRefreshCheck, UiText.Get("Steam 下载完成后自动扫描新壁纸并加入待确认分类队列。"));
+        ToolTipService.SetToolTip(_autoApplySingleCheck, UiText.Get("单张壁纸通过“自动订阅首项”或卡片“立即下载”下完后，自动切换为当前桌面壁纸。"));
+        ToolTipService.SetToolTip(_subscribeSelectedButton, UiText.Get("向当前 Steam 账号提交订阅并立即请求高优先级下载。"));
+
+        if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var sec) && sec is Brush secBrush)
+        {
+            _linksCountText.Foreground = secBrush;
+            _statusText.Foreground = secBrush;
+            _emptyHint.Foreground = secBrush;
+            _pageInfoText.Foreground = secBrush;
+            _selectionSummaryText.Foreground = secBrush;
+        }
+    }
+
+    private UIElement BuildLayout(XamlRoot root)
+    {
+        bool narrow = root.Size.Width < 560;
+        var container = new StackPanel { Spacing = 10 };
+
+        // Mode tabs
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        tabs.Children.Add(_searchTabButton);
+        tabs.Children.Add(_linksTabButton);
+        container.Children.Add(tabs);
+
+        // Mode A: Name search panel
+        var searchRow = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+        if (narrow)
+        {
+            searchRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            searchRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            searchRow.Children.Add(_searchInput);
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            btns.Children.Add(_searchButton);
+            btns.Children.Add(_autoFirstButton);
+            Grid.SetRow(btns, 1);
+            searchRow.Children.Add(btns);
+        }
+        else
+        {
+            searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            searchRow.Children.Add(_searchInput);
+            Grid.SetColumn(_searchButton, 1);
+            Grid.SetColumn(_autoFirstButton, 2);
+            searchRow.Children.Add(_searchButton);
+            searchRow.Children.Add(_autoFirstButton);
+        }
+        _searchPanel.Children.Add(searchRow);
+
+        var filterWrap = new StackPanel { Orientation = narrow ? Orientation.Vertical : Orientation.Horizontal, Spacing = 8 };
+        var filterGroup1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        filterGroup1.Children.Add(_sortBox);
+        filterGroup1.Children.Add(_typeBox);
+        var filterGroup2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        filterGroup2.Children.Add(_batchNamesCheck);
+        filterGroup2.Children.Add(_hideInstalledCheck);
+        filterWrap.Children.Add(filterGroup1);
+        filterWrap.Children.Add(filterGroup2);
+        _searchPanel.Children.Add(filterWrap);
+
+        var ratingRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        var ratingLabel = new TextBlock { Text = UiText.Get("分级现选："), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var rSec) && rSec is Brush rSecBrush)
+            ratingLabel.Foreground = rSecBrush;
+        ratingRow.Children.Add(ratingLabel);
+        ratingRow.Children.Add(_ratingEveryone);
+        ratingRow.Children.Add(_ratingQuestionable);
+        ratingRow.Children.Add(_ratingMature);
+        ratingRow.Children.Add(_ratingUnknown);
+        _searchPanel.Children.Add(ratingRow);
+        container.Children.Add(_searchPanel);
+
+        // Mode B: Batch links panel
+        _linksPanel.Children.Add(_linksInput);
+        var linksToolRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        linksToolRow.Children.Add(_pasteClipboardButton);
+        linksToolRow.Children.Add(_importFileButton);
+        linksToolRow.Children.Add(_openSharePackButton);
+        linksToolRow.Children.Add(_clearLinksButton);
+        if (!narrow) linksToolRow.Children.Add(_linksCountText);
+        _linksPanel.Children.Add(linksToolRow);
+        if (narrow) _linksPanel.Children.Add(_linksCountText);
+
+        var linksActionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        linksActionRow.Children.Add(_parseLinksButton);
+        linksActionRow.Children.Add(_directSubscribeButton);
+        _linksPanel.Children.Add(linksActionRow);
+        container.Children.Add(_linksPanel);
+
+        // Status bar
+        _statusRow.Children.Add(_busyRing);
+        _statusRow.Children.Add(_statusText);
+        container.Children.Add(_statusRow);
+
+        // Results scroll area
+        var resultsHost = new StackPanel { Spacing = 8 };
+        resultsHost.Children.Add(_cardsGrid);
+        resultsHost.Children.Add(_emptyHint);
+        _resultsScroll.Content = resultsHost;
+        _resultsScroll.MaxHeight = Math.Clamp(root.Size.Height - 360, 180, 420);
+        _resultsScroll.MinHeight = 160;
+        container.Children.Add(_resultsScroll);
+
+        // Pagination row
+        _paginationRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _paginationRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _paginationRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _paginationRow.Children.Add(_prevPageButton);
+        Grid.SetColumn(_pageInfoText, 1);
+        _paginationRow.Children.Add(_pageInfoText);
+        Grid.SetColumn(_nextPageButton, 2);
+        _paginationRow.Children.Add(_nextPageButton);
+        container.Children.Add(_paginationRow);
+
+        // Options + footer action row
+        var optionsPanel = new StackPanel { Orientation = narrow ? Orientation.Vertical : Orientation.Horizontal, Spacing = 10 };
+        optionsPanel.Children.Add(_autoRefreshCheck);
+        optionsPanel.Children.Add(_autoApplySingleCheck);
+        container.Children.Add(optionsPanel);
+
+        var footer = new Grid { ColumnSpacing = 8, RowSpacing = 6 };
+        if (narrow)
+        {
+            footer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            footer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var selRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            selRow.Children.Add(_selectAllUnsubButton);
+            selRow.Children.Add(_clearSelectionButton);
+            selRow.Children.Add(_selectionSummaryText);
+            footer.Children.Add(selRow);
+            Grid.SetRow(_subscribeSelectedButton, 1);
+            _subscribeSelectedButton.HorizontalAlignment = HorizontalAlignment.Stretch;
+            footer.Children.Add(_subscribeSelectedButton);
+        }
+        else
+        {
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footer.Children.Add(_selectAllUnsubButton);
+            Grid.SetColumn(_clearSelectionButton, 1);
+            footer.Children.Add(_clearSelectionButton);
+            Grid.SetColumn(_selectionSummaryText, 2);
+            footer.Children.Add(_selectionSummaryText);
+            Grid.SetColumn(_subscribeSelectedButton, 3);
+            footer.Children.Add(_subscribeSelectedButton);
+        }
+        container.Children.Add(footer);
+
+        return container;
+    }
+
+    private void WireEvents()
+    {
+        _searchTabButton.Click += (_, _) => { _isLinksMode = false; UpdateModeVisuals(); };
+        _linksTabButton.Click += (_, _) => { _isLinksMode = true; UpdateModeVisuals(); };
+
+        _batchNamesCheck.Checked += (_, _) => UpdateSearchBoxMode();
+        _batchNamesCheck.Unchecked += (_, _) => UpdateSearchBoxMode();
+        _searchInput.KeyDown += async (_, args) =>
+        {
+            if (args.Key == VirtualKey.Enter && _batchNamesCheck.IsChecked != true && !_isBusy)
+            {
+                args.Handled = true;
+                await RunNameSearchAsync(page: 1, autoSubscribeFirst: false);
+            }
+        };
+        _searchButton.Click += async (_, _) => await RunNameSearchAsync(page: 1, autoSubscribeFirst: false);
+        _autoFirstButton.Click += async (_, _) => await RunNameSearchAsync(page: 1, autoSubscribeFirst: true);
+        _hideInstalledCheck.Checked += (_, _) => RenderCards();
+        _hideInstalledCheck.Unchecked += (_, _) => RenderCards();
+
+        void SyncRatings()
+        {
+            var next = WallpaperRatingFilter.None;
+            if (_ratingEveryone.IsChecked == true) next |= WallpaperRatingFilter.Everyone;
+            if (_ratingQuestionable.IsChecked == true) next |= WallpaperRatingFilter.Questionable;
+            if (_ratingMature.IsChecked == true) next |= WallpaperRatingFilter.Mature;
+            if (_ratingUnknown.IsChecked == true) next |= WallpaperRatingFilter.Unknown;
+            if (next == WallpaperRatingFilter.None)
+            {
+                next = WallpaperRatingFilter.Everyone;
+                _ratingEveryone.IsChecked = true;
+            }
+            _ratingFilter = next;
+        }
+        _ratingEveryone.Checked += (_, _) => SyncRatings();
+        _ratingEveryone.Unchecked += (_, _) => SyncRatings();
+        _ratingQuestionable.Checked += (_, _) => SyncRatings();
+        _ratingQuestionable.Unchecked += (_, _) => SyncRatings();
+        _ratingMature.Checked += (_, _) => SyncRatings();
+        _ratingMature.Unchecked += (_, _) => SyncRatings();
+        _ratingUnknown.Checked += (_, _) => SyncRatings();
+        _ratingUnknown.Unchecked += (_, _) => SyncRatings();
+
+        _linksInput.TextChanged += (_, _) => UpdateLinksSummary();
+        _pasteClipboardButton.Click += async (_, _) => await PasteLinksFromClipboardAsync();
+        _importFileButton.Click += async (_, _) => await ImportLinksFromFileAsync();
+        _openSharePackButton.Click += (_, _) => { RequestedSharePackImport = true; Hide(); };
+        _clearLinksButton.Click += (_, _) => { _linksInput.Text = ""; UpdateLinksSummary(); };
+        _parseLinksButton.Click += async (_, _) => await ParseAndPreviewLinksAsync();
+        _directSubscribeButton.Click += async (_, _) => await DirectSubscribeLinksAsync();
+
+        _prevPageButton.Click += async (_, _) =>
+        {
+            if (_currentPage > 1 && !_isBusy) await RunNameSearchAsync(page: _currentPage - 1, autoSubscribeFirst: false, overrideQuery: _lastSearchText);
+        };
+        _nextPageButton.Click += async (_, _) =>
+        {
+            if (!_isBusy) await RunNameSearchAsync(page: _currentPage + 1, autoSubscribeFirst: false, overrideQuery: _lastSearchText);
+        };
+
+        _selectAllUnsubButton.Click += (_, _) => SelectAllUnsubscribed();
+        _clearSelectionButton.Click += (_, _) => ClearSelection();
+        _subscribeSelectedButton.Click += async (_, _) => await SubscribeSelectedAsync();
+
+        _downloadPollTimer.Tick += async (_, _) => await PollActiveDownloadsAsync();
+        Closed += (_, _) => CleanupOnClose();
+    }
+
+    private void CleanupOnClose()
+    {
+        _downloadPollTimer.Stop();
+        try { _activeOpCts?.Cancel(); } catch { }
+        try { _previewCts.Cancel(); } catch { }
+        _activeOpCts?.Dispose();
+        _previewCts.Dispose();
+    }
+
+    private void UpdateModeVisuals()
+    {
+        _searchPanel.Visibility = _isLinksMode ? Visibility.Collapsed : Visibility.Visible;
+        _linksPanel.Visibility = _isLinksMode ? Visibility.Visible : Visibility.Collapsed;
+
+        Brush? accent = Application.Current.Resources.TryGetValue("PrimaryBrush", out var p) ? p as Brush : null;
+        Brush? accentFg = Application.Current.Resources.TryGetValue("PrimaryActionForegroundBrush", out var pf) ? pf as Brush : null;
+
+        ApplyTabStyle(_searchTabButton, !_isLinksMode, accent, accentFg);
+        ApplyTabStyle(_linksTabButton, _isLinksMode, accent, accentFg);
+    }
+
+    private static void ApplyTabStyle(Button button, bool active, Brush? accent, Brush? accentFg)
+    {
+        if (active && accent is not null)
+        {
+            button.Background = accent;
+            if (accentFg is not null) button.Foreground = accentFg;
+        }
+        else
+        {
+            button.ClearValue(BackgroundProperty);
+            button.ClearValue(ForegroundProperty);
+        }
+    }
+
+    private void UpdateSearchBoxMode()
+    {
+        bool batch = _batchNamesCheck.IsChecked == true;
+        _searchInput.AcceptsReturn = batch;
+        _searchInput.TextWrapping = batch ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        _searchInput.Height = batch ? 84 : double.NaN;
+        _searchInput.PlaceholderText = batch
+            ? UiText.Get("每行输入一个壁纸名称（最多 50 行），支持“搜索比对”展开候选或“自动订阅首项”批量下载…")
+            : UiText.Get("输入壁纸名称、作品或角色关键词，回车开始搜索…");
+    }
+
+    private void UpdateLinksSummary()
+    {
+        var parsed = WorkshopSubscriptions.ParseWorkshopIds(_linksInput.Text);
+        if (parsed.Ids.Length == 0)
+        {
+            _linksCountText.Text = UiText.Get("尚未检测到工坊 ID");
+            _parseLinksButton.IsEnabled = !_isBusy && false;
+            _directSubscribeButton.IsEnabled = !_isBusy && false;
+            return;
+        }
+        int installedCount = parsed.Ids.Count(id => _viewModel.FindInstalledWallpaperByWorkshopId(id) is not null);
+        int totalCount = parsed.Ids.Length;
+        _linksCountText.Text = installedCount > 0
+            ? UiText.Format($"已识别 {totalCount:N0} 个工坊 ID（本地已入库 {installedCount:N0} 个）")
+            : UiText.Format($"已识别 {totalCount:N0} 个工坊 ID");
+        _parseLinksButton.IsEnabled = !_isBusy;
+        _directSubscribeButton.IsEnabled = !_isBusy;
+    }
+
+    private void SetBusy(bool busy, string? message = null)
+    {
+        _isBusy = busy;
+        _busyRing.IsActive = busy;
+        _busyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (message is not null) ShowStatus(message);
+
+        _searchButton.IsEnabled = !busy;
+        _autoFirstButton.IsEnabled = !busy;
+        _pasteClipboardButton.IsEnabled = !busy;
+        _importFileButton.IsEnabled = !busy;
+        _openSharePackButton.IsEnabled = !busy;
+        _clearLinksButton.IsEnabled = !busy;
+        _prevPageButton.IsEnabled = !busy && _isSearchPagination && _currentPage > 1;
+        _nextPageButton.IsEnabled = !busy && _isSearchPagination && (_currentPage * 50u < _totalMatching);
+        UpdateLinksSummary();
+        UpdateSelectionSummary();
+    }
+
+    private void ShowStatus(string message)
+    {
+        _statusText.Text = message;
+        _statusRow.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private async Task PasteLinksFromClipboardAsync()
+    {
+        try
+        {
+            var data = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+            if (!data.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text))
+            {
+                ShowStatus(UiText.Get("剪贴板中没有文本内容。"));
+                return;
+            }
+            string clip = await data.GetTextAsync();
+            if (string.IsNullOrWhiteSpace(clip)) return;
+            _linksInput.Text = string.IsNullOrWhiteSpace(_linksInput.Text)
+                ? clip.Trim()
+                : _linksInput.Text.TrimEnd() + "\n" + clip.Trim();
+            UpdateLinksSummary();
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            ShowStatus(UiText.Format($"无法读取剪贴板。{ex.Message}"));
+        }
+    }
+
+    private async Task ImportLinksFromFileAsync()
+    {
+        try
+        {
+            var picker = new FileOpenPicker();
+            picker.FileTypeFilter.Add(".txt");
+            picker.FileTypeFilter.Add(".md");
+            picker.FileTypeFilter.Add(".csv");
+            picker.FileTypeFilter.Add(".json");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
+            var file = await picker.PickSingleFileAsync();
+            if (file is null) return;
+            string content = await File.ReadAllTextAsync(file.Path);
+            _linksInput.Text = string.IsNullOrWhiteSpace(_linksInput.Text)
+                ? content.Trim()
+                : _linksInput.Text.TrimEnd() + "\n" + content.Trim();
+            UpdateLinksSummary();
+            ShowStatus(UiText.Format($"已从文件读取链接：{file.Name}"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
+        {
+            ShowStatus(UiText.Format($"读取文件失败。{ex.Message}"));
+        }
+    }
+
+    private async Task RunNameSearchAsync(uint page, bool autoSubscribeFirst, string? overrideQuery = null)
+    {
+        if (_isBusy) return;
+        var sort = (_sortBox.SelectedItem as SortChoice)?.Sort ?? WorkshopSearchSort.Relevance;
+        string? typeTag = (_typeBox.SelectedItem as TypeChoice)?.Tag;
+        bool batchMode = overrideQuery is null && _batchNamesCheck.IsChecked == true;
+
+        _activeOpCts?.Cancel();
+        _activeOpCts?.Dispose();
+        _activeOpCts = new CancellationTokenSource();
+        var ct = _activeOpCts.Token;
+
+        try
+        {
+            if (batchMode)
+            {
+                string[] queries = WorkshopSubscriptions.ParseBatchSearchQueries(_searchInput.Text);
+                if (queries.Length == 0)
+                {
+                    ShowStatus(UiText.Get("请至少输入一行壁纸名称。"));
+                    return;
+                }
+                int perQuery = autoSubscribeFirst ? 1 : 4;
+                int queryCount = queries.Length;
+                SetBusy(true, UiText.Format($"正在批量搜索 {queryCount:N0} 个壁纸名称…"));
+                var progress = new Progress<string>(msg => ShowStatus(msg));
+                var found = await WorkshopSubscriptions.BatchSearchByNamesAsync(
+                    _engineExecutable, queries, perQuery, sort, typeTag, _ratingFilter, progress, ct);
+
+                _isSearchPagination = false;
+                _paginationRow.Visibility = Visibility.Collapsed;
+                _currentItems = found.ToList();
+                _selectedIds.Clear();
+
+                if (autoSubscribeFirst)
+                {
+                    var ids = found.Select(i => i.Id).Distinct().ToArray();
+                    RenderCards();
+                    if (ids.Length == 0)
+                    {
+                        ShowStatus(UiText.Get("未找到符合条件的匹配壁纸。"));
+                        return;
+                    }
+                    await ExecuteSubscribeIdsAsync(ids, expandCollections: false, singleAutoApply: ids.Length == 1, ct);
+                }
+                else
+                {
+                    foreach (var item in _currentItems)
+                    {
+                        if (!IsLocallyInstalled(item)) _selectedIds.Add(item.Id);
+                    }
+                    RenderCards();
+                    int foundCount = _currentItems.Count;
+                    ShowStatus(UiText.Format($"批量搜索完成：共找到 {foundCount:N0} 个候选壁纸，可核对封面后订阅。"));
+                }
+            }
+            else
+            {
+                string queryText = (overrideQuery ?? _searchInput.Text ?? "").Trim();
+                _lastSearchText = queryText;
+                SetBusy(true, string.IsNullOrEmpty(queryText)
+                    ? UiText.Get("正在获取 Steam 创意工坊近期热门壁纸…")
+                    : UiText.Format($"正在搜索「{queryText}」…"));
+
+                var result = await WorkshopSubscriptions.SearchWorkshopAsync(
+                    _engineExecutable, queryText, sort, typeTag, _ratingFilter, page, ct);
+
+                _currentPage = result.Page;
+                _totalMatching = result.TotalMatching;
+                _isSearchPagination = true;
+                _currentItems = result.Items.ToList();
+                _selectedIds.Clear();
+                UpdatePaginationControls();
+                RenderCards();
+
+                if (autoSubscribeFirst)
+                {
+                    var first = _currentItems.FirstOrDefault(item => !IsLocallyInstalled(item)) ?? _currentItems.FirstOrDefault();
+                    if (first is null)
+                    {
+                        ShowStatus(UiText.Get("未找到匹配的壁纸，请尝试更换关键词或放宽分级筛选。"));
+                        return;
+                    }
+                    await ExecuteSubscribeIdsAsync([first.Id], expandCollections: false, singleAutoApply: true, ct);
+                }
+                else
+                {
+                    int shown = _currentItems.Count;
+                    uint total = _totalMatching;
+                    ShowStatus(shown == 0
+                        ? UiText.Get("未找到匹配的壁纸，请尝试更换关键词或放宽分级筛选。")
+                        : UiText.Format($"本页返回 {shown:N0} 张（工坊共匹配 {total:N0} 条），悬停卡片可看完整详情。"));
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            ShowStatus(FormatSteamError(ex));
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task ParseAndPreviewLinksAsync()
+    {
+        if (_isBusy) return;
+        var parsed = WorkshopSubscriptions.ParseWorkshopIds(_linksInput.Text);
+        if (parsed.Ids.Length == 0)
+        {
+            ShowStatus(UiText.Get("未检测到有效的 Steam 工坊链接或 ID。"));
+            return;
+        }
+
+        _activeOpCts?.Cancel();
+        _activeOpCts?.Dispose();
+        _activeOpCts = new CancellationTokenSource();
+        var ct = _activeOpCts.Token;
+
+        try
+        {
+            int count = parsed.Ids.Length;
+            SetBusy(true, UiText.Format($"正在从 Steam 解析 {count:N0} 个链接的封面与详情（合集会自动展开）…"));
+            var progress = new Progress<string>(msg => ShowStatus(msg));
+            var lookup = await WorkshopSubscriptions.QueryItemsByIdsAsync(_engineExecutable, parsed.Ids, expandCollections: true, progress, ct);
+
+            _isSearchPagination = false;
+            _paginationRow.Visibility = Visibility.Collapsed;
+            _currentItems = lookup.Items.ToList();
+            _selectedIds.Clear();
+            foreach (var item in _currentItems)
+            {
+                if (!item.IsSubscribedOnSteam && !IsLocallyInstalled(item))
+                    _selectedIds.Add(item.Id);
+            }
+            RenderCards();
+
+            int validCount = _currentItems.Count;
+            int colCount = lookup.ExpandedCollections;
+            int badCount = lookup.UnavailableIds.Length;
+            if (colCount > 0 && badCount > 0)
+                ShowStatus(UiText.Format($"已解析 {validCount:N0} 张壁纸（含 {colCount:N0} 个展开合集），另有 {badCount:N0} 个无效或非 Wallpaper Engine 条目。"));
+            else if (colCount > 0)
+                ShowStatus(UiText.Format($"已解析 {validCount:N0} 张壁纸（已自动展开 {colCount:N0} 个工坊合集），勾选后点击订阅即可。"));
+            else if (badCount > 0)
+                ShowStatus(UiText.Format($"已解析 {validCount:N0} 张壁纸，另有 {badCount:N0} 个无效或已下架条目。"));
+            else
+                ShowStatus(UiText.Format($"已解析 {validCount:N0} 张壁纸，未订阅项已默认勾选，核对后即可下载。"));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            ShowStatus(FormatSteamError(ex));
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task DirectSubscribeLinksAsync()
+    {
+        if (_isBusy) return;
+        var parsed = WorkshopSubscriptions.ParseWorkshopIds(_linksInput.Text);
+        if (parsed.Ids.Length == 0)
+        {
+            ShowStatus(UiText.Get("未检测到有效的 Steam 工坊链接或 ID。"));
+            return;
+        }
+
+        _activeOpCts?.Cancel();
+        _activeOpCts?.Dispose();
+        _activeOpCts = new CancellationTokenSource();
+        var ct = _activeOpCts.Token;
+
+        try
+        {
+            SetBusy(true, UiText.Get("正在展开合集并向 Steam 批量提交订阅…"));
+            await ExecuteSubscribeIdsAsync(parsed.Ids, expandCollections: true, singleAutoApply: parsed.Ids.Length == 1, ct);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            ShowStatus(FormatSteamError(ex));
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task SubscribeSelectedAsync()
+    {
+        if (_isBusy || _selectedIds.Count == 0) return;
+        var targets = _selectedIds.ToArray();
+
+        _activeOpCts?.Cancel();
+        _activeOpCts?.Dispose();
+        _activeOpCts = new CancellationTokenSource();
+        var ct = _activeOpCts.Token;
+
+        try
+        {
+            SetBusy(true, UiText.Format($"正在订阅 {targets.Length:N0} 张壁纸…"));
+            await ExecuteSubscribeIdsAsync(targets, expandCollections: false, singleAutoApply: targets.Length == 1, ct);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            ShowStatus(FormatSteamError(ex));
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task SubscribeSingleCardAsync(WorkshopRemoteItem item)
+    {
+        if (_isBusy) return;
+        _activeOpCts?.Cancel();
+        _activeOpCts?.Dispose();
+        _activeOpCts = new CancellationTokenSource();
+        var ct = _activeOpCts.Token;
+
+        try
+        {
+            string title = item.Title;
+            SetBusy(true, UiText.Format($"正在订阅「{title}」…"));
+            await ExecuteSubscribeIdsAsync([item.Id], expandCollections: false, singleAutoApply: true, ct);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            ShowStatus(FormatSteamError(ex));
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task ExecuteSubscribeIdsAsync(ulong[] ids, bool expandCollections, bool singleAutoApply, CancellationToken ct)
+    {
+        int totalCount = ids.Length;
+        var progress = new Progress<int>(done =>
+        {
+            ShowStatus(UiText.Format($"正在提交 Steam 订阅：已处理 {done:N0} / {totalCount:N0} 项…"));
+        });
+
+        var result = await WorkshopSubscriptions.SubscribeAsync(
+            _engineExecutable, ids, expandCollections, triggerDownload: true, progress, ct);
+
+        var activeIds = result.Succeeded.Concat(result.DownloadTriggered).Distinct().ToArray();
+        if (activeIds.Length > 0)
+        {
+            _viewModel.UnmarkRemovedWorkshopIds(activeIds);
+            foreach (ulong id in activeIds)
+            {
+                _trackedDownloads.Add(id);
+                _selectedIds.Remove(id);
+            }
+            if (singleAutoApply && _autoApplySingleCheck.IsChecked == true && activeIds.Length == 1)
+                _autoApplyTargetId = activeIds[0];
+        }
+
+        // Update cards immediately
+        foreach (ulong id in result.Succeeded.Concat(result.AlreadySubscribed))
+        {
+            _selectedIds.Remove(id);
+            RefreshSingleCardState(id);
+        }
+        UpdateSelectionSummary();
+
+        var summaryParts = new List<string>();
+        if (result.Succeeded.Count > 0)
+        {
+            int ok = result.Succeeded.Count;
+            summaryParts.Add(UiText.Format($"Steam 已确认新订阅 {ok:N0} 项"));
+        }
+        if (result.AlreadySubscribed.Count > 0)
+        {
+            int exist = result.AlreadySubscribed.Count;
+            summaryParts.Add(UiText.Format($"{exist:N0} 项原本已订阅"));
+        }
+        if (result.DownloadTriggered.Count > 0)
+        {
+            int dl = result.DownloadTriggered.Count;
+            summaryParts.Add(UiText.Format($"已触发 {dl:N0} 项高优先级下载"));
+        }
+        if (result.ExpandedCollections > 0)
+        {
+            int col = result.ExpandedCollections;
+            summaryParts.Add(UiText.Format($"已展开 {col:N0} 个合集"));
+        }
+        if (result.Unconfirmed.Count > 0)
+        {
+            int fail = result.Unconfirmed.Count;
+            summaryParts.Add(UiText.Format($"{fail:N0} 项未收到 Steam 确认"));
+        }
+
+        string summaryMsg = summaryParts.Count > 0
+            ? string.Join("，", summaryParts) + "。"
+            : UiText.Get("未提交任何新的订阅请求。");
+        ShowStatus(summaryMsg);
+
+        if (_trackedDownloads.Count > _completedDownloads.Count && !_downloadPollTimer.IsEnabled)
+        {
+            _downloadPollTimer.Start();
+            await PollActiveDownloadsAsync();
+        }
+    }
+
+    private async Task PollActiveDownloadsAsync()
+    {
+        if (_pollingDownloads) return;
+        var pending = _trackedDownloads.Where(id => !_completedDownloads.Contains(id)).ToArray();
+        if (pending.Length == 0)
+        {
+            _downloadPollTimer.Stop();
+            return;
+        }
+
+        _pollingDownloads = true;
+        try
+        {
+            var statuses = await WorkshopSubscriptions.GetDownloadStatusesAsync(_engineExecutable, pending, CancellationToken.None);
+            var newlyFinished = new List<ulong>();
+            ulong activeBytesDown = 0;
+            ulong activeBytesTotal = 0;
+
+            foreach (var (id, st) in statuses)
+            {
+                _latestStatuses[id] = st;
+                if (st.IsInstalled && !st.IsDownloading && !st.IsDownloadPending)
+                {
+                    if (_completedDownloads.Add(id))
+                        newlyFinished.Add(id);
+                }
+                else if (st.IsDownloading && st.BytesTotal > 0)
+                {
+                    activeBytesDown += st.BytesDownloaded;
+                    activeBytesTotal += st.BytesTotal;
+                }
+                RefreshSingleCardState(id);
+            }
+
+            if (newlyFinished.Count > 0)
+            {
+                _hasUnrefreshedDownloads = true;
+                if (_autoRefreshCheck.IsChecked == true && !_viewModel.IsLoading)
+                {
+                    try
+                    {
+                        _viewModel.UnmarkRemovedWorkshopIds(newlyFinished);
+                        await _viewModel.CheckNewSubscriptionsAsync();
+                        LibraryRefreshed = true;
+                        _hasUnrefreshedDownloads = false;
+                        _onLibraryUpdated();
+                        foreach (ulong id in newlyFinished) RefreshSingleCardState(id);
+
+                        if (_autoApplyTargetId != 0 && newlyFinished.Contains(_autoApplyTargetId))
+                        {
+                            var wp = _viewModel.FindInstalledWallpaperByWorkshopId(_autoApplyTargetId);
+                            _autoApplyTargetId = 0;
+                            if (wp?.ProjectJsonPath is { Length: > 0 } projectPath)
+                                _wallpaperService?.SwitchWallpaper(projectPath);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Auto-refresh after download failed: {ex.Message}");
+                    }
+                }
+            }
+
+            int doneCount = _completedDownloads.Count;
+            int allCount = _trackedDownloads.Count;
+            if (doneCount >= allCount)
+            {
+                _downloadPollTimer.Stop();
+                ShowStatus(_autoRefreshCheck.IsChecked == true
+                    ? UiText.Format($"全部 {allCount:N0} 项已由 Steam 下载完成，并已刷新入库。")
+                    : UiText.Format($"全部 {allCount:N0} 项已由 Steam 下载完成。"));
+            }
+            else if (activeBytesTotal > 0)
+            {
+                string downText = WallpaperDiskSize.FormatCompact((long)Math.Min(activeBytesDown, long.MaxValue));
+                string totalText = WallpaperDiskSize.FormatCompact((long)Math.Min(activeBytesTotal, long.MaxValue));
+                ShowStatus(UiText.Format($"Steam 正在下载：已完成 {doneCount:N0} / {allCount:N0} 项（当前 {downText} / {totalText}）"));
+            }
+            else
+            {
+                ShowStatus(UiText.Format($"Steam 正在队列下载：已完成 {doneCount:N0} / {allCount:N0} 项…"));
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Download poll error: {ex.Message}");
+        }
+        finally
+        {
+            _pollingDownloads = false;
+        }
+    }
+
+    private void UpdatePaginationControls()
+    {
+        if (!_isSearchPagination || _totalMatching == 0)
+        {
+            _paginationRow.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _paginationRow.Visibility = Visibility.Visible;
+        uint pageNum = _currentPage;
+        uint total = _totalMatching;
+        _pageInfoText.Text = UiText.Format($"第 {pageNum:N0} 页 · 共 {total:N0} 条匹配");
+        _prevPageButton.IsEnabled = !_isBusy && _currentPage > 1;
+        _nextPageButton.IsEnabled = !_isBusy && (_currentPage * 50u < _totalMatching);
+    }
+
+    private void RenderEmptyState(string text)
+    {
+        _cardsGrid.Children.Clear();
+        _cardsGrid.RowDefinitions.Clear();
+        _cardsGrid.ColumnDefinitions.Clear();
+        _cardBindings.Clear();
+        _emptyHint.Text = text;
+        _emptyHint.Visibility = Visibility.Visible;
+    }
+
+    private void RenderCards()
+    {
+        try { _previewCts.Cancel(); } catch { }
+        _previewCts.Dispose();
+        _previewCts = new CancellationTokenSource();
+
+        _cardsGrid.Children.Clear();
+        _cardsGrid.RowDefinitions.Clear();
+        _cardsGrid.ColumnDefinitions.Clear();
+        _cardBindings.Clear();
+
+        bool hideInstalled = _hideInstalledCheck.IsChecked == true;
+        var visible = _currentItems
+            .Where(item => !hideInstalled || !IsLocallyInstalled(item))
+            .ToArray();
+
+        if (visible.Length == 0)
+        {
+            RenderEmptyState(_currentItems.Count > 0
+                ? UiText.Get("当前结果中的壁纸都已在你的本地壁纸库中。")
+                : UiText.Get("暂无可展示的候选壁纸。"));
+            UpdateSelectionSummary();
+            return;
+        }
+
+        _emptyHint.Visibility = Visibility.Collapsed;
+        double rootWidth = XamlRoot?.Size.Width ?? 900;
+        int columns = rootWidth >= 880 ? 3 : rootWidth >= 540 ? 2 : 1;
+        for (int c = 0; c < columns; c++)
+            _cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var surfaceBrush = Application.Current.Resources.TryGetValue("SurfaceBrush", out var s) ? s as Brush : null;
+        var borderBrush = Application.Current.Resources.TryGetValue("BorderBrush", out var b) ? b as Brush : null;
+        var secBrush = Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var sec) ? sec as Brush : null;
+
+        for (int i = 0; i < visible.Length; i++)
+        {
+            if (i % columns == 0)
+                _cardsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var item = visible[i];
+            var binding = CreateCard(item, surfaceBrush, borderBrush, secBrush);
+            _cardBindings[item.Id] = binding;
+            Grid.SetColumn(binding.Root, i % columns);
+            Grid.SetRow(binding.Root, i / columns);
+            _cardsGrid.Children.Add(binding.Root);
+
+            _ = LoadPreviewAsync(item, binding.Cover, _previewCts.Token);
+        }
+
+        UpdateSelectionSummary();
+    }
+
+    private CardBinding CreateCard(WorkshopRemoteItem item, Brush? surfaceBrush, Brush? borderBrush, Brush? secBrush)
+    {
+        var coverImage = new Image
+        {
+            Height = 132,
+            Stretch = Stretch.UniformToFill,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (_previewCache.TryGetValue(item.Id, out var cachedImg))
+            coverImage.Source = cachedImg;
+
+        var coverBox = new Grid
+        {
+            Height = 132,
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(ColorHelper.FromArgb(255, 22, 24, 30))
+        };
+        coverBox.Children.Add(coverImage);
+
+        var statusBadgeText = new TextBlock
+        {
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Colors.White)
+        };
+        var statusBadge = new Border
+        {
+            Background = new SolidColorBrush(ColorHelper.FromArgb(204, 20, 24, 32)),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 2, 6, 2),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(6)
+        };
+        statusBadge.Child = statusBadgeText;
+        coverBox.Children.Add(statusBadge);
+
+        // Top-right overlay: Size + Age Rating
+        var rightOverlay = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(6)
+        };
+        if (item.FileSizeBytes > 0)
+        {
+            rightOverlay.Children.Add(MakeOverlayPill(WallpaperDiskSize.FormatCompact(item.FileSizeBytes), ColorHelper.FromArgb(204, 15, 23, 42)));
+        }
+        string ratingShort = RatingShortLabel(item.Rating);
+        if (ratingShort.Length > 0)
+        {
+            var ratingColor = item.Rating == WallpaperContentRating.Mature
+                ? ColorHelper.FromArgb(220, 185, 28, 28)
+                : item.Rating == WallpaperContentRating.Questionable
+                    ? ColorHelper.FromArgb(220, 180, 83, 9)
+                    : ColorHelper.FromArgb(210, 21, 128, 61);
+            rightOverlay.Children.Add(MakeOverlayPill(ratingShort, ratingColor));
+        }
+        coverBox.Children.Add(rightOverlay);
+
+        var selectBox = new CheckBox
+        {
+            MinWidth = 0,
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Top,
+            IsChecked = _selectedIds.Contains(item.Id)
+        };
+        ToolTipService.SetToolTip(selectBox, UiText.Get("勾选此壁纸加入批量订阅队列。"));
+        selectBox.Checked += (_, _) =>
+        {
+            if (_suppressSelectionEvents) return;
+            _selectedIds.Add(item.Id);
+            UpdateSelectionSummary();
+        };
+        selectBox.Unchecked += (_, _) =>
+        {
+            if (_suppressSelectionEvents) return;
+            _selectedIds.Remove(item.Id);
+            UpdateSelectionSummary();
+        };
+
+        var titleBlock = new TextBlock
+        {
+            Text = item.Title,
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 13,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+
+        var headerGrid = new Grid { ColumnSpacing = 4 };
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerGrid.Children.Add(selectBox);
+        Grid.SetColumn(titleBlock, 1);
+        headerGrid.Children.Add(titleBlock);
+
+        var metaParts = new List<string>();
+        string typeName = LocalizedTypeName(item.WallpaperType);
+        if (typeName.Length > 0) metaParts.Add(typeName);
+        if (!string.IsNullOrEmpty(item.Resolution)) metaParts.Add(item.Resolution);
+        if (item.ApprovalPercent > 0)
+        {
+            int pct = item.ApprovalPercent;
+            metaParts.Add(UiText.Format($"{pct}% 好评"));
+        }
+        if (item.Subscriptions > 0)
+        {
+            string subStr = FormatCompactCount(item.Subscriptions);
+            metaParts.Add(UiText.Format($"{subStr} 订阅"));
+        }
+        var metaText = new TextBlock
+        {
+            Text = string.Join(" · ", metaParts),
+            FontSize = 11,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        if (secBrush is not null) metaText.Foreground = secBrush;
+
+        var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+
+        var cardPanel = new StackPanel { Spacing = 6 };
+        cardPanel.Children.Add(coverBox);
+        cardPanel.Children.Add(headerGrid);
+        if (metaParts.Count > 0) cardPanel.Children.Add(metaText);
+        if (!string.IsNullOrWhiteSpace(item.SourceHint))
+        {
+            string hintVal = item.SourceHint;
+            var sourceBlock = new TextBlock
+            {
+                Text = _isLinksMode ? UiText.Format($"来自合集：{hintVal}") : UiText.Format($"匹配词：{hintVal}"),
+                FontSize = 11,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            if (secBrush is not null) sourceBlock.Foreground = secBrush;
+            cardPanel.Children.Add(sourceBlock);
+        }
+        cardPanel.Children.Add(actionRow);
+
+        var cardBorder = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8),
+            Child = cardPanel
+        };
+        if (surfaceBrush is not null) cardBorder.Background = surfaceBrush;
+        if (borderBrush is not null) cardBorder.BorderBrush = borderBrush;
+
+        var binding = new CardBinding
+        {
+            Item = item,
+            Root = cardBorder,
+            Cover = coverImage,
+            StatusBadge = statusBadge,
+            StatusBadgeText = statusBadgeText,
+            SelectBox = selectBox,
+            ActionRow = actionRow,
+            TitleBlock = titleBlock
+        };
+        ApplyCardStatusAndActions(binding);
+        return binding;
+    }
+
+    private void RefreshSingleCardState(ulong id)
+    {
+        if (_cardBindings.TryGetValue(id, out var binding))
+            ApplyCardStatusAndActions(binding);
+    }
+
+    private void ApplyCardStatusAndActions(CardBinding binding)
+    {
+        var item = binding.Item;
+        var installedWp = _viewModel.FindInstalledWallpaperByWorkshopId(item.Id);
+        _latestStatuses.TryGetValue(item.Id, out var live);
+
+        bool locallyInstalled = installedWp is not null;
+        bool steamInstalled = live?.IsInstalled == true || item.IsInstalledOnSteam;
+        bool downloading = live?.IsDownloading == true;
+        bool pending = live?.IsDownloadPending == true;
+        bool subscribed = live?.IsSubscribed == true || item.IsSubscribedOnSteam || _trackedDownloads.Contains(item.Id);
+
+        if (locallyInstalled || (steamInstalled && !downloading && !pending))
+        {
+            binding.StatusBadgeText.Text = UiText.Get("已入库");
+            binding.StatusBadge.Background = new SolidColorBrush(ColorHelper.FromArgb(215, 22, 163, 74));
+            binding.StatusBadge.Visibility = Visibility.Visible;
+        }
+        else if (downloading)
+        {
+            if (live!.BytesTotal > 0)
+            {
+                int pct = Math.Clamp((int)Math.Round(live.BytesDownloaded * 100.0 / live.BytesTotal), 0, 100);
+                binding.StatusBadgeText.Text = UiText.Format($"下载中 {pct}%");
+            }
+            else
+            {
+                binding.StatusBadgeText.Text = UiText.Get("正在下载");
+            }
+            binding.StatusBadge.Background = new SolidColorBrush(ColorHelper.FromArgb(220, 79, 70, 229));
+            binding.StatusBadge.Visibility = Visibility.Visible;
+        }
+        else if (pending || subscribed)
+        {
+            binding.StatusBadgeText.Text = pending ? UiText.Get("等待下载") : UiText.Get("已订阅");
+            binding.StatusBadge.Background = new SolidColorBrush(ColorHelper.FromArgb(215, 37, 99, 235));
+            binding.StatusBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            binding.StatusBadge.Visibility = Visibility.Collapsed;
+        }
+
+        _suppressSelectionEvents = true;
+        binding.SelectBox.IsChecked = _selectedIds.Contains(item.Id);
+        binding.SelectBox.IsEnabled = !locallyInstalled && !subscribed;
+        _suppressSelectionEvents = false;
+
+        binding.ActionRow.Children.Clear();
+        if (installedWp?.ProjectJsonPath is { Length: > 0 } projectPath)
+        {
+            var applyBtn = new Button { Content = UiText.Get("设为壁纸"), Padding = new Thickness(8, 3, 8, 3), FontSize = 11, CornerRadius = new CornerRadius(5) };
+            ToolTipService.SetToolTip(applyBtn, UiText.Get("立即将这张已下载的壁纸设为桌面壁纸。"));
+            applyBtn.Click += (_, _) => _wallpaperService?.SwitchWallpaper(projectPath);
+            binding.ActionRow.Children.Add(applyBtn);
+
+            var dirBtn = new Button { Content = UiText.Get("本地目录"), Padding = new Thickness(8, 3, 8, 3), FontSize = 11, CornerRadius = new CornerRadius(5) };
+            ToolTipService.SetToolTip(dirBtn, UiText.Get("在文件资源管理器中定位这张壁纸的本地文件夹。"));
+            dirBtn.Click += (_, _) => WallpaperItem.OpenWallpaperLocation(projectPath);
+            binding.ActionRow.Children.Add(dirBtn);
+        }
+        else
+        {
+            var dlBtn = new Button
+            {
+                Content = subscribed ? UiText.Get("已提交下载") : UiText.Get("立即下载"),
+                Padding = new Thickness(8, 3, 8, 3),
+                FontSize = 11,
+                CornerRadius = new CornerRadius(5),
+                IsEnabled = !subscribed && !_isBusy
+            };
+            ToolTipService.SetToolTip(dlBtn, subscribed
+                ? UiText.Get("已向 Steam 提交订阅并排队下载，请等待下载完成。")
+                : UiText.Get("订阅这张壁纸并立即触发 Steam 高优先级下载。"));
+            dlBtn.Click += async (_, _) => await SubscribeSingleCardAsync(item);
+            binding.ActionRow.Children.Add(dlBtn);
+        }
+
+        var pageLink = new HyperlinkButton
+        {
+            Content = UiText.Get("工坊页"),
+            Padding = new Thickness(4, 2, 4, 2),
+            FontSize = 11,
+            NavigateUri = new Uri($"https://steamcommunity.com/sharedfiles/filedetails/?id={item.Id}")
+        };
+        ToolTipService.SetToolTip(pageLink, UiText.Get("在浏览器中打开这张壁纸的 Steam 创意工坊页面。"));
+        binding.ActionRow.Children.Add(pageLink);
+
+        // Rich hover detail tooltip on the card & cover/title
+        string detailTooltip = BuildItemDetailTooltip(item, locallyInstalled, subscribed, live);
+        ToolTipService.SetToolTip(binding.Root, detailTooltip);
+        ToolTipService.SetToolTip(binding.TitleBlock, detailTooltip);
+    }
+
+    private string BuildItemDetailTooltip(WorkshopRemoteItem item, bool locallyInstalled, bool subscribed, WorkshopDownloadStatus? live)
+    {
+        var lines = new List<string> { item.Title };
+        string idText = item.Id.ToString(CultureInfo.InvariantCulture);
+        lines.Add(UiText.Format($"工坊 ID：{idText}"));
+
+        string stateText;
+        if (locallyInstalled) stateText = UiText.Get("已下载并在本地壁纸库中");
+        else if (live?.IsDownloading == true && live.BytesTotal > 0)
+        {
+            string d = WallpaperDiskSize.FormatCompact((long)Math.Min(live.BytesDownloaded, long.MaxValue));
+            string t = WallpaperDiskSize.FormatCompact((long)Math.Min(live.BytesTotal, long.MaxValue));
+            stateText = UiText.Format($"Steam 正在下载（{d} / {t}）");
+        }
+        else if (live?.IsDownloadPending == true) stateText = UiText.Get("已订阅，等待 Steam 开始下载");
+        else if (subscribed) stateText = UiText.Get("已订阅");
+        else stateText = UiText.Get("未订阅");
+        lines.Add(UiText.Format($"当前状态：{stateText}"));
+
+        var specParts = new List<string>();
+        string typeName = LocalizedTypeName(item.WallpaperType);
+        if (typeName.Length > 0) specParts.Add(typeName);
+        if (!string.IsNullOrEmpty(item.Resolution)) specParts.Add(item.Resolution);
+        specParts.Add(LocalizedRatingName(item.Rating));
+        string sizeStr = item.FileSizeBytes > 0 ? WallpaperDiskSize.FormatCompact(item.FileSizeBytes) : UiText.Get("大小未知");
+        specParts.Add(sizeStr);
+        lines.Add(string.Join(" · ", specParts));
+
+        ulong subs = item.Subscriptions;
+        ulong favs = item.Favorites;
+        uint up = item.VotesUp;
+        uint down = item.VotesDown;
+        int pct = item.ApprovalPercent;
+        lines.Add(UiText.Format($"热度：{subs:N0} 订阅 · {favs:N0} 收藏 · {pct}% 好评（+{up:N0} / -{down:N0}）"));
+
+        if (item.OwnerSteamId != 0)
+        {
+            string? authorName = _viewModel.CachedWorkshopAuthorName(item.OwnerSteamId);
+            string ownerText = string.IsNullOrWhiteSpace(authorName)
+                ? item.OwnerSteamId.ToString(CultureInfo.InvariantCulture)
+                : $"{authorName} ({item.OwnerSteamId})";
+            lines.Add(UiText.Format($"工坊作者：{ownerText}"));
+        }
+
+        if (item.CreatedUnix > 0)
+        {
+            string created = DateTimeOffset.FromUnixTimeSeconds(item.CreatedUnix).ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (item.UpdatedUnix > item.CreatedUnix)
+            {
+                string updated = DateTimeOffset.FromUnixTimeSeconds(item.UpdatedUnix).ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                lines.Add(UiText.Format($"发布：{created} · 更新：{updated}"));
+            }
+            else
+            {
+                lines.Add(UiText.Format($"发布日期：{created}"));
+            }
+        }
+
+        if (item.Tags.Length > 0)
+        {
+            string joinedTags = string.Join(", ", item.Tags.Take(10));
+            lines.Add(UiText.Format($"标签：{joinedTags}"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.CleanDescription))
+        {
+            lines.Add("");
+            lines.Add(item.CleanDescription);
+        }
+        return string.Join("\n", lines);
+    }
+
+    private async Task LoadPreviewAsync(WorkshopRemoteItem item, Image target, CancellationToken ct)
+    {
+        if (_previewCache.ContainsKey(item.Id)) return;
+        string url = WorkshopSubscriptions.BuildResizedPreviewUrl(item.PreviewUrl, 320, 200);
+        if (string.IsNullOrEmpty(url)) return;
+
+        try
+        {
+            await _previewGate.WaitAsync(ct);
+            byte[]? data;
+            try
+            {
+                data = await DownloadPreviewBytesAsync(url, ct);
+            }
+            finally
+            {
+                _previewGate.Release();
+            }
+            if (data is null || data.Length == 0 || ct.IsCancellationRequested) return;
+
+            var bitmap = new BitmapImage { DecodePixelHeight = 180, AutoPlay = false };
+            using var ms = new MemoryStream(data);
+            using var ras = ms.AsRandomAccessStream();
+            await bitmap.SetSourceAsync(ras);
+            if (ct.IsCancellationRequested) return;
+            _previewCache[item.Id] = bitmap;
+            target.Source = bitmap;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Workshop preview load failed ({item.Id}): {ex.Message}");
+        }
+    }
+
+    private static async Task<byte[]?> DownloadPreviewBytesAsync(string url, CancellationToken ct)
+    {
+        try
+        {
+            using var resp = await SystemPreviewClient.GetAsync(url, ct).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode)
+                return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested) { }
+
+        try
+        {
+            using var resp = await DirectPreviewClient.GetAsync(url, ct).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode)
+                return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested) { }
+        return null;
+    }
+
+    private static HttpClient CreatePreviewClient(bool useProxy) => new(new HttpClientHandler
+    {
+        UseCookies = false,
+        UseProxy = useProxy,
+        Proxy = useProxy ? HttpClient.DefaultProxy : null,
+        AutomaticDecompression = DecompressionMethods.All
+    }) { Timeout = TimeSpan.FromSeconds(10) };
+
+    private void SelectAllUnsubscribed()
+    {
+        _selectedIds.Clear();
+        foreach (var item in _currentItems)
+        {
+            if (!IsLocallyInstalled(item) && !item.IsSubscribedOnSteam && !_trackedDownloads.Contains(item.Id))
+                _selectedIds.Add(item.Id);
+        }
+        foreach (var binding in _cardBindings.Values) ApplyCardStatusAndActions(binding);
+        UpdateSelectionSummary();
+    }
+
+    private void ClearSelection()
+    {
+        _selectedIds.Clear();
+        foreach (var binding in _cardBindings.Values) ApplyCardStatusAndActions(binding);
+        UpdateSelectionSummary();
+    }
+
+    private void UpdateSelectionSummary()
+    {
+        int count = _selectedIds.Count;
+        long totalBytes = _currentItems.Where(i => _selectedIds.Contains(i.Id)).Sum(i => Math.Max(0L, i.FileSizeBytes));
+        if (count == 0)
+        {
+            _selectionSummaryText.Text = UiText.Get("未勾选候选壁纸");
+            _subscribeSelectedButton.Content = UiText.Get("订阅并下载所选");
+            _subscribeSelectedButton.IsEnabled = false;
+        }
+        else
+        {
+            if (totalBytes > 0)
+            {
+                string sizeStr = WallpaperDiskSize.FormatCompact(totalBytes);
+                _selectionSummaryText.Text = UiText.Format($"已选 {count:N0} 项 · 预计下载 {sizeStr}");
+            }
+            else
+            {
+                _selectionSummaryText.Text = UiText.Format($"已选 {count:N0} 项");
+            }
+            _subscribeSelectedButton.Content = UiText.Format($"订阅并下载所选（{count:N0}）");
+            _subscribeSelectedButton.IsEnabled = !_isBusy;
+        }
+    }
+
+    private bool IsLocallyInstalled(WorkshopRemoteItem item) =>
+        _viewModel.FindInstalledWallpaperByWorkshopId(item.Id) is not null;
+
+    private static Border MakeOverlayPill(string text, Windows.UI.Color background) => new()
+    {
+        Background = new SolidColorBrush(background),
+        CornerRadius = new CornerRadius(5),
+        Padding = new Thickness(5, 2, 5, 2),
+        Child = new TextBlock
+        {
+            Text = text,
+            FontSize = 10,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Colors.White)
+        }
+    };
+
+    private static string RatingShortLabel(WallpaperContentRating rating) => rating switch
+    {
+        WallpaperContentRating.Everyone => "G",
+        WallpaperContentRating.Questionable => "PG-13",
+        WallpaperContentRating.Mature => "R-18",
+        _ => ""
+    };
+
+    private static string LocalizedRatingName(WallpaperContentRating rating) => rating switch
+    {
+        WallpaperContentRating.Everyone => UiText.Get("大众级（G）"),
+        WallpaperContentRating.Questionable => UiText.Get("家长指导级（PG-13）"),
+        WallpaperContentRating.Mature => UiText.Get("限制级／成人级（R-18）"),
+        _ => UiText.Get("分级未知")
+    };
+
+    private static string LocalizedTypeName(string? type) => (type ?? "").ToLowerInvariant() switch
+    {
+        "scene" => UiText.Get("场景"),
+        "video" => UiText.Get("视频"),
+        "web" => UiText.Get("网页"),
+        "application" => UiText.Get("应用"),
+        "preset" => UiText.Get("预设"),
+        _ => ""
+    };
+
+    private static string FormatCompactCount(ulong value)
+    {
+        if (UiText.IsEnglish)
+        {
+            if (value >= 1_000_000) return $"{value / 1_000_000.0:0.#}M";
+            if (value >= 1_000) return $"{value / 1_000.0:0.#}K";
+            return value.ToString("N0", CultureInfo.InvariantCulture);
+        }
+        if (value >= 10_000) return $"{value / 10_000.0:0.#}万";
+        return value.ToString("N0", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatSteamError(Exception error) => error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException
+        ? UiText.Get("无法加载 Wallpaper Engine 的 Steam 接口。请在 Steam 中验证 Wallpaper Engine 文件。")
+        : error.Message;
+}

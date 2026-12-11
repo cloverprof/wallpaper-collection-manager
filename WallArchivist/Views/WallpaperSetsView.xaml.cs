@@ -46,6 +46,7 @@ public sealed partial class WallpaperSetsView : UserControl
     private readonly MainViewModel _model;
     private readonly Action<WallpaperInfo, FrameworkElement> _applyWallpaper;
     private readonly Action<IList<MenuFlyoutItemBase>, PlaylistSelection> _populatePlaylistTargets;
+    private readonly Func<WallpaperSetFolder, Task>? _exportSharePack;
     private readonly IImageCacheService? _imageCache;
     private readonly HashSet<string> _picked = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WallpaperInfo> _library = new(StringComparer.OrdinalIgnoreCase);
@@ -56,13 +57,21 @@ public sealed partial class WallpaperSetsView : UserControl
     private bool _busy;
 
     internal WallpaperSetsView(MainViewModel model, Action<WallpaperInfo, FrameworkElement> applyWallpaper,
-        Action<IList<MenuFlyoutItemBase>, PlaylistSelection> populatePlaylistTargets)
+        Action<IList<MenuFlyoutItemBase>, PlaylistSelection> populatePlaylistTargets,
+        Func<WallpaperSetFolder, Task>? exportSharePack = null)
     {
         _model = model;
         _applyWallpaper = applyWallpaper;
         _populatePlaylistTargets = populatePlaylistTargets;
+        _exportSharePack = exportSharePack;
         _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
         InitializeComponent();
+    }
+
+    internal void ReloadFromDisk()
+    {
+        _loaded = false;
+        Open();
     }
 
     internal void Open()
@@ -255,6 +264,13 @@ public sealed partial class WallpaperSetsView : UserControl
         menu.Items.Add(addToPlaylist);
         if (row.Folder is { } folder)
         {
+            if (_exportSharePack is not null)
+            {
+                var share = new MenuFlyoutItem { Text = UiText.Get("导出为壁纸分享包…"), Icon = new SymbolIcon(Symbol.Share) };
+                ToolTipService.SetToolTip(share, UiText.Get("将此壁纸集及其子文件夹结构导出为分享包，发给好友一键订阅下载。"));
+                share.Click += async (_, _) => await _exportSharePack(folder);
+                menu.Items.Add(share);
+            }
             var rename = new MenuFlyoutItem { Text = UiText.Get("重命名"), Icon = new SymbolIcon(Symbol.Edit) };
             ToolTipService.SetToolTip(rename, UiText.Get("更改此壁纸集或文件夹的名称。"));
             rename.Click += async (_, _) =>

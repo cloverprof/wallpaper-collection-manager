@@ -16,7 +16,8 @@ public sealed record CachedWallpaperScan(
     string? WallpaperType,
     string? ProjectAuthor,
     int ProjectRating,
-    string[] WorkshopTags);
+    string[] WorkshopTags,
+    bool? IsApproved = null);
 
 public sealed class WallpaperScanCache
 {

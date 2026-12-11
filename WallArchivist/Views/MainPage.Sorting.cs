@@ -19,7 +19,7 @@ public sealed partial class MainPage
 
         var editor = new GallerySortEditor(ViewModel.GallerySortRules)
         {
-            Width = Math.Clamp(XamlRoot.Size.Width - 36, 160, 320)
+            Width = Math.Clamp(XamlRoot.Size.Width - 36, 180, 360)
         };
         var presenter = new Style(typeof(FlyoutPresenter));
         presenter.Setters.Add(new Setter(FlyoutPresenter.PaddingProperty, new Thickness(12)));
@@ -33,7 +33,10 @@ public sealed partial class MainPage
         {
             try
             {
-                ViewModel.SaveGallerySortRules(editor.Rules);
+                var rules = editor.Rules;
+                if (rules.Any(r => r.Field == GallerySortField.Random))
+                    ViewModel.RerollRandomSortSeed();
+                ViewModel.SaveGallerySortRules(rules);
                 flyout.Hide();
                 UpdateUI(resetScroll: true);
                 await RefreshSortSubscriptionTimesAsync();
@@ -64,9 +67,25 @@ public sealed partial class MainPage
                     ? sorted.ThenByDescending(entry => entry.Name, GalleryNameComparer)
                     : sorted.ThenBy(entry => entry.Name, GalleryNameComparer),
                 GallerySortField.SubscriptionTime =>
-                    sorted.ThenBy(EntrySubscriptionTime, SubscriptionTimeComparer(rule.Descending)),
+                    sorted.ThenBy(EntrySubscriptionTime, UintMetricComparer(rule.Descending)),
+                GallerySortField.CreationTime =>
+                    sorted.ThenBy(EntryCreationTime, UintMetricComparer(rule.Descending)),
+                GallerySortField.UpdateTime =>
+                    sorted.ThenBy(EntryUpdateTime, UintMetricComparer(rule.Descending)),
                 GallerySortField.DiskSize =>
                     sorted.ThenBy(EntryDiskSize, DiskSizeComparer(rule.Descending)),
+                GallerySortField.WorkshopSubscribers =>
+                    sorted.ThenBy(EntrySubscribers, UlongPairComparer(rule.Descending)),
+                GallerySortField.WorkshopFavorites =>
+                    sorted.ThenBy(EntryFavorites, UlongMetricComparer(rule.Descending)),
+                GallerySortField.WorkshopScore =>
+                    sorted.ThenBy(EntryScore, ScorePairComparer(rule.Descending)),
+                GallerySortField.ApprovedTrophy => rule.Descending
+                    ? sorted.ThenByDescending(EntryApprovedRank)
+                    : sorted.ThenBy(EntryApprovedRank),
+                GallerySortField.Random => rule.Descending
+                    ? sorted.ThenByDescending(EntryRandomRank)
+                    : sorted.ThenBy(EntryRandomRank),
                 _ => sorted
             };
         }
@@ -79,19 +98,102 @@ public sealed partial class MainPage
         return entry.Wallpaper is { } wallpaper ? ViewModel.SubscriptionTimeOf(wallpaper) : 0;
     }
 
+    private uint EntryCreationTime(WallpaperGalleryEntry entry)
+    {
+        if (entry.Folder is { } folder) return folder.LatestCreationTime;
+        return entry.Wallpaper is { } wallpaper ? ViewModel.CreationTimeOf(wallpaper) : 0;
+    }
+
+    private uint EntryUpdateTime(WallpaperGalleryEntry entry)
+    {
+        if (entry.Folder is { } folder) return folder.LatestUpdateTime;
+        return entry.Wallpaper is { } wallpaper ? ViewModel.UpdateTimeOf(wallpaper) : 0;
+    }
+
     private long EntryDiskSize(WallpaperGalleryEntry entry)
     {
         if (entry.Folder is { } folder) return folder.TotalBytes;
         return entry.Wallpaper is { } wallpaper ? ViewModel.DiskSizeOf(wallpaper) : 0;
     }
 
-    private static IComparer<uint> SubscriptionTimeComparer(bool descending) =>
+    private (ulong Primary, ulong Secondary) EntrySubscribers(WallpaperGalleryEntry entry)
+    {
+        if (entry.Folder is { } folder) return (folder.MaxSubscribers, 0);
+        if (entry.Wallpaper is { } wallpaper)
+            return (ViewModel.WorkshopSubscribersOf(wallpaper), ViewModel.WorkshopLifetimeSubscribersOf(wallpaper));
+        return (0, 0);
+    }
+
+    private ulong EntryFavorites(WallpaperGalleryEntry entry)
+    {
+        if (entry.Folder is { } folder) return folder.MaxFavorites;
+        return entry.Wallpaper is { } wallpaper ? ViewModel.WorkshopFavoritesOf(wallpaper) : 0;
+    }
+
+    private (double Score, uint Votes) EntryScore(WallpaperGalleryEntry entry)
+    {
+        if (entry.Folder is { } folder) return (folder.BestScore, 0);
+        if (entry.Wallpaper is { } wallpaper)
+            return (ViewModel.WorkshopScoreOf(wallpaper), ViewModel.WorkshopVotesUpOf(wallpaper));
+        return (0.0, 0);
+    }
+
+    private int EntryApprovedRank(WallpaperGalleryEntry entry)
+    {
+        if (entry.Folder is { } folder) return folder.ApprovedCount;
+        return entry.Wallpaper is { } wallpaper && ViewModel.IsApprovedOf(wallpaper) ? 1 : 0;
+    }
+
+    private int EntryRandomRank(WallpaperGalleryEntry entry)
+    {
+        string key = entry.Folder is { } folder
+            ? $"{folder.Key.Kind}:{folder.Key.Id}"
+            : entry.Wallpaper?.ProjectJsonPath ?? entry.Name;
+        return ViewModel.RandomRankOf(key);
+    }
+
+    private static IComparer<uint> UintMetricComparer(bool descending) =>
         Comparer<uint>.Create((left, right) =>
         {
             if (left == right) return 0;
             if (left == 0) return 1;
             if (right == 0) return -1;
             return descending ? right.CompareTo(left) : left.CompareTo(right);
+        });
+
+    private static IComparer<ulong> UlongMetricComparer(bool descending) =>
+        Comparer<ulong>.Create((left, right) =>
+        {
+            if (left == right) return 0;
+            if (left == 0) return 1;
+            if (right == 0) return -1;
+            return descending ? right.CompareTo(left) : left.CompareTo(right);
+        });
+
+    private static IComparer<(ulong Primary, ulong Secondary)> UlongPairComparer(bool descending) =>
+        Comparer<(ulong Primary, ulong Secondary)>.Create((left, right) =>
+        {
+            bool lZero = left.Primary == 0 && left.Secondary == 0;
+            bool rZero = right.Primary == 0 && right.Secondary == 0;
+            if (lZero && rZero) return 0;
+            if (lZero) return 1;
+            if (rZero) return -1;
+            int cmp = descending ? right.Primary.CompareTo(left.Primary) : left.Primary.CompareTo(right.Primary);
+            if (cmp != 0) return cmp;
+            return descending ? right.Secondary.CompareTo(left.Secondary) : left.Secondary.CompareTo(right.Secondary);
+        });
+
+    private static IComparer<(double Score, uint Votes)> ScorePairComparer(bool descending) =>
+        Comparer<(double Score, uint Votes)>.Create((left, right) =>
+        {
+            bool lZero = left.Score <= 0 && left.Votes == 0;
+            bool rZero = right.Score <= 0 && right.Votes == 0;
+            if (lZero && rZero) return 0;
+            if (lZero) return 1;
+            if (rZero) return -1;
+            int cmp = descending ? right.Score.CompareTo(left.Score) : left.Score.CompareTo(right.Score);
+            if (cmp != 0) return cmp;
+            return descending ? right.Votes.CompareTo(left.Votes) : left.Votes.CompareTo(right.Votes);
         });
 
     private static IComparer<long> DiskSizeComparer(bool descending) =>
@@ -134,7 +236,7 @@ public sealed partial class MainPage
     private async Task RefreshSortSubscriptionTimesAsync()
     {
         await RefreshSortDiskSizesAsync();
-        if (_readingSortSubscriptionTimes || !ViewModel.SortsBySubscriptionTime
+        if (_readingSortSubscriptionTimes || !ViewModel.NeedsWorkshopSortStats
             || DateTimeOffset.UtcNow - _subscriptionTimesReadAt < TimeSpan.FromMinutes(2)) return;
 
         _readingSortSubscriptionTimes = true;
@@ -142,18 +244,18 @@ public sealed partial class MainPage
         GallerySortProgress.Visibility = Visibility.Visible;
         GallerySortProgress.IsActive = true;
         var description = ToolTipService.GetToolTip(GallerySortButton);
-        ToolTipService.SetToolTip(GallerySortButton, UiText.Get("正在读取 Steam 订阅时间"));
+        ToolTipService.SetToolTip(GallerySortButton, UiText.Get("正在从 Steam 读取工坊统计与时间…"));
         try
         {
-            var times = await WorkshopSubscriptions.ReadSubscriptionTimesAsync(WallpaperEngineExecutable());
-            ViewModel.SetSubscriptionTimes(times);
+            var stats = await WorkshopSubscriptions.ReadSubscribedStatsAsync(WallpaperEngineExecutable());
+            ViewModel.SetWorkshopStats(stats);
             _subscriptionTimesReadAt = DateTimeOffset.UtcNow;
-            if (ViewModel.SortsBySubscriptionTime) UpdateUI();
+            if (ViewModel.NeedsWorkshopSortStats) UpdateUI();
         }
         catch (Exception error) when (IsBatchError(error) || error is TimeoutException)
         {
-            if (ViewModel.SortsBySubscriptionTime)
-                ShowToastNotification(UiText.Get("订阅时间暂不可用"), UiText.Get("确认 Steam 已登录后，可以重新应用排序。"));
+            if (ViewModel.NeedsWorkshopSortStats)
+                ShowToastNotification(UiText.Get("Steam 工坊数据暂不可用"), UiText.Get("当前将使用本地缓存或文件时间排序；确认 Steam 已登录后可重新应用排序。"));
         }
         finally
         {
