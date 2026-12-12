@@ -1,0 +1,319 @@
+using System.IO;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using WallArchivist.Services;
+using Windows.UI;
+
+namespace WallArchivist.Views;
+
+public sealed partial class MainPage
+{
+    private bool _editingAppearance;
+
+    private async void AppearanceButton_Click(object sender, RoutedEventArgs e) => await EditAppearanceAsync();
+
+    private async Task EditAppearanceAsync(WallpaperInfo? initialImage = null, bool showIcon = false)
+    {
+        if (_editingAppearance || XamlRoot is null) return;
+        CloseNavigation();
+        _editingAppearance = true;
+        var themes = ThemeService.Active;
+        var original = themes.Current;
+        bool saved = false;
+        try
+        {
+            bool narrow = XamlRoot.Size.Width < 510;
+            var column = new StackPanel { Spacing = 9, Width = narrow ? Math.Max(206, XamlRoot.Size.Width - 102) : 426, Margin = new Thickness(0, 0, 12, 0) };
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot, Title = UiText.Get("外观与性能"), RequestedTheme = themes.Mode,
+                PrimaryButtonText = UiText.Get("保存"), CloseButtonText = UiText.Get("取消"), DefaultButton = ContentDialogButton.Primary
+            };
+            var form = new AppearanceEditor(column, dialog, themes, narrow);
+            form.Build();
+            form.BuildPersonal(this);
+            if (initialImage is not null) dialog.Opened += async (_, _) => await form.LoadImageAsync(initialImage);
+            var error = new TextBlock { Foreground = ThemeService.Brush("ErrorBrush"), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            dialog.Content = form.Sections(Math.Max(146, XamlRoot.Size.Height - 282), error, showIcon);
+            dialog.PrimaryButtonClick += async (_, args) =>
+            {
+                if (form.Busy) { args.Cancel = true; return; }
+                var pending = args.GetDeferral();
+                string directory = LocalDataPaths.ProfileDirectory;
+                IconCrop? staged = null;
+                form.SetSaving(true);
+                try
+                {
+                    var next = themes.Current;
+                    if (form.IconChanged)
+                    {
+                        staged = await form.StageIconAsync(directory);
+                        next = next with { Icon = staged };
+                    }
+                    if (themes.Draft is { } draft && next.ArtworkId == draft.Id)
+                        draft.Save(directory, next, original.ArtworkId);
+                    else next.Save(directory);
+                    saved = true;
+                    if (form.IconChanged)
+                    {
+                        App.Current.ApplyIcon(next.Icon);
+                        BrandMark.Source = new BitmapImage(new Uri(App.BrandImagePath));
+                        themes.Apply(next);
+                        AppIconArtwork.Discard(original.Icon, directory);
+                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (!saved) AppIconArtwork.Discard(staged, directory);
+                    args.Cancel = true;
+                    error.Text = UiText.Get("无法保存外观设置") + " · " + ex.Message;
+                    error.Visibility = Visibility.Visible;
+                    error.StartBringIntoView();
+                }
+                finally { form.SetSaving(false); pending.Complete(); }
+            };
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            _editingAppearance = false;
+            themes.Draft = null;
+            if (!saved) themes.Apply(original);
+        }
+    }
+
+    private sealed partial class AppearanceEditor(StackPanel column, ContentDialog dialog, ThemeService themes, bool narrow)
+    {
+        private readonly StackPanel _performance = new() { Spacing = 10, Margin = new Thickness(0, 0, 12, 0), Visibility = Visibility.Collapsed };
+        private readonly ScrollViewer _viewport = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+
+        internal FrameworkElement Sections(double height, TextBlock error, bool showIcon)
+        {
+            var root = new StackPanel { Spacing = 11 };
+            var tabs = new Grid { ColumnSpacing = 5, Width = column.Width, HorizontalAlignment = HorizontalAlignment.Left };
+            var panels = new[] { column, _materials, _performance, _iconPage };
+            var labels = narrow ? new[] { "外观", "材质", "性能", "图标" } : new[] { "主题与配色", "窗口材质", "轮播与性能", "应用图标" };
+            var pages = new StackPanel();
+            var buttons = new List<ToggleButton>();
+            void Select(int index)
+            {
+                for (int j = 0; j < panels.Length; j++)
+                {
+                    buttons[j].IsChecked = j == index;
+                    panels[j].Visibility = j == index ? Visibility.Visible : Visibility.Collapsed;
+                }
+                _viewport.ChangeView(null, 0, null, true);
+                if (index == 3) OpenIconPage();
+            }
+            for (int i = 0; i < panels.Length; i++)
+            {
+                int index = i;
+                tabs.ColumnDefinitions.Add(new ColumnDefinition());
+                var tab = new ToggleButton { Content = UiText.Get(labels[i]), FontSize = narrow ? 12 : 14, MinWidth = 0, Padding = new Thickness(3, 5, 3, 5),
+                    HorizontalAlignment = HorizontalAlignment.Stretch };
+                tab.Click += (_, _) => Select(index);
+                Grid.SetColumn(tab, index);
+                buttons.Add(tab);
+                tabs.Children.Add(tab);
+                panels[i].Width = column.Width;
+                pages.Children.Add(panels[i]);
+            }
+            pages.Children.Add(error);
+            _viewport.Height = Math.Min(height, 555);
+            _viewport.Content = pages;
+            root.Children.Add(tabs);
+            root.Children.Add(_viewport);
+            Select(showIcon ? 3 : 0);
+            return root;
+        }
+
+        private readonly Dictionary<string, Button> _swatches = [];
+        private readonly Border _accent = new(), _background = new();
+        private readonly ToggleSwitch _limited = new(), _rotate = new(), _fill = new(), _compact = new();
+        private readonly ToggleSwitch _mature = new(), _unknown = new(), _showRail = new();
+        private readonly ComboBox _mode = new(), _interval = new();
+        private readonly Slider _ink = new() { Minimum = 0, Maximum = 100, StepFrequency = 5 };
+        private readonly TextBlock _modeHint = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        private bool _syncing;
+        private AppearanceSettings Current => themes.Current;
+
+        internal void Build()
+        {
+            BuildMaterials();
+            var tiles = new Grid { ColumnSpacing = 7, RowSpacing = 7 };
+            var sheets = new Dictionary<string, BitmapImage>();
+            for (int i = 0; i < 3; i++)
+            {
+                tiles.ColumnDefinitions.Add(new ColumnDefinition());
+                tiles.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            }
+            int index = 0;
+            foreach (var scene in SceneTheme.All)
+            {
+                var content = new Grid { CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(ThemeService.Parse(scene.Night)) };
+                if (scene.Atlas is { } atlas)
+                {
+                    if (!sheets.TryGetValue(atlas, out var sheet)) sheets[atlas] = sheet = SceneBackdrop.Load(atlas, 448);
+                    var preview = new SceneBackdrop(true);
+                    preview.Show(scene, thumbnail: sheet);
+                    content.Children.Add(preview);
+                }
+                else
+                {
+                    content.Children.Add(new Border { Background = new SolidColorBrush(Microsoft.UI.Colors.White), HorizontalAlignment = HorizontalAlignment.Right, Width = narrow ? 30 : 60 });
+                }
+                content.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(183, 6, 12, 20)), VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(3),
+                    Child = new TextBlock { Text = scene.Name, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                        FontSize = narrow ? 11 : 12, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap }
+                });
+                var button = new Button
+                {
+                    Padding = new Thickness(1), BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(9),
+                    Content = content, Height = narrow ? 64 : 75, HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
+                };
+                AutomationProperties.SetName(button, scene.Name);
+                button.Click += (_, _) => Preview(Current with { Scene = scene.Id, Accent = null, Background = null });
+                Grid.SetRow(button, index / 3);
+                Grid.SetColumn(button, index++ % 3);
+                tiles.Children.Add(button);
+                _swatches.Add(scene.Id, button);
+            }
+            column.Children.Add(tiles);
+            _mode.ItemsSource = new[] { UiText.Get("跟随系统"), UiText.Get("浅色"), UiText.Get("深色") };
+            _mode.SelectionChanged += (_, _) =>
+            {
+                if (_mode.SelectedIndex >= 0) Preview(Current with { Mode = (ThemePreference)_mode.SelectedIndex, Background = null });
+            };
+            var reset = new Button { Content = UiText.Get("恢复配色") };
+            reset.Click += (_, _) => Preview(Current with { Accent = null, Background = null, Mode = ThemePreference.FollowSystem });
+            AddRow(_mode, reset);
+            var accent = ColorButton(UiText.Get("主题色"), _accent, true);
+            var background = ColorButton(UiText.Get("背景色"), _background, false);
+            AddRow(accent, background);
+            AddSwitch(_limited, UiText.Get("低占用模式"), value => Current with { LowMemory = value });
+            _modeHint.Foreground = ThemeService.Brush("TextSecondaryBrush");
+            _modeHint.Text = UiText.Get("关闭场景、纹理、封面轮播和过渡动画，缩小缩略图缓存。退出后恢复原设置。");
+            _performance.Children.Add(_modeHint);
+            _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
+            AddSwitch(_rotate, UiText.Get("文件夹封面轮播"), value => Current with { RotateCovers = value });
+            int[] seconds = [5, 8, 12, 20, 30, 60, 120, Current.IntervalSeconds];
+            seconds = seconds.Distinct().Order().ToArray();
+            _interval.ItemsSource = seconds.Select(s => UiText.Format($"{s} 秒")).ToArray();
+            _interval.SelectionChanged += (_, _) =>
+            {
+                if (_interval.SelectedIndex >= 0) Preview(Current with { IntervalSeconds = seconds[_interval.SelectedIndex] });
+            };
+            _syncing = true;
+            _interval.SelectedIndex = Array.IndexOf(seconds, Current.IntervalSeconds);
+            _syncing = false;
+            _performance.Children.Add(Row(new TextBlock { Text = UiText.Get("轮换间隔") }, _interval));
+            AddSwitch(_mature, UiText.Get("轮播允许限制级（R-18）"), value => Current with { RotateMature = value });
+            AddSwitch(_unknown, UiText.Get("轮播允许分级未知"), value => Current with { RotateUnknown = value });
+            _performance.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("只轮播当前筛选内的壁纸。固定封面不参与轮播。"),
+                TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = ThemeService.Brush("TextSecondaryBrush")
+            });
+            _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
+            AddSwitch(_fill, UiText.Get("缩略图铺满卡片"), value => Current with { FillPreviews = value });
+            AddSwitch(_showRail, UiText.Get("显示左栏配图"), value => Current with { RailVisible = value });
+            AddSwitch(_compact, UiText.Get("紧凑页眉"), value => Current with { CompactHeader = value });
+            _ink.Header = UiText.Get("网点与颗粒强度");
+            _ink.ValueChanged += (_, _) => Preview(Current with { Texture = (int)_ink.Value });
+            column.Children.Add(_ink);
+            Preview(Current);
+        }
+
+        private void Preview(AppearanceSettings next)
+        {
+            if (_syncing) return;
+            _syncing = true;
+            try
+            {
+                if (next != Current) themes.Apply(next);
+                dialog.RequestedTheme = themes.Mode;
+                foreach (var (key, button) in _swatches)
+                {
+                    bool selected = key == Current.Scene;
+                    button.BorderBrush = ThemeService.Brush(selected ? "PrimaryBrush" : "BorderBrush");
+                    AutomationProperties.SetItemStatus(button, selected ? UiText.Get("已选择") : "");
+                }
+                _mode.SelectedIndex = Current.Background is null ? (int)Current.Mode :
+                    (int)(themes.Mode == ElementTheme.Light ? ThemePreference.Light : ThemePreference.Dark);
+                SyncPersonal();
+                SyncMaterials();
+                _accent.Background = new SolidColorBrush(themes.AccentColor);
+                _background.Background = new SolidColorBrush(themes.CanvasColor);
+                _limited.IsOn = Current.LowMemory;
+                _rotate.IsOn = Current.RotateCovers;
+                _rotate.IsEnabled = themes.Animations;
+                _mature.IsOn = Current.RotateMature;
+                _unknown.IsOn = Current.RotateUnknown;
+                _unknown.IsEnabled = _mature.IsEnabled = _interval.IsEnabled = Current.CanRotate && themes.Animations;
+                _fill.IsOn = Current.FillPreviews;
+                _showRail.IsOn = Current.RailVisible;
+                _showRail.IsEnabled = themes.ShowScene;
+                _compact.IsOn = Current.CompactHeader;
+                _compact.IsEnabled = themes.ShowScene;
+                _ink.IsEnabled = themes.ShowScene && Current.Ink != "none";
+                _ink.Value = Current.Texture;
+            }
+            finally { _syncing = false; }
+        }
+
+        private Button ColorButton(string label, Border sample, bool accent)
+        {
+            sample.Width = sample.Height = 18;
+            sample.CornerRadius = new CornerRadius(9);
+            sample.BorderThickness = new Thickness(1);
+            sample.BorderBrush = ThemeService.Brush("BorderBrush");
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            content.Children.Add(sample);
+            content.Children.Add(new TextBlock { Text = label });
+            var button = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Stretch };
+            AutomationProperties.SetName(button, label);
+            button.Click += (_, _) =>
+            {
+                var picker = new ColorPicker { IsAlphaEnabled = false, Color = accent ? themes.AccentColor : themes.CanvasColor,
+                    IsColorChannelTextInputVisible = false, IsColorSliderVisible = true, IsHexInputVisible = true, MaxWidth = narrow ? 250 : 300 };
+                picker.ColorChanged += (_, args) =>
+                {
+                    var color = args.NewColor;
+                    string value = $"{color.R:X2}{color.G:X2}{color.B:X2}";
+                    Preview(accent ? Current with { Accent = value } : Current with { Background = value });
+                };
+                new Flyout { Content = new ScrollViewer { Content = picker, MaxHeight = 450 } }.ShowAt(button);
+            };
+            return button;
+        }
+
+        private void AddSwitch(ToggleSwitch toggle, string label, Func<bool, AppearanceSettings> change)
+        {
+            toggle.OffContent = toggle.OnContent = "";
+            toggle.MinWidth = 0;
+            toggle.Width = 54;
+            AutomationProperties.SetName(toggle, label);
+            toggle.Toggled += (_, _) => Preview(change(toggle.IsOn));
+            _performance.Children.Add(Row(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, toggle));
+        }
+
+        private void AddRow(FrameworkElement left, FrameworkElement right) => column.Children.Add(Row(left, right));
+
+        private static Grid Row(FrameworkElement left, FrameworkElement right)
+        {
+            var line = new Grid { ColumnSpacing = 9 };
+            line.ColumnDefinitions.Add(new ColumnDefinition());
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = right is ButtonBase && left is ButtonBase ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+            left.VerticalAlignment = right.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(right, 1);
+            line.Children.Add(left);
+            line.Children.Add(right);
+            return line;
+        }
+    }
+}

@@ -18,6 +18,9 @@ public sealed partial class WallpaperItem : UserControl
         new PropertyMetadata(null, (item, _) => ((WallpaperItem)item).UpdateEntry()));
 
     private readonly IImageCacheService? _imageCache;
+    private bool _hovered;
+    private int _coverIndex;
+    internal WallpaperInfo? Cover { get; private set; }
 
     public WallpaperGalleryEntry? Entry
     {
@@ -29,11 +32,30 @@ public sealed partial class WallpaperItem : UserControl
     {
         InitializeComponent();
         _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
+
+        Unloaded += (_, _) => ClearHover();
+    }
+
+    internal void SetHovered(bool hovered)
+    {
+        _hovered = hovered;
+        Tile.BorderBrush = ThemeService.Brush(hovered ? "PrimaryBrush" : "BorderBrush");
+    }
+
+    private void ClearHover()
+    {
+        SetHovered(false);
     }
 
     private void UpdateEntry()
     {
+        ClearHover();
         var entry = Entry;
+        Cover = entry?.Wallpaper;
+        _coverIndex = -1;
+        if (entry?.Covers is { } images)
+            for (int i = 0; i < images.Count; i++)
+                if (images[i] == Cover) { _coverIndex = i; break; }
         bool isFolder = entry?.Folder is not null;
         TitleText.Text = entry?.Name ?? "";
         FolderCountText.Text = entry?.Folder?.CountLabel ?? "";
@@ -44,12 +66,48 @@ public sealed partial class WallpaperItem : UserControl
         SizeBadgeText.Text = entry?.SizeBadge ?? "";
         SizeBadge.Visibility = hasSize ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(this, entry?.AccessibleName ?? "");
+        ApplyAppearance();
+    }
+
+    internal void ApplyAppearance()
+    {
+        var prefs = ThemeService.Active.Current;
+        int radius = prefs.Theme.Radius;
+        Tile.CornerRadius = new CornerRadius(radius);
+        Art.CornerRadius = new CornerRadius(radius - 1, radius - 1, 0, 0);
+        PreviewImage.Stretch = prefs.FillPreviews ? Microsoft.UI.Xaml.Media.Stretch.UniformToFill : Microsoft.UI.Xaml.Media.Stretch.Uniform;
+        if (!prefs.CanRotate || !ThemeService.Active.Animations)
+        {
+            Cover = Entry?.Wallpaper;
+            R18Badge.Visibility = Cover?.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
+            _coverIndex = 0;
+        }
         RefreshPreview();
+    }
+
+    internal void AdvanceCover()
+    {
+        if (_hovered || Entry?.Covers is not { Count: > 1 } covers || _imageCache is null) return;
+        for (int i = 0; i < covers.Count; i++)
+        {
+            _coverIndex = (_coverIndex + 1) % covers.Count;
+            var next = covers[_coverIndex];
+            if (next == Cover || _imageCache.GetThumbnail(next.PreviewPath) is not { } source) continue;
+            Cover = next;
+            R18Badge.Visibility = next.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
+            PreviewImage.Source = source;
+            var fade = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PreviewImage).Compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0, .7f);
+            fade.InsertKeyFrame(1, 1f);
+            fade.Duration = TimeSpan.FromMilliseconds(260);
+            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PreviewImage).StartAnimation("Opacity", fade);
+            return;
+        }
     }
 
     internal void RefreshPreview()
     {
-        var thumbnail = _imageCache?.GetThumbnail(Entry?.Wallpaper?.PreviewPath);
+        var thumbnail = _imageCache?.GetThumbnail(Cover?.PreviewPath);
         PreviewPlaceholder.Visibility = thumbnail is null ? Visibility.Visible : Visibility.Collapsed;
         PreviewImage.Source = thumbnail;
     }
@@ -105,10 +163,11 @@ public sealed partial class WallpaperItem : UserControl
         };
         menu.Items.Add(configure);
 
+        var files = new MenuFlyoutSubItem { Text = UiText.Get("文件与工坊"), Icon = new SymbolIcon(Symbol.Folder) };
         var openFolder = new MenuFlyoutItem { Text = UiText.Get("打开本地文件夹"), Icon = new SymbolIcon(Symbol.Folder) };
         ToolTipService.SetToolTip(openFolder, UiText.Get("在文件资源管理器中定位这张壁纸的文件。"));
         openFolder.Click += (_, _) => OpenWallpaperLocation(projectPath);
-        menu.Items.Add(openFolder);
+        files.Items.Add(openFolder);
 
         if (WorkshopSubscriptions.IdOf(wallpaper) is var workshopId && workshopId != 0)
         {
@@ -122,9 +181,14 @@ public sealed partial class WallpaperItem : UserControl
                     ShowToast(UiText.Get("无法打开工坊页面"), error.Message);
                 }
             };
-            menu.Items.Add(openWorkshop);
+            files.Items.Add(openWorkshop);
         }
 
+        files.Items.Add(new MenuFlyoutSeparator());
+        var delete = new MenuFlyoutItem { Text = UiText.Get("永久删除本地文件…"), Icon = new SymbolIcon(Symbol.Delete) };
+        delete.Click += async (_, _) => await DeleteWallpaperAsync(projectPath, viewModel);
+        files.Items.Add(delete);
+        menu.Items.Add(files);
         if (coverAction is not null) menu.Items.Add(coverAction);
         menu.Items.Add(CreateClassificationMenu(wallpaper, viewModel?.ClassificationTags(wallpaper) ?? []));
         if (viewModel?.CanEditWallpaperTags == true)
@@ -170,16 +234,17 @@ public sealed partial class WallpaperItem : UserControl
         {
             wallpaper.IsR18 = rating.IsChecked;
             favorites?.SetR18(projectPath, wallpaper.IsR18);
+            viewModel?.UpdateHistoryRating(wallpaper);
             if (ReferenceEquals(Entry?.Wallpaper, wallpaper)) UpdateEntry();
             viewModel?.RefreshFilters();
         };
         menu.Items.Add(rating);
 
-        menu.Items.Add(new MenuFlyoutSeparator());
-        if (unsubscribeAction is not null) menu.Items.Add(unsubscribeAction);
-        var delete = new MenuFlyoutItem { Text = UiText.Get("删除本地文件 (不建议)"), Icon = new SymbolIcon(Symbol.Delete) };
-        delete.Click += async (_, _) => await DeleteWallpaperAsync(projectPath, viewModel);
-        menu.Items.Add(delete);
+        if (unsubscribeAction is not null)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(unsubscribeAction);
+        }
         return menu;
     }
 
@@ -209,7 +274,7 @@ public sealed partial class WallpaperItem : UserControl
             {
                 Text = text.LengthInTextElements > 26 ? text.SubstringByTextElements(0, 26) + "…" : label
             };
-            if (item.Text != label) AutomationProperties.SetName(item, label);
+            if (item.Text != label) { AutomationProperties.SetName(item, label); ToolTipService.SetToolTip(item, label); }
             item.Click += async (_, _) => await ShowClassificationAsync(wallpaper, [tag]);
             submenu.Items.Add(item);
         }
@@ -274,7 +339,12 @@ public sealed partial class WallpaperItem : UserControl
         if (XamlRoot is null) return;
         var dialog = new ContentDialog
         {
-            Title = UiText.Get("删除本地壁纸文件"), Content = UiText.Get("这会永久删除这张壁纸的整个本地文件夹。"),
+            Title = UiText.Get("删除本地壁纸文件"), Content = new TextBlock
+            {
+                Text = UiText.Get("这会永久删除这张壁纸的整个本地文件夹。") + "\n\n" + Path.GetDirectoryName(projectPath)
+                    + "\n\n" + UiText.Get("已保存的 AI 分类会保留。重新下载同一工坊 ID 时自动恢复。"),
+                TextWrapping = TextWrapping.Wrap
+            },
             PrimaryButtonText = UiText.Get("删除"), CloseButtonText = UiText.Get("取消"), DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
@@ -318,7 +388,6 @@ public sealed partial class WallpaperItem : UserControl
     private static void ShowToast(string title, string message)
     {
         var toast = new ToastNotificationWindow(title, message);
-        toast.Activate();
         toast.ShowWithoutActivation();
     }
 }

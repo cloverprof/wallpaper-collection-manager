@@ -1,0 +1,6 @@
+# Keep the bytes verified by the community manifest identical on Windows and GitHub.
+community/*.json text eol=lf
+community/submissions/*.json text eol=lf
+WallArchivist/Assets/ClassificationRules.json text eol=lf
+docs/*.md text eol=lf
+README.md text eol=lf

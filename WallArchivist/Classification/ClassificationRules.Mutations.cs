@@ -247,7 +247,7 @@ public sealed partial record ClassificationRules
         return (id[..slash], id[(slash + 1)..]);
     }
 
-    private static string[]? MergeAliases(string[]? existing, IEnumerable<string> additions, string primaryName)
+    internal static string[]? MergeAliases(string[]? existing, IEnumerable<string> additions, string primaryName)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { primaryName.Trim() };
         var merged = new List<string>();

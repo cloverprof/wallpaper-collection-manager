@@ -1,6 +1,12 @@
 using WallArchivist.Classification;
 using WallArchivist.Services;
 
+if (CommunityCli.TryHandle(args, out int communityExitCode))
+{
+    Environment.ExitCode = communityExitCode;
+    return;
+}
+
 if (args is ["--steam-favorites-read-only", var favoritesEngine])
 {
     var favorites = await WorkshopSubscriptions.ReadFavoritesAsync(favoritesEngine, CancellationToken.None);
@@ -367,6 +373,7 @@ string installedData = Path.Combine(tempProfile.FullName, "InstalledProfile");
 string recoveryDirectory = Path.Combine(tempProfile.FullName, "Recovery");
 try
 {
+    AppearanceChecks.Run(tempProfile.FullName, Check);
     string installProfile = Path.Combine(tempProfile.FullName, LocalDataPaths.InstallationProfileFile);
     string legacyInstallProfile = Path.Combine(tempProfile.FullName, LocalDataPaths.LegacyInstallationProfileFile);
     string registeredData = Path.Combine(tempProfile.FullName, "RegisteredProfile");
@@ -556,11 +563,38 @@ finally
 }
 ClassificationReviewChecks.Run();
 AiClassificationWorkflowChecks.Run(Check);
+ClassificationHistoryChecks.Run(Check);
 WorkshopDiscoveryChecks.Run(Check);
 WallpaperSharePackChecks.Run(Check);
 GallerySortingChecks.Run(Check);
+CommunityClassificationChecks.Run(Check);
 CheckEnglishTranslations();
+CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");
+
+static void CheckGuideExamples()
+{
+    var root = new DirectoryInfo(AppContext.BaseDirectory);
+    while (root != null && !File.Exists(Path.Combine(root.FullName, "docs", "AI-Classification.md")))
+        root = root.Parent;
+    Check(root is not null, "Locate shipped guide examples");
+    foreach (var file in new[] { "AI-Classification.md", "library-classification.md" })
+    {
+        string guide = File.ReadAllText(Path.Combine(root!.FullName, "docs", file));
+        var blocks = System.Text.RegularExpressions.Regex.Matches(guide, @"(?ms)^```json\s*\r?\n(.+?)^```");
+        Check(blocks.Count > 0, $"Guide includes a JSON example: {file}");
+        foreach (System.Text.RegularExpressions.Match block in blocks)
+        {
+            var example = block.Groups[1].Value;
+            var expected = ClassificationRules.Parse(example);
+            var personal = new ClassificationRules(1, [], [], []);
+            var (merged, summary) = CommunityClassification.MergePatchIntoPersonal(personal, null, example);
+            Check(summary.HasChanges && merged.Items?.Count == expected.Items?.Count
+                && merged.Works?.Length == expected.Works?.Length && merged.Scenery?.Length == expected.Scenery?.Length,
+                $"Guide JSON imports as a personal patch: {file}");
+        }
+    }
+}
 
 static void CheckEnglishTranslations()
 {

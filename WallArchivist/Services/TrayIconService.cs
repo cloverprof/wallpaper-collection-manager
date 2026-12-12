@@ -9,6 +9,7 @@ namespace WallArchivist.Services
         void Initialize(Window window);
         void Show();
         void Hide();
+        void RefreshIcon();
         void UpdateStatus(TrayIconStatus status);
         void Dispose();
     }
@@ -49,7 +50,6 @@ namespace WallArchivist.Services
                 uID = 1,
                 uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP,
                 uCallbackMessage = WM_TRAYICON,
-                hIcon = GetAppIcon(),
                 szTip = AppIdentity.Name + "\0"
             };
         }
@@ -71,7 +71,7 @@ namespace WallArchivist.Services
                 // Recreate tray icon when taskbar is restarted
                 if (_visible)
                 {
-                    Shell_NotifyIcon(NIM_ADD, ref _notifyIconData);
+                    AddTrayIcon();
                 }
             }
 
@@ -249,13 +249,37 @@ namespace WallArchivist.Services
             }
         }
 
-        private IntPtr GetAppIcon()
+        private void AddTrayIcon() => PublishIcon(NIM_ADD);
+
+        public void RefreshIcon()
+        {
+            if (_visible && !_disposed) PublishIcon(NIM_MODIFY);
+        }
+
+        private void PublishIcon(uint action)
+        {
+            // The notification area follows the system DPI, even if our window is on another display.
+            // Reload after TaskbarCreated as Explorer may have changed icon size.
+            IntPtr previous = _notifyIconData.hIcon;
+            IntPtr current = GetAppIcon();
+            if (current != IntPtr.Zero)
+            {
+                _notifyIconData.hIcon = current;
+                if (previous != IntPtr.Zero && previous != current)
+                    DestroyIcon(previous);
+            }
+            Shell_NotifyIcon(action, ref _notifyIconData);
+        }
+
+        private static IntPtr GetAppIcon()
         {
             try
             {
                 if (System.IO.File.Exists(App.AppIconPath))
                 {
-                    IntPtr icon = LoadImage(IntPtr.Zero, App.AppIconPath, IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
+                    const int SM_CXSMICON = 49;
+                    int size = Math.Max(16, GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()));
+                    IntPtr icon = LoadImage(IntPtr.Zero, App.AppIconPath, IMAGE_ICON, size, size, LR_LOADFROMFILE);
                     if (icon != IntPtr.Zero) return icon;
                 }
                 if (Environment.ProcessPath is { } exePath)
@@ -272,7 +296,7 @@ namespace WallArchivist.Services
         {
             if (!_visible)
             {
-                Shell_NotifyIcon(NIM_ADD, ref _notifyIconData);
+                AddTrayIcon();
                 _visible = true;
             }
         }
@@ -377,8 +401,11 @@ namespace WallArchivist.Services
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern uint RegisterWindowMessage(string lpString);
 
-        [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        private static extern IntPtr LoadIcon(IntPtr hInstance, IntPtr lpIconName);
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForSystem();
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetricsForDpi(int index, uint dpi);
 
         [DllImport("shell32.dll", CharSet = CharSet.Auto)]
         private static extern IntPtr ExtractIcon(IntPtr hInst, string lpszFile, uint nIconIndex);

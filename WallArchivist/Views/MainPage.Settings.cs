@@ -8,6 +8,17 @@ public sealed partial class MainPage
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
     {
         var menu = new MenuFlyout();
+        var appearance = new MenuFlyoutItem { Text = UiText.Get("外观与性能"), Icon = new FontIcon { Glyph = "\uE790" } };
+        appearance.Click += AppearanceButton_Click;
+        menu.Items.Add(appearance);
+        var guideItem = new MenuFlyoutItem { Text = UiText.Get("新手引导与功能指南…") };
+        ToolTipService.SetToolTip(guideItem, UiText.Get("随时打开分模块新手引导，可自由选模块查看或跳过。"));
+        guideItem.Click += OnboardingGuide_Click;
+        menu.Items.Add(guideItem);
+        var manual = new MenuFlyoutItem { Text = UiText.Get("使用指南…"), Icon = new FontIcon { Glyph = "\uE82D" } };
+        manual.Click += async (_, _) => await OpenUserGuideAsync();
+        menu.Items.Add(manual);
+        menu.Items.Add(new MenuFlyoutSeparator());
         var languages = new MenuFlyoutSubItem { Text = UiText.Get("语言") };
         ToolTipService.SetToolTip(languages, UiText.Get("切换语言时会重新打开 WallArchivist。"));
         AddLanguage(languages, "中文", english: false);

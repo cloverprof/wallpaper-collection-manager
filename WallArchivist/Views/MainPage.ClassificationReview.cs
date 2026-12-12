@@ -49,6 +49,8 @@ public sealed partial class MainPage
     private void PendingReviewButton_Changed(object sender, RoutedEventArgs e)
     {
         bool visible = PendingReviewButton.IsChecked == true;
+        if (visible && WallpaperSetsToggle.IsChecked == true) SetWallpaperSetsOpen(false);
+        CloseNavigation();
         if (visible == _showingPendingReviews) return;
         SetPendingReviewsVisible(visible);
         UpdateUI(resetScroll: true);

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="360" height="360" viewBox="70 100 360 360">
+  <title>WallArchivist</title>
+  <defs>
+    <path id="outline" d="
+      M214 183
+      C195 142 238 111 284 112C322 113 352 135 350 166Q349 186 332 198
+      C369 213 398 242 410 278
+      C419 315 425 386 370 394
+      Q351 427 314 441
+      Q326 429 333 406
+      C327 415 322 417 310 420
+      C252 437 200 434 133 403
+      Q128 428 143 448
+      C121 446 92 402 90 379
+      C87 351 95 329 95 306
+      C73 275 90 239 129 205
+      C155 187 182 184 214 183Z"/>
+  </defs>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <use xlink:href="#outline" fill="#EBEAF7" stroke="#EBEAF7" stroke-width="20"/>
+    <g stroke="#0B0C16" stroke-width="5.4">
+      <use xlink:href="#outline" fill="#6C7F9F"/>
+      <g fill="none">
+        <path d="M214 183Q227 182 242 184M288 186Q312 189 332 198"/>
+        <path id="knot" stroke-width="4.8" d="
+          M233 160Q260 134 286 128Q304 141 311 156M252 170Q302 181 329 154"/>
+      </g>
+      <path fill="#F3DFD7" d="M106 282L165 240H302L347 281
+        C343 336 354 382 333 406
+        C327 415 322 417 310 420
+        C252 437 200 434 133 403
+        C111 391 102 381 104 364Q111 327 106 282Z"/>
+      <g fill="#7C4E80">
+        <path d="M136 296Q131 316 132 340C132 373 180 373 180 343V296Z"/>
+        <path d="M276 296V343C276 374 325 373 325 342Q326 321 324 296Z"/>
+        <path fill="none" stroke-width="6" d="M120 296H186M269 296H332"/>
+      </g>
+      <g fill="#6C7F9F" stroke-width="4.7">
+        <path d="M130 235Q126 250 127 259Q142 286 171 292Q164 284 171 256Q184 284 200 289L198 274Q217 296 253 295L251 263Q258 282 276 289L275 272Q294 290 314 291L313 268Q332 293 361 286L374 280Q366 276 353 261Q335 220 305 202"/>
+        <path d="M99 279Q95 297 104 315Q99 313 95 306M104 254Q89 288 126 297L127 259"/>
+        <path fill="none" d="M370 394C400 352 384 301 382 261M355 263Q346 248 334 247M313 268V250M333 406Q350 384 358 362"/>
+        <path id="locks" fill="none" stroke-width="4.1" d="
+          M211 200Q174 221 171 256M259 201Q276 223 275 272"/>
+      </g>
+    </g>
+    <g fill="#A2A7CA">
+      <ellipse cx="247" cy="131" rx="14" ry="6" transform="rotate(-32 247 131)"/>
+      <ellipse cx="146" cy="212" rx="14" ry="7.5" transform="rotate(-32 146 212)"/>
+      <ellipse cx="196" cy="221" rx="13" ry="7.5" transform="rotate(-50 196 221)"/>
+    </g>
+  </g>
+</svg>

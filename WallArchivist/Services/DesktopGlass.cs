@@ -1,0 +1,113 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Xaml.Media;
+using WinRT.Interop;
+
+namespace WallArchivist.Services;
+
+// rf-glass puts its DComp target behind WinUI. A transparent system backdrop allows
+// the two targets to be composited without capturing the XAML window inside itself.
+internal sealed class GlassUnderlay : SystemBackdrop
+{
+    private Windows.UI.Composition.Compositor? _compositor;
+
+    protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot root)
+    {
+        base.OnTargetConnected(target, root);
+        _compositor = new Windows.UI.Composition.Compositor();
+        target.SystemBackdrop = _compositor.CreateColorBrush(Microsoft.UI.Colors.Transparent);
+    }
+
+    protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
+    {
+        target.SystemBackdrop = null;
+        _compositor?.Dispose();
+        _compositor = null;
+        base.OnTargetDisconnected(target);
+    }
+}
+
+internal sealed class DesktopGlass
+{
+    private const string Module = "wall_glass.dll";
+    internal static readonly bool Available = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
+        && RuntimeInformation.ProcessArchitecture == Architecture.X64 && File.Exists(Path.Combine(AppContext.BaseDirectory, Module));
+    private nint _window;
+    private DispatcherTimer? _watch;
+    private int _status;
+    private bool _failed;
+    private int _checks;
+    internal event Action? Changed;
+    internal bool Attached => _window != 0;
+    internal int Status => _failed ? -1 : _status;
+
+    internal bool Apply(Window window, AppearanceSettings settings, bool day)
+    {
+        if (!Available || _failed) return false;
+        var handle = WindowNative.GetWindowHandle(window);
+        try
+        {
+            if (wa_glass_apply(handle, day ? 0 : 1, settings.Frost, settings.Tint, settings.Refraction,
+                settings.Saturation, settings.FreezeBehind && _status > 0 ? 1 : 0) < 0)
+            {
+                _failed = true;
+                return false;
+            }
+            if (_window == handle) return true;
+            _window = handle;
+            _checks = 0;
+            _status = 0;
+            if (_watch is null)
+            {
+                _watch = new DispatcherTimer();
+                _watch.Tick += (_, _) => Check();
+            }
+            _watch.Interval = TimeSpan.FromMilliseconds(400);
+            _watch.Start();
+            return true;
+        }
+        catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+        {
+            System.Diagnostics.Debug.WriteLine(e);
+            _failed = true;
+            return false;
+        }
+    }
+
+    private void Check()
+    {
+        if (!Attached) return;
+        int state = wa_glass_status(_window);
+        if (state < 0 || (state == 0 && ++_checks > 22))
+        {
+            Stop(true);
+            Changed?.Invoke();
+            return;
+        }
+        if (_status == state) return;
+        _status = state;
+        _checks = 0;
+        _watch!.Interval = TimeSpan.FromMilliseconds(state == 0 ? 400 : 2400);
+        Changed?.Invoke();
+    }
+
+    internal void Stop(bool failed = false)
+    {
+        _watch?.Stop();
+        if (_window != 0) wa_glass_detach(_window);
+        _window = 0;
+        _status = 0;
+        _failed = failed;
+    }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [DllImport(Module, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern int wa_glass_apply(nint hwnd, int dark, int frost, int tint, int bend, int saturation, int freeze);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [DllImport(Module, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern int wa_glass_status(nint hwnd);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [DllImport(Module, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern void wa_glass_detach(nint hwnd);
+}

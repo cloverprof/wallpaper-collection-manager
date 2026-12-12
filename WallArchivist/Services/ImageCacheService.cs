@@ -13,6 +13,7 @@ public interface IImageCacheService
     ImageSource? GetThumbnail(string? imagePath);
     Task<WriteableBitmap?> GetGifFallbackAsync(BitmapImage firstFrame);
     bool SetPaused(bool paused);
+    bool SetLowMemory(bool enabled);
 }
 
 public sealed class ImageCacheService : IImageCacheService
@@ -26,24 +27,33 @@ public sealed class ImageCacheService : IImageCacheService
 
     private sealed record GifFrame(int Width, int Height, byte[] Pixels);
 
-    private const int DecodeHeight = 224;
-    private const int Capacity = 400;
+    private AppearanceSettings _limits = new();
     private readonly Dictionary<string, Thumbnail> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<string> _lruOrder = new();
     private readonly SemaphoreSlim _gifDecodeSlots = new(3);
     private bool _paused;
     private int _previewGeneration;
 
+    public bool SetLowMemory(bool enabled)
+    {
+        if (_limits.LowMemory == enabled) return false;
+        _limits = _limits with { LowMemory = enabled };
+        ClearCache();
+        return true;
+    }
+
+    private void ClearCache()
+    {
+        _previewGeneration++;
+        _cache.Clear();
+        _lruOrder.Clear();
+    }
+
     public bool SetPaused(bool paused)
     {
         if (_paused == paused) return false;
         _paused = paused;
-        if (paused)
-        {
-            _previewGeneration++;
-            _cache.Clear();
-            _lruOrder.Clear();
-        }
+        if (paused) ClearCache();
         return true;
     }
 
@@ -66,11 +76,11 @@ public sealed class ImageCacheService : IImageCacheService
             // WinUI derives the width from the original aspect ratio.
             var thumbnail = new BitmapImage
             {
-                DecodePixelHeight = DecodeHeight,
+                DecodePixelHeight = _limits.DecodeHeight,
                 AutoPlay = false,
                 UriSource = new Uri(fullPath)
             };
-            while (_cache.Count >= Capacity && _lruOrder.First is { } oldest)
+            while (_cache.Count >= _limits.CacheCapacity && _lruOrder.First is { } oldest)
             {
                 _cache.Remove(oldest.Value);
                 _lruOrder.RemoveFirst();
@@ -101,7 +111,8 @@ public sealed class ImageCacheService : IImageCacheService
         try
         {
             if (_previewGeneration != generation) return null;
-            var frame = await Task.Run(() => ReadVisibleGifFrameAsync(path));
+            int height = _limits.DecodeHeight;
+            var frame = await Task.Run(() => ReadVisibleGifFrameAsync(path, height));
             if (frame is null || _previewGeneration != generation) return null;
             var source = new WriteableBitmap(frame.Width, frame.Height);
             using (var pixels = source.PixelBuffer.AsStream()) pixels.Write(frame.Pixels);
@@ -116,7 +127,7 @@ public sealed class ImageCacheService : IImageCacheService
         finally { _gifDecodeSlots.Release(); }
     }
 
-    private static async Task<GifFrame?> ReadVisibleGifFrameAsync(string path)
+    private static async Task<GifFrame?> ReadVisibleGifFrameAsync(string path, int height)
     {
         var file = await StorageFile.GetFileFromPathAsync(path);
         using var stream = await file.OpenReadAsync();
@@ -133,7 +144,7 @@ public sealed class ImageCacheService : IImageCacheService
             // GIFs can store partial updates. A replacement must contain the full image.
             if (candidate.PixelWidth != first.PixelWidth || candidate.PixelHeight != first.PixelHeight
                 || await IsNearlyBlankAsync(candidate)) continue;
-            double scale = Math.Min(1.0, DecodeHeight / (double)candidate.PixelHeight);
+            double scale = Math.Min(1.0, height / (double)candidate.PixelHeight);
             var fit = new BitmapTransform
             {
                 ScaledWidth = (uint)Math.Max(1, Math.Round(candidate.PixelWidth * scale)),

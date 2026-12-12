@@ -1,0 +1,33 @@
+name: Validate Community Classification Pack
+
+on:
+  pull_request:
+    paths:
+      - 'community/**'
+      - 'WallArchivist/Classification/**'
+      - 'tests/WallArchivist.ClassificationChecks/**'
+      - 'docs/AI-Classification*.md'
+      - 'docs/library-classification.md'
+      - 'WallArchivist/Assets/UiText.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Validate community submissions and manifest integrity
+        run: dotnet run --project tests/WallArchivist.ClassificationChecks -c Release -- --validate-community community
+
+      - name: Run full classification regression suite
+        run: dotnet run --project tests/WallArchivist.ClassificationChecks -c Release

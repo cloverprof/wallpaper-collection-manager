@@ -23,11 +23,6 @@ namespace WallArchivist.Views
         public MainViewModel ViewModel { get; } = null!;
         
         // UI elements
-        private Grid? _topBar;
-        private TextBox? _searchBox;
-        private Grid? _categoryBar;
-        private Button? _allButton;
-        private Button? _favoritesButton;
         private Button? _microphoneButton;
         private Grid? _batchToolbarContainer;
         private TextBlock? _playbackStatusText;
@@ -43,7 +38,7 @@ namespace WallArchivist.Views
         private bool _isStopping = false; // 防止重复停止导致的崩溃
         private const int SilenceTimeoutSeconds = 3; // 3秒无话自动停止
 
-        private const double PreferredGallerySlotWidth = 216;
+        private const double PreferredGallerySlotWidth = 208;
         private const double GalleryScrollbarWidth = 12;
         private const double MouseScrollThreshold = 6;
 
@@ -78,29 +73,19 @@ namespace WallArchivist.Views
 
         private void BuildUI()
         {
-            // 保存引用以便后续应用主题资源
-            _topBar = CategoryBar;
-
-            // Subscribe to theme changes so we can refresh visual brushes (ThemeService will raise ThemeChanged)
-            var themeService = App.Current.Services.GetService(typeof(IThemeService)) as IThemeService;
-            if (themeService != null)
-            {
-                // Apply theme resources immediately and when theme changes
-                ApplyThemeResources();
-                // Subscribe to theme changes if available
-                if (themeService is Services.ThemeService ts)
-                {
-                    ts.ThemeChanged += (s, e) => ApplyThemeResources();
-                }
-            }
-
-            MainGrid.DoubleTapped += (_, _) => App.Current.ToggleWindowMode();
+            ToolTipService.SetToolTip(EditIconButton, UiText.Get("更换应用图标"));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(EditIconButton, UiText.Get("更换应用图标"));
+            BrandMark.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(App.BrandImagePath));
+            ArtHost.Child = _scene;
+            ArtHost.SizeChanged += (_, _) => LayoutRims();
+            ThemeService.Active.ThemeChanged += AppearanceChanged;
+            ConfigureCoverTimer();
+            Masthead.DoubleTapped += (_, _) => App.Current.ToggleWindowMode();
             App.Current.WindowModeChanging += RememberGalleryPosition;
             App.Current.WindowModeChanged += UpdateAfterWindowModeChange;
 
             // 初始化引用
             _wallpaperList = WallpaperList;
-            _searchBox = SearchBox;
             _microphoneButton = MicrophoneButton;
             _batchToolbarContainer = BatchToolbarContainer;
             _playbackStatusText = PlaybackStatusText;
@@ -109,11 +94,12 @@ namespace WallArchivist.Views
             UpdateWindowModeButton();
 
             // 设置搜索框事件
-            _searchBox.TextChanged += SearchBox_TextChanged;
+            SearchBox.TextChanged += SearchBox_TextChanged;
 
             // 设置麦克风按钮事件
             _microphoneButton.Click += MicrophoneButton_Click;
 
+            InitializeBrowsingKeys();
             InitializeAgeRatingFilters();
 
             _wallpaperList.Loaded += (_, _) =>
@@ -133,16 +119,8 @@ namespace WallArchivist.Views
             _wallpaperList.ItemClick += WallpaperList_ItemClick;
         }
 
-
-
-
-
         private async void MainPage_Loaded(object sender, RoutedEventArgs e)
         {
-            // 在 UI 构建完成后把自定义顶栏注册为窗口标题栏（隐藏系统 caption buttons）
-            SetupTitleBar();
-
-            // 应用主题资源
             ApplyThemeResources();
 
             await ViewModel.LoadWallpapersAsync();
@@ -152,33 +130,15 @@ namespace WallArchivist.Views
             // 更新播放状态显示
             UpdatePlaybackStatusDisplay();
             await RefreshSortSubscriptionTimesAsync();
+            _ = CheckCommunityUpdateBannerOnStartupAsync();
+            await TryShowFirstRunOnboardingAsync();
             
-        }
-
-        private void SetupTitleBar()
-        {
-            try
-            {
-                var app = App.Current as App;
-                if (app?.MainWindow != null && _topBar != null)
-                {
-                    // Optionally set title bar for drag region if needed
-                    // app.MainWindow.SetTitleBar(_topBar);
-
-                    // Apply theme-aware background for title/top bar
-                    ApplyThemeResources();
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"SetupTitleBar failed: {ex.Message}");
-            }
         }
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (_applyingSavedGalleryView) return;
-            ViewModel.SearchText = _searchBox.Text;
+            ViewModel.SearchText = SearchBox.Text;
             UpdateUI();
         }
 
@@ -196,53 +156,6 @@ namespace WallArchivist.Views
                 {
                     if (_galleryRefreshQueued) UpdateUI();
                 });
-            }
-        }
-
-        private void ApplyThemeResources()
-        {
-            try
-            {
-                var res = App.Current.Resources;
-
-                // Category bar background
-                if (_topBar != null && res.ContainsKey("SurfaceBrush") && res["SurfaceBrush"] is SolidColorBrush surfaceBrush)
-                {
-                    var s = surfaceBrush.Color;
-                    _topBar.Background = new SolidColorBrush(Color.FromArgb(220, s.R, s.G, s.B));
-                }
-
-                // Search box background and border
-                if (_searchBox != null && res.ContainsKey("SurfaceBrush") && res["SurfaceBrush"] is SolidColorBrush sb)
-                {
-                    var sc = sb.Color;
-                    _searchBox.Background = new SolidColorBrush(Color.FromArgb(180, sc.R, sc.G, sc.B));
-                    if (res.ContainsKey("BorderBrush") && res["BorderBrush"] is SolidColorBrush bb)
-                        _searchBox.BorderBrush = bb;
-                    if (res.ContainsKey("TextPrimaryBrush") && res["TextPrimaryBrush"] is SolidColorBrush searchTpb)
-                        _searchBox.Foreground = searchTpb;
-                }
-
-                if (AgeRatingButton is not null && res.ContainsKey("SurfaceBrush") && res["SurfaceBrush"] is SolidColorBrush ratingSurface)
-                {
-                    var color = ratingSurface.Color;
-                    AgeRatingButton.Background = new SolidColorBrush(Color.FromArgb(180, color.R, color.G, color.B));
-                    if (res.ContainsKey("BorderBrush") && res["BorderBrush"] is SolidColorBrush ratingBorder)
-                        AgeRatingButton.BorderBrush = ratingBorder;
-                    if (res.ContainsKey("TextPrimaryBrush") && res["TextPrimaryBrush"] is SolidColorBrush ratingText)
-                        AgeRatingButton.Foreground = ratingText;
-                }
-
-                // Category buttons / text color
-                if (res.ContainsKey("TextPrimaryBrush") && res["TextPrimaryBrush"] is SolidColorBrush tpb)
-                {
-                    if (_allButton != null) _allButton.Foreground = tpb;
-                    if (_favoritesButton != null) _favoritesButton.Foreground = tpb;
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"ApplyThemeResources failed: {ex.Message}");
             }
         }
 
@@ -265,10 +178,11 @@ namespace WallArchivist.Views
             _wallpaperScrollViewer ??= FindScrollViewer(WallpaperList);
             double available = width - WallpaperList.Padding.Left - WallpaperList.Padding.Right - GalleryScrollbarWidth;
             if (available <= 0) return;
-            bool compact = width < 380;
+            bool compact = width < 465;
             int columns = compact && available >= 220 ? 2 : Math.Max(1, (int)Math.Round(available / PreferredGallerySlotWidth));
+            panel.CacheLength = ThemeService.Active.Current.LowMemory ? .4 : 2;
             panel.ItemWidth = Math.Floor(available / columns);
-            panel.ItemHeight = compact ? 144 : 180;
+            panel.ItemHeight = Math.Floor(panel.ItemWidth * .64) + (compact ? 49 : 57);
         }
 
         private void AllButton_Click(object sender, RoutedEventArgs e)
@@ -315,6 +229,8 @@ namespace WallArchivist.Views
                         WallpaperList.SelectedItems.Add(entry);
             }
             UpdateBatchToolbarState();
+            UpdateHeading();
+            UpdateCoverTimer();
 
             LoadingRing.Visibility = ViewModel.IsLoading ? Visibility.Visible : Visibility.Collapsed;
             WallpaperList.Visibility = entries.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -331,13 +247,13 @@ namespace WallArchivist.Views
             {
                 GalleryEmptyTitle.Text = ViewModel.PendingReviewCount == 0 ? UiText.Get("暂无待确认壁纸") : UiText.Get("当前筛选下没有待确认壁纸");
                 GalleryEmptyHint.Text = ViewModel.PendingReviewCount == 0
-                    ? UiText.Get("Steam 下载完成后，点顶部「检查新订阅」。")
+                    ? UiText.Get("Steam 下载完成后，在「创意工坊」中点「检查新订阅」。")
                     : UiText.Get("清空搜索或调整内容分级，即可查看其他待确认壁纸。");
             }
             else if (showEmpty && ViewModel.AgeRatings == WallpaperRatingFilter.None)
             {
                 GalleryEmptyTitle.Text = UiText.Get("尚未勾选年龄分级");
-                GalleryEmptyHint.Text = UiText.Get("打开「年龄分级」，勾选要显示的分级。");
+                GalleryEmptyHint.Text = UiText.Get("打开「筛选」，勾选要显示的年龄分级。");
             }
             else if (showEmpty && ViewModel.WorkshopFavoriteFilter is not null)
             {
@@ -527,7 +443,7 @@ namespace WallArchivist.Views
 
         private void StartInertia()
         {
-            if (_inertiaTimer != null)
+            if (!ThemeService.Active.Animations || _inertiaTimer != null)
                 return;
 
             _inertiaTimer = new Microsoft.UI.Xaml.DispatcherTimer();
@@ -773,61 +689,7 @@ namespace WallArchivist.Views
         private void CategoryBar_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateToolbarLayout();
 
         private string SearchPlaceholder() => CategoryBar.ActualWidth is > 0 and < 480
-            ? UiText.Get("搜索壁纸") : UiText.Get("搜索壁纸或分类词");
-
-        private void UpdateToolbarLayout()
-        {
-            double width = CategoryBar.ActualWidth;
-            bool dock = App.Current.IsDockMode;
-            bool compact = dock || (width > 0 && width < (UiText.IsEnglish ? 920 : 820));
-            bool inSets = WallpaperSetsToggle.IsChecked == true;
-            bool sceneryOnly = ViewModel?.GeneralSceneryOnly == true;
-
-            bool stackOptions = compact && !inSets;
-            CategoryBar.Padding = dock ? new Thickness(12, 8, 12, 8) : new Thickness(16, 8, 16, 8);
-            Grid.SetColumnSpan(SearchBar, stackOptions ? 2 : 1);
-            Grid.SetRow(BrowseOptions, stackOptions ? 1 : 0);
-            Grid.SetColumn(BrowseOptions, stackOptions ? 0 : inSets ? 1 : 2);
-            Grid.SetColumnSpan(BrowseOptions, stackOptions ? 2 : 1);
-            BrowseOptions.Margin = stackOptions ? new Thickness(0, 6, 0, 0) : new Thickness(0);
-            BrowseOptions.HorizontalAlignment = inSets ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-            Grid.SetRow(WindowActions, inSets ? 0 : 1);
-            WindowActions.Margin = inSets ? new Thickness(0) : new Thickness(0, 6, 0, 0);
-            Grid.SetRow(LibraryActions, stackOptions ? 2 : 1);
-            Grid.SetColumnSpan(LibraryActions, 3);
-            LibraryActions.Margin = new Thickness(0, 6, stackOptions || inSets ? 0 : 80, 0);
-
-            AgeRatingButton.Content = sceneryOnly ? (compact ? UiText.Get("风景") : UiText.Get("大众级风景")) : (compact ? UiText.Get("分级") : UiText.Get("年龄分级"));
-            bool characterFilterIconOnly = compact && width is > 0 and < 380;
-            MissingCharacterLabel.Text = compact ? UiText.Get("缺角色") : UiText.Get("待补角色标签");
-            MissingCharacterIcon.Visibility = characterFilterIconOnly ? Visibility.Visible : Visibility.Collapsed;
-            SetCompactCommand(MissingCharacterToggle, MissingCharacterLabel, characterFilterIconOnly);
-            WallpaperSetsToggle.Content = compact && UiText.IsEnglish ? "Sets" : UiText.Get("壁纸集");
-            if (!_isListening) SearchBox.PlaceholderText = SearchPlaceholder();
-            SearchBar.Visibility = inSets ? Visibility.Collapsed : Visibility.Visible;
-            ClassificationToggle.Visibility = inSets || sceneryOnly ? Visibility.Collapsed : Visibility.Visible;
-            MissingCharacterToggle.Visibility = inSets || _showingPendingReviews || sceneryOnly ? Visibility.Collapsed : Visibility.Visible;
-            PendingReviewButton.Visibility = WallpaperSetsToggle.Visibility = sceneryOnly ? Visibility.Collapsed : Visibility.Visible;
-            SubscriptionActions.Visibility = inSets ? Visibility.Collapsed : Visibility.Visible;
-            ClassificationPanel.Margin = dock ? new Thickness(12, 0, 12, 6) : new Thickness(16, 0, 16, 6);
-            PendingReviewPanel.Margin = SceneryModePanel.Margin = ClassificationPanel.Margin;
-            GallerySortButton.Visibility = inSets ? Visibility.Collapsed : Visibility.Visible;
-            GalleryViewsButton.Visibility = BatchOperationsButton.Visibility = inSets || sceneryOnly ? Visibility.Collapsed : Visibility.Visible;
-            GalleryNamingButton.Visibility = sceneryOnly ? Visibility.Collapsed : Visibility.Visible;
-            CloseSidebarButton.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
-            SetCompactCommand(GallerySortButton, GallerySortLabel, compact);
-            SetCompactCommand(GalleryViewsButton, GalleryViewsLabel, compact);
-            SetCompactCommand(BatchOperationsButton, BatchOperationsLabel, compact);
-            SetCompactCommand(GalleryNamingButton, GalleryNamingLabel, compact);
-            SetCompactCommand(ClassificationDataButton, ClassificationDataLabel, compact);
-            SetCompactCommand(SubscribeWorkshopButton, SubscribeWorkshopLabel, compact);
-            SetCompactCommand(CheckWorkshopButton, CheckWorkshopLabel, compact);
-            SetCompactCommand(PendingReviewButton, PendingReviewLabel, compact);
-            SetCompactCommand(SchedulePlayButton, SchedulePlayLabel, compact);
-            SetCompactCommand(OpenWallpaperEngineButton, WallpaperEngineLabel, compact);
-            PlaybackStatusText.Visibility = width >= (UiText.IsEnglish ? 1120 : 900) ? Visibility.Visible : Visibility.Collapsed;
-            UpdateBatchToolbarLayout(width);
-        }
+            ? UiText.Get("搜索壁纸") : UiText.Get("搜索壁纸名称或标签");
 
         private static void SetCompactCommand(Control button, TextBlock label, bool compact)
         {
@@ -842,6 +704,9 @@ namespace WallArchivist.Views
         private void SetWallpaperSetsOpen(bool open)
         {
             WallpaperSetsToggle.IsChecked = open;
+            CloseNavigation();
+            if (open && _showingPendingReviews) SetPendingReviewsVisible(false);
+            if (open && _isBatchMode) SetBatchMode(false);
             StopInertia();
             LibrarySurface.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
             WallpaperSetsHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
@@ -864,11 +729,18 @@ namespace WallArchivist.Views
                 || !imageCache.SetPaused(paused))
                 return;
 
+            _previewsPaused = paused;
+            UpdateCoverTimer();
+            RefreshRealizedCards();
+        }
+
+        private void RefreshRealizedCards()
+        {
             _wallpaperSetsView?.RefreshThumbnails();
             if (WallpaperList.ItemsPanelRoot is not { } panel) return;
             foreach (var child in panel.Children)
             {
-                if (child is GridViewItem { ContentTemplateRoot: WallpaperItem item }) item.RefreshPreview();
+                if (child is GridViewItem { ContentTemplateRoot: WallpaperItem item }) item.ApplyAppearance();
             }
         }
 
@@ -876,7 +748,8 @@ namespace WallArchivist.Views
         {
             bool dock = App.Current.IsDockMode;
             string action = dock ? UiText.Get("打开窗口") : UiText.Get("返回侧栏");
-            WindowModeIcon.Glyph = dock ? "\uE8A7" : "\uE90F";
+            WindowModeIcon.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
+            DockGlyph.Visibility = dock ? Visibility.Collapsed : Visibility.Visible;
             ToolTipService.SetToolTip(WindowModeButton, dock ? UiText.Get("切换到窗口模式") : UiText.Get("返回侧栏模式"));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(WindowModeButton, action);
         }
@@ -893,8 +766,10 @@ namespace WallArchivist.Views
 
         private void UpdateAfterWindowModeChange(object? sender, EventArgs args)
         {
-            UpdateToolbarLayout();
+            UpdateRail(MainGrid.ActualWidth);
             UpdateWindowModeButton();
+            PaintWindow(ThemeService.Active);
+            ThemeService.Active.UpdateCaption();
             if (_modeChangeAnchor is not null) WallpaperList.LayoutUpdated += RestoreGalleryPosition;
         }
 
@@ -925,12 +800,13 @@ namespace WallArchivist.Views
                     if (ViewModel.IsPlaying && !string.IsNullOrEmpty(ViewModel.CurrentPlayingPlaylist))
                     {
                         _playbackStatusText.Text = UiText.Format($"正在播放: {ViewModel.CurrentPlayingPlaylist}");
-                        _playbackStatusText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Green);
+                        _playbackStatusText.Visibility = Visibility.Visible;
+                        _playbackStatusText.Foreground = ThemeService.Brush("PrimaryBrush");
                     }
                     else
                     {
                         _playbackStatusText.Text = UiText.Get("未播放");
-                        _playbackStatusText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray);
+                        _playbackStatusText.Visibility = Visibility.Collapsed;
                     }
                     ToolTipService.SetToolTip(_playbackStatusText, UiText.Format($"壁纸播放状态 · {_playbackStatusText.Text}"));
                     ToolTipService.SetToolTip(SchedulePlayButton, UiText.Format($"播放列表 · {_playbackStatusText.Text}"));
@@ -957,14 +833,7 @@ namespace WallArchivist.Views
                 if (!string.IsNullOrEmpty(args.Result.Text))
                 {
                     // 更新搜索框文字
-                    if (_searchBox != null)
-                    {
-                        _searchBox.Text = args.Result.Text;
-                        
-                        // 可选：实时触发搜索
-                        ViewModel.SearchText = args.Result.Text;
-                        UpdateUI();
-                    }
+                    SearchBox.Text = args.Result.Text;
                 }
             });
         }
@@ -1017,6 +886,7 @@ namespace WallArchivist.Views
                 bool wasShowingFolders = IsShowingClassificationFolders;
                 // 切换批量操作模式
                 _isBatchMode = enabled;
+                UpdateCoverTimer();
                 BatchOperationsButton.IsChecked = _isBatchMode;
                 string description = _isBatchMode ? UiText.Get("退出多选模式，清空当前选择。")
                     : UiText.Get("多选壁纸做批量操作，或选择文件夹加入播放列表。");
@@ -1116,7 +986,7 @@ namespace WallArchivist.Views
         private void UpdateBatchToolbarLayout(double width)
         {
             if (_batchToolbar is null) return;
-            int columns = width switch { >= 600 => 7, >= 465 => 4, >= 350 => 3, _ => 2 };
+            int columns = width switch { >= 1000 => 7, >= 740 when !UiText.IsEnglish => 7, >= 590 => 4, >= 430 => 3, _ => 2 };
             for (int i = 0; i < _batchToolbar.Children.Count; i++)
             {
                 if (_batchToolbar.Children[i] is not FrameworkElement button) continue;
@@ -1301,7 +1171,7 @@ namespace WallArchivist.Views
                 if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
 
                 WallpaperList.SelectedItems.Clear();
-                int count = ViewModel.RemoveWallpapers(selected);
+                int count = ViewModel.RemoveWallpapers(selected, temporaryHide: true);
                 UpdateUI();
                 ShowToastNotification(UiText.Get("已隐藏"), UiText.Format($"本次隐藏 {count} 张壁纸。"));
             }

@@ -169,10 +169,57 @@ public sealed class ClassificationIndex
         .Concat(_namedTags.Values).Concat(_entries.Values.SelectMany(entry => entry.AutomaticTags.Values))
         .Where(tag => WallpaperTagOverrides.CanEdit(tag.Key)).DistinctBy(tag => tag.Key);
 
-    internal void ApplyTagOverrides(string path, WallpaperTagOverrides? edits)
+    // Live matches take precedence. Fill only missing dimensions, and never attach a
+    // remembered character to a different work with the same name.
+    internal static void AddHistoryKeys(HashSet<FacetKey> active, IEnumerable<FacetKey> saved)
+    {
+        var works = active.Where(k => k.Kind == FacetKind.Work).ToHashSet();
+        bool hasScenery = active.Any(k => k.Kind == FacetKind.Scenery);
+        var withRoles = active.Where(k => k.Kind == FacetKind.Character)
+            .Select(WallpaperTagOverrides.ParentWork).ToHashSet();
+        foreach (var key in saved)
+        {
+            if (key.Kind == FacetKind.Work && works.Count == 0) active.Add(key);
+            if (key.Kind == FacetKind.Scenery && !hasScenery) active.Add(key);
+            if (WallpaperTagOverrides.ParentWork(key) is { } parent &&
+                (works.Count == 0 || works.Contains(parent)) && !withRoles.Contains(parent))
+            {
+                active.Add(parent);
+                active.Add(key);
+            }
+        }
+    }
+
+    internal void RestoreHistory(string path, FacetKey[] matches)
     {
         if (!_entries.TryGetValue(path, out var entry)) return;
         var tags = entry.AutomaticTags;
+        var keys = tags.Keys.ToHashSet();
+        AddHistoryKeys(keys, matches);
+        if (keys.Count == tags.Count) return;
+        foreach (var k in keys)
+            if (!tags.ContainsKey(k) && _namedTags.TryGetValue(k, out var tag))
+                tags[k] = tag with { Evidence = Services.UiText.Get("历史分类") };
+        ApplyTagOverrides(path, null);
+    }
+
+    internal ClassificationTag[] ResolveHistoryTags(IEnumerable<FacetKey> keys, WallpaperTagOverrides? edits)
+    {
+        var tags = keys.Where(_namedTags.ContainsKey).ToDictionary(k => k, k => _namedTags[k]);
+        return WithOverrides(tags, edits).Values.Where(t =>
+            t.Key.Kind is FacetKind.Work or FacetKind.Character or FacetKind.Scenery).ToArray();
+    }
+
+    internal void ApplyTagOverrides(string path, WallpaperTagOverrides? edits)
+    {
+        if (!_entries.TryGetValue(path, out var entry)) return;
+        var tags = WithOverrides(entry.AutomaticTags, edits);
+        _entries[path] = entry with { Tags = tags, SearchTerms = SearchTerms(entry.Title, entry.Alias, tags.Values) };
+    }
+
+    private Dictionary<FacetKey, ClassificationTag> WithOverrides(
+        Dictionary<FacetKey, ClassificationTag> tags, WallpaperTagOverrides? edits)
+    {
         if (edits is not null)
         {
             tags = new Dictionary<FacetKey, ClassificationTag>(tags);
@@ -183,7 +230,7 @@ public sealed class ClassificationIndex
                 && !tags.ContainsKey(work)).ToArray())
                 tags.Remove(key);
         }
-        _entries[path] = entry with { Tags = tags, SearchTerms = SearchTerms(entry.Title, entry.Alias, tags.Values) };
+        return tags;
     }
 
     private static string[] SearchTerms(string title, string alias, IEnumerable<ClassificationTag> tags)

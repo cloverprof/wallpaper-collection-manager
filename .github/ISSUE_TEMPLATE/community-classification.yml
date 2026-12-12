@@ -1,0 +1,47 @@
+name: 社区分类标签投稿 / Community Tag Submission
+description: 提交检查过的工坊 ID、作品、角色和景色分类。
+title: "[Community Tags] "
+labels: ["community-tags"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢贡献壁纸分类！在 WallArchivist 中点击 **规则与数据 → 分享与贡献 → 导出社区分类贡献包…** 即可自动完成脱敏与防误判体检（自动剥离私人自定义标签、自定义显示名、本地路径与壁纸标题）。
+
+        此页面公开可见。工坊 ID 可以查回原页面。请检查分级、昵称和备注，不要上传 AI 输入文件、拼图、备份或整个资料库。
+
+        - 可以直接把导出的 `.json` 文件拖到下方文本框上传，或点 **复制到剪贴板** 后粘贴进来。
+        - 如果身边的朋友没有 GitHub 账号，也可以直接发邮件到 `wallarchivist@163.com`（按导出窗口提示选择粘贴正文或发送 `.json` 附件）。
+        - 如果熟悉 Git / Coding Agent，推荐直接往 `community/submissions/` 新增一个独立 `.json` 文件提 PR（自动运行校验），规则见 `docs/Community-Classification.md`。
+
+  - type: input
+    id: scope
+    attributes:
+      label: 本次补充了哪些作品或壁纸？
+      description: 简述涉及的主要作品、角色或大致条数（可选）。
+      placeholder: 例如：补充了 80 张鸣潮与崩坏：星穹铁道角色标签
+    validations:
+      required: false
+
+  - type: textarea
+    id: payload
+    attributes:
+      label: 粘贴社区分类贡献包 JSON 或直接拖拽 .json 附件到此处
+      description: 支持 WallArchivist 导出的 `wallarchivist-community-submission-v1`、AI 输出的增量 JSON，或直接把文件拖入输入框生成下载链接。
+      placeholder: |
+        ```json
+        {
+          "format": "wallarchivist-community-submission-v1",
+          "rules": { ... }
+        }
+        ```
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 投稿前确认
+      options:
+        - label: 已确认内容仅包含客观作品/角色/景色标签，不含个人隐私路径（我已核对工坊 ID 和公开范围）。
+          required: true

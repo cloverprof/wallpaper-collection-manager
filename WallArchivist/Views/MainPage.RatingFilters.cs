@@ -13,6 +13,7 @@ public sealed partial class MainPage
     private (CheckBox Box, WallpaperRatingFilter Rating)[] _ageRatingOptions = [];
     private bool _refreshingRatingFilters;
     private string _searchBeforeSceneryMode = "";
+    private bool _foldersBeforeScenery;
     private bool _editingSceneryShortcut;
     private SceneryShortcut? _installedSceneryShortcut;
     private KeyboardAccelerator? _sceneryAccelerator;
@@ -85,10 +86,11 @@ public sealed partial class MainPage
             SetBatchMode(false, preserveFavoriteFilter: true);
             if (WallpaperSetsToggle.IsChecked == true) SetWallpaperSetsOpen(false);
             SetPendingReviewsVisible(false);
+            _foldersBeforeScenery = ClassificationPanel.Visibility == Visibility.Visible;
         }
 
         ViewModel.GeneralSceneryOnly = enabled;
-        ClassificationPanel.Visibility = !enabled && ClassificationToggle.IsChecked == true
+        ClassificationPanel.Visibility = !enabled && _foldersBeforeScenery
             ? Visibility.Visible : Visibility.Collapsed;
         SceneryModePanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         string search = enabled ? "" : _searchBeforeSceneryMode;
@@ -205,7 +207,7 @@ public sealed partial class MainPage
         SceneryShortcutButton.Content = shortcut is null ? UiText.Get("设置快捷键…") : UiText.Format($"快捷键 {DescribeShortcut(shortcut)}");
         ClearSceneryShortcutButton.IsEnabled = shortcut is not null;
         ToolTipService.SetToolTip(SceneryShortcutButton, UiText.Format($"设置大众级风景快捷键。当前键位为{DescribeShortcut(shortcut)}。"));
-        if (shortcut is null) return;
+        if (shortcut is null) { UpdateBrowsingKeys(); return; }
         var modifiers = VirtualKeyModifiers.None;
         if (shortcut.Control) modifiers |= VirtualKeyModifiers.Control;
         if (shortcut.Alt) modifiers |= VirtualKeyModifiers.Menu;
@@ -213,6 +215,7 @@ public sealed partial class MainPage
         _sceneryAccelerator = new KeyboardAccelerator { Key = (VirtualKey)shortcut.Key, Modifiers = modifiers };
         _sceneryAccelerator.Invoked += SceneryShortcut_Invoked;
         MainGrid.KeyboardAccelerators.Add(_sceneryAccelerator);
+        UpdateBrowsingKeys();
     }
 
     private void SceneryShortcut_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)

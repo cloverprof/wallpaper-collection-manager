@@ -113,6 +113,11 @@ namespace WallArchivist.Services
                     && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0))
                 {
                     appWindow.Hide();
+                    if (ThemeService.Active.Current.LowMemory && !_previewsPaused)
+                    {
+                        _previewsPaused = true;
+                        _setPreviewsPaused?.Invoke(true);
+                    }
                 }
                 _edgeHoverStarted = null;
                 return;

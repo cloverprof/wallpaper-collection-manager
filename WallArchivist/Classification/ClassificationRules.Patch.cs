@@ -378,7 +378,7 @@ public sealed partial record ClassificationRules
         return (validated, new PatchMergeSummary(addedWorks, updatedWorks, addedCharacters, addedScenery, upsertedItems, skippedGenericAliases));
     }
 
-    private static bool IsPoisonAlias(string? candidate)
+    internal static bool IsPoisonAlias(string? candidate)
     {
         string norm = TextKey.Normalize(candidate);
         if (norm.Length == 0) return false;
@@ -386,7 +386,7 @@ public sealed partial record ClassificationRules
         return PoisonWorkAndCharacterAliases.Contains(norm);
     }
 
-    private static List<string> FilterSafeAliases(IEnumerable<string>? candidates, ref int skippedGenericAliases)
+    internal static List<string> FilterSafeAliases(IEnumerable<string>? candidates, ref int skippedGenericAliases)
     {
         var result = new List<string>();
         if (candidates is null) return result;
@@ -403,7 +403,7 @@ public sealed partial record ClassificationRules
         return result;
     }
 
-    private static string ExtractJsonPayload(string raw)
+    internal static string ExtractJsonPayload(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
             throw new InvalidDataException(UiText.Get("内容为空，未检测到有效的规则 JSON。"));
@@ -423,7 +423,7 @@ public sealed partial record ClassificationRules
         return trimmed;
     }
 
-    private static ClassificationRules ParsePatchPayload(string json)
+    internal static ClassificationRules ParsePatchPayload(string json)
     {
         using var doc = JsonDocument.Parse(json, new JsonDocumentOptions
         {
@@ -434,6 +434,8 @@ public sealed partial record ClassificationRules
             throw new InvalidDataException(UiText.Get("规则 JSON 根节点必须是对象。"));
 
         JsonElement target = doc.RootElement;
+        if (HasPropertyIgnoreCase(target, "entries") || HasPropertyIgnoreCase(target, "ruleCatalog"))
+            throw new InvalidDataException(UiText.Get("这是给 AI 的输入文件。请导入 AI 返回的增量 JSON。"));
         bool hasRuleSections = HasPropertyIgnoreCase(target, "works")
             || HasPropertyIgnoreCase(target, "scenery")
             || HasPropertyIgnoreCase(target, "items");

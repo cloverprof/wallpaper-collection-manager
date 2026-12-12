@@ -18,7 +18,7 @@ public sealed partial class MainPage
             var file = await picker.PickSaveFileAsync();
             if (file is null) return;
             var store = new LibraryBackupStore(LocalDataPaths.ProfileDirectory);
-            store.Export(file.Path, ViewModel.ClassificationRulesJson);
+            store.Export(file.Path, ViewModel.PersonalClassificationRulesJson);
             ShowToastNotification(UiText.Get("已导出配置备份"), file.Name);
         }
         catch (Exception error) when (IsBatchError(error)) { ShowToastNotification(UiText.Get("导出备份失败"), error.Message); }

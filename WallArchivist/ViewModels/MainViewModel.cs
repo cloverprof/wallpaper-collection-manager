@@ -19,6 +19,7 @@ namespace WallArchivist.ViewModels
         private readonly IFavoritesService _favoritesService;
         private readonly SemaphoreSlim _wallpaperLoad = new(1);
         private readonly HashSet<string> _removedWorkshopProjects = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _temporarilyHiddenIds = new(StringComparer.Ordinal);
         private bool _workshopSnapshotReady;
 
         private List<WallpaperInfo> _wallpapers = new List<WallpaperInfo>();
@@ -210,7 +211,11 @@ namespace WallArchivist.ViewModels
                     Console.WriteLine("Error: Could not find the Wallpaper Engine workshop library.");
                     return 0;
                 }
-                if (!checkNewSubscriptions) _removedWorkshopProjects.Clear();
+                if (!checkNewSubscriptions)
+                {
+                    _removedWorkshopProjects.Clear();
+                    _temporarilyHiddenIds.Clear();
+                }
                 else if (_removedWorkshopProjects.Count > 0)
                 {
                     var scannedPaths = allWallpapers.Select(wallpaper => wallpaper.ProjectJsonPath).OfType<string>()
@@ -956,12 +961,13 @@ namespace WallArchivist.ViewModels
             }
         }
 
-        public int RemoveWallpapers(IEnumerable<WallpaperInfo> wallpapers)
+        public int RemoveWallpapers(IEnumerable<WallpaperInfo> wallpapers, bool temporaryHide = false)
         {
             var selected = wallpapers.ToHashSet();
             int removed = _wallpapers.RemoveAll(selected.Contains);
             if (removed > 0)
             {
+                if (temporaryHide) _temporarilyHiddenIds.UnionWith(selected.Select(w => w.WorkshopId).OfType<string>());
                 // Keep hides and recent unsubscriptions out of a new-subscription check.
                 _removedWorkshopProjects.UnionWith(selected.Select(wallpaper => wallpaper.ProjectJsonPath).OfType<string>());
                 RefreshClassificationReviews();

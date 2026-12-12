@@ -177,7 +177,7 @@ internal static class ContactSheetExporter
         }
     }
 
-    private static async Task<bool> IsNearlyBlankAsync(BitmapFrame frame)
+    internal static async Task<bool> IsNearlyBlankAsync(BitmapFrame frame)
     {
         var sample = new BitmapTransform { ScaledWidth = Math.Min(16u, frame.PixelWidth), ScaledHeight = Math.Min(16u, frame.PixelHeight) };
         var data = (await frame.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,

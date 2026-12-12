@@ -17,25 +17,33 @@
         <RootNamespace>WallArchivist</RootNamespace>
         <AssemblyName>WallArchivist</AssemblyName>
         <Product>WallArchivist</Product>
-        <Version>0.4.0</Version>
+        <Version>0.5.0</Version>
 
         <!-- App Options -->
         <UseRidGraph>true</UseRidGraph>
         <Platforms>x86;x64;ARM64</Platforms>
         <ApplicationManifest>app.manifest</ApplicationManifest>
-        <ApplicationIcon>Assets\Icons\wallpaper-folder.ico</ApplicationIcon>
+        <ApplicationIcon>Assets\Icons\WallArchivist.ico</ApplicationIcon>
         <PublishProfile>win-$(Platform).pubxml</PublishProfile>
         <RuntimeIdentifiers Condition="$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)')) >= 8">win-x86;win-x64;win-arm64</RuntimeIdentifiers>
         <RuntimeIdentifiers Condition="$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)')) &lt; 8">win10-x86;win10-x64;win10-arm64</RuntimeIdentifiers>
     </PropertyGroup>
 
     <ItemGroup>
-        <Content Include="Assets\Icons\wallpaper-folder.ico" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="Assets\Icons\WallArchivist.ico" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="Assets\Icons\WallArchivist.png" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="Assets\Themes\*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="Assets\ClassificationRules.json" CopyToOutputDirectory="PreserveNewest" />
         <EmbeddedResource Include="Assets\UiText.json" LogicalName="WallArchivist.UiText.json" />
+        <Content Include="..\docs\screenshots\v05-*.png" Link="screenshots\%(Filename)%(Extension)"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <Content Include="..\docs\User-Guide*.md;..\docs\library-classification.md" Link="%(Filename)%(Extension)"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\docs\AI-Classification.md" Link="AI-Classification.md"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\docs\AI-Classification-Tutorial.md" Link="AI-Classification-Tutorial.md"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <Content Include="..\docs\Community-Classification.md" Link="Community-Classification.md"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="Assets\SplashScreen.scale-200.png" />
         <Content Include="Assets\LockScreenLogo.scale-200.png" />
@@ -44,6 +52,14 @@
         <Content Include="Assets\Square44x44Logo.targetsize-24_altform-unplated.png" />
         <Content Include="Assets\StoreLogo.png" />
         <Content Include="Assets\Wide310x150Logo.scale-200.png" />
+    </ItemGroup>
+
+    <!-- The native renderer is optional. Build it once with native/WallGlass/Build.ps1. -->
+    <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-x64' and Exists('..\native\WallGlass\bin\win-x64\wall_glass.dll')">
+        <Content Include="..\native\WallGlass\bin\win-x64\wall_glass.dll" Link="wall_glass.dll"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <Content Include="..\native\WallGlass\NOTICES.txt" Link="WallGlass-NOTICES.txt"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
 
     <ItemGroup>

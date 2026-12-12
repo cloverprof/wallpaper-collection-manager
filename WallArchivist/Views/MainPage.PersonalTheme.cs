@@ -1,0 +1,322 @@
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Media;
+using WallArchivist.Services;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
+
+namespace WallArchivist.Views;
+
+public sealed partial class MainPage
+{
+    private void ArtworkPreview_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        if (sender is Image image && App.Current.Services.GetService(typeof(IImageCacheService)) is IImageCacheService cache)
+            image.Source = args.NewValue is WallpaperInfo wallpaper ? cache.GetThumbnail(wallpaper.PreviewPath) : null;
+    }
+
+    private sealed partial class AppearanceEditor
+    {
+        private readonly StackPanel _personal = new() { Spacing = 6 };
+        private readonly TextBlock _notice = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Visibility = Visibility.Collapsed };
+        private readonly Button _recall = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+        private readonly ComboBox _pattern = new();
+        private SceneBackdrop? _sample;
+        private bool _rail;
+        private Grid? _shadeRow;
+        private readonly Grid _framing = new() { CornerRadius = new CornerRadius(8) };
+        private readonly TextBlock _frameLabel = new() { FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), Margin = new Thickness(12) };
+        private readonly Border _frameVeil = new();
+        private AppearanceSettings Frame => !_rail ? Current :
+            Current with { FocusX = Current.RailX, FocusY = Current.RailY, Zoom = Current.RailZoom, Pattern = 0, Shade = 0 };
+
+        private AppearanceSettings Framed(int x, int y, int zoom) => _rail
+            ? Current with { RailX = x, RailY = y, RailZoom = zoom, RailVisible = true }
+            : Current with { FocusX = x, FocusY = y, Zoom = zoom };
+
+        private readonly List<(Slider Input, Func<AppearanceSettings, int> Read)> _controls = [];
+        private bool _busy;
+        private readonly TextBlock _sourceInfo = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        private readonly Button _nextFrame = new() { Content = UiText.Get("换一帧"), Visibility = Visibility.Collapsed };
+        private WallpaperInfo? _chosen;
+        private int _percent;
+
+        internal void BuildPersonal(MainPage page)
+        {
+            var library = new Button { Content = UiText.Get("从壁纸库选"), HorizontalAlignment = HorizontalAlignment.Stretch };
+            var file = new Button { Content = UiText.Get("本地图片…"), HorizontalAlignment = HorizontalAlignment.Stretch };
+            file.Click += async (_, _) => await LoadImageAsync(null);
+            library.Click += (_, _) => ShowLibrary(page, library);
+            _recall.Content = UiText.Get("使用上次的自选壁纸");
+            _recall.Click += (_, _) => Preview(Current with { Scene = SceneTheme.CustomId, Background = null, Accent = null });
+            _notice.Foreground = ThemeService.Brush("ErrorBrush");
+            var choices = new Grid { ColumnSpacing = 9 };
+            choices.ColumnDefinitions.Add(new ColumnDefinition());
+            choices.ColumnDefinitions.Add(new ColumnDefinition());
+            Grid.SetColumn(file, 1);
+            choices.Children.Add(library);
+            choices.Children.Add(file);
+            column.Children.Insert(0, choices);
+            column.Children.Insert(1, _notice);
+            column.Children.Insert(2, _recall);
+            column.Children.Insert(3, _personal);
+            var headerTarget = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = UiText.Get("顶部横幅"),
+                HorizontalAlignment = HorizontalAlignment.Stretch, IsChecked = true };
+            var railTarget = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = UiText.Get("左栏配图"),
+                HorizontalAlignment = HorizontalAlignment.Stretch };
+            _sample = new SceneBackdrop();
+            _framing.Background = ThemeService.Brush("SideBrush");
+            _framing.Children.Add(_sample);
+            _framing.Children.Add(_frameVeil);
+            _framing.Children.Add(_frameLabel);
+            EnableFraming(_framing);
+            void Target(bool rail)
+            {
+                _rail = rail;
+                railTarget.IsChecked = rail;
+                headerTarget.IsChecked = !rail;
+                _framing.Height = rail ? (narrow ? 130 : 161) : narrow ? 84 : 101;
+                _framing.Width = rail ? _framing.Height * (UiText.IsEnglish ? 220 : 186) / 192 : double.NaN;
+                _frameLabel.Text = rail ? UiText.Get("设置") : UiText.Get("壁纸库");
+                _frameLabel.FontSize = rail ? 13 : 18;
+                _frameLabel.VerticalAlignment = rail ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+                var shade = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = rail ? new(0, 1) : new(.76, 0) };
+                shade.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(rail ? (byte)215 : (byte)180, 5, 10, 18) });
+                shade.GradientStops.Add(new GradientStop { Color = Microsoft.UI.Colors.Transparent, Offset = rail ? .66 : 1 });
+                if (rail) shade.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(110, 5, 10, 18), Offset = 1 });
+                _frameVeil.Background = shade;
+                Preview(Current);
+            }
+            headerTarget.Click += (_, _) => Target(false);
+            railTarget.Click += (_, _) => Target(true);
+            _personal.Children.Add(Row(headerTarget, railTarget));
+            _personal.Children.Add(_framing);
+            var help = new TextBlock
+            {
+                Text = UiText.Get("拖动画面取景，滚轮缩放。保存静态图和配色，低占用时只用配色。"),
+                TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = ThemeService.Brush("TextSecondaryBrush")
+            };
+            _personal.Children.Add(Row(_sourceInfo, _nextFrame));
+            _nextFrame.Click += async (_, _) => { if (_chosen is { } item) await LoadImageAsync(item, true); };
+            _personal.Children.Add(help);
+            AddControl(UiText.Get("缩放"), 100, 250, p => p.Zoom, v => Framed(Frame.FocusX, Frame.FocusY, v));
+            AddControl(UiText.Get("左右取景"), 0, 100, p => p.FocusX, v => Framed(v, Frame.FocusY, Frame.Zoom));
+            AddControl(UiText.Get("上下取景"), 0, 100, p => p.FocusY, v => Framed(Frame.FocusX, v, Frame.Zoom));
+            _shadeRow = AddControl(UiText.Get("压暗背景"), 0, 80, p => p.Shade, v => Current with { Shade = v });
+            _pattern.ItemsSource = new[] { UiText.Get("原图"), UiText.Get("胶片颗粒"), UiText.Get("斜向网点"), UiText.Get("黑点与青雾") };
+            _pattern.SelectionChanged += (_, _) =>
+            {
+                if (_pattern.SelectedIndex >= 0) Preview(Current with { Pattern = _pattern.SelectedIndex });
+            };
+            _pattern.HorizontalAlignment = HorizontalAlignment.Stretch;
+            AutomationProperties.SetName(_pattern, UiText.Get("画面质感"));
+            var reset = new Button { Content = UiText.Get("重置取景") };
+            reset.Click += (_, _) => Preview(_rail ? Framed(50, 50, 100) : Current with { Zoom = 100, FocusX = 50, FocusY = 50, Shade = 12, Pattern = 1 });
+            _personal.Children.Add(Row(_pattern, reset));
+            dialog.Closing += (_, args) => args.Cancel = _busy;
+            Target(false);
+        }
+
+        private void EnableFraming(Grid preview)
+        {
+            uint? pointer = null;
+            Windows.Foundation.Point origin = default;
+            int startX = 0, startY = 0;
+            (double Width, double Height) Size(int zoom)
+            {
+                double width = Math.Max(preview.ActualWidth, preview.ActualHeight * Current.ArtworkAspect) * zoom / 100d;
+                return (width, width / Current.ArtworkAspect);
+            }
+            static int Focus(double origin, double offset, double excess) => excess <= .1
+                ? 50 : Math.Clamp((int)Math.Round(origin - 100 * offset / excess), 0, 100);
+            preview.PointerPressed += (_, e) =>
+            {
+                var point = e.GetCurrentPoint(preview);
+                if (pointer.HasValue || !point.Properties.IsLeftButtonPressed || !preview.CapturePointer(e.Pointer)) return;
+                pointer = e.Pointer.PointerId;
+                origin = point.Position;
+                (startX, startY) = (Frame.FocusX, Frame.FocusY);
+                e.Handled = true;
+            };
+            preview.PointerMoved += (_, e) =>
+            {
+                if (pointer != e.Pointer.PointerId) return;
+                var pos = e.GetCurrentPoint(preview).Position;
+                var size = Size(Frame.Zoom);
+                Preview(Framed(Focus(startX, pos.X - origin.X, size.Width - preview.ActualWidth),
+                    Focus(startY, pos.Y - origin.Y, size.Height - preview.ActualHeight), Frame.Zoom));
+                e.Handled = true;
+            };
+            preview.PointerReleased += (_, e) =>
+            {
+                if (pointer == e.Pointer.PointerId) preview.ReleasePointerCapture(e.Pointer);
+            };
+            preview.PointerCaptureLost += (_, _) => pointer = null;
+            preview.PointerWheelChanged += (_, e) =>
+            {
+                var point = e.GetCurrentPoint(preview);
+                int zoom = Math.Clamp(Frame.Zoom + Math.Sign(point.Properties.MouseWheelDelta) * 8, 100, 250);
+                if (zoom == Frame.Zoom) return;
+                var before = Size(Frame.Zoom);
+                var after = Size(zoom);
+                double factor = (double)zoom / Frame.Zoom;
+                int Center(int old, double mouse, double viewport, double from, double to)
+                {
+                    double next = (mouse + (from - viewport) * old / 100) * factor - mouse;
+                    return Focus(0, -next, to - viewport);
+                }
+                Preview(Framed(Center(Frame.FocusX, point.Position.X, preview.ActualWidth, before.Width, after.Width),
+                    Center(Frame.FocusY, point.Position.Y, preview.ActualHeight, before.Height, after.Height), zoom));
+                e.Handled = true;
+            };
+        }
+
+        private Grid AddControl(string label, int min, int max, Func<AppearanceSettings, int> read, Func<int, AppearanceSettings> apply)
+        {
+            var slider = new Slider { Minimum = min, Maximum = max, StepFrequency = 1, HorizontalAlignment = HorizontalAlignment.Stretch };
+            AutomationProperties.SetName(slider, label);
+            slider.ValueChanged += (_, _) => Preview(apply((int)Math.Round(slider.Value)));
+            _controls.Add((slider, read));
+            var line = new Grid { ColumnSpacing = 6 };
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(narrow ? 85 : 111) });
+            line.ColumnDefinitions.Add(new ColumnDefinition());
+            line.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            Grid.SetColumn(slider, 1);
+            line.Children.Add(slider);
+            _personal.Children.Add(line);
+            return line;
+        }
+
+        private void SyncPersonal()
+        {
+            if (_sample is null) return;
+            _recall.Visibility = !Current.Personal && Current.ArtworkId is not null ? Visibility.Visible : Visibility.Collapsed;
+            _personal.Visibility = Current.Personal ? Visibility.Visible : Visibility.Collapsed;
+            if (Current.Personal && Current.ArtworkId is { } id)
+            {
+                var source = themes.Artwork(id);
+                _sample.Show(Current.Theme, Current.Texture, source, Frame);
+                if (_sourceInfo.Text.Length == 0)
+                {
+                    void Label()
+                    {
+                        if (Current.ArtworkId == id)
+                            _sourceInfo.Text = UiText.Get("已保存的静态画面") + $" · {source.PixelWidth} × {source.PixelHeight}";
+                    }
+                    _sourceInfo.Text = UiText.Get("已保存的静态画面");
+                    if (source.PixelWidth > 0) Label();
+                    else
+                    {
+                        void Loaded(object sender, RoutedEventArgs args)
+                        {
+                            source.ImageOpened -= Loaded;
+                            Label();
+                        }
+                        source.ImageOpened += Loaded;
+                    }
+                }
+                foreach (var (input, read) in _controls) input.Value = read(Frame);
+                if (_shadeRow is not null) _shadeRow.Visibility = _rail ? Visibility.Collapsed : Visibility.Visible;
+                _pattern.Visibility = _rail ? Visibility.Collapsed : Visibility.Visible;
+                _pattern.SelectedIndex = Current.Pattern;
+            }
+            else _sample.Show(null);
+        }
+
+        internal async Task LoadImageAsync(WallpaperInfo? item, bool advance = false)
+        {
+            if (_busy) return;
+            _busy = true;
+            dialog.IsPrimaryButtonEnabled = false;
+            _notice.Visibility = Visibility.Collapsed;
+            try
+            {
+                column.IsHitTestVisible = false;
+                ThemeArtwork imported;
+                bool video = string.Equals(item?.WallpaperType, "video", StringComparison.OrdinalIgnoreCase);
+                int percent = advance ? (_percent + 20) % 100 : 15;
+                if (item is null)
+                {
+                    var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+                    foreach (var ext in new[] { ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".jfif", ".tif", ".tiff" })
+                        picker.FileTypeFilter.Add(ext);
+                    InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
+                    if (await picker.PickSingleFileAsync() is not { } file) return;
+                    imported = await ThemeArtwork.ImportAsync(file.Path);
+                }
+                else
+                {
+                    _notice.Text = video ? UiText.Get("正在从原视频提取画面…") : UiText.Get("正在用 Wallpaper Engine 渲染画面，可能有声音…");
+                    _notice.Foreground = ThemeService.Brush("PrimaryBrush");
+                    _notice.Visibility = Visibility.Visible;
+                    var service = (IWallpaperService?)App.Current.Services.GetService(typeof(IWallpaperService));
+                    imported = await WallpaperFrameSource.ReadAsync(item, percent, service?.GetWallpaperEnginePath());
+                    _notice.Visibility = Visibility.Collapsed;
+                }
+                _percent = percent;
+                _chosen = item;
+                _sourceInfo.Text = (imported.FromEngine ? UiText.Get("引擎渲染") : video ? UiText.Get("原视频截帧") : UiText.Get("本地原图")) +
+                    $" · {imported.Image.PixelWidth} × {imported.Image.PixelHeight}";
+                _nextFrame.Visibility = item is null ? Visibility.Collapsed : Visibility.Visible;
+                themes.Draft = imported;
+                Preview(Current with { Scene = SceneTheme.CustomId, ArtworkId = imported.Id, ArtworkTint = imported.Tint,
+                    ArtworkAspect = imported.Aspect, Accent = advance ? Current.Accent : null, Background = advance ? Current.Background : null,
+                    FocusX = advance ? Current.FocusX : 50, FocusY = advance ? Current.FocusY : 50, Zoom = advance ? Current.Zoom : 100,
+                    RailX = advance ? Current.RailX : 50, RailY = advance ? Current.RailY : 50, RailZoom = advance ? Current.RailZoom : 100 });
+                _viewport.ChangeView(null, 0, null, true);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine(error);
+                _notice.Foreground = ThemeService.Brush("ErrorBrush");
+                _notice.Text = item is null ? UiText.Get("无法读取本地图片，请换一张图片。")
+                    : UiText.Get("未能提取本体。请确认已下载并启动 Wallpaper Engine，或选择本地原图。");
+                _notice.Visibility = Visibility.Visible;
+            }
+            finally { _busy = false; column.IsHitTestVisible = true; dialog.IsPrimaryButtonEnabled = true; }
+        }
+
+        private void ShowLibrary(MainPage page, Button anchor)
+        {
+            var choices = page.ViewModel.Wallpapers.Where(w => !string.IsNullOrWhiteSpace(w.ProjectJsonPath)
+                && !string.Equals(w.WallpaperType, "preset", StringComparison.OrdinalIgnoreCase)).ToArray();
+            var flyout = new Flyout();
+            var search = new TextBox { PlaceholderText = UiText.Get("在当前结果中搜索壁纸") };
+            var empty = new TextBlock { Text = UiText.Get("当前范围没有可提取的壁纸"), TextWrapping = TextWrapping.Wrap };
+            var list = new ListView
+            {
+                ItemsSource = choices, MaxHeight = Math.Clamp(page.ActualHeight - 305, 130, 326),
+                ItemTemplate = (DataTemplate)page.Resources["ThemeWallpaperRow"],
+                IsItemClickEnabled = true, SelectionMode = ListViewSelectionMode.None
+            };
+            void Filter()
+            {
+                string q = search.Text.Trim();
+                list.ItemsSource = q.Length == 0 ? choices : choices.Where(w =>
+                    w.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    w.OriginalDisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    w.WorkshopId?.Contains(q, StringComparison.OrdinalIgnoreCase) == true).ToArray();
+                empty.Visibility = list.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
+            search.TextChanged += (_, _) => Filter();
+            Filter();
+            list.ItemClick += async (_, args) =>
+            {
+                if (args.ClickedItem is not WallpaperInfo wallpaper) return;
+                flyout.Hide();
+                await LoadImageAsync(wallpaper);
+            };
+            var stack = new StackPanel { Width = narrow ? Math.Max(185, column.Width - 20) : 362, Spacing = 8 };
+            stack.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("从壁纸本体提取高清画面。场景和网页会短暂运行，可能有声音。"),
+                FontSize = 12, TextWrapping = TextWrapping.Wrap
+            });
+            stack.Children.Add(search);
+            stack.Children.Add(list);
+            stack.Children.Add(empty);
+            flyout.Content = stack;
+            flyout.ShowAt(anchor);
+        }
+    }
+}

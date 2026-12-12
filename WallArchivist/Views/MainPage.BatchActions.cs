@@ -198,6 +198,7 @@ public sealed partial class MainPage
             string preview = string.Join("\n", selected.Take(4).Select(item => item.Wallpaper.ToString()));
             if (selected.Length > 4) preview += UiText.Format($"\n另有 {selected.Length - 4:N0} 张");
             string details = UiText.Format($"将从当前 Steam 账号取消下列 {selected.Length:N0} 项订阅。对应下载由 Steam 清理。\n\n{preview}");
+            details += "\n\n" + UiText.Get("已保存的 AI 分类会保留。重新下载同一工坊 ID 时自动恢复。");
             var confirm = new ContentDialog
             {
                 Title = UiText.Get("取消 Steam 工坊订阅"), Content = BatchDialogText(details), XamlRoot = XamlRoot,
@@ -266,6 +267,7 @@ public sealed partial class MainPage
 
     private void FitBatchDialog(ContentDialog dialog)
     {
+        dialog.RequestedTheme = ThemeService.Active.Mode;
         if (XamlRoot.Size.Width >= 360) return;
         dialog.Resources["ContentDialogMinWidth"] = Math.Max(210, XamlRoot.Size.Width - 12);
         dialog.Resources["ContentDialogPadding"] = new Thickness(12);

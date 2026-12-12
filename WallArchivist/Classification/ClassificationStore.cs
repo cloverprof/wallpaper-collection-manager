@@ -12,9 +12,13 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
 {
     public const int MaxRuleBytes = 8 * 1024 * 1024;
     private const string RulesFileName = "classification.rules.json";
+    private const string CommunityRulesFileName = "classification.community.json";
+    private const string CommunityStateFileName = "classification.community.meta.json";
     private readonly string _rulesPath = Path.Combine(directory, RulesFileName);
     private readonly string _recoveryPath = Path.Combine(directory, RulesFileName + ".last-good");
     private readonly string? _independentRecoveryPath = recoveryDirectory is null ? null : Path.Combine(recoveryDirectory, RulesFileName);
+    private readonly string _communityRulesPath = Path.Combine(directory, CommunityRulesFileName);
+    private readonly string _communityStatePath = Path.Combine(directory, CommunityStateFileName);
     private readonly string _authorPath = Path.Combine(directory, "classification.workshop.json");
     private readonly string _directorySettingsPath = Path.Combine(directory, "classification.directory.json");
     private readonly string _manualTagsPath = Path.Combine(directory, "classification.manual.json");
@@ -201,6 +205,113 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
 
     public void SaveDirectorySettings(ClassificationDirectorySettings settings) =>
         WriteAtomic(_directorySettingsPath, JsonSerializer.Serialize(settings, ClassificationRules.JsonOptions));
+
+    public LoadedCommunityLayer ReadCommunityLayer()
+    {
+        var state = ReadCommunityState();
+        // Combine gates indexing. Keep the baseline available for offline delta imports while disabled.
+        bool hasDownloaded = File.Exists(_communityRulesPath);
+        if (hasDownloaded)
+        {
+            try
+            {
+                string contents = ReadRuleText(_communityRulesPath);
+                var rules = ClassificationRules.Parse(contents);
+                string sha = CommunityClassification.ComputeSha256(contents);
+                var effectiveState = state with
+                {
+                    Sha256 = sha,
+                    Source = string.IsNullOrWhiteSpace(state.Source) || state.Source == "bundled" ? "online" : state.Source
+                };
+                return new(rules, effectiveState, sha, true, null);
+            }
+            catch (Exception error) when (IsRuleReadFailure(error))
+            {
+                string backup = _communityRulesPath + ".previous";
+                if (File.Exists(backup))
+                {
+                    try
+                    {
+                        string contents = ReadRuleText(backup);
+                        var rules = ClassificationRules.Parse(contents);
+                        string sha = CommunityClassification.ComputeSha256(contents);
+                        return new(rules, state with { Sha256 = sha }, sha, true, UiText.Get("社区分类缓存异常，已从上一版缓存恢复。"));
+                    }
+                    catch (Exception backupError) when (IsRuleReadFailure(backupError))
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Could not read community backup {backup}: {backupError.Message}");
+                    }
+                }
+            }
+        }
+
+        try
+        {
+            string bundledText = ReadRuleText(defaultsPath);
+            var bundledRules = ClassificationRules.Parse(bundledText);
+            string bundledSha = CommunityClassification.ComputeSha256(bundledText);
+            var bundledState = state with
+            {
+                Source = "bundled", Sha256 = bundledSha, InstalledVersion = null,
+                InstalledRevision = 0, UpdatedAt = null
+            };
+            return new(bundledRules, bundledState, bundledSha, false,
+                hasDownloaded ? UiText.Get("社区分类缓存无法读取，已回退到随包内置版本。") : null);
+        }
+        catch (Exception error) when (IsRuleReadFailure(error))
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not read bundled community baseline {defaultsPath}: {error.Message}");
+            return new(new ClassificationRules(ClassificationRules.CurrentVersion, [], [], null), state with { Source = "bundled" }, "", false, null);
+        }
+    }
+
+    public CommunityLocalState ReadCommunityState()
+    {
+        try
+        {
+            if (File.Exists(_communityStatePath) && JsonSerializer.Deserialize<CommunityLocalState>(
+                    File.ReadAllText(_communityStatePath), ClassificationRules.JsonOptions) is { } state)
+                return state;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not read community state: {error.Message}");
+        }
+        return new CommunityLocalState();
+    }
+
+    public void SaveCommunityState(CommunityLocalState state) =>
+        WriteAtomic(_communityStatePath, JsonSerializer.Serialize(state, ClassificationRules.JsonOptions));
+
+    public string SaveCommunityPack(string rawJson, CommunityLocalState state)
+    {
+        if (Encoding.UTF8.GetByteCount(rawJson) > MaxRuleBytes)
+            throw new InvalidDataException(UiText.Get("社区分类包不得大于 8 MB。"));
+        CommunityClassification.RequireCatalogContent(ClassificationRules.Parse(rawJson));
+        string sha = CommunityClassification.ComputeSha256(rawJson);
+        WriteAtomic(_communityRulesPath, rawJson, keepBackup: true);
+        SaveCommunityState(state with { Sha256 = sha });
+        return sha;
+    }
+
+    public void ResetCommunityToBundled()
+    {
+        foreach (string path in new[] { _communityRulesPath, _communityRulesPath + ".previous" })
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        var current = ReadCommunityState();
+        SaveCommunityState(new CommunityLocalState
+        {
+            Enabled = true,
+            InstalledVersion = null,
+            InstalledRevision = 0,
+            UpdatedAt = null,
+            Sha256 = null,
+            Source = "bundled",
+            CategoryRedirects = current.CategoryRedirects
+        });
+    }
 
     public static string ReadRuleText(string path)
     {

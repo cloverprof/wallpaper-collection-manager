@@ -10,10 +10,16 @@ public partial class MainViewModel
     private readonly ClassificationStore _classificationStore = new(LocalDataPaths.ProfileDirectory,
         Path.Combine(AppContext.BaseDirectory, "Assets", "ClassificationRules.json"), LocalDataPaths.ClassificationRecoveryDirectory);
     private readonly SemaphoreSlim _classificationUpdate = new(1);
+    private ClassificationRules _personalRules = new(ClassificationRules.CurrentVersion, [], [], null);
+    private ClassificationRules _communityRules = new(ClassificationRules.CurrentVersion, [], [], null);
+    private CommunityLocalState _communityState = new();
+    private string _communitySha256 = "";
+    private bool _hasDownloadedCommunityPack;
     private ClassificationRules _classificationRules = new(ClassificationRules.CurrentVersion, [], [], null);
     private string? _classificationRevision;
     private bool _personalRulesLoaded;
     private ClassificationIndex? _classificationIndex;
+    private ClassificationHistory _history = new();
     private IReadOnlyList<FacetKey> _classificationFilters = [];
     private Dictionary<string, List<string>> _enginePreferences = new(StringComparer.Ordinal);
     private WorkshopCache _workshopCache = new();
@@ -31,6 +37,7 @@ public partial class MainViewModel
     public string? ClassificationNotice { get; private set; }
     public int LibraryCount => _wallpapers.Count;
     public string ClassificationRulesJson => _classificationRules.ToJson();
+    public string PersonalClassificationRulesJson => _personalRules.ToJson();
     internal IReadOnlyList<HiddenClassificationFolder> HiddenClassificationFolders => _directorySettings.HiddenFolders;
     internal IReadOnlyDictionary<int, FacetKind> ClassificationFolderGroupings => _directorySettings.Groupings;
     internal IReadOnlyList<GallerySortRule> GallerySortRules => _directorySettings.SortRules;
@@ -374,11 +381,21 @@ public partial class MainViewModel
         WithClassificationUpdateAsync(async () =>
     {
         LoadedClassificationRules? loaded = null;
+        LoadedCommunityLayer? community = null;
         string? notice = null;
         try
         {
+            community = await Task.Run(_classificationStore.ReadCommunityLayer);
+            if (community.Notice is not null) notice = community.Notice;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            notice = UiText.Get("无法加载社区分类库，已仅使用本地规则。");
+        }
+        try
+        {
             loaded = await Task.Run(_classificationStore.ReadRules);
-            notice = loaded.Notice;
+            if (loaded.IsLocal && loaded.Notice is not null) notice = loaded.Notice;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
@@ -397,8 +414,15 @@ public partial class MainViewModel
             notice = UiText.Get("手动标签无法读取。请检查配置目录下的 classification.manual.json。");
         }
         _enginePreferences = await Task.Run(() => EnginePreferences.Read(libraryPaths));
-        var rules = loaded?.Rules ?? new ClassificationRules(ClassificationRules.CurrentVersion, [], [], null);
-        await RebuildClassificationAsync(rules, cache);
+        _communityRules = community?.Rules ?? new ClassificationRules(ClassificationRules.CurrentVersion, [], [], null);
+        _communityState = community?.State ?? new CommunityLocalState();
+        _communitySha256 = community?.Sha256 ?? "";
+        _hasDownloadedCommunityPack = community?.HasDownloadedPack == true;
+        _personalRules = loaded?.IsLocal == true
+            ? loaded.Rules
+            : new ClassificationRules(ClassificationRules.CurrentVersion, [], [], null);
+        var effectiveRules = CommunityClassification.Combine(_communityRules, _personalRules, _communityState);
+        await RebuildClassificationAsync(effectiveRules, cache);
         _classificationRevision = loaded?.Revision;
         _personalRulesLoaded = loaded?.IsLocal == true;
         ClassificationNotice = notice;
@@ -412,20 +436,39 @@ public partial class MainViewModel
         try
         {
             var loaded = await Task.Run(_classificationStore.ReadRules);
-            bool changed = loaded.Revision != _classificationRevision;
+            var community = await Task.Run(_classificationStore.ReadCommunityLayer);
+            bool personalChanged = loaded.Revision != _classificationRevision;
+            bool communityChanged = community.Sha256 != _communitySha256
+                || community.State.Enabled != _communityState.Enabled
+                || community.HasDownloadedPack != _hasDownloadedCommunityPack;
             // The running instance may hold a newer revision than the recovery file.
-            if (changed && _personalRulesLoaded && loaded.Notice is not null) return false;
+            if (personalChanged && _personalRulesLoaded && loaded.Notice is not null) personalChanged = false;
 
-            var notice = _tagOverridesReadable ? loaded.Notice : ClassificationNotice;
-            if (!changed && notice == ClassificationNotice) return false;
-            if (changed)
+            string? loadedNotice = loaded.IsLocal ? loaded.Notice : community.Notice;
+            var notice = _tagOverridesReadable ? loadedNotice : ClassificationNotice;
+            if (!personalChanged && !communityChanged && notice == ClassificationNotice) return false;
+            if (personalChanged || communityChanged)
             {
-                await RebuildClassificationAsync(loaded.Rules, _workshopCache);
-                _classificationRevision = loaded.Revision;
-                _personalRulesLoaded = loaded.IsLocal;
+                if (personalChanged)
+                {
+                    _personalRules = loaded.IsLocal
+                        ? loaded.Rules
+                        : new ClassificationRules(ClassificationRules.CurrentVersion, [], [], null);
+                    _classificationRevision = loaded.Revision;
+                    _personalRulesLoaded = loaded.IsLocal;
+                }
+                if (communityChanged)
+                {
+                    _communityRules = community.Rules;
+                    _communityState = community.State;
+                    _communitySha256 = community.Sha256;
+                    _hasDownloadedCommunityPack = community.HasDownloadedPack;
+                }
+                var effective = CommunityClassification.Combine(_communityRules, _personalRules, _communityState);
+                await RebuildClassificationAsync(effective, _workshopCache);
             }
             ClassificationNotice = notice;
-            if (changed) FilterWallpapers();
+            if (personalChanged || communityChanged) FilterWallpapers();
             return true;
         }
         finally { _classificationUpdate.Release(); }
@@ -438,24 +481,29 @@ public partial class MainViewModel
         finally { _classificationUpdate.Release(); }
     }
 
-    private async Task RebuildClassificationAsync(ClassificationRules rules, WorkshopCache cache, bool saveRules = false)
+    private async Task RebuildClassificationAsync(ClassificationRules effectiveRules, WorkshopCache cache, ClassificationRules? savePersonalRules = null,
+        bool resetHistoryMatches = false)
     {
         var wallpapers = _wallpapers.Where(wallpaper => wallpaper.ProjectJsonPath is not null).ToArray();
         var snapshot = wallpapers.Select(wallpaper => IndexInput(wallpaper, cache)).ToArray();
-        var index = await Task.Run(() => new ClassificationIndex(snapshot, rules));
-        if (saveRules)
+        var index = await Task.Run(() => new ClassificationIndex(snapshot, effectiveRules));
+        if (savePersonalRules is not null)
         {
-            _classificationRevision = await Task.Run(() => _classificationStore.SaveRules(rules));
+            _classificationRevision = await Task.Run(() => _classificationStore.SaveRules(savePersonalRules));
+            _personalRules = savePersonalRules;
             _personalRulesLoaded = true;
         }
         for (int i = 0; i < wallpapers.Length; i++)
-        {
             wallpapers[i].WorkshopRating = WallpaperContentRatings.FromTags(snapshot[i].WorkshopTags);
+        _history = await Task.Run(() => ClassificationHistory.Refresh(LocalDataPaths.ProfileDirectory,
+            _personalRules, effectiveRules, index, wallpapers, resetHistoryMatches));
+        for (int i = 0; i < wallpapers.Length; i++)
+        {
             if (ClassificationFolderCover.IdentityOf(wallpapers[i]) is { } identity
                 && _wallpaperTagOverrides.TryGetValue(identity, out var edits))
                 index.ApplyTagOverrides(snapshot[i].Key, edits);
         }
-        _classificationRules = rules;
+        _classificationRules = effectiveRules;
         _workshopCache = cache;
         _classificationIndex = index;
         RefreshClassificationReviews();
@@ -513,13 +561,18 @@ public partial class MainViewModel
         preferences.All(filter => Preferences(wallpaper).Any(value => PreferenceKey(value) == filter.Id));
 
     internal IReadOnlyList<FacetOption> ClassificationFolderOptions(FacetKind kind, string query, IReadOnlyList<WallpaperInfo> scope,
-        IReadOnlyList<FacetKey>? folderPath = null)
+        IReadOnlyList<FacetKey>? folderPath = null, FolderCoverRotation? rotation = null)
     {
         var filters = folderPath ?? _classificationFilters;
         var preferredCovers = _directorySettings.Covers.Where(cover => cover.IsChildOf(filters))
             .GroupBy(cover => cover.Path[^1]).ToDictionary(group => group.Key, group => group.Last().WallpaperIdentity);
-        int CoverPriority(FacetKey folder, WallpaperInfo wallpaper) =>
-            ClassificationFolderCover.PriorityOf(wallpaper, preferredCovers.GetValueOrDefault(folder));
+        int CoverPriority(FacetKey folder, WallpaperInfo wallpaper)
+        {
+            var preferred = preferredCovers.GetValueOrDefault(folder);
+            int priority = ClassificationFolderCover.PriorityOf(wallpaper, preferred);
+            if (preferred is null) rotation?.Include(folder, wallpaper, priority);
+            return priority;
+        }
 
         IReadOnlyList<FacetOption> options;
         if (kind == FacetKind.Preference) options = PreferenceFolderOptions(scope, query, CoverPriority, filters);
@@ -756,10 +809,11 @@ public partial class MainViewModel
     {
         if (System.Text.Encoding.UTF8.GetByteCount(json) > ClassificationStore.MaxRuleBytes)
             throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
-        var rules = await Task.Run(() => ClassificationRules.Parse(json));
+        var personal = await Task.Run(() => ClassificationRules.Parse(json));
         await WithClassificationUpdateAsync(async () =>
         {
-            await RebuildClassificationAsync(rules, _workshopCache, saveRules: true);
+            var effective = CommunityClassification.Combine(_communityRules, personal, _communityState);
+            await RebuildClassificationAsync(effective, _workshopCache, savePersonalRules: personal, resetHistoryMatches: true);
             ClassificationNotice = null;
             SetClassificationFilters([]);
         });
@@ -769,17 +823,21 @@ public partial class MainViewModel
     {
         if (System.Text.Encoding.UTF8.GetByteCount(rawText) > ClassificationStore.MaxRuleBytes)
             throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
-        return _classificationRules.MergeWithPatch(rawText).Summary;
+        var activeCommunity = _communityState.Enabled ? _communityRules : null;
+        return CommunityClassification.MergePatchIntoPersonal(_personalRules, activeCommunity, rawText).Summary;
     }
 
     public async Task<PatchMergeSummary> MergeClassificationRulesAsync(string rawText)
     {
         if (System.Text.Encoding.UTF8.GetByteCount(rawText) > ClassificationStore.MaxRuleBytes)
             throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
-        var (merged, summary) = await Task.Run(() => _classificationRules.MergeWithPatch(rawText));
+        var activeCommunity = _communityState.Enabled ? _communityRules : null;
+        var (mergedPersonal, summary) = await Task.Run(() =>
+            CommunityClassification.MergePatchIntoPersonal(_personalRules, activeCommunity, rawText));
         await WithClassificationUpdateAsync(async () =>
         {
-            await RebuildClassificationAsync(merged, _workshopCache, saveRules: true);
+            var effective = CommunityClassification.Combine(_communityRules, mergedPersonal, _communityState);
+            await RebuildClassificationAsync(effective, _workshopCache, savePersonalRules: mergedPersonal);
             ClassificationNotice = null;
             FilterWallpapers();
         });
@@ -790,8 +848,14 @@ public partial class MainViewModel
     {
         await WithClassificationUpdateAsync(async () =>
         {
-            var updated = await Task.Run(() => _classificationRules.RenameCategory(key, newName, keepOldNameAsAlias));
-            await RebuildClassificationAsync(updated, _workshopCache, saveRules: true);
+            var activeCommunity = _communityState.Enabled ? _communityRules : null;
+            var updatedPersonal = await Task.Run(() =>
+            {
+                var seeded = CommunityClassification.EnsureDefinitionsInPersonal(_personalRules, activeCommunity, [key]);
+                return seeded.RenameCategory(key, newName, keepOldNameAsAlias);
+            });
+            var effective = CommunityClassification.Combine(_communityRules, updatedPersonal, _communityState);
+            await RebuildClassificationAsync(effective, _workshopCache, savePersonalRules: updatedPersonal);
             ClassificationNotice = null;
             FilterWallpapers();
         });
@@ -801,8 +865,16 @@ public partial class MainViewModel
     {
         await WithClassificationUpdateAsync(async () =>
         {
-            var updated = await Task.Run(() => _classificationRules.MergeCategory(source, target, keepSourceNameAsAlias));
-            await RebuildClassificationAsync(updated, _workshopCache, saveRules: true);
+            var activeCommunity = _communityState.Enabled ? _communityRules : null;
+            var updatedPersonal = await Task.Run(() =>
+            {
+                var seeded = CommunityClassification.EnsureDefinitionsInPersonal(_personalRules, activeCommunity, [source, target]);
+                return seeded.MergeCategory(source, target, keepSourceNameAsAlias);
+            });
+            _communityState = _communityState.WithRedirect(source, target);
+            await Task.Run(() => _classificationStore.SaveCommunityState(_communityState));
+            var effective = CommunityClassification.Combine(_communityRules, updatedPersonal, _communityState);
+            await RebuildClassificationAsync(effective, _workshopCache, savePersonalRules: updatedPersonal);
 
             // Remap manual tag overrides and directory settings referencing the merged source key.
             if (_tagOverridesReadable && _wallpaperTagOverrides.Count > 0)

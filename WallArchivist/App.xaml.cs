@@ -54,7 +54,11 @@ namespace WallArchivist
 
         private void SetDockPreviewsPaused(bool paused)
         {
-            if (window.Content is Frame { Content: MainPage page }) page.SetWallpaperPreviewsPaused(paused);
+            if (window.Content is Frame { Content: MainPage page })
+            {
+                page.SetWallpaperPreviewsPaused(paused);
+                ThemeService.Active.PauseGlass(paused);
+            }
             _dockMemoryReleaseTimer?.Stop();
             if (!paused) return;
             if (_dockMemoryReleaseTimer is null)
@@ -85,7 +89,30 @@ namespace WallArchivist
         /// </summary>
         public Window MainWindow => window;
         internal bool IsDockMode => _windowMode is null or WindowMode.Dock;
-        internal static string AppIconPath => Path.Combine(AppContext.BaseDirectory, "Assets", "Icons", "wallpaper-folder.ico");
+        internal static string DefaultIcon(string extension) =>
+            Path.Combine(AppContext.BaseDirectory, "Assets", "Icons", "WallArchivist" + extension);
+        internal static string AppIconPath { get; private set; } = DefaultIcon(".ico");
+        internal static string BrandImagePath { get; private set; } = DefaultIcon(".png");
+
+        internal void ApplyIcon(IconCrop? icon)
+        {
+            string directory = LocalDataPaths.ProfileDirectory;
+            try
+            {
+                string path = icon?.PathIn(directory, ".ico") ?? DefaultIcon(".ico");
+                window.AppWindow.SetIcon(path);
+                AppIconPath = path;
+                BrandImagePath = icon?.PathIn(directory, ".png") ?? DefaultIcon(".png");
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+                if (icon is not null) { ApplyIcon(null); return; }
+                AppIconPath = DefaultIcon(".ico");
+                BrandImagePath = DefaultIcon(".png");
+            }
+            _trayIconService?.RefreshIcon();
+        }
 
         [DllImport("user32.dll")]
         private static extern uint GetDpiForWindow(IntPtr hWnd);
@@ -160,15 +187,15 @@ namespace WallArchivist
             window.AppWindow.Closing += MainWindowClosing;
             window.AppWindow.Changed += AppWindowChanged;
             _instance.Activated += RedirectedActivation;
-            if (File.Exists(AppIconPath)) window.AppWindow.SetIcon(AppIconPath);
+            ApplyIcon(ThemeService.Active.Current.Icon);
 
             _autoHideService = Services.GetRequiredService<IAutoHideService>();
+            _trayIconService = Services.GetRequiredService<ITrayIconService>();
+            _trayIconService.Initialize(window);
             bool windowed = args.Contains("--windowed", StringComparer.OrdinalIgnoreCase);
             bool fullscreen = args.Contains("--fullscreen", StringComparer.OrdinalIgnoreCase);
             SetWindowMode(fullscreen ? WindowMode.Fullscreen : windowed ? WindowMode.Windowed : WindowMode.Dock, activate: false);
 
-            _trayIconService = Services.GetRequiredService<ITrayIconService>();
-            _trayIconService.Initialize(window);
             _trayIconService.Show();
 
             if (window.Content is not Frame rootFrame)
@@ -181,6 +208,7 @@ namespace WallArchivist
             Services.GetService<IThemeService>()?.ApplyThemeTo(rootFrame);
             _ = rootFrame.Navigate(typeof(MainPage), e.Arguments);
             window.Activate();
+            window.AppWindow.Title = window.Title;
         }
 
         internal void ChangeLanguage(bool english)
@@ -212,7 +240,11 @@ namespace WallArchivist
             if (_cleanedUp) return;
             args.Cancel = true;
             if (IsDockMode) ParkDock();
-            else sender.Hide();
+            else
+            {
+                sender.Hide();
+                SetDockPreviewsPaused(true);
+            }
         }
 
         private void RedirectedActivation(object? sender, AppActivationArguments activation)
@@ -234,6 +266,7 @@ namespace WallArchivist
                 try
                 {
                     _autoHideService?.Stop();
+                    if (_windowMode == WindowMode.Dock && mode != WindowMode.Dock) WindowChrome.SetFrameless(window, false);
                     if (mode != WindowMode.Dock && _windowMode == WindowMode.Dock
                         && window.AppWindow.Presenter is OverlappedPresenter dockPresenter)
                         dockPresenter.IsAlwaysOnTop = false;
@@ -270,6 +303,9 @@ namespace WallArchivist
 
         private void AppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
         {
+            if (!_switchingWindowMode && !_cleanedUp && window.Content is Frame { Content: MainPage } &&
+                (args.DidPresenterChange || args.DidSizeChange || args.DidVisibilityChange))
+                ThemeService.Active.PauseGlass(!sender.IsVisible || sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized });
             if (!_switchingWindowMode && (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange))
                 RememberWindowPlacement();
         }
@@ -297,7 +333,7 @@ namespace WallArchivist
         {
             var area = DisplayArea.GetFromWindowId(window.AppWindow.Id, DisplayAreaFallback.Nearest);
             var screen = area.WorkArea;
-            int width = Math.Min(screen.Width, (int)Math.Round(336 * WindowScale()));
+            int width = Math.Min(screen.Width, (int)Math.Round(360 * WindowScale()));
             var presenter = OverlappedPresenter.Create();
             presenter.IsMinimizable = false;
             presenter.IsMaximizable = false;
@@ -305,14 +341,10 @@ namespace WallArchivist
             presenter.IsAlwaysOnTop = true;
             presenter.SetBorderAndTitleBar(false, false);
             window.AppWindow.SetPresenter(presenter);
+            WindowChrome.SetFrameless(window, true);
             window.AppWindow.MoveAndResize(new RectInt32(screen.X + screen.Width - width, screen.Y, width, screen.Height), area);
             window.AppWindow.IsShownInSwitchers = false;
             window.Title = UiText.Format($"{AppIdentity.Name} · 分类侧栏");
-            if (window.SystemBackdrop is null)
-            {
-                try { window.SystemBackdrop = new Microsoft.UI.Xaml.Media.DesktopAcrylicBackdrop(); }
-                catch { window.SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop(); }
-            }
         }
 
         private void ConfigureWindowAsWindowed()
@@ -323,8 +355,8 @@ namespace WallArchivist
             var screen = area.WorkArea;
             var origin = area.OuterBounds;
             double scale = WindowScale();
-            int width = Math.Min(screen.Width, _normalWindowBounds?.Width ?? (int)Math.Round(1040 * scale));
-            int height = Math.Min(screen.Height, _normalWindowBounds?.Height ?? (int)Math.Round(760 * scale));
+            int width = Math.Min(screen.Width, _normalWindowBounds?.Width ?? (int)Math.Round(1176 * scale));
+            int height = Math.Min(screen.Height, _normalWindowBounds?.Height ?? (int)Math.Round(816 * scale));
             int x = _normalWindowBounds is { } bounds ? bounds.X - origin.X : screen.X + (screen.Width - width) / 2;
             int y = _normalWindowBounds is { } placement ? placement.Y - origin.Y : screen.Y + (screen.Height - height) / 2;
             x = Math.Clamp(x, screen.X, screen.X + screen.Width - width);
@@ -337,7 +369,6 @@ namespace WallArchivist
             if (AppWindowTitleBar.IsCustomizationSupported()) window.AppWindow.TitleBar.ResetToDefault();
             if (presenter is { State: not OverlappedPresenterState.Restored }) presenter.Restore();
             window.AppWindow.IsShownInSwitchers = true;
-            window.SystemBackdrop = null;
             window.Title = AppIdentity.Name;
             window.AppWindow.MoveAndResize(new RectInt32(x, y, width, height), area);
             _normalWindowBounds = new RectInt32(x + origin.X, y + origin.Y, width, height);
@@ -372,6 +403,7 @@ namespace WallArchivist
             _dockMemoryReleaseTimer?.Stop();
 
             // Clean up tray icon service
+            if (_windowMode == WindowMode.Dock) WindowChrome.SetFrameless(window, false);
             _trayIconService?.Dispose();
 
             // 修复：ThemeService 实现了 IDisposable（订阅了 UISettings.ColorValuesChanged），
