@@ -24,7 +24,7 @@
 | Narrow the list | Combine ratings in Filters, toggle Unclassified works or WE favorites directly, set ordering in Sort, then keep the path, filters and ordering in Saved views. |
 | Random & temporary slideshow | Click the toolbar Shuffle button or press Ctrl+Shift+R to apply a non-repeating random wallpaper from the current filter. Right-click it to start an in-memory temporary slideshow from the current filter (without touching saved playlists); click the sidebar playback status to skip or stop. |
 | Organize & undo | Use Wallpaper sets for collections and Playlists for playback. Multi-select resolves both selected wallpapers and folders for batch tag add/remove, reset overrides, R-18 toggle, groups, sets and playlists. Press Ctrl+Z to undo recent tag, group, R-18 or temporary hide edits. |
-| Get new wallpapers | Use Search & subscribe. After Steam finishes downloading, choose Check subscriptions and Review tags. |
+| Get new wallpapers | Use **Workshop → Search & subscribe** to paste Workshop links/collections, search by name, or switch to **Find from screenshot** (`Ctrl+V` to split wallpaper-share screenshots offline with Windows OCR and cover matching, without uploading images). Supports multi-select type filters, file-size caps (50–500 MB), animated GIF cover previews, and numbered AI collage export for unmatched cards. After Steam finishes downloading, choose **Check subscriptions** and **Review tags**. |
 
 Changing the desktop, unsubscribing and deleting files affect Steam or the computer even in a test profile.
 

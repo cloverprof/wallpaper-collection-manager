@@ -7,7 +7,7 @@
 ## 安装或升级
 
 1. 在 Steam 安装 Wallpaper Engine，等订阅的壁纸下载完成。
-2. 从 [GitHub Releases](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest) 下载文件名以 `-win-x64.zip` 结尾的便携包。整个解压到有写入权限的目录。运行时已随包提供。
+2. 从 [GitHub Releases](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest) 或 [夸克镜像](https://pan.quark.cn/s/12e0425b6c56) 下载文件名以 `-win-x64.zip` 结尾的最新便携包。整个解压到有写入权限的目录。运行时已随包提供。
 3. 打开 `WallArchivist.exe`。默认是屏幕侧栏。点右上角窗口图标展开，或用 `WallArchivist.exe --windowed` 启动窗口模式。
 4. 首次引导可直接选章节，点「跳过」即可开始使用。想重看，点 **设置 → 新手引导与功能指南…**。点 **设置 → 使用指南…** 可打开本文。
 
@@ -26,7 +26,7 @@
 
 窄窗口和侧栏用左上角菜单展开导航。若 Ctrl+F、Alt+↑ 等快捷键与自定义大众级风景快捷键冲突，自定义快捷键优先。关闭窗口后程序可能留在托盘，升级请从托盘退出。
 
-**下载与删除**　「搜索与订阅」支持工坊链接和合集。Steam 下载完成后点「检查新订阅」，在「待确认标签」核对。切换桌面、退订和删除会操作本机或 Steam。即使用了独立资料库，仍会共用工坊文件。
+**下载与删除**　「创意工坊 → 搜索与订阅」支持粘贴工坊链接/合集、按名称搜封面比对，也支持在「从截图找壁纸」里按 `Ctrl+V` 直接粘贴 B 站等壁纸分享截图（本地离线拆卡 + Windows OCR + 封面视觉打分，不上传原图）；全程支持多选视频/场景/网页/应用与体积上限（50–500 MB）、GIF 动图封面预播，以及对未匹配卡片一键导出编号拼图和 AI 搜词清单。Steam 下载完成后点「检查新订阅」，在「待确认标签」核对。切换桌面、退订和删除会操作本机或 Steam。即使用了独立资料库，仍会共用工坊文件。
 
 ## 换应用外观
 
