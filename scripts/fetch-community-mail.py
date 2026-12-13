@@ -38,7 +38,7 @@ COMMUNITY_DIR = REPO_ROOT / "community"
 SUBMISSIONS_DIR = COMMUNITY_DIR / "submissions"
 UPLOAD_STAGING_DIR = REPO_ROOT.parent / "WallArchivist-Upload"
 DEFAULT_CONFIG_PATH = COMMUNITY_DIR / ".mail-inbox.local.json"
-CHECKS_PROJECT = REPO_ROOT / "tests" / "WallArchivist.ClassificationChecks"
+CHECKS_PROJECT = REPO_ROOT / "tools" / "WallArchivist.CommunityCli"
 
 MAX_EMAIL_BYTES = 12 * 1024 * 1024
 MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
@@ -75,6 +75,9 @@ def find_dotnet() -> tuple[str, dict[str, str]]:
     env = os.environ.copy()
     candidates = [
         shutil.which("dotnet"),
+        "/opt/homebrew/bin/dotnet",
+        "/usr/local/share/dotnet/dotnet",
+        str(Path.home() / ".dotnet" / "dotnet"),
         str(Path.home() / "AppData" / "Local" / "CodexWallpaperDock" / "dotnet" / "dotnet.exe"),
     ]
     for cand in candidates:
@@ -89,7 +92,9 @@ def find_dotnet() -> tuple[str, dict[str, str]]:
                 check=False,
             )
             if probe.returncode == 0 and re.search(r"^10\.", probe.stdout, re.MULTILINE):
-                env["DOTNET_ROOT"] = str(Path(cand).parent)
+                resolved_dir = Path(cand).resolve().parent
+                if (resolved_dir / "sdk").is_dir():
+                    env["DOTNET_ROOT"] = str(resolved_dir)
                 return cand, env
         except OSError:
             continue
@@ -402,15 +407,35 @@ def main() -> int:
             UPLOAD_STAGING_DIR.mkdir(parents=True, exist_ok=True)
             shutil.copy2(COMMUNITY_DIR / "community-classification.json", UPLOAD_STAGING_DIR / "community-classification.json")
             shutil.copy2(COMMUNITY_DIR / "manifest.json", UPLOAD_STAGING_DIR / "manifest.json")
-            for src_rel, dst_name in (
-                ("docs/AI-Classification-Tutorial.md", "AI-Classification-Tutorial.md"),
-                ("docs/AI-Classification.md", "AI-Classification.md"),
-                ("docs/Community-Classification.md", "Community-Classification.md"),
-                ("README.md", "使用说明-README.md"),
+            blob_base = "https://github.com/cloverprof/wallpaper-collection-manager/blob/main"
+            raw_base = "https://raw.githubusercontent.com/cloverprof/wallpaper-collection-manager/main"
+            for src_rel, dst_name, is_readme in (
+                ("docs/AI-Classification-Tutorial.md", "AI-Classification-Tutorial.md", False),
+                ("docs/AI-Classification.md", "AI-Classification.md", False),
+                ("docs/Community-Classification.md", "Community-Classification.md", False),
+                ("docs/library-classification.md", "library-classification.md", False),
+                ("docs/User-Guide.md", "User-Guide.md", False),
+                ("docs/User-Guide.en.md", "User-Guide.en.md", False),
+                ("README.md", "使用说明-README.md", True),
             ):
                 src_file = REPO_ROOT / src_rel
                 if src_file.exists():
-                    shutil.copy2(src_file, UPLOAD_STAGING_DIR / dst_name)
+                    text = src_file.read_text(encoding="utf-8")
+                    if is_readme:
+                        text = re.sub(r"!\[([^\]]*)\]\(docs/screenshots/([^)]+)\)", rf"![\1]({raw_base}/docs/screenshots/\2)", text)
+                        text = re.sub(
+                            r"(?<!!)\[([^\]]+)\]\((?!https?://|mailto:|#)([^)]+)\)",
+                            rf"[\1]({blob_base}/\2)",
+                            text,
+                        )
+                    else:
+                        text = re.sub(r"!\[([^\]]*)\]\(screenshots/([^)]+)\)", rf"![\1]({raw_base}/docs/screenshots/\2)", text)
+                        text = re.sub(
+                            r"(?<!!)\[([^\]]+)\]\(\.\./([^)]+)\)",
+                            rf"[\1]({blob_base}/\2)",
+                            text,
+                        )
+                    (UPLOAD_STAGING_DIR / dst_name).write_text(text, encoding="utf-8")
             print(f"Synced latest community pack & guides -> {UPLOAD_STAGING_DIR}")
             print("Review newly added works/conflicts and run `git diff --stat` before pushing or uploading.")
         return 0

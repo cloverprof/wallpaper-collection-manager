@@ -6,6 +6,7 @@ on:
       - 'community/**'
       - 'WallArchivist/Classification/**'
       - 'tests/WallArchivist.ClassificationChecks/**'
+      - 'tools/WallArchivist.CommunityCli/**'
       - 'docs/AI-Classification*.md'
       - 'docs/library-classification.md'
       - 'WallArchivist/Assets/UiText.json'
@@ -25,6 +26,9 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+
+      - name: Validate community submissions and manifest integrity (cross-platform CLI)
+        run: dotnet run --project tools/WallArchivist.CommunityCli -c Release -- --validate-community community
 
       - name: Validate community submissions and manifest integrity
         run: dotnet run --project tests/WallArchivist.ClassificationChecks -c Release -- --validate-community community

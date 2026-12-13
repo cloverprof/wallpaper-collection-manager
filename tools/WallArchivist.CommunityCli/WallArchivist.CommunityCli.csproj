@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\WallArchivist\Classification\*.cs" Exclude="..\..\WallArchivist\Classification\FolderCoverRotation.cs" Link="Classification\%(Filename)%(Extension)" />
+    <Compile Include="..\..\WallArchivist\Services\AppIdentity.cs" Link="Services\AppIdentity.cs" />
+    <Compile Include="..\..\WallArchivist\Services\FavoritesService.cs" Link="Services\FavoritesService.cs" />
+    <Compile Include="..\..\WallArchivist\Services\LocalDataPaths.cs" Link="Services\LocalDataPaths.cs" />
+    <Compile Include="..\..\WallArchivist\Services\UiText.cs" Link="Services\UiText.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperContentRatings.cs" Link="Services\WallpaperContentRatings.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperEngineService.cs" Link="Services\WallpaperEngineService.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperScanCache.cs" Link="Services\WallpaperScanCache.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopWallpaperReference.cs" Link="Services\WorkshopWallpaperReference.cs" />
+    <Compile Include="..\..\tests\WallArchivist.ClassificationChecks\CommunityCli.cs" Link="CommunityCli.cs" />
+    <EmbeddedResource Include="..\..\WallArchivist\Assets\UiText.json" LogicalName="WallArchivist.UiText.json" />
+  </ItemGroup>
+</Project>

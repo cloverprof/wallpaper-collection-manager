@@ -17,11 +17,15 @@ import tempfile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = REPO_ROOT.parent / "WallArchivist-Upload"
-QUARK_CLI = Path.home() / ".gemini" / "config" / "skills" / "quarkclouddrive" / "scripts" / "quark-drive.cjs"
+QUARK_CLI_CANDIDATES = (
+    Path.home() / ".gemini" / "config" / "skills" / "quarkclouddrive" / "scripts" / "quark-drive.cjs",
+    Path.home() / ".codex" / "skills" / "quarkclouddrive" / "scripts" / "quark-drive.cjs",
+)
+QUARK_CLI = next((p for p in QUARK_CLI_CANDIDATES if p.exists()), QUARK_CLI_CANDIDATES[0])
 
 PUBLIC_FOLDER_NAME = "WallArchivist"
 ARCHIVE_FOLDER_NAME = "WallArchivist-旧版归档"
-OLD_ZIP_RE = re.compile(r"^WallArchivist-.*-win-x64.*\.zip$", re.IGNORECASE)
+OLD_ZIP_RE = re.compile(r"^WallArchivist-.*-win-x64.*\.zip(?:\.sha256)?$", re.IGNORECASE)
 
 
 def run_cli(*args: str) -> dict:
