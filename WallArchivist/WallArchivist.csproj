@@ -17,7 +17,7 @@
         <RootNamespace>WallArchivist</RootNamespace>
         <AssemblyName>WallArchivist</AssemblyName>
         <Product>WallArchivist</Product>
-        <Version>0.5.0</Version>
+        <Version>0.6.0</Version>
 
         <!-- App Options -->
         <UseRidGraph>true</UseRidGraph>
@@ -27,6 +27,8 @@
         <PublishProfile>win-$(Platform).pubxml</PublishProfile>
         <RuntimeIdentifiers Condition="$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)')) >= 8">win-x86;win-x64;win-arm64</RuntimeIdentifiers>
         <RuntimeIdentifiers Condition="$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)')) &lt; 8">win10-x86;win10-x64;win10-arm64</RuntimeIdentifiers>
+        <!-- Ship only Chinese & English satellite resources; drops ~80 unused locale folders -->
+        <SatelliteResourceLanguages>en-US;zh-CN;zh-Hans;zh-Hant;zh-TW</SatelliteResourceLanguages>
     </PropertyGroup>
 
     <ItemGroup>
@@ -44,6 +46,10 @@
         <Content Include="..\docs\AI-Classification-Tutorial.md" Link="AI-Classification-Tutorial.md"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\docs\Community-Classification.md" Link="Community-Classification.md"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <Content Include="..\LICENSE" Link="LICENSE"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <Content Include="..\docs\Attribution.md" Link="Attribution.md"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="Assets\SplashScreen.scale-200.png" />
         <Content Include="Assets\LockScreenLogo.scale-200.png" />
@@ -67,13 +73,42 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
+        <!-- Modular Windows App SDK 1.8 packages (excludes unused ML/ONNX/DirectML, AI, and Widgets ~46 MB) -->
+        <PackageReference Include="Microsoft.WindowsAppSDK.Base" Version="1.8.251216001" />
+        <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="1.8.260803002" />
+        <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="1.8.260708001" />
+        <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="1.8.260803003" />
+        <PackageReference Include="Microsoft.WindowsAppSDK.DWrite" Version="1.8.25122902" />
+        <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="1.8.260921001" />
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
         <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
 
         <Manifest Include="$(ApplicationManifest)" />
     </ItemGroup>
+
+    <!-- Trim unused WinUI/WindowsAppSDK MUI locale folders (keep only en-US/zh-*), PDB DiaSymReader, and unused WinAppSDK ML/AI/Widgets binaries (~46 MB) -->
+    <Target Name="TrimUnusedPublishPayload" AfterTargets="ComputeFilesToPublish">
+        <ItemGroup>
+            <_UnusedMuiFiles Include="@(ResolvedFileToPublish)"
+                             Condition="'%(ResolvedFileToPublish.Extension)' == '.mui'
+                                        and !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('en-US\', System.StringComparison.OrdinalIgnoreCase))
+                                        and !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('zh-CN\', System.StringComparison.OrdinalIgnoreCase))
+                                        and !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('zh-TW\', System.StringComparison.OrdinalIgnoreCase))
+                                        and !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('zh-Hans\', System.StringComparison.OrdinalIgnoreCase))
+                                        and !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('zh-Hant\', System.StringComparison.OrdinalIgnoreCase))" />
+            <_UnusedSymbolReader Include="@(ResolvedFileToPublish)"
+                                 Condition="'$(DebugSymbols)' == 'false' and '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'Microsoft.DiaSymReader.Native.amd64.dll'" />
+            <_UnusedWinAppSdkMlAi Include="@(ResolvedFileToPublish)"
+                                  Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'onnxruntime.dll'
+                                             or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'onnxruntime_providers_shared.dll'
+                                             or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'DirectML.dll'
+                                             or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'NPUDetect.dll'
+                                             or $([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('Microsoft.Windows.AI.', System.StringComparison.OrdinalIgnoreCase))
+                                             or $([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('Microsoft.Windows.Widgets', System.StringComparison.OrdinalIgnoreCase))" />
+            <ResolvedFileToPublish Remove="@(_UnusedMuiFiles);@(_UnusedSymbolReader);@(_UnusedWinAppSdkMlAi)" />
+        </ItemGroup>
+    </Target>
 
 
 

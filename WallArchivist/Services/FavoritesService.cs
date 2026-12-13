@@ -27,9 +27,12 @@ namespace WallArchivist.Services
         IReadOnlyDictionary<string, WallpaperMetadata> SetDisplayNames(IReadOnlyDictionary<string, (string? Previous, string? Name)> changes);
         bool IsR18(string projectJsonPath);
         void SetR18(string projectJsonPath, bool isR18);
+        void SetR18Batch(IEnumerable<string> projectJsonPaths, bool isR18);
         List<string>? GetGroups(string projectJsonPath);
         void AddGroupToWallpaper(string projectJsonPath, string groupName);
+        void AddGroupToWallpapers(IEnumerable<string> projectJsonPaths, string groupName);
         void RemoveGroupFromWallpaper(string projectJsonPath, string groupName);
+        void RemoveGroupFromWallpapers(IEnumerable<string> projectJsonPaths, string groupName);
         void ClearGroupsFromWallpaper(string projectJsonPath);
         List<string> GetAllGroups();
         void AddGroup(string groupName);
@@ -92,9 +95,10 @@ namespace WallArchivist.Services
             DataChanged?.Invoke(this, new DataChangedEventArgs(dataType));
         }
 
-        public FavoritesService()
+        public FavoritesService() : this(LocalDataPaths.ProfileDirectory) { }
+
+        internal FavoritesService(string appFolderPath)
         {
-            string appFolderPath = LocalDataPaths.ProfileDirectory;
             Directory.CreateDirectory(appFolderPath);
 
             _favoritesFilePath = Path.Combine(appFolderPath, "favorites.json");
@@ -103,27 +107,78 @@ namespace WallArchivist.Services
             _groupsFilePath = Path.Combine(appFolderPath, "groups.json");
         }
 
+        private const int MaxStoreBytes = 8 * 1024 * 1024;
+
+        private static string ReadBoundedText(string path)
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length > MaxStoreBytes) throw new InvalidDataException("配置文件体积超出上限。");
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+
+        private static bool IsReadFailure(Exception error) =>
+            error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException;
+
+        private static T ReadJsonWithFallback<T>(string path, Func<T> createDefault, bool throwOnUnrecoverableCorruption)
+            where T : class
+        {
+            if (!File.Exists(path)) return createDefault();
+            try
+            {
+                string json = ReadBoundedText(path);
+                return JsonSerializer.Deserialize<T>(json) ?? throw new InvalidDataException($"JSON root null: {path}");
+            }
+            catch (Exception error) when (IsReadFailure(error))
+            {
+                string backup = path + ".previous";
+                if (File.Exists(backup))
+                {
+                    try
+                    {
+                        string backupJson = ReadBoundedText(backup);
+                        if (JsonSerializer.Deserialize<T>(backupJson) is { } recovered)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"Recovered {Path.GetFileName(path)} from backup after error: {error.Message}");
+                            return recovered;
+                        }
+                    }
+                    catch (Exception backupError) when (IsReadFailure(backupError))
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Backup recovery failed for {backup}: {backupError.Message}");
+                    }
+                }
+                System.Diagnostics.Debug.WriteLine($"Failed to read {Path.GetFileName(path)}: {error.Message}");
+                if (throwOnUnrecoverableCorruption) throw;
+                return createDefault();
+            }
+        }
+
         private Dictionary<string, WallpaperMetadata> ReadMetadata()
         {
             try
             {
-                using var stream = new FileStream(_metadataFilePath, FileMode.Open, FileAccess.Read,
-                    FileShare.Read | FileShare.Delete);
-                var metadata = JsonSerializer.Deserialize<Dictionary<string, WallpaperMetadata>>(stream);
-                if (metadata is null || metadata.Values.Any(item => item is null))
+                var metadata = ReadJsonWithFallback<Dictionary<string, WallpaperMetadata>>(
+                    _metadataFilePath, () => new Dictionary<string, WallpaperMetadata>(StringComparer.OrdinalIgnoreCase), throwOnUnrecoverableCorruption: true);
+                if (metadata.Values.Any(item => item is null))
                     throw new InvalidDataException("壁纸元数据格式有误。");
-                return metadata;
+                var normalized = new Dictionary<string, WallpaperMetadata>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (k, v) in metadata) normalized[k] = v;
+                return normalized;
             }
-            catch (FileNotFoundException) { return []; }
+            catch (FileNotFoundException) { return new Dictionary<string, WallpaperMetadata>(StringComparer.OrdinalIgnoreCase); }
         }
 
         private Dictionary<string, WallpaperMetadata> LoadAllMetadata()
         {
-            try { return ReadMetadata(); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+            lock (_metadataLock)
             {
-                Console.WriteLine($"Error reading metadata: {error.Message}");
-                return [];
+                try { return ReadMetadata(); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+                {
+                    Console.WriteLine($"Error reading metadata: {error.Message}");
+                    return new Dictionary<string, WallpaperMetadata>(StringComparer.OrdinalIgnoreCase);
+                }
             }
         }
 
@@ -148,7 +203,10 @@ namespace WallArchivist.Services
                 if (dict.ContainsKey(projectJsonPath))
                     return dict[projectJsonPath].CustomDisplayName;
             }
-            catch { }
+            catch (Exception ex) when (IsReadFailure(ex))
+            {
+                System.Diagnostics.Debug.WriteLine($"FavoritesService.GetAlias failed: {ex.Message}");
+            }
             return null;
         }
 
@@ -162,10 +220,13 @@ namespace WallArchivist.Services
                     var existing = dict.GetValueOrDefault(key) ?? EmptyMetadata;
                     dict[key] = existing with { Alias = alias, DisplayNameOverride = null };
                     return true;
-                });
+                }, keepBackup: true);
                 OnDataChanged("metadata");
             }
-            catch { }
+            catch (Exception ex) when (IsReadFailure(ex))
+            {
+                System.Diagnostics.Debug.WriteLine($"FavoritesService.SetAlias failed: {ex.Message}");
+            }
         }
 
         public IReadOnlyDictionary<string, WallpaperMetadata> SetDisplayNames(
@@ -199,24 +260,42 @@ namespace WallArchivist.Services
                 if (dict.ContainsKey(projectJsonPath))
                     return dict[projectJsonPath].IsR18;
             }
-            catch { }
+            catch (Exception ex) when (IsReadFailure(ex))
+            {
+                System.Diagnostics.Debug.WriteLine($"FavoritesService.IsR18 failed: {ex.Message}");
+            }
             return false;
         }
 
         public void SetR18(string projectJsonPath, bool isR18)
         {
+            SetR18Batch([projectJsonPath], isR18);
+        }
+
+        public void SetR18Batch(IEnumerable<string> projectJsonPaths, bool isR18)
+        {
             try
             {
-                UpdateMetadata(dict =>
+                if (UpdateMetadata(dict =>
                 {
-                    var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
-                    var existing = dict.GetValueOrDefault(key) ?? EmptyMetadata;
-                    dict[key] = existing with { IsR18 = isR18 };
-                    return true;
-                });
-                OnDataChanged("metadata");
+                    bool changed = false;
+                    foreach (var projectJsonPath in projectJsonPaths)
+                    {
+                        if (string.IsNullOrWhiteSpace(projectJsonPath)) continue;
+                        var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
+                        var existing = dict.GetValueOrDefault(key) ?? EmptyMetadata;
+                        if (existing.IsR18 == isR18) continue;
+                        dict[key] = existing with { IsR18 = isR18 };
+                        changed = true;
+                    }
+                    return changed;
+                }, keepBackup: true) is not null)
+                    OnDataChanged("metadata");
             }
-            catch { }
+            catch (Exception ex) when (IsReadFailure(ex))
+            {
+                System.Diagnostics.Debug.WriteLine($"FavoritesService.SetR18Batch failed: {ex.Message}");
+            }
         }
 
         public List<string>? GetGroups(string projectJsonPath)
@@ -228,44 +307,74 @@ namespace WallArchivist.Services
                 if (dict.ContainsKey(projectJsonPath))
                     return dict[projectJsonPath].Groups;
             }
-            catch { }
+            catch (Exception ex) when (IsReadFailure(ex))
+            {
+                System.Diagnostics.Debug.WriteLine($"FavoritesService.GetGroups failed: {ex.Message}");
+            }
             return null;
         }
 
-        public void AddGroupToWallpaper(string projectJsonPath, string groupName)
+        public void AddGroupToWallpaper(string projectJsonPath, string groupName) =>
+            AddGroupToWallpapers([projectJsonPath], groupName);
+
+        public void AddGroupToWallpapers(IEnumerable<string> projectJsonPaths, string groupName)
         {
+            if (string.IsNullOrWhiteSpace(groupName)) return;
             try
             {
                 if (UpdateMetadata(dict =>
                 {
-                    var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
-                    var existing = dict.GetValueOrDefault(key) ?? EmptyMetadata;
-                    var groups = existing.Groups ?? [];
-                    if (groups.Contains(groupName)) return false;
-                    groups.Add(groupName);
-                    dict[key] = existing with { Groups = groups };
-                    return true;
-                }) is not null)
+                    bool changed = false;
+                    foreach (var projectJsonPath in projectJsonPaths)
+                    {
+                        if (string.IsNullOrWhiteSpace(projectJsonPath)) continue;
+                        var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
+                        var existing = dict.GetValueOrDefault(key) ?? EmptyMetadata;
+                        var groups = existing.Groups is not null ? new List<string>(existing.Groups) : [];
+                        if (groups.Contains(groupName)) continue;
+                        groups.Add(groupName);
+                        dict[key] = existing with { Groups = groups };
+                        changed = true;
+                    }
+                    return changed;
+                }, keepBackup: true) is not null)
                     OnDataChanged("metadata");
             }
-            catch { }
+            catch (Exception ex) when (IsReadFailure(ex))
+            {
+                System.Diagnostics.Debug.WriteLine($"FavoritesService.AddGroupToWallpapers failed: {ex.Message}");
+            }
         }
 
-        public void RemoveGroupFromWallpaper(string projectJsonPath, string groupName)
+        public void RemoveGroupFromWallpaper(string projectJsonPath, string groupName) =>
+            RemoveGroupFromWallpapers([projectJsonPath], groupName);
+
+        public void RemoveGroupFromWallpapers(IEnumerable<string> projectJsonPaths, string groupName)
         {
+            if (string.IsNullOrWhiteSpace(groupName)) return;
             try
             {
                 if (UpdateMetadata(dict =>
                 {
-                    var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
-                    if (!dict.TryGetValue(key, out var existing) || existing.Groups is not { } groups
-                        || !groups.Remove(groupName)) return false;
-                    dict[key] = existing with { Groups = groups.Count > 0 ? groups : null };
-                    return true;
-                }) is not null)
+                    bool changed = false;
+                    foreach (var projectJsonPath in projectJsonPaths)
+                    {
+                        if (string.IsNullOrWhiteSpace(projectJsonPath)) continue;
+                        var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
+                        if (!dict.TryGetValue(key, out var existing) || existing.Groups is not { } existingGroups) continue;
+                        var groups = new List<string>(existingGroups);
+                        if (!groups.Remove(groupName)) continue;
+                        dict[key] = existing with { Groups = groups.Count > 0 ? groups : null };
+                        changed = true;
+                    }
+                    return changed;
+                }, keepBackup: true) is not null)
                     OnDataChanged("metadata");
             }
-            catch { }
+            catch (Exception ex) when (IsReadFailure(ex))
+            {
+                System.Diagnostics.Debug.WriteLine($"FavoritesService.RemoveGroupFromWallpapers failed: {ex.Message}");
+            }
         }
 
         public void ClearGroupsFromWallpaper(string projectJsonPath)
@@ -278,40 +387,27 @@ namespace WallArchivist.Services
                     if (!dict.TryGetValue(key, out var existing)) return false;
                     dict[key] = existing with { Groups = null };
                     return true;
-                }) is not null)
+                }, keepBackup: true) is not null)
                     OnDataChanged("metadata");
             }
-            catch { }
+            catch (Exception ex) when (IsReadFailure(ex))
+            {
+                System.Diagnostics.Debug.WriteLine($"FavoritesService.ClearGroupsFromWallpaper failed: {ex.Message}");
+            }
         }
 
-        private List<string> LoadGroups()
-        {
-            try
-            {
-                if (File.Exists(_groupsFilePath))
-                {
-                    string json = File.ReadAllText(_groupsFilePath);
-                    var groups = JsonSerializer.Deserialize<List<string>>(json);
-                    return groups ?? new List<string>();
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error reading groups: {ex.Message}");
-            }
-            return new List<string>();
-        }
+        private List<string> LoadGroups(bool strict = false) =>
+            ReadJsonWithFallback<List<string>>(_groupsFilePath, () => new List<string>(), strict);
 
         private void SaveGroups(List<string> groups)
         {
             try
             {
-                string json = JsonSerializer.Serialize(groups);
-                File.WriteAllText(_groupsFilePath, json);
+                ClassificationStore.WriteAtomic(_groupsFilePath, JsonSerializer.Serialize(groups), keepBackup: true);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
-                Console.WriteLine($"Error saving groups: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Error saving groups: {ex.Message}");
             }
         }
 
@@ -324,7 +420,7 @@ namespace WallArchivist.Services
         {
             try
             {
-                var groups = LoadGroups();
+                var groups = LoadGroups(strict: true);
                 if (!groups.Contains(groupName))
                 {
                     groups.Add(groupName);
@@ -332,16 +428,15 @@ namespace WallArchivist.Services
                     OnDataChanged("groups");
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
-                Console.WriteLine($"Error adding group: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Error adding group: {ex.Message}");
             }
         }
 
         public void RemoveGroup(string groupName)
         {
-            var groups = File.Exists(_groupsFilePath)
-                ? JsonSerializer.Deserialize<List<string>>(File.ReadAllText(_groupsFilePath)) ?? [] : [];
+            var groups = LoadGroups(strict: true);
             bool removedGroup = groups.RemoveAll(group => group == groupName) > 0;
             bool removedAssignments = UpdateMetadata(metadata =>
             {
@@ -354,9 +449,9 @@ namespace WallArchivist.Services
                     changed = true;
                 }
                 return changed;
-            }) is not null;
+            }, keepBackup: true) is not null;
 
-            if (removedGroup) ClassificationStore.WriteAtomic(_groupsFilePath, JsonSerializer.Serialize(groups));
+            if (removedGroup) ClassificationStore.WriteAtomic(_groupsFilePath, JsonSerializer.Serialize(groups), keepBackup: true);
             if (removedAssignments || removedGroup) OnDataChanged("groups");
         }
 
@@ -370,7 +465,7 @@ namespace WallArchivist.Services
                 if (oldGroupName == newGroupName)
                     return;
 
-                var groups = LoadGroups();
+                var groups = LoadGroups(strict: true);
                 if (groups.Contains(oldGroupName))
                 {
                     // 从分组列表中移除旧名称并添加新名称
@@ -393,51 +488,27 @@ namespace WallArchivist.Services
                             changed = true;
                         }
                         return changed;
-                    });
+                    }, keepBackup: true);
 
                     OnDataChanged("groups");
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
-                Console.WriteLine($"Error renaming group: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Error renaming group: {ex.Message}");
             }
         }
 
         // 批量加载方法：单次磁盘读取后内存查找，避免在循环中反复重读 JSON
-        public HashSet<string> GetFavoritesSet()
-        {
-            try
-            {
-                if (File.Exists(_favoritesFilePath))
-                {
-                    string json = File.ReadAllText(_favoritesFilePath);
-                    var list = JsonSerializer.Deserialize<List<string>>(json);
-                    return list != null ? new HashSet<string>(list) : new HashSet<string>();
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error reading favorites: {ex.Message}");
-            }
-            return new HashSet<string>();
-        }
+        public HashSet<string> GetFavoritesSet() =>
+            new HashSet<string>(ReadJsonWithFallback<List<string>>(_favoritesFilePath, () => new List<string>(), throwOnUnrecoverableCorruption: false), StringComparer.OrdinalIgnoreCase);
 
         public Dictionary<string, string> GetAllCategoryMap()
         {
-            try
-            {
-                if (File.Exists(_categoriesFilePath))
-                {
-                    string json = File.ReadAllText(_categoriesFilePath);
-                    return JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? new Dictionary<string, string>();
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error reading categories: {ex.Message}");
-            }
-            return new Dictionary<string, string>();
+            var raw = ReadJsonWithFallback<Dictionary<string, string>>(_categoriesFilePath, () => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), throwOnUnrecoverableCorruption: false);
+            var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (k, v) in raw) normalized[k] = v;
+            return normalized;
         }
 
         public Dictionary<string, WallpaperMetadata> GetAllMetadataMap()
@@ -445,28 +516,14 @@ namespace WallArchivist.Services
             return LoadAllMetadata();
         }
 
-        public List<string> GetFavorites()
-        {
-            try
-            {
-                if (File.Exists(_favoritesFilePath))
-                {
-                    string json = File.ReadAllText(_favoritesFilePath);
-                    return JsonSerializer.Deserialize<List<string>>(json) ?? new List<string>();
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error reading favorites: {ex.Message}");
-            }
-            return new List<string>();
-        }
+        public List<string> GetFavorites() =>
+            ReadJsonWithFallback<List<string>>(_favoritesFilePath, () => new List<string>(), throwOnUnrecoverableCorruption: false);
 
         public void AddFavorite(string projectJsonPath)
         {
             try
             {
-                List<string> favorites = GetFavorites();
+                List<string> favorites = ReadJsonWithFallback<List<string>>(_favoritesFilePath, () => new List<string>(), throwOnUnrecoverableCorruption: true);
                 if (!favorites.Contains(projectJsonPath) && !favorites.Contains(WorkshopWallpaperReference.ForPath(projectJsonPath)))
                 {
                     favorites.Add(projectJsonPath);
@@ -474,9 +531,9 @@ namespace WallArchivist.Services
                     OnDataChanged("favorites");
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
-                Console.WriteLine($"Error adding favorite: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Error adding favorite: {ex.Message}");
             }
         }
 
@@ -484,7 +541,7 @@ namespace WallArchivist.Services
         {
             try
             {
-                List<string> favorites = GetFavorites();
+                List<string> favorites = ReadJsonWithFallback<List<string>>(_favoritesFilePath, () => new List<string>(), throwOnUnrecoverableCorruption: true);
                 string reference = WorkshopWallpaperReference.ForPath(projectJsonPath);
                 if (favorites.RemoveAll(item => item == projectJsonPath || item == reference) > 0)
                 {
@@ -492,9 +549,9 @@ namespace WallArchivist.Services
                     OnDataChanged("favorites");
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
-                Console.WriteLine($"Error removing favorite: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Error removing favorite: {ex.Message}");
             }
         }
 
@@ -505,52 +562,26 @@ namespace WallArchivist.Services
                 List<string> favorites = GetFavorites();
                 return favorites.Contains(projectJsonPath) || favorites.Contains(WorkshopWallpaperReference.ForPath(projectJsonPath));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
-                Console.WriteLine($"Error checking favorite: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Error checking favorite: {ex.Message}");
                 return false;
             }
         }
 
         public List<string> GetCategories()
         {
-            try
-            {
-                if (File.Exists(_categoriesFilePath))
-                {
-                    string json = File.ReadAllText(_categoriesFilePath);
-                    var categoriesData = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
-                    if (categoriesData != null)
-                    {
-                        return new List<string>(categoriesData.Values.Distinct());
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error reading categories: {ex.Message}");
-            }
-            return new List<string>();
+            var categoriesData = GetAllCategoryMap();
+            return new List<string>(categoriesData.Values.Distinct());
         }
 
         public string GetCategory(string projectJsonPath)
         {
-            try
+            var categoriesData = GetAllCategoryMap();
+            if (categoriesData.TryGetValue(
+                    WorkshopWallpaperReference.ExistingKey(categoriesData, projectJsonPath), out var category))
             {
-                if (File.Exists(_categoriesFilePath))
-                {
-                    string json = File.ReadAllText(_categoriesFilePath);
-                    var categoriesData = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
-                    if (categoriesData is not null && categoriesData.TryGetValue(
-                            WorkshopWallpaperReference.ExistingKey(categoriesData, projectJsonPath), out var category))
-                    {
-                        return category;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error getting category: {ex.Message}");
+                return category;
             }
             return "All";
         }
@@ -559,20 +590,15 @@ namespace WallArchivist.Services
         {
             try
             {
-                var categoriesData = new Dictionary<string, string>();
-                if (File.Exists(_categoriesFilePath))
-                {
-                    string json = File.ReadAllText(_categoriesFilePath);
-                    categoriesData = JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? new Dictionary<string, string>();
-                }
-
+                var categoriesData = ReadJsonWithFallback<Dictionary<string, string>>(
+                    _categoriesFilePath, () => new Dictionary<string, string>(), throwOnUnrecoverableCorruption: true);
                 categoriesData[WorkshopWallpaperReference.ExistingKey(categoriesData, projectJsonPath)] = category;
                 SaveCategories(categoriesData);
                 OnDataChanged("categories");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
-                Console.WriteLine($"Error setting category: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Error setting category: {ex.Message}");
             }
         }
 
@@ -580,12 +606,11 @@ namespace WallArchivist.Services
         {
             try
             {
-                string json = JsonSerializer.Serialize(favorites);
-                File.WriteAllText(_favoritesFilePath, json);
+                ClassificationStore.WriteAtomic(_favoritesFilePath, JsonSerializer.Serialize(favorites), keepBackup: true);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
-                Console.WriteLine($"Error saving favorites: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Error saving favorites: {ex.Message}");
             }
         }
 
@@ -593,12 +618,11 @@ namespace WallArchivist.Services
         {
             try
             {
-                string json = JsonSerializer.Serialize(categoriesData);
-                File.WriteAllText(_categoriesFilePath, json);
+                ClassificationStore.WriteAtomic(_categoriesFilePath, JsonSerializer.Serialize(categoriesData), keepBackup: true);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (IsReadFailure(ex))
             {
-                Console.WriteLine($"Error saving categories: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Error saving categories: {ex.Message}");
             }
         }
     }

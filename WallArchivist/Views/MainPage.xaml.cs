@@ -56,8 +56,12 @@ namespace WallArchivist.Views
         private const double InertiaFrictionPerTick = 0.94; // per 16ms tick multiplier
         private const double InertiaThreshold = 0.1; // px/ms threshold to start inertia
 
+        // Search debounce timer
+        private DispatcherTimer? _searchDebounceTimer;
+
         // Batch operation mode
         private bool _isBatchMode = false;
+        private bool _restoringBatchSelection;
         private Grid? _batchToolbar;
         private TextBlock? _batchSelectionCount;
 
@@ -67,17 +71,39 @@ namespace WallArchivist.Views
             ViewModel = (MainViewModel)(App.Current.Services.GetService(typeof(MainViewModel)) ?? throw new InvalidOperationException("ViewModel cannot be null"));
             ViewModel.PropertyChanged += ViewModel_PropertyChanged;
             Loaded += MainPage_Loaded;
+            Unloaded += MainPage_Unloaded;
             BuildUI();
             UpdateClassificationNavigation();
+        }
+
+        private void MainPage_Unloaded(object sender, RoutedEventArgs e)
+        {
+            StopInertia();
+            StopSilenceTimer();
+            _searchDebounceTimer?.Stop();
+            _coverTimer.Stop();
+            ThemeService.Active.ThemeChanged -= AppearanceChanged;
+            App.Current.WindowModeChanging -= RememberGalleryPosition;
+            App.Current.WindowModeChanged -= UpdateAfterWindowModeChange;
+            App.Current.MainWindow.AppWindow.Changed -= WindowVisibilityChanged;
+            ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
         }
 
         private void BuildUI()
         {
             ToolTipService.SetToolTip(EditIconButton, UiText.Get("更换应用图标"));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(EditIconButton, UiText.Get("更换应用图标"));
-            BrandMark.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(App.BrandImagePath));
+            BrandMark.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
+            {
+                DecodePixelWidth = 96,
+                DecodePixelType = Microsoft.UI.Xaml.Media.Imaging.DecodePixelType.Physical,
+                UriSource = new Uri(App.BrandImagePath)
+            };
             ArtHost.Child = _scene;
             ArtHost.SizeChanged += (_, _) => LayoutRims();
+            BannerBlend.SizeChanged += (_, _) => LayoutBanner();
+            WindowActions.SizeChanged += (_, _) => UpdateCaptionLayout();
+            ConfigureCaption();
             ThemeService.Active.ThemeChanged += AppearanceChanged;
             ConfigureCoverTimer();
             Masthead.DoubleTapped += (_, _) => App.Current.ToggleWindowMode();
@@ -93,8 +119,9 @@ namespace WallArchivist.Views
             UpdateToolbarLayout();
             UpdateWindowModeButton();
 
-            // 设置搜索框事件
+            // 设置搜索框事件（150ms 防抖，清空/回车立即生效）
             SearchBox.TextChanged += SearchBox_TextChanged;
+            SearchBox.KeyDown += SearchBox_KeyDown;
 
             // 设置麦克风按钮事件
             _microphoneButton.Click += MicrophoneButton_Click;
@@ -115,13 +142,15 @@ namespace WallArchivist.Views
             _wallpaperList.AddHandler(UIElement.PointerMovedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(GridView_PointerMoved), true);
             _wallpaperList.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(GridView_PointerReleased), true);
 
-            // 设置 ItemClick 事件处理程序
+            // 设置 ItemClick 与键盘快操事件处理程序
             _wallpaperList.ItemClick += WallpaperList_ItemClick;
+            _wallpaperList.KeyDown += WallpaperList_KeyDown;
         }
 
         private async void MainPage_Loaded(object sender, RoutedEventArgs e)
         {
             ApplyThemeResources();
+            StartFollowingWallpaper();
 
             await ViewModel.LoadWallpapersAsync();
             _folderPath.RestoreGroupings(ViewModel.ClassificationFolderGroupings);
@@ -132,14 +161,45 @@ namespace WallArchivist.Views
             await RefreshSortSubscriptionTimesAsync();
             _ = CheckCommunityUpdateBannerOnStartupAsync();
             await TryShowFirstRunOnboardingAsync();
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
             
         }
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (_applyingSavedGalleryView) return;
-            ViewModel.SearchText = SearchBox.Text;
-            UpdateUI();
+            if (string.IsNullOrEmpty(SearchBox.Text))
+            {
+                _searchDebounceTimer?.Stop();
+                ViewModel.SearchText = "";
+                UpdateUI(resetScroll: true);
+                return;
+            }
+            if (_searchDebounceTimer is null)
+            {
+                _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+                _searchDebounceTimer.Tick += (_, _) =>
+                {
+                    _searchDebounceTimer.Stop();
+                    if (_applyingSavedGalleryView) return;
+                    ViewModel.SearchText = SearchBox.Text;
+                    UpdateUI(resetScroll: true);
+                };
+            }
+            _searchDebounceTimer.Stop();
+            _searchDebounceTimer.Start();
+        }
+
+        private void SearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter)
+            {
+                _searchDebounceTimer?.Stop();
+                ViewModel.SearchText = SearchBox.Text;
+                UpdateUI(resetScroll: true);
+                e.Handled = true;
+            }
         }
 
         private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -180,7 +240,7 @@ namespace WallArchivist.Views
             if (available <= 0) return;
             bool compact = width < 465;
             int columns = compact && available >= 220 ? 2 : Math.Max(1, (int)Math.Round(available / PreferredGallerySlotWidth));
-            panel.CacheLength = ThemeService.Active.Current.LowMemory ? .4 : 2;
+            panel.CacheLength = ThemeService.Active.Current.LowMemory ? .25 : .75;
             panel.ItemWidth = Math.Floor(available / columns);
             panel.ItemHeight = Math.Floor(panel.ItemWidth * .64) + (compact ? 49 : 57);
         }
@@ -216,17 +276,23 @@ namespace WallArchivist.Views
             UpdatePendingReviewControls(wallpapers.Count);
             UpdateSceneryShortcutBinding();
             GallerySortButton.IsEnabled = !ViewModel.IsLoading;
+            QuickRandomButton.IsEnabled = !ViewModel.IsLoading && wallpapers.Count > 0;
             GalleryNamingButton.IsEnabled = !sceneryOnly && !ViewModel.IsLoading && ViewModel.LibraryCount > 0;
             entries = SortGalleryEntries(entries);
             var selected = _isBatchMode ? WallpaperList.SelectedItems.OfType<WallpaperGalleryEntry>().ToArray() : [];
             WallpaperList.ItemsSource = entries;
             if (selected.Length > 0)
             {
-                var folders = selected.Select(entry => entry.Folder?.Key).OfType<FacetKey>().ToHashSet();
-                var selection = selected.Where(entry => entry.Folder is null).Select(entry => entry.Wallpaper).ToHashSet();
-                foreach (var entry in entries)
-                    if (entry.Folder is { } folder ? folders.Contains(folder.Key) : selection.Contains(entry.Wallpaper))
-                        WallpaperList.SelectedItems.Add(entry);
+                _restoringBatchSelection = true;
+                try
+                {
+                    var folders = selected.Select(entry => entry.Folder?.Key).OfType<FacetKey>().ToHashSet();
+                    var selection = selected.Where(entry => entry.Folder is null).Select(entry => entry.Wallpaper).ToHashSet();
+                    foreach (var entry in entries)
+                        if (entry.Folder is { } folder ? folders.Contains(folder.Key) : selection.Contains(entry.Wallpaper))
+                            WallpaperList.SelectedItems.Add(entry);
+                }
+                finally { _restoringBatchSelection = false; }
             }
             UpdateBatchToolbarState();
             UpdateHeading();
@@ -270,9 +336,40 @@ namespace WallArchivist.Views
             if (resetScroll)
             {
                 StopInertia();
-                _wallpaperScrollViewer?.ChangeView(null, 0, null, disableAnimation: true);
+                if (_wallpaperScrollViewer is { VerticalOffset: > 0 } sv)
+                    sv.ChangeView(null, 0, null, disableAnimation: true);
             }
             if (WallpaperSetsHost.Visibility == Visibility.Visible) _wallpaperSetsView?.RefreshLibrary();
+        }
+
+        private async void WallpaperList_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            if (e.Key == Windows.System.VirtualKey.Back)
+            {
+                if (ClassificationPanel.Visibility == Visibility.Visible && _folderPath.Depth > 0 && !_isBatchMode)
+                {
+                    GoToClassificationFolder(_folderPath.Depth - 1);
+                    e.Handled = true;
+                }
+                return;
+            }
+            if (e.Key == Windows.System.VirtualKey.Enter && !_isBatchMode && XamlRoot is { } root)
+            {
+                if (Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) is DependencyObject focused
+                    && FindParentOfType<GridViewItem>(focused) is { Content: WallpaperGalleryEntry entry } container)
+                {
+                    e.Handled = true;
+                    if (entry.Folder is { } folder)
+                    {
+                        OpenClassificationFolder(folder);
+                    }
+                    else if (entry.Wallpaper is { } wallpaper)
+                    {
+                        if (_showingPendingReviews) await OpenWallpaperReviewAsync(wallpaper);
+                        else ApplyGalleryWallpaper(wallpaper, container);
+                    }
+                }
+            }
         }
 
         private async void WallpaperList_ItemClick(object sender, ItemClickEventArgs e)
@@ -286,12 +383,17 @@ namespace WallArchivist.Views
 
             if (entry.Wallpaper is not { } wallpaper) return;
             if (_showingPendingReviews) await OpenWallpaperReviewAsync(wallpaper);
-            else ApplyGalleryWallpaper(wallpaper, this);
+            else
+            {
+                var anchor = WallpaperList.ContainerFromItem(entry) as FrameworkElement ?? WallpaperList;
+                ApplyGalleryWallpaper(wallpaper, anchor);
+            }
         }
 
         private void ApplyGalleryWallpaper(WallpaperInfo wallpaper, FrameworkElement anchor)
         {
             ViewModel.SelectedWallpaper = wallpaper;
+            ViewModel.LoadMonitors();
             if (ViewModel.Monitors.Count > 1) ShowMonitorSelectionMenu(anchor);
             else ViewModel.SwitchWallpaper();
         }
@@ -347,7 +449,10 @@ namespace WallArchivist.Views
                     // 在批量模式下，不设置 e.Handled = true，让 GridView 能够处理选择
                 }
             }
-            catch { }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ArgumentException)
+            {
+                System.Diagnostics.Debug.WriteLine($"GridView_PointerPressed ignored: {ex.Message}");
+            }
         }
 
         private void GridView_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
@@ -390,7 +495,11 @@ namespace WallArchivist.Views
             {
                 _isGridPointerPressed = false;
                 _isDraggingGallery = false;
-                try { _wallpaperList?.ReleasePointerCapture(e.Pointer); } catch { }
+                try { _wallpaperList?.ReleasePointerCapture(e.Pointer); }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"ReleasePointerCapture failed: {ex.Message}");
+                }
                 _pointerHistory.Clear();
                 return;
             }
@@ -400,7 +509,11 @@ namespace WallArchivist.Views
                 _isGridPointerPressed = false;
                 if (!_isDraggingGallery) return;
                 e.Handled = true;
-                try { _wallpaperList.ReleasePointerCapture(e.Pointer); } catch { }
+                try { _wallpaperList.ReleasePointerCapture(e.Pointer); }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"ReleasePointerCapture failed: {ex.Message}");
+                }
 
                 // 计算速度（像素/毫秒），使用历史记录的首尾点
                 if (_pointerHistory.Count >= 2 && _wallpaperScrollViewer != null)
@@ -432,7 +545,11 @@ namespace WallArchivist.Views
             // 中断同等于释放
             _isGridPointerPressed = false;
             _isDraggingGallery = false;
-            try { _wallpaperList?.ReleasePointerCapture(e.Pointer); } catch { }
+            try { _wallpaperList?.ReleasePointerCapture(e.Pointer); }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+            {
+                System.Diagnostics.Debug.WriteLine($"ReleasePointerCapture failed: {ex.Message}");
+            }
         }
 
         private void GridView_PointerCaptureLost(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
@@ -499,7 +616,10 @@ namespace WallArchivist.Views
                     _inertiaTimer = null;
                 }
             }
-            catch { }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+            {
+                System.Diagnostics.Debug.WriteLine($"StopInertia failed: {ex.Message}");
+            }
         }
 
         private void ShowMonitorSelectionMenu(FrameworkElement anchor)
@@ -508,7 +628,7 @@ namespace WallArchivist.Views
             MenuFlyout menuFlyout = new MenuFlyout();
 
             // Add "Apply to All Monitors" menu item
-            MenuFlyoutItem allMonitorsItem = new MenuFlyoutItem { Text = "Apply to All Monitors" };
+            MenuFlyoutItem allMonitorsItem = new MenuFlyoutItem { Text = UiText.Get("应用到所有显示器") };
             allMonitorsItem.Click += (sender, e) => ViewModel.SwitchWallpaper(-1);
             menuFlyout.Items.Add(allMonitorsItem);
 
@@ -518,7 +638,10 @@ namespace WallArchivist.Views
             // Add monitor-specific menu items
             foreach (var monitor in ViewModel.Monitors)
             {
-                MenuFlyoutItem monitorItem = new MenuFlyoutItem { Text = $"Apply to Monitor {monitor.Index + 1}" };
+                string label = string.IsNullOrWhiteSpace(monitor.Name)
+                    ? UiText.Format($"应用到显示器 {monitor.Index + 1}")
+                    : UiText.Format($"屏幕 {monitor.Index + 1} · {monitor.Name}");
+                MenuFlyoutItem monitorItem = new MenuFlyoutItem { Text = label };
                 int monitorIndex = monitor.Index;
                 monitorItem.Click += (sender, e) => ViewModel.SwitchWallpaper(monitorIndex);
                 menuFlyout.Items.Add(monitorItem);
@@ -646,7 +769,10 @@ namespace WallArchivist.Views
                         // StopAsync 可能会抛出异常（例如如果已经停了），必须捕获
                         await _speechRecognizer.ContinuousRecognitionSession.StopAsync();
                     }
-                    catch { /* 忽略停止过程中的错误 */ }
+                    catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Voice recognition cleanup ignored: {ex.Message}");
+            }
                 }
 
                 // 4. 只有在用户明确要求时才销毁对象
@@ -731,7 +857,22 @@ namespace WallArchivist.Views
 
             _previewsPaused = paused;
             UpdateCoverTimer();
-            RefreshRealizedCards();
+            if (paused)
+            {
+                StopInertia();
+                _scene.SetSuspended(true);
+                _railArt?.Release();
+                ReleaseBackdropComposition();
+                ThemeService.Active.ReleaseArtworkCache();
+                RefreshRealizedCards();
+                imageCache.ReleaseClearedResources();
+            }
+            else
+            {
+                _scene.SetSuspended(false);
+                ApplyThemeResources();
+                RefreshRealizedCards();
+            }
         }
 
         private void RefreshRealizedCards()
@@ -766,6 +907,7 @@ namespace WallArchivist.Views
 
         private void UpdateAfterWindowModeChange(object? sender, EventArgs args)
         {
+            ConfigureCaption();
             UpdateRail(MainGrid.ActualWidth);
             UpdateWindowModeButton();
             PaintWindow(ThemeService.Active);
@@ -930,7 +1072,7 @@ namespace WallArchivist.Views
                 bool clearedFavorites = !_isBatchMode && !preserveFavoriteFilter && ViewModel.WorkshopFavoriteFilter is not null;
                 if (clearedFavorites) ViewModel.SetWorkshopFavoriteFilter(null);
                 if (wasShowingFolders != IsShowingClassificationFolders || clearedFavorites) UpdateUI();
-                else RefreshClassificationBrowser();
+                else if (!_showingPendingReviews && !ViewModel.GeneralSceneryOnly) RefreshClassificationBrowser();
                 UpdateBatchToolbarState();
             }
             catch (Exception ex)
@@ -956,7 +1098,7 @@ namespace WallArchivist.Views
                 AddBatchToolbarButton(_batchToolbar, 0, UiText.Get("全选"), UiText.Get("选中当前显示的壁纸和文件夹。"), SelectAllButton_Click);
                 _workshopFavoritesButton = AddBatchToolbarButton(_batchToolbar, 1, UiText.Get("我的收藏"),
                     UiText.Get("筛选 Wallpaper Engine 收藏，或批量更改所选壁纸的收藏状态。"), WorkshopFavoritesButton_Click);
-                AddBatchToolbarButton(_batchToolbar, 2, UiText.Get("批量补标签"), UiText.Get("给选中的壁纸加上同一组标签。"), BatchAddTagsButton_Click);
+                AddBatchToolbarButton(_batchToolbar, 2, UiText.Get("批量标签…"), UiText.Get("批量添加或移除标签、清除覆盖、标记 R18 或加入壁纸集。"), BatchAddTagsButton_Click);
                 _addToPlaylistButton = AddBatchToolbarButton(_batchToolbar, 3, UiText.Get("加入播放列表"),
                     UiText.Get("把选中的壁纸和文件夹里的壁纸加入播放列表。"), AddToPlaylistButton_Click);
                 AddBatchToolbarButton(_batchToolbar, 4, UiText.Get("加入分组"), UiText.Get("选择本地分组，整理当前选中的壁纸。"), AddToGroupButton_Click);
@@ -971,7 +1113,10 @@ namespace WallArchivist.Views
                 toolbar.Children.Add(_batchToolbar);
                 _batchToolbarContainer.Children.Clear();
                 _batchToolbarContainer.Children.Add(toolbar);
-                WallpaperList.SelectionChanged += (_, _) => UpdateBatchToolbarState();
+                WallpaperList.SelectionChanged += (_, _) =>
+                {
+                    if (!_restoringBatchSelection) UpdateBatchToolbarState();
+                };
                 UpdateBatchToolbarLayout(CategoryBar.ActualWidth);
                 UpdateBatchToolbarState();
                 _batchToolbarContainer.Visibility = Visibility.Visible;
@@ -1025,8 +1170,7 @@ namespace WallArchivist.Views
                 selectAll.IsEnabled = WallpaperList.Items.Count > 0;
             }
             foreach (var button in _batchToolbar.Children.Skip(1).OfType<Button>())
-                button.IsEnabled = button == _workshopFavoritesButton ? !ViewModel.IsLoading
-                    : button == _addToPlaylistButton ? count > 0 : wallpaperCount > 0;
+                button.IsEnabled = button == _workshopFavoritesButton ? !ViewModel.IsLoading : count > 0;
         }
 
         private void HideBatchToolbar()
@@ -1063,58 +1207,64 @@ namespace WallArchivist.Views
 
         private void AddToGroupButton_Click(object sender, RoutedEventArgs e)
         {
+            if (_batchOperationRunning || _editingClassification) return;
             try
             {
                 if (_wallpaperList != null && _wallpaperList.SelectedItems.Count > 0)
                 {
-                    // 获取所有可用的分组
-                    var vm = App.Current.Services.GetService(typeof(MainViewModel)) as MainViewModel;
-                    if (vm != null)
+                    var vm = ViewModel;
+                    var favorites = App.Current.Services.GetService(typeof(IFavoritesService)) as IFavoritesService;
+                    var existingGroups = (favorites?.GetAllGroups() ?? vm.Groups)
+                        .Where(g => !string.Equals(g, "All", StringComparison.OrdinalIgnoreCase)
+                            && !string.Equals(g, "Favorites", StringComparison.OrdinalIgnoreCase))
+                        .OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase)
+                        .ToArray();
+
+                    MenuFlyout groupMenu = new MenuFlyout();
+                    foreach (var group in existingGroups)
                     {
-                        // 创建分组选择器
-                        MenuFlyout groupMenu = new MenuFlyout();
+                        MenuFlyoutItem groupItem = new MenuFlyoutItem { Text = group };
+                        groupItem.Click += (s, args) => AddSelectedWallpapersToGroup(group);
+                        groupMenu.Items.Add(groupItem);
+                    }
 
-                        // 添加分组选项
-                        foreach (var group in vm.Groups)
+                    if (groupMenu.Items.Count > 0) groupMenu.Items.Add(new MenuFlyoutSeparator());
+
+                    MenuFlyoutItem newGroupItem = new MenuFlyoutItem { Text = UiText.Get("新建分组") };
+                    newGroupItem.Click += async (s, args) =>
+                    {
+                        if (_batchOperationRunning || _editingClassification) return;
+                        var normalizedExisting = existingGroups.Select(WallpaperItem.NormalizeGroupName)
+                            .ToHashSet(StringComparer.InvariantCultureIgnoreCase);
+                        var dlg = new InputDialog
                         {
-                            MenuFlyoutItem groupItem = new MenuFlyoutItem { Text = group };
-                            groupItem.Click += (s, args) =>
+                            TitleText = UiText.Get("新建分组"),
+                            Input = string.Empty,
+                            RequireNonEmpty = true,
+                            Validator = text =>
                             {
-                                // 将选中的壁纸添加到选定的分组
-                                AddSelectedWallpapersToGroup(group);
-                            };
-                            groupMenu.Items.Add(groupItem);
-                        }
-
-                        // 添加分隔符
-                        groupMenu.Items.Add(new MenuFlyoutSeparator());
-
-                        // 添加新建分组选项
-                        MenuFlyoutItem newGroupItem = new MenuFlyoutItem { Text = UiText.Get("新建分组") };
-                        newGroupItem.Click += async (s, args) =>
-                        {
-                            // 弹出新建分组对话框
-                            var dlg = new InputDialog { TitleText = UiText.Get("新建分组"), Input = string.Empty };
-                            dlg.RequireNonEmpty = true;
-
-                            bool ok = await dlg.ShowCenteredAsync();
-                            if (ok)
-                            {
-                                string groupName = dlg.Input?.Trim() ?? string.Empty;
-                                if (!string.IsNullOrWhiteSpace(groupName))
-                                {
-                                    // 添加新分组
-                                    vm.AddGroup(groupName);
-                                    // 将选中的壁纸添加到新分组
-                                    AddSelectedWallpapersToGroup(groupName);
-                                }
+                                string normalized = WallpaperItem.NormalizeGroupName(text);
+                                if (normalized.Length == 0) return UiText.Get("名称不能为空");
+                                if (string.Equals(normalized, "All", StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(normalized, "Favorites", StringComparison.OrdinalIgnoreCase)
+                                    || normalizedExisting.Contains(normalized))
+                                    return UiText.Get("分组已存在");
+                                return null;
                             }
                         };
-                        groupMenu.Items.Add(newGroupItem);
 
-                        // 显示分组选择器
-                        groupMenu.ShowAt(sender as FrameworkElement);
-                    }
+                        if (await dlg.ShowCenteredAsync())
+                        {
+                            string groupName = WallpaperItem.NormalizeGroupName(dlg.Input);
+                            if (groupName.Length > 0)
+                            {
+                                vm.AddGroup(groupName);
+                                AddSelectedWallpapersToGroup(groupName);
+                            }
+                        }
+                    };
+                    groupMenu.Items.Add(newGroupItem);
+                    groupMenu.ShowAt(sender as FrameworkElement);
                 }
                 else
                 {
@@ -1133,15 +1283,11 @@ namespace WallArchivist.Views
             {
                 if (_wallpaperList != null && _wallpaperList.SelectedItems.Count > 0)
                 {
-                    var vm = App.Current.Services.GetService(typeof(MainViewModel)) as MainViewModel;
-                    if (vm != null)
-                    {
-                        var selected = SelectedGalleryWallpapers().ToArray();
-                        foreach (var wallpaper in selected) vm.AddWallpaperToGroup(wallpaper, groupName);
-                        // 刷新分组和过滤，确保 UI 即时更新
-                        vm.RefreshGroupsAndFilter();
-                        ShowToastNotification(UiText.Get("成功"), UiText.Format($"已将 {selected.Length} 张壁纸添加到分组「{groupName}」。"));
-                    }
+                    var selected = ResolveSelectedBatchWallpapers();
+                    if (selected.Length == 0) return;
+                    ViewModel.AddWallpapersToGroup(selected, groupName);
+                    ViewModel.RefreshGroupsAndFilter();
+                    ShowToastNotification(UiText.Get("成功"), UiText.Format($"已将 {selected.Length} 张壁纸添加到分组「{groupName}」。"));
                 }
             }
             catch (Exception ex)
@@ -1152,13 +1298,15 @@ namespace WallArchivist.Views
 
         private async void BatchHideButton_Click(object sender, RoutedEventArgs e)
         {
-            var selected = SelectedGalleryWallpapers().ToArray();
+            if (_batchOperationRunning || XamlRoot is null) return;
+            var selected = ResolveSelectedBatchWallpapers();
             if (selected.Length == 0)
             {
                 ShowToastNotification(UiText.Get("提示"), UiText.Get("请先选择要隐藏的壁纸。"));
                 return;
             }
 
+            _batchOperationRunning = true;
             try
             {
                 var confirm = new ContentDialog
@@ -1168,6 +1316,7 @@ namespace WallArchivist.Views
                     PrimaryButtonText = UiText.Get("隐藏"), CloseButtonText = UiText.Get("取消"), XamlRoot = XamlRoot,
                     DefaultButton = ContentDialogButton.Close
                 };
+                FitBatchDialog(confirm);
                 if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
 
                 WallpaperList.SelectedItems.Clear();
@@ -1179,6 +1328,7 @@ namespace WallArchivist.Views
             {
                 ShowToastNotification(UiText.Get("错误"), UiText.Format($"批量隐藏失败。{error.Message}"));
             }
+            finally { _batchOperationRunning = false; }
         }
 
         private void SelectAllButton_Click(object sender, RoutedEventArgs e)
@@ -1207,13 +1357,8 @@ namespace WallArchivist.Views
             try
             {
                 // 打开播放列表编辑器对话框
-                var dialog = new PlaylistEditorDialog();
-                
-                // 设置对话框的 XamlRoot
-                if (this.Content is FrameworkElement rootElement)
-                {
-                    dialog.XamlRoot = rootElement.XamlRoot;
-                }
+                var dialog = new PlaylistEditorDialog { XamlRoot = XamlRoot };
+                FitBatchDialog(dialog);
                 
                 // 显示对话框
                 await dialog.ShowAsync();

@@ -6,7 +6,9 @@ namespace WallArchivist.Classification;
 public sealed partial record ClassificationRules
 {
     public static bool CanEditCategory(FacetKey key) =>
-        key.Id.Length > 0 && key.Kind is FacetKind.Work or FacetKind.Character or FacetKind.Scenery;
+        key.Id.Length > 0 && key.Kind is FacetKind.Work or FacetKind.Character or FacetKind.Scenery
+        && !key.Id.StartsWith("local:", StringComparison.OrdinalIgnoreCase)
+        && !key.Id.Contains("/local:", StringComparison.OrdinalIgnoreCase);
 
     public ClassificationRules RenameCategory(FacetKey key, string newName, bool keepOldNameAsAlias)
     {

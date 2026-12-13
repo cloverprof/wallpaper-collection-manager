@@ -54,12 +54,28 @@ namespace WallArchivist.Services
         public List<string> GetAllSteamLibraryPaths()
         {
             List<string> libraryPaths = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void TryAddLibrary(string? rawPath)
+            {
+                if (string.IsNullOrWhiteSpace(rawPath)) return;
+                try
+                {
+                    string normalized = Path.GetFullPath(rawPath.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    if (Directory.Exists(normalized) && seen.Add(normalized))
+                        libraryPaths.Add(normalized);
+                }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    Console.WriteLine($"Ignoring invalid Steam library path: {ex.Message}");
+                }
+            }
 
             // Get main Steam path
             string? steamPath = GetSteamPath();
             if (!string.IsNullOrEmpty(steamPath))
             {
-                libraryPaths.Add(steamPath);
+                TryAddLibrary(steamPath);
 
                 // Read libraryfolders.vdf to find additional libraries
                 string libraryFoldersPath = Path.Combine(steamPath, "steamapps", "libraryfolders.vdf");
@@ -90,13 +106,8 @@ namespace WallArchivist.Services
                                             if (fourthQuote != -1)
                                             {
                                                 string path = trimmedLine.Substring(thirdQuote + 1, fourthQuote - thirdQuote - 1);
-                                                // Clean up the path
-                                                path = path.Trim();
-                                                path = path.Replace("\\\\", "\\");
-                                                if (!string.IsNullOrEmpty(path) && Directory.Exists(path) && !libraryPaths.Contains(path))
-                                                {
-                                                    libraryPaths.Add(path);
-                                                }
+                                                path = path.Trim().Replace("\\\\", "\\");
+                                                TryAddLibrary(path);
                                             }
                                         }
                                     }
@@ -109,8 +120,6 @@ namespace WallArchivist.Services
                         Console.WriteLine($"Error parsing libraryfolders.vdf: {ex.Message}");
                     }
                 }
-
-
             }
 
             return libraryPaths;

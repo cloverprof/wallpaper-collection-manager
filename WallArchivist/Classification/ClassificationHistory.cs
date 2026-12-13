@@ -51,9 +51,12 @@ internal sealed class ClassificationHistory
         {
             if (File.Exists(path))
             {
-                var saved = JsonSerializer.Deserialize<Dictionary<string, Row>>(File.ReadAllText(path));
-                if (saved is null || saved.Any(p => !ValidId(p.Key) || p.Value?.Matches is null ||
-                    !Enum.IsDefined(p.Value.Rating))) throw new JsonException();
+                string raw = ClassificationStore.ReadRuleText(path);
+                var saved = JsonSerializer.Deserialize<Dictionary<string, Row>>(raw);
+                if (saved is null || saved.Any(p => !ValidId(p.Key) || p.Value?.Matches is null
+                    || !Enum.IsDefined(p.Value.Rating)
+                    || p.Value.Matches.Any(m => !Enum.IsDefined(m.Kind) || string.IsNullOrWhiteSpace(m.Id))))
+                    throw new JsonException("Invalid classification history schema.");
                 foreach (var (id, row) in saved)
                 {
                     var matches = resetMatches ? [] : row.Matches.Where(history._definitions.Contains).ToArray();
@@ -64,9 +67,10 @@ internal sealed class ClassificationHistory
                 }
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
             // Leave an unreadable file in place for recovery. Direct assignments still work.
+            System.Diagnostics.Debug.WriteLine($"Could not read classification history {path}: {ex.Message}");
             history.StorageError = true;
         }
 
@@ -104,6 +108,7 @@ internal sealed class ClassificationHistory
             try { ClassificationStore.WriteAtomic(path, JsonSerializer.Serialize(history._rows)); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                System.Diagnostics.Debug.WriteLine($"Could not save classification history {path}: {ex.Message}");
                 history.StorageError = true;
             }
         }
@@ -117,7 +122,11 @@ internal sealed class ClassificationHistory
         _rows[id] = row with { Rating = wp.EffectiveRating };
         if (StorageError) return;
         try { ClassificationStore.WriteAtomic(Path.Combine(directory, FileName), JsonSerializer.Serialize(_rows)); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { StorageError = true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not update classification history rating: {ex.Message}");
+            StorageError = true;
+        }
     }
 
     internal Contribution[] Missing(ClassificationRules personal, ClassificationIndex index,

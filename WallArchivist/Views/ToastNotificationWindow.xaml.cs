@@ -79,8 +79,10 @@ public sealed partial class ToastNotificationWindow : Window
         MessageArea.MaxHeight = Math.Clamp(area.Height / scale - 200, 80, 280);
         RootCard.Measure(new Windows.Foundation.Size(width / scale, double.PositiveInfinity));
         int height = Math.Min((int)Math.Ceiling(RootCard.DesiredSize.Height * scale), area.Height - 2 * gap);
-        AppWindow.MoveAndResize(new RectInt32(area.X + area.Width - gap - width,
-            area.Y + area.Height - gap - height, width, height), display);
+        var outer = display.OuterBounds;
+        int relX = area.X - outer.X + area.Width - gap - width;
+        int relY = area.Y - outer.Y + area.Height - gap - height;
+        AppWindow.MoveAndResize(new RectInt32(relX, relY, width, height), display);
     }
 
     public void ShowWithoutActivation()

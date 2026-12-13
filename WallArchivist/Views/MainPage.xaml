@@ -146,6 +146,7 @@
                                             <MenuFlyoutItem Text="{StaticResource Text_ViewOrEditRules}" Click="ClassificationEdit_Click" ToolTipService.ToolTip="{StaticResource Text_OpenTheCurrentRulesToViewOr}" />
                                             <MenuFlyoutItem Text="{StaticResource Text_CommunityCatalogUpdate}" Click="CommunityCatalogUpdate_Click" ToolTipService.ToolTip="{StaticResource Text_CheckAndUpdateReadOnlyCommunityTags}" />
                                             <MenuFlyoutItem x:Name="ClassificationRestoreHiddenAction" Text="{StaticResource Text_RestoreHiddenCategories}" IsEnabled="False" Click="ClassificationRestoreHidden_Click" ToolTipService.ToolTip="{StaticResource Text_ChooseHiddenFoldersToShowAgain}" />
+                                            <MenuFlyoutItem x:Name="UndoLastEditAction" Text="{StaticResource Text_UndoLastEdit}" IsEnabled="False" Click="UndoLastEdit_Click" ToolTipService.ToolTip="{StaticResource Text_UndoRecentTagGroupR18OrHideEdit}" />
                                             <MenuFlyoutSeparator />
                                             <MenuFlyoutSubItem Text="{StaticResource Text_AIAndRules}">
                                                 <MenuFlyoutItem Text="{StaticResource Text_ImportClassificationRules}" Click="ClassificationImport_Click" ToolTipService.ToolTip="{StaticResource Text_ChooseARulesJSONFileAndReview}" />
@@ -163,10 +164,13 @@
                                             <MenuFlyoutSubItem Text="{StaticResource Text_Backup}">
                                                 <MenuFlyoutItem Text="{StaticResource Text_ExportConfigurationBackup}" Click="LibraryBackupExport_Click" ToolTipService.ToolTip="{StaticResource Text_SaveRulesFolderSettingsAndPreferencesTo}" />
                                                 <MenuFlyoutItem Text="{StaticResource Text_RestoreFromBackup}" Click="LibraryBackupRestore_Click" ToolTipService.ToolTip="{StaticResource Text_ChooseABackupAndReviewItBefore}" />
+                                                <MenuFlyoutSeparator />
+                                                <MenuFlyoutItem Text="{StaticResource Text_RollbackSnapshots}" Click="RollbackSnapshots_Click" ToolTipService.ToolTip="{StaticResource Text_RollbackPreviousRulesManualTagsCommunityOrAutoBackups}" />
                                             </MenuFlyoutSubItem>
                                             <MenuFlyoutSeparator />
                                             <MenuFlyoutItem x:Name="ClassificationAuthorsAction" Text="{StaticResource Text_FetchWorkshopAuthorsFromSteam}" Click="ClassificationAuthors_Click" ToolTipService.ToolTip="{StaticResource Text_FetchWorkshopAuthorsAndTagsFromSteam}" />
                                             <MenuFlyoutItem Text="{StaticResource Text_CompareSimilarWallpapers}" Click="SimilarWallpapers_Click" ToolTipService.ToolTip="{StaticResource Text_FindSimilarWallpaperPreviewsAndCompareThem}" />
+                                            <MenuFlyoutItem Text="{StaticResource Text_LibraryHealthInspector}" Click="LibraryHealth_Click" ToolTipService.ToolTip="{StaticResource Text_ScanCorruptProjectsMissingPreviewsOrphanConfigAndDiskUsage}" />
                                         </MenuFlyout>
                                     </Button.Flyout>
                                 </Button>
@@ -177,7 +181,8 @@
                                         <TextBlock Text="{StaticResource Text_Playlists}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
-                                <TextBlock x:Name="PlaybackStatusText" Margin="40,0,6,2" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                                <TextBlock x:Name="PlaybackStatusText" Margin="40,0,6,2" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" TextTrimming="CharacterEllipsis" Visibility="Collapsed"
+                                           Tapped="PlaybackStatusText_Tapped" ContextRequested="PlaybackStatusText_ContextRequested" />
                             </StackPanel>
                         </ScrollViewer>
                         <StackPanel Grid.Row="2" Spacing="2" Margin="0,6,0,12">
@@ -207,20 +212,34 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
                         <Grid x:Name="Sky" Grid.RowSpan="3" VerticalAlignment="Top" IsHitTestVisible="False">
-                            <Border x:Name="ArtHost" />
-                            <Grid x:Name="GlassLens" IsHitTestVisible="False" />
-                            <Border x:Name="SkyShade">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                        <GradientStop Color="#B0040C1A" Offset="0" />
-                                        <GradientStop Color="#30040C1A" Offset="0.43" />
-                                        <GradientStop Color="#00040C1A" Offset="0.77" />
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                            </Border>
+                            <Grid x:Name="BannerLayer">
+                                <Grid x:Name="BannerSource">
+                                    <Border x:Name="ArtHost" />
+                                    <Grid x:Name="GlassLens" IsHitTestVisible="False" />
+                                    <Border x:Name="SkyShade">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                <GradientStop Color="#B0040C1A" Offset="0" />
+                                                <GradientStop Color="#30040C1A" Offset="0.43" />
+                                                <GradientStop Color="#00040C1A" Offset="0.77" />
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                    </Border>
+                                </Grid>
+                            </Grid>
+                            <Grid x:Name="BannerBlend" />
                             <Border x:Name="Horizon" VerticalAlignment="Bottom" Height="100" />
                         </Grid>
                         <Border x:Name="WashTail" Grid.RowSpan="3" Height="72" VerticalAlignment="Top" IsHitTestVisible="False" />
+                        <Border x:Name="CaptionShade" IsHitTestVisible="False" Width="386" Height="100"
+                                HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed">
+                            <Border.Background>
+                                <RadialGradientBrush Center="0.87,0" GradientOrigin="0.87,0" RadiusX="0.85" RadiusY="1">
+                                    <GradientStop Color="#7D06101E" Offset="0" />
+                                    <GradientStop Color="#0006101E" Offset="1" />
+                                </RadialGradientBrush>
+                            </Border.Background>
+                        </Border>
                         <Grid x:Name="Masthead" ColumnSpacing="10" Padding="22,12" Height="132">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -240,7 +259,7 @@
                                         AutomationProperties.Name="{StaticResource Text_Appearance}" ToolTipService.ToolTip="{StaticResource Text_Appearance}">
                                     <StackPanel Orientation="Horizontal" Spacing="7">
                                         <FontIcon Glyph="&#xE790;" FontSize="16" />
-                                        <TextBlock x:Name="ThemeName" FontSize="12" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="ThemeName" FontSize="12" MaxWidth="112" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                                 <Button x:Name="WindowModeButton" Style="{StaticResource SceneButton}" Click="WindowModeButton_Click">
@@ -255,6 +274,7 @@
                                 </Button>
                             </StackPanel>
                         </Grid>
+                        <Border x:Name="CaptionDrag" Background="Transparent" VerticalAlignment="Top" Height="48" Visibility="Collapsed" />
                         <Grid x:Name="CategoryBar" Grid.Row="1" Padding="20,4,20,8" ColumnSpacing="8"
                               SizeChanged="CategoryBar_SizeChanged" DoubleTapped="ClassificationNavigation_DoubleTapped">
                             <Grid.ColumnDefinitions>
@@ -296,6 +316,12 @@
                                                 <ToggleButton x:Name="MissingCharacterToggle" Content="{StaticResource Text_MissingCharacterTags}"
                                                               Click="MissingCharacterToggle_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                                                               ToolTipService.ToolTip="{StaticResource Text_ShowWallpapersWithAWorkTagAnd}" />
+                                                <ToggleButton x:Name="UnclassifiedOnlyToggle" Content="{StaticResource Text_UnclassifiedWorksOnly}"
+                                                              Click="UnclassifiedOnlyToggle_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                              ToolTipService.ToolTip="{StaticResource Text_ShowWallpapersWithoutAWorkTag}" />
+                                                <ToggleButton x:Name="WorkshopFavoritesToggle" Content="{StaticResource Text_WorkshopFavoritesOnly}"
+                                                              Click="WorkshopFavoritesToggle_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                              ToolTipService.ToolTip="{StaticResource Text_FilterBySteamWorkshopFavorites}" />
                                                 <ToggleButton x:Name="SceneryModeToggle" Content="{StaticResource Text_GRatedSceneryOnly}"
                                                               HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                                                               Checked="SceneryModeToggle_Changed" Unchecked="SceneryModeToggle_Changed"
@@ -315,6 +341,12 @@
                                         </Flyout>
                                     </DropDownButton.Flyout>
                                 </DropDownButton>
+                                <Button x:Name="QuickRandomButton" Width="34" Height="34" Padding="0" CornerRadius="8"
+                                        Click="QuickRandomButton_Click" ContextRequested="QuickRandomButton_ContextRequested"
+                                        AutomationProperties.Name="{StaticResource Text_RandomPickFromFilter}"
+                                        ToolTipService.ToolTip="{StaticResource Text_RandomPickOrTemporarySlideshowTip}">
+                                    <FontIcon Glyph="&#xE8B1;" FontSize="15" />
+                                </Button>
                                 <Button x:Name="GallerySortButton" Height="34" Padding="8,0" CornerRadius="8"
                                         Click="GallerySortButton_Click" AutomationProperties.Name="{StaticResource Text_Sort}"
                                         ToolTipService.ToolTip="{StaticResource Text_SortByFolderSizeNameOrSteam}">
@@ -347,7 +379,13 @@
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
 
-                            <Border x:Name="CommunityUpdateBanner" Grid.Row="0" Visibility="Collapsed" Margin="16,6,16,2"
+                            <StackPanel Grid.Row="0">
+                            <InfoBar x:Name="FollowNotice" IsOpen="False" Severity="Warning" Margin="16,4,16,4">
+                                <InfoBar.ActionButton>
+                                    <Button x:Name="FollowFixButton" Click="FollowFix_Click" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
+                            <Border x:Name="CommunityUpdateBanner" Visibility="Collapsed" Margin="16,6,16,2"
                                     Background="{ThemeResource SurfaceBrush}" BorderBrush="{ThemeResource PrimaryBrush}"
                                     BorderThickness="1" CornerRadius="8" Padding="12,8">
                                 <Grid ColumnSpacing="10">
@@ -365,6 +403,7 @@
                                     </StackPanel>
                                 </Grid>
                             </Border>
+                            </StackPanel>
 
                             <Border x:Name="ClassificationPanel" Grid.Row="1" Visibility="Collapsed" Margin="16,0,16,6"
                                     BorderBrush="{ThemeResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,5,0,6"

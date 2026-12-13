@@ -52,8 +52,23 @@ namespace WallArchivist
             SetDockPreviewsPaused(true);
         }
 
+        private bool _previewsPaused;
+
+        internal static void ReclaimMemory(bool compactLoh, bool trimWorkingSet)
+        {
+            if (compactLoh)
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: compactLoh);
+            GC.WaitForPendingFinalizers();
+            if (compactLoh)
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: compactLoh);
+            if (trimWorkingSet) _ = EmptyWorkingSet(GetCurrentProcess());
+        }
+
         private void SetDockPreviewsPaused(bool paused)
         {
+            _previewsPaused = paused;
             if (window.Content is Frame { Content: MainPage page })
             {
                 page.SetWallpaperPreviewsPaused(paused);
@@ -66,8 +81,12 @@ namespace WallArchivist
                 _dockMemoryReleaseTimer = window.DispatcherQueue.CreateTimer();
                 _dockMemoryReleaseTimer.IsRepeating = false;
                 _dockMemoryReleaseTimer.Interval = TimeSpan.FromSeconds(2);
-                // Let Windows make inactive sidebar pages available to a foreground application.
-                _dockMemoryReleaseTimer.Tick += (_, _) => _ = EmptyWorkingSet(GetCurrentProcess());
+                // Reclaim finalized native WIC/D2D/DComp RCWs and compact LOH before trimming working set.
+                _dockMemoryReleaseTimer.Tick += (_, _) =>
+                {
+                    if (_previewsPaused && !_cleanedUp)
+                        _ = Task.Run(() => ReclaimMemory(compactLoh: true, trimWorkingSet: true));
+                };
             }
             _dockMemoryReleaseTimer.Start();
         }
@@ -209,6 +228,11 @@ namespace WallArchivist
             _ = rootFrame.Navigate(typeof(MainPage), e.Arguments);
             window.Activate();
             window.AppWindow.Title = window.Title;
+            // WinUI needs a connected root before attaching the desktop composition target.
+            window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                if (!_cleanedUp) ThemeService.Active.StartBackdrop();
+            });
         }
 
         internal void ChangeLanguage(bool english)
@@ -266,6 +290,12 @@ namespace WallArchivist
                 try
                 {
                     _autoHideService?.Stop();
+                    if (_windowMode == WindowMode.Windowed && mode != WindowMode.Windowed && window.ExtendsContentIntoTitleBar)
+                    {
+                        window.SetTitleBar(null);
+                        window.ExtendsContentIntoTitleBar = false;
+                        window.AppWindow.TitleBar.ResetToDefault();
+                    }
                     if (_windowMode == WindowMode.Dock && mode != WindowMode.Dock) WindowChrome.SetFrameless(window, false);
                     if (mode != WindowMode.Dock && _windowMode == WindowMode.Dock
                         && window.AppWindow.Presenter is OverlappedPresenter dockPresenter)
@@ -305,7 +335,12 @@ namespace WallArchivist
         {
             if (!_switchingWindowMode && !_cleanedUp && window.Content is Frame { Content: MainPage } &&
                 (args.DidPresenterChange || args.DidSizeChange || args.DidVisibilityChange))
-                ThemeService.Active.PauseGlass(!sender.IsVisible || sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized });
+            {
+                bool inactive = !sender.IsVisible || sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+                ThemeService.Active.PauseGlass(inactive);
+                if (!IsDockMode && inactive != _previewsPaused)
+                    SetDockPreviewsPaused(inactive);
+            }
             if (!_switchingWindowMode && (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange))
                 RememberWindowPlacement();
         }
@@ -333,7 +368,11 @@ namespace WallArchivist
         {
             var area = DisplayArea.GetFromWindowId(window.AppWindow.Id, DisplayAreaFallback.Nearest);
             var screen = area.WorkArea;
-            int width = Math.Min(screen.Width, (int)Math.Round(360 * WindowScale()));
+            var origin = area.OuterBounds;
+            var dock = WindowPlacementMath.DockRelative(
+                new(screen.X, screen.Y, screen.Width, screen.Height),
+                new(origin.X, origin.Y, origin.Width, origin.Height),
+                (int)Math.Round(360 * WindowScale()));
             var presenter = OverlappedPresenter.Create();
             presenter.IsMinimizable = false;
             presenter.IsMaximizable = false;
@@ -342,7 +381,7 @@ namespace WallArchivist
             presenter.SetBorderAndTitleBar(false, false);
             window.AppWindow.SetPresenter(presenter);
             WindowChrome.SetFrameless(window, true);
-            window.AppWindow.MoveAndResize(new RectInt32(screen.X + screen.Width - width, screen.Y, width, screen.Height), area);
+            window.AppWindow.MoveAndResize(new RectInt32(dock.X, dock.Y, dock.Width, dock.Height), area);
             window.AppWindow.IsShownInSwitchers = false;
             window.Title = UiText.Format($"{AppIdentity.Name} · 分类侧栏");
         }
@@ -355,23 +394,25 @@ namespace WallArchivist
             var screen = area.WorkArea;
             var origin = area.OuterBounds;
             double scale = WindowScale();
-            int width = Math.Min(screen.Width, _normalWindowBounds?.Width ?? (int)Math.Round(1176 * scale));
-            int height = Math.Min(screen.Height, _normalWindowBounds?.Height ?? (int)Math.Round(816 * scale));
-            int x = _normalWindowBounds is { } bounds ? bounds.X - origin.X : screen.X + (screen.Width - width) / 2;
-            int y = _normalWindowBounds is { } placement ? placement.Y - origin.Y : screen.Y + (screen.Height - height) / 2;
-            x = Math.Clamp(x, screen.X, screen.X + screen.Width - width);
-            y = Math.Clamp(y, screen.Y, screen.Y + screen.Height - height);
+            var (relative, global) = WindowPlacementMath.Windowed(
+                new(screen.X, screen.Y, screen.Width, screen.Height),
+                new(origin.X, origin.Y, origin.Width, origin.Height),
+                _normalWindowBounds is { } b ? new WindowPlacementMath.Bounds(b.X, b.Y, b.Width, b.Height) : null,
+                (int)Math.Round(1176 * scale),
+                (int)Math.Round(816 * scale));
             window.AppWindow.SetPresenter(AppWindowPresenterKind.Default);
             var presenter = window.AppWindow.Presenter as OverlappedPresenter;
             presenter?.SetBorderAndTitleBar(true, true);
-            window.SetTitleBar(null);
-            window.ExtendsContentIntoTitleBar = false;
-            if (AppWindowTitleBar.IsCustomizationSupported()) window.AppWindow.TitleBar.ResetToDefault();
+            if (AppWindowTitleBar.IsCustomizationSupported())
+            {
+                window.ExtendsContentIntoTitleBar = true;
+                window.AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+            }
             if (presenter is { State: not OverlappedPresenterState.Restored }) presenter.Restore();
             window.AppWindow.IsShownInSwitchers = true;
             window.Title = AppIdentity.Name;
-            window.AppWindow.MoveAndResize(new RectInt32(x, y, width, height), area);
-            _normalWindowBounds = new RectInt32(x + origin.X, y + origin.Y, width, height);
+            window.AppWindow.MoveAndResize(new RectInt32(relative.X, relative.Y, relative.Width, relative.Height), area);
+            _normalWindowBounds = new RectInt32(global.X, global.Y, global.Width, global.Height);
             if (_windowedMaximized) presenter?.Maximize();
         }
 
@@ -403,6 +444,7 @@ namespace WallArchivist
             _dockMemoryReleaseTimer?.Stop();
 
             // Clean up tray icon service
+            if (window.Content is Frame { Content: MainPage page }) page.StopFollowingWallpaper();
             if (_windowMode == WindowMode.Dock) WindowChrome.SetFrameless(window, false);
             _trayIconService?.Dispose();
 
@@ -419,32 +461,31 @@ namespace WallArchivist
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool EmptyWorkingSet(nint process);
 
-        private void App_UnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+        private static void WriteCrashLog(string fileName, string content)
         {
-            try
+            foreach (string directory in new[] { AppContext.BaseDirectory, LocalDataPaths.ProfileDirectory, System.IO.Path.GetTempPath() })
             {
-                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "CrashLog_UnhandledException.txt"), e.Exception.ToString());
+                if (string.IsNullOrWhiteSpace(directory)) continue;
+                try
+                {
+                    System.IO.Directory.CreateDirectory(directory);
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(directory, fileName), content);
+                    return;
+                }
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Crash log write failed in {directory}: {ex.Message}");
+                }
             }
-            catch { }
         }
 
-        private void CurrentDomain_UnhandledException(object sender, System.UnhandledExceptionEventArgs e)
-        {
-            try
-            {
-                var ex = e.ExceptionObject as Exception;
-                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "CrashLog_CurrentDomain.txt"), ex?.ToString() ?? "null");
-            }
-            catch { }
-        }
+        private void App_UnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e) =>
+            WriteCrashLog("CrashLog_UnhandledException.txt", e.Exception.ToString());
 
-        private void TaskScheduler_UnobservedTaskException(object sender, System.Threading.Tasks.UnobservedTaskExceptionEventArgs e)
-        {
-            try
-            {
-                System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "CrashLog_TaskScheduler.txt"), e.Exception.ToString());
-            }
-            catch { }
-        }
+        private void CurrentDomain_UnhandledException(object sender, System.UnhandledExceptionEventArgs e) =>
+            WriteCrashLog("CrashLog_CurrentDomain.txt", (e.ExceptionObject as Exception)?.ToString() ?? "null");
+
+        private void TaskScheduler_UnobservedTaskException(object sender, System.Threading.Tasks.UnobservedTaskExceptionEventArgs e) =>
+            WriteCrashLog("CrashLog_TaskScheduler.txt", e.Exception.ToString());
     }
 }

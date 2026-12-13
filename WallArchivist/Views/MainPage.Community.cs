@@ -41,6 +41,7 @@ public sealed partial class MainPage
         _communityBannerUpdating = true;
         CommunityUpdateBannerApplyButton.IsEnabled = false;
         CommunityUpdateBannerDismissButton.IsEnabled = false;
+        string previousBannerText = CommunityUpdateBannerText.Text;
         try
         {
             using var cts = new CancellationTokenSource();
@@ -54,6 +55,7 @@ public sealed partial class MainPage
         }
         catch (Exception ex) when (IsClassificationError(ex) || ex is HttpRequestException or InvalidOperationException or COMException)
         {
+            CommunityUpdateBannerText.Text = previousBannerText;
             ShowClassificationNotice(UiText.Format($"社区分类库操作失败。{ex.Message}"));
         }
         finally
@@ -185,12 +187,8 @@ public sealed partial class MainPage
                 InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
                 var file = await picker.PickSingleFileAsync();
                 if (file is null) return;
-                var (_, updatedStatus, merged) = await ViewModel.ImportCommunityCatalogFileAsync(file.Path);
-                CommunityUpdateBanner.Visibility = Visibility.Collapsed;
-                UpdateUI();
-                ShowClassificationNotice(merged
-                    ? UiText.Format($"已增量合入社区分类库（现有 {updatedStatus.WorkCount:N0} 作品、{updatedStatus.ItemCount:N0} 条壁纸标签，命中当前库 {updatedStatus.LocalItemHitCount:N0} 张）。")
-                    : UiText.Format($"已加载本地社区分类包（{updatedStatus.WorkCount:N0} 作品、{updatedStatus.ItemCount:N0} 条壁纸标签，命中当前库 {updatedStatus.LocalItemHitCount:N0} 张）。"));
+                var inspection = await ViewModel.InspectCommunityFileAsync(file.Path);
+                await ConfirmAndApplyCommunityInspectionAsync(inspection, "file");
                 return;
             }
 
@@ -288,20 +286,31 @@ public sealed partial class MainPage
         using var cts = new CancellationTokenSource();
         ShowClassificationNotice(UiText.Get("正在解析剪贴板中的社区分类内容…"));
         var inspection = await ViewModel.InspectCommunityClipboardAsync(rawText, forceDirect, cts.Token);
+        await ConfirmAndApplyCommunityInspectionAsync(inspection, "clipboard");
+    }
+
+    private async Task ConfirmAndApplyCommunityInspectionAsync(CommunityClipboardInspection inspection, string sourceCode)
+    {
+        if (XamlRoot is null) return;
         var stats = CommunityClassification.CountStats(inspection.Rules);
+        var impact = await Task.Run(() => ViewModel.PreviewCommunityImpact(inspection.Rules, inspection.RecommendMerge));
 
         string modeHint = inspection.RecommendMerge
             ? UiText.Get("建议选「增量合入社区层」，保留现有全部社区标签并只补充本次内容（不碰个人规则与手动标签）。")
             : UiText.Get("建议选「整包覆盖社区层」，用最新完整包干净替换旧社区缓存（不碰个人规则与手动标签）。");
 
+        string previewText = UiText.Format($"解析通过：含 {stats.Works:N0} 个作品词条、{stats.Characters:N0} 个角色词条、{stats.Scenery:N0} 个景色词条、{stats.Items:N0} 条壁纸标签。\n{modeHint}")
+            + "\n\n" + impact.FormatReadableSummary();
+
         var confirmDialog = new ContentDialog
         {
             Title = UiText.Format($"识别到{inspection.SourceKindLabel}"),
             XamlRoot = XamlRoot,
-            Content = new TextBlock
+            Content = new ScrollViewer
             {
-                Text = UiText.Format($"解析通过：含 {stats.Works:N0} 个作品词条、{stats.Characters:N0} 个角色词条、{stats.Scenery:N0} 个景色词条、{stats.Items:N0} 条壁纸标签。\n{modeHint}"),
-                TextWrapping = TextWrapping.Wrap
+                MaxHeight = 360,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = new TextBlock { Text = previewText, TextWrapping = TextWrapping.Wrap }
             },
             PrimaryButtonText = inspection.RecommendMerge ? UiText.Get("增量合入社区层（推荐）") : UiText.Get("整包覆盖社区层（推荐）"),
             SecondaryButtonText = inspection.RecommendMerge ? UiText.Get("整包覆盖社区层") : UiText.Get("增量合入社区层"),
@@ -322,12 +331,14 @@ public sealed partial class MainPage
             inspection.Rules,
             mergeIntoExisting: mergeMode,
             inspection.VersionLabel,
-            "clipboard");
+            sourceCode);
         CommunityUpdateBanner.Visibility = Visibility.Collapsed;
         UpdateUI();
         ShowClassificationNotice(mergeMode
             ? UiText.Format($"已增量合入社区分类库（现有 {updatedStatus.WorkCount:N0} 作品、{updatedStatus.ItemCount:N0} 条壁纸标签，命中当前库 {updatedStatus.LocalItemHitCount:N0} 张）。")
-            : UiText.Format($"已覆盖更新社区分类库（{updatedStatus.WorkCount:N0} 作品、{updatedStatus.ItemCount:N0} 条壁纸标签，命中当前库 {updatedStatus.LocalItemHitCount:N0} 张）。"));
+            : sourceCode == "file"
+                ? UiText.Format($"已加载本地社区分类包（{updatedStatus.WorkCount:N0} 作品、{updatedStatus.ItemCount:N0} 条壁纸标签，命中当前库 {updatedStatus.LocalItemHitCount:N0} 张）。")
+                : UiText.Format($"已覆盖更新社区分类库（{updatedStatus.WorkCount:N0} 作品、{updatedStatus.ItemCount:N0} 条壁纸标签，命中当前库 {updatedStatus.LocalItemHitCount:N0} 张）。"));
     }
 
     private async void CommunityExportSubmission_Click(object sender, RoutedEventArgs e)

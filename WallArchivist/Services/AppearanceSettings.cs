@@ -81,6 +81,7 @@ internal sealed record AppearanceSettings
     public string? Accent { get; init; }
     public string? Background { get; init; }
     public bool LowMemory { get; init; }
+    public bool FollowWallpaper { get; init; } = true;
     public bool RotateMature { get; init; }
     public bool RotateUnknown { get; init; }
     public bool RotateCovers { get; init; } = true;
@@ -89,8 +90,8 @@ internal sealed record AppearanceSettings
     public bool CompactHeader { get; init; }
     public bool FillPreviews { get; init; } = true;
     internal SceneTheme Theme => SceneTheme.Find(Scene);
-    internal int CacheCapacity => LowMemory ? 48 : 240;
-    internal int DecodeHeight => LowMemory ? 128 : 224;
+    internal int CacheCapacity => LowMemory ? 36 : 128;
+    internal int DecodeHeight => LowMemory ? 128 : 200;
     internal bool CanRotate => RotateCovers && !LowMemory;
 
     internal static string? Hex(string? value)
@@ -117,19 +118,28 @@ internal sealed record AppearanceSettings
         Texture = Math.Clamp(Texture, 0, 100), Accent = Hex(Accent), Background = Hex(Background), IntervalSeconds = Math.Clamp(IntervalSeconds, 5, 120)
     };
 
+    private const int MaxAppearanceBytes = 1 * 1024 * 1024;
+
     internal static AppearanceSettings Read(string directory)
     {
+        string path = Path.Combine(directory, FileName);
+        if (!File.Exists(path)) return new();
         try
         {
-            var json = File.ReadAllText(Path.Combine(directory, FileName));
-            var prefs = JsonSerializer.Deserialize<AppearanceSettings>(json, ClassificationRules.JsonOptions)?.Normalize() ?? new();
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length == 0 || stream.Length > MaxAppearanceBytes)
+                throw new InvalidDataException($"Appearance file size out of range: {stream.Length}");
+            using var reader = new StreamReader(stream);
+            var prefs = JsonSerializer.Deserialize<AppearanceSettings>(reader.ReadToEnd(), ClassificationRules.JsonOptions)?.Normalize()
+                ?? throw new InvalidDataException("Appearance JSON deserialized to null.");
             if (prefs.ArtworkId is { } id && !File.Exists(ArtworkPath(directory, id)))
                 prefs = prefs with { ArtworkId = null, Scene = prefs.Personal ? SceneTheme.DefaultId : prefs.Scene };
             if (prefs.Icon is { } icon && !icon.Exists(directory)) prefs = prefs with { Icon = null };
             return prefs;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or NotSupportedException)
         {
+            System.Diagnostics.Debug.WriteLine($"Could not read appearance settings {path}: {ex.Message}");
             return new();
         }
     }

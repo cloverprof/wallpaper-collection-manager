@@ -19,6 +19,7 @@ public sealed partial class MainPage
         try
         {
             int added = await ViewModel.CheckNewSubscriptionsAsync();
+            if (added > 0) _subscriptionTimesReadAt = default;
             message = added == 0 ? UiText.Get("没有新订阅的壁纸。") : UiText.Format($"已将 {added:N0} 张新壁纸加入待确认分类。");
         }
         catch (Exception error) when (IsClassificationError(error) || error is InvalidOperationException)

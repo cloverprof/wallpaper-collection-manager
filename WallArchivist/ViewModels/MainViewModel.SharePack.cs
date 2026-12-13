@@ -91,8 +91,12 @@ public partial class MainViewModel
     internal WallpaperInfo[] AllLibraryWallpapersInFolder(FacetKey[] folderPath)
     {
         if (folderPath.Length == 0 || _classificationIndex is null) return _wallpapers.ToArray();
+        var indexed = folderPath.Where(f => f.Kind != FacetKind.Preference).ToArray();
+        var preferences = folderPath.Where(f => f.Kind == FacetKind.Preference).ToArray();
         return _wallpapers
-            .Where(w => w.ProjectJsonPath is { Length: > 0 } path && _classificationIndex.Matches(path, folderPath))
+            .Where(w => w.ProjectJsonPath is { Length: > 0 } path
+                && (indexed.Length == 0 || _classificationIndex.Matches(path, indexed))
+                && (preferences.Length == 0 || MatchesPreferences(w, preferences)))
             .ToArray();
     }
 

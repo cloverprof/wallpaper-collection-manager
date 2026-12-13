@@ -71,6 +71,8 @@ public sealed partial class WallpaperSetsView : UserControl
     internal void ReloadFromDisk()
     {
         _loaded = false;
+        _folderId = null;
+        _page = Page.Directory;
         Open();
     }
 
@@ -185,7 +187,12 @@ public sealed partial class WallpaperSetsView : UserControl
         PickWallpapersButton.IsEnabled = ChooseImportButton.IsEnabled = !_model.IsLoading && _library.Count > 0;
 
         var folders = _store.Children(_folderId).OrderBy(folder => folder.Name, StringComparer.CurrentCultureIgnoreCase)
-            .Select(folder => new WallpaperSetRow(folder, UiText.Format($"{_store.Children(folder.Id).Count():N0} 个子文件夹 · {folder.Wallpapers.Length:N0} 张壁纸")));
+            .Select(folder =>
+            {
+                int visibleCount = folder.Wallpapers.Count(item =>
+                    !_library.TryGetValue(item.Key, out var wp) || _model.MatchesContentRating(wp));
+                return new WallpaperSetRow(folder, UiText.Format($"{_store.Children(folder.Id).Count():N0} 个子文件夹 · {visibleCount:N0} 张壁纸"));
+            });
         var items = _folderId is { } id ? _store.Get(id).Wallpapers : [];
         var wallpapers = items.Select(item => new WallpaperSetRow(item, _library.GetValueOrDefault(item.Key)))
             .Where(row => row.Wallpaper is null || _model.MatchesContentRating(row.Wallpaper));
@@ -538,8 +545,24 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private void Thumbnail_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args) => RefreshThumbnail((Image)sender);
 
-    private void RefreshThumbnail(Image image) =>
-        image.Source = _imageCache?.GetThumbnail((image.DataContext as WallpaperSetRow)?.Wallpaper?.PreviewPath);
+    private async void RefreshThumbnail(Image image)
+    {
+        var row = image.DataContext as WallpaperSetRow;
+        string? path = row?.Wallpaper?.PreviewPath;
+        if (_imageCache is null || _imageCache.IsPaused || string.IsNullOrWhiteSpace(path))
+        {
+            image.Source = null;
+            return;
+        }
+        var immediate = _imageCache.GetThumbnail(path);
+        image.Source = immediate;
+        if (immediate is null && Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
+        {
+            var asyncThumb = await _imageCache.GetThumbnailAsync(path);
+            if (ReferenceEquals(image.DataContext, row) && !_imageCache.IsPaused)
+                image.Source = asyncThumb;
+        }
+    }
 
     internal void RefreshThumbnails()
     {

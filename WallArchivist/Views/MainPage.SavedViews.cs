@@ -92,6 +92,8 @@ public sealed partial class MainPage
         _applyingSavedGalleryView = true;
         try
         {
+            if (_showingPendingReviews) SetPendingReviewsVisible(false);
+            if (WallpaperSetsToggle.IsChecked == true) SetWallpaperSetsOpen(false);
             ViewModel.SaveGallerySortRules(view.SortRules);
             _folderPath.RestoreGroupings(view.Groupings);
             _folderPath.RestoreFolders(view.ClassificationOpen ? view.Folders : []);
@@ -108,6 +110,7 @@ public sealed partial class MainPage
             _showFolderWallpapers = view.ShowWallpapers;
             UpdateClassificationNavigation();
             ClassificationFolderSearch.Text = view.FolderSearch;
+            UpdateToolbarLayout();
             UpdateUI(resetScroll: true);
         }
         catch (Exception error) when (IsBatchError(error)) { ShowToastNotification(UiText.Get("打开视图失败"), error.Message); }

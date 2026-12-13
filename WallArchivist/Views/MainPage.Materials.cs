@@ -10,9 +10,15 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
-    private readonly List<(CompositionVisualSurface Surface, SpriteVisual Sprite)> _rims = [];
+    private readonly List<(CompositionVisualSurface Surface, CompositionSurfaceBrush Brush, SpriteVisual Sprite)> _rims = [];
     private ContainerVisual? _rimRoot;
     private int _bend;
+    private CompositionVisualSurface? _bannerSurface;
+    private CompositionSurfaceBrush? _bannerSourceBrush;
+    private CompositionLinearGradientBrush? _bannerGradient;
+    private CompositionMaskBrush? _bannerMask;
+    private SpriteVisual? _bannerVisual;
+    private bool _glassCaption;
 
     private static LinearGradientBrush Glaze(Color color, bool diagonal, params (double Offset, int Alpha)[] stops)
     {
@@ -20,6 +26,33 @@ public sealed partial class MainPage
         foreach (var (offset, alpha) in stops)
             brush.GradientStops.Add(new GradientStop { Offset = offset, Color = Color.FromArgb((byte)alpha, color.R, color.G, color.B) });
         return brush;
+    }
+
+    internal void ReleaseBackdropComposition()
+    {
+        if (_bannerVisual is not null)
+        {
+            ElementCompositionPreview.SetElementChildVisual(BannerBlend, null);
+            _bannerVisual.Dispose();
+            _bannerMask?.Dispose();
+            _bannerGradient?.Dispose();
+            _bannerSourceBrush?.Dispose();
+            _bannerSurface?.Dispose();
+            _bannerVisual = null;
+            _bannerMask = null;
+            _bannerGradient = null;
+            _bannerSourceBrush = null;
+            _bannerSurface = null;
+        }
+        if (_rimRoot is not null)
+        {
+            ElementCompositionPreview.SetElementChildVisual(GlassLens, null);
+            _rimRoot.Children.RemoveAll();
+            foreach (var (surface, brush, sprite) in _rims) { sprite.Dispose(); brush.Dispose(); surface.Dispose(); }
+            _rimRoot.Dispose();
+            _rimRoot = null;
+            _rims.Clear();
+        }
     }
 
     private void PaintWindow(ThemeService theme)
@@ -54,8 +87,68 @@ public sealed partial class MainPage
         }
         else SearchBox.BorderBrush = ThemeService.Brush("BorderBrush");
         // Extend the bottom of the horizontal image into the translucent part of the window.
-        WashTail.Background = theme.Translucent ? Glaze(bg, false, (0,255), (.32,132), (.74,21), (1,0)) : null;
+        bool extended = App.Current.MainWindow.ExtendsContentIntoTitleBar;
+        CaptionShade.Visibility = extended && theme.ShowScene ? Visibility.Visible : Visibility.Collapsed;
+        WashTail.Background = theme.Translucent ? Glaze(bg, false, (0,112), (.32,50), (.74,9), (1,0)) : null;
+        if (theme.Translucent)
+            Horizon.Background = Glaze(bg, false, (0,0), (.42,61), (.68,96), (1,112));
+        LayoutBanner();
         LayoutRims();
+    }
+
+    // Mask the composed scene, including its grain and refraction. The top and bottom
+    // reveal the real window material instead of fading to an opaque background color.
+    private void LayoutBanner()
+    {
+        var theme = ThemeService.Active;
+        bool blend = theme.ShowScene && theme.Translucent;
+        bool caption = App.Current.MainWindow.ExtendsContentIntoTitleBar;
+        if (_bannerVisual is not null && (!blend || caption != _glassCaption))
+        {
+            ElementCompositionPreview.SetElementChildVisual(BannerBlend, null);
+            _bannerVisual.Dispose();
+            _bannerMask?.Dispose();
+            _bannerGradient?.Dispose();
+            _bannerSourceBrush?.Dispose();
+            _bannerSurface?.Dispose();
+            _bannerVisual = null;
+            _bannerMask = null;
+            _bannerGradient = null;
+            _bannerSourceBrush = null;
+            _bannerSurface = null;
+        }
+        // Zero XAML opacity culls the source subtree before Composition can sample it.
+        ElementCompositionPreview.GetElementVisual(BannerLayer).Opacity = blend ? 0 : 1;
+        if (!blend) return;
+        if (_bannerVisual is null)
+        {
+            _glassCaption = caption;
+            var source = ElementCompositionPreview.GetElementVisual(BannerSource);
+            var compositor = source.Compositor;
+            _bannerSurface = compositor.CreateVisualSurface();
+            _bannerSurface.SourceVisual = source;
+            _bannerGradient = compositor.CreateLinearGradientBrush();
+            _bannerGradient.StartPoint = new(.5f, 0);
+            _bannerGradient.EndPoint = new(.5f, 1);
+            void Stop(float position, byte alpha) => _bannerGradient.ColorStops.Add(
+                compositor.CreateColorGradientStop(position, Color.FromArgb(alpha, 255, 255, 255)));
+            Stop(0, caption ? (byte)48 : (byte)255);
+            if (caption) { Stop(.10f, 100); Stop(.29f, 246); }
+            Stop(.45f, 255);
+            Stop(.61f, 239);
+            Stop(.77f, 125);
+            Stop(.94f, 9);
+            Stop(1, 0);
+            _bannerSourceBrush = compositor.CreateSurfaceBrush(_bannerSurface);
+            _bannerMask = compositor.CreateMaskBrush();
+            _bannerMask.Source = _bannerSourceBrush;
+            _bannerMask.Mask = _bannerGradient;
+            _bannerVisual = compositor.CreateSpriteVisual();
+            _bannerVisual.Brush = _bannerMask;
+            ElementCompositionPreview.SetElementChildVisual(BannerBlend, _bannerVisual);
+        }
+        var size = new Vector2((float)BannerSource.ActualWidth, (float)BannerSource.ActualHeight);
+        if (size.X > 0 && size.Y > 0) _bannerSurface!.SourceSize = _bannerVisual.Size = size;
     }
 
     // Use adjacent strips of the app's own wallpaper as the curved, refracting edge.
@@ -67,7 +160,7 @@ public sealed partial class MainPage
             if (_rimRoot is null) return;
             ElementCompositionPreview.SetElementChildVisual(GlassLens, null);
             _rimRoot.Children.RemoveAll();
-            foreach (var (surface, sprite) in _rims) { sprite.Dispose(); surface.Dispose(); }
+            foreach (var (surface, brush, sprite) in _rims) { sprite.Dispose(); brush.Dispose(); surface.Dispose(); }
             _rimRoot.Dispose();
             _rimRoot = null;
             _rims.Clear();
@@ -86,17 +179,18 @@ public sealed partial class MainPage
             {
                 var sample = compositor.CreateVisualSurface();
                 sample.SourceVisual = source;
+                var brush = compositor.CreateSurfaceBrush(sample);
                 var pane = compositor.CreateSpriteVisual();
-                pane.Brush = compositor.CreateSurfaceBrush(sample);
+                pane.Brush = brush;
                 _rimRoot.Children.InsertAtTop(pane);
-                _rims.Add((sample, pane));
+                _rims.Add((sample, brush, pane));
             }
         }
         float wide = 3 + 11 * _bend / 100f;
         float width = wide / bands;
         for (int i = 0; i < _rims.Count; i++)
         {
-            var (surface, sprite) = _rims[i];
+            var (surface, _, sprite) = _rims[i];
             float x = width * (i % bands);
             float distance = 1 - x / wide;
             float shift = distance * distance * wide * 1.32f;

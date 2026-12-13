@@ -15,6 +15,8 @@ internal sealed class RailBackdrop
     private LoadedImageSurface? _surface;
     private IRandomAccessStream? _stream;
     private CompositionSurfaceBrush? _paint;
+    private CompositionLinearGradientBrush? _ramp;
+    private CompositionMaskBrush? _mask;
     private SpriteVisual? _sprite;
     private string? _key;
     private float _x, _y;
@@ -25,27 +27,42 @@ internal sealed class RailBackdrop
         host.SizeChanged += (_, _) => Layout();
     }
 
+    internal void Release()
+    {
+        ElementCompositionPreview.SetElementChildVisual(_host, null);
+        _sprite?.Dispose();
+        _sprite = null;
+        _mask?.Dispose();
+        _mask = null;
+        _ramp?.Dispose();
+        _ramp = null;
+        _paint?.Dispose();
+        _paint = null;
+        _surface?.Dispose();
+        _surface = null;
+        _stream?.Dispose();
+        _stream = null;
+        _key = null;
+    }
+
     internal void Show(AppearanceSettings prefs, string? atlas, ThemeArtwork? draft, bool enabled)
     {
         string? key = enabled && prefs.RailVisible ? prefs.Personal ? prefs.ArtworkId : atlas : null;
         if (_key != key)
         {
-            ElementCompositionPreview.SetElementChildVisual(_host, null);
-            _sprite?.Dispose();
-            _sprite = null;
-            _paint?.Dispose();
-            _paint = null;
-            _surface?.Dispose();
-            _stream?.Dispose();
-            _stream = null;
-            _surface = null;
+            Release();
             _key = key;
             if (key is null) return;
-            var maxSize = new Windows.Foundation.Size(1200, 1200);
-            if (draft?.Id == key)
+            // RailArt is 221x192 DIPs; 512px max is >2x retina while using ~5.5x less memory than 1200px.
+            var maxSize = new Windows.Foundation.Size(512, 512);
+            if (draft?.Id == key && draft.Png is { } png)
             {
-                _stream = new MemoryStream(draft.Png, writable: false).AsRandomAccessStream();
+                _stream = new MemoryStream(png, writable: false).AsRandomAccessStream();
                 _surface = LoadedImageSurface.StartLoadFromStream(_stream, maxSize);
+            }
+            else if (draft?.Id == key && draft.SourcePath is { } srcPath)
+            {
+                _surface = LoadedImageSurface.StartLoadFromUri(new Uri(srcPath), maxSize);
             }
             else
             {
@@ -56,16 +73,16 @@ internal sealed class RailBackdrop
             var compositor = ElementCompositionPreview.GetElementVisual(_host).Compositor;
             _paint = compositor.CreateSurfaceBrush(_surface);
             _paint.Stretch = CompositionStretch.UniformToFill;
-            var ramp = compositor.CreateLinearGradientBrush();
-            ramp.StartPoint = new(.5f, 0);
-            ramp.EndPoint = new(.5f, 1);
-            foreach (var (pos, opacity) in new (float, byte)[] { (0,0), (.1f,1), (.32f,20), (.64f,69), (.8f,84), (1,53) })
-                ramp.ColorStops.Add(compositor.CreateColorGradientStop(pos, Color.FromArgb(opacity, 255, 255, 255)));
-            var mask = compositor.CreateMaskBrush();
-            mask.Source = _paint;
-            mask.Mask = ramp;
+            _ramp = compositor.CreateLinearGradientBrush();
+            _ramp.StartPoint = new(.5f, 0);
+            _ramp.EndPoint = new(.5f, 1);
+            foreach (var (pos, opacity) in new (float, byte)[] { (0, 0), (.1f, 1), (.32f, 20), (.64f, 69), (.8f, 84), (1, 53) })
+                _ramp.ColorStops.Add(compositor.CreateColorGradientStop(pos, Color.FromArgb(opacity, 255, 255, 255)));
+            _mask = compositor.CreateMaskBrush();
+            _mask.Source = _paint;
+            _mask.Mask = _ramp;
             _sprite = compositor.CreateSpriteVisual();
-            _sprite.Brush = mask;
+            _sprite.Brush = _mask;
             ElementCompositionPreview.SetElementChildVisual(_host, _sprite);
         }
         if (_paint is null) return;

@@ -54,7 +54,7 @@ internal sealed record AppIconArtwork(int Side, byte[] Pixels, BitmapImage Image
             System.Buffer.BlockCopy(pixels, ((top + y) * w + left) * 4, square,
                 (((side - height) / 2 + y) * side + (side - width) / 2) * 4, width * 4);
         var normalized = await ThemeArtwork.EncodeAsync(new WallpaperFrame(side, side, square));
-        return new(side, square, normalized.Image, normalized.Png);
+        return new(side, square, normalized.Image, normalized.Png!);
     }
 
     private static async Task<byte[]> EncodeAsync(byte[] pixels, int side, int size)

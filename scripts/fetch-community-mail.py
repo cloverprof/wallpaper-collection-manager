@@ -42,10 +42,13 @@ CHECKS_PROJECT = REPO_ROOT / "tests" / "WallArchivist.ClassificationChecks"
 
 MAX_EMAIL_BYTES = 12 * 1024 * 1024
 MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
+MAX_MIME_PARTS = 200
+SUBPROCESS_TIMEOUT_SECONDS = 120
 
 COMPACT_CODE_RE = re.compile(r"WALLARCHIVIST-(?:DELTA|PACK):v1:[A-Za-z0-9+/=\s]+", re.IGNORECASE)
 RFC822_SIZE_RE = re.compile(rb"RFC822\.SIZE\s+(\d+)", re.IGNORECASE)
 CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+VERSION_RE = re.compile(r"^[0-9A-Za-z._-]{1,48}$")
 
 
 def load_config(config_path: Path) -> dict[str, str | int]:
@@ -119,10 +122,16 @@ def connect_imap(cfg: dict[str, str | int]) -> imaplib.IMAP4_SSL:
     client = imaplib.IMAP4_SSL(str(cfg["imapHost"]), int(cfg["imapPort"]), ssl_context=ctx, timeout=20)
     client.login(str(cfg["email"]), str(cfg["authCode"]))
     # NetEase 163 requires RFC 2971 IMAP ID before SELECT INBOX.
-    contact = str(cfg["email"]).replace('"', "")
+    contact = sanitize_imap_contact(str(cfg["email"]))
     id_payload = f'("name" "WallArchivist" "version" "1.0" "vendor" "WallArchivist" "contact" "{contact}")'
     client._simple_command("ID", id_payload)
     return client
+
+
+def sanitize_imap_contact(value: str) -> str:
+    cleaned = CTRL_CHARS_RE.sub("", value or "")
+    cleaned = cleaned.replace("\\", "").replace('"', "").strip()
+    return cleaned[:128]
 
 
 def fetch_message_size(client: imaplib.IMAP4_SSL, uid_bytes: bytes) -> int | None:
@@ -168,8 +177,13 @@ def extract_candidate_payloads(msg: Message) -> list[tuple[str, str]]:
     """Return list of (source_label, raw_text) candidates from attachments or plain text body."""
     candidates: list[tuple[str, str]] = []
     text_bodies: list[str] = []
+    text_body_bytes = 0
+    part_count = 0
 
     for part in msg.walk():
+        part_count += 1
+        if part_count > MAX_MIME_PARTS:
+            raise ValueError(f"email exceeds maximum MIME part limit ({MAX_MIME_PARTS})")
         if part.is_multipart():
             continue
         disp = (part.get("Content-Disposition") or "").lower()
@@ -192,7 +206,10 @@ def extract_candidate_payloads(msg: Message) -> list[tuple[str, str]]:
                     raise ValueError("unrecognized classification attachment")
             continue
 
-        if ctype == "text/plain" and len(payload) <= MAX_PAYLOAD_BYTES:
+        if ctype == "text/plain":
+            if text_body_bytes + len(payload) > MAX_PAYLOAD_BYTES:
+                raise ValueError("combined text body exceeds payload size limit")
+            text_body_bytes += len(payload)
             charset = part.get_content_charset() or "utf-8"
             try:
                 text_bodies.append(payload.decode(charset, errors="replace"))
@@ -236,6 +253,9 @@ def main() -> int:
     parser.add_argument("--sync-assets", action="store_true", help="Also copy rebuilt community-classification.json to WallArchivist/Assets/ClassificationRules.json.")
     parser.add_argument("--version", type=str, default=None, help="Optional explicit version when --build is set.")
     args = parser.parse_args()
+
+    if args.version and not VERSION_RE.match(args.version):
+        raise ValueError("Invalid --version format (allowed: 1-48 chars of A-Za-z0-9._-).")
 
     cfg = load_config(args.config)
     dotnet, dotnet_env = find_dotnet()
@@ -330,7 +350,8 @@ def main() -> int:
                         f"Email submission ({label})",
                     ]
                     proc = subprocess.run(cmd, cwd=str(REPO_ROOT), env=dotnet_env, capture_output=True,
-                                          text=True, encoding="utf-8", errors="replace")
+                                          text=True, encoding="utf-8", errors="replace",
+                                          timeout=SUBPROCESS_TIMEOUT_SECONDS)
                     if proc.returncode == 0 and pending.exists():
                         pending.replace(out_path)
                         imported_files.append(out_path)
@@ -368,7 +389,8 @@ def main() -> int:
             ]
             if args.version:
                 build_cmd.extend(["--version", args.version])
-            proc = subprocess.run(build_cmd, cwd=str(REPO_ROOT), env=dotnet_env, check=False)
+            proc = subprocess.run(build_cmd, cwd=str(REPO_ROOT), env=dotnet_env, check=False,
+                                  timeout=SUBPROCESS_TIMEOUT_SECONDS)
             if proc.returncode != 0:
                 return proc.returncode
             if args.sync_assets:

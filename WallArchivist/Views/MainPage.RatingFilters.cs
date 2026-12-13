@@ -1,6 +1,7 @@
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 using Windows.System;
@@ -83,7 +84,7 @@ public sealed partial class MainPage
         if (enabled)
         {
             _searchBeforeSceneryMode = SearchBox.Text;
-            SetBatchMode(false, preserveFavoriteFilter: true);
+            SetBatchMode(false);
             if (WallpaperSetsToggle.IsChecked == true) SetWallpaperSetsOpen(false);
             SetPendingReviewsVisible(false);
             _foldersBeforeScenery = ClassificationPanel.Visibility == Visibility.Visible;
@@ -221,11 +222,15 @@ public sealed partial class MainPage
     private void SceneryShortcut_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
     {
         if (_editingSceneryShortcut || _editingClassification || _batchOperationRunning) return;
-        if ((int)sender.Key is < 112 or > 135 && XamlRoot is { } root
-            && FocusManager.GetFocusedElement(root) is DependencyObject focused
-            && FindParentOfType<TextBox>(focused) is not null) return;
+        if (XamlRoot is { } root)
+        {
+            if (VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not ToolTip)) return;
+            if ((int)sender.Key is < 112 or > 135
+                && FocusManager.GetFocusedElement(root) is DependencyObject focused
+                && FindParentOfType<TextBox>(focused) is not null) return;
+        }
         e.Handled = true;
-        SetGeneralSceneryOnly(true);
+        SetGeneralSceneryOnly(!ViewModel.GeneralSceneryOnly);
     }
 
     private static bool IsKeyDown(VirtualKey key) =>

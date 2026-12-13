@@ -130,7 +130,9 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
         new("Application", UiText.Get("应用"))
     ];
 
+    private const int MaxPreviewCacheCount = 80;
     private readonly Dictionary<ulong, BitmapImage> _previewCache = new();
+    private readonly Queue<ulong> _previewCacheOrder = new();
     private readonly SemaphoreSlim _previewGate = new(6);
     private readonly Dictionary<ulong, CardBinding> _cardBindings = new();
     private readonly HashSet<ulong> _selectedIds = new();
@@ -471,10 +473,15 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
     private void CleanupOnClose()
     {
         _downloadPollTimer.Stop();
-        try { _activeOpCts?.Cancel(); } catch { }
-        try { _previewCts.Cancel(); } catch { }
+        try { _activeOpCts?.Cancel(); }
+        catch (ObjectDisposedException ex) { System.Diagnostics.Debug.WriteLine($"Workshop op CTS already disposed: {ex.Message}"); }
+        try { _previewCts.Cancel(); }
+        catch (ObjectDisposedException ex) { System.Diagnostics.Debug.WriteLine($"Workshop preview CTS already disposed: {ex.Message}"); }
         _activeOpCts?.Dispose();
         _previewCts.Dispose();
+        _previewCache.Clear();
+        _previewCacheOrder.Clear();
+        _cardBindings.Clear();
     }
 
     private void UpdateModeVisuals()
@@ -1041,7 +1048,8 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
 
     private void RenderCards()
     {
-        try { _previewCts.Cancel(); } catch { }
+        try { _previewCts.Cancel(); }
+        catch (ObjectDisposedException ex) { System.Diagnostics.Debug.WriteLine($"Workshop render preview CTS already disposed: {ex.Message}"); }
         _previewCts.Dispose();
         _previewCts = new CancellationTokenSource();
 
@@ -1452,12 +1460,17 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
             }
             if (data is null || data.Length == 0 || ct.IsCancellationRequested) return;
 
-            var bitmap = new BitmapImage { DecodePixelHeight = 180, AutoPlay = false };
+            var bitmap = new BitmapImage { DecodePixelHeight = 180, DecodePixelType = DecodePixelType.Physical, AutoPlay = false };
             using var ms = new MemoryStream(data);
             using var ras = ms.AsRandomAccessStream();
             await bitmap.SetSourceAsync(ras);
             if (ct.IsCancellationRequested) return;
-            _previewCache[item.Id] = bitmap;
+            while (_previewCache.Count >= MaxPreviewCacheCount && _previewCacheOrder.TryDequeue(out ulong evictedId))
+                _previewCache.Remove(evictedId);
+            if (_previewCache.TryAdd(item.Id, bitmap))
+                _previewCacheOrder.Enqueue(item.Id);
+            else
+                _previewCache[item.Id] = bitmap;
             target.Source = bitmap;
         }
         catch (OperationCanceledException) { }
@@ -1475,7 +1488,10 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
             if (resp.IsSuccessStatusCode)
                 return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine($"Workshop preview proxy fetch failed ({url}): {ex.Message}");
+        }
 
         try
         {
@@ -1483,7 +1499,10 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
             if (resp.IsSuccessStatusCode)
                 return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine($"Workshop preview direct fetch failed ({url}): {ex.Message}");
+        }
         return null;
     }
 

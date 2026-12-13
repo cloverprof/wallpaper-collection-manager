@@ -8,7 +8,7 @@ Search and organize your local Wallpaper Engine subscriptions by work, character
 
 1. Let Steam finish downloading your Wallpaper Engine subscriptions. Extract the entire `-win-x64.zip` archive. Run `WallArchivist.exe` for the sidebar or add `--windowed` to start in a window. The portable package includes .NET 10 and Windows App SDK.
 2. Use the chapter selector in the first-run guide. Reopen it under **Settings → Beginner guide & feature tour…**. Switch language in **Settings → Language**.
-3. Browse **Folders**, press Ctrl+F to search, hover for full names and use Alt+↑ to return. The palette opens **Appearance & performance**. See the [upgrade and profile instructions](User-Guide.en.md#start-or-upgrade) before replacing an installation.
+3. Browse **Folders**, press Ctrl+F or Ctrl+K for smart search (`type:video -r18`, `work:`, `is:unclassified`, or Workshop URLs), Ctrl+Shift+R for a filtered random pick, Ctrl+Z to undo edits, and Alt+↑/←/→ to navigate. The palette opens **Appearance & performance** (follows your Wallpaper Engine desktop wallpaper by default). See the [upgrade and profile instructions](User-Guide.en.md#start-or-upgrade) before replacing an installation.
 
 | Quick start in the sidebar | Themes and colors | Optional desktop refraction |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ Search and organize your local Wallpaper Engine subscriptions by work, character
 
 ## Community catalog
 
-Version 0.5.0 includes 178 works, 980 characters, 21 scenery categories and 1,638 Workshop ID assignments. Manual edits take priority over personal rules, which take priority over the community layer. At startup the app checks for a newer manifest. Choose **Update now** or **Rules & data → Check community catalog updates…** to fetch the catalog. You can also load a local file, restore the bundled version or disable this layer.
+Version 0.6.0 includes 178 works, 980 characters, 21 scenery categories and 1,638 Workshop ID assignments. Manual edits take priority over personal rules, which take priority over the community layer. At startup the app checks for a newer manifest. Choose **Update now** or **Rules & data → Check community catalog updates…** to fetch the catalog. You can also load a local file (with pre-apply library diff preview), restore the bundled version or disable this layer.
 
 Use **Rules & data → Share & contribute** to export a contribution. Check Workshop IDs, ratings, nickname and notes before sharing. Send a reviewed file to `wallarchivist@163.com`, open a [contribution issue](https://github.com/cloverprof/wallpaper-collection-manager/issues/new?template=community-classification.yml), or follow the [submission guide](Community-Classification.md) to create a PR.
 
@@ -26,19 +26,21 @@ Personal AI classifications survive removal. Reinstall the same Workshop ID to r
 
 | What you want to do | Where to start |
 | --- | --- |
-| Browse by work, character, creator, or scenery | **Folders**, top search bar, **Search current folder** |
+| Browse by work, character, creator, or scenery & smart search | **Folders**, top search bar (`type:video -r18`, `work:`, `is:unclassified`, `size:>100m`, Workshop URLs), **Search current folder** |
+| Random wallpaper or temporary slideshow from current filter | Toolbar **Shuffle button** (click / `Ctrl+Shift+R` for random; right-click for in-memory temporary slideshow) |
 | Sort by size, dates, Steam popularity, Approved trophy, or random | **Sort** (11-dimension multi-level sort with context-aware card badges) |
 | Show clean, context-aware title prefixes per folder level | **Names & prefixes** |
 | Rename or merge classification folders in place | Right-click a Work / Character / Scenery folder → **Rename category…** / **Merge into another category…** |
-| Find visually similar wallpapers and unsubscribe directly | **Rules & data → Compare similar wallpapers** |
+| Find visually similar wallpapers and unsubscribe directly | **Rules & data → Compare similar wallpapers** (handles crops, zoom & brightness changes) |
+| Scan broken folders, missing previews, orphan config & top disk hogs | **Rules & data → Library health inspector…** (read-only scan; never deletes wallpaper files) |
 | Jump back to a saved path, age filter, and sort order | **Saved views** |
 | Batch paste Workshop links/collections or search by name & cover | **Workshop → Search & subscribe** |
 | Share curated wallpapers & classifications for one-click friend import | **Rules & data → Share & contribute → Export / Import wallpaper share pack…**, folder context menus |
-| Tag newly downloaded subscriptions or find missing characters | **Check subscriptions → Review tags**, **Missing character tags** |
-| Multi-select to tag, calculate total size, unsubscribe, or queue | **Multi-select**, **Wallpaper sets** |
+| Tag newly downloaded subscriptions or find missing characters | **Check subscriptions → Review tags**, **Filters → Missing character tags / Unclassified works only** |
+| Folder-aware multi-select batch actions & `Ctrl+Z` undo | **Multi-select** (add/remove tags, clear overrides, R-18, groups, sets, playlists), **Wallpaper sets** |
 | Edit WallArchivist or Wallpaper Engine playlists | **Playlists**, **Playlists → Wallpaper Engine playlists** |
 | Hot-update shared community tags & keywords, or export desensitized contributions | **Rules & data → Check community catalog updates… / Export community contribution pack…** |
-| Export for multi-AI classification, paste-merge, or back up | **Rules & data → AI & rules** or **Backup & restore** |
+| Preview local library impact before import, AI export, or rollback snapshots | **Rules & data → AI & rules** or **Backup & restore → Rollback snapshots…** |
 
 ### Multi-level folders, in-place rename & merge, and search
 

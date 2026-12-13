@@ -28,6 +28,44 @@ internal sealed class LibraryBackupStore(string profile)
     private sealed record PlaybackSettings(string? CurrentPlayingPlaylist = null, int PlayInterval = 300,
         string? PlayOrder = "Sequential", bool IsPlaying = false);
 
+    public static string Summarize(LibraryBackup backup)
+    {
+        int works = 0, manual = 0, groups = 0, playlists = 0, favorites = 0;
+        try
+        {
+            if (backup.Files.TryGetValue(Rules, out var r) && r.TryGetProperty("works", out var w) && w.ValueKind == JsonValueKind.Array)
+                works = w.GetArrayLength();
+            if (backup.Files.TryGetValue(Manual, out var m) && m.ValueKind == JsonValueKind.Object)
+                manual = m.EnumerateObject().Count();
+            if (backup.Files.TryGetValue(Groups, out var g) && g.ValueKind == JsonValueKind.Array)
+                groups = g.GetArrayLength();
+            if (backup.Files.TryGetValue(Playlists, out var p) && p.ValueKind == JsonValueKind.Array)
+                playlists = p.GetArrayLength();
+            if (backup.Files.TryGetValue(Favorites, out var f) && f.ValueKind == JsonValueKind.Array)
+                favorites = f.GetArrayLength();
+        }
+        catch { }
+        return UiText.Format($"内含：{works:N0} 作品规则 · {manual:N0} 条手动标签 · {groups:N0} 个分组 · {playlists:N0} 个播放列表 · {favorites:N0} 条收藏");
+    }
+
+    public string[] ListAutoBackups(int limit = 10)
+    {
+        string dir = Path.Combine(profile, "Backups");
+        if (!Directory.Exists(dir)) return [];
+        try
+        {
+            return Directory.EnumerateFiles(dir, "before-restore-*.json")
+                .Where(f => !f.EndsWith(".raw.json", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .Take(limit)
+                .ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
     public void Export(string path, string currentRules)
     {
         string target = Path.GetFullPath(path);

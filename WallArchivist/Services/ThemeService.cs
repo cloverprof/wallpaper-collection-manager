@@ -31,6 +31,13 @@ public sealed class ThemeService : IThemeService
     private SystemBackdrop? _backdrop;
     internal DesktopGlass Glass { get; } = new();
     private bool _hidden;
+    private bool _ready;
+
+    internal void StartBackdrop()
+    {
+        _ready = true;
+        if (Current.Finish != WindowFinish.Solid) Apply(Current);
+    }
 
     internal void PauseGlass(bool pause)
     {
@@ -42,12 +49,12 @@ public sealed class ThemeService : IThemeService
 
     private void GlassChanged()
     {
-        if (Glass.Status < 0 || (Glass.Status > 0 && Current.FreezeBehind)) Refresh();
+        Refresh();
     }
 
     private void ApplyFinish(bool highContrast, bool day)
     {
-        if (_root is null) return;
+        if (_root is null || !_ready) return;
         var window = App.Current.MainWindow;
         var finish = highContrast || Current.LowMemory || !_ui.AdvancedEffectsEnabled ? WindowFinish.Solid : Current.Finish;
         try
@@ -55,7 +62,12 @@ public sealed class ThemeService : IThemeService
             if (finish == WindowFinish.Mica && !MicaController.IsSupported()) finish = WindowFinish.Solid;
             bool live = finish == WindowFinish.Glass && Current.RealtimeGlass && !_hidden;
             if (!live) Glass.Stop();
-            else live = Glass.Apply(window, Current, day);
+            else
+            {
+                // Keep acrylic under the window until the first glass frame is presented.
+                // In particular, an entirely covered window need not have a frame yet.
+                live = Glass.Apply(window, Current, day) && Glass.Status > 0;
+            }
             if (!live && (finish is WindowFinish.Acrylic or WindowFinish.Glass or WindowFinish.Blur) &&
                 !DesktopAcrylicController.IsSupported()) finish = WindowFinish.Solid;
             SystemBackdrop? next = finish switch
@@ -81,14 +93,30 @@ public sealed class ThemeService : IThemeService
 
     // Only the selected scene and the editor share an image. A cancelled draft never reaches disk.
     internal ThemeArtwork? Draft { get; set; }
+    internal ThemeArtwork? Followed { get; set; }
+    internal string? DesktopTint { get; set; }
     private string? _loadedId;
     private Microsoft.UI.Xaml.Media.Imaging.BitmapImage? _art;
     internal Microsoft.UI.Xaml.Media.Imaging.BitmapImage Artwork(string id)
     {
         if (Draft?.Id == id) return Draft.Image;
+        if (Followed?.Id == id) return Followed.Image;
         if (_art is not null && _loadedId == id) return _art;
         _loadedId = id;
-        return _art = new(new Uri(AppearanceSettings.ArtworkPath(LocalDataPaths.ProfileDirectory, id)));
+        return _art = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
+        {
+            AutoPlay = false,
+            DecodePixelWidth = 1920,
+            DecodePixelType = Microsoft.UI.Xaml.Media.Imaging.DecodePixelType.Physical,
+            CreateOptions = Microsoft.UI.Xaml.Media.Imaging.BitmapCreateOptions.IgnoreImageCache,
+            UriSource = new Uri(AppearanceSettings.ArtworkPath(LocalDataPaths.ProfileDirectory, id))
+        };
+    }
+
+    internal void ReleaseArtworkCache()
+    {
+        _art = null;
+        _loadedId = null;
     }
 
     public ThemeService()
@@ -153,7 +181,8 @@ public sealed class ThemeService : IThemeService
         bool day = Current.Mode == ThemePreference.Light ||
             (Current.Mode == ThemePreference.FollowSystem && Luminance(system) > .5);
         if (!Current.Personal || !ShowScene || _loadedId != Current.ArtworkId) _art = null;
-        var tint = Current.Personal && Current.ArtworkTint is { } hex ? Parse(hex) : (Color?)null;
+        var tint = Current.LowMemory && Current.FollowWallpaper && DesktopTint is { } desktop ? Parse(desktop)
+            : Current.Personal && Current.ArtworkTint is { } hex ? Parse(hex) : (Color?)null;
         var canvas = tint is { } hue ? Mix(hue, day ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black, day ? .89 : .81)
             : Parse(day ? theme.Day : theme.Night);
         CanvasColor = highContrast ? system : Current.Background is { } background ? Parse(background) : canvas;
@@ -207,12 +236,15 @@ public sealed class ThemeService : IThemeService
         if (!AppWindowTitleBar.IsCustomizationSupported() || App.Current.IsDockMode ||
             App.Current.MainWindow.AppWindow.Presenter is not OverlappedPresenter) return;
         var title = App.Current.MainWindow.AppWindow.TitleBar;
-        var bg = Brush("SideBrush").Color;
-        var fg = Brush("TextPrimaryBrush").Color;
+        // Let the same glass and wallpaper reach the native hover and snap buttons.
+        bool extended = App.Current.MainWindow.ExtendsContentIntoTitleBar;
+        var bg = extended ? Microsoft.UI.Colors.Transparent : Brush("SideBrush").Color;
+        var fg = extended && ShowScene ? Microsoft.UI.Colors.White : Brush("TextPrimaryBrush").Color;
         title.BackgroundColor = title.ButtonBackgroundColor = title.InactiveBackgroundColor = title.ButtonInactiveBackgroundColor = bg;
         title.ForegroundColor = title.ButtonForegroundColor = title.ButtonHoverForegroundColor = title.ButtonPressedForegroundColor = fg;
-        title.InactiveForegroundColor = title.ButtonInactiveForegroundColor = Brush("TextSecondaryBrush").Color;
-        title.ButtonHoverBackgroundColor = title.ButtonPressedBackgroundColor = Brush("SelectionBrush").Color;
+        title.InactiveForegroundColor = title.ButtonInactiveForegroundColor = Color.FromArgb(196, fg.R, fg.G, fg.B);
+        title.ButtonHoverBackgroundColor = Color.FromArgb(40, fg.R, fg.G, fg.B);
+        title.ButtonPressedBackgroundColor = Color.FromArgb(66, fg.R, fg.G, fg.B);
     }
 
     public void Dispose()

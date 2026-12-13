@@ -14,6 +14,8 @@ namespace WallArchivist.Views
         private MainViewModel? _viewModel;
         private IWallpaperService? _wallpaperService;
         private string? _currentPlaylist;
+        private string? _pendingDeletePlaylist;
+        private DispatcherTimer? _deleteConfirmTimer;
         internal bool OpenEnginePlaylists { get; private set; }
 
         public PlaylistEditorDialog()
@@ -34,9 +36,7 @@ namespace WallArchivist.Views
         // 处理对话框关闭事件
         private void PlaylistEditorDialog_Closing(ContentDialog sender, ContentDialogClosingEventArgs args)
         {
-            // 修复：Loaded 中订阅了 _viewModel.PropertyChanged，关闭时必须退订，
-            // 否则 viewmodel 会一直持有本对话框的引用（每次重新打开对话框都会累积一个泄漏的订阅，
-            // 且每次 IsPlaying/CurrentPlayingPlaylist 变化都会触发已关闭对话框的回调）
+            ResetDeleteConfirmation();
             if (_viewModel != null)
             {
                 _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
@@ -54,38 +54,101 @@ namespace WallArchivist.Views
             {
                 // 订阅播放状态变化事件
                 _viewModel.PropertyChanged += ViewModel_PropertyChanged;
-                
-                if (_viewModel.Playlists != null && _viewModel.Playlists.Count > 0)
-                {
-                    PlaylistComboBox.ItemsSource = _viewModel.Playlists;
-                    PlaylistComboBox.SelectedIndex = 0;
-                    _currentPlaylist = _viewModel.Playlists[0];
-                    LoadPlaylistContent(_currentPlaylist);
-                }
-                else
-                {
-                    // 暂无播放列表
-                    PlaylistComboBox.ItemsSource = new List<string> { UiText.Get("暂无播放列表") };
-                    PlaylistComboBox.SelectedIndex = 0;
-                    PlaylistComboBox.IsEnabled = false;
-                }
+                RefreshPlaylistSelector(_viewModel.CurrentPlayingPlaylist);
+                SyncPlaybackSettingsFromViewModel();
+            }
+            else
+            {
+                IntervalComboBox.SelectedIndex = 0;
+                PlayOrderComboBox.SelectedIndex = 0;
             }
 
-            // 初始化定时策略设置
-            IntervalComboBox.SelectedIndex = 0; // 默认 5 分钟
-            PlayOrderComboBox.SelectedIndex = 0; // 默认顺序播放
-
-            // 添加间隔选择变化事件
+            // 添加事件
             IntervalComboBox.SelectionChanged += IntervalComboBox_SelectionChanged;
-            // 添加播放列表选择变化事件
             PlaylistComboBox.SelectionChanged += PlaylistComboBox_SelectionChanged;
+            PlaylistListView.DragItemsCompleted += (_, _) => SavePlaylistContent();
             
             // 初始化播放状态显示
             UpdatePlaybackStatusDisplay();
         }
 
+        private void RefreshPlaylistSelector(string? preferredName = null)
+        {
+            if (_viewModel is null) return;
+            ResetDeleteConfirmation();
+            if (_viewModel.Playlists != null && _viewModel.Playlists.Count > 0)
+            {
+                PlaylistComboBox.ItemsSource = null;
+                PlaylistComboBox.ItemsSource = _viewModel.Playlists;
+                string selected = preferredName is not null && _viewModel.Playlists.Contains(preferredName)
+                    ? preferredName : _viewModel.Playlists[0];
+                PlaylistComboBox.SelectedItem = selected;
+                PlaylistComboBox.IsEnabled = true;
+                _currentPlaylist = selected;
+                LoadPlaylistContent(selected);
+                RenamePlaylistButton.IsEnabled = true;
+                DeletePlaylistButton.IsEnabled = true;
+                StartPlaybackButton.IsEnabled = true;
+            }
+            else
+            {
+                PlaylistComboBox.ItemsSource = new List<string> { UiText.Get("暂无播放列表") };
+                PlaylistComboBox.SelectedIndex = 0;
+                PlaylistComboBox.IsEnabled = false;
+                _currentPlaylist = null;
+                PlaylistListView.ItemsSource = new List<WallpaperInfo>();
+                RenamePlaylistButton.IsEnabled = false;
+                DeletePlaylistButton.IsEnabled = false;
+                StartPlaybackButton.IsEnabled = false;
+            }
+        }
+
+        private void SyncPlaybackSettingsFromViewModel()
+        {
+            if (_viewModel is null) return;
+            int interval = Math.Max(5, _viewModel.PlayInterval);
+            int matchedIndex = -1;
+            int customIndex = -1;
+            for (int i = 0; i < IntervalComboBox.Items.Count; i++)
+            {
+                if (IntervalComboBox.Items[i] is ComboBoxItem item)
+                {
+                    string? tag = item.Tag?.ToString();
+                    if (tag == "custom") customIndex = i;
+                    else if (int.TryParse(tag, out int preset) && preset == interval) matchedIndex = i;
+                }
+            }
+            if (matchedIndex >= 0)
+            {
+                IntervalComboBox.SelectedIndex = matchedIndex;
+                CustomIntervalGrid.Visibility = Visibility.Collapsed;
+            }
+            else if (customIndex >= 0)
+            {
+                IntervalComboBox.SelectedIndex = customIndex;
+                CustomIntervalTextBox.Text = interval.ToString();
+                CustomIntervalGrid.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                IntervalComboBox.SelectedIndex = 0;
+            }
+
+            PlayOrderComboBox.SelectedIndex = string.Equals(_viewModel.PlayOrder, "Random", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        }
+
+        private void ResetDeleteConfirmation()
+        {
+            _deleteConfirmTimer?.Stop();
+            _deleteConfirmTimer = null;
+            _pendingDeletePlaylist = null;
+            DeletePlaylistButton.Content = UiText.Get("删除");
+            ToolTipService.SetToolTip(DeletePlaylistButton, null);
+        }
+
         private void PlaylistComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            ResetDeleteConfirmation();
             // 加载选中的播放列表内容
             if (PlaylistComboBox.SelectedItem is string playlistName && _viewModel?.Playlists.Contains(playlistName) == true)
             {
@@ -150,13 +213,7 @@ namespace WallArchivist.Views
                 {
                     // 添加新播放列表
                     _viewModel.AddPlaylist(playlistName);
-                    // 更新播放列表选择器
-                    PlaylistComboBox.ItemsSource = _viewModel.Playlists;
-                    PlaylistComboBox.SelectedItem = playlistName;
-                    PlaylistComboBox.IsEnabled = true;
-                    _currentPlaylist = playlistName;
-                    // 清空播放列表内容
-                    PlaylistListView.ItemsSource = new List<WallpaperInfo>();
+                    RefreshPlaylistSelector(playlistName);
                 }
             }
         }
@@ -202,127 +259,79 @@ namespace WallArchivist.Views
             }
         }
 
-        private async void DeletePlaylistButton_Click(object sender, RoutedEventArgs e)
+        private void DeletePlaylistButton_Click(object sender, RoutedEventArgs e)
         {
-            // 删除播放列表
-            if (_viewModel != null && PlaylistComboBox.SelectedItem is string selectedPlaylist)
+            if (_viewModel is null || _currentPlaylist is not { Length: > 0 } selectedPlaylist
+                || !_viewModel.Playlists.Contains(selectedPlaylist))
+                return;
+
+            // WinUI 3 不允许在 ContentDialog 内嵌套第二个 ContentDialog，改为内联二次确认防误删
+            if (!string.Equals(_pendingDeletePlaylist, selectedPlaylist, StringComparison.Ordinal))
             {
-                // 创建自定义确认对话框
-                var confirmDialog = new ContentDialog
+                _pendingDeletePlaylist = selectedPlaylist;
+                DeletePlaylistButton.Content = UiText.Get("确认删除");
+                string confirmHint = UiText.Format($"确定要删除播放列表 '{selectedPlaylist}' 吗？");
+                ToolTipService.SetToolTip(DeletePlaylistButton, confirmHint);
+                PlaybackStatusText.Text = confirmHint;
+                _deleteConfirmTimer?.Stop();
+                _deleteConfirmTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+                _deleteConfirmTimer.Tick += (_, _) =>
                 {
-                    Title = UiText.Get("确认删除"),
-                    Content = UiText.Format($"确定要删除播放列表 '{selectedPlaylist}' 吗？"),
-                    PrimaryButtonText = UiText.Get("确定"),
-                    SecondaryButtonText = UiText.Get("取消")
+                    ResetDeleteConfirmation();
+                    UpdatePlaybackStatusDisplay();
                 };
-
-                // 确保设置 XamlRoot
-                if (this.XamlRoot != null)
-                {
-                    confirmDialog.XamlRoot = this.XamlRoot;
-                }
-                else if (this.Content is FrameworkElement rootElement && rootElement.XamlRoot != null)
-                {
-                    confirmDialog.XamlRoot = rootElement.XamlRoot;
-                }
-
-                try
-                {
-                    // 显示对话框并处理结果
-                    var result = await confirmDialog.ShowAsync();
-                    if (result == ContentDialogResult.Primary)
-                    {
-                        // 调用删除方法
-                        _viewModel.DeletePlaylist(selectedPlaylist);
-                        // 强制更新播放列表选择器
-                        if (_viewModel.Playlists != null && _viewModel.Playlists.Count > 0)
-                        {
-                            // 重新设置 ItemsSource 以确保UI更新
-                            PlaylistComboBox.ItemsSource = null;
-                            PlaylistComboBox.ItemsSource = _viewModel.Playlists;
-                            PlaylistComboBox.SelectedIndex = 0;
-                            _currentPlaylist = _viewModel.Playlists[0];
-                            LoadPlaylistContent(_currentPlaylist);
-                        }
-                        else
-                        {
-                            // 暂无播放列表
-                            PlaylistComboBox.ItemsSource = new List<string> { UiText.Get("暂无播放列表") };
-                            PlaylistComboBox.SelectedIndex = 0;
-                            PlaylistComboBox.IsEnabled = false;
-                            _currentPlaylist = null;
-                            PlaylistListView.ItemsSource = new List<WallpaperInfo>();
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    // 捕获并记录异常，防止应用崩溃
-                    Console.WriteLine($"Error in DeletePlaylistButton_Click: {ex.Message}");
-                    // 即使发生异常，也尝试执行删除操作
-                    try
-                    {
-                        _viewModel.DeletePlaylist(selectedPlaylist);
-                        // 强制更新播放列表选择器
-                        if (_viewModel.Playlists != null && _viewModel.Playlists.Count > 0)
-                        {
-                            PlaylistComboBox.ItemsSource = null;
-                            PlaylistComboBox.ItemsSource = _viewModel.Playlists;
-                            PlaylistComboBox.SelectedIndex = 0;
-                            _currentPlaylist = _viewModel.Playlists[0];
-                            LoadPlaylistContent(_currentPlaylist);
-                        }
-                        else
-                        {
-                            PlaylistComboBox.ItemsSource = new List<string> { UiText.Get("暂无播放列表") };
-                            PlaylistComboBox.SelectedIndex = 0;
-                            PlaylistComboBox.IsEnabled = false;
-                            _currentPlaylist = null;
-                            PlaylistListView.ItemsSource = new List<WallpaperInfo>();
-                        }
-                    }
-                    catch (Exception innerEx)
-                    {
-                        Console.WriteLine($"Error executing delete operation: {innerEx.Message}");
-                    }
-                }
+                _deleteConfirmTimer.Start();
+                return;
             }
+
+            ResetDeleteConfirmation();
+            _viewModel.DeletePlaylist(selectedPlaylist);
+            RefreshPlaylistSelector();
+            UpdatePlaybackStatusDisplay();
         }
 
         private void StartPlaybackButton_Click(object sender, RoutedEventArgs e)
         {
-            // 开始播放
-            if (_viewModel != null && _currentPlaylist != null)
+            if (_viewModel is null || _currentPlaylist is null) return;
+            if (_viewModel.GetPlaylistContent(_currentPlaylist).Count == 0)
             {
-                // 获取切换间隔
-                int interval = 300; // 默认 5 分钟
-                if (IntervalComboBox.SelectedItem is ComboBoxItem selectedItem)
-                {
-                    if (selectedItem.Tag.ToString() == "custom")
-                    {
-                        // 自定义间隔
-                        if (int.TryParse(CustomIntervalTextBox.Text, out int customInterval))
-                        {
-                            interval = customInterval;
-                        }
-                    }
-                    else
-                    {
-                        // 预设间隔
-                        interval = int.Parse(selectedItem.Tag.ToString());
-                    }
-                }
+                var emptyToast = new ToastNotificationWindow(UiText.Get("提示"), UiText.Get("当前播放列表为空，请先添加壁纸。"));
+                emptyToast.ShowWithoutActivation();
+                return;
+            }
 
-                // 获取播放顺序
-                string playOrder = "Sequential";
-                if (PlayOrderComboBox.SelectedItem is ComboBoxItem playOrderItem)
+            // 获取切换间隔
+            int interval = 300; // 默认 5 分钟
+            if (IntervalComboBox.SelectedItem is ComboBoxItem selectedItem)
+            {
+                string tag = selectedItem.Tag?.ToString() ?? "300";
+                if (tag == "custom")
                 {
-                    playOrder = playOrderItem.Tag.ToString();
+                    if (!int.TryParse(CustomIntervalTextBox.Text?.Trim(), out int customInterval) || customInterval < 5)
+                    {
+                        var warnToast = new ToastNotificationWindow(UiText.Get("提示"), UiText.Get("切换间隔至少为 5 秒。"));
+                        warnToast.ShowWithoutActivation();
+                        return;
+                    }
+                    interval = customInterval;
                 }
+                else if (int.TryParse(tag, out int presetInterval) && presetInterval >= 5)
+                {
+                    interval = presetInterval;
+                }
+            }
 
-                // 开始播放
-                _viewModel.StartPlaylistPlayback(_currentPlaylist, interval, playOrder);
-                // 显示成功消息
+            // 获取播放顺序
+            string playOrder = "Sequential";
+            if (PlayOrderComboBox.SelectedItem is ComboBoxItem playOrderItem && playOrderItem.Tag?.ToString() is { Length: > 0 } orderTag)
+            {
+                playOrder = orderTag;
+            }
+
+            // 开始播放
+            _viewModel.StartPlaylistPlayback(_currentPlaylist, interval, playOrder);
+            if (_viewModel.IsPlaying)
+            {
                 var toastWindow = new ToastNotificationWindow(UiText.Get("成功"), UiText.Get("播放列表已开始播放"));
                 toastWindow.ShowWithoutActivation();
             }

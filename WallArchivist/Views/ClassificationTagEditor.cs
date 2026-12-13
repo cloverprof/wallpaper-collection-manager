@@ -95,6 +95,7 @@ internal sealed class ClassificationTagEditor
         _dialog = new ContentDialog
         {
             Title = reviewRevision is not null ? UiText.Get("确认分类标签") : batch ? UiText.Get("批量补标签") : UiText.Get("编辑标签"), XamlRoot = root,
+            RequestedTheme = ThemeService.Active.Mode,
             Content = new ScrollViewer
             {
                 MaxHeight = Math.Max(150, Math.Min(470, root.Size.Height - 145)),
@@ -161,7 +162,7 @@ internal sealed class ClassificationTagEditor
     {
         _currentHeading.Text = _batch ? UiText.Format($"要添加的标签（{_selected.Count}）") : UiText.Format($"当前标签（{_selected.Count}）");
         SetRows(_current, _selected.Values.OrderBy(tag => tag.Key.Kind).ThenBy(tag => tag.Name), UiText.Get("移除"), Remove,
-            showEvidence: _reviewRevision is not null);
+            isAdd: false, showEvidence: _reviewRevision is not null);
         _empty.Visibility = _selected.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _reset.IsEnabled = !_resetRequested;
         _dialog.IsPrimaryButtonEnabled = _reviewRevision is not null || _resetRequested || !_original.SetEquals(_selected.Keys);
@@ -176,7 +177,7 @@ internal sealed class ClassificationTagEditor
             .Where(tag => !_selected.ContainsKey(tag.Key) && WallpaperTagOverrides.Matches(tag, query))
             .OrderByDescending(tag => WallpaperTagOverrides.MatchesName(tag, query))
             .ThenBy(tag => tag.Key.Kind).ThenBy(tag => tag.Name).Take(28).ToArray();
-        SetRows(_results, results, UiText.Get("加入"), Add);
+        SetRows(_results, results, UiText.Get("加入"), Add, isAdd: true);
         _noResults.Visibility = query.Length > 0 && results.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         _create.Visibility = query.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -281,7 +282,7 @@ internal sealed class ClassificationTagEditor
     }
 
     private static void SetRows(ListView list, IEnumerable<ClassificationTag> tags, string action, Action<ClassificationTag> apply,
-        bool showEvidence = false)
+        bool isAdd, bool showEvidence = false)
     {
         list.Items.Clear();
         foreach (var tag in tags)
@@ -304,11 +305,11 @@ internal sealed class ClassificationTagEditor
             text.Children.Add(type);
             var button = new Button { Content = action, VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(button, $"{action}「{tag.Name}」");
-            ToolTipService.SetToolTip(button, (action, tag.Key.Kind) switch
+            ToolTipService.SetToolTip(button, (isAdd, tag.Key.Kind) switch
             {
-                ("加入", FacetKind.Character) => UiText.Get("加上此角色及其所属作品的标签。"),
-                ("移除", FacetKind.Work) => UiText.Get("移除此作品及其角色标签。"),
-                ("加入", _) => UiText.Get("把这个标签加到当前选择。"),
+                (true, FacetKind.Character) => UiText.Get("加上此角色及其所属作品的标签。"),
+                (false, FacetKind.Work) => UiText.Get("移除此作品及其角色标签。"),
+                (true, _) => UiText.Get("把这个标签加到当前选择。"),
                 _ => UiText.Get("从当前选择移除这个标签。")
             });
             button.Click += (_, _) => apply(tag);

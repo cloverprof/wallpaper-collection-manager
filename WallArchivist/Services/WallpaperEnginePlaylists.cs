@@ -134,12 +134,17 @@ internal sealed class WallpaperEnginePlaylists
         return false;
     }
 
-    private T UpdateConfig<T>(Func<T> update)
+    private const int MaxConfigBytes = 16 * 1024 * 1024;
+    internal string WriteMutexName => _writeMutexName;
+
+    private T UpdateConfig<T>(Func<T> update) => UpdateConfig(update, TimeSpan.FromSeconds(5));
+
+    private T UpdateConfig<T>(Func<T> update, TimeSpan lockTimeout)
     {
         using var mutex = new Mutex(false, _writeMutexName);
         try
         {
-            if (!mutex.WaitOne(TimeSpan.FromSeconds(5)))
+            if (!mutex.WaitOne(lockTimeout))
                 throw new TimeoutException(UiText.Get("另一个操作正在保存播放列表。请稍后重试。"));
         }
         catch (AbandonedMutexException)
@@ -161,15 +166,83 @@ internal sealed class WallpaperEnginePlaylists
         ClassificationStore.WriteAtomic(_path, text, keepBackup: true);
     }
 
+    internal string ConfigPath => _path;
+
+    // This is a Windows-user setting shared with the playlist editor. Use its lock,
+    // running-process guard and atomic backup. Never touch overridelockscreen.
+    internal (bool Enabled, string? Selection) DesktopWallpaper()
+    {
+        var (_, general) = ReadGeneral();
+        bool enabled = IsBoolTrue(general["user"]?["overridewallpaper"]);
+        var chosen = general["wallpaperconfig"]?["selectedwallpapers"] as JsonObject;
+        var primary = chosen?["Monitor0"] ?? chosen?.FirstOrDefault().Value;
+        return (enabled, GetText(primary?["file"]));
+    }
+
+    internal (bool Enabled, string? Signature, int MonitorCount, string[] Files) DesktopState()
+    {
+        var (_, general) = ReadGeneral();
+        bool enabled = IsBoolTrue(general["user"]?["overridewallpaper"]);
+        var chosen = general["wallpaperconfig"]?["selectedwallpapers"] as JsonObject;
+        if (chosen is null) return (enabled, null, 0, []);
+        var entries = chosen
+            .OrderBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(entry => (entry.Key, File: GetText(entry.Value?["file"])))
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.File))
+            .ToArray();
+        if (entries.Length == 0) return (enabled, null, 0, []);
+        string signature = string.Join("\n", entries.Select(entry => $"{entry.Key}={entry.File}"));
+        return (enabled, signature, entries.Length, entries.Select(entry => entry.File!).ToArray());
+    }
+
+    internal void EnableDesktopWallpaper() => EnableDesktopWallpaper(TimeSpan.FromSeconds(5));
+
+    internal void EnableDesktopWallpaper(TimeSpan lockTimeout) => UpdateConfig(() =>
+    {
+        var (root, general) = ReadGeneral();
+        var user = ObjectAt(general, "user");
+        if (IsBoolTrue(user["overridewallpaper"])) return false;
+        user["overridewallpaper"] = true;
+        WriteConfig(root);
+        return true;
+    }, lockTimeout);
+
+    private static bool IsBoolTrue(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<bool>(out bool flag) && flag;
+
     private (JsonObject Config, JsonObject Browser) ReadConfig()
     {
-        var root = JsonNode.Parse(File.ReadAllText(_path)) as JsonObject
+        var (root, general) = ReadGeneral();
+        return (root, ObjectAt(general, "browser"));
+    }
+
+    private string ReadConfigTextWithRetry()
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (stream.Length == 0 || stream.Length > MaxConfigBytes)
+                    throw new InvalidDataException(UiText.Get("Wallpaper Engine 配置格式无法识别。"));
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd();
+            }
+            catch (IOException) when (attempt < 3)
+            {
+                Thread.Sleep(40);
+            }
+        }
+    }
+
+    private (JsonObject Config, JsonObject General) ReadGeneral()
+    {
+        var root = JsonNode.Parse(ReadConfigTextWithRetry()) as JsonObject
             ?? throw new InvalidDataException(UiText.Get("Wallpaper Engine 配置格式无法识别。"));
         var profile = root.FirstOrDefault(entry => entry.Key.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase)).Value;
         if (profile is not JsonObject settings)
             throw new InvalidDataException(UiText.Get("请先打开 Wallpaper Engine，初始化当前 Windows 用户的配置。"));
-        var general = ObjectAt(settings, "general");
-        return (root, ObjectAt(general, "browser"));
+        return (root, ObjectAt(settings, "general"));
     }
 
     private static JsonObject ObjectAt(JsonObject parent, string property)
@@ -248,8 +321,9 @@ internal sealed class WallpaperEnginePlaylists
             if (!root.TryGetProperty("file", out var file) || file.ValueKind != JsonValueKind.String
                 || file.GetString() is not { Length: > 0 } relative || Path.IsPathRooted(relative))
                 return null;
-            string path = Path.GetFullPath(relative, directory);
-            return path.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && File.Exists(path)
+            string fullDir = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string path = Path.GetFullPath(relative, fullDir);
+            return path.StartsWith(fullDir, StringComparison.OrdinalIgnoreCase) && File.Exists(path)
                 ? NormalizeFile(path) : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)

@@ -108,6 +108,44 @@ class CommunityScripts(unittest.TestCase):
             self.assertIn("Archiving 1" if listing else "Would create", log.getvalue())
             cli.assert_not_called()
 
+    def test_gzip_bomb_attachment_rejected(self):
+        import gzip
+        mod = runpy.run_path(str(SCRIPTS / "fetch-community-mail.py"))
+        bomb = gzip.compress(b"A" * (9 * 1024 * 1024), compresslevel=9)
+        with self.assertRaises(ValueError):
+            mod["decompress_gzip_bounded"](bomb)
+
+    def test_mime_part_bomb_rejected(self):
+        mod = runpy.run_path(str(SCRIPTS / "fetch-community-mail.py"))
+        msg = EmailMessage()
+        msg.make_mixed()
+        for i in range(205):
+            msg.add_attachment(b"x", maintype="text", subtype="plain", filename=f"p{i}.bin")
+        with self.assertRaises(ValueError):
+            mod["extract_candidate_payloads"](msg)
+
+    def test_multipart_combined_text_body_limit(self):
+        mod = runpy.run_path(str(SCRIPTS / "fetch-community-mail.py"))
+        msg = EmailMessage()
+        msg.make_mixed()
+        chunk = "A" * (5 * 1024 * 1024)
+        msg.attach(EmailMessage())
+        for _ in range(2):
+            part = EmailMessage()
+            part.set_content(chunk)
+            msg.attach(part)
+        with self.assertRaises(ValueError):
+            mod["extract_candidate_payloads"](msg)
+
+    def test_imap_contact_injection_sanitized(self):
+        mod = runpy.run_path(str(SCRIPTS / "fetch-community-mail.py"))
+        cleaned = mod["sanitize_imap_contact"]('user@example.com"\r\nA002 LOGOUT\\')
+        self.assertNotIn("\r", cleaned)
+        self.assertNotIn("\n", cleaned)
+        self.assertNotIn('"', cleaned)
+        self.assertNotIn("\\", cleaned)
+        self.assertEqual(cleaned, "user@example.comA002 LOGOUT")
+
 
 if __name__ == "__main__":
     unittest.main()

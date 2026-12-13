@@ -7,7 +7,10 @@ public partial class MainViewModel
     internal async Task<string> RestoreLibraryBackupAsync(LibraryBackup backup)
     {
         var store = new LibraryBackupStore(LocalDataPaths.ProfileDirectory);
-        string rollback = store.Restore(backup, PersonalClassificationRulesJson, _wallpapers);
+        string rulesJson = PersonalClassificationRulesJson;
+        var librarySnapshot = _wallpapers.ToArray();
+        string rollback = await Task.Run(() => store.Restore(backup, rulesJson, librarySnapshot));
+        UndoManager.Clear();
         StopPlaylistPlayback(save: false);
         _playlists = [];
         _playlistContents = [];

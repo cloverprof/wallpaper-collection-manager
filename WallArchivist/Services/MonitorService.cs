@@ -25,59 +25,55 @@ namespace WallArchivist.Services
         public List<MonitorInfo> GetAllMonitors()
         {
             List<MonitorInfo> monitors = new List<MonitorInfo>();
+            var seenAdapters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int index = 0;
 
-            // Use Windows API to enumerate all displays
+            // Use Windows API (Unicode) to enumerate all active displays
             var displayDevice = new DISPLAY_DEVICE { cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE)) };
 
             for (uint i = 0; EnumDisplayDevices(null, i, ref displayDevice, 0); i++)
             {
-                if (displayDevice.StateFlags.HasFlag(DISPLAY_DEVICE_FLAGS.DISPLAY_DEVICE_ACTIVE))
+                if (!displayDevice.StateFlags.HasFlag(DISPLAY_DEVICE_FLAGS.DISPLAY_DEVICE_ACTIVE))
+                    continue;
+                if (string.IsNullOrWhiteSpace(displayDevice.DeviceName) || !seenAdapters.Add(displayDevice.DeviceName))
+                    continue;
+
+                var devMode = new DEVMODE { dmSize = (short)Marshal.SizeOf(typeof(DEVMODE)) };
+                if (!EnumDisplaySettings(displayDevice.DeviceName, ENUM_CURRENT_SETTINGS, ref devMode))
+                    continue;
+
+                // Pick the first active monitor name under this display adapter (avoids duplicate indices on mirrored displays)
+                string monitorName = displayDevice.DeviceString;
+                for (uint j = 0; ; j++)
                 {
-                    // 修复：原来只调用 EnumDisplayDevices(adapterName, 0, ...)，仅枚举每个适配器的第 0 号显示器。
-                    // 现代多显示器系统通常是一个适配器拖多个显示器，会漏掉除第一块屏以外的所有屏幕。
-                    // 改为遍历该适配器下所有显示器。
-                    for (uint j = 0; ; j++)
+                    var detailedDisplayDevice = new DISPLAY_DEVICE { cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE)) };
+                    if (!EnumDisplayDevices(displayDevice.DeviceName, j, ref detailedDisplayDevice, 0))
+                        break;
+                    if (detailedDisplayDevice.StateFlags.HasFlag(DISPLAY_DEVICE_FLAGS.DISPLAY_DEVICE_ACTIVE)
+                        && !string.IsNullOrWhiteSpace(detailedDisplayDevice.DeviceString))
                     {
-                        var detailedDisplayDevice = new DISPLAY_DEVICE { cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE)) };
-                        if (!EnumDisplayDevices(displayDevice.DeviceName, j, ref detailedDisplayDevice, 0))
-                            break;
-
-                        // 只要处于活动状态的显示器
-                        if (!detailedDisplayDevice.StateFlags.HasFlag(DISPLAY_DEVICE_FLAGS.DISPLAY_DEVICE_ACTIVE))
-                            continue;
-
-                        // Get display settings
-                        var devMode = new DEVMODE { dmSize = (short)Marshal.SizeOf(typeof(DEVMODE)) };
-                        if (EnumDisplaySettings(displayDevice.DeviceName, ENUM_CURRENT_SETTINGS, ref devMode))
-                        {
-                            // Check if this is the primary monitor
-                            bool isPrimary = (devMode.dmPosition.x == 0 && devMode.dmPosition.y == 0)
-                                || displayDevice.StateFlags.HasFlag(DISPLAY_DEVICE_FLAGS.DISPLAY_DEVICE_PRIMARY_DEVICE);
-
-                            // 显示器名称：detailedDisplayDevice.DeviceString 通常是显示器型号；
-                            // 若为空则回退到适配器名以避免 UI 显示空白
-                            string monitorName = string.IsNullOrWhiteSpace(detailedDisplayDevice.DeviceString)
-                                ? displayDevice.DeviceString
-                                : detailedDisplayDevice.DeviceString;
-
-                            monitors.Add(new MonitorInfo
-                            {
-                                Index = index,
-                                Name = monitorName,
-                                Bounds = new Windows.Graphics.RectInt32
-                                {
-                                    X = devMode.dmPosition.x,
-                                    Y = devMode.dmPosition.y,
-                                    Width = devMode.dmPelsWidth,
-                                    Height = devMode.dmPelsHeight
-                                },
-                                IsPrimary = isPrimary
-                            });
-                            index++;
-                        }
+                        monitorName = detailedDisplayDevice.DeviceString;
+                        break;
                     }
                 }
+
+                bool isPrimary = (devMode.dmPosition.x == 0 && devMode.dmPosition.y == 0)
+                    || displayDevice.StateFlags.HasFlag(DISPLAY_DEVICE_FLAGS.DISPLAY_DEVICE_PRIMARY_DEVICE);
+
+                monitors.Add(new MonitorInfo
+                {
+                    Index = index,
+                    Name = string.IsNullOrWhiteSpace(monitorName) ? displayDevice.DeviceName : monitorName,
+                    Bounds = new Windows.Graphics.RectInt32
+                    {
+                        X = devMode.dmPosition.x,
+                        Y = devMode.dmPosition.y,
+                        Width = devMode.dmPelsWidth,
+                        Height = devMode.dmPelsHeight
+                    },
+                    IsPrimary = isPrimary
+                });
+                index++;
             }
 
             // Fallback to DisplayArea if no monitors found via Windows API
@@ -107,13 +103,14 @@ namespace WallArchivist.Services
         public MonitorInfo GetPrimaryMonitor()
         {
             var monitors = GetAllMonitors();
-            return monitors.Find(m => m.IsPrimary) ?? monitors.FirstOrDefault();
+            return monitors.Find(m => m.IsPrimary) ?? monitors.FirstOrDefault()
+                ?? new MonitorInfo { Index = 0, Name = "Primary Monitor", IsPrimary = true };
         }
 
         // Windows API definitions
         private const int ENUM_CURRENT_SETTINGS = -1;
 
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct DISPLAY_DEVICE
         {
             public int cb;
@@ -135,7 +132,7 @@ namespace WallArchivist.Services
             DISPLAY_DEVICE_PRIMARY_DEVICE = 0x00000004
         }
 
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct DEVMODE
         {
             [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
@@ -178,10 +175,10 @@ namespace WallArchivist.Services
             public int y;
         }
 
-        [DllImport("user32.dll", CharSet = CharSet.Ansi)]
-        private static extern bool EnumDisplayDevices(string lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool EnumDisplayDevices(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern bool EnumDisplaySettings(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
     }
 }

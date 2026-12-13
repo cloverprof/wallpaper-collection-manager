@@ -20,6 +20,8 @@ public sealed partial class WallpaperItem : UserControl
     private readonly IImageCacheService? _imageCache;
     private bool _hovered;
     private int _coverIndex;
+    private int _previewGeneration;
+    private CancellationTokenSource? _previewCts;
     internal WallpaperInfo? Cover { get; private set; }
 
     public WallpaperGalleryEntry? Entry
@@ -33,8 +35,24 @@ public sealed partial class WallpaperItem : UserControl
         InitializeComponent();
         _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
 
-        Unloaded += (_, _) => ClearHover();
+        Unloaded += (_, _) =>
+        {
+            CancelPendingPreview();
+            ClearHover();
+        };
     }
+
+    internal void CancelPendingPreview()
+    {
+        _previewGeneration++;
+        if (_previewCts is { } cts)
+        {
+            _previewCts = null;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void CancelPreviewLoad() => CancelPendingPreview();
 
     internal void SetHovered(bool hovered)
     {
@@ -85,46 +103,108 @@ public sealed partial class WallpaperItem : UserControl
         RefreshPreview();
     }
 
-    internal void AdvanceCover()
+    internal async void AdvanceCover()
     {
-        if (_hovered || Entry?.Covers is not { Count: > 1 } covers || _imageCache is null) return;
-        for (int i = 0; i < covers.Count; i++)
+        if (_hovered || Entry?.Covers is not { Count: > 1 } covers || _imageCache is null || _imageCache.IsPaused) return;
+        try
         {
-            _coverIndex = (_coverIndex + 1) % covers.Count;
-            var next = covers[_coverIndex];
-            if (next == Cover || _imageCache.GetThumbnail(next.PreviewPath) is not { } source) continue;
-            Cover = next;
-            R18Badge.Visibility = next.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
-            PreviewImage.Source = source;
-            var fade = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PreviewImage).Compositor.CreateScalarKeyFrameAnimation();
-            fade.InsertKeyFrame(0, .7f);
-            fade.InsertKeyFrame(1, 1f);
-            fade.Duration = TimeSpan.FromMilliseconds(260);
-            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PreviewImage).StartAnimation("Opacity", fade);
-            return;
+            var entry = Entry;
+            for (int i = 0; i < covers.Count; i++)
+            {
+                _coverIndex = (_coverIndex + 1) % covers.Count;
+                var next = covers[_coverIndex];
+                if (next == Cover || string.IsNullOrWhiteSpace(next.PreviewPath)) continue;
+                var source = _imageCache.GetThumbnail(next.PreviewPath);
+                if (source is null)
+                {
+                    CancelPreviewLoad();
+                    int generation = _previewGeneration;
+                    using var cts = new CancellationTokenSource();
+                    _previewCts = cts;
+                    try
+                    {
+                        source = await _imageCache.GetThumbnailAsync(next.PreviewPath, cts.Token);
+                    }
+                    finally
+                    {
+                        if (ReferenceEquals(_previewCts, cts)) _previewCts = null;
+                    }
+                    if (generation != _previewGeneration || _hovered || !ReferenceEquals(Entry, entry)) return;
+                }
+                if (source is null) continue;
+                Cover = next;
+                R18Badge.Visibility = next.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
+                PreviewPlaceholder.Visibility = Visibility.Collapsed;
+                PreviewImage.Source = source;
+                var fade = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PreviewImage).Compositor.CreateScalarKeyFrameAnimation();
+                fade.InsertKeyFrame(0, .7f);
+                fade.InsertKeyFrame(1, 1f);
+                fade.Duration = TimeSpan.FromMilliseconds(260);
+                Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PreviewImage).StartAnimation("Opacity", fade);
+                return;
+            }
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Cover rotation skipped: {error.Message}");
         }
     }
 
     internal void RefreshPreview()
     {
-        var thumbnail = _imageCache?.GetThumbnail(Cover?.PreviewPath);
-        PreviewPlaceholder.Visibility = thumbnail is null ? Visibility.Visible : Visibility.Collapsed;
-        PreviewImage.Source = thumbnail;
+        CancelPreviewLoad();
+        string? path = Cover?.PreviewPath;
+        if (_imageCache is null || _imageCache.IsPaused || string.IsNullOrWhiteSpace(path))
+        {
+            PreviewImage.Source = null;
+            PreviewPlaceholder.Visibility = Visibility.Visible;
+            return;
+        }
+        var thumbnail = _imageCache.GetThumbnail(path);
+        if (thumbnail is not null)
+        {
+            PreviewPlaceholder.Visibility = Visibility.Collapsed;
+            PreviewImage.Source = thumbnail;
+            return;
+        }
+        PreviewImage.Source = null;
+        PreviewPlaceholder.Visibility = Visibility.Visible;
+        if (Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
+        {
+            int generation = _previewGeneration;
+            var cts = new CancellationTokenSource();
+            _previewCts = cts;
+            _ = LoadAsyncPreviewAsync(path, generation, cts);
+        }
+    }
+
+    private async Task LoadAsyncPreviewAsync(string path, int generation, CancellationTokenSource cts)
+    {
+        try
+        {
+            if (_imageCache is null) return;
+            var thumbnail = await _imageCache.GetThumbnailAsync(path, cts.Token);
+            if (generation != _previewGeneration || cts.IsCancellationRequested || _imageCache.IsPaused) return;
+            if (thumbnail is not null)
+            {
+                PreviewImage.Source = thumbnail;
+                PreviewPlaceholder.Visibility = Visibility.Collapsed;
+            }
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(_previewCts, cts)) _previewCts = null;
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
+        }
     }
 
     private void PreviewImage_Failed(object sender, ExceptionRoutedEventArgs e) => PreviewPlaceholder.Visibility = Visibility.Visible;
-    private async void PreviewImage_Opened(object sender, RoutedEventArgs e)
-    {
-        PreviewPlaceholder.Visibility = Visibility.Collapsed;
-        if (_imageCache is null || PreviewImage.Source is not BitmapImage firstFrame) return;
-        var entry = Entry;
-        var replacement = await _imageCache.GetGifFallbackAsync(firstFrame);
-        if (replacement is not null && ReferenceEquals(Entry, entry) && ReferenceEquals(PreviewImage.Source, firstFrame))
-            PreviewImage.Source = replacement;
-    }
+    private void PreviewImage_Opened(object sender, RoutedEventArgs e) => PreviewPlaceholder.Visibility = Visibility.Collapsed;
 
     internal MenuFlyout CreateWallpaperMenu(WallpaperInfo wallpaper, MenuFlyoutItemBase? classificationAction,
-        MenuFlyoutItem? coverAction, MenuFlyoutItem? unsubscribeAction, MenuFlyoutItem namingAction)
+        MenuFlyoutItem? coverAction, MenuFlyoutItem? unsubscribeAction, MenuFlyoutItem namingAction,
+        MenuFlyoutSubItem? playlistAction = null)
     {
         var services = App.Current.Services;
         var favorites = services.GetService(typeof(IFavoritesService)) as IFavoritesService;
@@ -133,14 +213,23 @@ public sealed partial class WallpaperItem : UserControl
         var menu = new MenuFlyout();
         if (wallpaper.ProjectJsonPath is not { Length: > 0 } projectPath) return menu;
 
+        viewModel?.LoadMonitors();
         var monitors = viewModel?.Monitors;
         if (monitors is { Count: > 1 })
         {
             var screens = new MenuFlyoutSubItem { Text = UiText.Get("设置到屏幕") };
+            var allMonitors = new MenuFlyoutItem { Text = UiText.Get("应用到所有显示器") };
+            allMonitors.Click += (_, _) => wallpaperService?.SwitchWallpaper(projectPath, -1);
+            screens.Items.Add(allMonitors);
+            screens.Items.Add(new MenuFlyoutSeparator());
             foreach (var monitor in monitors)
             {
-                var apply = new MenuFlyoutItem { Text = UiText.Format($"屏幕 {monitor.Index + 1} · {monitor.Name}") };
-                apply.Click += (_, _) => wallpaperService?.SwitchWallpaper(projectPath, monitor.Index);
+                string label = string.IsNullOrWhiteSpace(monitor.Name)
+                    ? UiText.Format($"应用到显示器 {monitor.Index + 1}")
+                    : UiText.Format($"屏幕 {monitor.Index + 1} · {monitor.Name}");
+                var apply = new MenuFlyoutItem { Text = label };
+                int monitorIndex = monitor.Index;
+                apply.Click += (_, _) => wallpaperService?.SwitchWallpaper(projectPath, monitorIndex);
                 screens.Items.Add(apply);
             }
             menu.Items.Add(screens);
@@ -205,6 +294,7 @@ public sealed partial class WallpaperItem : UserControl
         menu.Items.Add(new MenuFlyoutSeparator());
 
         menu.Items.Add(namingAction);
+        if (playlistAction is not null) menu.Items.Add(playlistAction);
 
         var groups = new MenuFlyoutSubItem { Text = UiText.Get("加入分组"), MaxHeight = 380 };
         foreach (var group in favorites?.GetAllGroups() ?? [])
@@ -305,7 +395,10 @@ public sealed partial class WallpaperItem : UserControl
         {
             TitleText = UiText.Get("新增分组"), Input = "", RequireNonEmpty = true,
             Validator = text => NormalizeGroupName(text) is { Length: > 0 } name
-                ? existing.Contains(name) ? UiText.Get("分组已存在") : null
+                ? (string.Equals(name, "All", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, "Favorites", StringComparison.OrdinalIgnoreCase)
+                    || existing.Contains(name))
+                    ? UiText.Get("分组已存在") : null
                 : UiText.Get("名称不能为空")
         };
         if (!await ShowInputDialogAsync(dialog)) return;
@@ -326,7 +419,7 @@ public sealed partial class WallpaperItem : UserControl
         }
     }
 
-    private static string NormalizeGroupName(string? value)
+    internal static string NormalizeGroupName(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return "";
         string name = Regex.Replace(value.Trim(), "\\s+", " ");

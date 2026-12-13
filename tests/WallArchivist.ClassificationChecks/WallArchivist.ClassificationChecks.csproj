@@ -19,6 +19,9 @@
     <Compile Include="..\..\WallArchivist\Services\UiText.cs" Link="UiText.cs" />
     <EmbeddedResource Include="..\..\WallArchivist\Assets\UiText.json" LogicalName="WallArchivist.UiText.json" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperEnginePlaylists.cs" Link="WallpaperEnginePlaylists.cs" />
+    <Compile Include="..\..\WallArchivist\Services\EngineDesktopSetup.cs" Link="EngineDesktopSetup.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WindowPlacementMath.cs" Link="WindowPlacementMath.cs" />
+    <Compile Include="..\..\WallArchivist\Services\SimilarWallpaperMatcher.cs" Link="SimilarWallpaperMatcher.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopSubscriptions*.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

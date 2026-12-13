@@ -45,23 +45,50 @@ public sealed partial class MainPage
         {
             currentIndex = Math.Clamp(currentIndex, 0, groups.Count - 1);
             WallpaperInfo? pendingUnsubscribe = null;
+            int renderGeneration = 0;
 
             var choices = new ComboBox
             {
-                Header = UiText.Format($"已比较 {result.Compared:N0} / {result.Total:N0} 张预览 · 剩余 {groups.Count:N0} 组"),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 ItemsSource = groups.Select((group, index) => UiText.Format($"第 {index + 1:N0} 组 · {group.Count:N0} 张")).ToArray()
             };
+            var prevButton = new Button { Content = UiText.Get("上一组"), Padding = new Thickness(10, 4, 10, 4) };
+            var nextButton = new Button { Content = UiText.Get("下一组"), Padding = new Thickness(10, 4, 10, 4) };
+            var navRow = new Grid { ColumnSpacing = 6 };
+            navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            navRow.Children.Add(choices);
+            Grid.SetColumn(prevButton, 1);
+            navRow.Children.Add(prevButton);
+            Grid.SetColumn(nextButton, 2);
+            navRow.Children.Add(nextButton);
+            var navHeader = new TextBlock
+            {
+                Text = UiText.Format($"已比较 {result.Compared:N0} / {result.Total:N0} 张预览 · 剩余 {groups.Count:N0} 组"),
+                FontSize = 13,
+                Opacity = 0.85
+            };
+            prevButton.Click += (_, _) =>
+            {
+                if (choices.SelectedIndex > 0) choices.SelectedIndex--;
+            };
+            nextButton.Click += (_, _) =>
+            {
+                if (choices.SelectedIndex + 1 < groups.Count) choices.SelectedIndex++;
+            };
+
             var comparisons = new Grid { ColumnSpacing = 10, RowSpacing = 12 };
             comparisons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             comparisons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            var body = new StackPanel { Spacing = 12 };
-            body.Children.Add(choices);
+            var body = new StackPanel { Spacing = 10 };
+            body.Children.Add(navHeader);
+            body.Children.Add(navRow);
             body.Children.Add(new ScrollViewer
             {
                 Content = comparisons, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                MaxHeight = Math.Clamp(root.Size.Height - 220, 140, 500)
+                MaxHeight = Math.Clamp(root.Size.Height - 230, 140, 500)
             });
             var dialog = new ContentDialog
             {
@@ -73,6 +100,9 @@ public sealed partial class MainPage
             {
                 if (choices.SelectedIndex < 0) return;
                 currentIndex = choices.SelectedIndex;
+                prevButton.IsEnabled = currentIndex > 0;
+                nextButton.IsEnabled = currentIndex + 1 < groups.Count;
+                int myGeneration = ++renderGeneration;
                 comparisons.Children.Clear();
                 comparisons.RowDefinitions.Clear();
                 var group = groups[currentIndex];
@@ -86,12 +116,27 @@ public sealed partial class MainPage
                         Source = images?.GetThumbnail(wallpaper.PreviewPath), Height = root.Size.Width < 360 ? 104 : 148,
                         Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform
                     };
-                    preview.ImageOpened += async (_, _) =>
+                    if (preview.Source is null && images is not null && !string.IsNullOrWhiteSpace(wallpaper.PreviewPath))
                     {
-                        if (images is null || preview.Source is not Microsoft.UI.Xaml.Media.Imaging.BitmapImage firstFrame) return;
-                        var fallback = await images.GetGifFallbackAsync(firstFrame);
-                        if (fallback is not null && ReferenceEquals(preview.Source, firstFrame)) preview.Source = fallback;
-                    };
+                        var targetImage = preview;
+                        var previewPath = wallpaper.PreviewPath;
+                        targetImage.Loaded += async (_, _) =>
+                        {
+                            try
+                            {
+                                if (targetImage.Source is null && myGeneration == renderGeneration)
+                                {
+                                    var bmp = await images.GetThumbnailAsync(previewPath);
+                                    if (myGeneration == renderGeneration && targetImage.Source is null)
+                                        targetImage.Source = bmp;
+                                }
+                            }
+                            catch (Exception ex) when (ex is not OutOfMemoryException)
+                            {
+                                System.Diagnostics.Debug.WriteLine($"Similar preview load skipped: {ex.Message}");
+                            }
+                        };
+                    }
                     var title = new TextBlock
                     {
                         Text = wallpaper.DisplayName,
@@ -153,15 +198,18 @@ public sealed partial class MainPage
             };
             choices.SelectedIndex = currentIndex;
             await dialog.ShowAsync();
+            renderGeneration++;
 
             if (pendingUnsubscribe is null) break;
 
-            int beforeCount = ViewModel.LibraryCount;
+            string? removedPath = pendingUnsubscribe.ProjectJsonPath;
+            ulong removedId = WorkshopSubscriptions.IdOf(pendingUnsubscribe);
             await UnsubscribeWallpapersAsync([pendingUnsubscribe]);
-            if (ViewModel.LibraryCount < beforeCount)
+            bool stillInLibrary = ViewModel.WallpaperSetLibrary.Any(w =>
+                (removedPath is not null && string.Equals(w.ProjectJsonPath, removedPath, StringComparison.OrdinalIgnoreCase))
+                || (removedId != 0 && WorkshopSubscriptions.IdOf(w) == removedId));
+            if (!stillInLibrary)
             {
-                string? removedPath = pendingUnsubscribe.ProjectJsonPath;
-                ulong removedId = WorkshopSubscriptions.IdOf(pendingUnsubscribe);
                 foreach (var group in groups)
                 {
                     group.RemoveAll(item =>

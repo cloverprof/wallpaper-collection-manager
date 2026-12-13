@@ -8,13 +8,54 @@ namespace WallArchivist.Services;
 
 // Frame selection is shared with catalog previews. Keep just a single static, metadata-free
 // frame locally so a change of subscription, path or playback settings cannot change the skin.
-internal sealed record ThemeArtwork(string Id, string Tint, double Aspect, BitmapImage Image, byte[] Png, bool FromEngine = false)
+internal sealed record ThemeArtwork(string Id, string Tint, double Aspect, BitmapImage Image, byte[]? Png, bool FromEngine = false, string? SourcePath = null)
 {
+    private const uint MaxDisplayWidth = 1920;
+
     internal static async Task<ThemeArtwork> ImportAsync(string path)
     {
-        var file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path));
-        using var input = await file.OpenReadAsync();
+        string fullPath = Path.GetFullPath(path);
+        using var fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var input = fileStream.AsRandomAccessStream();
         return await DecodeAsync(input);
+    }
+
+    // Automatic WE desktop-follow stays in memory only unless explicitly saved in Appearance.
+    // Decode directly to a display-capped BitmapImage without pinning a multi-MB PNG in LOH.
+    internal static async Task<ThemeArtwork> ImportTransientAsync(string path)
+    {
+        string fullPath = Path.GetFullPath(path);
+        using var fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var input = fileStream.AsRandomAccessStream();
+        var decoder = await BitmapDecoder.CreateAsync(input);
+        uint ow = decoder.OrientedPixelWidth, oh = decoder.OrientedPixelHeight;
+        if (ow == 0 || oh == 0) throw new InvalidDataException();
+        var sample = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
+            new BitmapTransform { ScaledWidth = 128, ScaledHeight = 72 },
+            ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb);
+        string tint = SampleTint(sample.DetachPixelData());
+        input.Seek(0);
+        var image = new BitmapImage
+        {
+            AutoPlay = false,
+            DecodePixelWidth = (int)Math.Min(MaxDisplayWidth, ow),
+            DecodePixelType = DecodePixelType.Physical
+        };
+        await image.SetSourceAsync(input);
+        return new(Guid.NewGuid().ToString("N"), tint, (double)ow / oh, image, null, FromEngine: false, SourcePath: fullPath);
+    }
+
+    // Low-memory mode only asks the decoder for a small palette sample, never a full scene.
+    internal static async Task<string> ReadTintAsync(string path)
+    {
+        string fullPath = Path.GetFullPath(path);
+        using var fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var input = fileStream.AsRandomAccessStream();
+        var decoder = await BitmapDecoder.CreateAsync(input);
+        var sample = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
+            new BitmapTransform { ScaledWidth = 128, ScaledHeight = 72 },
+            ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb);
+        return SampleTint(sample.DetachPixelData());
     }
 
     internal static async Task<ThemeArtwork> DecodeAsync(IRandomAccessStream input)
@@ -55,7 +96,12 @@ internal sealed record ThemeArtwork(string Id, string Tint, double Aspect, Bitma
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, w, h, 96, 96, pixels);
         await encoder.FlushAsync();
         stream.Seek(0);
-        var image = new BitmapImage { AutoPlay = false };
+        var image = new BitmapImage
+        {
+            AutoPlay = false,
+            DecodePixelWidth = (int)Math.Min(MaxDisplayWidth, w),
+            DecodePixelType = DecodePixelType.Physical
+        };
         await image.SetSourceAsync(stream);
         using var reader = new DataReader(stream.GetInputStreamAt(0));
         var bytes = new byte[checked((int)stream.Size)];
@@ -86,14 +132,26 @@ internal sealed record ThemeArtwork(string Id, string Tint, double Aspect, Bitma
         return string.Concat(Enumerable.Range(0, 3).Select(c => (sums[winner, c] / weights[winner]).ToString("X2")));
     }
 
+    internal async Task SaveAsync(string directory, AppearanceSettings next, string? previous)
+    {
+        byte[] bytes = Png ?? (SourcePath is { } src ? (await ImportAsync(src)).Png! : throw new InvalidOperationException());
+        SaveBytes(directory, next, previous, bytes);
+    }
+
     internal void Save(string directory, AppearanceSettings next, string? previous)
+    {
+        byte[] bytes = Png ?? throw new InvalidOperationException();
+        SaveBytes(directory, next, previous, bytes);
+    }
+
+    private void SaveBytes(string directory, AppearanceSettings next, string? previous, byte[] bytes)
     {
         Directory.CreateDirectory(directory);
         string path = AppearanceSettings.ArtworkPath(directory, Id);
         var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
         try
         {
-            using (output) output.Write(Png);
+            using (output) output.Write(bytes);
             next.Save(directory);
         }
         catch { File.Delete(path); throw; }

@@ -24,6 +24,11 @@ public sealed partial class MainPage
     }
 
     private readonly ClassificationFolderPath _folderPath = new();
+    private readonly List<SavedGalleryFolder[]> _folderHistory = [];
+    private int _folderHistoryIndex = -1;
+    private bool _navigatingHistory;
+    private bool _canNavigateFolderBack => _folderHistoryIndex > 0;
+    private bool _canNavigateFolderForward => _folderHistoryIndex >= 0 && _folderHistoryIndex + 1 < _folderHistory.Count;
     private readonly FacetChoice[] _folderGroupings = Enum.GetValues<FacetKind>().Select(kind => new FacetChoice(kind)).ToArray();
     private CancellationTokenSource? _workshopLookup;
     private bool _editingClassification;
@@ -73,6 +78,26 @@ public sealed partial class MainPage
     {
         ViewModel.MissingCharacterOnly = MissingCharacterToggle.IsChecked == true;
         UpdateUI(resetScroll: true);
+    }
+
+    private void UnclassifiedOnlyToggle_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel.UnclassifiedOnly = UnclassifiedOnlyToggle.IsChecked == true;
+        UpdateUI(resetScroll: true);
+    }
+
+    private async void WorkshopFavoritesToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool wantOn = WorkshopFavoritesToggle.IsChecked == true;
+        AgeRatingFlyout.Hide();
+        if (!wantOn)
+        {
+            ViewModel.SetWorkshopFavoriteFilter(null);
+            UpdateUI(resetScroll: true);
+            return;
+        }
+        await LoadWorkshopFavoritesAsync(requireBatchMode: false);
+        WorkshopFavoritesToggle.IsChecked = ViewModel.WorkshopFavoriteFilter is not null;
     }
 
     private void SetClassificationPanelOpen(bool open)
@@ -157,9 +182,39 @@ public sealed partial class MainPage
     private void ApplyClassificationFolder()
     {
         _showFolderWallpapers = false;
+        RecordFolderHistory();
         ViewModel.SetClassificationFilters(_folderPath.Filters);
         UpdateClassificationNavigation();
         UpdateUI(resetScroll: true);
+    }
+
+    private void RecordFolderHistory()
+    {
+        if (_navigatingHistory) return;
+        var snapshot = _folderPath.Folders.Select(f => new SavedGalleryFolder(f.Key, f.Name)).ToArray();
+        if (_folderHistoryIndex >= 0 && _folderHistoryIndex < _folderHistory.Count
+            && _folderHistory[_folderHistoryIndex].SequenceEqual(snapshot))
+            return;
+        if (_folderHistoryIndex + 1 < _folderHistory.Count)
+            _folderHistory.RemoveRange(_folderHistoryIndex + 1, _folderHistory.Count - _folderHistoryIndex - 1);
+        _folderHistory.Add(snapshot);
+        if (_folderHistory.Count > 32)
+            _folderHistory.RemoveAt(0);
+        _folderHistoryIndex = _folderHistory.Count - 1;
+    }
+
+    private void NavigateFolderHistory(int delta)
+    {
+        int next = _folderHistoryIndex + delta;
+        if (next < 0 || next >= _folderHistory.Count) return;
+        _navigatingHistory = true;
+        try
+        {
+            _folderHistoryIndex = next;
+            _folderPath.RestoreFolders(_folderHistory[next]);
+            ApplyClassificationFolder();
+        }
+        finally { _navigatingHistory = false; }
     }
 
     private void UpdateClassificationNavigation()
@@ -298,8 +353,10 @@ public sealed partial class MainPage
         {
             var coverAction = _showingPendingReviews || _folderPath.Depth == 0 ? null
                 : CreateFolderCoverAction(_folderPath.Filters, _folderPath.Folders[^1].Name, wallpaper);
+            var playlistSubmenu = new MenuFlyoutSubItem { Text = UiText.Get("加入播放列表"), Icon = new SymbolIcon(Symbol.Add) };
+            PopulatePlaylistTargets(playlistSubmenu.Items, new PlaylistSelection([wallpaper]));
             menu = card.CreateWallpaperMenu(wallpaper, CreateSingletonActions(entry.SingleCategories),
-                coverAction, CreateUnsubscribeAction(wallpaper), CreateWallpaperNamingAction(wallpaper));
+                coverAction, CreateUnsubscribeAction(wallpaper), CreateWallpaperNamingAction(wallpaper), playlistSubmenu);
             if (wallpaper.ProjectJsonPath is { Length: > 0 })
             {
                 var theme = new MenuFlyoutItem { Text = UiText.Get("用作应用主题…"), Icon = new FontIcon { Glyph = "\uE790" } };
@@ -411,6 +468,7 @@ public sealed partial class MainPage
                 Content = UiText.Get("这会移除分组，以及库中壁纸对它的分组标记。"),
                 PrimaryButtonText = UiText.Get("删除分组"), CloseButtonText = UiText.Get("取消"), DefaultButton = ContentDialogButton.Close
             };
+            FitBatchDialog(dialog);
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
             ViewModel.DeleteGroup(groupName);
@@ -438,6 +496,7 @@ public sealed partial class MainPage
                 Title = UiText.Get("恢复隐藏的分类"), Content = list, XamlRoot = XamlRoot,
                 PrimaryButtonText = UiText.Get("恢复所选"), CloseButtonText = UiText.Get("取消"), IsPrimaryButtonEnabled = false
             };
+            FitBatchDialog(dialog);
             list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedItems.Count > 0;
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
@@ -453,6 +512,8 @@ public sealed partial class MainPage
     {
         ClassificationNoticeText.Text = message;
         ClassificationNoticeText.Visibility = Visibility.Visible;
+        if (ClassificationPanel.Visibility != Visibility.Visible || WallpaperSetsHost.Visibility == Visibility.Visible)
+            ShowToastNotification(UiText.Get("规则与数据"), message);
     }
 
     internal async Task RefreshClassificationOnOpenAsync()
@@ -499,6 +560,7 @@ public sealed partial class MainPage
                 Title = UiText.Get("分类规则"), XamlRoot = XamlRoot, Content = content,
                 PrimaryButtonText = UiText.Get("保存并重新分类"), CloseButtonText = UiText.Get("关闭")
             };
+            FitBatchDialog(dialog);
             dialog.PrimaryButtonClick += async (_, args) =>
             {
                 var deferral = args.GetDeferral();
@@ -534,20 +596,29 @@ public sealed partial class MainPage
                 return;
             }
             var patchSummary = await Task.Run(() => ViewModel.PreviewRulePatch(json));
+            var impact = await Task.Run(() => ViewModel.PreviewPersonalRuleImpact(json, fullReplace: false));
 
             ClassificationRules? fullRules = null;
             try { fullRules = await Task.Run(() => ClassificationRules.Parse(json)); }
-            catch (Exception ex) when (IsClassificationError(ex)) { }
+            catch (Exception ex) when (IsClassificationError(ex))
+            {
+                System.Diagnostics.Debug.WriteLine($"Import payload is patch-only (not full rules): {ex.Message}");
+            }
 
-            string summaryText = FormatPatchSummary(patchSummary);
+            string summaryText = FormatPatchSummary(patchSummary) + "\n\n" + impact.FormatReadableSummary();
             if (fullRules is not null)
-                summaryText += "\n" + UiText.Format($"（完整文件内容：共 {fullRules.Works?.Length ?? 0} 个作品、{fullRules.Scenery?.Length ?? 0} 个景色、{fullRules.Items?.Count ?? 0} 条单张归类）");
+                summaryText += "\n\n" + UiText.Format($"（完整文件内容：共 {fullRules.Works?.Length ?? 0} 个作品、{fullRules.Scenery?.Length ?? 0} 个景色、{fullRules.Items?.Count ?? 0} 条单张归类）");
 
             var dialog = new ContentDialog
             {
                 Title = UiText.Get("应用导入规则"),
                 XamlRoot = XamlRoot,
-                Content = new TextBlock { Text = summaryText, TextWrapping = TextWrapping.Wrap },
+                Content = new ScrollViewer
+                {
+                    MaxHeight = 360,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    Content = new TextBlock { Text = summaryText, TextWrapping = TextWrapping.Wrap }
+                },
                 PrimaryButtonText = UiText.Get("增量合并（推荐）"),
                 SecondaryButtonText = fullRules is not null ? UiText.Get("全量替换") : null,
                 CloseButtonText = UiText.Get("取消"),
@@ -559,11 +630,22 @@ public sealed partial class MainPage
                 await ApplyMergedRulesAsync(json);
             else if (choice == ContentDialogResult.Secondary && fullRules is not null)
             {
+                var replaceImpact = await Task.Run(() => ViewModel.PreviewPersonalRuleImpact(json, fullReplace: true));
                 var confirm = new ContentDialog
                 {
                     XamlRoot = XamlRoot,
                     Title = UiText.Get("全量替换"),
-                    Content = new TextBlock { Text = UiText.Get("这会用导入文件替换所有个人自动规则，文件里未列出的旧规则将被移除。手动标签和社区库会保留。"), TextWrapping = TextWrapping.Wrap },
+                    Content = new ScrollViewer
+                    {
+                        MaxHeight = 340,
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        Content = new TextBlock
+                        {
+                            Text = UiText.Get("这会用导入文件替换所有个人自动规则，文件里未列出的旧规则将被移除。手动标签和社区库会保留。")
+                                + "\n\n" + replaceImpact.FormatReadableSummary(),
+                            TextWrapping = TextWrapping.Wrap
+                        }
+                    },
                     PrimaryButtonText = UiText.Get("全量替换"),
                     CloseButtonText = UiText.Get("取消"),
                     DefaultButton = ContentDialogButton.Close
@@ -602,11 +684,21 @@ public sealed partial class MainPage
                 return;
             }
             var patchSummary = await Task.Run(() => ViewModel.PreviewRulePatch(rawText));
+            var impact = await Task.Run(() => ViewModel.PreviewPersonalRuleImpact(rawText, fullReplace: false));
             var dialog = new ContentDialog
             {
                 Title = UiText.Get("合并剪贴板中的 AI 规则"),
                 XamlRoot = XamlRoot,
-                Content = new TextBlock { Text = FormatPatchSummary(patchSummary), TextWrapping = TextWrapping.Wrap },
+                Content = new ScrollViewer
+                {
+                    MaxHeight = 360,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    Content = new TextBlock
+                    {
+                        Text = FormatPatchSummary(patchSummary) + "\n\n" + impact.FormatReadableSummary(),
+                        TextWrapping = TextWrapping.Wrap
+                    }
+                },
                 PrimaryButtonText = UiText.Get("合并应用"),
                 CloseButtonText = UiText.Get("取消"),
                 DefaultButton = ContentDialogButton.Primary
@@ -702,6 +794,7 @@ public sealed partial class MainPage
         }
         catch (Exception ex) when (IsClassificationError(ex) || ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
+            System.Diagnostics.Debug.WriteLine($"OpenExportDestination failed ({path}): {ex.Message}");
         }
     }
 
@@ -975,8 +1068,10 @@ public sealed partial class MainPage
         {
             var scope = ViewModel.Wallpapers.Where(w => w.ProjectJsonPath is not null)
                 .DistinctBy(w => w.ProjectJsonPath, StringComparer.OrdinalIgnoreCase).ToArray();
+            var sourceParentWork = folder.Key.Kind == FacetKind.Character ? WallpaperTagOverrides.ParentWork(folder.Key) : null;
             var allTargets = ViewModel.ClassificationFolderOptions(folder.Key.Kind, "", scope)
-                .Where(opt => ClassificationRules.CanEditCategory(opt.Key) && opt.Key != folder.Key)
+                .Where(opt => ClassificationRules.CanEditCategory(opt.Key) && opt.Key != folder.Key
+                    && (sourceParentWork is null || WallpaperTagOverrides.ParentWork(opt.Key) == sourceParentWork))
                 .OrderByDescending(opt => opt.Count).ThenBy(opt => opt.Name, GalleryNameComparer)
                 .ToArray();
 

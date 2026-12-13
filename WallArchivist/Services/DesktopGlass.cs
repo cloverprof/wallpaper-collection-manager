@@ -15,6 +15,9 @@ internal sealed class GlassUnderlay : SystemBackdrop
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot root)
     {
         base.OnTargetConnected(target, root);
+        // A cold start in live mode hasn't created the system queue that Acrylic
+        // normally sets up. WinUI's DispatcherQueue owns its lifetime on this thread.
+        Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().EnsureSystemDispatcherQueue();
         _compositor = new Windows.UI.Composition.Compositor();
         target.SystemBackdrop = _compositor.CreateColorBrush(Microsoft.UI.Colors.Transparent);
     }
@@ -79,18 +82,26 @@ internal sealed class DesktopGlass
     {
         if (!Attached) return;
         int state = wa_glass_status(_window);
-        if (state < 0 || (state == 0 && ++_checks > 22))
+        // rf-glass parks capture while fully covered. Only count timeouts while
+        // the user can actually see this window in the foreground.
+        if (state < 0 || (state == 0 && GetForegroundWindow() == _window && ++_checks > 22))
         {
             Stop(true);
             Changed?.Invoke();
             return;
         }
-        if (_status == state) return;
+        if (_status == state)
+        {
+            if (state == 0) _watch!.Interval = TimeSpan.FromMilliseconds(GetForegroundWindow() == _window ? 400 : 1600);
+            return;
+        }
         _status = state;
         _checks = 0;
         _watch!.Interval = TimeSpan.FromMilliseconds(state == 0 ? 400 : 2400);
         Changed?.Invoke();
     }
+
+    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
 
     internal void Stop(bool failed = false)
     {

@@ -8,10 +8,23 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
-    private void ArtworkPreview_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    private async void ArtworkPreview_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
     {
-        if (sender is Image image && App.Current.Services.GetService(typeof(IImageCacheService)) is IImageCacheService cache)
-            image.Source = args.NewValue is WallpaperInfo wallpaper ? cache.GetThumbnail(wallpaper.PreviewPath) : null;
+        if (sender is not Image image || App.Current.Services.GetService(typeof(IImageCacheService)) is not IImageCacheService cache)
+            return;
+        if (args.NewValue is not WallpaperInfo wallpaper || string.IsNullOrWhiteSpace(wallpaper.PreviewPath))
+        {
+            image.Source = null;
+            return;
+        }
+        var immediate = cache.GetThumbnail(wallpaper.PreviewPath);
+        image.Source = immediate;
+        if (immediate is null && System.IO.Path.GetExtension(wallpaper.PreviewPath).Equals(".gif", StringComparison.OrdinalIgnoreCase))
+        {
+            var loaded = await cache.GetThumbnailAsync(wallpaper.PreviewPath);
+            if (ReferenceEquals(image.DataContext, wallpaper) && !cache.IsPaused)
+                image.Source = loaded;
+        }
     }
 
     private sealed partial class AppearanceEditor
@@ -41,12 +54,22 @@ public sealed partial class MainPage
         private WallpaperInfo? _chosen;
         private int _percent;
 
+        private readonly ToggleSwitch _follow = new();
+        private static string Shortcut => UiText.Get("也可以在主界面右键单张壁纸，选「用作应用主题…」。");
+
+        private static TextBlock Hint(string text) => new()
+        {
+            Text = text, FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = ThemeService.Brush("TextSecondaryBrush")
+        };
+
         internal void BuildPersonal(MainPage page)
         {
             var library = new Button { Content = UiText.Get("从壁纸库选"), HorizontalAlignment = HorizontalAlignment.Stretch };
             var file = new Button { Content = UiText.Get("本地图片…"), HorizontalAlignment = HorizontalAlignment.Stretch };
             file.Click += async (_, _) => await LoadImageAsync(null);
             library.Click += (_, _) => ShowLibrary(page, library);
+            ToolTipService.SetToolTip(library, Shortcut);
+            AutomationProperties.SetHelpText(library, Shortcut);
             _recall.Content = UiText.Get("使用上次的自选壁纸");
             _recall.Click += (_, _) => Preview(Current with { Scene = SceneTheme.CustomId, Background = null, Accent = null });
             _notice.Foreground = ThemeService.Brush("ErrorBrush");
@@ -56,7 +79,16 @@ public sealed partial class MainPage
             Grid.SetColumn(file, 1);
             choices.Children.Add(library);
             choices.Children.Add(file);
-            column.Children.Insert(0, choices);
+            var source = new StackPanel { Spacing = 5 };
+            var follow = SwitchRow(_follow, UiText.Get("主题跟随桌面壁纸"), value => Current with { FollowWallpaper = value });
+            string how = UiText.Get("切换壁纸时更新横幅、左栏和配色。需在 WE 开启「覆盖壁纸图像」。");
+            AutomationProperties.SetHelpText(_follow, how);
+            source.Children.Add(follow);
+            source.Children.Add(Hint(how));
+            choices.Margin = new Thickness(0, 4, 0, 0);
+            source.Children.Add(choices);
+            source.Children.Add(Hint(Shortcut));
+            column.Children.Insert(0, source);
             column.Children.Insert(1, _notice);
             column.Children.Insert(2, _recall);
             column.Children.Insert(3, _personal);
@@ -309,9 +341,10 @@ public sealed partial class MainPage
             var stack = new StackPanel { Width = narrow ? Math.Max(185, column.Width - 20) : 362, Spacing = 8 };
             stack.Children.Add(new TextBlock
             {
-                Text = UiText.Get("从壁纸本体提取高清画面。场景和网页会短暂运行，可能有声音。"),
-                FontSize = 12, TextWrapping = TextWrapping.Wrap
+                Text = Shortcut, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap
             });
+            stack.Children.Add(Hint(UiText.Get("从壁纸本体提取高清画面。场景和网页会短暂运行，可能有声音。")));
             stack.Children.Add(search);
             stack.Children.Add(list);
             stack.Children.Add(empty);

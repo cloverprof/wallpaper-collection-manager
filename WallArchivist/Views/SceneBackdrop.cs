@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Composition;
@@ -6,7 +7,6 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WallArchivist.Services;
 using Windows.Foundation;
-using Windows.UI;
 
 namespace WallArchivist.Views;
 
@@ -24,10 +24,29 @@ internal sealed class SceneBackdrop : Grid
     private readonly List<Layer> _panels = [];
     private ContainerVisual? _collage;
 
-    private sealed record Layer(LoadedImageSurface Image, SpriteVisual Visual, float Left, float Right);
+    private sealed record Layer(
+        LoadedImageSurface Image,
+        CompositionSurfaceBrush Paint,
+        CompositionLinearGradientBrush? Ramp,
+        CompositionMaskBrush? Mask,
+        SpriteVisual Visual,
+        float Left,
+        float Right)
+    {
+        internal void Dispose()
+        {
+            Visual.Dispose();
+            Mask?.Dispose();
+            Ramp?.Dispose();
+            Paint.Dispose();
+            Image.Dispose();
+        }
+    }
+
     private (string? Id, int Width, int Height) _rendered;
     private readonly DispatcherTimer _resize = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private XamlRoot? _root;
+    private bool _suspended;
 
     internal SceneBackdrop(bool swatch = false)
     {
@@ -60,24 +79,53 @@ internal sealed class SceneBackdrop : Grid
     internal static BitmapImage Load(string atlas, int width) => new()
     {
         DecodePixelWidth = width,
+        DecodePixelType = DecodePixelType.Physical,
+        CreateOptions = BitmapCreateOptions.IgnoreImageCache,
+        AutoPlay = false,
         UriSource = new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "Themes", atlas + ".png"))
     };
 
+    private void DisposeLayers()
+    {
+        _collage?.Children.RemoveAll();
+        foreach (var layer in _panels) layer.Dispose();
+        _panels.Clear();
+        if (_collage is not null)
+        {
+            ElementCompositionPreview.SetElementChildVisual(_viewport, null);
+            _collage.Dispose();
+            _collage = null;
+        }
+    }
+
+    internal void ClearResources()
+    {
+        _resize.Stop();
+        _art.Source = null;
+        _ink.Source = null;
+        _rendered = default;
+        _theme = null;
+        _custom = null;
+        DisposeLayers();
+    }
+
+    internal void SetSuspended(bool suspended)
+    {
+        if (_suspended == suspended) return;
+        _suspended = suspended;
+        if (suspended) ClearResources();
+    }
+
     internal void Show(SceneTheme? theme, int texture = 0, BitmapImage? thumbnail = null, AppearanceSettings? custom = null)
     {
+        if (_suspended) return;
         _custom = custom;
         _shade.Opacity = custom?.Shade / 100d ?? 0;
         if (custom?.Ink == "none") texture = 0;
         if (_theme?.Atlas != theme?.Atlas || (_art.Source is null && _panels.Count == 0))
         {
             _art.Source = null;
-            _collage?.Children.RemoveAll();
-            foreach (var layer in _panels)
-            {
-                layer.Visual.Dispose();
-                layer.Image.Dispose();
-            }
-            _panels.Clear();
+            DisposeLayers();
             if (theme?.Atlas is string atlas)
             {
                 if (custom is not null || _swatch || atlas == "Seasons") _art.Source = thumbnail ?? Load(atlas, 1536);
@@ -134,14 +182,16 @@ internal sealed class SceneBackdrop : Grid
             ElementCompositionPreview.SetElementChildVisual(_viewport, _collage);
         }
         var file = new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "Themes", name + ".png"));
-        var source = LoadedImageSurface.StartLoadFromUri(file);
+        var source = LoadedImageSurface.StartLoadFromUri(file, new Size(1600, 720));
         var paint = compositor.CreateSurfaceBrush(source);
         paint.Stretch = fill ? CompositionStretch.Fill : CompositionStretch.UniformToFill;
         paint.VerticalAlignmentRatio = name switch { "Towers" => .89f, "Prism" => .68f, "Moor" => .7f, _ => .53f };
         var visual = compositor.CreateSpriteVisual();
+        CompositionLinearGradientBrush? ramp = null;
+        CompositionMaskBrush? mask = null;
         if (feather > 0)
         {
-            var ramp = compositor.CreateLinearGradientBrush();
+            ramp = compositor.CreateLinearGradientBrush();
             ramp.StartPoint = new(0, .5f);
             ramp.EndPoint = new(1, .5f);
             if (sky)
@@ -151,19 +201,19 @@ internal sealed class SceneBackdrop : Grid
             }
             ramp.ColorStops.Add(compositor.CreateColorGradientStop(0, Microsoft.UI.Colors.Transparent));
             ramp.ColorStops.Add(compositor.CreateColorGradientStop(feather, Microsoft.UI.Colors.White));
-            var mask = compositor.CreateMaskBrush();
+            mask = compositor.CreateMaskBrush();
             mask.Source = paint;
             mask.Mask = ramp;
             visual.Brush = mask;
         }
         else visual.Brush = paint;
         _collage.Children.InsertAtTop(visual);
-        _panels.Add(new Layer(source, visual, left, right));
+        _panels.Add(new Layer(source, paint, ramp, mask, visual, left, right));
     }
 
     private void LayoutArt()
     {
-        if (_theme?.Atlas is null || ActualWidth < 1 || ActualHeight < 1) return;
+        if (_suspended || _theme?.Atlas is null || ActualWidth < 1 || ActualHeight < 1) return;
         double w = ActualWidth, h = ActualHeight;
         _viewport.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
         if (_panels.Count > 0)
@@ -201,7 +251,7 @@ internal sealed class SceneBackdrop : Grid
 
     private void RenderInk()
     {
-        if (_root is null || _strength == 0 || _theme?.Atlas is null) return;
+        if (_suspended || _root is null || _strength == 0 || _theme?.Atlas is null) return;
         int w = (int)Math.Round(ActualWidth * _root.RasterizationScale);
         int h = (int)Math.Round(ActualHeight * _root.RasterizationScale);
         string ink = _custom?.Ink ?? _theme.Id;
@@ -215,6 +265,9 @@ internal sealed class SceneBackdrop : Grid
         _rendered = (ink, w, h);
     }
 
+    private static readonly double[] TextureWave = Enumerable.Range(0, 40)
+        .Select(i => Math.Cos(i * Math.Tau * 7 / 40)).ToArray();
+
     private static void DrawTexture(Stream target, int w, int h, string scene)
     {
         // 7 repeats per 40 px on both diagonals. Unlike the city grain, the woven dots are periodic.
@@ -224,29 +277,37 @@ internal sealed class SceneBackdrop : Grid
             "sakura" => (9, 12, 22), "gothic" => (9, 14, 12), "noel" => (5, 8, 35),
             "gilt" => (4, 19, 55), "prism" => (0, 6, 85), _ => (0, 0, 0)
         };
-        double[] wave = Enumerable.Range(0, 40).Select(i => Math.Cos(i * Math.Tau * 7 / 40)).ToArray();
+        var wave = TextureWave;
         var random = new Random(731);
-        var row = new byte[w * 4];
-        for (int y = 0; y < h; y++)
+        int rowBytes = w * 4;
+        var row = ArrayPool<byte>.Shared.Rent(rowBytes);
+        try
         {
-            double dy = (double)y / h;
-            double haze = scene == "city" ? Math.Exp(-Math.Pow((dy - .47) * 4.5, 2)) : 0;
-            for (int x = 0; x < w; x++)
+            for (int y = 0; y < h; y++)
             {
-                int n = random.Next();
-                int tone = (int)(wave[x % 40] * wave[y % 40] * 2 * screen) + (n % (grain * 2 + 1)) - grain;
-                if (((n >> 8) & 16383) < flecks) tone = scene == "city" ? -105 : 130;
-                int light = Math.Max(0, tone);
-                double fog = haze * Math.Max(0, 1 - (double)x / w * 1.13);
-                int mist = (int)(fog * 115);
-                int i = x * 4;
-                // Premultiplied BGRA: the city fog thins toward the sharp foreground railing.
-                row[i] = (byte)Math.Min(255, light + mist);
-                row[i + 1] = (byte)Math.Min(255, light + mist * .93);
-                row[i + 2] = (byte)Math.Min(255, (scene == "gilt" ? light : light * .92) + mist * .12);
-                row[i + 3] = (byte)Math.Min(255, Math.Abs(tone) + mist);
+                double dy = (double)y / h;
+                double haze = scene == "city" ? Math.Exp(-Math.Pow((dy - .47) * 4.5, 2)) : 0;
+                for (int x = 0; x < w; x++)
+                {
+                    int n = random.Next();
+                    int tone = (int)(wave[x % 40] * wave[y % 40] * 2 * screen) + (n % (grain * 2 + 1)) - grain;
+                    if (((n >> 8) & 16383) < flecks) tone = scene == "city" ? -105 : 130;
+                    int light = Math.Max(0, tone);
+                    double fog = haze * Math.Max(0, 1 - (double)x / w * 1.13);
+                    int mist = (int)(fog * 115);
+                    int i = x * 4;
+                    // Premultiplied BGRA: the city fog thins toward the sharp foreground railing.
+                    row[i] = (byte)Math.Min(255, light + mist);
+                    row[i + 1] = (byte)Math.Min(255, light + mist * .93);
+                    row[i + 2] = (byte)Math.Min(255, (scene == "gilt" ? light : light * .92) + mist * .12);
+                    row[i + 3] = (byte)Math.Min(255, Math.Abs(tone) + mist);
+                }
+                target.Write(row, 0, rowBytes);
             }
-            target.Write(row);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(row);
         }
     }
 }

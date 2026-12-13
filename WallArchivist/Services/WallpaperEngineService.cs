@@ -90,6 +90,7 @@ namespace WallArchivist.Services
         List<WallpaperInfo> ScanWallpapers(string workshopPath,
             IReadOnlyDictionary<string, WallpaperInfo>? loadedProjects = null,
             WallpaperScanCache? scanCache = null);
+        event Action<string>? WallpaperSwitched;
         void SwitchWallpaper(string projectJsonPath, int monitorIndex = -1);
         string? GetWallpaperEnginePath();
         void OpenWallpaperEngineMainWindow();
@@ -163,69 +164,91 @@ namespace WallArchivist.Services
             return wallpapers;
         }
 
+        private const int MaxProjectJsonBytes = 2 * 1024 * 1024;
+
+        private static string? ResolveSafePreviewPath(string dir, string? relativePreview)
+        {
+            if (string.IsNullOrWhiteSpace(relativePreview)) return null;
+            try
+            {
+                if (Path.IsPathRooted(relativePreview)) return null;
+                string rootFull = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                string candidate = Path.GetFullPath(Path.Combine(dir, relativePreview));
+                if (!candidate.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+                    return null;
+                return File.Exists(candidate) ? candidate : null;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"Ignoring unsafe or invalid preview path in {dir}: {ex.Message}");
+                return null;
+            }
+        }
+
         private static WallpaperInfo? ScanWallpaperDirectory(string dir,
             IReadOnlyDictionary<string, WallpaperInfo>? loadedProjects, WallpaperScanCache? scanCache)
         {
-            string projectJsonPath = Path.Combine(dir, "project.json");
-            var projectFile = new FileInfo(projectJsonPath);
-            if (!projectFile.Exists) return null;
-
-            if (loadedProjects?.TryGetValue(projectJsonPath, out var existing) == true)
-            {
-                if (scanCache is not null && existing.CachedDiskBytes <= 0)
-                    existing.CachedDiskBytes = WallArchivist.Classification.WallpaperDiskSize.MeasureWallpaperBytes(projectJsonPath);
-                return existing;
-            }
-
-            string? workshopIdText = ulong.TryParse(Path.GetFileName(dir), out var workshopId)
-                ? workshopId.ToString() : null;
-
-            long projectWriteTicks = projectFile.LastWriteTimeUtc.Ticks;
-            long projectLength = projectFile.Length;
-            long dirWriteTicks = scanCache is not null ? Directory.GetLastWriteTimeUtc(dir).Ticks : 0;
-            uint localCreatedUnix = ToUnixSeconds(projectFile.CreationTimeUtc);
-            uint localModifiedUnix = ToUnixSeconds(projectFile.LastWriteTimeUtc);
-
-            if (scanCache is not null && scanCache.TryGet(projectJsonPath, out var cached)
-                && cached.ProjectWriteTicks == projectWriteTicks
-                && cached.ProjectFileLength == projectLength
-                && (string.IsNullOrEmpty(cached.PreviewPath) || File.Exists(cached.PreviewPath)))
-            {
-                long totalBytes = cached.DirectoryWriteTicks == dirWriteTicks && cached.TotalBytes > 0
-                    ? cached.TotalBytes
-                    : WallArchivist.Classification.WallpaperDiskSize.MeasureWallpaperBytes(projectJsonPath);
-                bool isApproved;
-                if (cached.IsApproved is { } cachedApproved)
-                {
-                    isApproved = cachedApproved;
-                }
-                else
-                {
-                    isApproved = ReadApprovedFlag(projectJsonPath, cached.WorkshopTags ?? []);
-                }
-                if (totalBytes != cached.TotalBytes || cached.DirectoryWriteTicks != dirWriteTicks || cached.IsApproved is null)
-                    scanCache.Set(projectJsonPath, cached with { DirectoryWriteTicks = dirWriteTicks, TotalBytes = totalBytes, IsApproved = isApproved });
-
-                return new WallpaperInfo
-                {
-                    Title = cached.Title,
-                    PreviewPath = cached.PreviewPath,
-                    ProjectJsonPath = projectJsonPath,
-                    ThemeColor = cached.ThemeColor,
-                    WorkshopId = workshopIdText,
-                    WallpaperType = cached.WallpaperType,
-                    ProjectAuthor = cached.ProjectAuthor,
-                    ProjectRating = (WallpaperContentRating)cached.ProjectRating,
-                    WorkshopTags = cached.WorkshopTags ?? [],
-                    CachedDiskBytes = totalBytes,
-                    IsApproved = isApproved,
-                    LocalCreatedUnix = localCreatedUnix,
-                    LocalModifiedUnix = localModifiedUnix
-                };
-            }
-
             try
             {
+                string projectJsonPath = Path.Combine(dir, "project.json");
+                var projectFile = new FileInfo(projectJsonPath);
+                if (!projectFile.Exists || projectFile.Length == 0 || projectFile.Length > MaxProjectJsonBytes) return null;
+
+                if (loadedProjects?.TryGetValue(projectJsonPath, out var existing) == true)
+                {
+                    if (scanCache is not null && existing.CachedDiskBytes <= 0)
+                        existing.CachedDiskBytes = WallArchivist.Classification.WallpaperDiskSize.MeasureWallpaperBytes(projectJsonPath);
+                    return existing;
+                }
+
+                string? workshopIdText = ulong.TryParse(Path.GetFileName(dir), out var workshopId)
+                    ? workshopId.ToString() : null;
+
+                long projectWriteTicks = projectFile.LastWriteTimeUtc.Ticks;
+                long projectLength = projectFile.Length;
+                long dirWriteTicks = scanCache is not null ? Directory.GetLastWriteTimeUtc(dir).Ticks : 0;
+                uint localCreatedUnix = ToUnixSeconds(projectFile.CreationTimeUtc);
+                uint localModifiedUnix = ToUnixSeconds(projectFile.LastWriteTimeUtc);
+
+                if (scanCache is not null && scanCache.TryGet(projectJsonPath, out var cached)
+                    && cached.ProjectWriteTicks == projectWriteTicks
+                    && cached.ProjectFileLength == projectLength
+                    && (string.IsNullOrEmpty(cached.PreviewPath) || File.Exists(cached.PreviewPath)))
+                {
+                    long totalBytes = cached.DirectoryWriteTicks == dirWriteTicks && cached.TotalBytes > 0
+                        ? cached.TotalBytes
+                        : WallArchivist.Classification.WallpaperDiskSize.MeasureWallpaperBytes(projectJsonPath);
+                    bool isApproved;
+                    if (cached.IsApproved is { } cachedApproved)
+                    {
+                        isApproved = cachedApproved;
+                    }
+                    else
+                    {
+                        isApproved = ReadApprovedFlag(projectJsonPath, cached.WorkshopTags ?? []);
+                    }
+                    if (totalBytes != cached.TotalBytes || cached.DirectoryWriteTicks != dirWriteTicks || cached.IsApproved is null)
+                        scanCache.Set(projectJsonPath, cached with { DirectoryWriteTicks = dirWriteTicks, TotalBytes = totalBytes, IsApproved = isApproved });
+
+                    return new WallpaperInfo
+                    {
+                        Title = cached.Title,
+                        PreviewPath = cached.PreviewPath,
+                        ProjectJsonPath = projectJsonPath,
+                        ThemeColor = cached.ThemeColor,
+                        WorkshopId = workshopIdText,
+                        WallpaperType = cached.WallpaperType,
+                        ProjectAuthor = cached.ProjectAuthor,
+                        ProjectRating = (WallpaperContentRating)cached.ProjectRating,
+                        WorkshopTags = cached.WorkshopTags ?? [],
+                        CachedDiskBytes = totalBytes,
+                        IsApproved = isApproved,
+                        LocalCreatedUnix = localCreatedUnix,
+                        LocalModifiedUnix = localModifiedUnix
+                    };
+                }
+
                 string jsonContent = File.ReadAllText(projectJsonPath);
                 ProjectJson? projectJson = JsonSerializer.Deserialize<ProjectJson>(jsonContent);
                 if (projectJson is null) return null;
@@ -242,27 +265,18 @@ namespace WallArchivist.Services
                 var projectRating = WallpaperContentRatings.Parse(projectJson.contentrating.ValueKind == JsonValueKind.String
                     ? projectJson.contentrating.GetString() : null);
 
-                string? previewPath = null;
-                if (!string.IsNullOrEmpty(projectJson.preview))
+                string? previewPath = ResolveSafePreviewPath(dir, projectJson.preview);
+                if (previewPath is null)
                 {
-                    string candidate = Path.Combine(dir, projectJson.preview);
-                    if (File.Exists(candidate)) previewPath = candidate;
-                    else
+                    foreach (string previewName in new[] { "preview.jpg", "preview.png", "preview.gif" })
                     {
-                        foreach (string previewName in new[] { "preview.jpg", "preview.png", "preview.gif" })
-                        {
-                            string commonPreviewPath = Path.Combine(dir, previewName);
-                            if (File.Exists(commonPreviewPath))
-                            {
-                                previewPath = commonPreviewPath;
-                                break;
-                            }
-                        }
+                        previewPath = ResolveSafePreviewPath(dir, previewName);
+                        if (previewPath is not null) break;
                     }
                 }
 
                 string? themeColor = projectJson.general?.subtheme?.schemecolor;
-                bool isApproved = projectJson.approved.ValueKind == JsonValueKind.True
+                bool isApprovedFresh = projectJson.approved.ValueKind == JsonValueKind.True
                     || workshopTags.Any(t => string.Equals(t, "Approved", StringComparison.OrdinalIgnoreCase));
                 long diskBytes = scanCache is not null
                     ? WallArchivist.Classification.WallpaperDiskSize.MeasureWallpaperBytes(projectJsonPath)
@@ -273,7 +287,7 @@ namespace WallArchivist.Services
                     scanCache.Set(projectJsonPath, new CachedWallpaperScan(
                         projectWriteTicks, projectLength, dirWriteTicks, diskBytes,
                         projectJson.title, previewPath, themeColor, wallpaperType,
-                        projectAuthor, (int)projectRating, workshopTags, isApproved));
+                        projectAuthor, (int)projectRating, workshopTags, isApprovedFresh));
                 }
 
                 return new WallpaperInfo
@@ -288,14 +302,14 @@ namespace WallArchivist.Services
                     ProjectRating = projectRating,
                     WorkshopTags = workshopTags,
                     CachedDiskBytes = diskBytes,
-                    IsApproved = isApproved,
+                    IsApproved = isApprovedFresh,
                     LocalCreatedUnix = localCreatedUnix,
                     LocalModifiedUnix = localModifiedUnix
                 };
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
             {
-                Console.WriteLine($"Error parsing project.json in {dir}: {ex.Message}");
+                Debug.WriteLine($"Error scanning wallpaper directory {dir}: {ex.Message}");
                 return null;
             }
         }
@@ -319,64 +333,67 @@ namespace WallArchivist.Services
                     && doc.RootElement.TryGetProperty("approved", out var prop)
                     && prop.ValueKind == JsonValueKind.True;
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
+                Debug.WriteLine($"ReadApprovedFlag failed for {projectJsonPath}: {ex.Message}");
                 return false;
             }
         }
 
+        public event Action<string>? WallpaperSwitched;
+
         public void SwitchWallpaper(string projectJsonPath, int monitorIndex = -1)
         {
-            try
+            string? wallpaperEnginePath = GetWallpaperEnginePath();
+            if (string.IsNullOrEmpty(wallpaperEnginePath))
             {
-                // Get Wallpaper Engine executable path
-                string? wallpaperEnginePath = GetWallpaperEnginePath();
-                if (string.IsNullOrEmpty(wallpaperEnginePath))
-                {
-                    Console.WriteLine("Error: Could not find Wallpaper Engine executable.");
-                    return;
-                }
-
-                // Build command arguments for opening the wallpaper
-                string arguments = $"-control openWallpaper -file \"{projectJsonPath}\"";
-                
-                // Add property to disable audio focus detection (prevent sound from cutting out when desktop loses focus)
-                arguments += " -properties \"{\\\"audioFocus\\\":false}\"";
-                
-                if (monitorIndex >= 0)
-                {
-                    arguments += $" -monitor {monitorIndex}";
-                }
-
-                // Execute the open command
-                ProcessStartInfo startInfo = new ProcessStartInfo
-                {
-                    FileName = wallpaperEnginePath,
-                    Arguments = arguments,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-
-                using (Process? process = Process.Start(startInfo))
-                {
-                    if (process != null)
-                    {
-                        process.WaitForExit();
-                        if (process.ExitCode != 0)
-                        {
-                            Console.WriteLine($"Error switching wallpaper. Exit code: {process.ExitCode}");
-                        }
-                    }
-                    else
-                    {
-                        Console.WriteLine("Error starting Wallpaper Engine process.");
-                    }
-                }
+                Console.WriteLine("Error: Could not find Wallpaper Engine executable.");
+                return;
             }
-            catch (Exception ex)
+
+            _ = Task.Run(() =>
             {
-                Console.WriteLine($"Error switching wallpaper: {ex.Message}");
-            }
+                try
+                {
+                    ProcessStartInfo startInfo = new ProcessStartInfo
+                    {
+                        FileName = wallpaperEnginePath,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    startInfo.ArgumentList.Add("-control");
+                    startInfo.ArgumentList.Add("openWallpaper");
+                    startInfo.ArgumentList.Add("-file");
+                    startInfo.ArgumentList.Add(projectJsonPath);
+                    startInfo.ArgumentList.Add("-properties");
+                    startInfo.ArgumentList.Add("{\"audioFocus\":false}");
+                    if (monitorIndex >= 0)
+                    {
+                        startInfo.ArgumentList.Add("-monitor");
+                        startInfo.ArgumentList.Add(monitorIndex.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    }
+
+                    using Process? process = Process.Start(startInfo);
+                    if (process is null)
+                    {
+                        Debug.WriteLine("Error starting Wallpaper Engine process.");
+                        return;
+                    }
+                    if (!process.WaitForExit(10_000))
+                    {
+                        Debug.WriteLine("Wallpaper Engine switch command timed out after 10s.");
+                    }
+                    else if (process.ExitCode != 0)
+                    {
+                        Debug.WriteLine($"Error switching wallpaper. Exit code: {process.ExitCode}");
+                    }
+                    else WallpaperSwitched?.Invoke(projectJsonPath);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Error switching wallpaper: {ex.Message}");
+                }
+            });
         }
 
         public async Task OpenWallpaperConfigurationAsync(WallpaperInfo wallpaper)
@@ -476,7 +493,7 @@ namespace WallArchivist.Services
                 Console.WriteLine($"找到 Wallpaper Engine 路径: {wallpaperEnginePath}");
 
                 // 1) 如果已经运行 -> 尝试唤回主窗口（更可靠）
-                var runningProcess = GetRunningWallpaperProcess();
+                using var runningProcess = GetRunningWallpaperProcess();
                 if (runningProcess != null)
                 {
                     Console.WriteLine($"Wallpaper Engine 已在运行，进程 ID: {runningProcess.Id}");
@@ -538,38 +555,32 @@ namespace WallArchivist.Services
 
         // -----------------------------------------------------------------
 
-        private bool IsWallpaperEngineRunning()
-        {
-            try
-            {
-                // Check for both 32-bit and 64-bit versions
-                Process[] processes32 = Process.GetProcessesByName("wallpaper32");
-                Process[] processes64 = Process.GetProcessesByName("wallpaper64");
-                
-                return processes32.Length > 0 || processes64.Length > 0;
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error checking if Wallpaper Engine is running: {ex.Message}");
-                return false;
-            }
-        }
-
         private Process? GetRunningWallpaperProcess()
         {
-            try
+            foreach (string name in new[] { "wallpaper64", "wallpaper32" })
             {
-                var procs = Process.GetProcesses();
-                // 优先查找 wallpaper64 / wallpaper32
-                var p = procs.FirstOrDefault(p => string.Equals(p.ProcessName, "wallpaper64", StringComparison.OrdinalIgnoreCase)
-                                              || string.Equals(p.ProcessName, "wallpaper32", StringComparison.OrdinalIgnoreCase));
-                return p;
+                Process[] procs;
+                try { procs = Process.GetProcessesByName(name); }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"检查 Wallpaper Engine ({name}) 进程失败: {ex.Message}");
+                    continue;
+                }
+                Process? selected = null;
+                foreach (var p in procs)
+                {
+                    if (selected is null)
+                    {
+                        selected = p;
+                    }
+                    else
+                    {
+                        p.Dispose();
+                    }
+                }
+                if (selected is not null) return selected;
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"检查 Wallpaper Engine 是否正在运行时发生错误: {ex.Message}");
-                return null;
-            }
+            return null;
         }
 
         private void TryStartProcessNormally(string wallpaperEnginePath)
@@ -585,7 +596,7 @@ namespace WallArchivist.Services
                     WorkingDirectory = Path.GetDirectoryName(wallpaperEnginePath) ?? Environment.CurrentDirectory
                 };
 
-                Process? proc = Process.Start(startInfo);
+                using Process? proc = Process.Start(startInfo);
                 if (proc != null)
                 {
                     Console.WriteLine("成功启动 Wallpaper Engine 可执行程序。");

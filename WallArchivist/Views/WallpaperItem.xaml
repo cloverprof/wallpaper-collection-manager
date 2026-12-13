@@ -15,12 +15,12 @@
                         HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextSecondaryBrush}" />
             <Image x:Name="PreviewImage" Stretch="Uniform" IsHitTestVisible="False" ImageFailed="PreviewImage_Failed"
                    ImageOpened="PreviewImage_Opened" />
-            <Border x:Name="R18Badge" Background="#B4232A" CornerRadius="4" HorizontalAlignment="Left"
-                    VerticalAlignment="Top" Margin="6" Padding="5,2" Visibility="Collapsed" IsHitTestVisible="False">
+            <Border x:Name="R18Badge" Background="#B4232A" CornerRadius="5" HorizontalAlignment="Left"
+                    VerticalAlignment="Top" Margin="7" Padding="5,2" Visibility="Collapsed" IsHitTestVisible="False">
                 <TextBlock Text="R18" Foreground="White" FontSize="11" FontWeight="SemiBold" />
             </Border>
-            <Border x:Name="SizeBadge" Background="#C40D1420" CornerRadius="6" HorizontalAlignment="Right"
-                    VerticalAlignment="Top" Margin="8" Padding="7,3" Visibility="Collapsed" IsHitTestVisible="False">
+            <Border x:Name="SizeBadge" Background="#C40D1420" CornerRadius="5" HorizontalAlignment="Right"
+                    VerticalAlignment="Top" Margin="7" Padding="6,2" Visibility="Collapsed" IsHitTestVisible="False">
                 <TextBlock x:Name="SizeBadgeText" Foreground="White" FontSize="11" FontWeight="SemiBold" />
             </Border>
         </Grid>
@@ -35,7 +35,7 @@
                 <TextBlock x:Name="TitleText" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                            Foreground="{ThemeResource WallpaperTitleBrush}" />
                 <TextBlock x:Name="FolderCountText" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}"
-                           Visibility="Collapsed" />
+                           TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
             </StackPanel>
         </Grid>
     </Grid>

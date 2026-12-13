@@ -23,6 +23,7 @@ public sealed partial class MainPage
         tile.PointerExited -= ExitTile;
         if (args.InRecycleQueue || args.Item is not WallpaperGalleryEntry entry)
         {
+            if (tile.ContentTemplateRoot is WallpaperItem recycled) recycled.CancelPendingPreview();
             ToolTipService.SetToolTip(tile, null);
             return;
         }
@@ -33,11 +34,14 @@ public sealed partial class MainPage
                  !tip.Equals(wallpaper.Title, StringComparison.Ordinal))
             tip += "\n" + UiText.Get("原名") + " · " + wallpaper.Title;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(tile, tip);
-        ToolTipService.SetToolTip(tile, new ToolTip
-        {
-            MaxWidth = 462,
-            Content = new TextBlock { Text = tip, TextWrapping = TextWrapping.Wrap, MaxWidth = 432 }
-        });
+        if (ToolTipService.GetToolTip(tile) is ToolTip { Content: TextBlock existingText })
+            existingText.Text = tip;
+        else
+            ToolTipService.SetToolTip(tile, new ToolTip
+            {
+                MaxWidth = 462,
+                Content = new TextBlock { Text = tip, TextWrapping = TextWrapping.Wrap, MaxWidth = 432 }
+            });
         tile.PointerEntered += EnterTile;
         tile.PointerExited += ExitTile;
     }

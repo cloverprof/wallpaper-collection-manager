@@ -47,7 +47,10 @@ internal static class WallpaperDiskSize
             foreach (var file in new DirectoryInfo(directory).EnumerateFiles("*", options))
             {
                 try { total += file.Length; }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Skipped unreadable file while measuring size ({file.FullName}): {error.Message}");
+                }
             }
             return total;
         }

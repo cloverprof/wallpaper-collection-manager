@@ -140,6 +140,44 @@ public partial class MainViewModel
             status.LocalItemHitCount);
     }
 
+    internal async Task<CommunityClipboardInspection> InspectCommunityFileAsync(string filePath)
+    {
+        string raw = await Task.Run(() => CommunityClassification.ReadCommunityFileText(filePath));
+        var (sanitized, recommendMerge) = await Task.Run(() => CommunityClassification.InspectImport(raw, _communityRules));
+        int existingCount = _communityRules.Items?.Count ?? 0;
+        int incomingCount = sanitized.Rules.Items?.Count ?? 0;
+        if (existingCount > 0 && incomingCount > 0 && incomingCount < existingCount / 2)
+            recommendMerge = true;
+        return new CommunityClipboardInspection(
+            sanitized.Rules, sanitized, recommendMerge,
+            UiText.Get("本地社区包"), Path.GetFileName(filePath));
+    }
+
+    internal ClassificationImpactDiff PreviewCommunityImpact(ClassificationRules incomingRules, bool mergeIntoExisting)
+    {
+        var nextCommunity = mergeIntoExisting
+            ? CommunityClassification.MergeDeltaIntoCommunity(_communityRules, incomingRules)
+            : incomingRules;
+        var nextState = _communityState with { Enabled = true };
+        var nextEffective = CommunityClassification.Combine(nextCommunity, _personalRules, nextState);
+        var wallpapers = _wallpapers.Where(w => w.ProjectJsonPath is not null).ToArray();
+        var inputs = wallpapers.Select(w => IndexInput(w, _workshopCache)).ToArray();
+        var byPath = wallpapers.ToDictionary(w => w.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
+        return ClassificationDiffPreview.ComputeImpact(
+            inputs, _classificationRules, nextEffective, _wallpaperTagOverrides,
+            input => byPath.TryGetValue(input.Key, out var wp) ? ClassificationFolderCover.IdentityOf(wp) : null);
+    }
+
+    internal async Task<CommunityCatalogStatus> RollbackPreviousCommunityPackAsync()
+    {
+        string prevPath = Path.Combine(LocalDataPaths.ProfileDirectory, "classification.community.json.previous");
+        if (!File.Exists(prevPath))
+            throw new FileNotFoundException(UiText.Get("找不到上一版社区库快照。"));
+        string raw = await Task.Run(() => CommunityClassification.ReadCommunityFileText(prevPath));
+        var rules = await Task.Run(() => ClassificationRules.Parse(raw));
+        return await ApplyCommunityCatalogRulesAsync(rules, mergeIntoExisting: false, $"rollback-{DateTime.Now:yyyyMMdd-HHmm}", "rollback");
+    }
+
     internal async Task<(CommunitySanitizeResult Report, CommunityCatalogStatus Status, bool Merged)> ImportCommunityCatalogFileAsync(string filePath)
     {
         string raw = await Task.Run(() => CommunityClassification.ReadCommunityFileText(filePath));

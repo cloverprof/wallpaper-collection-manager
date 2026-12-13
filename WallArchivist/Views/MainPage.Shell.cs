@@ -40,19 +40,28 @@ public sealed partial class MainPage
     }
 
     private readonly KeyboardAccelerator _searchShortcut = new() { Key = VirtualKey.F, Modifiers = VirtualKeyModifiers.Control };
+    private readonly KeyboardAccelerator _searchAltShortcut = new() { Key = VirtualKey.K, Modifiers = VirtualKeyModifiers.Control };
     private readonly KeyboardAccelerator _upShortcut = new() { Key = VirtualKey.Up, Modifiers = VirtualKeyModifiers.Menu };
+    private readonly KeyboardAccelerator _backShortcut = new() { Key = VirtualKey.Left, Modifiers = VirtualKeyModifiers.Menu };
+    private readonly KeyboardAccelerator _forwardShortcut = new() { Key = VirtualKey.Right, Modifiers = VirtualKeyModifiers.Menu };
+    private readonly KeyboardAccelerator _randomShortcut = new() { Key = VirtualKey.R, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
+    private readonly KeyboardAccelerator _escapeShortcut = new() { Key = VirtualKey.Escape };
+    private readonly KeyboardAccelerator _undoShortcut = new() { Key = VirtualKey.Z, Modifiers = VirtualKeyModifiers.Control };
 
     private void InitializeBrowsingKeys()
     {
-        bool Available() => !_editingAppearance && !_editingSceneryShortcut && !_batchOperationRunning &&
-            WallpaperSetsToggle.IsChecked != true && XamlRoot is { } root &&
-            !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not ToolTip);
-        _searchShortcut.Invoked += (_, args) =>
+        bool NoModalPopup() => !_editingAppearance && !_editingSceneryShortcut && !_batchOperationRunning
+            && XamlRoot is { } root && !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not ToolTip);
+        bool Available() => NoModalPopup() && WallpaperSetsToggle.IsChecked != true;
+
+        void FocusSearch(KeyboardAcceleratorInvokedEventArgs args)
         {
             if (!Available()) return;
             CloseNavigation();
             if (SearchBox.Focus(FocusState.Keyboard)) { SearchBox.SelectAll(); args.Handled = true; }
-        };
+        }
+        _searchShortcut.Invoked += (_, args) => FocusSearch(args);
+        _searchAltShortcut.Invoked += (_, args) => FocusSearch(args);
         _upShortcut.Invoked += (_, args) =>
         {
             if (!Available() || !ClassificationUp.IsEnabled || _folderPath.Depth == 0 ||
@@ -61,9 +70,114 @@ public sealed partial class MainPage
             GoToClassificationFolder(_folderPath.Depth - 1);
             args.Handled = true;
         };
+        _backShortcut.Invoked += (_, args) =>
+        {
+            if (!Available() || ClassificationPanel.Visibility != Visibility.Visible || !_canNavigateFolderBack) return;
+            CloseNavigation();
+            NavigateFolderHistory(-1);
+            args.Handled = true;
+        };
+        _forwardShortcut.Invoked += (_, args) =>
+        {
+            if (!Available() || ClassificationPanel.Visibility != Visibility.Visible || !_canNavigateFolderForward) return;
+            CloseNavigation();
+            NavigateFolderHistory(1);
+            args.Handled = true;
+        };
+        _randomShortcut.Invoked += (_, args) =>
+        {
+            if (!Available()) return;
+            PickRandomFromCurrentScope();
+            args.Handled = true;
+        };
+        _escapeShortcut.Invoked += (_, args) =>
+        {
+            if (!NoModalPopup()) return;
+            if (Shell.DisplayMode == SplitViewDisplayMode.Overlay && Shell.IsPaneOpen)
+            {
+                Shell.IsPaneOpen = false;
+                WallpaperList.Focus(FocusState.Programmatic);
+                args.Handled = true;
+                return;
+            }
+            if (WallpaperSetsToggle.IsChecked == true)
+            {
+                SetWallpaperSetsOpen(false);
+                WallpaperList.Focus(FocusState.Programmatic);
+                args.Handled = true;
+                return;
+            }
+            if (_isBatchMode)
+            {
+                SetBatchMode(false);
+                WallpaperList.Focus(FocusState.Programmatic);
+                args.Handled = true;
+                return;
+            }
+            if (!string.IsNullOrEmpty(ClassificationFolderSearch.Text))
+            {
+                ClassificationFolderSearch.Text = "";
+                WallpaperList.Focus(FocusState.Programmatic);
+                args.Handled = true;
+                return;
+            }
+            if (!string.IsNullOrEmpty(SearchBox.Text))
+            {
+                SearchBox.Text = "";
+                WallpaperList.Focus(FocusState.Programmatic);
+                args.Handled = true;
+                return;
+            }
+            if (ViewModel.GeneralSceneryOnly)
+            {
+                SetGeneralSceneryOnly(false);
+                WallpaperList.Focus(FocusState.Programmatic);
+                args.Handled = true;
+                return;
+            }
+            if (_showingPendingReviews)
+            {
+                SetPendingReviewsVisible(false);
+                UpdateUI(resetScroll: true);
+                WallpaperList.Focus(FocusState.Programmatic);
+                args.Handled = true;
+            }
+        };
+        _undoShortcut.Invoked += (_, args) =>
+        {
+            if (!Available() || !ViewModel.UndoManager.CanUndo) return;
+            if (XamlRoot is { } root && FocusManager.GetFocusedElement(root) is DependencyObject focused
+                && FindParentOfType<TextBox>(focused) is not null)
+                return;
+            PerformUndo();
+            args.Handled = true;
+        };
         MainGrid.KeyboardAccelerators.Add(_searchShortcut);
+        MainGrid.KeyboardAccelerators.Add(_searchAltShortcut);
         MainGrid.KeyboardAccelerators.Add(_upShortcut);
+        MainGrid.KeyboardAccelerators.Add(_backShortcut);
+        MainGrid.KeyboardAccelerators.Add(_forwardShortcut);
+        MainGrid.KeyboardAccelerators.Add(_randomShortcut);
+        MainGrid.KeyboardAccelerators.Add(_escapeShortcut);
+        MainGrid.KeyboardAccelerators.Add(_undoShortcut);
         UpdateBrowsingKeys();
+    }
+
+    private void UndoLastEdit_Click(object sender, RoutedEventArgs e) => PerformUndo();
+
+    private void PerformUndo()
+    {
+        if (ViewModel.IsLoading || _batchOperationRunning || _editingClassification) return;
+        try
+        {
+            if (!ViewModel.UndoManager.TryUndo(out string description)) return;
+            UpdateUI();
+            ShowToastNotification(UiText.Get("已撤销"), description);
+        }
+        catch (Exception error) when (IsBatchError(error))
+        {
+            ShowToastNotification(UiText.Get("撤销失败"), error.Message);
+        }
     }
 
     private void UpdateBrowsingKeys()
@@ -72,9 +186,160 @@ public sealed partial class MainPage
         bool Free(KeyboardAccelerator key) => _sceneryAccelerator is null ||
             key.Key != _sceneryAccelerator.Key || key.Modifiers != _sceneryAccelerator.Modifiers;
         _searchShortcut.IsEnabled = Free(_searchShortcut);
+        _searchAltShortcut.IsEnabled = Free(_searchAltShortcut);
         _upShortcut.IsEnabled = Free(_upShortcut);
-        ToolTipService.SetToolTip(SearchBox, UiText.Get("搜索壁纸名称或标签") + (_searchShortcut.IsEnabled ? "  Ctrl+F" : ""));
+        _backShortcut.IsEnabled = Free(_backShortcut);
+        _forwardShortcut.IsEnabled = Free(_forwardShortcut);
+        _randomShortcut.IsEnabled = Free(_randomShortcut);
+        _undoShortcut.IsEnabled = Free(_undoShortcut);
+        ToolTipService.SetToolTip(SearchBox, UiText.Get("支持多词空格、-排除词，以及 type:video / work: / is:unclassified / size:>100m / 工坊 ID")
+            + (_searchShortcut.IsEnabled ? "  Ctrl+F / Ctrl+K" : ""));
         ToolTipService.SetToolTip(ClassificationUp, UiText.Get("返回上一级") + (_upShortcut.IsEnabled ? "  Alt+↑" : ""));
+    }
+
+    private void QuickRandomButton_Click(object sender, RoutedEventArgs e) => PickRandomFromCurrentScope();
+
+    private void QuickRandomButton_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
+    {
+        if (ViewModel.IsLoading || sender is not FrameworkElement anchor) return;
+        var scope = CurrentFilteredPlaybackScope();
+        var menu = new MenuFlyout();
+
+        var randomOne = new MenuFlyoutItem
+        {
+            Text = UiText.Get("随机换一张壁纸 (Ctrl+Shift+R)"),
+            Icon = new FontIcon { Glyph = "\uE8B1" },
+            IsEnabled = scope.Length > 0
+        };
+        randomOne.Click += (_, _) => PickRandomFromCurrentScope();
+        menu.Items.Add(randomOne);
+
+        ViewModel.LoadMonitors();
+        if (ViewModel.Monitors.Count > 1 && scope.Length > 0)
+        {
+            var randomOnScreen = new MenuFlyoutSubItem { Text = UiText.Get("随机应用到指定屏幕") };
+            foreach (var monitor in ViewModel.Monitors)
+            {
+                string label = string.IsNullOrWhiteSpace(monitor.Name)
+                    ? UiText.Format($"应用到显示器 {monitor.Index + 1}")
+                    : UiText.Format($"屏幕 {monitor.Index + 1} · {monitor.Name}");
+                var item = new MenuFlyoutItem { Text = label };
+                int idx = monitor.Index;
+                item.Click += (_, _) => PickRandomFromCurrentScope(idx);
+                randomOnScreen.Items.Add(item);
+            }
+            menu.Items.Add(randomOnScreen);
+        }
+
+        menu.Items.Add(new MenuFlyoutSeparator());
+
+        var tempSlideshow = new MenuFlyoutSubItem
+        {
+            Text = UiText.Format($"将当前筛选播成临时轮播（{scope.Length:N0} 张）"),
+            Icon = new SymbolIcon(Symbol.Play),
+            IsEnabled = scope.Length > 0
+        };
+        foreach (var (seconds, label) in new[]
+        {
+            (300, UiText.Get("每 5 分钟 · 随机")),
+            (600, UiText.Get("每 10 分钟 · 随机")),
+            (900, UiText.Get("每 15 分钟 · 随机")),
+            (1800, UiText.Get("每 30 分钟 · 随机")),
+            (3600, UiText.Get("每 1 小时 · 随机")),
+            (300, UiText.Get("每 5 分钟 · 顺序"))
+        })
+        {
+            bool isSeq = label == UiText.Get("每 5 分钟 · 顺序");
+            var option = new MenuFlyoutItem { Text = label };
+            int intervalSec = seconds;
+            string order = isSeq ? "Sequential" : "Random";
+            option.Click += (_, _) => StartTemporarySlideshowFromCurrentScope(intervalSec, order);
+            tempSlideshow.Items.Add(option);
+        }
+        menu.Items.Add(tempSlideshow);
+
+        if (ViewModel.IsPlaying)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var next = new MenuFlyoutItem { Text = UiText.Get("切到下一张"), Icon = new SymbolIcon(Symbol.Next) };
+            next.Click += (_, _) => ViewModel.PlayNextWallpaper();
+            menu.Items.Add(next);
+            var stop = new MenuFlyoutItem { Text = UiText.Get("停止轮播"), Icon = new SymbolIcon(Symbol.Stop) };
+            stop.Click += (_, _) =>
+            {
+                ViewModel.StopPlaylistPlayback();
+                ShowToastNotification(UiText.Get("播放列表"), UiText.Get("已停止轮播。"));
+            };
+            menu.Items.Add(stop);
+        }
+
+        menu.Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight;
+        menu.ShowAt(anchor);
+        e.Handled = true;
+    }
+
+    private void PlaybackStatusText_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement anchor) ShowPlaybackQuickMenu(anchor);
+    }
+
+    private void PlaybackStatusText_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
+    {
+        if (sender is FrameworkElement anchor)
+        {
+            ShowPlaybackQuickMenu(anchor);
+            e.Handled = true;
+        }
+    }
+
+    private void ShowPlaybackQuickMenu(FrameworkElement anchor)
+    {
+        if (!ViewModel.IsPlaying) return;
+        var menu = new MenuFlyout();
+        var next = new MenuFlyoutItem { Text = UiText.Get("切到下一张"), Icon = new SymbolIcon(Symbol.Next) };
+        next.Click += (_, _) => ViewModel.PlayNextWallpaper();
+        menu.Items.Add(next);
+        var stop = new MenuFlyoutItem { Text = UiText.Get("停止轮播"), Icon = new SymbolIcon(Symbol.Stop) };
+        stop.Click += (_, _) =>
+        {
+            ViewModel.StopPlaylistPlayback();
+            ShowToastNotification(UiText.Get("播放列表"), UiText.Get("已停止轮播。"));
+        };
+        menu.Items.Add(stop);
+        menu.ShowAt(anchor);
+    }
+
+    private WallpaperInfo[] CurrentFilteredPlaybackScope() =>
+        (_showingPendingReviews ? ViewModel.VisiblePendingReviews() : ViewModel.Wallpapers).ToArray();
+
+    private void PickRandomFromCurrentScope(int monitorIndex = -1)
+    {
+        if (ViewModel.IsLoading) return;
+        var scope = CurrentFilteredPlaybackScope();
+        var picked = ViewModel.PickRandomWallpaper(scope, monitorIndex);
+        if (picked is null)
+        {
+            ShowToastNotification(UiText.Get("随机换壁纸"), UiText.Get("当前筛选范围内没有可切换的壁纸。"));
+            return;
+        }
+        ShowToastNotification(UiText.Get("已随机切换壁纸"), picked.DisplayName);
+    }
+
+    private void StartTemporarySlideshowFromCurrentScope(int intervalSeconds, string playOrder)
+    {
+        var scope = CurrentFilteredPlaybackScope();
+        string scopeName = LibraryHeading.Text is { Length: > 0 } heading
+            ? UiText.Format($"临时轮播 · {heading}")
+            : UiText.Get("临时轮播");
+        if (ViewModel.StartTemporarySlideshow(scopeName, scope, intervalSeconds, playOrder))
+        {
+            ShowToastNotification(UiText.Get("临时轮播"),
+                UiText.Format($"已按当前筛选开始临时轮播（{scope.Length:N0} 张，不改写本地播放列表）。"));
+        }
+        else
+        {
+            ShowToastNotification(UiText.Get("临时轮播"), UiText.Get("当前筛选范围内没有可播放的壁纸。"));
+        }
     }
 
     private void MenuButton_Click(object sender, RoutedEventArgs e) => Shell.IsPaneOpen = !Shell.IsPaneOpen;
@@ -101,7 +366,12 @@ public sealed partial class MainPage
         bool sets = WallpaperSetsToggle.IsChecked == true;
         bool folders = ClassificationPanel.Visibility == Visibility.Visible;
         bool scenery = ViewModel.GeneralSceneryOnly;
-        bool filtered = ViewModel.AgeRatings != WallpaperRatingFilter.All || ViewModel.MissingCharacterOnly;
+        bool filtered = ViewModel.AgeRatings != WallpaperRatingFilter.All || ViewModel.MissingCharacterOnly
+            || ViewModel.UnclassifiedOnly || ViewModel.WorkshopFavoriteFilter is not null;
+        if (WorkshopFavoritesToggle is not null)
+            WorkshopFavoritesToggle.IsChecked = ViewModel.WorkshopFavoriteFilter is not null;
+        if (UnclassifiedOnlyToggle is not null)
+            UnclassifiedOnlyToggle.IsChecked = ViewModel.UnclassifiedOnly;
         string filter = scenery ? UiText.Get("风景") : UiText.Get("筛选");
         AgeRatingButton.Content = !scenery && filtered ? filter + " •" : filter;
         AgeRatingButton.Foreground = ThemeService.Brush(scenery || filtered ? "PrimaryBrush" : "TextPrimaryBrush");
@@ -117,8 +387,41 @@ public sealed partial class MainPage
             : _showingPendingReviews ? UiText.Format($"{ViewModel.PendingReviewCount:N0} 张待确认")
             : scenery || !folders ? UiText.Format($"{ViewModel.Wallpapers.Count:N0} 张壁纸")
             : narrow ? _compactSummary : _folderSummary;
+        if (UndoLastEditAction is not null)
+        {
+            bool canUndo = !ViewModel.IsLoading && ViewModel.UndoManager.CanUndo;
+            UndoLastEditAction.IsEnabled = canUndo;
+            UndoLastEditAction.Text = canUndo && ViewModel.UndoManager.PeekDescription is { Length: > 0 } desc
+                ? UiText.Format($"撤销：{desc}")
+                : UiText.Get("撤销上次修改");
+        }
         ToolTipService.SetToolTip(LibraryHeading, LibraryHeading.Text);
         ToolTipService.SetToolTip(LibraryCaption, browsing && folders ? _folderSummary : LibraryCaption.Text);
+    }
+
+    private void ConfigureCaption()
+    {
+        var window = App.Current.MainWindow;
+        bool extended = window.ExtendsContentIntoTitleBar;
+        CaptionDrag.Visibility = extended ? Visibility.Visible : Visibility.Collapsed;
+        if (extended) window.SetTitleBar(CaptionDrag);
+    }
+
+    private void UpdateCaptionLayout()
+    {
+        if (CaptionDrag.Visibility != Visibility.Visible) return;
+        bool narrow = Workspace.ActualWidth is > 0 and < 530;
+        if (narrow)
+        {
+            CaptionDrag.Margin = new Thickness(0);
+            return;
+        }
+        // Native caption insets are physical pixels. The custom buttons sit beside them.
+        var title = App.Current.MainWindow.AppWindow.TitleBar;
+        double right = Math.Max(138, title.RightInset / (XamlRoot?.RasterizationScale ?? 1)) + 8;
+        Masthead.Padding = new Thickness(20, 7, right, 7);
+        CaptionDrag.Margin = new Thickness(MenuButton.Visibility == Visibility.Visible ? 65 : 0,
+            0, right + WindowActions.ActualWidth + 5, 0);
     }
 
     private void UpdateToolbarLayout()
@@ -136,17 +439,22 @@ public sealed partial class MainPage
         int inset = small ? 12 : 20;
         Masthead.Height = !scene || prefs.CompactHeader ? (small ? 62 : 78) :
             small ? 94 : Math.Clamp(width * (prefs.Theme.Atlas == "Seasons" ? .138 : .16), 112, 196);
-        Sky.Height = Masthead.Height + 58;
+        bool integrated = CaptionDrag.Visibility == Visibility.Visible;
+        double top = integrated && small ? 48 : 0;
+        Masthead.Margin = new Thickness(0, top, 0, 0);
+        Sky.Height = top + Masthead.Height + 58;
         Sky.Visibility = scene ? Visibility.Visible : Visibility.Collapsed;
         WashTail.Margin = new Thickness(0, Sky.Height, 0, 0);
         WashTail.Visibility = scene && themes.Translucent ? Visibility.Visible : Visibility.Collapsed;
         Masthead.Padding = new Thickness(inset, small ? 10 : 14, inset, 10);
         Masthead.ColumnSpacing = small ? 7 : 10;
         WindowActions.Spacing = small ? 4 : 6;
-        WindowActions.VerticalAlignment = small || !scene || prefs.CompactHeader ? VerticalAlignment.Center : VerticalAlignment.Top;
+        WindowActions.VerticalAlignment = small || (!integrated && (!scene || prefs.CompactHeader))
+            ? VerticalAlignment.Center : VerticalAlignment.Top;
+        UpdateCaptionLayout();
         LibraryHeading.FontSize = small ? 19 : scene && !prefs.CompactHeader ? 30 : 23;
         LibraryCaption.FontSize = small ? 11 : 13;
-        ThemeName.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
+        ThemeName.Visibility = small || integrated && width < 650 ? Visibility.Collapsed : Visibility.Visible;
         AppearanceButton.Padding = small ? new Thickness(0) : new Thickness(11, 0, 11, 0);
         CloseSidebarButton.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
         CategoryBar.Padding = new Thickness(inset, 4, inset, 8);
@@ -154,6 +462,8 @@ public sealed partial class MainPage
         CategoryBar.Visibility = sets ? Visibility.Collapsed : Visibility.Visible;
         BrowseOptions.Spacing = small ? 3 : 6;
         MissingCharacterToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
+        UnclassifiedOnlyToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
+        WorkshopFavoritesToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
         PendingReviewButton.Visibility = WallpaperSetsToggle.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
         GalleryViewsButton.Visibility = sets || scenery ? Visibility.Collapsed : Visibility.Visible;
         BatchOperationsButton.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
@@ -214,7 +524,7 @@ public sealed partial class MainPage
         {
             "city" => "Grate", "camp" => "Fabric", "prism" => "Flare", "gilt" => "Gold", _ => null
         } : null;
-        (_railArt ??= new RailBackdrop(RailArt)).Show(prefs, art, themes.Draft, scene);
+        (_railArt ??= new RailBackdrop(RailArt)).Show(prefs, art, themes.Draft ?? themes.Followed, scene);
         ThemeName.Text = prefs.LowMemory ? UiText.Get("低占用") : prefs.Theme.Name;
         LibraryHeading.FontFamily = new FontFamily(prefs.Scene is "sakura" or "gilt" or "gothic" ? "Georgia, SimSun" : "Segoe UI Variable Display, Microsoft YaHei UI");
         LibraryCaption.FontFamily = new FontFamily(prefs.Scene == "city" ? "Cascadia Mono, Microsoft YaHei UI" : "Segoe UI Variable Text, Microsoft YaHei UI");
@@ -222,12 +532,22 @@ public sealed partial class MainPage
         LibraryCaption.Foreground = scene ? new SolidColorBrush(Color.FromArgb(239, 240, 249, 255)) : ThemeService.Brush("TextSecondaryBrush");
         var cache = (IImageCacheService)App.Current.Services.GetService(typeof(IImageCacheService))!;
         bool resized = cache.SetLowMemory(prefs.LowMemory);
-        if (WallpaperList.ItemsPanelRoot is ItemsWrapGrid items) items.CacheLength = prefs.LowMemory ? .4 : 2;
+        if (WallpaperList.ItemsPanelRoot is ItemsWrapGrid items) items.CacheLength = prefs.LowMemory ? .25 : .75;
         if (!themes.Animations) StopInertia();
         var policy = (prefs.CanRotate && themes.Animations, prefs.RotateMature, prefs.RotateUnknown);
         if (_rotationPolicy != policy && IsLoaded && WallpaperList.Items.Count > 0) UpdateUI();
         _rotationPolicy = policy;
         if (resized || _lastScene != prefs.Scene || _lastFill != prefs.FillPreviews) RefreshRealizedCards();
+        if (resized)
+        {
+            cache.ReleaseClearedResources();
+            if (prefs.LowMemory)
+            {
+                themes.ReleaseArtworkCache();
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
+            }
+        }
         _lastScene = prefs.Scene;
         _lastFill = prefs.FillPreviews;
         UpdateToolbarLayout();

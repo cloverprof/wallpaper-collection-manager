@@ -31,6 +31,7 @@ public partial class MainViewModel
     private Dictionary<string, WallpaperTagOverrides> _wallpaperTagOverrides = new(StringComparer.OrdinalIgnoreCase);
     private bool _tagOverridesReadable = true;
     private bool _missingCharacterOnly;
+    private bool _unclassifiedOnly;
     private const string ManualGroupPrefix = "手动分组：";
     private const string LocalFavoriteLabel = AppIdentity.Name + " 收藏";
 
@@ -51,6 +52,31 @@ public partial class MainViewModel
         && _wallpapers.Any(wallpaper => wallpaper.ProjectJsonPath is { Length: > 0 } path && !_diskSizes.ContainsKey(path));
     internal IReadOnlyList<SavedGalleryView> SavedGalleryViews => _directorySettings.SavedViews;
     internal SceneryShortcut? GeneralSceneryShortcut => _directorySettings.SceneryShortcut;
+    internal IReadOnlyDictionary<string, WallpaperTagOverrides> ManualOverridesSnapshot() =>
+        new Dictionary<string, WallpaperTagOverrides>(_wallpaperTagOverrides, StringComparer.OrdinalIgnoreCase);
+
+    internal IReadOnlyDictionary<string, long> DiskSizesSnapshot() =>
+        new Dictionary<string, long>(_diskSizes, StringComparer.OrdinalIgnoreCase);
+
+    internal async Task ReloadProfileAfterCleanupAsync()
+    {
+        try
+        {
+            _wallpaperTagOverrides = await Task.Run(_classificationStore.ReadTagOverrides);
+            _tagOverridesReadable = true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Reload manual overrides failed: {ex.Message}");
+        }
+        LoadPlaylists();
+        LoadPlaylistContents();
+        ReattachPlaylistWallpapers();
+        LoadGroups();
+        LoadCategories();
+        FilterWallpapers(forceNotify: true);
+    }
+
     internal WallpaperDisplayPrefixSettings DisplayPrefixSettings => _directorySettings.DisplayPrefixes;
 
     internal void SaveDisplayPrefixSettings(WallpaperDisplayPrefixSettings settings)
@@ -118,6 +144,17 @@ public partial class MainViewModel
         {
             if (_missingCharacterOnly == value) return;
             _missingCharacterOnly = value;
+            FilterWallpapers();
+        }
+    }
+
+    internal bool UnclassifiedOnly
+    {
+        get => _unclassifiedOnly;
+        set
+        {
+            if (_unclassifiedOnly == value) return;
+            _unclassifiedOnly = value;
             FilterWallpapers();
         }
     }
@@ -528,32 +565,54 @@ public partial class MainViewModel
 
     private List<WallpaperInfo> FilterByClassification(List<WallpaperInfo> wallpapers, bool useFolderFilters = true)
     {
-        var normalSearch = TextKey.Normalize(SearchText);
-        var literalSearch = SearchText.Trim();
+        var query = WallpaperSearchQuery.Parse(SearchText);
         var filters = useFolderFilters ? _classificationFilters : [];
         bool missingCharacter = useFolderFilters && MissingCharacterOnly;
-        if (literalSearch.Length == 0 && filters.Count == 0 && !missingCharacter) return wallpapers;
+        bool unclassifiedOnly = useFolderFilters && UnclassifiedOnly;
+        if (query.IsEmpty && filters.Count == 0 && !missingCharacter && !unclassifiedOnly) return wallpapers;
         var indexedFilters = filters.Where(filter => filter.Kind != FacetKind.Preference).ToArray();
         var preferences = filters.Where(filter => filter.Kind == FacetKind.Preference).ToArray();
         var work = indexedFilters.Where(filter => filter.Kind == FacetKind.Work).Select(filter => (FacetKey?)filter).FirstOrDefault();
         return wallpapers.Where(wallpaper =>
         {
-            bool LiteralMatch() => (wallpaper.Title?.Contains(literalSearch, StringComparison.OrdinalIgnoreCase) ?? false)
-                || (wallpaper.CustomDisplayName?.Contains(literalSearch, StringComparison.OrdinalIgnoreCase) ?? false);
             if (_classificationIndex is { } index && wallpaper.ProjectJsonPath is { } path)
             {
-                if (!index.Matches(path, indexedFilters) || missingCharacter && !index.IsMissingCharacter(path, work))
-                    return false;
-                if (literalSearch.Length > 0 && !LiteralMatch() && (normalSearch.Length == 0
-                    || (!index.Matches(path, [], normalSearch)
-                        && !TextKey.Normalize(wallpaper.CustomDisplayName).Contains(normalSearch, StringComparison.Ordinal)
-                        && !Preferences(wallpaper).Any(label => TextKey.Normalize(label).Contains(normalSearch, StringComparison.Ordinal)
-                            || PreferenceKey(label).Contains(normalSearch, StringComparison.Ordinal)))))
-                    return false;
-                return MatchesPreferences(wallpaper, preferences);
+                if (!index.Matches(path, indexedFilters)) return false;
+                if (missingCharacter && !index.IsMissingCharacter(path, work)) return false;
+                if (unclassifiedOnly && !IsUnconfirmedWork(wallpaper)) return false;
+                if (!MatchesPreferences(wallpaper, preferences)) return false;
+                if (!query.IsEmpty)
+                {
+                    var prefs = Preferences(wallpaper).ToArray();
+                    bool isWeFav = WorkshopFavoriteFilter?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true;
+                    var ctx = new WallpaperSearchContext(
+                        wallpaper,
+                        index,
+                        prefs,
+                        PreferenceKey,
+                        HasWallpaperTagOverrides(wallpaper),
+                        isWeFav,
+                        IsApprovedOf(wallpaper),
+                        DiskSizeOf(wallpaper));
+                    if (!query.Matches(ctx)) return false;
+                }
+                return true;
             }
-            return !missingCharacter && indexedFilters.Length == 0 && preferences.Length == 0
-                && (literalSearch.Length == 0 || LiteralMatch());
+            if (missingCharacter || indexedFilters.Length > 0 || preferences.Length > 0) return false;
+            if (!query.IsEmpty)
+            {
+                var ctx = new WallpaperSearchContext(
+                    wallpaper,
+                    null,
+                    Preferences(wallpaper).ToArray(),
+                    PreferenceKey,
+                    HasWallpaperTagOverrides(wallpaper),
+                    WorkshopFavoriteFilter?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true,
+                    IsApprovedOf(wallpaper),
+                    DiskSizeOf(wallpaper));
+                return query.Matches(ctx);
+            }
+            return true;
         }).ToList();
     }
 
@@ -711,7 +770,7 @@ public partial class MainViewModel
         SaveWallpaperTagChanges(index, new Dictionary<string, WallpaperTagOverrides>(StringComparer.OrdinalIgnoreCase)
         {
             [identity] = edits
-        });
+        }, undoDescription: UiText.Format($"修改标签 · {wallpaper.DisplayName}"));
     }
 
     internal int AddWallpaperTags(IReadOnlyList<WallpaperInfo> wallpapers, IEnumerable<ClassificationTag> selection)
@@ -736,12 +795,90 @@ public partial class MainViewModel
             changes[identity] = WallpaperTagOverrides.FromSelection(index.GetAutomaticTags(path),
                 _wallpaperTagOverrides.GetValueOrDefault(identity), effective.Concat(tags));
         }
-        if (changes.Count > 0) SaveWallpaperTagChanges(index, changes);
+        if (changes.Count > 0)
+            SaveWallpaperTagChanges(index, changes, undoDescription: UiText.Format($"批量添加标签（{changes.Count:N0} 张）"));
         return changes.Count;
     }
 
-    private void SaveWallpaperTagChanges(ClassificationIndex index, Dictionary<string, WallpaperTagOverrides> changes)
+    internal (ClassificationTag Tag, int Count)[] EditableTagsInSelection(IReadOnlyList<WallpaperInfo> wallpapers)
     {
+        if (_classificationIndex is not { } index || wallpapers.Count == 0) return [];
+        var counts = new Dictionary<FacetKey, (ClassificationTag Tag, int Count)>();
+        foreach (var wallpaper in wallpapers)
+        {
+            if (wallpaper.ProjectJsonPath is not { Length: > 0 } path) continue;
+            foreach (var tag in index.GetTags(path))
+            {
+                if (!WallpaperTagOverrides.CanEdit(tag.Key)) continue;
+                counts[tag.Key] = counts.TryGetValue(tag.Key, out var existing)
+                    ? (existing.Tag, existing.Count + 1)
+                    : (tag, 1);
+            }
+        }
+        return counts.Values.OrderByDescending(x => x.Count).ThenBy(x => x.Tag.Key.Kind).ThenBy(x => x.Tag.Name).ToArray();
+    }
+
+    internal int RemoveWallpaperTags(IReadOnlyList<WallpaperInfo> wallpapers, IEnumerable<FacetKey> keysToRemove)
+    {
+        if (!_tagOverridesReadable)
+            throw new InvalidDataException(UiText.Get("无法读取手动标签文件。"));
+        if (!CanEditWallpaperTags || _classificationIndex is not { } index)
+            throw new InvalidOperationException(UiText.Get("壁纸库正在更新，请稍后重试。"));
+
+        var targets = keysToRemove.Where(WallpaperTagOverrides.CanEdit).ToHashSet();
+        if (targets.Count == 0) return 0;
+        var library = _wallpapers.ToHashSet();
+        var changes = new Dictionary<string, WallpaperTagOverrides>(StringComparer.OrdinalIgnoreCase);
+        foreach (var wallpaper in wallpapers)
+        {
+            if (ClassificationFolderCover.IdentityOf(wallpaper) is not { } identity
+                || wallpaper.ProjectJsonPath is not { } path || !library.Contains(wallpaper))
+                continue;
+            var effective = index.GetTags(path).ToArray();
+            var remaining = effective.Where(tag =>
+                !targets.Contains(tag.Key)
+                && !(tag.Key.Kind == FacetKind.Character
+                    && WallpaperTagOverrides.ParentWork(tag.Key) is { } parentWork
+                    && targets.Contains(parentWork))).ToArray();
+            if (remaining.Length == effective.Length) continue;
+            changes[identity] = WallpaperTagOverrides.FromSelection(index.GetAutomaticTags(path),
+                _wallpaperTagOverrides.GetValueOrDefault(identity), remaining);
+        }
+        if (changes.Count > 0)
+            SaveWallpaperTagChanges(index, changes, undoDescription: UiText.Format($"批量移除标签（{changes.Count:N0} 张）"));
+        return changes.Count;
+    }
+
+    internal int ClearWallpaperTagOverrides(IReadOnlyList<WallpaperInfo> wallpapers)
+    {
+        if (!_tagOverridesReadable)
+            throw new InvalidDataException(UiText.Get("无法读取手动标签文件。"));
+        if (!CanEditWallpaperTags || _classificationIndex is not { } index)
+            throw new InvalidOperationException(UiText.Get("壁纸库正在更新，请稍后重试。"));
+
+        var changes = new Dictionary<string, WallpaperTagOverrides>(StringComparer.OrdinalIgnoreCase);
+        foreach (var wallpaper in wallpapers)
+        {
+            if (ClassificationFolderCover.IdentityOf(wallpaper) is not { } identity) continue;
+            if (!_wallpaperTagOverrides.ContainsKey(identity)) continue;
+            changes[identity] = new WallpaperTagOverrides([], []);
+        }
+        if (changes.Count > 0)
+            SaveWallpaperTagChanges(index, changes, undoDescription: UiText.Format($"清除手动标签覆盖（{changes.Count:N0} 张）"));
+        return changes.Count;
+    }
+
+    private void SaveWallpaperTagChanges(ClassificationIndex index, Dictionary<string, WallpaperTagOverrides> changes,
+        string? undoDescription = null)
+    {
+        Dictionary<string, WallpaperTagOverrides>? previousSnapshot = null;
+        if (undoDescription is not null)
+        {
+            previousSnapshot = new Dictionary<string, WallpaperTagOverrides>(StringComparer.OrdinalIgnoreCase);
+            foreach (string identity in changes.Keys)
+                previousSnapshot[identity] = _wallpaperTagOverrides.GetValueOrDefault(identity) ?? new WallpaperTagOverrides([], []);
+        }
+
         var records = new Dictionary<string, WallpaperTagOverrides>(_wallpaperTagOverrides, StringComparer.OrdinalIgnoreCase);
         foreach (var (identity, edits) in changes)
         {
@@ -756,7 +893,16 @@ public partial class MainViewModel
                 && changes.ContainsKey(identity))
                 index.ApplyTagOverrides(path, records.GetValueOrDefault(identity));
         RefreshClassificationReviews();
-        FilterWallpapers();
+        FilterWallpapers(forceNotify: true);
+
+        if (previousSnapshot is not null && undoDescription is not null)
+        {
+            UndoManager.Push(undoDescription, () =>
+            {
+                if (_classificationIndex is { } currentIndex)
+                    SaveWallpaperTagChanges(currentIndex, previousSnapshot, undoDescription: null);
+            });
+        }
     }
 
     private IEnumerable<string> Preferences(WallpaperInfo wallpaper, bool includeUnmarked = true)
@@ -827,19 +973,70 @@ public partial class MainViewModel
         return CommunityClassification.MergePatchIntoPersonal(_personalRules, activeCommunity, rawText).Summary;
     }
 
-    public async Task<PatchMergeSummary> MergeClassificationRulesAsync(string rawText)
+    internal ClassificationImpactDiff PreviewPersonalRuleImpact(string rawText, bool fullReplace)
     {
         if (System.Text.Encoding.UTF8.GetByteCount(rawText) > ClassificationStore.MaxRuleBytes)
             throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
         var activeCommunity = _communityState.Enabled ? _communityRules : null;
-        var (mergedPersonal, summary) = await Task.Run(() =>
-            CommunityClassification.MergePatchIntoPersonal(_personalRules, activeCommunity, rawText));
+        var nextPersonal = fullReplace
+            ? ClassificationRules.Parse(rawText)
+            : CommunityClassification.MergePatchIntoPersonal(_personalRules, activeCommunity, rawText).PersonalRules;
+        var nextEffective = CommunityClassification.Combine(_communityRules, nextPersonal, _communityState);
+        var wallpapers = _wallpapers.Where(w => w.ProjectJsonPath is not null).ToArray();
+        var inputs = wallpapers.Select(w => IndexInput(w, _workshopCache)).ToArray();
+        var byPath = wallpapers.ToDictionary(w => w.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
+        return ClassificationDiffPreview.ComputeImpact(
+            inputs, _classificationRules, nextEffective, _wallpaperTagOverrides,
+            input => byPath.TryGetValue(input.Key, out var wp) ? ClassificationFolderCover.IdentityOf(wp) : null);
+    }
+
+    internal async Task RollbackPreviousPersonalRulesAsync()
+    {
+        string prevPath = Path.Combine(LocalDataPaths.ProfileDirectory, "classification.rules.json.previous");
+        if (!File.Exists(prevPath))
+            throw new FileNotFoundException(UiText.Get("找不到上一版个人规则快照。"));
+        string json = await Task.Run(() => ClassificationStore.ReadRuleText(prevPath));
+        await ImportClassificationRulesAsync(json);
+    }
+
+    internal async Task RollbackPreviousManualOverridesAsync()
+    {
+        string prevPath = Path.Combine(LocalDataPaths.ProfileDirectory, "classification.manual.json.previous");
+        if (!File.Exists(prevPath))
+            throw new FileNotFoundException(UiText.Get("找不到上一版手动标签快照。"));
+        var restored = await Task.Run(() =>
+        {
+            string raw = File.ReadAllText(prevPath);
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, WallpaperTagOverrides>>(raw, ClassificationRules.JsonOptions)
+                ?? throw new InvalidDataException(UiText.Get("手动标签快照为空。"));
+            ClassificationStore.ValidateTagOverrides(parsed);
+            return new Dictionary<string, WallpaperTagOverrides>(parsed, StringComparer.OrdinalIgnoreCase);
+        });
         await WithClassificationUpdateAsync(async () =>
         {
+            await Task.Run(() => _classificationStore.SaveTagOverrides(restored));
+            _wallpaperTagOverrides = restored;
+            _tagOverridesReadable = true;
+            await RebuildClassificationAsync(_classificationRules, _workshopCache);
+            FilterWallpapers(forceNotify: true);
+        });
+    }
+
+    public async Task<PatchMergeSummary> MergeClassificationRulesAsync(string rawText)
+    {
+        if (System.Text.Encoding.UTF8.GetByteCount(rawText) > ClassificationStore.MaxRuleBytes)
+            throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
+        PatchMergeSummary summary = default!;
+        await WithClassificationUpdateAsync(async () =>
+        {
+            var activeCommunity = _communityState.Enabled ? _communityRules : null;
+            var (mergedPersonal, mergeSummary) = await Task.Run(() =>
+                CommunityClassification.MergePatchIntoPersonal(_personalRules, activeCommunity, rawText));
+            summary = mergeSummary;
             var effective = CommunityClassification.Combine(_communityRules, mergedPersonal, _communityState);
             await RebuildClassificationAsync(effective, _workshopCache, savePersonalRules: mergedPersonal);
             ClassificationNotice = null;
-            FilterWallpapers();
+            FilterWallpapers(forceNotify: true);
         });
         return summary;
     }
@@ -877,20 +1074,66 @@ public partial class MainViewModel
             await RebuildClassificationAsync(effective, _workshopCache, savePersonalRules: updatedPersonal);
 
             // Remap manual tag overrides and directory settings referencing the merged source key.
+            var editableByKey = _classificationIndex?.EditableTags().ToDictionary(tag => tag.Key)
+                ?? new Dictionary<FacetKey, ClassificationTag>();
+            var targetTag = editableByKey.GetValueOrDefault(target);
             if (_tagOverridesReadable && _wallpaperTagOverrides.Count > 0)
             {
-                var targetTag = _classificationIndex?.EditableTags().FirstOrDefault(tag => tag.Key == target);
                 var remapped = new Dictionary<string, WallpaperTagOverrides>(_wallpaperTagOverrides, StringComparer.OrdinalIgnoreCase);
                 bool overridesChanged = false;
                 foreach (var (identity, edits) in _wallpaperTagOverrides)
                 {
-                    bool hasAdded = edits.Added.Any(t => t.Key == source);
-                    bool hasRemoved = edits.Removed.Contains(source);
-                    if (!hasAdded && !hasRemoved) continue;
-                    var added = edits.Added.Where(t => t.Key != source).ToList();
-                    if (hasAdded && targetTag is not null && added.All(t => t.Key != target))
-                        added.Add(targetTag);
-                    var removed = edits.Removed.Where(k => k != source).ToList();
+                    bool touchesWorkChildren = source.Kind == FacetKind.Work && target.Kind == FacetKind.Work;
+                    bool hasRelevantAdded = edits.Added.Any(t => t.Key == source
+                        || (touchesWorkChildren && t.Key.Kind == FacetKind.Character && WallpaperTagOverrides.ParentWork(t.Key) == source));
+                    bool hasRelevantRemoved = edits.Removed.Any(k => k == source
+                        || (touchesWorkChildren && k.Kind == FacetKind.Character && WallpaperTagOverrides.ParentWork(k) == source));
+                    if (!hasRelevantAdded && !hasRelevantRemoved) continue;
+
+                    var added = new List<ClassificationTag>();
+                    foreach (var t in edits.Added)
+                    {
+                        if (t.Key == source)
+                        {
+                            if (targetTag is not null && added.All(x => x.Key != target))
+                                added.Add(targetTag);
+                        }
+                        else if (touchesWorkChildren && t.Key.Kind == FacetKind.Character && WallpaperTagOverrides.ParentWork(t.Key) == source)
+                        {
+                            int slash = t.Key.Id.IndexOf('/');
+                            string charSuffix = slash >= 0 ? t.Key.Id[(slash + 1)..] : t.Key.Id;
+                            var mappedCharKey = new FacetKey(FacetKind.Character, $"{target.Id}/{charSuffix}");
+                            string charShort = t.NameInWork ?? t.Name;
+                            var mappedChar = editableByKey.GetValueOrDefault(mappedCharKey)
+                                ?? new ClassificationTag(mappedCharKey, targetTag is not null ? $"{targetTag.Name} › {charShort}" : t.Name,
+                                    t.Evidence, t.SearchAliases, t.NameInWork);
+                            if (added.All(x => x.Key != mappedChar.Key))
+                                added.Add(mappedChar);
+                        }
+                        else if (added.All(x => x.Key != t.Key))
+                        {
+                            added.Add(t);
+                        }
+                    }
+
+                    var removed = new List<FacetKey>();
+                    foreach (var k in edits.Removed)
+                    {
+                        FacetKey mapped = k;
+                        if (k == source)
+                        {
+                            mapped = target;
+                        }
+                        else if (touchesWorkChildren && k.Kind == FacetKind.Character && WallpaperTagOverrides.ParentWork(k) == source)
+                        {
+                            int slash = k.Id.IndexOf('/');
+                            string charSuffix = slash >= 0 ? k.Id[(slash + 1)..] : k.Id;
+                            mapped = new FacetKey(FacetKind.Character, $"{target.Id}/{charSuffix}");
+                        }
+                        if (added.All(x => x.Key != mapped) && !removed.Contains(mapped))
+                            removed.Add(mapped);
+                    }
+
                     var next = new WallpaperTagOverrides(added.ToArray(), removed.ToArray());
                     if (next.IsEmpty) remapped.Remove(identity);
                     else remapped[identity] = next;
@@ -909,17 +1152,37 @@ public partial class MainViewModel
                 }
             }
 
+            bool savedViewsChanged = _directorySettings.SavedViews.Any(v => v.Folders.Any(f =>
+                f.Key == source || (source.Kind == FacetKind.Work && f.Key.Kind == FacetKind.Character && WallpaperTagOverrides.ParentWork(f.Key) == source)));
             bool dirChanged = _directorySettings.HiddenFolders.Any(h => h.Key == source)
-                || _directorySettings.Covers.Any(c => c.Path.Contains(source));
+                || _directorySettings.Covers.Any(c => c.Path.Contains(source))
+                || savedViewsChanged;
             if (dirChanged)
             {
                 var hidden = _directorySettings.HiddenFolders.Where(h => h.Key != source).ToArray();
                 var covers = _directorySettings.Covers.Where(c => !c.Path.Contains(source)).ToArray();
-                SaveDirectorySettings(_directorySettings with { HiddenFolders = hidden, Covers = covers });
+                var savedViews = !savedViewsChanged ? _directorySettings.SavedViews : _directorySettings.SavedViews.Select(v =>
+                {
+                    var folders = v.Folders.Select(f =>
+                    {
+                        if (f.Key == source)
+                            return new SavedGalleryFolder(target, targetTag?.Name ?? f.Name);
+                        if (source.Kind == FacetKind.Work && f.Key.Kind == FacetKind.Character && WallpaperTagOverrides.ParentWork(f.Key) == source)
+                        {
+                            int slash = f.Key.Id.IndexOf('/');
+                            string charSuffix = slash >= 0 ? f.Key.Id[(slash + 1)..] : f.Key.Id;
+                            var mappedKey = new FacetKey(FacetKind.Character, $"{target.Id}/{charSuffix}");
+                            return new SavedGalleryFolder(mappedKey, editableByKey.GetValueOrDefault(mappedKey)?.Name ?? f.Name);
+                        }
+                        return f;
+                    }).DistinctBy(f => f.Key).ToArray();
+                    return v with { Folders = folders };
+                }).ToArray();
+                SaveDirectorySettings(_directorySettings with { HiddenFolders = hidden, Covers = covers, SavedViews = savedViews });
             }
 
             ClassificationNotice = null;
-            FilterWallpapers();
+            FilterWallpapers(forceNotify: true);
         });
     }
 

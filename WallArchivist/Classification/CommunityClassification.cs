@@ -130,12 +130,15 @@ internal static class CommunityClassification
     public const string RepoCommunityIssueUrl =
         "https://github.com/cloverprof/wallpaper-collection-manager/issues/new?template=community-classification.yml";
 
+    private const int MaxCompactBase64Chars = 12 * 1024 * 1024;
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
     private static readonly Regex CompactCodePattern = new(
         @"WALLARCHIVIST-(DELTA|PACK):v1:([A-Za-z0-9+/=]+)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
     private static readonly Regex DirectJsonUrlPattern = new(
         @"https://[^\s""'<>]+?(?:\.json(?:\.gz)?)(?:\?[^\s""'<>]*)?",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
     private static readonly JsonSerializerOptions MinifiedJsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = false,
@@ -1199,6 +1202,60 @@ internal static class CommunityClassification
         return (json, sanitized, validWallpapers.Length + historyCount);
     }
 
+    private static readonly HttpClient ProxyHttpClient = CreateSharedHttpClient(useProxy: true);
+    private static readonly HttpClient DirectHttpClient = CreateSharedHttpClient(useProxy: false);
+
+    private static HttpClient CreateSharedHttpClient(bool useProxy)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = useProxy,
+            AutomaticDecompression = System.Net.DecompressionMethods.All,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        };
+        var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"WallArchivist/{AppIdentity.Version}");
+        return client;
+    }
+
+    private static HttpClient SharedHttpClient(bool useProxy) => useProxy ? ProxyHttpClient : DirectHttpClient;
+
+    private const int MaxManifestBytes = 256 * 1024;
+
+    private static async Task<byte[]> ReadBoundedBytesAsync(HttpContent content, int maxBytes, string tooLargeMessage, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is { } len && len > maxBytes)
+            throw new InvalidDataException(tooLargeMessage);
+
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        byte[] buffer = new byte[16 * 1024];
+        int total = 0;
+        while (true)
+        {
+            int read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false);
+            if (read == 0) break;
+            total += read;
+            if (total > maxBytes)
+                throw new InvalidDataException(tooLargeMessage);
+            ms.Write(buffer, 0, read);
+        }
+        return ms.ToArray();
+    }
+
+    internal static Uri ResolveSafePackUri(string manifestUrl, string packFile)
+    {
+        var baseUri = new Uri(manifestUrl, UriKind.Absolute);
+        var packUri = new Uri(baseUri, packFile);
+        if (!string.Equals(packUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(packUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException(UiText.Get("社区清单格式不受支持。"));
+        if (string.Equals(baseUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(packUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException(UiText.Get("社区清单格式不受支持。"));
+        return packUri;
+    }
+
     public static async Task<CommunityPackManifest?> CheckManifestOnlyAsync(
         string? currentSha256,
         CancellationToken cancellationToken,
@@ -1207,21 +1264,19 @@ internal static class CommunityClassification
         var urls = manifestUrls is { Count: > 0 } ? manifestUrls : DefaultManifestUrls;
         foreach (bool useProxy in new[] { true, false })
         {
-            using var handler = new HttpClientHandler
-            {
-                UseProxy = useProxy,
-                AutomaticDecompression = System.Net.DecompressionMethods.All
-            };
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(6) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd($"WallArchivist/{AppIdentity.Version}");
+            var client = SharedHttpClient(useProxy);
 
             foreach (string manifestUrl in urls)
             {
                 try
                 {
-                    using var response = await client.GetAsync(manifestUrl, cancellationToken);
+                    using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    timeoutCts.CancelAfter(TimeSpan.FromSeconds(6));
+                    using var response = await client.GetAsync(manifestUrl, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
                     response.EnsureSuccessStatusCode();
-                    string manifestJson = await response.Content.ReadAsStringAsync(cancellationToken);
+                    byte[] manifestBytes = await ReadBoundedBytesAsync(
+                        response.Content, MaxManifestBytes, UiText.Get("社区清单格式不受支持。"), timeoutCts.Token);
+                    string manifestJson = Encoding.UTF8.GetString(manifestBytes).TrimStart('\uFEFF');
                     var manifest = JsonSerializer.Deserialize<CommunityPackManifest>(manifestJson, ClassificationRules.JsonOptions);
                     if (manifest is null
                         || !string.Equals(manifest.Format, CommunityPackManifest.CurrentFormat, StringComparison.OrdinalIgnoreCase)
@@ -1241,6 +1296,7 @@ internal static class CommunityClassification
                 }
                 catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidDataException or JsonException or UriFormatException)
                 {
+                    System.Diagnostics.Debug.WriteLine($"Community manifest check failed ({manifestUrl}): {ex.Message}");
                 }
             }
         }
@@ -1259,24 +1315,19 @@ internal static class CommunityClassification
 
         foreach (bool useProxy in proxyModes)
         {
-            using var handler = new HttpClientHandler
-            {
-                UseProxy = useProxy,
-                AutomaticDecompression = System.Net.DecompressionMethods.All
-            };
-            using var client = new HttpClient(handler)
-            {
-                Timeout = TimeSpan.FromSeconds(10)
-            };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd($"WallArchivist/{AppIdentity.Version}");
+            var client = SharedHttpClient(useProxy);
 
             foreach (string manifestUrl in urls)
             {
                 try
                 {
-                    using var response = await client.GetAsync(manifestUrl, cancellationToken);
+                    using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+                    using var response = await client.GetAsync(manifestUrl, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
                     response.EnsureSuccessStatusCode();
-                    string manifestJson = await response.Content.ReadAsStringAsync(cancellationToken);
+                    byte[] manifestBytes = await ReadBoundedBytesAsync(
+                        response.Content, MaxManifestBytes, UiText.Get("社区清单格式不受支持。"), timeoutCts.Token);
+                    string manifestJson = Encoding.UTF8.GetString(manifestBytes).TrimStart('\uFEFF');
                     var manifest = JsonSerializer.Deserialize<CommunityPackManifest>(manifestJson, ClassificationRules.JsonOptions)
                         ?? throw new InvalidDataException(UiText.Get("社区清单文件为空。"));
 
@@ -1291,12 +1342,11 @@ internal static class CommunityClassification
                         return new CommunityUpdateCheckResult(false, manifest, null, manifestUrl);
                     }
 
-                    Uri packUri = new(new Uri(manifestUrl), manifest.PackFile);
-                    using var packResponse = await client.GetAsync(packUri, cancellationToken);
+                    Uri packUri = ResolveSafePackUri(manifestUrl, manifest.PackFile);
+                    using var packResponse = await client.GetAsync(packUri, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
                     packResponse.EnsureSuccessStatusCode();
-                    byte[] bytes = await packResponse.Content.ReadAsByteArrayAsync(cancellationToken);
-                    if (bytes.Length > ClassificationStore.MaxRuleBytes)
-                        throw new InvalidDataException(UiText.Get("社区分类包不得大于 8 MB。"));
+                    byte[] bytes = await ReadBoundedBytesAsync(
+                        packResponse.Content, ClassificationStore.MaxRuleBytes, UiText.Get("社区分类包不得大于 8 MB。"), timeoutCts.Token);
 
                     string packJson = NormalizeNewLines(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
                     string actualSha = ComputeSha256(packJson);
@@ -1344,13 +1394,14 @@ internal static class CommunityClassification
 
         isDelta = string.Equals(match.Groups[1].Value, "DELTA", StringComparison.OrdinalIgnoreCase);
         string b64 = match.Groups[2].Value;
+        if (b64.Length > MaxCompactBase64Chars) return false;
         try
         {
             byte[] compressed = Convert.FromBase64String(b64);
             decodedJson = DecompressGzipBounded(compressed);
             return true;
         }
-        catch (Exception ex) when (ex is FormatException or InvalidDataException)
+        catch (Exception ex) when (ex is FormatException or InvalidDataException or RegexMatchTimeoutException)
         {
             return false;
         }
@@ -1430,24 +1481,26 @@ internal static class CommunityClassification
         bool forceDirect,
         CancellationToken cancellationToken)
     {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var targetUri)
+            || (!string.Equals(targetUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(targetUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidDataException(UiText.Get("社区清单格式不受支持。"));
+        }
+
         Exception? lastError = null;
         bool[] proxyModes = forceDirect ? [false] : [true, false];
         foreach (bool useProxy in proxyModes)
         {
-            using var handler = new HttpClientHandler
-            {
-                UseProxy = useProxy,
-                AutomaticDecompression = System.Net.DecompressionMethods.All
-            };
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(12) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd($"WallArchivist/{AppIdentity.Version}");
+            var client = SharedHttpClient(useProxy);
             try
             {
-                using var resp = await client.GetAsync(url, cancellationToken);
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(12));
+                using var resp = await client.GetAsync(targetUri, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
                 resp.EnsureSuccessStatusCode();
-                byte[] bytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
-                if (bytes.Length > ClassificationStore.MaxRuleBytes)
-                    throw new InvalidDataException(UiText.Get("社区分类包不得大于 8 MB。"));
+                byte[] bytes = await ReadBoundedBytesAsync(
+                    resp.Content, ClassificationStore.MaxRuleBytes, UiText.Get("社区分类包不得大于 8 MB。"), timeoutCts.Token);
 
                 string text = (bytes.Length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B)
                     ? DecompressGzipBounded(bytes)

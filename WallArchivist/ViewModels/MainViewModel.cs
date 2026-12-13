@@ -21,6 +21,7 @@ namespace WallArchivist.ViewModels
         private readonly HashSet<string> _removedWorkshopProjects = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _temporarilyHiddenIds = new(StringComparer.Ordinal);
         private bool _workshopSnapshotReady;
+        internal Classification.LibraryUndoManager UndoManager { get; } = new();
 
         private List<WallpaperInfo> _wallpapers = new List<WallpaperInfo>();
         private List<WallpaperInfo> _filteredWallpapers = new List<WallpaperInfo>();
@@ -141,20 +142,20 @@ namespace WallArchivist.ViewModels
             if (e.DataType == "groups")
             {
                 LoadGroups();
-                FilterWallpapers();
+                FilterWallpapers(forceNotify: true);
             }
             else if (e.DataType == "categories")
             {
                 LoadCategories();
-                FilterWallpapers();
+                FilterWallpapers(forceNotify: true);
             }
             else if (e.DataType == "favorites")
             {
-                FilterWallpapers();
+                FilterWallpapers(forceNotify: true);
             }
             else if (e.DataType == "metadata")
             {
-                FilterWallpapers();
+                FilterWallpapers(forceNotify: true);
             }
         }
 
@@ -215,6 +216,7 @@ namespace WallArchivist.ViewModels
                 {
                     _removedWorkshopProjects.Clear();
                     _temporarilyHiddenIds.Clear();
+                    UndoManager.Clear();
                 }
                 else if (_removedWorkshopProjects.Count > 0)
                 {
@@ -297,6 +299,7 @@ namespace WallArchivist.ViewModels
                 SeedDiskSizesFromScan(deduped);
                 _workshopSnapshotReady = true;
                 ReattachPlaylistWallpapers();
+                ResumePendingPlaybackIfNeeded();
                 await InitializeClassificationAsync(libraryPaths);
                 FilterWallpapers();
                 return checkNewSubscriptions ? RefreshClassificationReviews(includeNewSubscriptions: true) : 0;
@@ -348,6 +351,12 @@ namespace WallArchivist.ViewModels
         private string _playOrder = "Sequential";
         private int _playInterval = 300; // 默认 5 分钟
         private bool _isPlaying = false;
+        private bool _pendingResumePlayback;
+        private bool _isTemporarySlideshow;
+        private List<WallpaperInfo>? _temporarySlideshowItems;
+        private readonly Classification.FilteredShuffleBag _quickRandomBag = new();
+        private readonly Classification.FilteredShuffleBag _slideshowShuffleBag = new();
+        private string? _lastPlayedPath;
         private readonly string _playlistsFilePath;
         private readonly string _playlistContentsFilePath;
         private readonly string _playbackConfigFilePath;
@@ -364,6 +373,8 @@ namespace WallArchivist.ViewModels
             get => _isPlaying;
             set => SetProperty(ref _isPlaying, value);
         }
+
+        internal bool IsTemporarySlideshow => _isTemporarySlideshow;
 
         public string? CurrentPlayingPlaylist
         {
@@ -432,12 +443,12 @@ namespace WallArchivist.ViewModels
         public void RefreshGroupsAndFilter()
         {
             LoadGroups();
-            FilterWallpapers();
+            FilterWallpapers(forceNotify: true);
         }
 
         public void RefreshFilters()
         {
-            FilterWallpapers();
+            FilterWallpapers(forceNotify: true);
         }
 
         public async Task RefreshWallpapers()
@@ -462,11 +473,14 @@ namespace WallArchivist.ViewModels
 
         public void AddGroup(string groupName)
         {
-            if (!string.IsNullOrWhiteSpace(groupName))
+            string trimmed = (groupName ?? "").Trim();
+            if (!string.IsNullOrWhiteSpace(trimmed)
+                && !string.Equals(trimmed, "All", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(trimmed, "Favorites", StringComparison.OrdinalIgnoreCase))
             {
-                _favoritesService.AddGroup(groupName);
+                _favoritesService.AddGroup(trimmed);
                 LoadGroups();
-                FilterWallpapers();
+                FilterWallpapers(forceNotify: true);
             }
         }
 
@@ -484,15 +498,14 @@ namespace WallArchivist.ViewModels
             {
                 if (wallpaper.IsFavorite)
                 {
-                    _favoritesService.RemoveFavorite(wallpaper.ProjectJsonPath);
                     wallpaper.IsFavorite = false;
+                    _favoritesService.RemoveFavorite(wallpaper.ProjectJsonPath);
                 }
                 else
                 {
-                    _favoritesService.AddFavorite(wallpaper.ProjectJsonPath);
                     wallpaper.IsFavorite = true;
+                    _favoritesService.AddFavorite(wallpaper.ProjectJsonPath);
                 }
-                FilterWallpapers();
             }
         }
 
@@ -500,10 +513,8 @@ namespace WallArchivist.ViewModels
         {
             if (wallpaper != null && !string.IsNullOrEmpty(wallpaper.ProjectJsonPath))
             {
-                _favoritesService.SetCategory(wallpaper.ProjectJsonPath, category);
                 wallpaper.Category = category;
-                LoadCategories();
-                FilterWallpapers();
+                _favoritesService.SetCategory(wallpaper.ProjectJsonPath, category);
             }
         }
 
@@ -529,36 +540,41 @@ namespace WallArchivist.ViewModels
             FilterWallpapers();
         }
 
-        private void FilterWallpapers()
+        private void FilterWallpapers(bool forceNotify = false)
         {
+            List<WallpaperInfo> next;
             if (GeneralSceneryOnly)
             {
-                Wallpapers = FilterByClassification(_wallpapers.Where(MatchesGeneralScenery).ToList(), useFolderFilters: false);
-                return;
+                next = FilterByClassification(_wallpapers.Where(MatchesGeneralScenery).ToList(), useFolderFilters: false);
             }
-
-            var filtered = _wallpapers;
-
-            // Filter by category
-            if (SelectedCategory == "Favorites")
+            else
             {
-                filtered = filtered.Where(w => w.IsFavorite).ToList();
+                var filtered = _wallpapers;
+
+                // Filter by category
+                if (SelectedCategory == "Favorites")
+                {
+                    filtered = filtered.Where(w => w.IsFavorite).ToList();
+                }
+                else if (SelectedCategory != "All")
+                {
+                    filtered = filtered.Where(w => w.Category == SelectedCategory).ToList();
+                }
+
+                if (WorkshopFavoriteFilter is { } favorites)
+                    filtered = filtered.Where(w => favorites.Contains(WorkshopSubscriptions.IdOf(w))).ToList();
+
+                if (AgeRatings != WallpaperRatingFilter.All)
+                    filtered = filtered.Where(MatchesContentRating).ToList();
+
+                // Filter by search text
+                next = FilterByClassification(filtered);
             }
-            else if (SelectedCategory != "All")
-            {
-                filtered = filtered.Where(w => w.Category == SelectedCategory).ToList();
-            }
 
-            if (WorkshopFavoriteFilter is { } favorites)
-                filtered = filtered.Where(w => favorites.Contains(WorkshopSubscriptions.IdOf(w))).ToList();
-
-            if (AgeRatings != WallpaperRatingFilter.All)
-                filtered = filtered.Where(MatchesContentRating).ToList();
-
-            // Filter by search text
-            filtered = FilterByClassification(filtered);
-
-            Wallpapers = filtered;
+            bool sameRef = ReferenceEquals(_filteredWallpapers, next);
+            Wallpapers = next;
+            if (sameRef && forceNotify)
+                OnPropertyChanged(nameof(Wallpapers));
         }
 
         internal bool MatchesContentRating(WallpaperInfo wallpaper) => AgeRatings.Allows(wallpaper.EffectiveRating);
@@ -643,7 +659,7 @@ namespace WallArchivist.ViewModels
             try
             {
                 string json = JsonSerializer.Serialize(_playlists);
-                File.WriteAllText(_playlistsFilePath, json);
+                Classification.ClassificationStore.WriteAtomic(_playlistsFilePath, json, keepBackup: true);
             }
             catch (Exception ex)
             {
@@ -656,7 +672,7 @@ namespace WallArchivist.ViewModels
             try
             {
                 string json = JsonSerializer.Serialize(_playlistContents);
-                File.WriteAllText(_playlistContentsFilePath, json);
+                Classification.ClassificationStore.WriteAtomic(_playlistContentsFilePath, json, keepBackup: true);
             }
             catch (Exception ex)
             {
@@ -787,17 +803,76 @@ namespace WallArchivist.ViewModels
             }
         }
 
+        internal WallpaperInfo? PickRandomWallpaper(IReadOnlyList<WallpaperInfo> scope, int monitorIndex = -1)
+        {
+            var chosen = _quickRandomBag.PickNext(scope);
+            if (chosen?.ProjectJsonPath is { Length: > 0 } path)
+            {
+                SelectedWallpaper = chosen;
+                _wallpaperService.SwitchWallpaper(path, monitorIndex);
+                return chosen;
+            }
+            return null;
+        }
+
+        internal bool StartTemporarySlideshow(string label, IReadOnlyList<WallpaperInfo> wallpapers, int intervalSeconds, string playOrder)
+        {
+            var items = wallpapers
+                .Where(w => w?.ProjectJsonPath is { Length: > 0 } p && Path.IsPathFullyQualified(p) && File.Exists(p))
+                .DistinctBy(w => w.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (items.Count == 0) return false;
+
+            StopPlaylistPlayback(save: false);
+            _isTemporarySlideshow = true;
+            _temporarySlideshowItems = items;
+            _slideshowShuffleBag.Reset();
+            _currentPlayingPlaylist = label;
+            _playInterval = Math.Max(5, intervalSeconds);
+            _playOrder = string.Equals(playOrder, "Random", StringComparison.OrdinalIgnoreCase) ? "Random" : "Sequential";
+            _currentPlaylistIndex = 0;
+            _lastPlayedPath = null;
+            _isPlaying = true;
+            _pendingResumePlayback = false;
+
+            OnPropertyChanged(nameof(CurrentPlayingPlaylist));
+            OnPropertyChanged(nameof(PlayInterval));
+            OnPropertyChanged(nameof(PlayOrder));
+            OnPropertyChanged(nameof(IsPlaying));
+
+            _playlistTimer = new Microsoft.UI.Xaml.DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(_playInterval)
+            };
+            _playlistTimer.Tick += PlaylistTimer_Tick;
+            PlayNextWallpaper();
+            if (!_isPlaying || _playlistTimer is null) return false;
+            _playlistTimer.Start();
+            return true;
+        }
+
         public void StartPlaylistPlayback(string playlistName, int interval, string playOrder)
         {
             // 停止当前播放
-            StopPlaylistPlayback();
+            StopPlaylistPlayback(save: false);
+
+            if (string.IsNullOrEmpty(playlistName) || !_playlistContents.TryGetValue(playlistName, out var list) || list.Count == 0)
+            {
+                SavePlaybackConfig();
+                return;
+            }
 
             // 设置当前播放列表
+            _isTemporarySlideshow = false;
+            _temporarySlideshowItems = null;
+            _slideshowShuffleBag.Reset();
             _currentPlayingPlaylist = playlistName;
-            _playInterval = interval;
-            _playOrder = playOrder;
+            _playInterval = Math.Max(5, interval);
+            _playOrder = string.Equals(playOrder, "Random", StringComparison.OrdinalIgnoreCase) ? "Random" : "Sequential";
             _currentPlaylistIndex = 0;
+            _lastPlayedPath = null;
             _isPlaying = true;
+            _pendingResumePlayback = false;
 
             // 通知 UI 更新
             OnPropertyChanged(nameof(CurrentPlayingPlaylist));
@@ -807,11 +882,12 @@ namespace WallArchivist.ViewModels
 
             // 创建定时器
             _playlistTimer = new Microsoft.UI.Xaml.DispatcherTimer();
-            _playlistTimer.Interval = TimeSpan.FromSeconds(interval);
+            _playlistTimer.Interval = TimeSpan.FromSeconds(_playInterval);
             _playlistTimer.Tick += PlaylistTimer_Tick;
 
             // 立即播放第一个壁纸
             PlayNextWallpaper();
+            if (!_isPlaying || _playlistTimer is null) return;
 
             // 启动定时器
             _playlistTimer.Start();
@@ -820,10 +896,15 @@ namespace WallArchivist.ViewModels
             SavePlaybackConfig();
         }
 
-        public void StopPlaylistPlayback() => StopPlaylistPlayback(save: true);
+        public void StopPlaylistPlayback() => StopPlaylistPlayback(save: !_isTemporarySlideshow);
 
         private void StopPlaylistPlayback(bool save)
         {
+            bool wasTemp = _isTemporarySlideshow;
+            _pendingResumePlayback = false;
+            _isTemporarySlideshow = false;
+            _temporarySlideshowItems = null;
+            _slideshowShuffleBag.Reset();
             if (_playlistTimer != null)
             {
                 _playlistTimer.Stop();
@@ -831,56 +912,86 @@ namespace WallArchivist.ViewModels
                 _playlistTimer = null;
             }
             _currentPlayingPlaylist = null;
+            _lastPlayedPath = null;
             _isPlaying = false;
 
             // 通知 UI 更新
             OnPropertyChanged(nameof(CurrentPlayingPlaylist));
             OnPropertyChanged(nameof(IsPlaying));
 
-            // 保存播放配置
-            if (save) SavePlaybackConfig();
+            // 保存播放配置（临时轮播不覆盖持久化配置）
+            if (save && !wasTemp) SavePlaybackConfig();
         }
 
-        private void PlaylistTimer_Tick(object sender, object e)
+        private void PlaylistTimer_Tick(object? sender, object e)
         {
             PlayNextWallpaper();
         }
 
-        private void PlayNextWallpaper()
+        internal bool PlayNextWallpaper()
         {
-            if (string.IsNullOrEmpty(_currentPlayingPlaylist) || !_playlistContents.ContainsKey(_currentPlayingPlaylist))
+            List<WallpaperInfo>? playlist;
+            if (_isTemporarySlideshow)
             {
-                StopPlaylistPlayback();
-                return;
+                playlist = _temporarySlideshowItems;
             }
-
-            var playlist = _playlistContents[_currentPlayingPlaylist];
-            if (playlist.Count == 0)
+            else if (!string.IsNullOrEmpty(_currentPlayingPlaylist) && _playlistContents.TryGetValue(_currentPlayingPlaylist, out var savedList))
             {
-                StopPlaylistPlayback();
-                return;
-            }
-
-            // 确定下一个要播放的壁纸索引
-            int nextIndex;
-            if (_playOrder == "Random")
-            {
-                // 随机播放
-                Random random = new Random();
-                nextIndex = random.Next(0, playlist.Count);
+                playlist = savedList;
             }
             else
             {
-                // 顺序播放
-                nextIndex = _currentPlaylistIndex;
-                _currentPlaylistIndex = (_currentPlaylistIndex + 1) % playlist.Count;
+                StopPlaylistPlayback();
+                return false;
             }
 
-            // 播放壁纸
-            var wallpaper = playlist[nextIndex];
-            if (wallpaper?.ProjectJsonPath is { } path && Path.IsPathFullyQualified(path) && File.Exists(path))
+            if (playlist is null || playlist.Count == 0)
             {
+                StopPlaylistPlayback();
+                return false;
+            }
+
+            WallpaperInfo? chosen = null;
+            if (_playOrder == "Random")
+            {
+                chosen = _slideshowShuffleBag.PickNext(playlist);
+            }
+            else
+            {
+                int count = playlist.Count;
+                for (int attempt = 0; attempt < count; attempt++)
+                {
+                    int idx = ((_currentPlaylistIndex % count) + count) % count;
+                    _currentPlaylistIndex = (idx + 1) % count;
+                    var candidate = playlist[idx];
+                    if (candidate?.ProjectJsonPath is { Length: > 0 } p && Path.IsPathFullyQualified(p) && File.Exists(p))
+                    {
+                        chosen = candidate;
+                        break;
+                    }
+                }
+            }
+
+            if (chosen?.ProjectJsonPath is { Length: > 0 } path)
+            {
+                _lastPlayedPath = path;
                 _wallpaperService.SwitchWallpaper(path);
+                return true;
+            }
+            return false;
+        }
+
+        private void ResumePendingPlaybackIfNeeded()
+        {
+            if (!_pendingResumePlayback) return;
+            _pendingResumePlayback = false;
+            if (!string.IsNullOrEmpty(_currentPlayingPlaylist) && _playlistContents.TryGetValue(_currentPlayingPlaylist, out var list) && list.Count > 0)
+            {
+                StartPlaylistPlayback(_currentPlayingPlaylist, _playInterval, _playOrder);
+            }
+            else
+            {
+                StopPlaylistPlayback(save: true);
             }
         }
 
@@ -904,15 +1015,12 @@ namespace WallArchivist.ViewModels
                     if (config != null)
                     {
                         _currentPlayingPlaylist = config.CurrentPlayingPlaylist;
-                        _playInterval = config.PlayInterval;
-                        _playOrder = config.PlayOrder;
-                        _isPlaying = config.IsPlaying;
-
-                        // 如果配置中显示正在播放，则尝试恢复播放
-                        if (_isPlaying && !string.IsNullOrEmpty(_currentPlayingPlaylist) && _playlistContents.ContainsKey(_currentPlayingPlaylist))
-                        {
-                            StartPlaylistPlayback(_currentPlayingPlaylist, _playInterval, _playOrder);
-                        }
+                        _playInterval = Math.Max(5, config.PlayInterval);
+                        _playOrder = string.Equals(config.PlayOrder, "Random", StringComparison.OrdinalIgnoreCase) ? "Random" : "Sequential";
+                        _isPlaying = false;
+                        _pendingResumePlayback = config.IsPlaying
+                            && !string.IsNullOrEmpty(_currentPlayingPlaylist)
+                            && _playlistContents.ContainsKey(_currentPlayingPlaylist);
                     }
                 }
             }
@@ -935,7 +1043,7 @@ namespace WallArchivist.ViewModels
                 };
 
                 string json = JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(_playbackConfigFilePath, json);
+                Classification.ClassificationStore.WriteAtomic(_playbackConfigFilePath, json, keepBackup: true);
             }
             catch (Exception ex)
             {
@@ -961,17 +1069,133 @@ namespace WallArchivist.ViewModels
             }
         }
 
+        public int AddWallpapersToGroup(IEnumerable<WallpaperInfo> wallpapers, string groupName, bool recordUndo = true)
+        {
+            if (string.IsNullOrWhiteSpace(groupName)
+                || string.Equals(groupName, "All", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(groupName, "Favorites", StringComparison.OrdinalIgnoreCase))
+                return 0;
+
+            var touched = new List<WallpaperInfo>();
+            var paths = new List<string>();
+            foreach (var wallpaper in wallpapers)
+            {
+                if (wallpaper is null || string.IsNullOrEmpty(wallpaper.ProjectJsonPath)) continue;
+                wallpaper.Groups ??= new List<string>();
+                if (!wallpaper.Groups.Contains(groupName))
+                {
+                    wallpaper.Groups.Add(groupName);
+                    touched.Add(wallpaper);
+                    paths.Add(wallpaper.ProjectJsonPath);
+                }
+            }
+            if (paths.Count > 0)
+            {
+                _favoritesService.AddGroupToWallpapers(paths, groupName);
+                if (recordUndo)
+                {
+                    var snapshot = touched.ToArray();
+                    UndoManager.Push(UiText.Format($"加入分组「{groupName}」（{snapshot.Length:N0} 张）"), () =>
+                    {
+                        RemoveWallpapersFromGroup(snapshot, groupName, recordUndo: false);
+                        RefreshGroupsAndFilter();
+                    });
+                }
+            }
+            return paths.Count;
+        }
+
+        public int RemoveWallpapersFromGroup(IEnumerable<WallpaperInfo> wallpapers, string groupName, bool recordUndo = true)
+        {
+            if (string.IsNullOrWhiteSpace(groupName)) return 0;
+            var touched = new List<WallpaperInfo>();
+            var paths = new List<string>();
+            foreach (var wallpaper in wallpapers)
+            {
+                if (wallpaper is null || string.IsNullOrEmpty(wallpaper.ProjectJsonPath) || wallpaper.Groups is null) continue;
+                if (wallpaper.Groups.Remove(groupName))
+                {
+                    if (wallpaper.Groups.Count == 0) wallpaper.Groups = null;
+                    touched.Add(wallpaper);
+                    paths.Add(wallpaper.ProjectJsonPath);
+                }
+            }
+            if (paths.Count > 0)
+            {
+                _favoritesService.RemoveGroupFromWallpapers(paths, groupName);
+                if (recordUndo)
+                {
+                    var snapshot = touched.ToArray();
+                    UndoManager.Push(UiText.Format($"移出分组「{groupName}」（{snapshot.Length:N0} 张）"), () =>
+                    {
+                        AddWallpapersToGroup(snapshot, groupName, recordUndo: false);
+                        RefreshGroupsAndFilter();
+                    });
+                }
+            }
+            return paths.Count;
+        }
+
+        public int SetWallpapersR18(IEnumerable<WallpaperInfo> wallpapers, bool isR18, bool recordUndo = true)
+        {
+            var touched = new List<WallpaperInfo>();
+            var paths = new List<string>();
+            foreach (var wallpaper in wallpapers)
+            {
+                if (wallpaper is null || string.IsNullOrEmpty(wallpaper.ProjectJsonPath)) continue;
+                if (wallpaper.IsR18 == isR18) continue;
+                wallpaper.IsR18 = isR18;
+                touched.Add(wallpaper);
+                paths.Add(wallpaper.ProjectJsonPath);
+            }
+            if (paths.Count > 0)
+            {
+                _favoritesService.SetR18Batch(paths, isR18);
+                foreach (var wp in touched) UpdateHistoryRating(wp);
+                FilterWallpapers(forceNotify: true);
+                if (recordUndo)
+                {
+                    var snapshot = touched.ToArray();
+                    string desc = isR18
+                        ? UiText.Format($"标记 R18（{snapshot.Length:N0} 张）")
+                        : UiText.Format($"取消 R18 标记（{snapshot.Length:N0} 张）");
+                    UndoManager.Push(desc, () => SetWallpapersR18(snapshot, !isR18, recordUndo: false));
+                }
+            }
+            return paths.Count;
+        }
+
         public int RemoveWallpapers(IEnumerable<WallpaperInfo> wallpapers, bool temporaryHide = false)
         {
             var selected = wallpapers.ToHashSet();
+            var removedItems = _wallpapers.Where(selected.Contains).ToArray();
             int removed = _wallpapers.RemoveAll(selected.Contains);
             if (removed > 0)
             {
-                if (temporaryHide) _temporarilyHiddenIds.UnionWith(selected.Select(w => w.WorkshopId).OfType<string>());
-                // Keep hides and recent unsubscriptions out of a new-subscription check.
-                _removedWorkshopProjects.UnionWith(selected.Select(wallpaper => wallpaper.ProjectJsonPath).OfType<string>());
+                if (temporaryHide)
+                {
+                    var hiddenIds = removedItems.Select(w => w.WorkshopId).OfType<string>().ToArray();
+                    var hiddenPaths = removedItems.Select(w => w.ProjectJsonPath).OfType<string>().ToArray();
+                    _temporarilyHiddenIds.UnionWith(hiddenIds);
+                    _removedWorkshopProjects.UnionWith(hiddenPaths);
+                    UndoManager.Push(UiText.Format($"暂时隐藏 {removed:N0} 张壁纸"), () =>
+                    {
+                        var existing = _wallpapers.ToHashSet();
+                        foreach (var item in removedItems)
+                            if (existing.Add(item)) _wallpapers.Add(item);
+                        _temporarilyHiddenIds.ExceptWith(hiddenIds);
+                        _removedWorkshopProjects.ExceptWith(hiddenPaths);
+                        RefreshClassificationReviews();
+                        FilterWallpapers(forceNotify: true);
+                    });
+                }
+                else
+                {
+                    // Keep recent unsubscriptions out of a new-subscription check.
+                    _removedWorkshopProjects.UnionWith(removedItems.Select(wallpaper => wallpaper.ProjectJsonPath).OfType<string>());
+                }
                 RefreshClassificationReviews();
-                FilterWallpapers();
+                FilterWallpapers(forceNotify: true);
             }
             return removed;
         }

@@ -15,12 +15,74 @@ public sealed partial class MainPage
     private string? WallpaperEngineExecutable() =>
         (App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService)?.GetWallpaperEnginePath();
 
-    private async void BatchAddTagsButton_Click(object sender, RoutedEventArgs e)
+    private WallpaperInfo[] ResolveSelectedBatchWallpapers()
     {
-        if (_batchOperationRunning || !ViewModel.CanEditWallpaperTags || XamlRoot is null) return;
-        var selected = SelectedGalleryWallpapers().ToArray();
+        var selected = WallpaperList.SelectedItems.ToHashSet();
+        var entries = WallpaperList.Items.OfType<WallpaperGalleryEntry>().Where(selected.Contains);
+        return ResolveGalleryPlaylistSelection(entries).Wallpapers;
+    }
+
+    private void BatchAddTagsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_batchOperationRunning || XamlRoot is null || sender is not FrameworkElement anchor) return;
+        var selected = ResolveSelectedBatchWallpapers();
         if (selected.Length == 0) return;
 
+        var menu = new MenuFlyout();
+
+        var addTags = new MenuFlyoutItem
+        {
+            Text = UiText.Get("批量补标签"),
+            Icon = new SymbolIcon(Symbol.Add),
+            IsEnabled = ViewModel.CanEditWallpaperTags
+        };
+        ToolTipService.SetToolTip(addTags, UiText.Get("给选中的壁纸加上同一组标签。"));
+        addTags.Click += async (_, _) => await RunBatchAddTagsAsync(selected);
+        menu.Items.Add(addTags);
+
+        var removeTags = new MenuFlyoutItem
+        {
+            Text = UiText.Get("批量移除标签…"),
+            Icon = new SymbolIcon(Symbol.Remove),
+            IsEnabled = ViewModel.CanEditWallpaperTags
+        };
+        ToolTipService.SetToolTip(removeTags, UiText.Get("从选中的壁纸中批量移除指定标签。"));
+        removeTags.Click += async (_, _) => await RunBatchRemoveTagsAsync(selected);
+        menu.Items.Add(removeTags);
+
+        int overrideCount = selected.Count(ViewModel.HasWallpaperTagOverrides);
+        var clearOverrides = new MenuFlyoutItem
+        {
+            Text = UiText.Format($"清除手动标签覆盖（{overrideCount:N0}）"),
+            Icon = new SymbolIcon(Symbol.Undo),
+            IsEnabled = ViewModel.CanEditWallpaperTags && overrideCount > 0
+        };
+        ToolTipService.SetToolTip(clearOverrides, UiText.Get("把所选壁纸恢复为规则自动匹配的标签（Ctrl+Z 可撤销）。"));
+        clearOverrides.Click += (_, _) => RunBatchClearOverrides(selected);
+        menu.Items.Add(clearOverrides);
+
+        menu.Items.Add(new MenuFlyoutSeparator());
+
+        var markR18 = new MenuFlyoutItem { Text = UiText.Get("批量标记为 R18") };
+        markR18.Click += (_, _) => RunBatchR18(selected, isR18: true);
+        menu.Items.Add(markR18);
+
+        var unmarkR18 = new MenuFlyoutItem { Text = UiText.Get("批量取消 R18 标记") };
+        unmarkR18.Click += (_, _) => RunBatchR18(selected, isR18: false);
+        menu.Items.Add(unmarkR18);
+
+        menu.Items.Add(new MenuFlyoutSeparator());
+
+        var setsMenu = new MenuFlyoutSubItem { Text = UiText.Get("加入壁纸集"), Icon = new FontIcon { Glyph = "\uE8B9" }, MaxHeight = 360 };
+        PopulateWallpaperSetTargets(setsMenu.Items, selected);
+        menu.Items.Add(setsMenu);
+
+        menu.ShowAt(anchor);
+    }
+
+    private async Task RunBatchAddTagsAsync(WallpaperInfo[] selected)
+    {
+        if (_batchOperationRunning || !ViewModel.CanEditWallpaperTags || XamlRoot is null) return;
         _batchOperationRunning = true;
         try
         {
@@ -29,10 +91,176 @@ public sealed partial class MainPage
             if (editor.AddedToCount > 0)
             {
                 UpdateUI();
-                ShowToastNotification(UiText.Get("已补标签"), UiText.Format($"已为 {editor.AddedToCount:N0} 张壁纸添加标签。"));
+                ShowToastNotification(UiText.Get("已补标签"), UiText.Format($"已为 {editor.AddedToCount:N0} 张壁纸添加标签（Ctrl+Z 可撤销）。"));
             }
         }
         finally { _batchOperationRunning = false; }
+    }
+
+    private async Task RunBatchRemoveTagsAsync(WallpaperInfo[] selected)
+    {
+        if (_batchOperationRunning || !ViewModel.CanEditWallpaperTags || XamlRoot is null) return;
+        var present = ViewModel.EditableTagsInSelection(selected);
+        if (present.Length == 0)
+        {
+            ShowToastNotification(UiText.Get("批量移除标签"), UiText.Get("所选壁纸目前没有可移除的标签。"));
+            return;
+        }
+
+        _batchOperationRunning = true;
+        try
+        {
+            var list = new ListView { SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 300 };
+            foreach (var (tag, count) in present)
+            {
+                list.Items.Add(new ListViewItem
+                {
+                    Content = $"{FacetName(tag.Key.Kind)} · {tag.Name} ({count:N0})",
+                    Tag = tag.Key
+                });
+            }
+
+            var dialog = new ContentDialog
+            {
+                Title = UiText.Get("批量移除标签"),
+                XamlRoot = XamlRoot,
+                Content = new StackPanel
+                {
+                    Spacing = 8,
+                    Children =
+                    {
+                        new TextBlock { Text = UiText.Format($"勾选要从 {selected.Length:N0} 张壁纸中移除的标签（Ctrl+Z 可撤销）："), TextWrapping = TextWrapping.Wrap },
+                        list
+                    }
+                },
+                PrimaryButtonText = UiText.Get("移除所选标签"),
+                CloseButtonText = UiText.Get("取消"),
+                IsPrimaryButtonEnabled = false,
+                DefaultButton = ContentDialogButton.Close
+            };
+            FitBatchDialog(dialog);
+            list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedItems.Count > 0;
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+            var keys = list.SelectedItems.OfType<ListViewItem>().Select(item => (FacetKey)item.Tag).ToArray();
+            int updated = ViewModel.RemoveWallpaperTags(selected, keys);
+            if (updated > 0)
+            {
+                UpdateUI();
+                ShowToastNotification(UiText.Get("已移除标签"), UiText.Format($"已更新 {updated:N0} 张壁纸（Ctrl+Z 可撤销）。"));
+            }
+        }
+        catch (Exception error) when (IsBatchError(error))
+        {
+            ShowToastNotification(UiText.Get("批量移除标签失败"), error.Message);
+        }
+        finally { _batchOperationRunning = false; }
+    }
+
+    private void RunBatchClearOverrides(WallpaperInfo[] selected)
+    {
+        try
+        {
+            int cleared = ViewModel.ClearWallpaperTagOverrides(selected);
+            if (cleared > 0)
+            {
+                UpdateUI();
+                ShowToastNotification(UiText.Get("已恢复自动标签"), UiText.Format($"已清除 {cleared:N0} 张壁纸的手动标签覆盖（Ctrl+Z 可撤销）。"));
+            }
+        }
+        catch (Exception error) when (IsBatchError(error))
+        {
+            ShowToastNotification(UiText.Get("清除失败"), error.Message);
+        }
+    }
+
+    private void RunBatchR18(WallpaperInfo[] selected, bool isR18)
+    {
+        try
+        {
+            int updated = ViewModel.SetWallpapersR18(selected, isR18);
+            if (updated > 0)
+            {
+                UpdateUI();
+                ShowToastNotification(UiText.Get("分级已更新"),
+                    isR18 ? UiText.Format($"已将 {updated:N0} 张壁纸标记为 R18（Ctrl+Z 可撤销）。")
+                          : UiText.Format($"已取消 {updated:N0} 张壁纸的 R18 标记（Ctrl+Z 可撤销）。"));
+            }
+        }
+        catch (Exception error) when (IsBatchError(error))
+        {
+            ShowToastNotification(UiText.Get("错误"), error.Message);
+        }
+    }
+
+    private void PopulateWallpaperSetTargets(IList<MenuFlyoutItemBase> items, WallpaperInfo[] selected)
+    {
+        try
+        {
+            var store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
+            store.Load();
+            var roots = store.Children(null).OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+            foreach (var root in roots)
+            {
+                var rootItem = new MenuFlyoutItem { Text = root.Name };
+                Guid targetId = root.Id;
+                string targetName = root.Name;
+                rootItem.Click += (_, _) => AddWallpapersToSetFolder(store, targetId, targetName, selected);
+                items.Add(rootItem);
+                foreach (var child in store.Children(root.Id).OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var childItem = new MenuFlyoutItem { Text = $"  └ {child.Name}" };
+                    Guid childId = child.Id;
+                    string childName = $"{root.Name} / {child.Name}";
+                    childItem.Click += (_, _) => AddWallpapersToSetFolder(store, childId, childName, selected);
+                    items.Add(childItem);
+                }
+            }
+            if (items.Count > 0) items.Add(new MenuFlyoutSeparator());
+            var createSet = new MenuFlyoutItem { Text = UiText.Get("新建壁纸集…") };
+            createSet.Click += async (_, _) =>
+            {
+                var dlg = new InputDialog { TitleText = UiText.Get("新建壁纸集"), RequireNonEmpty = true };
+                if (!await dlg.ShowCenteredAsync()) return;
+                string name = dlg.Input?.Trim() ?? "";
+                if (name.Length == 0) return;
+                try
+                {
+                    Guid newId = store.CreateFolder(null, name);
+                    AddWallpapersToSetFolder(store, newId, name, selected);
+                }
+                catch (Exception ex) when (IsBatchError(ex))
+                {
+                    ShowToastNotification(UiText.Get("加入壁纸集失败"), ex.Message);
+                }
+            };
+            items.Add(createSet);
+        }
+        catch (Exception ex) when (IsBatchError(ex))
+        {
+            items.Add(new MenuFlyoutItem { Text = ex.Message, IsEnabled = false });
+        }
+    }
+
+    private void AddWallpapersToSetFolder(WallpaperSetStore store, Guid folderId, string folderName, WallpaperInfo[] selected)
+    {
+        try
+        {
+            var setItems = selected
+                .Select(w => (Key: ClassificationFolderCover.IdentityOf(w), Title: w.DisplayName))
+                .Where(x => !string.IsNullOrWhiteSpace(x.Key))
+                .Select(x => new WallpaperSetItem(x.Key!, x.Title))
+                .ToArray();
+            int added = store.AddWallpapers(folderId, setItems);
+            _wallpaperSetsView?.ReloadFromDisk();
+            ShowToastNotification(UiText.Get("壁纸集"),
+                added > 0 ? UiText.Format($"已向壁纸集「{folderName}」加入 {added:N0} 张壁纸。")
+                          : UiText.Format($"所选壁纸均已在「{folderName}」中。"));
+        }
+        catch (Exception ex) when (IsBatchError(ex))
+        {
+            ShowToastNotification(UiText.Get("加入壁纸集失败"), ex.Message);
+        }
     }
 
     private void AddToPlaylistButton_Click(object sender, RoutedEventArgs e)
@@ -163,7 +391,7 @@ public sealed partial class MainPage
     }
 
     private async void BatchUnsubscribeButton_Click(object sender, RoutedEventArgs e) =>
-        await UnsubscribeWallpapersAsync(SelectedGalleryWallpapers());
+        await UnsubscribeWallpapersAsync(ResolveSelectedBatchWallpapers());
 
     private MenuFlyoutItem? CreateUnsubscribeAction(WallpaperInfo wallpaper)
     {

@@ -627,7 +627,8 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         Closed += (_, _) =>
         {
             _pollTimer.Stop();
-            try { _opCts?.Cancel(); } catch { }
+            try { _opCts?.Cancel(); }
+            catch (ObjectDisposedException ex) { System.Diagnostics.Debug.WriteLine($"Share dialog CTS already disposed: {ex.Message}"); }
             _opCts?.Dispose();
         };
     }

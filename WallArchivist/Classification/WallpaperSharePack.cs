@@ -48,10 +48,36 @@ internal sealed record WallpaperSharePack(
     public const int MaxSharePackBytes = 16 * 1024 * 1024;
     private const int MaxSetDepth = 16;
     private const int MaxSetNodes = 50_000;
+    private const int MaxTitleLength = 256;
+    private const int MaxNoteLength = 2000;
+    private const int MaxTagLength = 64;
+    private const int MaxTagsPerItem = 32;
+    private const int MaxFolderNameLength = 128;
 
     private static readonly Regex CodeFencePattern = new(
         @"```(?:json|jsonc)?\s*(\{[\s\S]*?\})\s*```",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+
+    internal static string SanitizeText(string? value, int maxLength, bool allowNewLines = false)
+    {
+        if (string.IsNullOrEmpty(value)) return "";
+        var sb = new StringBuilder(Math.Min(value.Length, maxLength));
+        foreach (char c in value)
+        {
+            // Strip C0/C1 control chars (except optional \n) and Unicode BiDi override/isolate controls
+            if ((c >= '\u202A' && c <= '\u202E') || (c >= '\u2066' && c <= '\u2069') || c is '\u200E' or '\u200F')
+                continue;
+            if (char.IsControl(c))
+            {
+                if (allowNewLines && c == '\n') sb.Append('\n');
+                else if (c == '\t') sb.Append(' ');
+                continue;
+            }
+            sb.Append(c);
+            if (sb.Length >= maxLength) break;
+        }
+        return sb.ToString().Trim();
+    }
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -111,16 +137,26 @@ internal sealed record WallpaperSharePack(
             if (!seen.Add(numId)) continue;
 
             string wid = numId.ToString(CultureInfo.InvariantCulture);
-            string title = string.IsNullOrWhiteSpace(entry.Title) ? wid : entry.Title.Trim();
-            string? customName = string.IsNullOrWhiteSpace(entry.CustomDisplayName) ? null : entry.CustomDisplayName.Trim();
+            string title = SanitizeText(entry.Title, MaxTitleLength);
+            if (title.Length == 0) title = wid;
+            string customNameRaw = SanitizeText(entry.CustomDisplayName, MaxTitleLength);
+            string? customName = customNameRaw.Length == 0 ? null : customNameRaw;
             string ratingCode = RatingToCode(ParseRating(entry.Rating));
+            string[]? cleanCustomTags = entry.CustomTags?
+                .Select(t => SanitizeText(t, MaxTagLength))
+                .Where(t => t.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(MaxTagsPerItem)
+                .ToArray();
+            if (cleanCustomTags is { Length: 0 }) cleanCustomTags = null;
             normalizedItems.Add(entry with
             {
                 WorkshopId = wid,
                 Title = title,
                 CustomDisplayName = customName,
                 Rating = ratingCode,
-                SizeBytes = Math.Max(0L, entry.SizeBytes)
+                SizeBytes = Math.Max(0L, entry.SizeBytes),
+                CustomTags = cleanCustomTags
             });
         }
 
@@ -139,12 +175,13 @@ internal sealed record WallpaperSharePack(
         if (pack.WallpaperSet is not null)
         {
             int nodes = 0;
-            ValidateSetTree(pack.WallpaperSet, 0, ref nodes);
-            cleanSet = pack.WallpaperSet;
+            cleanSet = SanitizeAndValidateSetTree(pack.WallpaperSet, 0, ref nodes);
         }
 
-        string cleanTitle = string.IsNullOrWhiteSpace(pack.Title) ? UiText.Get("壁纸分享包") : pack.Title.Trim();
-        string? cleanNote = string.IsNullOrWhiteSpace(pack.Note) ? null : pack.Note.Trim();
+        string cleanTitle = SanitizeText(pack.Title, MaxTitleLength);
+        if (cleanTitle.Length == 0) cleanTitle = UiText.Get("壁纸分享包");
+        string cleanNoteRaw = SanitizeText(pack.Note, MaxNoteLength, allowNewLines: true);
+        string? cleanNote = cleanNoteRaw.Length == 0 ? null : cleanNoteRaw;
         DateTimeOffset createdAt = pack.CreatedAt == default ? DateTimeOffset.UtcNow : pack.CreatedAt;
 
         return new WallpaperSharePack(
@@ -584,24 +621,51 @@ internal sealed record WallpaperSharePack(
         foreach (var child in node.Children ?? []) CollectKeys(child, seen);
     }
 
-    private static void ValidateSetTree(WallpaperSetImport node, int depth, ref int nodes)
+    private static WallpaperSetImport SanitizeAndValidateSetTree(WallpaperSetImport node, int depth, ref int nodes)
     {
         if (depth > MaxSetDepth || ++nodes > MaxSetNodes)
             throw new InvalidDataException(UiText.Get("分享包中的壁纸集目录层级过深或条目过多。"));
-        nodes += node.Wallpapers?.Length ?? 0;
+        var rawItems = node.Wallpapers ?? [];
+        nodes += rawItems.Length;
         if (nodes > MaxSetNodes)
             throw new InvalidDataException(UiText.Get("分享包中的壁纸集目录层级过深或条目过多。"));
+
+        string cleanName = SanitizeText(node.Name, MaxFolderNameLength)
+            .Replace('/', ' ')
+            .Replace('\\', ' ')
+            .Replace("..", "")
+            .Trim();
+        if (cleanName.Length == 0)
+            cleanName = depth == 0 ? UiText.Get("分享壁纸集") : UiText.Get("子文件夹");
+
+        var cleanItems = rawItems
+            .Where(item => item is not null && !string.IsNullOrWhiteSpace(item.Key))
+            .Select(item => new WallpaperSetItem(
+                SanitizeText(item.Key, MaxTitleLength),
+                SanitizeText(item.Title, MaxTitleLength)))
+            .Where(item => item.Key.Length > 0)
+            .ToArray();
+
+        var cleanChildren = new List<WallpaperSetImport>();
         foreach (var child in node.Children ?? [])
         {
-            if (child is not null) ValidateSetTree(child, depth + 1, ref nodes);
+            if (child is not null) cleanChildren.Add(SanitizeAndValidateSetTree(child, depth + 1, ref nodes));
         }
+        return new WallpaperSetImport(cleanName, cleanItems, cleanChildren.ToArray());
     }
 
     private static string ExtractJsonPayload(string raw)
     {
         string trimmed = raw.Trim().TrimStart('\uFEFF');
-        var match = CodeFencePattern.Match(trimmed);
-        if (match.Success) trimmed = match.Groups[1].Value.Trim();
+        try
+        {
+            var match = CodeFencePattern.Match(trimmed);
+            if (match.Success) trimmed = match.Groups[1].Value.Trim();
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // Fall back to direct brace extraction if code-fence regex times out
+        }
         if (!trimmed.StartsWith('{'))
         {
             int first = trimmed.IndexOf('{');

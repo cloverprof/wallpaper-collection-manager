@@ -10,7 +10,7 @@ public sealed partial class MainPage
     {
         if (_batchOperationRunning || ViewModel.IsLoading || sender is not FrameworkElement anchor) return;
 
-        var selected = SelectedGalleryWallpapers().Select(WorkshopSubscriptions.IdOf).ToArray();
+        var selected = ResolveSelectedBatchWallpapers().Select(WorkshopSubscriptions.IdOf).ToArray();
         var ids = selected.Where(id => id != 0).Distinct().ToArray();
         int local = selected.Count(id => id == 0);
         bool filterActive = ViewModel.WorkshopFavoriteFilter is not null;
@@ -49,7 +49,7 @@ public sealed partial class MainPage
         menu.ShowAt(anchor);
     }
 
-    private async Task LoadWorkshopFavoritesAsync()
+    private async Task LoadWorkshopFavoritesAsync(bool requireBatchMode = true)
     {
         if (_batchOperationRunning || XamlRoot is null) return;
         _batchOperationRunning = true;
@@ -58,7 +58,7 @@ public sealed partial class MainPage
             string? executable = WallpaperEngineExecutable();
             var favorites = await ShowBatchProgressAsync(UiText.Get("我的收藏"), UiText.Get("正在从 Steam 读取 Wallpaper Engine 收藏…"),
                 (_, cancellation) => WorkshopSubscriptions.ReadFavoritesAsync(executable, cancellation));
-            if (!_isBatchMode) return;
+            if (requireBatchMode && !_isBatchMode) return;
             ViewModel.SetWorkshopFavoriteFilter(favorites);
             UpdateUI(resetScroll: true);
         }
@@ -74,7 +74,7 @@ public sealed partial class MainPage
     {
         if (_batchOperationRunning || ids.Length == 0 || XamlRoot is null) return;
 
-        const string removeTitle = "从我的收藏移除";
+        string removeTitle = UiText.Get("从我的收藏移除");
         string title = favorite ? UiText.Get("加入我的收藏") : removeTitle;
         _batchOperationRunning = true;
         try

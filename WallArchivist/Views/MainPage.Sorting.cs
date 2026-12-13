@@ -205,16 +205,24 @@ public sealed partial class MainPage
             return descending ? right.CompareTo(left) : left.CompareTo(right);
         });
 
+    private void UpdateSortProgressIndicator()
+    {
+        bool busy = _readingSortDiskSizes || _readingSortSubscriptionTimes;
+        GallerySortProgress.IsActive = busy;
+        GallerySortProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        GallerySortIcon.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+        string tip = _readingSortSubscriptionTimes ? UiText.Get("正在从 Steam 读取工坊统计与时间…")
+            : _readingSortDiskSizes ? UiText.Get("正在统计壁纸占用大小")
+            : UiText.Get("按壁纸数、占用大小、名称、时间、工坊订阅/收藏/评分、绿色奖杯或随机排序，支持多级决胜。");
+        ToolTipService.SetToolTip(GallerySortButton, tip);
+    }
+
     private async Task RefreshSortDiskSizesAsync()
     {
         if (_readingSortDiskSizes || !ViewModel.HasUnmeasuredDiskSizes) return;
 
         _readingSortDiskSizes = true;
-        GallerySortIcon.Visibility = Visibility.Collapsed;
-        GallerySortProgress.Visibility = Visibility.Visible;
-        GallerySortProgress.IsActive = true;
-        var description = ToolTipService.GetToolTip(GallerySortButton);
-        ToolTipService.SetToolTip(GallerySortButton, UiText.Get("正在统计壁纸占用大小"));
+        UpdateSortProgressIndicator();
         try
         {
             bool updated = await ViewModel.RefreshDiskSizesAsync();
@@ -223,13 +231,7 @@ public sealed partial class MainPage
         finally
         {
             _readingSortDiskSizes = false;
-            if (!_readingSortSubscriptionTimes)
-            {
-                GallerySortProgress.IsActive = false;
-                GallerySortProgress.Visibility = Visibility.Collapsed;
-                GallerySortIcon.Visibility = Visibility.Visible;
-            }
-            ToolTipService.SetToolTip(GallerySortButton, description);
+            UpdateSortProgressIndicator();
         }
     }
 
@@ -240,11 +242,7 @@ public sealed partial class MainPage
             || DateTimeOffset.UtcNow - _subscriptionTimesReadAt < TimeSpan.FromMinutes(2)) return;
 
         _readingSortSubscriptionTimes = true;
-        GallerySortIcon.Visibility = Visibility.Collapsed;
-        GallerySortProgress.Visibility = Visibility.Visible;
-        GallerySortProgress.IsActive = true;
-        var description = ToolTipService.GetToolTip(GallerySortButton);
-        ToolTipService.SetToolTip(GallerySortButton, UiText.Get("正在从 Steam 读取工坊统计与时间…"));
+        UpdateSortProgressIndicator();
         try
         {
             var stats = await WorkshopSubscriptions.ReadSubscribedStatsAsync(WallpaperEngineExecutable());
@@ -260,10 +258,7 @@ public sealed partial class MainPage
         finally
         {
             _readingSortSubscriptionTimes = false;
-            GallerySortProgress.IsActive = false;
-            GallerySortProgress.Visibility = Visibility.Collapsed;
-            GallerySortIcon.Visibility = Visibility.Visible;
-            ToolTipService.SetToolTip(GallerySortButton, description);
+            UpdateSortProgressIndicator();
         }
     }
 }

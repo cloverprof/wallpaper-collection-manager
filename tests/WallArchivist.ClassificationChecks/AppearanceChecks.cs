@@ -16,6 +16,12 @@ internal static class AppearanceChecks
         check(AppearanceSettings.Read(directory) == settings.Normalize() && settings.Normalize().Accent == "FAF033",
               "Colors, texture and cover preferences round trip inside just this profile");
         check(!defaults.RealtimeGlass && defaults.Finish == WindowFinish.Solid, "Desktop capture is opt-in");
+        check(defaults.FollowWallpaper && settings.FollowWallpaper, "Desktop image following defaults on without screen capture");
+        (settings with { FollowWallpaper = false }).Save(directory);
+        check(!AppearanceSettings.Read(directory).FollowWallpaper, "A manual theme can opt out of desktop following");
+        File.WriteAllText(Path.Combine(directory, AppearanceSettings.FileName), """{"scene":"camp"}""");
+        check(AppearanceSettings.Read(directory) is { FollowWallpaper: true, Scene: "camp" },
+            "Previous profiles keep their chosen theme and opt into subsequent desktop switches");
         var glass = settings with { Finish = WindowFinish.Glass, RealtimeGlass = true, Frost = 17, Surface = 85,
             Refraction = 62, Saturation = 55, Tint = 34, RailX = 18, RailY = 73, RailZoom = 164, FreezeBehind = false };
         glass.Save(directory);

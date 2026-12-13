@@ -7,6 +7,12 @@ if (CommunityCli.TryHandle(args, out int communityExitCode))
     return;
 }
 
+if (args is ["--eval-similar", var evalJsonPath])
+{
+    SimilarWallpaperChecks.EvalOfflineDataset(evalJsonPath);
+    return;
+}
+
 if (args is ["--steam-favorites-read-only", var favoritesEngine])
 {
     var favorites = await WorkshopSubscriptions.ReadFavoritesAsync(favoritesEngine, CancellationToken.None);
@@ -543,7 +549,7 @@ try
 finally
 {
     Environment.SetEnvironmentVariable(profileVariable, originalProfile);
-    foreach (var name in new[] { "classification.directory.json", "groups.json", "metadata.json", "metadata.json.previous", "project.json",
+    foreach (var name in new[] { "classification.directory.json", "groups.json", "groups.json.previous", "metadata.json", "metadata.json.previous", "project.json",
         LocalDataPaths.InstallationProfileFile, LocalDataPaths.LegacyInstallationProfileFile, "default-rules.json",
         LocalDataPaths.InstallationRecoveryFile,
         "classification.rules.json", "classification.rules.json.previous", "classification.rules.json.last-good",
@@ -568,6 +574,10 @@ WorkshopDiscoveryChecks.Run(Check);
 WallpaperSharePackChecks.Run(Check);
 GallerySortingChecks.Run(Check);
 CommunityClassificationChecks.Run(Check);
+ChaosHardeningChecks.Run(Check);
+SecurityAuditChecks.Run(Check);
+SimilarWallpaperChecks.Run(Check);
+WallArchivist.ClassificationChecks.FeatureLogicChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");
@@ -644,6 +654,19 @@ static void CheckEnglishTranslations()
     }
 
     Check(missing.Count == 0, $"All UI strings have English translations in UiText.json (missing: {string.Join(" | ", missing.Take(5))})");
+
+    var xamlAndCs = Directory.EnumerateFiles(appDir, "*.*", SearchOption.AllDirectories)
+        .Where(f => (f.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            && !f.Contains("\\bin\\", StringComparison.OrdinalIgnoreCase)
+            && !f.Contains("\\obj\\", StringComparison.OrdinalIgnoreCase))
+        .Select(File.ReadAllText)
+        .ToArray();
+    var orphanResources = doc.RootElement.GetProperty("Resources").EnumerateObject()
+        .Select(r => r.Name)
+        .Where(name => !xamlAndCs.Any(text => text.Contains(name, StringComparison.Ordinal)))
+        .ToArray();
+    Check(orphanResources.Length == 0,
+        $"No orphan Resource keys in UiText.json (found: {string.Join(", ", orphanResources.Take(5))})");
 }
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)
@@ -668,6 +691,48 @@ static void CheckNativePlaylists(DirectoryInfo tempProfile)
         File.WriteAllText(configPath, config.ToJsonString());
         File.WriteAllText(project, """{"type":"scene","file":"scene.json"}""");
         var service = new WallpaperEnginePlaylists(executable);
+        Check(!service.DesktopWallpaper().Enabled, "Engine desktop image is off when the preference is absent");
+        var general = config[Environment.UserName]!["general"]!;
+        general["user"] = System.Text.Json.Nodes.JsonNode.Parse("""{"overridewallpaper":false,"overridelockscreen":false,"unknown":123}""");
+        general["wallpaperconfig"] = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"selectedwallpapers":{"Monitor1":{"file":"secondary"},"Monitor0":{"file":"primary"}}}
+            """);
+        config["other-user"] = System.Text.Json.Nodes.JsonNode.Parse("""{"general":{"user":{"overridewallpaper":false}}}""");
+        File.WriteAllText(configPath, config.ToJsonString());
+        EngineDesktopSetup.EnableAsync(service).GetAwaiter().GetResult();
+        Check(service.DesktopWallpaper() == (true, "primary"), "One-click setup reads the primary wallpaper and enables its static image");
+        var desktopState = service.DesktopState();
+        Check(desktopState.Enabled && desktopState.MonitorCount == 2 && desktopState.Signature == "Monitor0=primary\nMonitor1=secondary"
+            && desktopState.Files.SequenceEqual(["primary", "secondary"]),
+            "Multi-monitor desktop state tracks all monitors deterministically");
+        var rightOuter = new WindowPlacementMath.Bounds(2560, 0, 1920, 1080);
+        var rightWork = new WindowPlacementMath.Bounds(2560, 0, 1920, 1040);
+        var dockRight = WindowPlacementMath.DockRelative(rightWork, rightOuter, 360);
+        Check(dockRight == new WindowPlacementMath.Bounds(1560, 0, 360, 1040),
+            "Dock placement on right secondary monitor uses display-relative coordinates");
+        var (winFirstRel, winFirstGlobal) = WindowPlacementMath.Windowed(rightWork, rightOuter, null, 1176, 816);
+        Check(winFirstRel == new WindowPlacementMath.Bounds(372, 112, 1176, 816)
+            && winFirstGlobal == new WindowPlacementMath.Bounds(2932, 112, 1176, 816),
+            "Windowed first open centers within a right secondary monitor without double offset");
+        var (winSavedRel, winSavedGlobal) = WindowPlacementMath.Windowed(rightWork, rightOuter,
+            new WindowPlacementMath.Bounds(2700, 90, 1176, 816), 1176, 816);
+        Check(winSavedRel == new WindowPlacementMath.Bounds(140, 90, 1176, 816)
+            && winSavedGlobal == new WindowPlacementMath.Bounds(2700, 90, 1176, 816),
+            "Restoring windowed bounds on a secondary monitor preserves virtual coordinates");
+        var leftOuter = new WindowPlacementMath.Bounds(-1920, -100, 1920, 1080);
+        var leftWork = new WindowPlacementMath.Bounds(-1920, -52, 1920, 1032);
+        var (winLeftRel, winLeftGlobal) = WindowPlacementMath.Windowed(leftWork, leftOuter,
+            new WindowPlacementMath.Bounds(-1800, -100, 1000, 700), 1176, 816);
+        Check(winLeftRel == new WindowPlacementMath.Bounds(120, 48, 1000, 700)
+            && winLeftGlobal == new WindowPlacementMath.Bounds(-1800, -52, 1000, 700),
+            "Negative-origin secondary monitor with top taskbar clamps relative to outer bounds");
+        Check(System.Text.Json.Nodes.JsonNode.DeepEquals(config, System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(configPath + ".previous"))),
+            "One-click setup preserves the pre-change Engine configuration");
+        general["user"]!["overridewallpaper"] = true;
+        Check(System.Text.Json.Nodes.JsonNode.DeepEquals(config, System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(configPath))),
+            "Engine settings, lock screen, secondary monitor and other users are unchanged");
+        EngineDesktopSetup.EnableAsync(service).GetAwaiter().GetResult();
+        Check(File.ReadAllText(configPath + ".previous").Contains("\"overridewallpaper\":false", StringComparison.Ordinal), "Already enabled leaves the backup intact");
         var wallpaper = new WallpaperInfo { ProjectJsonPath = project };
         var missing = new WallpaperInfo { ProjectJsonPath = Path.Combine(testDirectory.FullName, "missing.json") };
         Check(service.ReadPlaylists().Count == 0, "Wallpaper Engine config may have no playlists yet");

@@ -21,7 +21,7 @@ public sealed partial class MainPage
         _editingAppearance = true;
         var themes = ThemeService.Active;
         var original = themes.Current;
-        bool saved = false;
+        bool saved = false, themeEdited = false;
         try
         {
             bool narrow = XamlRoot.Size.Width < 510;
@@ -52,15 +52,58 @@ public sealed partial class MainPage
                         staged = await form.StageIconAsync(directory);
                         next = next with { Icon = staged };
                     }
-                    if (themes.Draft is { } draft && next.ArtworkId == draft.Id)
-                        draft.Save(directory, next, original.ArtworkId);
-                    else next.Save(directory);
-                    saved = true;
+                    bool edited = next.Scene != original.Scene || next.ArtworkId != original.ArtworkId ||
+                        next.Accent != original.Accent || next.Background != original.Background ||
+                        next.FocusX != original.FocusX || next.FocusY != original.FocusY || next.Zoom != original.Zoom ||
+                        next.RailX != original.RailX || next.RailY != original.RailY || next.RailZoom != original.RailZoom ||
+                        next.Shade != original.Shade || next.Pattern != original.Pattern;
+                    bool keepTransientFollow = themes.Draft is null && themes.Followed is { } followed &&
+                        next.ArtworkId == followed.Id && next.FollowWallpaper && !edited;
+                    if (keepTransientFollow)
+                    {
+                        var disk = AppearanceSettings.Read(directory);
+                        var toDisk = next with
+                        {
+                            Scene = disk.Scene, ArtworkId = disk.ArtworkId, ArtworkTint = disk.ArtworkTint,
+                            ArtworkAspect = disk.ArtworkAspect, FocusX = disk.FocusX, FocusY = disk.FocusY,
+                            Zoom = disk.Zoom, RailX = disk.RailX, RailY = disk.RailY, RailZoom = disk.RailZoom,
+                            Shade = disk.Shade, Pattern = disk.Pattern, Accent = disk.Accent, Background = disk.Background
+                        };
+                        toDisk.Save(directory);
+                        saved = true;
+                        themeEdited = false;
+                        if (next.LowMemory)
+                        {
+                            themes.Followed = null;
+                            themes.Apply(toDisk);
+                        }
+                        else
+                        {
+                            themes.DesktopTint = null;
+                            themes.Apply(next);
+                        }
+                    }
+                    else
+                    {
+                        var picture = themes.Draft ?? themes.Followed;
+                        if (picture is not null && next.ArtworkId == picture.Id)
+                            await picture.SaveAsync(directory, next, AppearanceSettings.Read(directory).ArtworkId);
+                        else next.Save(directory);
+                        saved = true;
+                        themeEdited = edited;
+                        themes.Followed = null;
+                        if (!next.FollowWallpaper || !next.LowMemory) themes.DesktopTint = null;
+                        themes.Apply(next);
+                    }
                     if (form.IconChanged)
                     {
                         App.Current.ApplyIcon(next.Icon);
-                        BrandMark.Source = new BitmapImage(new Uri(App.BrandImagePath));
-                        themes.Apply(next);
+                        BrandMark.Source = new BitmapImage
+                        {
+                            DecodePixelWidth = 96,
+                            DecodePixelType = DecodePixelType.Physical,
+                            UriSource = new Uri(App.BrandImagePath)
+                        };
                         AppIconArtwork.Discard(original.Icon, directory);
                     }
                 }
@@ -74,6 +117,7 @@ public sealed partial class MainPage
                 }
                 finally { form.SetSaving(false); pending.Complete(); }
             };
+            dialog.Closed += (_, _) => form.ReleasePreviews();
             await dialog.ShowAsync();
         }
         finally
@@ -81,6 +125,9 @@ public sealed partial class MainPage
             _editingAppearance = false;
             themes.Draft = null;
             if (!saved) themes.Apply(original);
+            ResumeWallpaperFollow(saved, original, themeEdited);
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
         }
     }
 
@@ -130,6 +177,7 @@ public sealed partial class MainPage
         }
 
         private readonly Dictionary<string, Button> _swatches = [];
+        private readonly List<SceneBackdrop> _swatchPreviews = [];
         private readonly Border _accent = new(), _background = new();
         private readonly ToggleSwitch _limited = new(), _rotate = new(), _fill = new(), _compact = new();
         private readonly ToggleSwitch _mature = new(), _unknown = new(), _showRail = new();
@@ -158,6 +206,7 @@ public sealed partial class MainPage
                     if (!sheets.TryGetValue(atlas, out var sheet)) sheets[atlas] = sheet = SceneBackdrop.Load(atlas, 448);
                     var preview = new SceneBackdrop(true);
                     preview.Show(scene, thumbnail: sheet);
+                    _swatchPreviews.Add(preview);
                     content.Children.Add(preview);
                 }
                 else
@@ -229,6 +278,13 @@ public sealed partial class MainPage
             Preview(Current);
         }
 
+        internal void ReleasePreviews()
+        {
+            foreach (var preview in _swatchPreviews) preview.ClearResources();
+            _swatchPreviews.Clear();
+            _sample?.ClearResources();
+        }
+
         private void Preview(AppearanceSettings next)
         {
             if (_syncing) return;
@@ -249,6 +305,7 @@ public sealed partial class MainPage
                 SyncMaterials();
                 _accent.Background = new SolidColorBrush(themes.AccentColor);
                 _background.Background = new SolidColorBrush(themes.CanvasColor);
+                _follow.IsOn = Current.FollowWallpaper;
                 _limited.IsOn = Current.LowMemory;
                 _rotate.IsOn = Current.RotateCovers;
                 _rotate.IsEnabled = themes.Animations;
@@ -292,15 +349,18 @@ public sealed partial class MainPage
             return button;
         }
 
-        private void AddSwitch(ToggleSwitch toggle, string label, Func<bool, AppearanceSettings> change)
+        private Grid SwitchRow(ToggleSwitch toggle, string label, Func<bool, AppearanceSettings> change)
         {
             toggle.OffContent = toggle.OnContent = "";
             toggle.MinWidth = 0;
             toggle.Width = 54;
             AutomationProperties.SetName(toggle, label);
             toggle.Toggled += (_, _) => Preview(change(toggle.IsOn));
-            _performance.Children.Add(Row(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, toggle));
+            return Row(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, toggle);
         }
+
+        private void AddSwitch(ToggleSwitch toggle, string label, Func<bool, AppearanceSettings> change) =>
+            _performance.Children.Add(SwitchRow(toggle, label, change));
 
         private void AddRow(FrameworkElement left, FrameworkElement right) => column.Children.Add(Row(left, right));
 

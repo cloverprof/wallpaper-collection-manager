@@ -141,10 +141,17 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
         try
         {
             using var stream = new FileStream(_reviewQueuePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length == 0 || stream.Length > MaxRuleBytes)
+                throw new InvalidDataException("Review queue file size out of range.");
             return ClassificationReviewQueue.Read(stream);
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
+            return null;
+        }
+        catch (Exception error) when (IsRuleReadFailure(error))
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not read classification review queue {_reviewQueuePath}: {error.Message}");
             return null;
         }
     }
@@ -329,7 +336,19 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
         {
             File.WriteAllText(temporary, contents);
             if (keepBackup && File.Exists(path))
-                File.Replace(temporary, path, path + ".previous");
+            {
+                string backupPath = path + ".previous";
+                try
+                {
+                    if (File.Exists(backupPath) && (File.GetAttributes(backupPath) & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(backupPath, File.GetAttributes(backupPath) & ~FileAttributes.ReadOnly);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Could not clear readonly on backup {backupPath}: {ex.Message}");
+                }
+                File.Replace(temporary, path, backupPath);
+            }
             else
                 File.Move(temporary, path, overwrite: true);
         }
