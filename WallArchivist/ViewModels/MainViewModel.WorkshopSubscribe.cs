@@ -6,6 +6,8 @@ namespace WallArchivist.ViewModels;
 
 public partial class MainViewModel
 {
+    internal IReadOnlyList<WallpaperInfo> AllWallpapersSnapshot => _wallpapers.ToArray();
+
     internal WallpaperInfo? FindInstalledWallpaperByWorkshopId(ulong workshopId)
     {
         if (workshopId == 0) return null;

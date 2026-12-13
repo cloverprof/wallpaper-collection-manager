@@ -18,8 +18,14 @@ using WinRT.Interop;
 
 namespace WallArchivist.Views;
 
-internal sealed class WorkshopSubscribeDialog : ContentDialog
+internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 {
+    private enum DialogMode
+    {
+        Search,
+        Links,
+        Screenshot
+    }
     private sealed record SortChoice(WorkshopSearchSort Sort, string Label)
     {
         public override string ToString() => Label;
@@ -52,8 +58,12 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
 
     private readonly Button _searchTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
     private readonly Button _linksTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _screenshotTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
     private readonly StackPanel _searchPanel = new() { Spacing = 8 };
     private readonly StackPanel _linksPanel = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+    private readonly StackPanel _screenshotPanel = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+    private readonly StackPanel _sharedRatingRow = new() { Orientation = Orientation.Horizontal, Spacing = 10 };
+    private readonly StackPanel _screenshotGroupsHost = new() { Spacing = 10, Visibility = Visibility.Collapsed };
 
     // Name search controls
     private readonly TextBox _searchInput = new()
@@ -142,7 +152,9 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
 
     private List<WorkshopRemoteItem> _currentItems = [];
     private WallpaperRatingFilter _ratingFilter;
-    private bool _isLinksMode;
+    private DialogMode _mode = DialogMode.Search;
+    private bool _isLinksMode => _mode == DialogMode.Links;
+    private bool _isScreenshotMode => _mode == DialogMode.Screenshot;
     private bool _isSearchPagination;
     private string _lastSearchText = "";
     private uint _currentPage = 1;
@@ -175,12 +187,14 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
 
         ConfigureSizing(root);
         InitializeControls();
+        InitializeScreenshotControls();
         Content = BuildLayout(root);
         WireEvents();
+        WireScreenshotEvents();
         UpdateModeVisuals();
         UpdateLinksSummary();
         UpdateSelectionSummary();
-        RenderEmptyState(UiText.Get("输入壁纸名称开始搜索比对，或切换到“批量链接 / 合集订阅”粘贴工坊链接。"));
+        RenderEmptyState(UiText.Get("输入壁纸名称开始搜索比对，切换到“批量链接 / 合集订阅”，或点“从截图找壁纸”直接 Ctrl+V 粘贴截图。"));
     }
 
     private void ConfigureSizing(XamlRoot root)
@@ -200,8 +214,8 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
         }
         else
         {
-            double target = Math.Min(960, w - 48);
-            Resources["ContentDialogMinWidth"] = Math.Min(760, target);
+            double target = Math.Min(1100, w - 36);
+            Resources["ContentDialogMinWidth"] = Math.Min(820, target);
             Resources["ContentDialogMaxWidth"] = target;
         }
     }
@@ -210,8 +224,10 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
     {
         _searchTabButton.Content = UiText.Get("按名称搜索与比对");
         _linksTabButton.Content = UiText.Get("批量链接 / 合集订阅");
+        _screenshotTabButton.Content = UiText.Get("从截图找壁纸");
         ToolTipService.SetToolTip(_searchTabButton, UiText.Get("按壁纸名称搜索工坊，支持一键订阅首项、封面比对或每行批量搜名。"));
         ToolTipService.SetToolTip(_linksTabButton, UiText.Get("批量粘贴工坊链接、合集链接或工坊 ID，自动识别并一键订阅下载。"));
+        ToolTipService.SetToolTip(_screenshotTabButton, UiText.Get("粘贴 B 站等壁纸分享截图或选择本地图片，本地拆卡识别标题、比对封面后确认批量下载。"));
 
         ToolTipService.SetToolTip(_searchInput, UiText.Get("输入壁纸名称、角色或作品名；留空直接点搜索可浏览近期热门壁纸。"));
         ToolTipService.SetToolTip(_searchButton, UiText.Get("获取工坊封面、体积、评分与标签，方便逐张比对后勾选下载。"));
@@ -270,6 +286,7 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
         var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         tabs.Children.Add(_searchTabButton);
         tabs.Children.Add(_linksTabButton);
+        tabs.Children.Add(_screenshotTabButton);
         container.Children.Add(tabs);
 
         // Mode A: Name search panel
@@ -309,16 +326,14 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
         filterWrap.Children.Add(filterGroup2);
         _searchPanel.Children.Add(filterWrap);
 
-        var ratingRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         var ratingLabel = new TextBlock { Text = UiText.Get("分级现选："), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var rSec) && rSec is Brush rSecBrush)
             ratingLabel.Foreground = rSecBrush;
-        ratingRow.Children.Add(ratingLabel);
-        ratingRow.Children.Add(_ratingEveryone);
-        ratingRow.Children.Add(_ratingQuestionable);
-        ratingRow.Children.Add(_ratingMature);
-        ratingRow.Children.Add(_ratingUnknown);
-        _searchPanel.Children.Add(ratingRow);
+        _sharedRatingRow.Children.Add(ratingLabel);
+        _sharedRatingRow.Children.Add(_ratingEveryone);
+        _sharedRatingRow.Children.Add(_ratingQuestionable);
+        _sharedRatingRow.Children.Add(_ratingMature);
+        _sharedRatingRow.Children.Add(_ratingUnknown);
         container.Children.Add(_searchPanel);
 
         // Mode B: Batch links panel
@@ -338,6 +353,13 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
         _linksPanel.Children.Add(linksActionRow);
         container.Children.Add(_linksPanel);
 
+        // Mode C: Screenshot import panel
+        BuildScreenshotPanel(narrow);
+        container.Children.Add(_screenshotPanel);
+
+        // Shared rating filter row (visible in Search & Screenshot modes)
+        container.Children.Add(_sharedRatingRow);
+
         // Status bar
         _statusRow.Children.Add(_busyRing);
         _statusRow.Children.Add(_statusText);
@@ -346,10 +368,11 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
         // Results scroll area
         var resultsHost = new StackPanel { Spacing = 8 };
         resultsHost.Children.Add(_cardsGrid);
+        resultsHost.Children.Add(_screenshotGroupsHost);
         resultsHost.Children.Add(_emptyHint);
         _resultsScroll.Content = resultsHost;
-        _resultsScroll.MaxHeight = Math.Clamp(root.Size.Height - 360, 180, 420);
-        _resultsScroll.MinHeight = 160;
+        _resultsScroll.MaxHeight = Math.Clamp(root.Size.Height - 340, 200, 480);
+        _resultsScroll.MinHeight = 180;
         container.Children.Add(_resultsScroll);
 
         // Pagination row
@@ -404,8 +427,9 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
 
     private void WireEvents()
     {
-        _searchTabButton.Click += (_, _) => { _isLinksMode = false; UpdateModeVisuals(); };
-        _linksTabButton.Click += (_, _) => { _isLinksMode = true; UpdateModeVisuals(); };
+        _searchTabButton.Click += (_, _) => SwitchMode(DialogMode.Search);
+        _linksTabButton.Click += (_, _) => SwitchMode(DialogMode.Links);
+        _screenshotTabButton.Click += (_, _) => SwitchMode(DialogMode.Screenshot);
 
         _batchNamesCheck.Checked += (_, _) => UpdateSearchBoxMode();
         _batchNamesCheck.Unchecked += (_, _) => UpdateSearchBoxMode();
@@ -462,9 +486,21 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
             if (!_isBusy) await RunNameSearchAsync(page: _currentPage + 1, autoSubscribeFirst: false, overrideQuery: _lastSearchText);
         };
 
-        _selectAllUnsubButton.Click += (_, _) => SelectAllUnsubscribed();
-        _clearSelectionButton.Click += (_, _) => ClearSelection();
-        _subscribeSelectedButton.Click += async (_, _) => await SubscribeSelectedAsync();
+        _selectAllUnsubButton.Click += (_, _) =>
+        {
+            if (_isScreenshotMode) SelectAllHighConfidenceScreenshot();
+            else SelectAllUnsubscribed();
+        };
+        _clearSelectionButton.Click += (_, _) =>
+        {
+            if (_isScreenshotMode) ClearScreenshotSelections();
+            else ClearSelection();
+        };
+        _subscribeSelectedButton.Click += async (_, _) =>
+        {
+            if (_isScreenshotMode) await SubscribeScreenshotSelectedAsync();
+            else await SubscribeSelectedAsync();
+        };
 
         _downloadPollTimer.Tick += async (_, _) => await PollActiveDownloadsAsync();
         Closed += (_, _) => CleanupOnClose();
@@ -482,18 +518,48 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
         _previewCache.Clear();
         _previewCacheOrder.Clear();
         _cardBindings.Clear();
+        CleanupScreenshotOnClose();
+    }
+
+    private void SwitchMode(DialogMode nextMode)
+    {
+        if (_mode == nextMode) return;
+        _mode = nextMode;
+        UpdateModeVisuals();
     }
 
     private void UpdateModeVisuals()
     {
-        _searchPanel.Visibility = _isLinksMode ? Visibility.Collapsed : Visibility.Visible;
-        _linksPanel.Visibility = _isLinksMode ? Visibility.Visible : Visibility.Collapsed;
+        _searchPanel.Visibility = _mode == DialogMode.Search ? Visibility.Visible : Visibility.Collapsed;
+        _linksPanel.Visibility = _mode == DialogMode.Links ? Visibility.Visible : Visibility.Collapsed;
+        _screenshotPanel.Visibility = _mode == DialogMode.Screenshot ? Visibility.Visible : Visibility.Collapsed;
+        _sharedRatingRow.Visibility = _mode == DialogMode.Links ? Visibility.Collapsed : Visibility.Visible;
+
+        _cardsGrid.Visibility = _mode == DialogMode.Screenshot ? Visibility.Collapsed : Visibility.Visible;
+        _screenshotGroupsHost.Visibility = _mode == DialogMode.Screenshot ? Visibility.Visible : Visibility.Collapsed;
+        _paginationRow.Visibility = _mode == DialogMode.Search && _isSearchPagination && _totalMatching > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+        _autoApplySingleCheck.Visibility = _mode == DialogMode.Screenshot ? Visibility.Collapsed : Visibility.Visible;
+
+        _selectAllUnsubButton.Content = _mode == DialogMode.Screenshot
+            ? UiText.Get("全选高可信项")
+            : UiText.Get("全选未订阅");
+        ToolTipService.SetToolTip(_selectAllUnsubButton, _mode == DialogMode.Screenshot
+            ? UiText.Get("为每个封面与标题高可信匹配的来源自动勾选其首项（跳过已入库、已订阅与待复核项）。")
+            : UiText.Get("一键勾选当前列表中尚未订阅的壁纸。"));
 
         Brush? accent = Application.Current.Resources.TryGetValue("PrimaryBrush", out var p) ? p as Brush : null;
         Brush? accentFg = Application.Current.Resources.TryGetValue("PrimaryActionForegroundBrush", out var pf) ? pf as Brush : null;
 
-        ApplyTabStyle(_searchTabButton, !_isLinksMode, accent, accentFg);
-        ApplyTabStyle(_linksTabButton, _isLinksMode, accent, accentFg);
+        ApplyTabStyle(_searchTabButton, _mode == DialogMode.Search, accent, accentFg);
+        ApplyTabStyle(_linksTabButton, _mode == DialogMode.Links, accent, accentFg);
+        ApplyTabStyle(_screenshotTabButton, _mode == DialogMode.Screenshot, accent, accentFg);
+
+        if (_mode == DialogMode.Screenshot)
+            RenderScreenshotGroups();
+        else
+            RenderCards();
+        UpdateSelectionSummary();
     }
 
     private static void ApplyTabStyle(Button button, bool active, Brush? accent, Brush? accentFg)
@@ -555,6 +621,7 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
         _clearLinksButton.IsEnabled = !busy;
         _prevPageButton.IsEnabled = !busy && _isSearchPagination && _currentPage > 1;
         _nextPageButton.IsEnabled = !busy && _isSearchPagination && (_currentPage * 50u < _totalMatching);
+        SetScreenshotBusy(busy);
         UpdateLinksSummary();
         UpdateSelectionSummary();
     }
@@ -887,6 +954,8 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
             _selectedIds.Remove(id);
             RefreshSingleCardState(id);
         }
+        if (_isScreenshotMode)
+            RefreshScreenshotCandidateStates();
         UpdateSelectionSummary();
 
         var summaryParts = new List<string>();
@@ -961,6 +1030,8 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
                 }
                 RefreshSingleCardState(id);
             }
+            if (_isScreenshotMode)
+                RefreshScreenshotCandidateStates();
 
             if (newlyFinished.Count > 0)
             {
@@ -1535,6 +1606,11 @@ internal sealed class WorkshopSubscribeDialog : ContentDialog
 
     private void UpdateSelectionSummary()
     {
+        if (_isScreenshotMode)
+        {
+            UpdateScreenshotSelectionSummary();
+            return;
+        }
         int count = _selectedIds.Count;
         long totalBytes = _currentItems.Where(i => _selectedIds.Contains(i.Id)).Sum(i => Math.Max(0L, i.FileSizeBytes));
         if (count == 0)

@@ -571,6 +571,7 @@ ClassificationReviewChecks.Run();
 AiClassificationWorkflowChecks.Run(Check);
 ClassificationHistoryChecks.Run(Check);
 WorkshopDiscoveryChecks.Run(Check);
+ScreenshotImportChecks.Run(Check);
 WallpaperSharePackChecks.Run(Check);
 GallerySortingChecks.Run(Check);
 CommunityClassificationChecks.Run(Check);

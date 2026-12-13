@@ -291,6 +291,25 @@ internal static partial class WorkshopSubscriptions
             }
         }, cancellation);
 
+    public static Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedAsync(
+        string? executable,
+        IReadOnlyList<string> queries,
+        int maxPerQuery,
+        WorkshopSearchSort sort,
+        string? requiredTypeTag,
+        WallpaperRatingFilter ratingFilter,
+        IProgress<string>? progress,
+        CancellationToken cancellation) =>
+        Task.Run<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>>(() =>
+        {
+            lock (Gate)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                using var steam = new SteamWorkshopClient(executable);
+                return steam.BatchSearchGrouped(queries, maxPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation);
+            }
+        }, cancellation);
+
     public static Task<IReadOnlyList<WorkshopRemoteItem>> BatchSearchByNamesAsync(
         string? executable,
         IReadOnlyList<string> queries,
@@ -660,6 +679,46 @@ internal static partial class WorkshopSubscriptions
             }, cancellation);
 
             return new(items, total, safePage);
+        }
+
+        public Dictionary<string, IReadOnlyList<WorkshopRemoteItem>> BatchSearchGrouped(
+            IReadOnlyList<string> queries,
+            int maxPerQuery,
+            WorkshopSearchSort sort,
+            string? requiredTypeTag,
+            WallpaperRatingFilter ratingFilter,
+            IProgress<string>? progress,
+            CancellationToken cancellation)
+        {
+            var results = new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>(StringComparer.OrdinalIgnoreCase);
+            var distinct = queries
+                .Select(q => (q ?? "").Trim())
+                .Where(q => q.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            int limit = Math.Clamp(maxPerQuery, 1, 25);
+
+            for (int i = 0; i < distinct.Length; i++)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                string term = distinct[i];
+                int step = i + 1;
+                int total = distinct.Length;
+                progress?.Report(UiText.Format($"正在搜索 {step:N0} / {total:N0}：{term}"));
+                try
+                {
+                    var page = SearchWorkshop(term, sort, requiredTypeTag, ratingFilter, page: 1, cancellation);
+                    results[term] = page.Items.Take(limit).ToArray();
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) when (ex is TimeoutException or InvalidOperationException)
+                {
+                    // Single term failure must not abort the rest of the batch
+                    results[term] = [];
+                    System.Diagnostics.Debug.WriteLine($"Grouped search term failed (#{step}): {ex.GetType().Name}");
+                }
+            }
+            return results;
         }
 
         public List<WorkshopRemoteItem> BatchSearchByNames(
