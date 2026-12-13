@@ -59,7 +59,7 @@ internal static class ScreenshotTitleCleaner
         RegexOptions.Compiled);
 
     private static readonly Regex ShowcaseOrCollectionPattern = new(
-        @"(?:个人艺术创作集|个人作品展示集|作品展示集|个人作品集|艺术创作集|精选提示词展示|提示词展示|提示词分享|附带提示词|含提示词|壁纸合集|动态壁纸合集|推荐合集|精选合集|盘点|教程|教学|如何制作|制作过程|保姆级|Top\s*\d+|第\s*\d+\s*期|创作集|展示集)",
+        @"(?:个人艺术创作集|个人作品展示集|作品展示集|个人作品集|艺术创作集|精选提示词展示|提示词展示|提示词分享|附带提示词|含提示词|壁纸合集|动态壁纸合集|推荐合集|精选合集|盘点|教程|教学|如何制作|制作过程|保姆级|Top\s*\d+|第\s*\d+\s*期|创作集|展示集|ASMR|助眠|舔耳|掏耳|采耳|音声|耳かき|口腔音|抓挠麦克风|耳部按摩|低语把|催眠)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex BracketSegmentPattern = new(
@@ -67,12 +67,12 @@ internal static class ScreenshotTitleCleaner
         RegexOptions.Compiled);
 
     private static readonly Regex SpecTokenExtractPattern = new(
-        @"\b(?:[248]K|1080[Pp]|1440[Pp]|2160[Pp]|60\s*fps|120\s*fps|144\s*fps|240\s*fps|HDR|UHD|60\s*帧|120\s*帧|144\s*帧|纯代码渲染)\b|(?:[248]K|60\s*帧|120\s*帧|144\s*帧|HDR|纯代码渲染)",
+        @"\b(?:[248]K|1080[Pp]|1440[Pp]|2160[Pp]|60\s*fps|120\s*fps|144\s*fps|240\s*fps|HDR|UHD|Hi-Res|192\s*kHz|60\s*帧|120\s*帧|144\s*帧|纯代码渲染|纯代码音乐律动?)\b|(?:[248]K|60\s*帧|120\s*帧|144\s*帧|HDR|192\s*kHz|Hi-Res|纯代码渲染|纯代码音乐律动?)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     // Strictly generic wallpaper-sharing boilerplate tokens (NEVER role names, series names, or meaningful numbers!)
     private static readonly Regex GenericBoilerplateTokenPattern = new(
-        @"(?:Wallpaper\s*Engine|Wallpaper|小红车|动态壁纸分享|动态壁纸推荐|静态壁纸分享|动态壁纸|静态壁纸|电脑壁纸|桌面壁纸|超清壁纸|高清壁纸|护眼壁纸|壁纸分享|壁纸推荐|壁纸合集|壁纸|纯代码渲染|代码渲染|实时渲染|无水印|免费分享|自制分享|音频响应|可交互|互动壁纸|附带提示词|含提示词|超清|高清|蓝光|原画|无损|极清|丝滑|帧率|[248]K|1080[Pp]|1440[Pp]|2160[Pp]|UHD|HDR|ULTRA\s*HD|\d{2,3}\s*(?:fps|帧|Hz)|Live\s*Wallpaper|Animated\s*Wallpaper|Desktop\s*Wallpaper|4K\s*HDR)",
+        @"(?:Wallpaper\s*Engine|Wallpaper|小红车|动态壁纸分享|动态壁纸推荐|静态壁纸分享|动态壁纸|静态壁纸|电脑壁纸|桌面壁纸|超清壁纸|高清壁纸|护眼壁纸|壁纸分享|壁纸推荐|壁纸合集|壁纸|纯代码音乐律动?|纯代码渲染|代码渲染|实时渲染|无水印|免费分享|自制分享|音频响应|可交互|互动壁纸|附带提示词|含提示词|超清|高清|蓝光|原画|无损|极清|丝滑|帧率|[248]K|1080[Pp]|1440[Pp]|2160[Pp]|UHD|HDR|ULTRA\s*HD|Hi-Res|192\s*kHz|\d{2,3}\s*(?:fps|帧|Hz)|Live\s*Wallpaper|Animated\s*Wallpaper|Desktop\s*Wallpaper|4K\s*HDR)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex TrailingBoilerplatePattern = new(
@@ -150,7 +150,7 @@ internal static class ScreenshotTitleCleaner
         else if (isShowcase)
         {
             suitability = ScreenshotCardSuitability.ReviewShowcaseOrCollection;
-            reason = "疑似作品集、合集、教程或提示词展示，默认不自动选择工坊条目";
+            reason = "疑似作品集、合集、教程、提示词或非壁纸类视频，默认不自动选择工坊条目";
         }
         else if (isTruncated)
         {
@@ -244,13 +244,21 @@ internal static class ScreenshotTitleCleaner
             if (IsPureBoilerplate(seg)) continue;
 
             // Process bracketed tags inside the segment: drop ONLY pure boilerplate brackets,
+            // strip boilerplate tails inside mixed brackets like [krea2_动态壁纸],
             // unwrap non-boilerplate brackets at boundaries (e.g. 【PROJECT NEON】 -> PROJECT NEON)
-            // while keeping inner proper nouns intact.
             seg = BracketSegmentPattern.Replace(seg, match =>
             {
                 string inner = match.Groups[2].Value.Trim();
                 if (inner.Length == 0 || IsPureBoilerplate(inner))
                     return " ";
+                // If a leading bracket mixes a tool tag with explicit "动态壁纸" (e.g. [krea2_动态壁纸]), drop the boilerplate tag cleanly
+                if (match.Index == 0 && Regex.IsMatch(inner, @"(?:动态壁纸|静态壁纸|壁纸分享|壁纸推荐)", RegexOptions.IgnoreCase))
+                {
+                    string rem = GenericBoilerplateTokenPattern.Replace(inner, "").Trim(' ', '_', '-', '·', '/');
+                    if (rem.Length == 0 || Regex.IsMatch(rem, @"^[A-Za-z0-9._-]{1,12}$"))
+                        return " ";
+                    return $" {rem} ";
+                }
                 // Keep proper noun text (unwrap decorative brackets 【...】 / [...] / leading ASCII tag (...))
                 char open = match.Groups[1].Value[0];
                 if (open is '【' or '[' || (open == '(' && match.Index == 0 && Regex.IsMatch(inner, @"^[A-Za-z0-9 _.-]{2,32}$")))

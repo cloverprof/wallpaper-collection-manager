@@ -120,6 +120,20 @@ internal static class ScreenshotImportChecks
             "稍后再看 310 https://www.bilibili.com/video/BV1GeoaYFEcv av987654321 UID:1234567890 播放 3074 时长 03:12 20261213 3840x2160");
         check(bilibiliNoise.DetectedWorkshopIds.Length == 0,
             $"Bilibili URLs, BV/av, UID, play counts, durations, dates, and resolutions are NEVER treated as Workshop IDs (got: {string.Join(",", bilibiliNoise.DetectedWorkshopIds)})");
+
+        // Non-wallpaper ASMR / audio-drama videos in mixed Bilibili watch-later lists must NOT auto-select
+        var asmr1 = ScreenshotTitleCleaner.Analyze("ASMR 孤僻转校生太黏人，掏耳低语把我彻底沦陷");
+        var asmr2 = ScreenshotTitleCleaner.Analyze("【剧情助眠】女上司的睡前面谈");
+        var asmr3 = ScreenshotTitleCleaner.Analyze("【舔耳/男性向/中文音声/助眠】采耳店的特别活动");
+        check(asmr1.Suitability == ScreenshotCardSuitability.ReviewShowcaseOrCollection
+            && asmr2.Suitability == ScreenshotCardSuitability.ReviewShowcaseOrCollection
+            && asmr3.Suitability == ScreenshotCardSuitability.ReviewShowcaseOrCollection,
+            "ASMR / audio-drama / sleep-aid videos are flagged non-auto-select");
+
+        // Mixed boilerplate bracket like [krea2_动态壁纸]WHITEFIELD ASCENT cleans to WHITEFIELD ASCENT
+        var wf = ScreenshotTitleCleaner.Analyze("[krea2_动态壁纸]WHITEFIELD ASCENT");
+        check(wf.CleanedQuery == "WHITEFIELD ASCENT",
+            $"Mixed boilerplate prefix bracket cleans cleanly (got '{wf.CleanedQuery}')");
     }
 
     private static async Task RunVisualScoringAndCoordinatorChecks(Action<bool, string> check)
@@ -309,6 +323,39 @@ internal static class ScreenshotImportChecks
         }
         check(canceledCleanly && batch1[0].SelectedCandidateId == itemA.Id,
             "Canceling a search aborts cleanly and preserves prior confirmed selections");
+
+        // Type & File-Size Cap filter test (e.g., <= 200 MB and Scene/Web only)
+        var hugeVideo = itemA with { Id = 3000000777UL, FileSizeBytes = 260L * 1024 * 1024, WallpaperType = "video" };
+        var compactWeb = itemB with { Id = 3000000888UL, FileSizeBytes = 25L * 1024 * 1024, WallpaperType = "web" };
+        var sizeFilter = new WorkshopCandidateFilter(
+            AllowedTypes: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "web", "scene" },
+            MaxFileSizeBytes: 200L * 1024 * 1024);
+        check(sizeFilter.IsOverSizeLimit(hugeVideo) && sizeFilter.IsTypeExcluded(hugeVideo) && !sizeFilter.Allows(hugeVideo)
+            && sizeFilter.Allows(compactWeb),
+            "WorkshopCandidateFilter enforces both 200 MB size cap and Video/Web/Scene type allow-list");
+
+        // Tightening coordinator filter automatically deselects items that exceed the new cap
+        coord.SetFilter(new WorkshopCandidateFilter(MaxFileSizeBytes: 5L * 1024 * 1024));
+        check(batch1[0].SelectedCandidateId is null && coord.BuildSummary().WillSubscribeCount == 0,
+            "Tightening file-size limit deselects over-cap candidates cleanly");
+        coord.SetFilter(WorkshopCandidateFilter.Default);
+
+        // Unmatched / failed collage & AI report export test
+        var unmatched = ScreenshotUnmatchedCollageExporter.SelectUnmatchedCards(coord.Cards, coord.IsInstalledOrSubscribed);
+        check(unmatched.Any(c => c.SearchState == ScreenshotCardSearchState.Failed)
+            && !unmatched.Any(c => c.Key == batch2[0].Key),
+            "Unmatched selector includes failed/review cards and excludes already-installed high-confidence matches");
+        var collage = ScreenshotUnmatchedCollageExporter.BuildCollage(unmatched, maxColumns: 4);
+        int expectedCols = Math.Min(unmatched.Count, 4);
+        int expectedRows = (unmatched.Count + expectedCols - 1) / expectedCols;
+        check(collage is not null
+            && collage.TileCount == unmatched.Count
+            && collage.Width == expectedCols * 360
+            && collage.Height == expectedRows * 236
+            && collage.BgraPixels.Length == collage.Width * collage.Height * 4
+            && collage.ReportText.Contains("#01")
+            && collage.ReportText.Contains("失败原因"),
+            "Unmatched AI collage renders valid BGRA contact sheet and structured numbered AI prompt report");
     }
 
     private static DetectedScreenshotCard MakeCard(int idx, int w, int h) =>

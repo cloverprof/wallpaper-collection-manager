@@ -26,6 +26,7 @@
     <Compile Include="..\..\WallArchivist\Services\ScreenshotTitleCleaner.cs" Link="ScreenshotTitleCleaner.cs" />
     <Compile Include="..\..\WallArchivist\Services\ScreenshotVisualScorer.cs" Link="ScreenshotVisualScorer.cs" />
     <Compile Include="..\..\WallArchivist\Services\ScreenshotImportCoordinator.cs" Link="ScreenshotImportCoordinator.cs" />
+    <Compile Include="..\..\WallArchivist\Services\ScreenshotUnmatchedCollageExporter.cs" Link="ScreenshotUnmatchedCollageExporter.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopSubscriptions*.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
@@ -77,15 +78,33 @@ internal sealed partial class WorkshopSubscribeDialog
         Visibility = Visibility.Collapsed
     };
     private readonly TextBlock _ocrWarningText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly Border _unmatchedAlertBanner = new()
+    {
+        CornerRadius = new CornerRadius(6),
+        Padding = new Thickness(10, 8, 10, 8),
+        BorderThickness = new Thickness(1),
+        Visibility = Visibility.Collapsed
+    };
+    private readonly TextBlock _unmatchedAlertText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly Button _copyCollageButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 11, CornerRadius = new CornerRadius(5) };
+    private readonly Button _saveCollageButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 11, CornerRadius = new CornerRadius(5) };
+    private readonly Button _copyUnmatchedTextButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 11, CornerRadius = new CornerRadius(5) };
 
     private ScreenshotImportCoordinator? _screenshotCoordinator;
     private readonly Dictionary<string, BitmapImage> _sourceCoverBitmaps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<(WallpaperInfo Wallpaper, float VisualScore)>> _localMatchResults = new(StringComparer.Ordinal);
     private bool _ocrProbed;
 
-    private ScreenshotImportCoordinator EnsureScreenshotCoordinator() =>
-        _screenshotCoordinator ??= new ScreenshotImportCoordinator(
-            new LiveWorkshopGateway(_engineExecutable, _viewModel, DownloadPreviewBytesAsync));
+    private ScreenshotImportCoordinator EnsureScreenshotCoordinator()
+    {
+        if (_screenshotCoordinator is null)
+        {
+            _screenshotCoordinator = new ScreenshotImportCoordinator(
+                new LiveWorkshopGateway(_engineExecutable, _viewModel, DownloadPreviewBytesAsync));
+        }
+        _screenshotCoordinator.SetFilter(BuildActiveCandidateFilter());
+        return _screenshotCoordinator;
+    }
 
     private void InitializeScreenshotControls()
     {
@@ -108,6 +127,24 @@ internal sealed partial class WorkshopSubscribeDialog
         _ocrWarningBanner.Background = new SolidColorBrush(ColorHelper.FromArgb(40, 217, 119, 6));
         _ocrWarningBanner.BorderBrush = new SolidColorBrush(ColorHelper.FromArgb(140, 217, 119, 6));
         _ocrWarningBanner.Child = _ocrWarningText;
+
+        _copyCollageButton.Content = UiText.Get("复制未匹配拼图给 AI");
+        _saveCollageButton.Content = UiText.Get("保存拼图 + 失败清单…");
+        _copyUnmatchedTextButton.Content = UiText.Get("复制失败清单与提示词");
+        ToolTipService.SetToolTip(_copyCollageButton, UiText.Get("把所有未自动匹配或识别失败的壁纸封面拼成一张带编号的大图复制到剪贴板，直接粘贴发给你的 AI 识图。"));
+        ToolTipService.SetToolTip(_saveCollageButton, UiText.Get("将未匹配壁纸拼图 PNG 与配套编号文字清单保存到本地。"));
+        ToolTipService.SetToolTip(_copyUnmatchedTextButton, UiText.Get("复制带编号与失败原因的文字清单和 AI 搜词提示词到剪贴板。"));
+
+        _unmatchedAlertBanner.Background = new SolidColorBrush(ColorHelper.FromArgb(36, 234, 88, 12));
+        _unmatchedAlertBanner.BorderBrush = new SolidColorBrush(ColorHelper.FromArgb(140, 234, 88, 12));
+        var alertStack = new StackPanel { Spacing = 6 };
+        alertStack.Children.Add(_unmatchedAlertText);
+        var alertBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        alertBtns.Children.Add(_copyCollageButton);
+        alertBtns.Children.Add(_saveCollageButton);
+        alertBtns.Children.Add(_copyUnmatchedTextButton);
+        alertStack.Children.Add(alertBtns);
+        _unmatchedAlertBanner.Child = alertStack;
     }
 
     private void BuildScreenshotPanel(bool narrow)
@@ -143,6 +180,7 @@ internal sealed partial class WorkshopSubscribeDialog
 
         _screenshotPanel.Children.Add(_screenshotHintText);
         _screenshotPanel.Children.Add(_ocrWarningBanner);
+        _screenshotPanel.Children.Add(_unmatchedAlertBanner);
     }
 
     private void WireScreenshotEvents()
@@ -152,6 +190,9 @@ internal sealed partial class WorkshopSubscribeDialog
         _batchSearchScreenshotsButton.Click += async (_, _) => await RunBatchScreenshotSearchAsync();
         _cancelScreenshotOpButton.Click += (_, _) => CancelActiveScreenshotOperation();
         _clearScreenshotsButton.Click += (_, _) => ClearAllScreenshots();
+        _copyCollageButton.Click += async (_, _) => await CopyUnmatchedCollageToClipboardAsync();
+        _saveCollageButton.Click += async (_, _) => await SaveUnmatchedCollageAndReportAsync();
+        _copyUnmatchedTextButton.Click += (_, _) => CopyUnmatchedReportTextToClipboard();
 
         // Intercept Ctrl+V at dialog level: images trigger screenshot recognition automatically,
         // while text paste inside TextBoxes stays completely untouched.
@@ -173,6 +214,9 @@ internal sealed partial class WorkshopSubscribeDialog
         _pickScreenshotsButton.IsEnabled = !busy;
         _batchSearchScreenshotsButton.IsEnabled = !busy && activeCount > 0;
         _clearScreenshotsButton.IsEnabled = !busy && hasCards;
+        _copyCollageButton.IsEnabled = !busy;
+        _saveCollageButton.IsEnabled = !busy;
+        _copyUnmatchedTextButton.IsEnabled = !busy;
         _cancelScreenshotOpButton.Visibility = busy && _isScreenshotMode ? Visibility.Visible : Visibility.Collapsed;
         _cancelScreenshotOpButton.IsEnabled = busy;
     }
@@ -415,8 +459,10 @@ internal sealed partial class WorkshopSubscribeDialog
         _activeOpCts = new CancellationTokenSource();
         var ct = _activeOpCts.Token;
 
+        var filter = BuildActiveCandidateFilter();
+        _screenshotCoordinator.SetFilter(filter);
         var sort = (_sortBox.SelectedItem as SortChoice)?.Sort ?? WorkshopSearchSort.Relevance;
-        string? typeTag = (_typeBox.SelectedItem as TypeChoice)?.Tag;
+        string? typeTag = filter.SingleRequiredTypeTag;
 
         try
         {
@@ -472,8 +518,10 @@ internal sealed partial class WorkshopSubscribeDialog
         _activeOpCts = new CancellationTokenSource();
         var ct = _activeOpCts.Token;
 
+        var filter = BuildActiveCandidateFilter();
+        _screenshotCoordinator.SetFilter(filter);
         var sort = (_sortBox.SelectedItem as SortChoice)?.Sort ?? WorkshopSearchSort.Relevance;
-        string? typeTag = (_typeBox.SelectedItem as TypeChoice)?.Tag;
+        string? typeTag = filter.SingleRequiredTypeTag;
 
         try
         {
@@ -655,6 +703,7 @@ internal sealed partial class WorkshopSubscribeDialog
         var cards = _screenshotCoordinator?.Cards;
         if (cards is null || cards.Count == 0)
         {
+            _unmatchedAlertBanner.Visibility = Visibility.Collapsed;
             _emptyHint.Text = UiText.Get("按 Ctrl+V 粘贴 B 站等壁纸分享截图，或点击“选择本地图片…”导入多张截图。");
             _emptyHint.Visibility = Visibility.Visible;
             SetScreenshotBusy(_isBusy);
@@ -663,6 +712,7 @@ internal sealed partial class WorkshopSubscribeDialog
 
         _emptyHint.Visibility = Visibility.Collapsed;
         var summary = _screenshotCoordinator!.BuildSummary();
+        UpdateUnmatchedAlertBanner();
         var surfaceBrush = Application.Current.Resources.TryGetValue("SurfaceBrush", out var s) ? s as Brush : null;
         var borderBrush = Application.Current.Resources.TryGetValue("BorderBrush", out var b) ? b as Brush : null;
         var secBrush = Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var sec) ? sec as Brush : null;
@@ -998,17 +1048,26 @@ internal sealed partial class WorkshopSubscribeDialog
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var activeFilter = BuildActiveCandidateFilter();
+        bool overSize = activeFilter.IsOverSizeLimit(item);
+        bool typeExcluded = activeFilter.IsTypeExcluded(item);
+        bool blockedByFilter = overSize || typeExcluded;
+
         var selectCheck = new CheckBox
         {
             MinWidth = 0,
             Padding = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
             IsChecked = isSelected,
-            IsEnabled = !alreadyOwned && !_isBusy
+            IsEnabled = !alreadyOwned && !blockedByFilter && !_isBusy
         };
         ToolTipService.SetToolTip(selectCheck, alreadyOwned
             ? UiText.Get("该壁纸已入库或已订阅，批量下载会自动跳过。")
-            : UiText.Get("每个原卡最多勾选一个候选项；再次点击可取消选择。"));
+            : overSize
+                ? UiText.Get("该壁纸超过当前体积上限，已自动跳过（可调大体积上限后再勾选）。")
+                : typeExcluded
+                    ? UiText.Get("该壁纸类型不在当前勾选的筛选类型中。")
+                    : UiText.Get("每个原卡最多勾选一个候选项；再次点击可取消选择。"));
         selectCheck.Click += (_, _) =>
         {
             if (_screenshotCoordinator is null) return;
@@ -1045,15 +1104,16 @@ internal sealed partial class WorkshopSubscribeDialog
         ToolTipService.SetToolTip(thumbBtn, UiText.Get("点击并排放大对照原截图封面与工坊预览。"));
         thumbBtn.Click += (_, _) => ShowZoomComparisonFlyout(thumbBtn, sourceCard, cand);
 
-        // Info stack
+        // Info stack (show full title, size, type, resolution, approval, subscriptions, author & ID upfront)
         var infoStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         var titleBlock = new TextBlock
         {
             Text = item.Title,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxLines = 1
+            MaxLines = 2
         };
         string detailTip = BuildItemDetailTooltip(item, locallyInstalled, subscribed, live);
         ToolTipService.SetToolTip(titleBlock, detailTip);
@@ -1061,21 +1121,32 @@ internal sealed partial class WorkshopSubscribeDialog
 
         string authorName = _viewModel.CachedWorkshopAuthorName(item.OwnerSteamId)
             ?? (item.OwnerSteamId != 0 ? item.OwnerSteamId.ToString(CultureInfo.InvariantCulture) : "-");
-        var metaParts = new List<string>
-        {
-            $"ID {item.Id}",
-            UiText.Format($"作者：{authorName}")
-        };
+        var metaParts = new List<string>();
         string typeName = LocalizedTypeName(item.WallpaperType);
         if (typeName.Length > 0) metaParts.Add(typeName);
         if (item.FileSizeBytes > 0) metaParts.Add(WallpaperDiskSize.FormatCompact(item.FileSizeBytes));
+        if (!string.IsNullOrEmpty(item.Resolution)) metaParts.Add(item.Resolution);
         string ratingShort = RatingShortLabel(item.Rating);
         if (ratingShort.Length > 0) metaParts.Add(ratingShort);
+        if (item.ApprovalPercent > 0)
+        {
+            int pct = item.ApprovalPercent;
+            metaParts.Add(UiText.Format($"{pct}% 好评"));
+        }
+        if (item.Subscriptions > 0)
+        {
+            string subStr = FormatCompactCount(item.Subscriptions);
+            metaParts.Add(UiText.Format($"{subStr} 订阅"));
+        }
+        metaParts.Add(UiText.Format($"作者：{authorName}"));
+        metaParts.Add($"ID {item.Id}");
 
         var metaBlock = new TextBlock
         {
             Text = string.Join(" · ", metaParts),
             FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
         if (secBrush is not null) metaBlock.Foreground = secBrush;
@@ -1091,6 +1162,16 @@ internal sealed partial class WorkshopSubscribeDialog
             pillRow.Children.Add(MakeOverlayPill(pending ? UiText.Get("等待下载") : UiText.Get("已订阅"), ColorHelper.FromArgb(220, 37, 99, 235)));
         else
             pillRow.Children.Add(MakeOverlayPill(UiText.Get("未订阅"), ColorHelper.FromArgb(180, 71, 85, 105)));
+
+        if (overSize)
+        {
+            string sz = WallpaperDiskSize.FormatCompact(item.FileSizeBytes);
+            pillRow.Children.Add(MakeOverlayPill(UiText.Format($"超体积上限 ({sz})"), ColorHelper.FromArgb(230, 185, 28, 28)));
+        }
+        if (typeExcluded)
+            pillRow.Children.Add(MakeOverlayPill(UiText.Get("类型不符"), ColorHelper.FromArgb(220, 180, 83, 9)));
+        if (_animatedPreviewIds.Contains(item.Id))
+            pillRow.Children.Add(MakeOverlayPill("GIF", ColorHelper.FromArgb(220, 124, 58, 237)));
 
         // Evidence pill
         var evColor = cand.Confidence == ScreenshotMatchConfidence.High
@@ -1171,18 +1252,25 @@ internal sealed partial class WorkshopSubscribeDialog
         try
         {
             if (ct.IsCancellationRequested) return;
-            var bitmap = new BitmapImage { DecodePixelHeight = 140, DecodePixelType = DecodePixelType.Physical, AutoPlay = false };
+            bool isGif = IsGifBytes(data);
+            if (isGif) _animatedPreviewIds.Add(item.Id);
+            var bitmap = new BitmapImage { DecodePixelHeight = 140, DecodePixelType = DecodePixelType.Physical, AutoPlay = _autoPlayGifCheck.IsChecked == true };
             using var ms = new MemoryStream(data);
             using var ras = ms.AsRandomAccessStream();
             await bitmap.SetSourceAsync(ras);
             if (ct.IsCancellationRequested) return;
             while (_previewCache.Count >= MaxPreviewCacheCount && _previewCacheOrder.TryDequeue(out ulong evictedId))
+            {
                 _previewCache.Remove(evictedId);
+                _animatedPreviewIds.Remove(evictedId);
+            }
             if (_previewCache.TryAdd(item.Id, bitmap))
                 _previewCacheOrder.Enqueue(item.Id);
             else
                 _previewCache[item.Id] = bitmap;
             target.Source = bitmap;
+            if (isGif && _autoPlayGifCheck.IsChecked == true)
+                bitmap.Play();
         }
         catch (Exception ex)
         {
@@ -1244,9 +1332,15 @@ internal sealed partial class WorkshopSubscribeDialog
                 CornerRadius = new CornerRadius(6),
                 Child = candImg
             });
+            string candType = LocalizedTypeName(candidate.Item.WallpaperType);
+            string candSize = candidate.Item.FileSizeBytes > 0
+                ? WallpaperDiskSize.FormatCompact(candidate.Item.FileSizeBytes)
+                : UiText.Get("大小未知");
+            string candRes = string.IsNullOrEmpty(candidate.Item.Resolution) ? "" : $" · {candidate.Item.Resolution}";
+            string gifTag = _animatedPreviewIds.Contains(candidate.Item.Id) ? " · GIF" : "";
             rightCol.Children.Add(new TextBlock
             {
-                Text = $"{candidate.Item.Title}\n{candidate.EvidenceSummary}",
+                Text = $"{candidate.Item.Title}\n{candType} · {candSize}{candRes}{gifTag} · {candidate.EvidenceSummary}",
                 FontSize = 11,
                 TextWrapping = TextWrapping.Wrap
             });
@@ -1257,5 +1351,122 @@ internal sealed partial class WorkshopSubscribeDialog
         root.Children.Add(compareGrid);
         flyout.Content = root;
         flyout.ShowAt(anchor);
+    }
+
+    private void UpdateUnmatchedAlertBanner()
+    {
+        if (_screenshotCoordinator is null)
+        {
+            _unmatchedAlertBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var unmatched = ScreenshotUnmatchedCollageExporter.SelectUnmatchedCards(
+            _screenshotCoordinator.Cards,
+            item => _screenshotCoordinator.IsInstalledOrSubscribed(item));
+        if (unmatched.Count == 0)
+        {
+            _unmatchedAlertBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        int failed = unmatched.Count(c => c.SearchState == ScreenshotCardSearchState.Failed);
+        int noHit = unmatched.Count(c => c.SearchState != ScreenshotCardSearchState.Failed && c.Candidates.Count == 0);
+        int needReview = Math.Max(0, unmatched.Count - failed - noHit);
+        int totalUnmatched = unmatched.Count;
+        _unmatchedAlertText.Text = UiText.Format($"提示：有 {totalUnmatched:N0} 张卡片未能自动确认（无匹配 {noHit:N0} · 失败 {failed:N0} · 待核对 {needReview:N0}），可导出清单或拼一张大图直接发给你的 AI 辅助找词。");
+        _unmatchedAlertBanner.Visibility = Visibility.Visible;
+    }
+
+    private void CopyUnmatchedReportTextToClipboard()
+    {
+        if (_screenshotCoordinator is null) return;
+        var unmatched = ScreenshotUnmatchedCollageExporter.SelectUnmatchedCards(
+            _screenshotCoordinator.Cards,
+            item => _screenshotCoordinator.IsInstalledOrSubscribed(item));
+        if (unmatched.Count == 0)
+        {
+            ShowStatus(UiText.Get("当前没有未匹配或失败的卡片。"));
+            return;
+        }
+
+        string text = ScreenshotUnmatchedCollageExporter.BuildUnmatchedReportText(unmatched);
+        var pkg = new DataPackage();
+        pkg.SetText(text);
+        Clipboard.SetContent(pkg);
+        int cnt = unmatched.Count;
+        ShowStatus(UiText.Format($"已复制 {cnt:N0} 张未匹配卡片的文字清单与 AI 提示词到剪贴板。"));
+    }
+
+    private async Task CopyUnmatchedCollageToClipboardAsync()
+    {
+        if (_screenshotCoordinator is null) return;
+        var unmatched = ScreenshotUnmatchedCollageExporter.SelectUnmatchedCards(
+            _screenshotCoordinator.Cards,
+            item => _screenshotCoordinator.IsInstalledOrSubscribed(item));
+        var collage = ScreenshotUnmatchedCollageExporter.BuildCollage(unmatched);
+        if (collage is null)
+        {
+            ShowStatus(UiText.Get("当前没有可拼图的未匹配卡片。"));
+            return;
+        }
+
+        try
+        {
+            byte[] png = await ScreenshotOcrService.EncodeBgraToPngBytesAsync(collage.BgraPixels, collage.Width, collage.Height);
+            string tempFile = Path.Combine(Path.GetTempPath(), $"wallarchivist-unmatched-{DateTime.Now:yyyyMMdd-HHmmss}.png");
+            await File.WriteAllBytesAsync(tempFile, png);
+            var storageFile = await StorageFile.GetFileFromPathAsync(tempFile);
+            var pkg = new DataPackage();
+            pkg.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromFile(storageFile));
+            pkg.SetText(collage.ReportText);
+            Clipboard.SetContent(pkg);
+            int cnt = collage.TileCount;
+            ShowStatus(UiText.Format($"已将 {cnt:N0} 张未匹配壁纸拼成带编号大图并复制到剪贴板，可直接 Ctrl+V 发给 AI。"));
+        }
+        catch (Exception ex) when (ex is IOException or COMException or InvalidOperationException)
+        {
+            ShowStatus(UiText.Format($"复制未匹配拼图失败。{ex.Message}"));
+        }
+    }
+
+    private async Task SaveUnmatchedCollageAndReportAsync()
+    {
+        if (_screenshotCoordinator is null) return;
+        var unmatched = ScreenshotUnmatchedCollageExporter.SelectUnmatchedCards(
+            _screenshotCoordinator.Cards,
+            item => _screenshotCoordinator.IsInstalledOrSubscribed(item));
+        var collage = ScreenshotUnmatchedCollageExporter.BuildCollage(unmatched);
+        if (collage is null)
+        {
+            ShowStatus(UiText.Get("当前没有可导出的未匹配卡片。"));
+            return;
+        }
+
+        try
+        {
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.PicturesLibrary,
+                SuggestedFileName = $"WallArchivist-未匹配壁纸拼图-{DateTime.Now:yyyyMMdd-HHmm}"
+            };
+            picker.FileTypeChoices.Add("PNG Image", [".png"]);
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
+            var file = await picker.PickSaveFileAsync();
+            if (file is null) return;
+
+            byte[] png = await ScreenshotOcrService.EncodeBgraToPngBytesAsync(collage.BgraPixels, collage.Width, collage.Height);
+            await File.WriteAllBytesAsync(file.Path, png);
+
+            string reportPath = Path.ChangeExtension(file.Path, ".txt");
+            await File.WriteAllTextAsync(reportPath, collage.ReportText, new System.Text.UTF8Encoding(false));
+
+            int cnt = collage.TileCount;
+            string savedName = file.Name;
+            ShowStatus(UiText.Format($"已保存 {cnt:N0} 张未匹配拼图（{savedName}）与同名文字清单，可直接发给 AI 识图。"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
+        {
+            ShowStatus(UiText.Format($"保存未匹配拼图失败。{ex.Message}"));
+        }
     }
 }

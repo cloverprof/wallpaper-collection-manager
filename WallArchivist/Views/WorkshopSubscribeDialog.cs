@@ -36,6 +36,11 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         public override string ToString() => Label;
     }
 
+    private sealed record SizeCapChoice(long? MaxBytes, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
     private sealed class CardBinding
     {
         public required WorkshopRemoteItem Item { get; init; }
@@ -63,6 +68,13 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private readonly StackPanel _linksPanel = new() { Spacing = 8, Visibility = Visibility.Collapsed };
     private readonly StackPanel _screenshotPanel = new() { Spacing = 8, Visibility = Visibility.Collapsed };
     private readonly StackPanel _sharedRatingRow = new() { Orientation = Orientation.Horizontal, Spacing = 10 };
+    private readonly StackPanel _sharedBatchFilterRow = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    private readonly CheckBox _typeVideoCheck = new() { Content = UiText.Get("视频"), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _typeSceneCheck = new() { Content = UiText.Get("场景"), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _typeWebCheck = new() { Content = UiText.Get("网页"), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _typeAppCheck = new() { Content = UiText.Get("应用"), MinWidth = 0, IsChecked = true };
+    private readonly ComboBox _maxSizeBox = new() { MinWidth = 114 };
+    private readonly CheckBox _autoPlayGifCheck = new() { Content = UiText.Get("GIF 动图封面"), MinWidth = 0, IsChecked = true };
     private readonly StackPanel _screenshotGroupsHost = new() { Spacing = 10, Visibility = Visibility.Collapsed };
 
     // Name search controls
@@ -140,8 +152,18 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         new("Application", UiText.Get("应用"))
     ];
 
+    private readonly SizeCapChoice[] _sizeCapChoices =
+    [
+        new(null, UiText.Get("体积不限")),
+        new(50L * 1024 * 1024, UiText.Get("≤ 50 MB")),
+        new(100L * 1024 * 1024, UiText.Get("≤ 100 MB")),
+        new(200L * 1024 * 1024, UiText.Get("≤ 200 MB")),
+        new(500L * 1024 * 1024, UiText.Get("≤ 500 MB"))
+    ];
+
     private const int MaxPreviewCacheCount = 80;
     private readonly Dictionary<ulong, BitmapImage> _previewCache = new();
+    private readonly HashSet<ulong> _animatedPreviewIds = new();
     private readonly Queue<ulong> _previewCacheOrder = new();
     private readonly SemaphoreSlim _previewGate = new(6);
     private readonly Dictionary<ulong, CardBinding> _cardBindings = new();
@@ -243,6 +265,16 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _typeBox.SelectedIndex = 0;
         AutomationProperties.SetName(_typeBox, UiText.Get("壁纸类型筛选"));
         ToolTipService.SetToolTip(_typeBox, UiText.Get("按壁纸类型（场景、视频、网页、应用）筛选搜索结果。"));
+
+        _maxSizeBox.ItemsSource = _sizeCapChoices;
+        _maxSizeBox.SelectedIndex = 0;
+        AutomationProperties.SetName(_maxSizeBox, UiText.Get("体积上限筛选"));
+        ToolTipService.SetToolTip(_maxSizeBox, UiText.Get("限制单张壁纸体积上限（如 ≤ 200 MB），超限项会自动标红并跳过批量勾选。"));
+        ToolTipService.SetToolTip(_typeVideoCheck, UiText.Get("允许筛选与勾选视频类型壁纸。"));
+        ToolTipService.SetToolTip(_typeSceneCheck, UiText.Get("允许筛选与勾选场景类型壁纸。"));
+        ToolTipService.SetToolTip(_typeWebCheck, UiText.Get("允许筛选与勾选网页类型壁纸。"));
+        ToolTipService.SetToolTip(_typeAppCheck, UiText.Get("允许筛选与勾选应用类型壁纸。"));
+        ToolTipService.SetToolTip(_autoPlayGifCheck, UiText.Get("提前播放工坊 GIF 动态预览封面，方便下单前确认动态效果。"));
 
         ToolTipService.SetToolTip(_ratingEveryone, UiText.Get("允许在搜索结果中显示大众级（G）壁纸。"));
         ToolTipService.SetToolTip(_ratingQuestionable, UiText.Get("允许在搜索结果中显示家长指导级（PG-13）壁纸。"));
@@ -357,6 +389,37 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         BuildScreenshotPanel(narrow);
         container.Children.Add(_screenshotPanel);
 
+        // Shared batch filter row (Type multi-select + Max File Size cap + Animated GIF preview) across all modes
+        var typeLabel = new TextBlock { Text = UiText.Get("类型与体积："), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var tSec) && tSec is Brush tSecBrush)
+            typeLabel.Foreground = tSecBrush;
+        if (narrow)
+        {
+            _sharedBatchFilterRow.Orientation = Orientation.Vertical;
+            var r1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            r1.Children.Add(typeLabel);
+            r1.Children.Add(_typeVideoCheck);
+            r1.Children.Add(_typeSceneCheck);
+            r1.Children.Add(_typeWebCheck);
+            r1.Children.Add(_typeAppCheck);
+            var r2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            r2.Children.Add(_maxSizeBox);
+            r2.Children.Add(_autoPlayGifCheck);
+            _sharedBatchFilterRow.Children.Add(r1);
+            _sharedBatchFilterRow.Children.Add(r2);
+        }
+        else
+        {
+            _sharedBatchFilterRow.Children.Add(typeLabel);
+            _sharedBatchFilterRow.Children.Add(_typeVideoCheck);
+            _sharedBatchFilterRow.Children.Add(_typeSceneCheck);
+            _sharedBatchFilterRow.Children.Add(_typeWebCheck);
+            _sharedBatchFilterRow.Children.Add(_typeAppCheck);
+            _sharedBatchFilterRow.Children.Add(_maxSizeBox);
+            _sharedBatchFilterRow.Children.Add(_autoPlayGifCheck);
+        }
+        container.Children.Add(_sharedBatchFilterRow);
+
         // Shared rating filter row (visible in Search & Screenshot modes)
         container.Children.Add(_sharedRatingRow);
 
@@ -469,6 +532,37 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _ratingUnknown.Checked += (_, _) => SyncRatings();
         _ratingUnknown.Unchecked += (_, _) => SyncRatings();
 
+        void SyncBatchFilter()
+        {
+            var filter = BuildActiveCandidateFilter();
+            _screenshotCoordinator?.SetFilter(filter);
+            if (!_isScreenshotMode)
+            {
+                _selectedIds.RemoveWhere(id =>
+                {
+                    var found = _currentItems.FirstOrDefault(i => i.Id == id);
+                    return found is not null && !filter.Allows(found);
+                });
+                RenderCards();
+            }
+            else
+            {
+                RenderScreenshotGroups();
+            }
+            UpdateSelectionSummary();
+        }
+        _typeVideoCheck.Checked += (_, _) => SyncBatchFilter();
+        _typeVideoCheck.Unchecked += (_, _) => SyncBatchFilter();
+        _typeSceneCheck.Checked += (_, _) => SyncBatchFilter();
+        _typeSceneCheck.Unchecked += (_, _) => SyncBatchFilter();
+        _typeWebCheck.Checked += (_, _) => SyncBatchFilter();
+        _typeWebCheck.Unchecked += (_, _) => SyncBatchFilter();
+        _typeAppCheck.Checked += (_, _) => SyncBatchFilter();
+        _typeAppCheck.Unchecked += (_, _) => SyncBatchFilter();
+        _maxSizeBox.SelectionChanged += (_, _) => SyncBatchFilter();
+        _autoPlayGifCheck.Checked += (_, _) => RefreshGifPlayback();
+        _autoPlayGifCheck.Unchecked += (_, _) => RefreshGifPlayback();
+
         _linksInput.TextChanged += (_, _) => UpdateLinksSummary();
         _pasteClipboardButton.Click += async (_, _) => await PasteLinksFromClipboardAsync();
         _importFileButton.Click += async (_, _) => await ImportLinksFromFileAsync();
@@ -516,6 +610,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _activeOpCts?.Dispose();
         _previewCts.Dispose();
         _previewCache.Clear();
+        _animatedPreviewIds.Clear();
         _previewCacheOrder.Clear();
         _cardBindings.Clear();
         CleanupScreenshotOnClose();
@@ -684,7 +779,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     {
         if (_isBusy) return;
         var sort = (_sortBox.SelectedItem as SortChoice)?.Sort ?? WorkshopSearchSort.Relevance;
-        string? typeTag = (_typeBox.SelectedItem as TypeChoice)?.Tag;
+        var filter = BuildActiveCandidateFilter();
+        string? typeTag = (_typeBox.SelectedItem as TypeChoice)?.Tag ?? filter.SingleRequiredTypeTag;
         bool batchMode = overrideQuery is null && _batchNamesCheck.IsChecked == true;
 
         _activeOpCts?.Cancel();
@@ -727,9 +823,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                 }
                 else
                 {
+                    var filterBatch = BuildActiveCandidateFilter();
                     foreach (var item in _currentItems)
                     {
-                        if (!IsLocallyInstalled(item)) _selectedIds.Add(item.Id);
+                        if (!IsLocallyInstalled(item) && filterBatch.Allows(item)) _selectedIds.Add(item.Id);
                     }
                     RenderCards();
                     int foundCount = _currentItems.Count;
@@ -812,9 +909,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             _paginationRow.Visibility = Visibility.Collapsed;
             _currentItems = lookup.Items.ToList();
             _selectedIds.Clear();
+            var linkFilter = BuildActiveCandidateFilter();
             foreach (var item in _currentItems)
             {
-                if (!item.IsSubscribedOnSteam && !IsLocallyInstalled(item))
+                if (!item.IsSubscribedOnSteam && !IsLocallyInstalled(item) && linkFilter.Allows(item))
                     _selectedIds.Add(item.Id);
             }
             RenderCards();
@@ -1218,9 +1316,26 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(6)
         };
+        var activeFilter = BuildActiveCandidateFilter();
+        bool overSize = activeFilter.IsOverSizeLimit(item);
+        bool typeExcluded = activeFilter.IsTypeExcluded(item);
         if (item.FileSizeBytes > 0)
         {
-            rightOverlay.Children.Add(MakeOverlayPill(WallpaperDiskSize.FormatCompact(item.FileSizeBytes), ColorHelper.FromArgb(204, 15, 23, 42)));
+            string sizeLabel = overSize
+                ? UiText.Format($"{WallpaperDiskSize.FormatCompact(item.FileSizeBytes)} 超限")
+                : WallpaperDiskSize.FormatCompact(item.FileSizeBytes);
+            var sizeBg = overSize
+                ? ColorHelper.FromArgb(230, 185, 28, 28)
+                : ColorHelper.FromArgb(204, 15, 23, 42);
+            rightOverlay.Children.Add(MakeOverlayPill(sizeLabel, sizeBg));
+        }
+        if (typeExcluded)
+        {
+            rightOverlay.Children.Add(MakeOverlayPill(UiText.Get("类型不符"), ColorHelper.FromArgb(220, 180, 83, 9)));
+        }
+        if (_animatedPreviewIds.Contains(item.Id))
+        {
+            rightOverlay.Children.Add(MakeOverlayPill("GIF", ColorHelper.FromArgb(220, 124, 58, 237)));
         }
         string ratingShort = RatingShortLabel(item.Rating);
         if (ratingShort.Length > 0)
@@ -1388,9 +1503,11 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             binding.StatusBadge.Visibility = Visibility.Collapsed;
         }
 
+        var cardFilter = BuildActiveCandidateFilter();
+        bool blockedByFilter = !cardFilter.Allows(item);
         _suppressSelectionEvents = true;
         binding.SelectBox.IsChecked = _selectedIds.Contains(item.Id);
-        binding.SelectBox.IsEnabled = !locallyInstalled && !subscribed;
+        binding.SelectBox.IsEnabled = !locallyInstalled && !subscribed && !blockedByFilter;
         _suppressSelectionEvents = false;
 
         binding.ActionRow.Children.Clear();
@@ -1531,18 +1648,25 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             }
             if (data is null || data.Length == 0 || ct.IsCancellationRequested) return;
 
-            var bitmap = new BitmapImage { DecodePixelHeight = 180, DecodePixelType = DecodePixelType.Physical, AutoPlay = false };
+            bool isGif = IsGifBytes(data);
+            if (isGif) _animatedPreviewIds.Add(item.Id);
+            var bitmap = new BitmapImage { DecodePixelHeight = 180, DecodePixelType = DecodePixelType.Physical, AutoPlay = _autoPlayGifCheck.IsChecked == true };
             using var ms = new MemoryStream(data);
             using var ras = ms.AsRandomAccessStream();
             await bitmap.SetSourceAsync(ras);
             if (ct.IsCancellationRequested) return;
             while (_previewCache.Count >= MaxPreviewCacheCount && _previewCacheOrder.TryDequeue(out ulong evictedId))
+            {
                 _previewCache.Remove(evictedId);
+                _animatedPreviewIds.Remove(evictedId);
+            }
             if (_previewCache.TryAdd(item.Id, bitmap))
                 _previewCacheOrder.Enqueue(item.Id);
             else
                 _previewCache[item.Id] = bitmap;
             target.Source = bitmap;
+            if (isGif && _autoPlayGifCheck.IsChecked == true)
+                bitmap.Play();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -1587,15 +1711,45 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
     private void SelectAllUnsubscribed()
     {
+        var filter = BuildActiveCandidateFilter();
         _selectedIds.Clear();
         foreach (var item in _currentItems)
         {
-            if (!IsLocallyInstalled(item) && !item.IsSubscribedOnSteam && !_trackedDownloads.Contains(item.Id))
+            if (!IsLocallyInstalled(item) && !item.IsSubscribedOnSteam && !_trackedDownloads.Contains(item.Id) && filter.Allows(item))
                 _selectedIds.Add(item.Id);
         }
         foreach (var binding in _cardBindings.Values) ApplyCardStatusAndActions(binding);
         UpdateSelectionSummary();
     }
+
+    private WorkshopCandidateFilter BuildActiveCandidateFilter()
+    {
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_typeVideoCheck.IsChecked == true) allowed.Add("video");
+        if (_typeSceneCheck.IsChecked == true) allowed.Add("scene");
+        if (_typeWebCheck.IsChecked == true) allowed.Add("web");
+        if (_typeAppCheck.IsChecked == true) allowed.Add("application");
+        // If user unchecked all 4 or checked all 4, treat as unrestricted (or keep non-empty subset)
+        IReadOnlySet<string>? types = allowed.Count is 0 or 4 ? null : allowed;
+        long? maxBytes = (_maxSizeBox.SelectedItem as SizeCapChoice)?.MaxBytes;
+        return new WorkshopCandidateFilter(types, maxBytes);
+    }
+
+    private void RefreshGifPlayback()
+    {
+        bool play = _autoPlayGifCheck.IsChecked == true;
+        foreach (var (id, bmp) in _previewCache)
+        {
+            if (!_animatedPreviewIds.Contains(id)) continue;
+            bmp.AutoPlay = play;
+            if (play) bmp.Play();
+            else bmp.Stop();
+        }
+    }
+
+    private static bool IsGifBytes(byte[] data) =>
+        data.Length >= 6 && data[0] == (byte)'G' && data[1] == (byte)'I' && data[2] == (byte)'F'
+        && data[3] == (byte)'8' && (data[4] == (byte)'7' || data[4] == (byte)'9') && data[5] == (byte)'a';
 
     private void ClearSelection()
     {

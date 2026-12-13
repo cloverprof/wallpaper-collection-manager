@@ -126,7 +126,8 @@ internal static class ScreenshotOcrService
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
         try
         {
-            var file = await StorageFile.GetFileFromPathAsync(path);
+            string fullPath = Path.GetFullPath(path);
+            var file = await StorageFile.GetFileFromPathAsync(fullPath);
             using var stream = await file.OpenReadAsync();
             return await DecodeImageStreamAsync(stream, ct);
         }

@@ -69,11 +69,12 @@ internal static class ScreenshotCardDetector
 
         // 2. Small closing bridges tiny 1-2px dark spots inside a cover without bridging card gutters,
         //    then rectangular opening erases text lines, badges, nav buttons, pills & icons.
+        //    Scale openH from gh (not gw!) so wide/compact screenshots (e.g. 1024x512) never over-erode covers.
         int closeR = 1;
-        int openW = Math.Clamp((int)Math.Round(gw * 0.036), 16, 36);
-        int openH = Math.Clamp((int)Math.Round(gw * 0.022), 12, 24);
-        if (gh < 220) openH = Math.Min(openH, Math.Max(8, gh / 6));
-        if (gw < 320) openW = Math.Min(openW, Math.Max(10, gw / 6));
+        int openW = Math.Clamp((int)Math.Round(gw * 0.024), 12, 28);
+        int openH = Math.Clamp((int)Math.Round(gh * 0.026), 9, 20);
+        if (gh < 260) openH = Math.Min(openH, Math.Max(7, gh / 8));
+        if (gw < 320) openW = Math.Min(openW, Math.Max(10, gw / 8));
 
         var closed = MorphCloseRect(mask, gw, gh, closeR, closeR);
         var opened = MorphOpenRect(closed, gw, gh, openW, openH);
@@ -81,29 +82,34 @@ internal static class ScreenshotCardDetector
         // 3. Connected components on opened mask -> candidate media rectangles
         var rawBoxes = ExtractComponentBoxes(opened, gw, gh, step, width, height);
 
-        // 4. Filter plausible cover shapes (exclude full-page banners, ultra-thin strips, tiny specks)
-        int minCoverW = Math.Max(72, Math.Min(120, width / 12));
-        int minCoverH = Math.Max(42, Math.Min(72, height / 14));
-        var candidates = new List<RawBox>();
+        // 4. Filter plausible cover shapes (allow wide multi-card merged strips to pass into SplitOversizedMergedBoxes first!)
+        int minCoverW = Math.Max(64, Math.Min(120, width / 12));
+        int minCoverH = Math.Max(36, Math.Min(72, height / 14));
+        var preSplit = new List<RawBox>();
         foreach (var box in rawBoxes)
         {
             bool touchesBottom = box.Y1 >= height - 14;
-            int effectiveMinH = touchesBottom ? Math.Max(28, minCoverH / 2) : minCoverH;
-            double maxAspect = touchesBottom ? 6.0 : 3.2;
+            int effectiveMinH = touchesBottom ? Math.Max(24, minCoverH / 2) : minCoverH;
             if (box.Width < minCoverW || box.Height < effectiveMinH) continue;
             // Reject full-width navigation bars or giant containers covering almost the whole screenshot unless single-card
-            if (box.Width > width * 0.94 && box.Height < height * 0.18) continue;
-            if (box.Aspect < 0.65 || box.Aspect > maxAspect) continue;
-            // Refine edges against full-res foreground mask to recover corners trimmed by morphological opening
+            if (box.Width > width * 0.94 && box.Height < height * 0.14) continue;
+            if (box.Aspect < 0.65) continue;
             var refined = RefineBoxEdges(box, bgraPixels, width, height, bgR, bgG, bgB);
-            bool refinedBottom = refined.Y1 >= height - 14;
-            double refinedMaxAspect = refinedBottom ? 6.0 : 2.9;
-            if (refined.Width >= minCoverW && refined.Height >= effectiveMinH && refined.Aspect >= 0.65 && refined.Aspect <= refinedMaxAspect)
-                candidates.Add(refined);
+            if (refined.Width >= minCoverW && refined.Height >= effectiveMinH && refined.Aspect >= 0.65)
+                preSplit.Add(refined);
         }
 
-        // 5. Split any merged multi-card boxes or deduplicate overlapping fragments
-        candidates = SplitOversizedMergedBoxes(candidates, bgraPixels, width, height, bgR, bgG, bgB);
+        // 5. Split any merged multi-card horizontal strips (common on compressed/narrow-gutter screenshots)
+        var splitBoxes = SplitOversizedMergedBoxes(preSplit, bgraPixels, width, height, bgR, bgG, bgB);
+        var candidates = new List<RawBox>();
+        foreach (var box in splitBoxes)
+        {
+            bool touchesBottom = box.Y1 >= height - 14;
+            int effectiveMinH = touchesBottom ? Math.Max(24, minCoverH / 2) : minCoverH;
+            double maxAspect = touchesBottom ? 6.0 : 2.9;
+            if (box.Width >= minCoverW && box.Height >= effectiveMinH && box.Aspect >= 0.65 && box.Aspect <= maxAspect)
+                candidates.Add(box);
+        }
         candidates = FilterConsistentCardSet(candidates, width, height);
 
         if (candidates.Count == 0
@@ -664,38 +670,47 @@ internal static class ScreenshotCardDetector
     private static List<RawBox> SplitOversizedMergedBoxes(
         List<RawBox> boxes, byte[] bgra, int width, int height, byte bgR, byte bgG, byte bgB)
     {
-        if (boxes.Count <= 1) return boxes;
-        int medW = Median(boxes.Select(b => b.Width).ToArray());
+        if (boxes.Count == 0) return boxes;
+        var queue = new Queue<RawBox>(boxes);
         var result = new List<RawBox>();
-        foreach (var b in boxes)
+        int guard = 0;
+
+        while (queue.Count > 0 && guard++ < 64)
         {
-            if (b.Width < medW * 1.75 || b.Aspect < 2.5)
+            var b = queue.Dequeue();
+            bool touchesBottom = b.Y1 >= height - 14;
+            // Only attempt horizontal split if the box is wider than a single plausible card (aspect > 2.4, or > 4.2 when bottom-clipped)
+            if (b.Aspect < (touchesBottom ? 3.8 : 2.35) || b.Width < 140)
             {
                 result.Add(b);
                 continue;
             }
-            // Look for vertical background valley inside merged horizontal cards
+
+            // Look for strongest vertical background valley inside the interior [20%..80%] of the strip
             int bestX = -1;
             double minFill = 1.0;
-            int searchStart = b.X0 + medW / 2;
-            int searchEnd = b.X1 - medW / 2;
+            int searchStart = b.X0 + Math.Max(48, b.Width / 6);
+            int searchEnd = b.X1 - Math.Max(48, b.Width / 6);
             for (int x = searchStart; x <= searchEnd; x++)
             {
                 int hit = 0, total = 0;
-                for (int y = b.Y0 + 6; y < b.Y1 - 6; y += 2)
+                for (int y = b.Y0 + 4; y < b.Y1 - 4; y++)
                 {
                     int o = (y * width + x) * 4;
                     int diff = Math.Max(Math.Abs(bgra[o + 2] - bgR), Math.Max(Math.Abs(bgra[o + 1] - bgG), Math.Abs(bgra[o] - bgB)));
                     total++;
-                    if (diff >= 14) hit++;
+                    if (diff >= 18) hit++;
                 }
                 double fill = total > 0 ? hit / (double)total : 1.0;
                 if (fill < minFill) { minFill = fill; bestX = x; }
             }
-            if (bestX > 0 && minFill < 0.25)
+
+            if (bestX > 0 && minFill < 0.30)
             {
-                result.Add(RefineBoxEdges(new(b.X0, b.Y0, bestX, b.Y1), bgra, width, height, bgR, bgG, bgB));
-                result.Add(RefineBoxEdges(new(bestX + 1, b.Y0, b.X1, b.Y1), bgra, width, height, bgR, bgG, bgB));
+                var left = RefineBoxEdges(new(b.X0, b.Y0, bestX, b.Y1), bgra, width, height, bgR, bgG, bgB);
+                var right = RefineBoxEdges(new(bestX + 1, b.Y0, b.X1, b.Y1), bgra, width, height, bgR, bgG, bgB);
+                if (left.Width >= 48) queue.Enqueue(left);
+                if (right.Width >= 48) queue.Enqueue(right);
             }
             else
             {

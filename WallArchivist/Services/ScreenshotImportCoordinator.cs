@@ -5,6 +5,29 @@ namespace WallArchivist.Services;
 
 internal sealed record DecodedImageBuffer(byte[] BgraPixels, int Width, int Height);
 
+internal sealed record WorkshopCandidateFilter(
+    IReadOnlySet<string>? AllowedTypes = null,
+    long? MaxFileSizeBytes = null)
+{
+    public static WorkshopCandidateFilter Default { get; } = new(null, null);
+
+    public bool IsTypeExcluded(WorkshopRemoteItem item)
+    {
+        if (AllowedTypes is null || AllowedTypes.Count == 0) return false;
+        string? t = item.WallpaperType?.Trim();
+        if (string.IsNullOrEmpty(t)) return false; // unknown type stays visible rather than silently dropped
+        return !AllowedTypes.Contains(t);
+    }
+
+    public bool IsOverSizeLimit(WorkshopRemoteItem item) =>
+        MaxFileSizeBytes is { } limit && limit > 0 && item.FileSizeBytes > limit;
+
+    public bool Allows(WorkshopRemoteItem item) => !IsTypeExcluded(item) && !IsOverSizeLimit(item);
+
+    public string? SingleRequiredTypeTag =>
+        AllowedTypes is { Count: 1 } ? AllowedTypes.First() : null;
+}
+
 internal interface IWorkshopSearchGateway
 {
     Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedAsync(
@@ -128,6 +151,7 @@ internal sealed class ScreenshotImportCoordinator
     private readonly ConcurrentDictionary<ulong, CoverVisualProfile?> _previewProfileCache = new();
     private readonly SemaphoreSlim _previewDownloadGate = new(6);
     private readonly HashSet<ulong> _subscribedThisSession = new();
+    private WorkshopCandidateFilter _activeFilter = WorkshopCandidateFilter.Default;
     private int _batchCounter;
     private int _cardCounter;
 
@@ -138,6 +162,20 @@ internal sealed class ScreenshotImportCoordinator
 
     public IReadOnlyList<ScreenshotSourceCard> Cards => _cards;
     public int BatchCount => _batchCounter;
+    public WorkshopCandidateFilter ActiveFilter => _activeFilter;
+
+    public void SetFilter(WorkshopCandidateFilter filter)
+    {
+        _activeFilter = filter ?? WorkshopCandidateFilter.Default;
+        // Automatically deselect any item that violates the tightened type or file-size limit
+        foreach (var card in _cards)
+        {
+            if (card.SelectedCandidateId is not { } selId) continue;
+            var chosen = card.Candidates.FirstOrDefault(c => c.Item.Id == selId);
+            if (chosen is not null && !_activeFilter.Allows(chosen.Item))
+                card.SelectedCandidateId = null;
+        }
+    }
 
     public bool TryGetCachedPreviewBytes(ulong workshopId, out byte[]? bytes) =>
         _previewBytesCache.TryGetValue(workshopId, out bytes);
@@ -220,8 +258,9 @@ internal sealed class ScreenshotImportCoordinator
             card.SelectedCandidateId = null;
             return;
         }
-        // Only allow selecting an existing candidate in this source card's group (max 1 per group)
-        if (card.Candidates.Any(c => c.Item.Id == candidateId.Value))
+        // Only allow selecting an existing eligible candidate in this source card's group (max 1 per group)
+        var chosen = card.Candidates.FirstOrDefault(c => c.Item.Id == candidateId.Value);
+        if (chosen is not null && _activeFilter.Allows(chosen.Item))
             card.SelectedCandidateId = candidateId.Value;
     }
 
@@ -234,6 +273,7 @@ internal sealed class ScreenshotImportCoordinator
             var best = card.Candidates[0];
             if (best.Confidence != ScreenshotMatchConfidence.High) continue;
             if (IsInstalledOrSubscribed(best.Item)) continue;
+            if (!_activeFilter.Allows(best.Item)) continue;
             card.SelectedCandidateId = best.Item.Id;
             selected++;
         }
@@ -301,7 +341,7 @@ internal sealed class ScreenshotImportCoordinator
         long totalBytes = 0;
         foreach (var (id, item) in selectedItemById)
         {
-            if (IsInstalledOrSubscribed(item)) continue;
+            if (IsInstalledOrSubscribed(item) || !_activeFilter.Allows(item)) continue;
             willSubscribe.Add(id);
             totalBytes += Math.Max(0L, item.FileSizeBytes);
         }
@@ -536,16 +576,21 @@ internal sealed class ScreenshotImportCoordinator
             card.EffectiveQueryUsed = usedQuery ?? manualQuery;
             card.SearchState = ScreenshotCardSearchState.Completed;
 
-            // 5. Preserve an existing user-confirmed selection if still present in results;
-            //    otherwise ONLY pre-select a genuinely High-confidence, non-installed, non-subscribed match (max 1 per group).
-            if (card.SelectedCandidateId is { } existingSel && card.Candidates.Any(c => c.Item.Id == existingSel))
+            // 5. Preserve an existing user-confirmed selection if still present & allowed by active type/size filter;
+            //    otherwise ONLY pre-select a genuinely High-confidence, allowed, non-installed, non-subscribed match (max 1 per group).
+            var existingMatch = card.SelectedCandidateId is { } existingSel
+                ? card.Candidates.FirstOrDefault(c => c.Item.Id == existingSel)
+                : null;
+            if (existingMatch is not null && _activeFilter.Allows(existingMatch.Item))
             {
                 // Keep user's existing selection intact
             }
             else if (ranking.RecommendedCandidateId is { } recId)
             {
                 var recItem = card.Candidates.FirstOrDefault(c => c.Item.Id == recId)?.Item;
-                card.SelectedCandidateId = recItem is not null && !IsInstalledOrSubscribed(recItem) ? recId : null;
+                card.SelectedCandidateId = recItem is not null && !IsInstalledOrSubscribed(recItem) && _activeFilter.Allows(recItem)
+                    ? recId
+                    : null;
             }
             else
             {
