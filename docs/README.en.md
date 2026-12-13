@@ -16,7 +16,7 @@ Search and organize your local Wallpaper Engine subscriptions by work, character
 
 ## Community catalog
 
-Version 0.6.0 includes 178 works, 980 characters, 21 scenery categories and 1,638 Workshop ID assignments. Manual edits take priority over personal rules, which take priority over the community layer. At startup the app checks for a newer manifest. Choose **Update now** or **Rules & data → Check community catalog updates…** to fetch the catalog. You can also load a local file (with pre-apply library diff preview), restore the bundled version or disable this layer.
+Version 0.7.0 includes 178 works, 980 characters, 21 scenery categories and 1,638 Workshop ID assignments. Manual edits take priority over personal rules, which take priority over the community layer. At startup the app checks for a newer manifest. Choose **Update now** or **Rules & data → Check community catalog updates…** to fetch the catalog. You can also load a local file (with pre-apply library diff preview), restore the bundled version or disable this layer.
 
 Use **Rules & data → Share & contribute** to export a contribution. Check Workshop IDs, ratings, nickname and notes before sharing. Send a reviewed file to `wallarchivist@163.com`, open a [contribution issue](https://github.com/cloverprof/wallpaper-collection-manager/issues/new?template=community-classification.yml), or follow the [submission guide](Community-Classification.md) to create a PR.
 
@@ -34,7 +34,7 @@ Personal AI classifications survive removal. Reinstall the same Workshop ID to r
 | Find visually similar wallpapers and unsubscribe directly | **Rules & data → Compare similar wallpapers** (handles crops, zoom & brightness changes) |
 | Scan broken folders, missing previews, orphan config & top disk hogs | **Rules & data → Library health inspector…** (read-only scan; never deletes wallpaper files) |
 | Jump back to a saved path, age filter, and sort order | **Saved views** |
-| Batch paste Workshop links/collections or search by name & cover | **Workshop → Search & subscribe** |
+| Paste wallpaper-share screenshots to find matches, batch paste links/collections, or search by name | **Workshop → Search & subscribe** (`Ctrl+V` screenshot split, cover scoring, type & size caps, GIF previews, and unmatched AI collage export) |
 | Share curated wallpapers & classifications for one-click friend import | **Rules & data → Share & contribute → Export / Import wallpaper share pack…**, folder context menus |
 | Tag newly downloaded subscriptions or find missing characters | **Check subscriptions → Review tags**, **Filters → Missing character tags / Unclassified works only** |
 | Folder-aware multi-select batch actions & `Ctrl+Z` undo | **Multi-select** (add/remove tags, clear overrides, R-18, groups, sets, playlists), **Wallpaper sets** |
