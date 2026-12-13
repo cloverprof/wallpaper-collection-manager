@@ -1,6 +1,6 @@
 # WallArchivist AI classification protocol
 
-For automated assistants working with WallArchivist 0.5.0. The patch schema is still **version 1**. Human instructions are in [the illustrated tutorial](AI-Classification-Tutorial.md). The [community contribution format](Community-Classification.md) is separate.
+For automated assistants working with WallArchivist 0.6.0. The patch schema is still **version 1**. Human instructions are in [the illustrated tutorial](AI-Classification-Tutorial.md). The [community contribution format](Community-Classification.md) is separate.
 
 **Deliver one small JSON patch for the supplied scope.** Preserve existing identities, prefer verified aliases and skip unsupported claims. Leave installation and publishing to the user unless requested separately.
 
