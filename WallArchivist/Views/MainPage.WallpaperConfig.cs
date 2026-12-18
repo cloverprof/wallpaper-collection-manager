@@ -1,0 +1,288 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using WallArchivist.Services;
+using Windows.UI;
+
+namespace WallArchivist.Views;
+
+public sealed partial class MainPage
+{
+    private WallpaperConfigPanel? _wallpaperConfigPanel;
+    private WallpaperConfigWindow? _wallpaperConfigWindow;
+    private WallpaperConfigStore? _wallpaperConfigStore;
+    private IWallpaperService? _configWallpaperService;
+    private WallpaperInfo? _lastConfiguredWallpaper;
+    private bool _wallpaperConfigOpen;
+    private bool _isSidebarResizing;
+    private double _sidebarResizeStartX;
+    private double _sidebarResizeStartWidth;
+
+    private void InitializeWallpaperConfigHooks()
+    {
+        _configWallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
+        if (_configWallpaperService is not null)
+            _configWallpaperService.WallpaperSwitched += OnEngineWallpaperSwitchedForConfig;
+    }
+
+    private void ReleaseWallpaperConfigHooks()
+    {
+        if (_configWallpaperService is not null)
+            _configWallpaperService.WallpaperSwitched -= OnEngineWallpaperSwitchedForConfig;
+    }
+
+    internal void ShutdownWallpaperConfigWindow()
+    {
+        _wallpaperConfigWindow?.Shutdown();
+        _wallpaperConfigWindow = null;
+        _wallpaperConfigPanel?.Dispose();
+        _wallpaperConfigPanel = null;
+        _wallpaperConfigOpen = false;
+    }
+
+    private WallpaperConfigStore ConfigStore =>
+        _wallpaperConfigStore ??= (WallpaperConfigStore)(App.Current.Services.GetService(typeof(WallpaperConfigStore))
+            ?? new WallpaperConfigStore());
+
+    // Always create a panel scoped to its current host Window so WinUI XamlRoot/Island is never moved cross-window.
+    private WallpaperConfigPanel CreateFreshConfigPanel(bool isFloatingMode, Func<Window?> hostProvider)
+    {
+        _wallpaperConfigPanel?.Dispose();
+
+        var wallpaperService = (IWallpaperService)(App.Current.Services.GetService(typeof(IWallpaperService))
+            ?? throw new InvalidOperationException("IWallpaperService missing"));
+        var monitorService = (IMonitorService)(App.Current.Services.GetService(typeof(IMonitorService))
+            ?? throw new InvalidOperationException("IMonitorService missing"));
+
+        var panel = new WallpaperConfigPanel(wallpaperService, monitorService, ConfigStore, ViewModel);
+        panel.SetHostContext(isFloatingMode, hostProvider);
+        panel.SyncPreferencesToUi(ConfigStore.GetPreferences());
+        panel.RefreshMonitors();
+        panel.DockModeToggleRequested += ToggleWallpaperConfigDockMode;
+        panel.CloseRequested += CloseWallpaperConfig;
+        panel.OpacityChanged += opacity => _wallpaperConfigWindow?.SetOpacity(opacity);
+        panel.AutoCollapseChanged += enabled => _wallpaperConfigWindow?.SetAutoCollapse(enabled);
+        panel.AlwaysOnTopChanged += enabled => _wallpaperConfigWindow?.SetAlwaysOnTop(enabled);
+        panel.FollowSelectionChanged += enabled =>
+        {
+            var prefs = ConfigStore.GetPreferences();
+            prefs.FollowSelection = enabled;
+            ConfigStore.SavePreferences(prefs);
+        };
+
+        _wallpaperConfigPanel = panel;
+        return panel;
+    }
+
+    private WallpaperConfigWindow EnsureWallpaperConfigWindow()
+    {
+        if (_wallpaperConfigWindow is not null) return _wallpaperConfigWindow;
+        var win = new WallpaperConfigWindow(ConfigStore);
+        win.HiddenByUser += () =>
+        {
+            if (ConfigStore.GetPreferences().DisplayMode == WallpaperConfigDisplayMode.Floating)
+                _wallpaperConfigOpen = false;
+        };
+        _wallpaperConfigWindow = win;
+        return win;
+    }
+
+    internal async Task OpenWallpaperConfigAsync(WallpaperInfo wallpaper, int? monitorIndex = null)
+    {
+        _lastConfiguredWallpaper = wallpaper;
+        var prefs = ConfigStore.GetPreferences();
+        _wallpaperConfigOpen = true;
+
+        var panel = prefs.DisplayMode == WallpaperConfigDisplayMode.Sidebar
+            ? ShowConfigInSidebar(prefs.SidebarWidth)
+            : ShowConfigInFloatingWindow();
+
+        await panel.LoadWallpaperAsync(wallpaper, monitorIndex);
+    }
+
+    private async void WallpaperConfigButton_Click(object sender, RoutedEventArgs e)
+    {
+        await OpenCurrentWallpaperConfigAsync();
+    }
+
+    internal async Task OpenCurrentWallpaperConfigAsync()
+    {
+        var wallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
+        string? configPath = wallpaperService?.GetWallpaperEngineConfigPath();
+        string? activeFile = WallpaperConfigStore.ReadActiveWallpaperFile(configPath, 0);
+
+        WallpaperInfo? matched = FindWallpaperByEngineFile(activeFile)
+            ?? _lastConfiguredWallpaper
+            ?? ViewModel.AllWallpapersSnapshot.FirstOrDefault(w => !string.IsNullOrWhiteSpace(w.ProjectJsonPath) && File.Exists(w.ProjectJsonPath));
+
+        if (matched is not null)
+        {
+            await OpenWallpaperConfigAsync(matched, 0);
+            return;
+        }
+
+        var prefs = ConfigStore.GetPreferences();
+        _wallpaperConfigOpen = true;
+        if (prefs.DisplayMode == WallpaperConfigDisplayMode.Sidebar)
+            ShowConfigInSidebar(prefs.SidebarWidth);
+        else
+            ShowConfigInFloatingWindow();
+    }
+
+    private WallpaperInfo? FindWallpaperByEngineFile(string? engineFile)
+    {
+        if (string.IsNullOrWhiteSpace(engineFile)) return null;
+        string norm = WallpaperConfigSchema.NormalizeFileKey(engineFile);
+        string? activeDir = Path.GetDirectoryName(norm.Replace('/', Path.DirectorySeparatorChar));
+
+        foreach (var w in ViewModel.AllWallpapersSnapshot)
+        {
+            if (string.IsNullOrWhiteSpace(w.ProjectJsonPath)) continue;
+            string? dir = Path.GetDirectoryName(w.ProjectJsonPath);
+            if (activeDir is not null && dir is not null
+                && string.Equals(Path.TrimEndingDirectorySeparator(dir), Path.TrimEndingDirectorySeparator(activeDir), StringComparison.OrdinalIgnoreCase))
+            {
+                return w;
+            }
+        }
+
+        if (activeDir is not null)
+        {
+            string projectJson = Path.Combine(activeDir, "project.json");
+            if (File.Exists(projectJson))
+                return new WallpaperInfo { Title = Path.GetFileName(activeDir), ProjectJsonPath = projectJson };
+        }
+        return null;
+    }
+
+    private async void ToggleWallpaperConfigDockMode()
+    {
+        var currentWallpaper = _wallpaperConfigPanel?.CurrentWallpaper ?? _lastConfiguredWallpaper;
+        var prefs = ConfigStore.GetPreferences();
+        prefs.DisplayMode = prefs.DisplayMode == WallpaperConfigDisplayMode.Floating
+            ? WallpaperConfigDisplayMode.Sidebar
+            : WallpaperConfigDisplayMode.Floating;
+        ConfigStore.SavePreferences(prefs);
+
+        var panel = prefs.DisplayMode == WallpaperConfigDisplayMode.Sidebar
+            ? ShowConfigInSidebar(prefs.SidebarWidth)
+            : ShowConfigInFloatingWindow();
+
+        if (currentWallpaper is not null)
+            await panel.LoadWallpaperAsync(currentWallpaper);
+    }
+
+    private WallpaperConfigPanel ShowConfigInSidebar(int sidebarWidth)
+    {
+        if (_wallpaperConfigWindow is not null)
+        {
+            _wallpaperConfigWindow.DetachPanel();
+            _wallpaperConfigWindow.HideWindow();
+        }
+
+        bool reuse = _wallpaperConfigPanel is not null && ReferenceEquals(WallpaperConfigSidebarContent.Child, _wallpaperConfigPanel);
+        var panel = reuse ? _wallpaperConfigPanel! : CreateFreshConfigPanel(isFloatingMode: false, () => App.Current.MainWindow);
+        if (!reuse) WallpaperConfigSidebarContent.Child = panel;
+
+        WallpaperConfigSidebarHost.Width = Math.Clamp(sidebarWidth, 300, 560);
+        WallpaperConfigSidebarHost.Visibility = Visibility.Visible;
+        UpdateSidebarGlassBrush();
+        UpdateSidebarCaptionPadding();
+        return panel;
+    }
+
+    private WallpaperConfigPanel ShowConfigInFloatingWindow()
+    {
+        bool wasInSidebar = WallpaperConfigSidebarContent.Child is not null;
+        WallpaperConfigSidebarContent.Child = null;
+        WallpaperConfigSidebarHost.Visibility = Visibility.Collapsed;
+
+        var win = EnsureWallpaperConfigWindow();
+        bool reuse = !wasInSidebar && _wallpaperConfigPanel is not null && win.HasAttachedPanel(_wallpaperConfigPanel);
+        var panel = reuse ? _wallpaperConfigPanel! : CreateFreshConfigPanel(isFloatingMode: true, () => _wallpaperConfigWindow);
+        if (!reuse) win.AttachPanel(panel);
+
+        win.ShowAndFocus();
+        return panel;
+    }
+
+    private void CloseWallpaperConfig()
+    {
+        _wallpaperConfigOpen = false;
+        WallpaperConfigSidebarContent.Child = null;
+        WallpaperConfigSidebarHost.Visibility = Visibility.Collapsed;
+        _wallpaperConfigWindow?.DetachPanel();
+        _wallpaperConfigWindow?.HideWindow();
+        _wallpaperConfigPanel?.Dispose();
+        _wallpaperConfigPanel = null;
+    }
+
+    private void OnEngineWallpaperSwitchedForConfig(string projectJsonPath)
+    {
+        if (!_wallpaperConfigOpen || _wallpaperConfigPanel is null) return;
+        if (!ConfigStore.GetPreferences().FollowSelection) return;
+
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (!_wallpaperConfigOpen || _wallpaperConfigPanel is null) return;
+            var matched = ViewModel.AllWallpapersSnapshot.FirstOrDefault(w =>
+                string.Equals(w.ProjectJsonPath, projectJsonPath, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null && !Equals(_wallpaperConfigPanel.CurrentWallpaper, matched))
+            {
+                _lastConfiguredWallpaper = matched;
+                await _wallpaperConfigPanel.LoadWallpaperAsync(matched);
+            }
+        });
+    }
+
+    private void UpdateSidebarCaptionPadding()
+    {
+        if (WallpaperConfigSidebarContent is null) return;
+        bool hasCaptionButtons = App.Current.MainWindow.ExtendsContentIntoTitleBar && !App.Current.IsDockMode;
+        WallpaperConfigSidebarContent.Padding = new Thickness(0, hasCaptionButtons ? 44 : 0, 0, 0);
+    }
+
+    private void UpdateSidebarGlassBrush()
+    {
+        if (WallpaperConfigSidebarHost is null) return;
+        var theme = ThemeService.Active;
+        bool light = theme.Mode == ElementTheme.Light;
+        WallpaperConfigSidebarHost.Background = light
+            ? new SolidColorBrush(Color.FromArgb(205, 246, 248, 252))
+            : new SolidColorBrush(Color.FromArgb(195, 16, 20, 30));
+    }
+
+    private void ConfigSidebarSplitter_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        _isSidebarResizing = true;
+        _sidebarResizeStartX = e.GetCurrentPoint(this).Position.X;
+        _sidebarResizeStartWidth = WallpaperConfigSidebarHost.ActualWidth;
+        ConfigSidebarSplitter.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void ConfigSidebarSplitter_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isSidebarResizing) return;
+        double delta = _sidebarResizeStartX - e.GetCurrentPoint(this).Position.X;
+        WallpaperConfigSidebarHost.Width = Math.Clamp(_sidebarResizeStartWidth + delta, 300, 560);
+        e.Handled = true;
+    }
+
+    private void ConfigSidebarSplitter_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isSidebarResizing) return;
+        _isSidebarResizing = false;
+        ConfigSidebarSplitter.ReleasePointerCapture(e.Pointer);
+        var prefs = ConfigStore.GetPreferences();
+        prefs.SidebarWidth = (int)Math.Round(WallpaperConfigSidebarHost.ActualWidth);
+        ConfigStore.SavePreferences(prefs);
+        e.Handled = true;
+    }
+}

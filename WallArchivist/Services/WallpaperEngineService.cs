@@ -92,7 +92,11 @@ namespace WallArchivist.Services
             WallpaperScanCache? scanCache = null);
         event Action<string>? WallpaperSwitched;
         void SwitchWallpaper(string projectJsonPath, int monitorIndex = -1);
+        Task<bool> SwitchWallpaperAsync(string projectJsonPath, int monitorIndex = -1, string? propertiesJson = null, CancellationToken cancellationToken = default);
+        Task<bool> ApplyWallpaperPropertiesAsync(string propertiesJson, int monitorIndex = -1, CancellationToken cancellationToken = default);
+        Task<bool> SendControlCommandAsync(string command, int monitorIndex = -1, CancellationToken cancellationToken = default);
         string? GetWallpaperEnginePath();
+        string? GetWallpaperEngineConfigPath();
         void OpenWallpaperEngineMainWindow();
         Task OpenWallpaperConfigurationAsync(WallpaperInfo wallpaper);
     }
@@ -340,60 +344,195 @@ namespace WallArchivist.Services
             }
         }
 
+        public string? GetWallpaperEngineConfigPath()
+        {
+            string? exe = GetWallpaperEnginePath();
+            if (string.IsNullOrEmpty(exe)) return null;
+            string? dir = Path.GetDirectoryName(exe);
+            if (string.IsNullOrEmpty(dir)) return null;
+            string cfg = Path.Combine(dir, "config.json");
+            return File.Exists(cfg) ? cfg : null;
+        }
+
         public event Action<string>? WallpaperSwitched;
 
         public void SwitchWallpaper(string projectJsonPath, int monitorIndex = -1)
+        {
+            _ = SwitchWallpaperAsync(projectJsonPath, monitorIndex);
+        }
+
+        public async Task<bool> SwitchWallpaperAsync(
+            string projectJsonPath,
+            int monitorIndex = -1,
+            string? propertiesJson = null,
+            CancellationToken cancellationToken = default)
         {
             string? wallpaperEnginePath = GetWallpaperEnginePath();
             if (string.IsNullOrEmpty(wallpaperEnginePath))
             {
                 Console.WriteLine("Error: Could not find Wallpaper Engine executable.");
-                return;
+                return false;
             }
 
-            _ = Task.Run(() =>
+            try
             {
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = wallpaperEnginePath,
+                    WorkingDirectory = Path.GetDirectoryName(wallpaperEnginePath)!,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                startInfo.ArgumentList.Add("-control");
+                startInfo.ArgumentList.Add("openWallpaper");
+                startInfo.ArgumentList.Add("-file");
+                startInfo.ArgumentList.Add(projectJsonPath);
+                startInfo.ArgumentList.Add("-properties");
+                startInfo.ArgumentList.Add(string.IsNullOrWhiteSpace(propertiesJson)
+                    ? "{\"audioFocus\":false}"
+                    : $"RAW~({propertiesJson})~END");
+                if (monitorIndex >= 0)
+                {
+                    startInfo.ArgumentList.Add("-monitor");
+                    startInfo.ArgumentList.Add(monitorIndex.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+
+                using Process? process = Process.Start(startInfo);
+                if (process is null)
+                {
+                    Debug.WriteLine("Error starting Wallpaper Engine process.");
+                    return false;
+                }
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(10));
                 try
                 {
-                    ProcessStartInfo startInfo = new ProcessStartInfo
-                    {
-                        FileName = wallpaperEnginePath,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    startInfo.ArgumentList.Add("-control");
-                    startInfo.ArgumentList.Add("openWallpaper");
-                    startInfo.ArgumentList.Add("-file");
-                    startInfo.ArgumentList.Add(projectJsonPath);
-                    startInfo.ArgumentList.Add("-properties");
-                    startInfo.ArgumentList.Add("{\"audioFocus\":false}");
-                    if (monitorIndex >= 0)
-                    {
-                        startInfo.ArgumentList.Add("-monitor");
-                        startInfo.ArgumentList.Add(monitorIndex.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                    }
-
-                    using Process? process = Process.Start(startInfo);
-                    if (process is null)
-                    {
-                        Debug.WriteLine("Error starting Wallpaper Engine process.");
-                        return;
-                    }
-                    if (!process.WaitForExit(10_000))
-                    {
-                        Debug.WriteLine("Wallpaper Engine switch command timed out after 10s.");
-                    }
-                    else if (process.ExitCode != 0)
-                    {
-                        Debug.WriteLine($"Error switching wallpaper. Exit code: {process.ExitCode}");
-                    }
-                    else WallpaperSwitched?.Invoke(projectJsonPath);
+                    await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
                 }
-                catch (Exception ex)
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
-                    Console.WriteLine($"Error switching wallpaper: {ex.Message}");
+                    Debug.WriteLine("Wallpaper Engine switch command timed out after 10s.");
+                    return false;
                 }
-            });
+
+                if (process.ExitCode != 0)
+                {
+                    Debug.WriteLine($"Error switching wallpaper. Exit code: {process.ExitCode}");
+                    return false;
+                }
+
+                WallpaperSwitched?.Invoke(projectJsonPath);
+                return true;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Console.WriteLine($"Error switching wallpaper: {ex.Message}");
+                return false;
+            }
+        }
+
+        public async Task<bool> ApplyWallpaperPropertiesAsync(
+            string propertiesJson,
+            int monitorIndex = -1,
+            CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrWhiteSpace(propertiesJson)) return false;
+            string? wallpaperEnginePath = GetWallpaperEnginePath();
+            if (string.IsNullOrEmpty(wallpaperEnginePath)) return false;
+
+            try
+            {
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = wallpaperEnginePath,
+                    WorkingDirectory = Path.GetDirectoryName(wallpaperEnginePath)!,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                startInfo.ArgumentList.Add("-control");
+                startInfo.ArgumentList.Add("applyProperties");
+                startInfo.ArgumentList.Add("-properties");
+                startInfo.ArgumentList.Add($"RAW~({propertiesJson})~END");
+                if (monitorIndex >= 0)
+                {
+                    startInfo.ArgumentList.Add("-monitor");
+                    startInfo.ArgumentList.Add(monitorIndex.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+
+                using Process? process = Process.Start(startInfo);
+                if (process is null) return false;
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                try
+                {
+                    await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    Debug.WriteLine("Wallpaper Engine applyProperties timed out.");
+                    return false;
+                }
+                return process.ExitCode == 0;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Debug.WriteLine($"ApplyWallpaperPropertiesAsync failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static readonly HashSet<string> AllowedControlCommands = new(StringComparer.Ordinal)
+        {
+            "pause", "play", "stop", "mute", "unmute", "nextWallpaper", "closeWallpaper"
+        };
+
+        public async Task<bool> SendControlCommandAsync(
+            string command,
+            int monitorIndex = -1,
+            CancellationToken cancellationToken = default)
+        {
+            if (!AllowedControlCommands.Contains(command))
+                throw new ArgumentException($"Unsupported Wallpaper Engine control command: {command}", nameof(command));
+
+            string? wallpaperEnginePath = GetWallpaperEnginePath();
+            if (string.IsNullOrEmpty(wallpaperEnginePath)) return false;
+
+            try
+            {
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = wallpaperEnginePath,
+                    WorkingDirectory = Path.GetDirectoryName(wallpaperEnginePath)!,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                startInfo.ArgumentList.Add("-control");
+                startInfo.ArgumentList.Add(command);
+                if (monitorIndex >= 0 && command is "pause" or "play" or "stop" or "mute" or "unmute" or "closeWallpaper")
+                {
+                    startInfo.ArgumentList.Add("-monitor");
+                    startInfo.ArgumentList.Add(monitorIndex.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+
+                using Process? process = Process.Start(startInfo);
+                if (process is null) return false;
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                try
+                {
+                    await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    return false;
+                }
+                return process.ExitCode == 0;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Debug.WriteLine($"SendControlCommandAsync({command}) failed: {ex.Message}");
+                return false;
+            }
         }
 
         public async Task OpenWallpaperConfigurationAsync(WallpaperInfo wallpaper)

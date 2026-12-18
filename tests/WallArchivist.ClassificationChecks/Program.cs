@@ -13,6 +13,12 @@ if (args is ["--eval-similar", var evalJsonPath])
     return;
 }
 
+if (args is ["--bench-wpconfig", var benchWs, var benchWe])
+{
+    WallArchivist.ClassificationChecks.WallpaperConfigChecks.RunBenchmark(benchWs, benchWe);
+    return;
+}
+
 if (args is ["--steam-favorites-read-only", var favoritesEngine])
 {
     var favorites = await WorkshopSubscriptions.ReadFavoritesAsync(favoritesEngine, CancellationToken.None);
@@ -579,6 +585,7 @@ ChaosHardeningChecks.Run(Check);
 SecurityAuditChecks.Run(Check);
 SimilarWallpaperChecks.Run(Check);
 WallArchivist.ClassificationChecks.FeatureLogicChecks.Run(Check);
+WallArchivist.ClassificationChecks.WallpaperConfigChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");

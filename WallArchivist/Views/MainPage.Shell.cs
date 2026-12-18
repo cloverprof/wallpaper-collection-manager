@@ -551,5 +551,7 @@ public sealed partial class MainPage
         _lastScene = prefs.Scene;
         _lastFill = prefs.FillPreviews;
         UpdateToolbarLayout();
+        UpdateSidebarGlassBrush();
+        UpdateSidebarCaptionPadding();
     }
 }

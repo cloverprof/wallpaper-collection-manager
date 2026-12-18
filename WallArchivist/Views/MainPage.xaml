@@ -181,6 +181,13 @@
                                         <TextBlock Text="{StaticResource Text_Playlists}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
+                                <Button x:Name="WallpaperConfigButton" Style="{StaticResource NavButton}" Click="WallpaperConfigButton_Click"
+                                        AutomationProperties.Name="{StaticResource Text_WallpaperConfig}" ToolTipService.ToolTip="{StaticResource Text_ConfigureWallpaperSettingsDirectlyInWallArchivist}">
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <FontIcon Glyph="&#xE9E9;" FontSize="16" />
+                                        <TextBlock Text="{StaticResource Text_WallpaperConfig}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                                 <TextBlock x:Name="PlaybackStatusText" Margin="40,0,6,2" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" TextTrimming="CharacterEllipsis" Visibility="Collapsed"
                                            Tapped="PlaybackStatusText_Tapped" ContextRequested="PlaybackStatusText_ContextRequested" />
                             </StackPanel>
@@ -205,6 +212,11 @@
                     </Grid>
                 </SplitView.Pane>
                 <SplitView.Content>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
                     <Grid x:Name="Workspace">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -550,6 +562,20 @@
                             </StackPanel>
                         </Grid>
                         <Border x:Name="WallpaperSetsHost" Grid.Row="2" Visibility="Collapsed" />
+                    </Grid>
+                    <Grid x:Name="WallpaperConfigSidebarHost" Grid.Column="1" Width="360" Visibility="Collapsed"
+                          BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,0,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="5" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="ConfigSidebarSplitter" Background="Transparent"
+                                PointerPressed="ConfigSidebarSplitter_PointerPressed"
+                                PointerMoved="ConfigSidebarSplitter_PointerMoved"
+                                PointerReleased="ConfigSidebarSplitter_PointerReleased"
+                                PointerCanceled="ConfigSidebarSplitter_PointerReleased" />
+                        <Border x:Name="WallpaperConfigSidebarContent" Grid.Column="1" />
+                    </Grid>
                     </Grid>
                 </SplitView.Content>
             </SplitView>

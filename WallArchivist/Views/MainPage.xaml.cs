@@ -73,6 +73,7 @@ namespace WallArchivist.Views
             Loaded += MainPage_Loaded;
             Unloaded += MainPage_Unloaded;
             BuildUI();
+            InitializeWallpaperConfigHooks();
             UpdateClassificationNavigation();
         }
 
@@ -82,6 +83,7 @@ namespace WallArchivist.Views
             StopSilenceTimer();
             _searchDebounceTimer?.Stop();
             _coverTimer.Stop();
+            ReleaseWallpaperConfigHooks();
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
             App.Current.WindowModeChanging -= RememberGalleryPosition;
             App.Current.WindowModeChanged -= UpdateAfterWindowModeChange;
