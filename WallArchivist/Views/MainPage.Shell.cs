@@ -47,6 +47,8 @@ public sealed partial class MainPage
     private readonly KeyboardAccelerator _randomShortcut = new() { Key = VirtualKey.R, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
     private readonly KeyboardAccelerator _escapeShortcut = new() { Key = VirtualKey.Escape };
     private readonly KeyboardAccelerator _undoShortcut = new() { Key = VirtualKey.Z, Modifiers = VirtualKeyModifiers.Control };
+    private readonly KeyboardAccelerator _helpShortcut = new() { Key = VirtualKey.F1 };
+    private readonly KeyboardAccelerator _shortcutsSlashShortcut = new() { Key = (VirtualKey)191, Modifiers = VirtualKeyModifiers.Control };
     private readonly KeyboardAccelerator[] _savedViewShortcuts =
     [
         new() { Key = VirtualKey.Number1, Modifiers = VirtualKeyModifiers.Control },
@@ -169,6 +171,24 @@ public sealed partial class MainPage
             PerformUndo();
             args.Handled = true;
         };
+        async void OpenShortcutsFromAccelerator(KeyboardAcceleratorInvokedEventArgs args, bool allowInTextBox)
+        {
+            if (!NoModalPopup()) return;
+            if (!allowInTextBox && XamlRoot is { } r && FocusManager.GetFocusedElement(r) is DependencyObject focused
+                && FindParentOfType<TextBox>(focused) is not null)
+                return;
+            args.Handled = true;
+            try
+            {
+                await ShowKeyboardShortcutsDialogAsync();
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Record("ShortcutsAccelerator", ex);
+            }
+        }
+        _helpShortcut.Invoked += (_, args) => OpenShortcutsFromAccelerator(args, allowInTextBox: true);
+        _shortcutsSlashShortcut.Invoked += (_, args) => OpenShortcutsFromAccelerator(args, allowInTextBox: false);
         MainGrid.KeyboardAccelerators.Add(_searchShortcut);
         MainGrid.KeyboardAccelerators.Add(_searchAltShortcut);
         MainGrid.KeyboardAccelerators.Add(_upShortcut);
@@ -177,6 +197,8 @@ public sealed partial class MainPage
         MainGrid.KeyboardAccelerators.Add(_randomShortcut);
         MainGrid.KeyboardAccelerators.Add(_escapeShortcut);
         MainGrid.KeyboardAccelerators.Add(_undoShortcut);
+        MainGrid.KeyboardAccelerators.Add(_helpShortcut);
+        MainGrid.KeyboardAccelerators.Add(_shortcutsSlashShortcut);
         for (int i = 0; i < _savedViewShortcuts.Length; i++)
         {
             int slotIndex = i;
@@ -224,6 +246,8 @@ public sealed partial class MainPage
         _forwardShortcut.IsEnabled = Free(_forwardShortcut);
         _randomShortcut.IsEnabled = Free(_randomShortcut);
         _undoShortcut.IsEnabled = Free(_undoShortcut);
+        _helpShortcut.IsEnabled = Free(_helpShortcut);
+        _shortcutsSlashShortcut.IsEnabled = Free(_shortcutsSlashShortcut);
         foreach (var acc in _savedViewShortcuts) acc.IsEnabled = Free(acc);
         ToolTipService.SetToolTip(SearchBox, UiText.Get("支持多词空格、-排除词，以及 type:video / work: / is:unclassified / size:>100m / 工坊 ID")
             + (_searchShortcut.IsEnabled ? "  Ctrl+F / Ctrl+K" : ""));

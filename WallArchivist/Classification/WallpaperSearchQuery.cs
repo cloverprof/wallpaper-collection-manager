@@ -392,4 +392,29 @@ internal sealed class WallpaperSearchQuery
         bytes = (long)total;
         return true;
     }
+
+    public static string ToggleSyntaxToken(string currentText, string token)
+    {
+        string normalizedToken = token?.Trim() ?? "";
+        string trimmed = currentText?.Trim() ?? "";
+        if (normalizedToken.Length == 0) return trimmed;
+
+        var parts = trimmed.Length == 0
+            ? new List<string>()
+            : trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList();
+
+        if (normalizedToken.EndsWith(':'))
+        {
+            if (parts.Count > 0 && string.Equals(parts[^1], normalizedToken, StringComparison.OrdinalIgnoreCase))
+                return string.Join(" ", parts);
+            parts.Add(normalizedToken);
+            return string.Join(" ", parts);
+        }
+
+        int removed = parts.RemoveAll(p => string.Equals(p, normalizedToken, StringComparison.OrdinalIgnoreCase));
+        if (removed == 0)
+            parts.Add(normalizedToken);
+
+        return string.Join(" ", parts);
+    }
 }

@@ -18,6 +18,9 @@ public sealed partial class MainPage
         var manual = new MenuFlyoutItem { Text = UiText.Get("使用指南…"), Icon = new FontIcon { Glyph = "\uE82D" } };
         manual.Click += async (_, _) => await OpenUserGuideAsync();
         menu.Items.Add(manual);
+        var shortcuts = new MenuFlyoutItem { Text = UiText.Get("快捷键一览… (F1)"), Icon = new FontIcon { Glyph = "\uE765" } };
+        shortcuts.Click += async (_, _) => await ShowKeyboardShortcutsDialogAsync();
+        menu.Items.Add(shortcuts);
         menu.Items.Add(new MenuFlyoutSeparator());
         var languages = new MenuFlyoutSubItem { Text = UiText.Get("语言") };
         ToolTipService.SetToolTip(languages, UiText.Get("切换语言时会重新打开 WallArchivist。"));

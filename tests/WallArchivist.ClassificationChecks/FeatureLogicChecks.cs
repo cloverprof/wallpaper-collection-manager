@@ -15,6 +15,10 @@ internal static class FeatureLogicChecks
         CheckFilteredShuffleBag(check);
         CheckLibraryHealthScanner(check);
         CheckClassificationDiffPreview(check);
+        CheckSimilarIgnoreAndClassify(check);
+        CheckSavedViewUpgradeRoundTrip(check);
+        CheckReviewQueueBatchCompleteAndSetAllFolders(check);
+        CheckSearchSyntaxTokenToggle(check);
         Console.WriteLine("Feature logic checks passed.");
     }
 
@@ -332,5 +336,98 @@ internal static class FeatureLogicChecks
         var diffReplaceLoss = ClassificationDiffPreview.ComputeImpact(inputs, after, before);
         check(diffReplaceLoss.LostCount == 1 && diffReplaceLoss.GainedCount == 0,
             "Diff preview flags local wallpapers losing tags under destructive replace");
+    }
+
+    private static void CheckSimilarIgnoreAndClassify(Action<bool, string> check)
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"wallarch-sim-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string k1 = SimilarIgnoreStore.MakePairKey("B", "a");
+            string k2 = SimilarIgnoreStore.MakePairKey("a", "b");
+            check(k1 == "a||b" && k1 == k2, "SimilarIgnoreStore canonicalizes pair keys symmetrically");
+
+            SimilarIgnoreStore.Save(tempDir, [k1, "invalid", k2]);
+            var loaded = SimilarIgnoreStore.Load(tempDir);
+            check(loaded.Count == 1 && loaded.Contains("a||b"), "SimilarIgnoreStore saves and loads normalized pairs");
+
+            static byte[] MakePattern(bool horizontal)
+            {
+                byte[] bgra = new byte[32 * 32 * 4];
+                for (int y = 0; y < 32; y++)
+                    for (int x = 0; x < 32; x++)
+                    {
+                        int i = (y * 32 + x) * 4;
+                        byte v = (byte)(horizontal ? x * 8 : (31 - y) * 8);
+                        bgra[i] = horizontal ? v : (byte)40;
+                        bgra[i + 1] = horizontal ? (byte)60 : v;
+                        bgra[i + 2] = horizontal ? (byte)(255 - v) : (byte)200;
+                        bgra[i + 3] = 255;
+                    }
+                return bgra;
+            }
+
+            var sigA = SimilarWallpaperMatcher.CreateSignature(MakePattern(true), 32, 32, 16d / 9d);
+            var sigB = SimilarWallpaperMatcher.CreateSignature(MakePattern(false), 32, 32, 16d / 9d);
+            check(sigA is not null && sigB is not null
+                && SimilarWallpaperMatcher.ClassifyMatch(sigA, sigA) == SimilarMatchKind.FullFrame
+                && SimilarWallpaperMatcher.ClassifyMatch(sigA, sigB) == SimilarMatchKind.None,
+                "SimilarWallpaperMatcher classifies identical signatures as FullFrame and orthogonal patterns as None");
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private static void CheckSavedViewUpgradeRoundTrip(Action<bool, string> check)
+    {
+        var raw = new SavedGalleryView("  Pinned Video  ", [], new(), 0, false, "type:video", "", true, true, [],
+            WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Questionable, UnclassifiedOnly: true, Pinned: true);
+        var normalized = SavedGalleryView.Normalize([raw]);
+        check(normalized.Length == 1
+            && normalized[0].Name == "Pinned Video"
+            && normalized[0].UnclassifiedOnly
+            && normalized[0].Pinned
+            && normalized[0].GetAgeRatings() == (WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Questionable),
+            "SavedGalleryView preserves Pinned, UnclassifiedOnly, and AgeRatings flags through normalization");
+    }
+
+    private static void CheckReviewQueueBatchCompleteAndSetAllFolders(Action<bool, string> check)
+    {
+        var q = ClassificationReviewQueue.Baseline(["1"])
+            .Observe(["1", "2", "3", "4"], id => (id, []), DateTimeOffset.UtcNow);
+        var completed = q.Complete(["2", "3"]);
+        check(q.Pending.Count == 3
+            && completed.Pending.Count == 1
+            && completed.Pending.ContainsKey("4"),
+            "ClassificationReviewQueue.Complete removes multiple pending reviews in one batch");
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"wallarch-sets-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var store = new WallpaperSetStore(tempDir);
+            store.Load();
+            Guid rootId = store.CreateFolder(null, "Root");
+            store.CreateFolder(rootId, "Child");
+            check(store.AllFolders.Count == 2, "WallpaperSetStore.AllFolders tracks created folders");
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private static void CheckSearchSyntaxTokenToggle(Action<bool, string> check)
+    {
+        check(WallpaperSearchQuery.ToggleSyntaxToken("", "type:video") == "type:video"
+            && WallpaperSearchQuery.ToggleSyntaxToken("type:video", "type:video") == ""
+            && WallpaperSearchQuery.ToggleSyntaxToken("原神 type:video", "type:video") == "原神"
+            && WallpaperSearchQuery.ToggleSyntaxToken("原神", "-r18") == "原神 -r18"
+            && WallpaperSearchQuery.ToggleSyntaxToken("原神", "work:") == "原神 work:"
+            && WallpaperSearchQuery.ToggleSyntaxToken("原神 work:", "work:") == "原神 work:",
+            "WallpaperSearchQuery.ToggleSyntaxToken inserts, removes, and preserves tokens accurately");
     }
 }
