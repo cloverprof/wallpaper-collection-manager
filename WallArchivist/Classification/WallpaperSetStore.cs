@@ -19,6 +19,7 @@ internal sealed class WallpaperSetStore(string directory)
     private static readonly StringComparer NameComparer = StringComparer.OrdinalIgnoreCase;
     private readonly string _path = Path.Combine(directory, FileName);
     private Dictionary<Guid, WallpaperSetFolder> _folders = [];
+    public IReadOnlyCollection<WallpaperSetFolder> AllFolders => _folders.Values;
 
     public void Load()
     {

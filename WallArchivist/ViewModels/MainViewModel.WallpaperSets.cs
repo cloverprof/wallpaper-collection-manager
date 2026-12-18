@@ -13,6 +13,57 @@ public partial class MainViewModel
     internal static WallpaperSetItem ToWallpaperSetItem(WallpaperInfo wallpaper) =>
         new(ClassificationFolderCover.IdentityOf(wallpaper)!, WallpaperSetTitle(wallpaper));
 
+    internal Dictionary<string, List<string>> BuildWallpaperReferenceLookup()
+    {
+        var map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
+        void AddRef(string? key, string label)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return;
+            if (!map.TryGetValue(key, out var list)) map[key] = list = [];
+            if (!list.Contains(label, StringComparer.Ordinal)) list.Add(label);
+        }
+
+        try
+        {
+            var sets = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
+            sets.Load();
+            foreach (var folder in sets.AllFolders)
+            {
+                string label = UiText.Format($"壁纸集「{folder.Name}」");
+                foreach (var item in folder.Wallpapers)
+                    AddRef(item.Key, label);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Failed loading wallpaper sets for reference lookup: {ex.Message}");
+        }
+
+        foreach (var (playlistName, items) in _playlistContents)
+        {
+            string label = UiText.Format($"播放列表「{playlistName}」");
+            foreach (var wp in items)
+            {
+                if (ClassificationFolderCover.IdentityOf(wp) is { } id)
+                    AddRef(id, label);
+                if (!string.IsNullOrWhiteSpace(wp.ProjectJsonPath))
+                    AddRef(wp.ProjectJsonPath, label);
+            }
+        }
+        return map;
+    }
+
+    internal static string[] ReferencesForWallpaper(WallpaperInfo wallpaper, IReadOnlyDictionary<string, List<string>> lookup)
+    {
+        var hits = new List<string>();
+        if (ClassificationFolderCover.IdentityOf(wallpaper) is { } id && lookup.TryGetValue(id, out var byId))
+            hits.AddRange(byId);
+        if (!string.IsNullOrWhiteSpace(wallpaper.ProjectJsonPath) && lookup.TryGetValue(wallpaper.ProjectJsonPath, out var byPath))
+            hits.AddRange(byPath);
+        return hits.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
     internal IEnumerable<WallpaperInfo> SearchWallpaperSetLibrary(IEnumerable<WallpaperInfo> source, string query)
     {
         query = query.Trim();

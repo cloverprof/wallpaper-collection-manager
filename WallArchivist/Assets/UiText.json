@@ -1901,6 +1901,22 @@
     "已切换视图": "Switched view",
     "快捷键：Ctrl+{0}": "Shortcut: Ctrl+{0}",
     "路径：{0}": "Path: {0}",
-    "目录根层": "Root folder"
+    "目录根层": "Root folder",
+    "已忽略 {0:N0} 对": "Ignored {0:N0} pair(s)",
+    "并非相似": "Not similar",
+    "将当前分组标记为“并非相似”，之后扫描将不再归为一组。": "Mark this group as not similar so future scans will skip these pairs.",
+    "重置忽略": "Reset ignored",
+    "清空所有已忽略的“并非相似”配对记录": "Clear all ignored similarity pair records",
+    "已清空忽略记录": "Ignored pairs cleared",
+    "已引用：{0}": "Referenced by: {0}",
+    "这张壁纸正被以下列表引用：": "This wallpaper is currently referenced by:",
+    "退订后这些列表中的条目将失效，确定继续退订吗？": "Unsubscribing will leave broken entries in these lists. Continue?",
+    "确认退订被引用的壁纸": "Confirm unsubscribe of referenced wallpaper",
+    "继续退订": "Unsubscribe anyway",
+    "整图相似": "Full-frame match",
+    "裁切或黑边相似": "Cropped or letterboxed",
+    "混合匹配": "Mixed match",
+    "壁纸集「{0}」": "Set “{0}”",
+    "播放列表「{0}」": "Playlist “{0}”"
   }
 }

@@ -1,41 +1,66 @@
 using System.IO;
-using System.Numerics;
 using System.Runtime.InteropServices;
+using WallArchivist.Classification;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
 
 namespace WallArchivist.Services;
 
-internal sealed record SimilarWallpaper(WallpaperInfo Wallpaper, long? FolderBytes);
-internal sealed record SimilarWallpaperScan(int Compared, int Total, SimilarWallpaper[][] Groups);
+internal enum SimilarGroupMatchSummary
+{
+    FullFrame = 0,
+    CroppedOrFramed = 1,
+    Mixed = 2
+}
+
+internal sealed record SimilarWallpaper(WallpaperInfo Wallpaper, long? FolderBytes, int PreviewWidth = 0, int PreviewHeight = 0);
+internal sealed record SimilarWallpaperGroup(SimilarWallpaper[] Members, SimilarGroupMatchSummary MatchSummary);
+internal sealed record SimilarWallpaperScan(int Compared, int Total, SimilarWallpaperGroup[] Groups, int IgnoredPairCount = 0);
 
 internal static class SimilarWallpaperScanner
 {
     public static Task<SimilarWallpaperScan> ScanAsync(IReadOnlyList<WallpaperInfo> scope, IProgress<int>? progress,
-        CancellationToken cancellation) => Task.Run(async () =>
+        CancellationToken cancellation, IReadOnlySet<string>? ignoredPairs = null) => Task.Run(async () =>
     {
         var wallpapers = scope.DistinctBy(WorkshopWallpaperReference.ForWallpaper, StringComparer.OrdinalIgnoreCase).ToArray();
+        var refs = wallpapers.Select(WorkshopWallpaperReference.ForWallpaper).ToArray();
         var signatures = new WallpaperVisualSignature?[wallpapers.Length];
+        var widths = new int[wallpapers.Length];
+        var heights = new int[wallpapers.Length];
         var options = new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellation };
         int processed = 0;
         await Parallel.ForEachAsync(Enumerable.Range(0, wallpapers.Length), options, async (index, token) =>
         {
-            signatures[index] = await ReadSignatureAsync(wallpapers[index].PreviewPath, token);
+            var (sig, width, height) = await ReadSignatureAsync(wallpapers[index].PreviewPath, token);
+            signatures[index] = sig;
+            widths[index] = width;
+            heights[index] = height;
             int done = Interlocked.Increment(ref processed);
             if (done % 10 == 0 || done == wallpapers.Length) progress?.Report(done);
         });
 
         // Connected-component clustering via Union-Find so groups are order-independent
         var parent = Enumerable.Range(0, wallpapers.Length).ToArray();
+        var hasFullFrame = new bool[wallpapers.Length];
+        var hasCropped = new bool[wallpapers.Length];
         int Find(int x)
         {
             while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
             return x;
         }
-        void Union(int a, int b)
+        void Union(int a, int b, SimilarMatchKind kind)
         {
             int ra = Find(a), rb = Find(b);
-            if (ra != rb) parent[Math.Max(ra, rb)] = Math.Min(ra, rb);
+            int target = Math.Min(ra, rb);
+            if (ra != rb)
+            {
+                int other = Math.Max(ra, rb);
+                parent[other] = target;
+                hasFullFrame[target] |= hasFullFrame[other];
+                hasCropped[target] |= hasCropped[other];
+            }
+            if (kind == SimilarMatchKind.FullFrame) hasFullFrame[target] = true;
+            else if (kind == SimilarMatchKind.CroppedOrFramed) hasCropped[target] = true;
         }
 
         for (int i = 0; i < wallpapers.Length; i++)
@@ -44,8 +69,13 @@ internal static class SimilarWallpaperScanner
             if (signatures[i] is not { } reference) continue;
             for (int j = i + 1; j < wallpapers.Length; j++)
             {
-                if (signatures[j] is { } candidate && SimilarWallpaperMatcher.IsSimilar(reference, candidate))
-                    Union(i, j);
+                if (signatures[j] is not { } candidate) continue;
+                if (ignoredPairs is { Count: > 0 }
+                    && ignoredPairs.Contains(SimilarIgnoreStore.MakePairKey(refs[i], refs[j])))
+                    continue;
+                var kind = SimilarWallpaperMatcher.ClassifyMatch(reference, candidate);
+                if (kind != SimilarMatchKind.None)
+                    Union(i, j, kind);
             }
         }
 
@@ -58,26 +88,42 @@ internal static class SimilarWallpaperScanner
             list.Add(i);
         }
 
-        var groups = new List<SimilarWallpaper[]>();
-        foreach (var members in buckets.Values)
+        var groups = new List<SimilarWallpaperGroup>();
+        foreach (var (root, members) in buckets)
         {
             if (members.Count < 2) continue;
             cancellation.ThrowIfCancellationRequested();
-            groups.Add(members.Select(index => new SimilarWallpaper(wallpapers[index],
-                FolderSize(wallpapers[index], cancellation))).ToArray());
+            var summary = hasFullFrame[root] && hasCropped[root]
+                ? SimilarGroupMatchSummary.Mixed
+                : hasCropped[root]
+                    ? SimilarGroupMatchSummary.CroppedOrFramed
+                    : SimilarGroupMatchSummary.FullFrame;
+            groups.Add(new SimilarWallpaperGroup(
+                members.Select(index => new SimilarWallpaper(
+                    wallpapers[index],
+                    FolderSize(wallpapers[index], cancellation),
+                    widths[index],
+                    heights[index])).ToArray(),
+                summary));
         }
-        return new SimilarWallpaperScan(signatures.Count(signature => signature is not null), wallpapers.Length, groups.ToArray());
+        return new SimilarWallpaperScan(
+            signatures.Count(signature => signature is not null),
+            wallpapers.Length,
+            groups.ToArray(),
+            ignoredPairs?.Count ?? 0);
     }, cancellation);
 
-    private static async Task<WallpaperVisualSignature?> ReadSignatureAsync(string? path, CancellationToken cancellation)
+    private static async Task<(WallpaperVisualSignature? Signature, int Width, int Height)> ReadSignatureAsync(string? path, CancellationToken cancellation)
     {
-        if (string.IsNullOrEmpty(path)) return null;
+        if (string.IsNullOrEmpty(path)) return (null, 0, 0);
         try
         {
             var file = await StorageFile.GetFileFromPathAsync(path);
             using var stream = await file.OpenReadAsync();
             var decoder = await BitmapDecoder.CreateAsync(stream);
-            if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return null;
+            if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return (null, 0, 0);
+            int width = (int)decoder.PixelWidth;
+            int height = (int)decoder.PixelHeight;
 
             uint count = decoder.FrameCount;
             uint[] frames = count > 1 ? [0, 1, count / 8, count / 4, count / 2, count - 1] : [0];
@@ -99,7 +145,7 @@ internal static class SimilarWallpaperScanner
                     SimilarWallpaperMatcher.SampleSize,
                     SimilarWallpaperMatcher.SampleSize,
                     frame.PixelWidth / (double)frame.PixelHeight);
-                if (signature is not null) return signature;
+                if (signature is not null) return (signature, width, height);
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException
@@ -107,7 +153,7 @@ internal static class SimilarWallpaperScanner
         {
             System.Diagnostics.Debug.WriteLine($"Could not compare wallpaper preview: {error.Message}");
         }
-        return null;
+        return (null, 0, 0);
     }
 
     private static long? FolderSize(WallpaperInfo wallpaper, CancellationToken cancellation)
@@ -120,7 +166,7 @@ internal static class SimilarWallpaperScanner
             {
                 RecurseSubdirectories = true,
                 IgnoreInaccessible = true,
-                AttributesToSkip = System.IO.FileAttributes.ReparsePoint
+                AttributesToSkip = FileAttributes.ReparsePoint
             };
             long size = 0;
             foreach (string file in Directory.EnumerateFiles(directory, "*", options))

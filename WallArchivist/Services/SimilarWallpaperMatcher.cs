@@ -54,6 +54,13 @@ internal sealed class WallpaperVisualSignature
     }
 }
 
+internal enum SimilarMatchKind
+{
+    None = 0,
+    FullFrame = 1,
+    CroppedOrFramed = 2
+}
+
 internal static class SimilarWallpaperMatcher
 {
     internal const int SampleSize = 32;
@@ -239,10 +246,13 @@ internal static class SimilarWallpaperMatcher
             luma32, normLuma16, normPatch10, cb16, cr16, cb8, cr8, std16);
     }
 
-    internal static bool IsSimilar(WallpaperVisualSignature left, WallpaperVisualSignature right)
+    internal static bool IsSimilar(WallpaperVisualSignature left, WallpaperVisualSignature right) =>
+        ClassifyMatch(left, right) != SimilarMatchKind.None;
+
+    internal static SimilarMatchKind ClassifyMatch(WallpaperVisualSignature left, WallpaperVisualSignature right)
     {
         double aspectRatio = Math.Max(left.ContentAspect, right.ContentAspect) / Math.Min(left.ContentAspect, right.ContentAspect);
-        if (aspectRatio > 1.95) return false;
+        if (aspectRatio > 1.95) return SimilarMatchKind.None;
 
         int hamming = BitOperations.PopCount(left.Across ^ right.Across)
             + BitOperations.PopCount(left.Down ^ right.Down);
@@ -255,24 +265,24 @@ internal static class SimilarWallpaperMatcher
             {
                 float chroma8 = ComputeChromaDistance(left.Cb8, left.Cr8, right.Cb8, right.Cr8);
                 if (hamming <= 14 && ncc16 >= 0.84f && chroma8 <= 28f)
-                    return true;
+                    return SimilarMatchKind.FullFrame;
                 if (ncc16 >= 0.89f && hamming <= 30 && chroma8 <= 26f)
-                    return true;
+                    return SimilarMatchKind.FullFrame;
                 if (ncc16 >= 0.94f && hamming <= 22 && chroma8 <= 34f)
-                    return true;
+                    return SimilarMatchKind.FullFrame;
             }
         }
 
         // Fast global chroma pre-gate before crop/zoom/pan sub-window search
         if (MathF.Abs(left.MeanCb - right.MeanCb) + MathF.Abs(left.MeanCr - right.MeanCr) > 36f)
-            return false;
+            return SimilarMatchKind.None;
 
         // Tier 2: High-res (32x32 -> 10x10 with 5x5 coarse early-reject) crop / zoom / pan sub-window search
         if (MatchesAsCroppedSubwindow(outer: left, inner: right, aspectRatio)
             || MatchesAsCroppedSubwindow(outer: right, inner: left, aspectRatio))
-            return true;
+            return SimilarMatchKind.CroppedOrFramed;
 
-        return false;
+        return SimilarMatchKind.None;
     }
 
     private static bool MatchesAsCroppedSubwindow(WallpaperVisualSignature outer, WallpaperVisualSignature inner, double aspectRatio)
