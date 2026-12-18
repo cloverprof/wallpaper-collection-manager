@@ -39,6 +39,7 @@ public sealed class ImageCacheService : IImageCacheService
 
     private AppearanceSettings _limits = new();
     private readonly Dictionary<string, Thumbnail> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Task<ImageSource?>> _inflightGifDecodes = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<string> _lruOrder = new();
     private readonly ConditionalWeakTable<ImageSource, NativePressureToken> _pressure = new();
     private readonly SemaphoreSlim _gifDecodeSlots = new(4);
@@ -60,6 +61,7 @@ public sealed class ImageCacheService : IImageCacheService
         _previewGeneration++;
         _cache.Clear();
         _lruOrder.Clear();
+        lock (_inflightGifDecodes) _inflightGifDecodes.Clear();
     }
 
     public void ReleaseClearedResources()
@@ -160,7 +162,54 @@ public sealed class ImageCacheService : IImageCacheService
         if (!IsGifPath(fullPath)) return Task.FromResult<ImageSource?>(null);
 
         int generation = _previewGeneration;
-        return DecodeSingleGifFrameAsync(fullPath, generation, cancellationToken);
+        Task<ImageSource?> shared;
+        lock (_inflightGifDecodes)
+        {
+            if (!_inflightGifDecodes.TryGetValue(fullPath, out shared!))
+            {
+                shared = RunSharedGifDecodeAsync(fullPath, generation);
+                if (!shared.IsCompleted)
+                    _inflightGifDecodes[fullPath] = shared;
+            }
+        }
+        return cancellationToken.CanBeCanceled
+            ? AwaitWithCancellationAsync(shared, cancellationToken)
+            : shared;
+    }
+
+    private async Task<ImageSource?> RunSharedGifDecodeAsync(string fullPath, int generation)
+    {
+        Task<ImageSource?>? self = null;
+        try
+        {
+            await Task.Yield();
+            lock (_inflightGifDecodes) _inflightGifDecodes.TryGetValue(fullPath, out self);
+            return await DecodeSingleGifFrameAsync(fullPath, generation, CancellationToken.None);
+        }
+        finally
+        {
+            lock (_inflightGifDecodes)
+            {
+                if (self is not null
+                    && _inflightGifDecodes.TryGetValue(fullPath, out var current)
+                    && ReferenceEquals(current, self))
+                {
+                    _inflightGifDecodes.Remove(fullPath);
+                }
+            }
+        }
+    }
+
+    private static async Task<ImageSource?> AwaitWithCancellationAsync(Task<ImageSource?> shared, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await shared.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     private async Task<ImageSource?> DecodeSingleGifFrameAsync(string fullPath, int generation, CancellationToken cancellationToken)

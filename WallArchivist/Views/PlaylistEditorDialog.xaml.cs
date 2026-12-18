@@ -411,7 +411,7 @@ namespace WallArchivist.Views
                         ? UiText.Format($" · 显示器 {_viewModel.SelectedMonitorIndex + 1}")
                         : "";
                     PlaybackStatusText.Text = UiText.Format($"正在播放: {_viewModel.CurrentPlayingPlaylist} (间隔: {_viewModel.PlayInterval}秒)") + monitorPart;
-                    PlaybackStatusText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Green);
+                    PlaybackStatusText.Foreground = ThemeService.Brush("PrimaryBrush");
                     StopPlaybackButton.IsEnabled = true;
                 }
                 else

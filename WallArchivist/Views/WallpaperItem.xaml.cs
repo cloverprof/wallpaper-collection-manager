@@ -184,7 +184,7 @@ public sealed partial class WallpaperItem : UserControl
         {
             if (_imageCache is null) return;
             var thumbnail = await _imageCache.GetThumbnailAsync(path, cts.Token);
-            if (generation != _previewGeneration || cts.IsCancellationRequested || _imageCache.IsPaused) return;
+            if (!IsLoaded || generation != _previewGeneration || cts.IsCancellationRequested || _imageCache.IsPaused) return;
             if (thumbnail is not null)
             {
                 PreviewImage.Source = thumbnail;
