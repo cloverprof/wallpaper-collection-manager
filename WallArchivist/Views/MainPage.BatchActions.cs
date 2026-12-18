@@ -30,6 +30,37 @@ public sealed partial class MainPage
 
         var menu = new MenuFlyout();
 
+        if (_showingPendingReviews && ViewModel.CanReviewClassification)
+        {
+            int pendingCount = selected.Count(w => ViewModel.ReviewRevisionOf(w) is not null);
+            if (pendingCount > 0)
+            {
+                var confirmPending = new MenuFlyoutItem
+                {
+                    Text = UiText.Format($"确认所选待确认标签（{pendingCount:N0}）"),
+                    Icon = new SymbolIcon(Symbol.Accept)
+                };
+                confirmPending.Click += (_, _) =>
+                {
+                    try
+                    {
+                        int confirmed = ViewModel.ConfirmPendingReviewsBatch(selected);
+                        if (confirmed > 0)
+                        {
+                            UpdateUI();
+                            ShowToastNotification(UiText.Get("已确认待确认标签"), UiText.Format($"已按当前结果确认 {confirmed:N0} 张壁纸。"));
+                        }
+                    }
+                    catch (Exception error) when (IsClassificationError(error) || error is InvalidOperationException)
+                    {
+                        ShowToastNotification(UiText.Get("确认批量通过"), error.Message);
+                    }
+                };
+                menu.Items.Add(confirmPending);
+                menu.Items.Add(new MenuFlyoutSeparator());
+            }
+        }
+
         var addTags = new MenuFlyoutItem
         {
             Text = UiText.Get("批量补标签"),

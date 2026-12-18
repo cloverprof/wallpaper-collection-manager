@@ -1009,7 +1009,10 @@ namespace WallArchivist.Views
                 {
                     if (ViewModel.IsPlaying && !string.IsNullOrEmpty(ViewModel.CurrentPlayingPlaylist))
                     {
-                        _playbackStatusText.Text = UiText.Format($"正在播放: {ViewModel.CurrentPlayingPlaylist}");
+                        string monitorSuffix = ViewModel.SelectedMonitorIndex >= 0
+                            ? UiText.Format($" · 显示器 {ViewModel.SelectedMonitorIndex + 1}")
+                            : "";
+                        _playbackStatusText.Text = UiText.Format($"正在播放: {ViewModel.CurrentPlayingPlaylist}") + monitorSuffix;
                         _playbackStatusText.Visibility = Visibility.Visible;
                         _playbackStatusText.Foreground = ThemeService.Brush("PrimaryBrush");
                     }

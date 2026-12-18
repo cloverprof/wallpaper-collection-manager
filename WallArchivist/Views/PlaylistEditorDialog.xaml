@@ -33,7 +33,7 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <TextBlock Grid.Row="0" Text="{StaticResource Text_PlaylistContents}" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,0,0,8" />
-            <ListView x:Name="PlaylistListView" Grid.Row="1" CanReorderItems="True" AllowDrop="True" ReorderMode="Enabled" MaxHeight="300" ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <ListView x:Name="PlaylistListView" Grid.Row="1" CanReorderItems="True" AllowDrop="True" ReorderMode="Enabled" MaxHeight="260" MinHeight="64" ScrollViewer.VerticalScrollBarVisibility="Auto">
                 <ListView.ItemTemplate>
                     <DataTemplate>
                         <Grid Padding="8">
@@ -48,11 +48,14 @@
                     </DataTemplate>
                 </ListView.ItemTemplate>
             </ListView>
+            <TextBlock x:Name="PlaylistEmptyHint" Grid.Row="1" VerticalAlignment="Center" Margin="4,8" TextWrapping="Wrap"
+                       Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12" Visibility="Collapsed" IsHitTestVisible="False" />
         </Grid>
 
         <!-- 定时策略设置 -->
         <Grid>
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -101,6 +104,16 @@
                     <ComboBoxItem Content="{StaticResource Text_InOrder}" Tag="Sequential" />
                     <ComboBoxItem Content="{StaticResource Text_Shuffle}" Tag="Random" />
                 </ComboBox>
+            </Grid>
+
+            <!-- 目标显示器 -->
+            <Grid Grid.Row="4" Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{StaticResource Text_TargetMonitor}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ComboBox x:Name="MonitorComboBox" Grid.Column="1" HorizontalAlignment="Stretch" />
             </Grid>
         </Grid>
 

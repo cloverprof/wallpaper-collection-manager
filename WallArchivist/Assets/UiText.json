@@ -193,7 +193,10 @@
     "Text_SearchCurrentWallpaperSet": "搜索当前壁纸集…",
     "Text_SortWallpaperSet": "壁纸集排序",
     "Text_WallpaperSetAgeFilter": "壁纸集年龄分级筛选",
-    "Text_WallpaperSetRandomPlayTip": "左键随机换一张；右键将当前壁纸集播成临时轮播。"
+    "Text_WallpaperSetRandomPlayTip": "左键随机换一张；右键将当前壁纸集播成临时轮播。",
+    "Text_ConfirmAllVisiblePending": "全部按当前结果确认",
+    "Text_ConfirmAllVisiblePendingTip": "一次性按当前标签建议确认列表里显示的全部待确认壁纸。",
+    "Text_TargetMonitor": "目标显示器："
   },
   "English": {
     "\n\n将跳过 {0:N0} 张本地壁纸。": "\n\nLocal wallpapers to skip: {0:N0}.",
@@ -1934,6 +1937,20 @@
     "直接播此壁纸集": "Play this set as slideshow",
     "当前壁纸集没有可切换的壁纸。": "No playable wallpapers in this set.",
     "已按壁纸集「{0}」开始临时轮播（{1:N0} 张）。": "Started temporary slideshow from set “{0}” ({1:N0} wallpapers).",
-    "没有匹配当前搜索或分级的项目。": "No items match the current search or age rating filter."
+    "没有匹配当前搜索或分级的项目。": "No items match the current search or age rating filter.",
+    "全部按当前结果确认": "Confirm all shown",
+    "一次性按当前标签建议确认列表里显示的全部待确认壁纸。": "Confirm all visible wallpapers in the list with their current suggested tags.",
+    "确认批量通过": "Confirm batch review",
+    "确定按当前标签结果批量确认这 {0:N0} 张待确认壁纸吗？": "Confirm all {0:N0} visible pending wallpapers with their current tags?",
+    "已确认待确认标签": "Pending tags confirmed",
+    "已按当前结果确认 {0:N0} 张壁纸。": "Confirmed {0:N0} wallpaper(s) with their current tags.",
+    "确认所选待确认标签（{0:N0}）": "Confirm selected reviews ({0:N0})",
+    "目标显示器：": "Target monitor:",
+    "所有显示器": "All monitors",
+    "显示器 {0}": "Monitor {0}",
+    "显示器 {0} · {1}": "Monitor {0} · {1}",
+    " · 显示器 {0}": " · Monitor {0}",
+    "还没有播放列表。点上方「新建」创建，或在主界面多选/右键壁纸加入播放列表。": "No playlists yet. Click “New” above, or right-click / multi-select wallpapers in the gallery to add them.",
+    "当前播放列表为空。可在主界面或壁纸集中右键壁纸「加入播放列表」。": "This playlist is empty. Right-click wallpapers in the gallery or sets to add them here."
   }
 }

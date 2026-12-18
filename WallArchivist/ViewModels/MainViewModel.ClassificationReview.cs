@@ -74,6 +74,22 @@ public partial class MainViewModel
         CompleteClassificationReviews([wallpaper.WorkshopId!]);
     }
 
+    internal int ConfirmPendingReviewsBatch(IEnumerable<WallpaperInfo> wallpapers)
+    {
+        EnsureReviewAvailable();
+        var pending = _reviewQueue?.Pending;
+        if (pending is null || pending.Count == 0) return 0;
+        var ids = wallpapers
+            .Select(w => w.WorkshopId)
+            .Where(id => id is { Length: > 0 } && pending.ContainsKey(id))
+            .Distinct(StringComparer.Ordinal)
+            .Cast<string>()
+            .ToArray();
+        if (ids.Length == 0) return 0;
+        CompleteClassificationReviews(ids);
+        return ids.Length;
+    }
+
     private void EnsureReviewAvailable()
     {
         if (!CanReviewClassification)

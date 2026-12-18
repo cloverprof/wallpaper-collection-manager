@@ -476,8 +476,18 @@
                                     BorderBrush="{ThemeResource BorderBrush}" BorderThickness="0,1,0,1" Padding="0,10"
                                     DoubleTapped="ClassificationNavigation_DoubleTapped">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="PendingReviewSummary" FontWeight="SemiBold" TextWrapping="Wrap"
-                                               AutomationProperties.LiveSetting="Polite" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="PendingReviewSummary" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                   VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                                        <Button x:Name="ConfirmAllVisiblePendingButton" Grid.Column="1" Content="{StaticResource Text_ConfirmAllVisiblePending}"
+                                                Padding="10,4" CornerRadius="6" Visibility="Collapsed"
+                                                Click="ConfirmAllVisiblePendingButton_Click"
+                                                ToolTipService.ToolTip="{StaticResource Text_ConfirmAllVisiblePendingTip}" />
+                                    </Grid>
                                     <TextBlock x:Name="PendingReviewInstructions" Text="{StaticResource Text_SelectAWallpaperToReviewEditOr}" TextWrapping="Wrap"
                                                Foreground="{ThemeResource TextSecondaryBrush}" />
                                     <TextBlock x:Name="PendingReviewFeedback" TextWrapping="Wrap" Visibility="Collapsed"

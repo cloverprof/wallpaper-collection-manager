@@ -851,7 +851,7 @@ namespace WallArchivist.ViewModels
             return true;
         }
 
-        public void StartPlaylistPlayback(string playlistName, int interval, string playOrder)
+        public void StartPlaylistPlayback(string playlistName, int interval, string playOrder, int targetMonitorIndex = -1)
         {
             // 停止当前播放
             StopPlaylistPlayback(save: false);
@@ -869,6 +869,7 @@ namespace WallArchivist.ViewModels
             _currentPlayingPlaylist = playlistName;
             _playInterval = Math.Max(5, interval);
             _playOrder = string.Equals(playOrder, "Random", StringComparison.OrdinalIgnoreCase) ? "Random" : "Sequential";
+            SelectedMonitorIndex = targetMonitorIndex >= 0 ? targetMonitorIndex : -1;
             _currentPlaylistIndex = 0;
             _lastPlayedPath = null;
             _isPlaying = true;
@@ -975,7 +976,7 @@ namespace WallArchivist.ViewModels
             if (chosen?.ProjectJsonPath is { Length: > 0 } path)
             {
                 _lastPlayedPath = path;
-                _wallpaperService.SwitchWallpaper(path);
+                _wallpaperService.SwitchWallpaper(path, SelectedMonitorIndex);
                 return true;
             }
             return false;
@@ -987,7 +988,7 @@ namespace WallArchivist.ViewModels
             _pendingResumePlayback = false;
             if (!string.IsNullOrEmpty(_currentPlayingPlaylist) && _playlistContents.TryGetValue(_currentPlayingPlaylist, out var list) && list.Count > 0)
             {
-                StartPlaylistPlayback(_currentPlayingPlaylist, _playInterval, _playOrder);
+                StartPlaylistPlayback(_currentPlayingPlaylist, _playInterval, _playOrder, SelectedMonitorIndex);
             }
             else
             {
@@ -1002,6 +1003,7 @@ namespace WallArchivist.ViewModels
             public int PlayInterval { get; set; } = 300;
             public string PlayOrder { get; set; } = "Sequential";
             public bool IsPlaying { get; set; } = false;
+            public int TargetMonitorIndex { get; set; } = -1;
         }
 
         public void LoadPlaybackConfig()
@@ -1017,6 +1019,7 @@ namespace WallArchivist.ViewModels
                         _currentPlayingPlaylist = config.CurrentPlayingPlaylist;
                         _playInterval = Math.Max(5, config.PlayInterval);
                         _playOrder = string.Equals(config.PlayOrder, "Random", StringComparison.OrdinalIgnoreCase) ? "Random" : "Sequential";
+                        _selectedMonitorIndex = config.TargetMonitorIndex >= 0 ? config.TargetMonitorIndex : -1;
                         _isPlaying = false;
                         _pendingResumePlayback = config.IsPlaying
                             && !string.IsNullOrEmpty(_currentPlayingPlaylist)
@@ -1039,7 +1042,8 @@ namespace WallArchivist.ViewModels
                     CurrentPlayingPlaylist = _currentPlayingPlaylist,
                     PlayInterval = _playInterval,
                     PlayOrder = _playOrder,
-                    IsPlaying = _isPlaying
+                    IsPlaying = _isPlaying,
+                    TargetMonitorIndex = _selectedMonitorIndex
                 };
 
                 string json = JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });

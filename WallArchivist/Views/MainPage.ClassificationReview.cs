@@ -90,6 +90,8 @@ public sealed partial class MainPage
         PendingReviewSummary.Text = ViewModel.IsLoading ? UiText.Get("正在读取待确认记录…")
             : visibleCount < count ? UiText.Format($"{summary} · 显示 {visibleCount:N0} 张") : summary;
         PendingReviewSummary.Visibility = count > 0 || ViewModel.IsLoading ? Visibility.Visible : Visibility.Collapsed;
+        ConfirmAllVisiblePendingButton.Visibility = visibleCount > 0 && !ViewModel.IsLoading && ViewModel.CanReviewClassification
+            ? Visibility.Visible : Visibility.Collapsed;
         PendingReviewInstructions.Visibility = visibleCount > 0 && !ViewModel.IsLoading ? Visibility.Visible : Visibility.Collapsed;
         string? message = ViewModel.ClassificationReviewNotice ?? _pendingReviewFeedback;
         PendingReviewFeedback.Text = message ?? "";
@@ -106,6 +108,46 @@ public sealed partial class MainPage
         {
             _editingClassification = false;
             UpdateUI();
+        }
+    }
+
+    private async void ConfirmAllVisiblePendingButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_editingClassification || _batchOperationRunning || !ViewModel.CanReviewClassification || XamlRoot is null) return;
+        var visible = ViewModel.VisiblePendingReviews();
+        if (visible.Count == 0) return;
+
+        if (visible.Count > 1)
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = UiText.Get("确认批量通过"),
+                Content = new TextBlock
+                {
+                    Text = UiText.Format($"确定按当前标签结果批量确认这 {visible.Count:N0} 张待确认壁纸吗？"),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                PrimaryButtonText = UiText.Get("确定"),
+                CloseButtonText = UiText.Get("取消"),
+                DefaultButton = ContentDialogButton.Primary
+            };
+            FitBatchDialog(dialog);
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        }
+
+        try
+        {
+            int confirmed = ViewModel.ConfirmPendingReviewsBatch(visible);
+            if (confirmed > 0)
+            {
+                UpdateUI();
+                ShowToastNotification(UiText.Get("已确认待确认标签"), UiText.Format($"已按当前结果确认 {confirmed:N0} 张壁纸。"));
+            }
+        }
+        catch (Exception error) when (IsClassificationError(error) || error is InvalidOperationException)
+        {
+            ShowToastNotification(UiText.Get("确认批量通过"), error.Message);
         }
     }
 

@@ -37,6 +37,8 @@ namespace WallArchivist.Views
         private void PlaylistEditorDialog_Closing(ContentDialog sender, ContentDialogClosingEventArgs args)
         {
             ResetDeleteConfirmation();
+            IntervalComboBox.SelectionChanged -= IntervalComboBox_SelectionChanged;
+            PlaylistComboBox.SelectionChanged -= PlaylistComboBox_SelectionChanged;
             if (_viewModel != null)
             {
                 _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
@@ -97,6 +99,8 @@ namespace WallArchivist.Views
                 PlaylistComboBox.IsEnabled = false;
                 _currentPlaylist = null;
                 PlaylistListView.ItemsSource = new List<WallpaperInfo>();
+                PlaylistEmptyHint.Text = UiText.Get("还没有播放列表。点上方「新建」创建，或在主界面多选/右键壁纸加入播放列表。");
+                PlaylistEmptyHint.Visibility = Visibility.Visible;
                 RenamePlaylistButton.IsEnabled = false;
                 DeletePlaylistButton.IsEnabled = false;
                 StartPlaybackButton.IsEnabled = false;
@@ -135,6 +139,21 @@ namespace WallArchivist.Views
             }
 
             PlayOrderComboBox.SelectedIndex = string.Equals(_viewModel.PlayOrder, "Random", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+
+            _viewModel.LoadMonitors();
+            MonitorComboBox.Items.Clear();
+            MonitorComboBox.Items.Add(new ComboBoxItem { Content = UiText.Get("所有显示器"), Tag = -1 });
+            int selectedMonitorItemIndex = 0;
+            foreach (var monitor in _viewModel.Monitors)
+            {
+                string label = string.IsNullOrWhiteSpace(monitor.Name)
+                    ? UiText.Format($"显示器 {monitor.Index + 1}")
+                    : UiText.Format($"显示器 {monitor.Index + 1} · {monitor.Name}");
+                MonitorComboBox.Items.Add(new ComboBoxItem { Content = label, Tag = monitor.Index });
+                if (monitor.Index == _viewModel.SelectedMonitorIndex)
+                    selectedMonitorItemIndex = MonitorComboBox.Items.Count - 1;
+            }
+            MonitorComboBox.SelectedIndex = selectedMonitorItemIndex;
         }
 
         private void ResetDeleteConfirmation()
@@ -166,12 +185,17 @@ namespace WallArchivist.Views
                 // 先设置为 null，再重新设置，强制 UI 刷新
                 PlaylistListView.ItemsSource = null;
                 PlaylistListView.ItemsSource = playlistContent;
+                bool empty = playlistContent.Count == 0;
+                PlaylistEmptyHint.Text = UiText.Get("当前播放列表为空。可在主界面或壁纸集中右键壁纸「加入播放列表」。");
+                PlaylistEmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             }
             else
             {
                 // 如果 playlistName 为 null 或空，则清空列表
                 PlaylistListView.ItemsSource = null;
                 PlaylistListView.ItemsSource = new List<WallpaperInfo>();
+                PlaylistEmptyHint.Text = UiText.Get("还没有播放列表。点上方「新建」创建，或在主界面多选/右键壁纸加入播放列表。");
+                PlaylistEmptyHint.Visibility = Visibility.Visible;
             }
         }
 
@@ -328,8 +352,10 @@ namespace WallArchivist.Views
                 playOrder = orderTag;
             }
 
+            int targetMonitor = MonitorComboBox.SelectedItem is ComboBoxItem { Tag: int mIdx } ? mIdx : -1;
+
             // 开始播放
-            _viewModel.StartPlaylistPlayback(_currentPlaylist, interval, playOrder);
+            _viewModel.StartPlaylistPlayback(_currentPlaylist, interval, playOrder, targetMonitor);
             if (_viewModel.IsPlaying)
             {
                 var toastWindow = new ToastNotificationWindow(UiText.Get("成功"), UiText.Get("播放列表已开始播放"));
@@ -381,13 +407,18 @@ namespace WallArchivist.Views
             {
                 if (_viewModel.IsPlaying && !string.IsNullOrEmpty(_viewModel.CurrentPlayingPlaylist))
                 {
-                    PlaybackStatusText.Text = UiText.Format($"正在播放: {_viewModel.CurrentPlayingPlaylist} (间隔: {_viewModel.PlayInterval}秒)");
+                    string monitorPart = _viewModel.SelectedMonitorIndex >= 0
+                        ? UiText.Format($" · 显示器 {_viewModel.SelectedMonitorIndex + 1}")
+                        : "";
+                    PlaybackStatusText.Text = UiText.Format($"正在播放: {_viewModel.CurrentPlayingPlaylist} (间隔: {_viewModel.PlayInterval}秒)") + monitorPart;
                     PlaybackStatusText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Green);
+                    StopPlaybackButton.IsEnabled = true;
                 }
                 else
                 {
                     PlaybackStatusText.Text = UiText.Get("未播放");
-                    PlaybackStatusText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Gray);
+                    PlaybackStatusText.Foreground = ThemeService.Brush("TextSecondaryBrush");
+                    StopPlaybackButton.IsEnabled = false;
                 }
             }
         }
