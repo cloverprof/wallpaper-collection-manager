@@ -46,7 +46,9 @@ internal readonly record struct WallpaperSearchContext(
     bool HasManualOverride,
     bool IsWorkshopFavorite,
     bool IsApproved,
-    long DiskBytes);
+    long DiskBytes,
+    bool HasThemeCache = false,
+    bool HasThemeOverride = false);
 
 internal sealed class WallpaperSearchQuery
 {
@@ -64,8 +66,22 @@ internal sealed class WallpaperSearchQuery
 
     public IReadOnlyList<SearchClause> Clauses { get; }
     public bool IsEmpty => Clauses.Count == 0;
+    public bool NeedsThemeState { get; }
 
-    private WallpaperSearchQuery(IReadOnlyList<SearchClause> clauses) => Clauses = clauses;
+    private WallpaperSearchQuery(IReadOnlyList<SearchClause> clauses)
+    {
+        Clauses = clauses;
+        for (int i = 0; i < clauses.Count; i++)
+        {
+            if (clauses[i].Field != SearchField.State) continue;
+            string v = clauses[i].RawValue.Trim().ToLowerInvariant();
+            if (v is "cached" or "themecache" or "已缓存" or "主题缓存" or "themed" or "themeoverride" or "已调主题" or "自定义主题")
+            {
+                NeedsThemeState = true;
+                break;
+            }
+        }
+    }
 
     public static WallpaperSearchQuery Parse(string? raw)
     {
@@ -226,6 +242,10 @@ internal sealed class WallpaperSearchQuery
                 ctx.Wallpaper.EffectiveRating == WallpaperContentRating.Mature,
             "g" or "everyone" or "safe" or "大众" =>
                 ctx.Wallpaper.EffectiveRating == WallpaperContentRating.Everyone,
+            "cached" or "themecache" or "已缓存" or "主题缓存" =>
+                ctx.HasThemeCache,
+            "themed" or "themeoverride" or "已调主题" or "自定义主题" =>
+                ctx.HasThemeOverride,
             _ => false
         };
     }

@@ -172,6 +172,7 @@
                                             <MenuFlyoutItem x:Name="ClassificationAuthorsAction" Text="{StaticResource Text_FetchWorkshopAuthorsFromSteam}" Click="ClassificationAuthors_Click" ToolTipService.ToolTip="{StaticResource Text_FetchWorkshopAuthorsAndTagsFromSteam}" />
                                             <MenuFlyoutItem Text="{StaticResource Text_CompareSimilarWallpapers}" Click="SimilarWallpapers_Click" ToolTipService.ToolTip="{StaticResource Text_FindSimilarWallpaperPreviewsAndCompareThem}" />
                                             <MenuFlyoutItem Text="{StaticResource Text_LibraryHealthInspector}" Click="LibraryHealth_Click" ToolTipService.ToolTip="{StaticResource Text_ScanCorruptProjectsMissingPreviewsOrphanConfigAndDiskUsage}" />
+                                            <MenuFlyoutItem Text="{StaticResource Text_ThemeCacheManager}" Click="ThemeCacheManager_Click" ToolTipService.ToolTip="{StaticResource Text_ManageThemeCacheAndManualFraming}" />
                                         </MenuFlyout>
                                     </Button.Flyout>
                                 </Button>
@@ -342,6 +343,9 @@
                                                 <ToggleButton x:Name="WorkshopFavoritesToggle" Content="{StaticResource Text_WorkshopFavoritesOnly}"
                                                               Click="WorkshopFavoritesToggle_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                                                               ToolTipService.ToolTip="{StaticResource Text_FilterBySteamWorkshopFavorites}" />
+                                                <ToggleButton x:Name="ThemeCachedOnlyToggle" Content="{StaticResource Text_ThemeCachedOnly}"
+                                                              Click="ThemeCachedOnlyToggle_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                              ToolTipService.ToolTip="{StaticResource Text_ShowWallpapersWithThemeCache}" />
                                                 <ToggleButton x:Name="SceneryModeToggle" Content="{StaticResource Text_GRatedSceneryOnly}"
                                                               HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                                                               Checked="SceneryModeToggle_Changed" Unchecked="SceneryModeToggle_Changed"

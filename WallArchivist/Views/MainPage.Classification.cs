@@ -86,6 +86,12 @@ public sealed partial class MainPage
         UpdateUI(resetScroll: true);
     }
 
+    private void ThemeCachedOnlyToggle_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel.ThemeCachedOnly = ThemeCachedOnlyToggle.IsChecked == true;
+        UpdateUI(resetScroll: true);
+    }
+
     private async void WorkshopFavoritesToggle_Click(object sender, RoutedEventArgs e)
     {
         bool wantOn = WorkshopFavoritesToggle.IsChecked == true;
@@ -362,7 +368,11 @@ public sealed partial class MainPage
                 var theme = new MenuFlyoutItem { Text = UiText.Get("用作应用主题…"), Icon = new FontIcon { Glyph = "\uE790" } };
                 ToolTipService.SetToolTip(theme, UiText.Get("从壁纸本体提取高清画面。场景和网页会短暂运行，可能有声音。"));
                 theme.Click += async (_, _) => await EditAppearanceAsync(wallpaper);
-                menu.Items.Insert(Math.Min(1, menu.Items.Count), theme);
+                int insertAt = Math.Min(1, menu.Items.Count);
+                menu.Items.Insert(insertAt, theme);
+
+                if (CreateClearThemeCacheMenuItem(wallpaper) is { } clearCacheItem)
+                    menu.Items.Insert(insertAt + 1, clearCacheItem);
             }
             if (_showingPendingReviews)
             {

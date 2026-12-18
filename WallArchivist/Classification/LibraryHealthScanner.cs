@@ -9,7 +9,8 @@ internal enum OrphanRecordSource
     ManualTagOverride,
     Metadata,
     Favorite,
-    PlaylistItem
+    PlaylistItem,
+    ThemeOverride
 }
 
 internal sealed record HealthIssueItem(
@@ -63,6 +64,7 @@ internal static class LibraryHealthScanner
         var activePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var activeRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var activeIdentities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var activeThemeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var wp in loadedWallpapers)
         {
@@ -74,15 +76,17 @@ internal static class LibraryHealthScanner
             string wsRef = WorkshopWallpaperReference.ForWallpaper(wp);
             if (!string.IsNullOrWhiteSpace(wsRef)) activeRefs.Add(wsRef);
             if (ClassificationFolderCover.IdentityOf(wp) is { Length: > 0 } id) activeIdentities.Add(id);
+            if (WallpaperThemeKey.FromWallpaper(wp) is { Length: > 0 } themeKey) activeThemeKeys.Add(themeKey);
         }
 
         bool IsActive(string key)
         {
             if (string.IsNullOrWhiteSpace(key)) return false;
-            if (activePaths.Contains(key) || activeRefs.Contains(key) || activeIdentities.Contains(key))
+            if (activePaths.Contains(key) || activeRefs.Contains(key) || activeIdentities.Contains(key) || activeThemeKeys.Contains(key))
                 return true;
             string wsRef = WorkshopWallpaperReference.ForPath(key);
-            return activeRefs.Contains(wsRef) || activeIdentities.Contains(wsRef);
+            if (activeRefs.Contains(wsRef) || activeIdentities.Contains(wsRef)) return true;
+            return WallpaperThemeKey.FromPath(key) is { Length: > 0 } tk && activeThemeKeys.Contains(tk);
         }
 
         // 1. Scan workshop roots for missing / corrupt project.json (strictly read-only)
@@ -201,6 +205,12 @@ internal static class LibraryHealthScanner
             {
                 if (!IsActive(favKey))
                     orphans.Add(new OrphanConfigRecord(OrphanRecordSource.Favorite, favKey, UiText.Format($"本地收藏 · {favKey}")));
+            }
+
+            foreach (var (themeKey, _) in WallpaperThemeOverrideStore.ReadFileOrEmpty(profileDirectory))
+            {
+                if (!IsActive(themeKey))
+                    orphans.Add(new OrphanConfigRecord(OrphanRecordSource.ThemeOverride, themeKey, UiText.Format($"壁纸主题设置 · {themeKey}")));
             }
 
             string playlistContentsPath = Path.Combine(profileDirectory, "playlist_contents.json");
@@ -344,6 +354,26 @@ internal static class LibraryHealthScanner
                         ClassificationStore.WriteAtomic(plPath, JsonSerializer.Serialize(contents), keepBackup: true);
                         removed += diff;
                     }
+                }
+            }
+        }
+
+        var themeKeys = selected.Where(r => r.Source == OrphanRecordSource.ThemeOverride)
+            .Select(r => r.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (themeKeys.Count > 0)
+        {
+            string themePath = Path.Combine(profileDirectory, WallpaperThemeOverrideStore.FileName);
+            if (File.Exists(themePath))
+            {
+                var records = WallpaperThemeOverrideStore.ReadFileOrEmpty(profileDirectory);
+                int before = records.Count;
+                var kept = records.Where(p => !themeKeys.Contains(p.Key))
+                    .ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase);
+                int diff = before - kept.Count;
+                if (diff > 0)
+                {
+                    ClassificationStore.WriteAtomic(themePath, JsonSerializer.Serialize(kept, ClassificationRules.JsonOptions), keepBackup: true);
+                    removed += diff;
                 }
             }
         }

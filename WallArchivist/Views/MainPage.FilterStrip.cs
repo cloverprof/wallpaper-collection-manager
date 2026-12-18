@@ -23,7 +23,7 @@ public sealed partial class MainPage
         if (ViewModel.GeneralSceneryOnly) return true;
         if (ViewModel.AgeRatings != WallpaperRatingFilter.All) return true;
         if (!string.IsNullOrWhiteSpace(ViewModel.SearchText)) return true;
-        if (ViewModel.MissingCharacterOnly || ViewModel.UnclassifiedOnly || ViewModel.WorkshopFavoriteFilter is not null) return true;
+        if (ViewModel.MissingCharacterOnly || ViewModel.UnclassifiedOnly || ViewModel.WorkshopFavoriteFilter is not null || ViewModel.ThemeCachedOnly) return true;
         return false;
     }
 
@@ -44,9 +44,10 @@ public sealed partial class MainPage
         bool missingChar = !sceneryOnly && ViewModel.MissingCharacterOnly;
         bool unclassified = !sceneryOnly && ViewModel.UnclassifiedOnly;
         bool workshopFav = !sceneryOnly && ViewModel.WorkshopFavoriteFilter is not null;
+        bool themeCached = !sceneryOnly && ViewModel.ThemeCachedOnly;
         var sortRules = ViewModel.GallerySortRules;
         bool hasCustomSort = sortRules.Count > 0;
-        bool hasAnyFilter = sceneryOnly || nonDefaultRatings || hasSearch || missingChar || unclassified || workshopFav;
+        bool hasAnyFilter = sceneryOnly || nonDefaultRatings || hasSearch || missingChar || unclassified || workshopFav || themeCached;
 
         if (!hasAnyFilter && !hasCustomSort)
         {
@@ -63,7 +64,7 @@ public sealed partial class MainPage
         string sortSig = hasCustomSort
             ? string.Join(",", sortRules.Select(r => $"{(int)r.Field}:{(r.Descending ? 1 : 0)}"))
             : "";
-        string signature = $"{(UiText.IsEnglish ? 1 : 0)}|{ThemeService.Active.Current.Theme.Id}|{(sceneryOnly ? 1 : 0)}|{(int)ViewModel.AgeRatings}|{search}|{(missingChar ? 1 : 0)}|{(unclassified ? 1 : 0)}|{(workshopFav ? 1 : 0)}|{sortSig}";
+        string signature = $"{(UiText.IsEnglish ? 1 : 0)}|{ThemeService.Active.Current.Theme.Id}|{(sceneryOnly ? 1 : 0)}|{(int)ViewModel.AgeRatings}|{search}|{(missingChar ? 1 : 0)}|{(unclassified ? 1 : 0)}|{(workshopFav ? 1 : 0)}|{(themeCached ? 1 : 0)}|{sortSig}";
 
         ActiveFilterStrip.Visibility = Visibility.Visible;
         if (signature == _lastFilterStripSignature) return;
@@ -152,6 +153,20 @@ public sealed partial class MainPage
                 }));
         }
 
+        if (themeCached)
+        {
+            string label = UiText.Get("仅有主题缓存");
+            ActiveFilterChipsPanel.Children.Add(BuildFilterChip(
+                label,
+                label,
+                () =>
+                {
+                    ThemeCachedOnlyToggle.IsChecked = false;
+                    ViewModel.ThemeCachedOnly = false;
+                    UpdateUI(resetScroll: true);
+                }));
+        }
+
         if (hasCustomSort)
         {
             ActiveFilterChipsPanel.Children.Add(BuildSortChip(sortRules));
@@ -214,6 +229,12 @@ public sealed partial class MainPage
         {
             WorkshopFavoritesToggle.IsChecked = false;
             ViewModel.SetWorkshopFavoriteFilter(null);
+            changed = true;
+        }
+        if (ViewModel.ThemeCachedOnly)
+        {
+            ThemeCachedOnlyToggle.IsChecked = false;
+            ViewModel.ThemeCachedOnly = false;
             changed = true;
         }
         if (changed) UpdateUI(resetScroll: true);

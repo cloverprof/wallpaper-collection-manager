@@ -450,11 +450,13 @@ public sealed partial class MainPage
         bool folders = ClassificationPanel.Visibility == Visibility.Visible;
         bool scenery = ViewModel.GeneralSceneryOnly;
         bool filtered = ViewModel.AgeRatings != WallpaperRatingFilter.All || ViewModel.MissingCharacterOnly
-            || ViewModel.UnclassifiedOnly || ViewModel.WorkshopFavoriteFilter is not null;
+            || ViewModel.UnclassifiedOnly || ViewModel.WorkshopFavoriteFilter is not null || ViewModel.ThemeCachedOnly;
         if (WorkshopFavoritesToggle is not null)
             WorkshopFavoritesToggle.IsChecked = ViewModel.WorkshopFavoriteFilter is not null;
         if (UnclassifiedOnlyToggle is not null)
             UnclassifiedOnlyToggle.IsChecked = ViewModel.UnclassifiedOnly;
+        if (ThemeCachedOnlyToggle is not null)
+            ThemeCachedOnlyToggle.IsChecked = ViewModel.ThemeCachedOnly;
         string filter = scenery ? UiText.Get("风景") : UiText.Get("筛选");
         AgeRatingButton.Content = !scenery && filtered ? filter + " •" : filter;
         AgeRatingButton.Foreground = ThemeService.Brush(scenery || filtered ? "PrimaryBrush" : "TextPrimaryBrush");
@@ -547,6 +549,7 @@ public sealed partial class MainPage
         MissingCharacterToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
         UnclassifiedOnlyToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
         WorkshopFavoritesToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
+        ThemeCachedOnlyToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
         PendingReviewButton.Visibility = WallpaperSetsToggle.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
         GalleryViewsButton.Visibility = sets || scenery ? Visibility.Collapsed : Visibility.Visible;
         BatchOperationsButton.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;

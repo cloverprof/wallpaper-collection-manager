@@ -20,9 +20,12 @@ internal sealed record ThemeArtwork(
     bool FromEngine = false,
     string? SourcePath = null,
     ThemePalette? Palette = null,
-    ThemeFraming? Framing = null)
+    ThemeFraming? Framing = null,
+    int SourceWidth = 0,
+    int SourceHeight = 0)
 {
-    private const uint MaxDisplayWidth = 1920;
+    internal const uint MaxDisplayWidth = 2560;
+    private const uint MaxDisplayHeight = 1440;
     private const int SampleWidth = 128;
     private const int SampleHeight = 72;
     private static readonly int[] RetryDelaysMs = [90, 160, 260, 420, 650];
@@ -80,9 +83,53 @@ internal sealed record ThemeArtwork(
         }
     }
 
+    // Fast cache-hit loader: streams directly from disk into WIC/BitmapImage with ZERO managed LOH
+    // byte[] copy and skips BitmapDecoder pixel sampling & ThemeVisualAnalyzer completely.
+    // RailBackdrop streams separately from SourcePath via FileStream (disposed on LoadCompleted).
+    internal static async Task<ThemeArtwork> ImportFromCachedMetadataAsync(
+        string imagePath,
+        ThemePalette palette,
+        ThemeFraming framing,
+        double aspect,
+        int sourceWidth = 0,
+        int sourceHeight = 0)
+    {
+        string fullPath = Path.GetFullPath(imagePath);
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (fs.Length == 0 || fs.Length > 64 * 1024 * 1024)
+                    throw new InvalidDataException($"Image file length out of range: {fs.Length}");
+                using var imageStream = fs.AsRandomAccessStream();
+                var image = new BitmapImage
+                {
+                    AutoPlay = false,
+                    DecodePixelWidth = (int)MaxDisplayWidth,
+                    DecodePixelType = DecodePixelType.Physical
+                };
+                await image.SetSourceAsync(imageStream);
+                int w = sourceWidth > 0 ? sourceWidth : image.PixelWidth;
+                int h = sourceHeight > 0 ? sourceHeight : image.PixelHeight;
+                double resolvedAspect = double.IsFinite(aspect) && aspect > 0
+                    ? aspect
+                    : (h > 0 ? (double)w / h : 16d / 9);
+                return new ThemeArtwork(Guid.NewGuid().ToString("N"), palette.TintHex, resolvedAspect, image, null,
+                    FromEngine: false, SourcePath: fullPath, Palette: palette, Framing: framing,
+                    SourceWidth: w, SourceHeight: h);
+            }
+            catch (Exception ex) when (attempt < 2 &&
+                (ex is IOException or UnauthorizedAccessException or COMException or InvalidDataException))
+            {
+                await Task.Delay(RetryDelaysMs[attempt]);
+            }
+        }
+    }
+
     // Fast direct video frame extraction for video wallpapers so desktop-follow does not wait
     // for Wallpaper Engine's lazy override JPEG flush.
-    internal static async Task<ThemeArtwork> ImportVideoFrameTransientAsync(string videoPath, int percent = 15)
+    internal static async Task<(ThemeArtwork Artwork, byte[] EncodedFrameBytes)> ImportVideoFrameWithBytesAsync(string videoPath, int percent = 15)
     {
         string fullPath = Path.GetFullPath(videoPath);
         var file = await StorageFile.GetFileFromPathAsync(fullPath);
@@ -91,7 +138,7 @@ internal sealed record ThemeArtwork(
         var movie = new MediaComposition();
         movie.Clips.Add(clip);
         var at = TimeSpan.FromTicks((long)(clip.OriginalDuration.Ticks * (Math.Clamp(percent, 0, 95) / 100d)));
-        double scale = Math.Min(1d, Math.Min((double)MaxDisplayWidth / Math.Max(1u, props.Width), 1080d / Math.Max(1u, props.Height)));
+        double scale = Math.Min(1d, Math.Min((double)MaxDisplayWidth / Math.Max(1u, props.Width), (double)MaxDisplayHeight / Math.Max(1u, props.Height)));
         int width = Math.Max(1, (int)Math.Round(props.Width * scale));
         int height = Math.Max(1, (int)Math.Round(props.Height * scale));
         using var thumbStream = await movie.GetThumbnailAsync(at, width, height, VideoFramePrecision.NearestFrame);
@@ -101,7 +148,51 @@ internal sealed record ThemeArtwork(
         var bytes = new byte[size];
         await reader.LoadAsync(size);
         reader.ReadBytes(bytes);
-        return await DecodeTransientFromBytesAsync(bytes, sourcePath: null, monitorCount: 1);
+        var artwork = await DecodeTransientFromBytesAsync(bytes, sourcePath: null, monitorCount: 1);
+        return (artwork, bytes);
+    }
+
+    internal static async Task<ThemeArtwork> ImportVideoFrameTransientAsync(string videoPath, int percent = 15) =>
+        (await ImportVideoFrameWithBytesAsync(videoPath, percent)).Artwork;
+
+    /// <summary>
+    /// Encodes an uncropped full frame (preserving original aspect ratio, capped at 2560x1440,
+    /// JPEG quality 88) directly to a staging file on disk without retaining a managed LOH JPEG buffer.
+    /// </summary>
+    internal static async Task<(int Width, int Height)> EncodeCacheJpegFromFileAsync(string sourceImagePath, string tempOutputPath)
+    {
+        byte[] bytes = await ReadFileBytesOnceAsync(Path.GetFullPath(sourceImagePath)).ConfigureAwait(false);
+        return await EncodeCacheJpegFromBytesAsync(bytes, tempOutputPath).ConfigureAwait(false);
+    }
+
+    internal static async Task<(int Width, int Height)> EncodeCacheJpegFromBytesAsync(byte[] sourceBytes, string tempOutputPath)
+    {
+        using var input = new MemoryStream(sourceBytes, writable: false).AsRandomAccessStream();
+        var decoder = await BitmapDecoder.CreateAsync(input);
+        var (frame, _) = await SelectBestFrameAsync(decoder);
+        uint ow = frame.OrientedPixelWidth, oh = frame.OrientedPixelHeight;
+        if (ow == 0 || oh == 0) throw new InvalidDataException();
+
+        double scale = Math.Min(1d, Math.Min((double)WallpaperThemeCacheStore.CacheMaxWidth / ow,
+            (double)WallpaperThemeCacheStore.CacheMaxHeight / oh));
+        uint scaledW = Math.Max(1u, (uint)Math.Round(frame.PixelWidth * scale));
+        uint scaledH = Math.Max(1u, (uint)Math.Round(frame.PixelHeight * scale));
+        var pixelData = await frame.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore,
+            new BitmapTransform { ScaledWidth = scaledW, ScaledHeight = scaledH, InterpolationMode = BitmapInterpolationMode.Fant },
+            ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+        uint outW = frame.OrientedPixelWidth != frame.PixelWidth ? scaledH : scaledW;
+        uint outH = frame.OrientedPixelWidth != frame.PixelWidth ? scaledW : scaledH;
+
+        var props = new BitmapPropertySet
+        {
+            ["ImageQuality"] = new BitmapTypedValue(WallpaperThemeCacheStore.CacheJpegQuality, Windows.Foundation.PropertyType.Single)
+        };
+        using var fs = new FileStream(tempOutputPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+        using var output = fs.AsRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, output, props);
+        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, outW, outH, 96, 96, pixelData.DetachPixelData());
+        await encoder.FlushAsync();
+        return ((int)outW, (int)outH);
     }
 
     // Low-memory mode only asks the decoder for a small palette sample, never a full scene.
@@ -168,7 +259,7 @@ internal sealed record ThemeArtwork(
         await reader.LoadAsync((uint)bytes.Length);
         reader.ReadBytes(bytes);
         return new(Guid.NewGuid().ToString("N"), analysis.Palette.TintHex, (double)w / h, image, bytes,
-            Palette: analysis.Palette, Framing: analysis.Framing);
+            Palette: analysis.Palette, Framing: analysis.Framing, SourceWidth: (int)w, SourceHeight: (int)h);
     }
 
     private static async Task<byte[]> ReadFileBytesOnceAsync(string fullPath)
@@ -227,7 +318,8 @@ internal sealed record ThemeArtwork(
         };
         await image.SetSourceAsync(imageStream);
         return new ThemeArtwork(Guid.NewGuid().ToString("N"), analysis.Palette.TintHex, aspect, image, null,
-            FromEngine: false, SourcePath: sourcePath, Palette: analysis.Palette, Framing: analysis.Framing)
+            FromEngine: false, SourcePath: sourcePath, Palette: analysis.Palette, Framing: analysis.Framing,
+            SourceWidth: (int)ow, SourceHeight: (int)oh)
             .WithTransientRailBytes(displayBytes);
     }
 

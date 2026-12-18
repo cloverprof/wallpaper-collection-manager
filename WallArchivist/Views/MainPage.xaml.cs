@@ -1165,7 +1165,7 @@ namespace WallArchivist.Views
                     RowSpacing = 4
                 };
 
-                for (int i = 0; i < 7; i++) _batchToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                for (int i = 0; i < 8; i++) _batchToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 for (int i = 0; i < 4; i++) _batchToolbar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
                 AddBatchToolbarButton(_batchToolbar, 0, UiText.Get("全选"), UiText.Get("选中当前显示的壁纸和文件夹。"), SelectAllButton_Click);
@@ -1175,9 +1175,11 @@ namespace WallArchivist.Views
                 _addToPlaylistButton = AddBatchToolbarButton(_batchToolbar, 3, UiText.Get("加入播放列表"),
                     UiText.Get("把选中的壁纸和文件夹里的壁纸加入播放列表。"), AddToPlaylistButton_Click);
                 AddBatchToolbarButton(_batchToolbar, 4, UiText.Get("加入分组"), UiText.Get("选择本地分组，整理当前选中的壁纸。"), AddToGroupButton_Click);
-                AddBatchToolbarButton(_batchToolbar, 5, UiText.Get("取消订阅…"),
+                AddBatchToolbarButton(_batchToolbar, 5, UiText.Get("清理主题缓存…"),
+                    UiText.Get("清理所选壁纸（含文件夹内壁纸）的主题跟随缓存，默认保留手动取景/配色。"), BatchClearThemeCacheButton_Click);
+                AddBatchToolbarButton(_batchToolbar, 6, UiText.Get("取消订阅…"),
                     UiText.Get("先核对所选壁纸，再从当前 Steam 账号取消工坊订阅。"), BatchUnsubscribeButton_Click);
-                AddBatchToolbarButton(_batchToolbar, 6, UiText.Get("暂时隐藏"),
+                AddBatchToolbarButton(_batchToolbar, 7, UiText.Get("暂时隐藏"),
                     UiText.Get("暂时移走所选壁纸。重新加载壁纸库后恢复显示。"), BatchHideButton_Click);
 
                 _batchSelectionCount = new TextBlock { FontSize = 13 };
@@ -1214,7 +1216,7 @@ namespace WallArchivist.Views
         private void UpdateBatchToolbarLayout(double width)
         {
             if (_batchToolbar is null) return;
-            int columns = width switch { >= 1000 => 7, >= 740 when !UiText.IsEnglish => 7, >= 590 => 4, >= 430 => 3, _ => 2 };
+            int columns = width switch { >= 1120 => 8, >= 860 when !UiText.IsEnglish => 8, >= 590 => 4, >= 430 => 3, _ => 2 };
             for (int i = 0; i < _batchToolbar.Children.Count; i++)
             {
                 if (_batchToolbar.Children[i] is not FrameworkElement button) continue;

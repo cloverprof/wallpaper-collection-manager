@@ -30,6 +30,101 @@ public sealed partial class MainPage
     private bool _following, _readingDesktop, _configuringDesktop, _forceDesktop, _needsOverride;
     private bool _pendingOverrideUpgrade, _adoptInitialSelection, _windowHooked, _desktopActive = true;
 
+    private readonly SemaphoreSlim _cacheWriteGate = new(1, 1);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _inflightCacheKeys = new(StringComparer.OrdinalIgnoreCase);
+
+    private WallpaperThemeOverrideStore ThemeOverrides =>
+        (WallpaperThemeOverrideStore)App.Current.Services.GetService(typeof(WallpaperThemeOverrideStore))!;
+    private WallpaperThemeCacheStore ThemeCache =>
+        (WallpaperThemeCacheStore)App.Current.Services.GetService(typeof(WallpaperThemeCacheStore))!;
+
+    private string? ResolveWallpaperDisplayTitle(string? wallpaperKey)
+    {
+        if (string.IsNullOrWhiteSpace(wallpaperKey) || ViewModel is null) return null;
+        if (wallpaperKey.StartsWith("workshop:", StringComparison.OrdinalIgnoreCase))
+        {
+            string wid = wallpaperKey["workshop:".Length..];
+            foreach (var wp in ViewModel.WallpaperSetLibrary)
+            {
+                if (string.Equals(wp.WorkshopId, wid, StringComparison.Ordinal))
+                    return wp.DisplayName;
+            }
+            return null;
+        }
+        foreach (var wp in ViewModel.WallpaperSetLibrary)
+        {
+            if (wp.WorkshopId is null && string.Equals(WallpaperThemeKey.FromPath(wp.ProjectJsonPath), wallpaperKey, StringComparison.OrdinalIgnoreCase))
+                return wp.DisplayName;
+        }
+        return null;
+    }
+
+    private void QueueThemeCacheWrite(
+        string wallpaperKey,
+        string wallpaperType,
+        string? sourceFilePath,
+        string? encodeFromFilePath,
+        byte[]? encodeFromBytes,
+        ThemePalette palette,
+        ThemeFraming framing,
+        int width,
+        int height,
+        double aspect,
+        int limitMb,
+        int? videoFramePercent = null,
+        string? displayTitle = null)
+    {
+        if (!_inflightCacheKeys.TryAdd(wallpaperKey, 0)) return;
+        var cache = ThemeCache;
+        string normType = WallpaperThemeCacheStore.NormalizeType(wallpaperType);
+        _ = Task.Run(async () =>
+        {
+            string? tempFile = null;
+            bool gateHeld = false;
+            try
+            {
+                await _cacheWriteGate.WaitAsync().ConfigureAwait(false);
+                gateHeld = true;
+                if (normType == "image")
+                {
+                    if (!string.IsNullOrWhiteSpace(sourceFilePath))
+                        cache.PutImageMetadata(wallpaperKey, sourceFilePath, width, height, aspect, palette, framing, displayTitle);
+                    return;
+                }
+
+                tempFile = cache.CreateTempFilePath();
+                (int outW, int outH) dims;
+                if (encodeFromBytes is { Length: > 0 })
+                    dims = await ThemeArtwork.EncodeCacheJpegFromBytesAsync(encodeFromBytes, tempFile).ConfigureAwait(false);
+                else if (!string.IsNullOrWhiteSpace(encodeFromFilePath))
+                    dims = await ThemeArtwork.EncodeCacheJpegFromFileAsync(encodeFromFilePath, tempFile).ConfigureAwait(false);
+                else
+                {
+                    try { File.Delete(tempFile); } catch { }
+                    return;
+                }
+
+                double outAspect = dims.outH > 0 ? (double)dims.outW / dims.outH : aspect;
+                cache.PutImageFromTempFile(wallpaperKey, normType, tempFile, dims.outW, dims.outH, outAspect,
+                    palette, framing, limitMb, sourceFilePath, videoFramePercent, displayTitle);
+                tempFile = null;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Theme cache write skipped for {wallpaperKey}: {ex.Message}");
+                if (tempFile is not null)
+                {
+                    try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+                }
+            }
+            finally
+            {
+                if (gateHeld) _cacheWriteGate.Release();
+                _inflightCacheKeys.TryRemove(wallpaperKey, out _);
+            }
+        });
+    }
+
     private static DesktopFileStamp ReadCurrentOverride() =>
         DesktopWallpaperResolver.ReadLatestOverrideStamp(ThemesDirectory, DesktopImage);
 
@@ -344,75 +439,147 @@ public sealed partial class MainPage
             if (!_forceDesktop && !selectionChanged && !hintedSwitch && !overrideChanged)
                 return;
 
-            // Decide the fastest high-quality source:
-            // 1. If a fresh WallpaperEngineOverride*.jpg just arrived (and wasn't overtaken by an even
-            //    newer switch), use it directly for full-res live-rendered accuracy.
-            // 2. If the wallpaper just switched (via WallArchivist or WE config.json) BEFORE WE flushed
-            //    a new override JPEG, resolve the wallpaper's own image/video/preview immediately (<150ms)
-            //    and silently hot-upgrade when WallpaperEngineOverride*.jpg later arrives.
+            // Resolve the active wallpaper source & canonical key first so Layer A (manual overrides)
+            // and Layer B (type-aware theme cache) can short-circuit slow WE override / video decoding.
+            string? targetFile = hintedProject ?? state.Files.FirstOrDefault();
+            var source = await Task.Run(() => DesktopWallpaperResolver.ResolveActiveSource(targetFile));
+            if (!Valid()) return;
+            string? wallpaperKey = source is not null
+                ? WallpaperThemeKey.FromDirectory(source.Directory)
+                : WallpaperThemeKey.FromPath(targetFile);
+            string resolvedType = WallpaperThemeCacheStore.NormalizeType(source?.WallpaperType);
+            if (resolvedType == "other")
+            {
+                if (source?.DirectImagePath is not null) resolvedType = "image";
+                else if (source?.VideoPath is not null) resolvedType = "video";
+            }
+
+            var manualOverride = wallpaperKey is not null ? ThemeOverrides.Get(wallpaperKey) : null;
+            int videoPercent = manualOverride?.VideoFramePercent ?? 15;
+            var themes = ThemeService.Active;
+            bool low = themes.Current.LowMemory;
+            int cacheLimitMb = themes.Current.ThemeCacheLimitMb;
+            string? displayTitle = ResolveWallpaperDisplayTitle(wallpaperKey);
+
+            // If a delayed WallpaperEngineOverride*.jpg arrived for the exact wallpaper already applied
+            // cleanly from direct image or video/scene cache (and not awaiting an HD upgrade),
+            // simply acknowledge the override stamp without clobbering custom video frames or re-decoding.
+            if (overrideChanged && !selectionChanged && !hintedSwitch && !_forceDesktop && !_pendingOverrideUpgrade
+                && wallpaperKey is not null
+                && string.Equals(wallpaperKey, themes.FollowedWallpaperKey, StringComparison.OrdinalIgnoreCase)
+                && (resolvedType == "image" || (resolvedType == "video" && manualOverride?.VideoFramePercent is not null)))
+            {
+                _seenOverride = latestOverride;
+                return;
+            }
+
             bool switchedBeforeOverride = (selectionChanged || hintedSwitch) && !overrideChanged;
             bool useOverride = latestOverride.Exists && (overrideChanged || (!switchedBeforeOverride && _forceDesktop));
 
-            var themes = ThemeService.Active;
-            bool low = themes.Current.LowMemory;
             ThemeArtwork? artwork = null;
             ThemePalette? palette = null;
-            string? resolvedSourceDir = null;
+            string? resolvedSourceDir = source?.Directory;
             bool needsUpgrade = false;
+            bool cacheHit = false;
+            byte[]? videoBytesForCache = null;
 
-            if (useOverride)
+            // 1. Check Layer B cache first whenever switching wallpaper or doing a forced sync,
+            //    and even on non-upgrade override ticks if the user pinned a custom video frame percent.
+            bool preferCache = !overrideChanged || (resolvedType == "video" && manualOverride?.VideoFramePercent is not null) || resolvedType == "image";
+            if (preferCache && wallpaperKey is not null
+                && ThemeCache.TryGetValid(wallpaperKey, source, resolvedType == "video" ? videoPercent : null,
+                    out var cachedEntry, out var cachedImgPath))
             {
-                if (low) palette = await ThemeArtwork.ReadPaletteAsync(latestOverride.Path, state.MonitorCount);
-                else artwork = await ThemeArtwork.ImportTransientAsync(latestOverride.Path, state.MonitorCount);
-            }
-            else
-            {
-                string? targetFile = hintedProject ?? state.Files.FirstOrDefault();
-                var source = await Task.Run(() => DesktopWallpaperResolver.ResolveActiveSource(targetFile));
-                if (!Valid()) return;
-                resolvedSourceDir = source?.Directory;
-
-                if (source?.DirectImagePath is { } directImage)
+                if (low)
                 {
-                    if (low) palette = await ThemeArtwork.ReadPaletteAsync(directImage, monitorCount: 1);
-                    else artwork = await ThemeArtwork.ImportTransientAsync(directImage, monitorCount: 1);
+                    palette = cachedEntry.Palette;
+                    cacheHit = true;
                 }
-                else if (source?.VideoPath is { } videoPath)
+                else
                 {
-                    try
+                    string? loadPath = cachedImgPath ?? source?.DirectImagePath ?? cachedEntry.SourceFilePath;
+                    if (!string.IsNullOrWhiteSpace(loadPath))
                     {
-                        artwork = await ThemeArtwork.ImportVideoFrameTransientAsync(videoPath, percent: 15);
-                        if (low)
+                        try
                         {
-                            palette = artwork.Palette;
-                            artwork = null;
+                            artwork = await ThemeArtwork.ImportFromCachedMetadataAsync(
+                                loadPath, cachedEntry.Palette, cachedEntry.Framing, cachedEntry.Aspect,
+                                cachedEntry.Width, cachedEntry.Height);
+                            cacheHit = true;
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"Theme cache read fallback for {wallpaperKey}: {ex.Message}");
                         }
                     }
-                    catch (Exception ex) when (ex is not OutOfMemoryException)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"Direct video frame fallback failed: {ex.Message}");
-                    }
                 }
 
-                if (artwork is null && palette is null && source?.PreviewPath is { } previewPath)
+                if (cacheHit)
                 {
-                    if (low) palette = await ThemeArtwork.ReadPaletteAsync(previewPath, monitorCount: 1);
-                    else artwork = await ThemeArtwork.ImportTransientAsync(previewPath, monitorCount: 1);
-                    // Scene/web previews (especially 192px GIFs) upgrade seamlessly once WE exports full-res JPEG.
-                    needsUpgrade = true;
+                    ThemeCache.Touch(wallpaperKey);
+                    useOverride = false;
+                    needsUpgrade = false;
+                    if (latestOverride.Exists) _seenOverride = latestOverride;
                 }
+            }
 
-                if (artwork is null && palette is null && source?.SchemeColorHex is { } schemeHex)
-                {
-                    palette = new ThemePalette(schemeHex, null, IsNeutral: false);
-                    needsUpgrade = true;
-                }
-
-                // Final fallback: if source couldn't be resolved directly but an override image exists, use it.
-                if (artwork is null && palette is null && latestOverride.Exists)
+            if (!cacheHit)
+            {
+                if (useOverride)
                 {
                     if (low) palette = await ThemeArtwork.ReadPaletteAsync(latestOverride.Path, state.MonitorCount);
                     else artwork = await ThemeArtwork.ImportTransientAsync(latestOverride.Path, state.MonitorCount);
+                }
+                else
+                {
+                    if (source?.DirectImagePath is { } directImage)
+                    {
+                        if (low) palette = await ThemeArtwork.ReadPaletteAsync(directImage, monitorCount: 1);
+                        else artwork = await ThemeArtwork.ImportTransientAsync(directImage, monitorCount: 1);
+                    }
+                    else if (source?.VideoPath is { } videoPath)
+                    {
+                        try
+                        {
+                            var (vidArt, vidBytes) = await ThemeArtwork.ImportVideoFrameWithBytesAsync(videoPath, percent: videoPercent);
+                            videoBytesForCache = vidBytes;
+                            if (low)
+                            {
+                                palette = vidArt.Palette;
+                                vidArt.ClearRailBytes();
+                            }
+                            else
+                            {
+                                artwork = vidArt;
+                            }
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"Direct video frame fallback failed: {ex.Message}");
+                        }
+                    }
+
+                    if (artwork is null && palette is null && source?.PreviewPath is { } previewPath)
+                    {
+                        if (low) palette = await ThemeArtwork.ReadPaletteAsync(previewPath, monitorCount: 1);
+                        else artwork = await ThemeArtwork.ImportTransientAsync(previewPath, monitorCount: 1);
+                        // Scene/web previews (especially 192px GIFs) upgrade seamlessly once WE exports full-res JPEG.
+                        needsUpgrade = true;
+                    }
+
+                    if (artwork is null && palette is null && source?.SchemeColorHex is { } schemeHex)
+                    {
+                        palette = new ThemePalette(schemeHex, null, IsNeutral: false);
+                        needsUpgrade = true;
+                    }
+
+                    // Final fallback: if source couldn't be resolved directly but an override image exists, use it.
+                    if (artwork is null && palette is null && latestOverride.Exists)
+                    {
+                        useOverride = true;
+                        if (low) palette = await ThemeArtwork.ReadPaletteAsync(latestOverride.Path, state.MonitorCount);
+                        else artwork = await ThemeArtwork.ImportTransientAsync(latestOverride.Path, state.MonitorCount);
+                    }
                 }
             }
 
@@ -421,30 +588,74 @@ public sealed partial class MainPage
 
             themes.DesktopPalette = artwork?.Palette ?? palette;
             themes.Followed = artwork;
+            themes.FollowedWallpaperKey = wallpaperKey;
+
+            var persisted = themes.Persisted;
             if (artwork is not null)
             {
-                var framing = artwork.Framing ?? ThemeFraming.Default;
-                themes.Apply(themes.Current with
+                var autoFraming = artwork.Framing ?? ThemeFraming.Default;
+                var next = themes.Current with
                 {
                     Scene = SceneTheme.CustomId,
                     ArtworkId = artwork.Id,
                     ArtworkTint = artwork.Tint,
                     ArtworkAccent = artwork.Palette?.AccentHex,
                     ArtworkAspect = artwork.Aspect,
-                    FocusX = framing.FocusX,
-                    FocusY = framing.FocusY,
-                    Zoom = framing.Zoom,
-                    RailX = framing.RailX,
-                    RailY = framing.RailY,
-                    RailZoom = framing.RailZoom,
+                    FocusX = autoFraming.FocusX,
+                    FocusY = autoFraming.FocusY,
+                    Zoom = autoFraming.Zoom,
+                    RailX = autoFraming.RailX,
+                    RailY = autoFraming.RailY,
+                    RailZoom = autoFraming.RailZoom,
                     Accent = null,
-                    Background = null
-                });
+                    Background = null,
+                    Mode = persisted.Mode,
+                    Shade = persisted.Shade,
+                    Pattern = persisted.Pattern,
+                    Texture = persisted.Texture
+                };
+                if (manualOverride is not null)
+                    next = manualOverride.ApplyTo(next, autoFraming);
+                themes.Apply(next);
             }
             else
             {
-                themes.Apply(themes.Current with { Accent = null, Background = null });
+                var next = themes.Current with
+                {
+                    Accent = manualOverride?.Accent,
+                    Background = manualOverride?.Background,
+                    Mode = manualOverride?.Mode ?? persisted.Mode
+                };
+                themes.Apply(next);
             }
+
+            // Populate Layer B cache in the background on a fresh high-res miss (never cache blurry previews).
+            if (!cacheHit && wallpaperKey is not null && !needsUpgrade && artwork is not null)
+            {
+                var artPalette = artwork.Palette ?? new ThemePalette(artwork.Tint, null, IsNeutral: false);
+                var artFraming = artwork.Framing ?? ThemeFraming.Default;
+                if (resolvedType == "image" && source?.DirectImagePath is { } imgSrc)
+                {
+                    QueueThemeCacheWrite(wallpaperKey, "image", imgSrc, null, null,
+                        artPalette, artFraming, artwork.SourceWidth, artwork.SourceHeight, artwork.Aspect,
+                        cacheLimitMb, displayTitle: displayTitle);
+                }
+                else if (resolvedType == "video" && videoBytesForCache is { Length: > 0 })
+                {
+                    QueueThemeCacheWrite(wallpaperKey, "video", source?.VideoPath, null, videoBytesForCache,
+                        artPalette, artFraming, artwork.SourceWidth, artwork.SourceHeight, artwork.Aspect,
+                        cacheLimitMb, videoFramePercent: videoPercent, displayTitle: displayTitle);
+                }
+                else if (useOverride && latestOverride.Exists)
+                {
+                    string? projectFile = source is not null ? Path.Combine(source.Directory, "project.json") : null;
+                    QueueThemeCacheWrite(wallpaperKey, resolvedType == "other" ? "scene" : resolvedType,
+                        projectFile, latestOverride.Path, null,
+                        artPalette, artFraming, artwork.SourceWidth, artwork.SourceHeight, artwork.Aspect,
+                        cacheLimitMb, videoFramePercent: resolvedType == "video" ? videoPercent : null, displayTitle: displayTitle);
+                }
+            }
+            videoBytesForCache = null;
 
             if (useOverride)
             {

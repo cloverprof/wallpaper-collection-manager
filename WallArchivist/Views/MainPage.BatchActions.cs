@@ -108,6 +108,17 @@ public sealed partial class MainPage
         PopulateWallpaperSetTargets(setsMenu.Items, selected);
         menu.Items.Add(setsMenu);
 
+        menu.Items.Add(new MenuFlyoutSeparator());
+
+        var clearCache = new MenuFlyoutItem
+        {
+            Text = UiText.Get("清理主题缓存…"),
+            Icon = new SymbolIcon(Symbol.Delete)
+        };
+        ToolTipService.SetToolTip(clearCache, UiText.Get("清理所选壁纸的主题跟随缓存，默认保留手动取景与配色设置。"));
+        clearCache.Click += async (_, _) => await ClearSelectedThemeCacheAsync(selected);
+        menu.Items.Add(clearCache);
+
         menu.ShowAt(anchor);
     }
 

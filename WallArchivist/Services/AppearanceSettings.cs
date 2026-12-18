@@ -83,6 +83,7 @@ internal sealed record AppearanceSettings
     public string? Background { get; init; }
     public bool LowMemory { get; init; }
     public bool FollowWallpaper { get; init; } = true;
+    public int ThemeCacheLimitMb { get; init; } = 250;
     public bool RotateMature { get; init; }
     public bool RotateUnknown { get; init; }
     public bool RotateCovers { get; init; } = true;
@@ -116,7 +117,8 @@ internal sealed record AppearanceSettings
         Frost = Math.Clamp(Frost, 0, 100), Refraction = Math.Clamp(Refraction, 0, 100),
         Shade = Math.Clamp(Shade, 0, 80), Pattern = Math.Clamp(Pattern, 0, 3),
         Mode = Enum.IsDefined(Mode) ? Mode : ThemePreference.FollowSystem,
-        Texture = Math.Clamp(Texture, 0, 100), Accent = Hex(Accent), Background = Hex(Background), IntervalSeconds = Math.Clamp(IntervalSeconds, 5, 120)
+        Texture = Math.Clamp(Texture, 0, 100), Accent = Hex(Accent), Background = Hex(Background), IntervalSeconds = Math.Clamp(IntervalSeconds, 5, 120),
+        ThemeCacheLimitMb = ThemeCacheLimitMb <= 0 ? 0 : Math.Clamp(ThemeCacheLimitMb, 50, 4096)
     };
 
     private const int MaxAppearanceBytes = 1 * 1024 * 1024;

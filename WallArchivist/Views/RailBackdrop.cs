@@ -125,20 +125,28 @@ internal sealed class RailBackdrop
 
     private bool TryStartStreamFromFile(string srcPath, Windows.Foundation.Size maxSize)
     {
+        FileStream? fileStream = null;
         try
         {
-            using var fileStream = new FileStream(srcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (fileStream.Length == 0 || fileStream.Length > 64 * 1024 * 1024) return false;
-            var mem = new MemoryStream(checked((int)fileStream.Length));
-            fileStream.CopyTo(mem);
-            mem.Position = 0;
-            _stream = mem.AsRandomAccessStream();
+            fileStream = new FileStream(srcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (fileStream.Length == 0 || fileStream.Length > 64 * 1024 * 1024)
+            {
+                fileStream.Dispose();
+                return false;
+            }
+            // Stream directly from OS file buffer to WIC (zero managed LOH MemoryStream copy);
+            // Surface_LoadCompleted disposes _stream as soon as GPU upload finishes.
+            _stream = fileStream.AsRandomAccessStream();
+            fileStream = null;
             _surface = LoadedImageSurface.StartLoadFromStream(_stream, maxSize);
             _surface.LoadCompleted += Surface_LoadCompleted;
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
+            fileStream?.Dispose();
+            _stream?.Dispose();
+            _stream = null;
             System.Diagnostics.Debug.WriteLine($"RailBackdrop stream read failed for {srcPath}: {ex.Message}");
             return false;
         }

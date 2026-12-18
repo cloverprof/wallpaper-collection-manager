@@ -22,6 +22,7 @@ public sealed partial class MainPage
         var themes = ThemeService.Active;
         var original = themes.Current;
         bool saved = false, themeEdited = false;
+        bool openCacheManager = false, filterCached = false;
         try
         {
             bool narrow = XamlRoot.Size.Width < 510;
@@ -56,10 +57,60 @@ public sealed partial class MainPage
                         next.Accent != original.Accent || next.Background != original.Background ||
                         next.FocusX != original.FocusX || next.FocusY != original.FocusY || next.Zoom != original.Zoom ||
                         next.RailX != original.RailX || next.RailY != original.RailY || next.RailZoom != original.RailZoom ||
-                        next.Shade != original.Shade || next.Pattern != original.Pattern;
-                    bool keepTransientFollow = themes.Draft is null && themes.Followed is { } followed &&
-                        next.ArtworkId == followed.Id && next.FollowWallpaper && !edited;
-                    if (keepTransientFollow)
+                        next.Shade != original.Shade || next.Pattern != original.Pattern ||
+                        next.Texture != original.Texture || next.Mode != original.Mode;
+                    string? activeWallpaperKey = form.ActiveWallpaperKey;
+                    bool editingFollowedWallpaper = themes.Draft is null && themes.Followed is { } followed &&
+                        next.ArtworkId == followed.Id && next.FollowWallpaper;
+
+                    // Persist Layer A per-wallpaper manual override across both desktop-follow and right-click flows.
+                    if (activeWallpaperKey is not null)
+                    {
+                        if (form.ResetOverrideRequested)
+                        {
+                            ThemeOverrides.Remove(activeWallpaperKey);
+                        }
+                        else if (next.Personal && (edited || form.VideoFrameChanged || form.ColorsResetClicked))
+                        {
+                            var captured = WallpaperThemeOverride.CaptureDiff(
+                                form.OverrideBaseline,
+                                next,
+                                form.ExistingOverride,
+                                form.VideoFramePercent,
+                                form.VideoFrameChanged,
+                                form.ColorsResetClicked);
+                            if (captured is not null) ThemeOverrides.Set(activeWallpaperKey, captured);
+                            else ThemeOverrides.Remove(activeWallpaperKey);
+                        }
+                    }
+
+                    // Populate Layer B cache when a library wallpaper was explicitly framed in PersonalTheme.
+                    if (form.ChosenWallpaper is { } chosenItem && activeWallpaperKey is not null && themes.Draft is { } draft)
+                    {
+                        var artPalette = draft.Palette ?? new ThemePalette(draft.Tint, null, IsNeutral: false);
+                        var artFraming = draft.Framing ?? ThemeFraming.Default;
+                        string type = WallpaperThemeCacheStore.NormalizeType(chosenItem.WallpaperType);
+                        var src = DesktopWallpaperResolver.ResolveActiveSource(chosenItem.ProjectJsonPath);
+                        if (type == "image" && src?.DirectImagePath is { } imgPath)
+                        {
+                            QueueThemeCacheWrite(activeWallpaperKey, "image", imgPath, null, null,
+                                artPalette, artFraming, draft.SourceWidth, draft.SourceHeight, draft.Aspect,
+                                next.ThemeCacheLimitMb, displayTitle: chosenItem.DisplayName);
+                        }
+                        else if (draft.Png is { Length: > 0 })
+                        {
+                            string? srcFile = type == "video" ? src?.VideoPath : chosenItem.ProjectJsonPath;
+                            QueueThemeCacheWrite(activeWallpaperKey, type == "other" ? "scene" : type, srcFile, null, draft.Png,
+                                artPalette, artFraming, draft.SourceWidth, draft.SourceHeight, draft.Aspect,
+                                next.ThemeCacheLimitMb, videoFramePercent: type == "video" ? form.VideoFramePercent : null,
+                                displayTitle: chosenItem.DisplayName);
+                        }
+                    }
+
+                    if (next.ThemeCacheLimitMb != original.ThemeCacheLimitMb)
+                        ThemeCache.EnforceLimit(next.ThemeCacheLimitMb, themes.FollowedWallpaperKey);
+
+                    if (editingFollowedWallpaper)
                     {
                         var disk = AppearanceSettings.Read(directory);
                         var toDisk = next with
@@ -68,14 +119,17 @@ public sealed partial class MainPage
                             ArtworkAccent = disk.ArtworkAccent,
                             ArtworkAspect = disk.ArtworkAspect, FocusX = disk.FocusX, FocusY = disk.FocusY,
                             Zoom = disk.Zoom, RailX = disk.RailX, RailY = disk.RailY, RailZoom = disk.RailZoom,
-                            Shade = disk.Shade, Pattern = disk.Pattern, Accent = disk.Accent, Background = disk.Background
+                            Shade = disk.Shade, Pattern = disk.Pattern, Texture = disk.Texture,
+                            Mode = disk.Mode, Accent = disk.Accent, Background = disk.Background
                         };
                         toDisk.Save(directory);
+                        themes.RecordPersisted(toDisk);
                         saved = true;
                         themeEdited = false;
                         if (next.LowMemory)
                         {
                             themes.Followed = null;
+                            themes.FollowedWallpaperKey = null;
                             themes.Apply(toDisk);
                         }
                         else
@@ -90,9 +144,11 @@ public sealed partial class MainPage
                         if (picture is not null && next.ArtworkId == picture.Id)
                             await picture.SaveAsync(directory, next, AppearanceSettings.Read(directory).ArtworkId);
                         else next.Save(directory);
+                        themes.RecordPersisted(next);
                         saved = true;
                         themeEdited = edited;
                         themes.Followed = null;
+                        themes.FollowedWallpaperKey = null;
                         if (!next.FollowWallpaper || !next.LowMemory) themes.DesktopPalette = null;
                         themes.Apply(next);
                     }
@@ -120,6 +176,8 @@ public sealed partial class MainPage
             };
             dialog.Closed += (_, _) => form.ReleasePreviews();
             await dialog.ShowAsync();
+            openCacheManager = form.OpenCacheManagerAfterClose;
+            filterCached = form.FilterCachedAfterClose;
         }
         finally
         {
@@ -130,6 +188,11 @@ public sealed partial class MainPage
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
         }
+
+        if (openCacheManager)
+            await ShowThemeCacheManagerDialogAsync();
+        else if (filterCached)
+            ActivateCachedWallpapersFilterInMainView();
     }
 
     private sealed partial class AppearanceEditor(StackPanel column, ContentDialog dialog, ThemeService themes, bool narrow)
@@ -182,9 +245,10 @@ public sealed partial class MainPage
         private readonly Border _accent = new(), _background = new();
         private readonly ToggleSwitch _limited = new(), _rotate = new(), _fill = new(), _compact = new();
         private readonly ToggleSwitch _mature = new(), _unknown = new(), _showRail = new();
-        private readonly ComboBox _mode = new(), _interval = new();
+        private readonly ComboBox _mode = new(), _interval = new(), _cacheLimit = new();
         private readonly Slider _ink = new() { Minimum = 0, Maximum = 100, StepFrequency = 5 };
         private readonly TextBlock _modeHint = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        private readonly TextBlock _cacheSummary = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
         private bool _syncing;
         private AppearanceSettings Current => themes.Current;
 
@@ -240,7 +304,11 @@ public sealed partial class MainPage
                 if (_mode.SelectedIndex >= 0) Preview(Current with { Mode = (ThemePreference)_mode.SelectedIndex, Background = null });
             };
             var reset = new Button { Content = UiText.Get("恢复配色") };
-            reset.Click += (_, _) => Preview(Current with { Accent = null, Background = null, Mode = ThemePreference.FollowSystem });
+            reset.Click += (_, _) =>
+            {
+                ColorsResetClicked = true;
+                Preview(Current with { Accent = null, Background = null, Mode = ThemePreference.FollowSystem });
+            };
             AddRow(_mode, reset);
             var accent = ColorButton(UiText.Get("主题色"), _accent, true);
             var background = ColorButton(UiText.Get("背景色"), _background, false);
@@ -273,6 +341,49 @@ public sealed partial class MainPage
             AddSwitch(_fill, UiText.Get("缩略图铺满卡片"), value => Current with { FillPreviews = value });
             AddSwitch(_showRail, UiText.Get("显示左栏配图"), value => Current with { RailVisible = value });
             AddSwitch(_compact, UiText.Get("紧凑页眉"), value => Current with { CompactHeader = value });
+
+            _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
+            _performance.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("主题跟随缓存"),
+                FontSize = 13,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            });
+            _cacheSummary.Foreground = ThemeService.Brush("TextSecondaryBrush");
+            var cacheStore = (WallpaperThemeCacheStore)App.Current.Services.GetService(typeof(WallpaperThemeCacheStore))!;
+            var overrideStore = (WallpaperThemeOverrideStore)App.Current.Services.GetService(typeof(WallpaperThemeOverrideStore))!;
+            var cacheStats = cacheStore.GetStats();
+            string cacheSizeText = WallArchivist.Classification.WallpaperDiskSize.FormatCompact(cacheStats.TotalImageBytes);
+            _cacheSummary.Text = UiText.Format($"已缓存 {cacheStats.TotalEntries:N0} 张（图片占 {cacheSizeText}），已保留 {overrideStore.Count:N0} 张壁纸的手动取景/配色。");
+            _performance.Children.Add(_cacheSummary);
+
+            int[] cacheLimits = [100, 250, 500, 0];
+            _cacheLimit.ItemsSource = new[] { "100 MB", "250 MB", "500 MB", UiText.Get("不限") };
+            int limitIdx = Array.IndexOf(cacheLimits, Current.ThemeCacheLimitMb);
+            _syncing = true;
+            _cacheLimit.SelectedIndex = limitIdx >= 0 ? limitIdx : 1;
+            _syncing = false;
+            _cacheLimit.SelectionChanged += (_, _) =>
+            {
+                if (_cacheLimit.SelectedIndex >= 0 && _cacheLimit.SelectedIndex < cacheLimits.Length)
+                    Preview(Current with { ThemeCacheLimitMb = cacheLimits[_cacheLimit.SelectedIndex] });
+            };
+            _performance.Children.Add(Row(new TextBlock { Text = UiText.Get("缓存容量上限"), VerticalAlignment = VerticalAlignment.Center }, _cacheLimit));
+
+            var openCacheMgr = new Button { Content = UiText.Get("管理主题缓存…"), HorizontalAlignment = HorizontalAlignment.Stretch };
+            openCacheMgr.Click += (_, _) =>
+            {
+                OpenCacheManagerAfterClose = true;
+                dialog.Hide();
+            };
+            var viewCachedBtn = new Button { Content = UiText.Get("在主界面查看已缓存"), HorizontalAlignment = HorizontalAlignment.Stretch };
+            viewCachedBtn.Click += (_, _) =>
+            {
+                FilterCachedAfterClose = true;
+                dialog.Hide();
+            };
+            _performance.Children.Add(Row(openCacheMgr, viewCachedBtn));
+
             _ink.Header = UiText.Get("网点与颗粒强度");
             _ink.ValueChanged += (_, _) => Preview(Current with { Texture = (int)_ink.Value });
             column.Children.Add(_ink);
@@ -292,7 +403,11 @@ public sealed partial class MainPage
             _syncing = true;
             try
             {
-                if (next != Current) themes.Apply(next);
+                if (next != Current)
+                {
+                    if (!_inResetOverride && ResetOverrideRequested) ResetOverrideRequested = false;
+                    themes.Apply(next);
+                }
                 dialog.RequestedTheme = themes.Mode;
                 foreach (var (key, button) in _swatches)
                 {

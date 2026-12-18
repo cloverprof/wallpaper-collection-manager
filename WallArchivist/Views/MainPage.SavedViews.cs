@@ -23,7 +23,8 @@ public sealed partial class MainPage
             ViewModel.GallerySortRules.ToArray(),
             ViewModel.AgeRatings,
             ViewModel.UnclassifiedOnly,
-            pinned);
+            pinned,
+            ViewModel.ThemeCachedOnly);
 
     private void GalleryViewsButton_Click(object sender, RoutedEventArgs e)
     {
@@ -414,6 +415,8 @@ public sealed partial class MainPage
             ViewModel.MissingCharacterOnly = view.MissingCharacterOnly;
             UnclassifiedOnlyToggle.IsChecked = view.UnclassifiedOnly;
             ViewModel.UnclassifiedOnly = view.UnclassifiedOnly;
+            ThemeCachedOnlyToggle.IsChecked = view.ThemeCachedOnly;
+            ViewModel.ThemeCachedOnly = view.ThemeCachedOnly;
             _searchDebounceTimer?.Stop();
             SearchBox.Text = view.SearchText;
             ViewModel.SearchText = view.SearchText;
@@ -452,6 +455,8 @@ public sealed partial class MainPage
             lines.Add(UiText.Get("未归类作品"));
         if (view.MissingCharacterOnly)
             lines.Add(UiText.Get("缺角色"));
+        if (view.ThemeCachedOnly)
+            lines.Add(UiText.Get("仅有主题缓存"));
         if (view.SortRules.Length > 0)
         {
             var first = view.SortRules[0];

@@ -17,6 +17,8 @@ namespace WallArchivist.ViewModels
         private readonly IMonitorService _monitorService;
         private readonly IColorService _colorService;
         private readonly IFavoritesService _favoritesService;
+        private readonly WallpaperThemeOverrideStore _themeOverrideStore;
+        private readonly WallpaperThemeCacheStore _themeCacheStore;
         private readonly SemaphoreSlim _wallpaperLoad = new(1);
         private readonly HashSet<string> _removedWorkshopProjects = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _temporarilyHiddenIds = new(StringComparer.Ordinal);
@@ -105,13 +107,22 @@ namespace WallArchivist.ViewModels
             set => SetProperty(ref _categories, value);
         }
 
-        public MainViewModel(ISteamLibraryService steamLibraryService, IWallpaperService wallpaperService, IMonitorService monitorService, IColorService colorService, IFavoritesService favoritesService)
+        public MainViewModel(
+            ISteamLibraryService steamLibraryService,
+            IWallpaperService wallpaperService,
+            IMonitorService monitorService,
+            IColorService colorService,
+            IFavoritesService favoritesService,
+            WallpaperThemeOverrideStore themeOverrideStore,
+            WallpaperThemeCacheStore themeCacheStore)
         {
             _steamLibraryService = steamLibraryService;
             _wallpaperService = wallpaperService;
             _monitorService = monitorService;
             _colorService = colorService;
             _favoritesService = favoritesService;
+            _themeOverrideStore = themeOverrideStore;
+            _themeCacheStore = themeCacheStore;
             
             // 初始化播放列表文件路径
             string appFolderPath = LocalDataPaths.ProfileDirectory;

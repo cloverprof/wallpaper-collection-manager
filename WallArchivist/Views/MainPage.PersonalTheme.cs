@@ -57,9 +57,25 @@ public sealed partial class MainPage
         private readonly List<(Slider Input, Func<AppearanceSettings, int> Read)> _controls = [];
         private bool _busy;
         private readonly TextBlock _sourceInfo = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        private readonly TextBlock _overrideStatus = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         private readonly Button _nextFrame = new() { Content = UiText.Get("换一帧"), Visibility = Visibility.Collapsed };
+        private readonly Button _resetWallpaperOverride = new() { Content = UiText.Get("重置此壁纸手动取景/配色"), HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed };
         private WallpaperInfo? _chosen;
-        private int _percent;
+        private string? _followedWallpaperKey;
+        private int _percent = 15;
+        private bool _inResetOverride;
+        internal WallpaperInfo? ChosenWallpaper => _chosen;
+        internal AppearanceSettings OverrideBaseline { get; private set; } = new();
+        internal WallpaperThemeOverride? ExistingOverride { get; private set; }
+        internal int VideoFramePercent => _percent;
+        internal bool VideoFrameChanged { get; private set; }
+        internal bool ColorsResetClicked { get; private set; }
+        internal bool ResetOverrideRequested { get; private set; }
+        internal bool OpenCacheManagerAfterClose { get; private set; }
+        internal bool FilterCachedAfterClose { get; private set; }
+        internal string? ActiveWallpaperKey => !Current.Personal ? null
+            : _chosen is not null ? WallpaperThemeKey.FromWallpaper(_chosen)
+            : (themes.Draft is null && themes.Followed is { } f && Current.ArtworkId == f.Id ? _followedWallpaperKey : null);
 
         private readonly ToggleSwitch _follow = new();
         private static string Shortcut => UiText.Get("也可以在主界面右键单张壁纸，选「用作应用主题…」。");
@@ -71,6 +87,13 @@ public sealed partial class MainPage
 
         internal void BuildPersonal(MainPage page)
         {
+            _followedWallpaperKey = themes.Followed is not null && Current.Personal && Current.ArtworkId == themes.Followed.Id
+                ? themes.FollowedWallpaperKey : null;
+            OverrideBaseline = Current;
+            var overridesStore = (WallpaperThemeOverrideStore)App.Current.Services.GetService(typeof(WallpaperThemeOverrideStore))!;
+            ExistingOverride = _followedWallpaperKey is not null ? overridesStore.Get(_followedWallpaperKey) : null;
+            if (ExistingOverride?.VideoFramePercent is { } savedPct) _percent = savedPct;
+
             var library = new Button { Content = UiText.Get("从壁纸库选"), HorizontalAlignment = HorizontalAlignment.Stretch };
             var file = new Button { Content = UiText.Get("本地图片…"), HorizontalAlignment = HorizontalAlignment.Stretch };
             file.Click += async (_, _) => await LoadImageAsync(null);
@@ -152,6 +175,38 @@ public sealed partial class MainPage
             var reset = new Button { Content = UiText.Get("重置取景") };
             reset.Click += (_, _) => Preview(_rail ? Framed(50, 50, 100) : Current with { Zoom = 100, FocusX = 50, FocusY = 50, Shade = 12, Pattern = 1 });
             _personal.Children.Add(Row(_pattern, reset));
+            _overrideStatus.Foreground = ThemeService.Brush("TextSecondaryBrush");
+            _personal.Children.Add(_overrideStatus);
+            _resetWallpaperOverride.Click += (_, _) =>
+            {
+                _inResetOverride = true;
+                try
+                {
+                    ResetOverrideRequested = true;
+                    ExistingOverride = null;
+                    VideoFrameChanged = false;
+                    ColorsResetClicked = false;
+                    var autoFraming = (themes.Draft ?? themes.Followed)?.Framing ?? ThemeFraming.Default;
+                    var persisted = themes.Persisted;
+                    Preview(Current with
+                    {
+                        FocusX = autoFraming.FocusX,
+                        FocusY = autoFraming.FocusY,
+                        Zoom = autoFraming.Zoom,
+                        RailX = autoFraming.RailX,
+                        RailY = autoFraming.RailY,
+                        RailZoom = autoFraming.RailZoom,
+                        Accent = null,
+                        Background = null,
+                        Mode = persisted.Mode,
+                        Shade = persisted.Shade,
+                        Pattern = persisted.Pattern,
+                        Texture = persisted.Texture
+                    });
+                }
+                finally { _inResetOverride = false; }
+            };
+            _personal.Children.Add(_resetWallpaperOverride);
             dialog.Closing += (_, args) => args.Cancel = _busy;
             Target(false);
         }
@@ -258,8 +313,37 @@ public sealed partial class MainPage
                 if (_shadeRow is not null) _shadeRow.Visibility = _rail ? Visibility.Collapsed : Visibility.Visible;
                 _pattern.Visibility = _rail ? Visibility.Collapsed : Visibility.Visible;
                 _pattern.SelectedIndex = Current.Pattern;
+                string? activeKey = ActiveWallpaperKey;
+                bool hasUnsavedOverrideEdit = activeKey is not null &&
+                    (Current.FocusX != OverrideBaseline.FocusX || Current.FocusY != OverrideBaseline.FocusY || Current.Zoom != OverrideBaseline.Zoom ||
+                     Current.RailX != OverrideBaseline.RailX || Current.RailY != OverrideBaseline.RailY || Current.RailZoom != OverrideBaseline.RailZoom ||
+                     Current.Accent != OverrideBaseline.Accent || Current.Background != OverrideBaseline.Background ||
+                     Current.Shade != OverrideBaseline.Shade || Current.Pattern != OverrideBaseline.Pattern || Current.Texture != OverrideBaseline.Texture ||
+                     VideoFrameChanged);
+                bool showOverrideReset = activeKey is not null && (ExistingOverride is not null || hasUnsavedOverrideEdit || ResetOverrideRequested);
+                _resetWallpaperOverride.Visibility = showOverrideReset ? Visibility.Visible : Visibility.Collapsed;
+                _resetWallpaperOverride.IsEnabled = !ResetOverrideRequested;
+                if (ResetOverrideRequested)
+                {
+                    _overrideStatus.Text = UiText.Get("已恢复此壁纸自动取景与配色，点击「保存」生效。");
+                    _overrideStatus.Visibility = Visibility.Visible;
+                }
+                else if (ExistingOverride is not null)
+                {
+                    _overrideStatus.Text = UiText.Get("此壁纸已保存手动取景/配色，切换后再次切回自动恢复。");
+                    _overrideStatus.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    _overrideStatus.Visibility = Visibility.Collapsed;
+                }
             }
-            else _sample.Show(null);
+            else
+            {
+                _sample.Show(null);
+                _resetWallpaperOverride.Visibility = Visibility.Collapsed;
+                _overrideStatus.Visibility = Visibility.Collapsed;
+            }
         }
 
         internal async Task LoadImageAsync(WallpaperInfo? item, bool advance = false)
@@ -271,9 +355,14 @@ public sealed partial class MainPage
             try
             {
                 column.IsHitTestVisible = false;
-                ThemeArtwork imported;
+                ThemeArtwork? imported = null;
                 bool video = string.Equals(item?.WallpaperType, "video", StringComparison.OrdinalIgnoreCase);
-                int percent = advance ? (_percent + 20) % 100 : 15;
+                string? itemKey = item is not null ? WallpaperThemeKey.FromWallpaper(item) : null;
+                var overridesStore = (WallpaperThemeOverrideStore)App.Current.Services.GetService(typeof(WallpaperThemeOverrideStore))!;
+                var cacheStore = (WallpaperThemeCacheStore)App.Current.Services.GetService(typeof(WallpaperThemeCacheStore))!;
+                var savedOverride = !advance && itemKey is not null ? overridesStore.Get(itemKey) : null;
+                int percent = advance ? (_percent + 20) % 100 : (savedOverride?.VideoFramePercent ?? 15);
+                bool loadedFromCache = false;
                 if (item is null)
                 {
                     var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
@@ -285,27 +374,99 @@ public sealed partial class MainPage
                 }
                 else
                 {
-                    _notice.Text = video ? UiText.Get("正在从原视频提取画面…") : UiText.Get("正在用 Wallpaper Engine 渲染画面，可能有声音…");
-                    _notice.Foreground = ThemeService.Brush("PrimaryBrush");
-                    _notice.Visibility = Visibility.Visible;
-                    var service = (IWallpaperService?)App.Current.Services.GetService(typeof(IWallpaperService));
-                    imported = await WallpaperFrameSource.ReadAsync(item, percent, service?.GetWallpaperEnginePath());
-                    _notice.Visibility = Visibility.Collapsed;
+                    if (!advance && itemKey is not null)
+                    {
+                        var src = await Task.Run(() => DesktopWallpaperResolver.ResolveActiveSource(item.ProjectJsonPath));
+                        if (cacheStore.TryGetValid(itemKey, src, video ? percent : null, out var cachedEntry, out var cachedImgPath))
+                        {
+                            string? loadPath = cachedImgPath ?? src?.DirectImagePath ?? cachedEntry.SourceFilePath;
+                            if (!string.IsNullOrWhiteSpace(loadPath))
+                            {
+                                try
+                                {
+                                    imported = await ThemeArtwork.ImportFromCachedMetadataAsync(
+                                        loadPath, cachedEntry.Palette, cachedEntry.Framing, cachedEntry.Aspect,
+                                        cachedEntry.Width, cachedEntry.Height);
+                                    cacheStore.Touch(itemKey);
+                                    loadedFromCache = true;
+                                }
+                                catch (Exception ex) when (ex is not OutOfMemoryException)
+                                {
+                                    System.Diagnostics.Debug.WriteLine($"PersonalTheme cache fallback: {ex.Message}");
+                                }
+                            }
+                        }
+                    }
+
+                    if (imported is null)
+                    {
+                        _notice.Text = video ? UiText.Get("正在从原视频提取画面…") : UiText.Get("正在用 Wallpaper Engine 渲染画面，可能有声音…");
+                        _notice.Foreground = ThemeService.Brush("PrimaryBrush");
+                        _notice.Visibility = Visibility.Visible;
+                        var service = (IWallpaperService?)App.Current.Services.GetService(typeof(IWallpaperService));
+                        imported = await WallpaperFrameSource.ReadAsync(item, percent, service?.GetWallpaperEnginePath());
+                        _notice.Visibility = Visibility.Collapsed;
+                    }
                 }
                 _percent = percent;
                 _chosen = item;
-                _sourceInfo.Text = (imported.FromEngine ? UiText.Get("引擎渲染") : video ? UiText.Get("原视频截帧") : UiText.Get("本地原图")) +
+                if (!advance)
+                {
+                    ExistingOverride = savedOverride;
+                    ResetOverrideRequested = false;
+                    ColorsResetClicked = false;
+                    VideoFrameChanged = false;
+                }
+                else
+                {
+                    VideoFrameChanged = true;
+                    ResetOverrideRequested = false;
+                }
+                _sourceInfo.Text = (loadedFromCache ? UiText.Get("已命中主题缓存")
+                    : imported.FromEngine ? UiText.Get("引擎渲染")
+                    : video ? UiText.Get("原视频截帧") : UiText.Get("本地原图")) +
                     $" · {imported.Image.PixelWidth} × {imported.Image.PixelHeight}";
                 _nextFrame.Visibility = item is null ? Visibility.Collapsed : Visibility.Visible;
                 themes.Draft = imported;
                 var framing = imported.Framing ?? ThemeFraming.Default;
-                Preview(Current with { Scene = SceneTheme.CustomId, ArtworkId = imported.Id, ArtworkTint = imported.Tint,
+                var persisted = themes.Persisted;
+                var autoState = Current with
+                {
+                    Scene = SceneTheme.CustomId,
+                    ArtworkId = imported.Id,
+                    ArtworkTint = imported.Tint,
                     ArtworkAccent = imported.Palette?.AccentHex,
-                    ArtworkAspect = imported.Aspect, Accent = advance ? Current.Accent : null, Background = advance ? Current.Background : null,
-                    FocusX = advance ? Current.FocusX : framing.FocusX, FocusY = advance ? Current.FocusY : framing.FocusY,
-                    Zoom = advance ? Current.Zoom : framing.Zoom,
-                    RailX = advance ? Current.RailX : framing.RailX, RailY = advance ? Current.RailY : framing.RailY,
-                    RailZoom = advance ? Current.RailZoom : framing.RailZoom });
+                    ArtworkAspect = imported.Aspect,
+                    Accent = null,
+                    Background = null,
+                    Mode = persisted.Mode,
+                    Shade = persisted.Shade,
+                    Pattern = persisted.Pattern,
+                    Texture = persisted.Texture,
+                    FocusX = framing.FocusX,
+                    FocusY = framing.FocusY,
+                    Zoom = framing.Zoom,
+                    RailX = framing.RailX,
+                    RailY = framing.RailY,
+                    RailZoom = framing.RailZoom
+                };
+                if (!advance)
+                {
+                    OverrideBaseline = autoState;
+                    var initialPreview = savedOverride is not null ? savedOverride.ApplyTo(autoState, framing) : autoState;
+                    Preview(initialPreview);
+                }
+                else
+                {
+                    Preview(Current with
+                    {
+                        Scene = SceneTheme.CustomId,
+                        ArtworkId = imported.Id,
+                        ArtworkTint = imported.Tint,
+                        ArtworkAccent = imported.Palette?.AccentHex,
+                        ArtworkAspect = imported.Aspect
+                    });
+                }
                 _viewport.ChangeView(null, 0, null, true);
             }
             catch (Exception error) when (error is not OutOfMemoryException)

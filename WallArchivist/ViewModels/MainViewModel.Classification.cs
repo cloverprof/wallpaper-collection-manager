@@ -32,6 +32,7 @@ public partial class MainViewModel
     private bool _tagOverridesReadable = true;
     private bool _missingCharacterOnly;
     private bool _unclassifiedOnly;
+    private bool _themeCachedOnly;
     private const string ManualGroupPrefix = "手动分组：";
     private const string LocalFavoriteLabel = AppIdentity.Name + " 收藏";
 
@@ -78,6 +79,7 @@ public partial class MainViewModel
         ReattachPlaylistWallpapers();
         LoadGroups();
         LoadCategories();
+        _themeOverrideStore.Reload();
         FilterWallpapers(forceNotify: true);
     }
 
@@ -200,6 +202,20 @@ public partial class MainViewModel
             FilterWallpapers();
         }
     }
+
+    internal bool ThemeCachedOnly
+    {
+        get => _themeCachedOnly;
+        set
+        {
+            if (_themeCachedOnly == value) return;
+            _themeCachedOnly = value;
+            FilterWallpapers();
+        }
+    }
+
+    internal bool HasThemeCache(WallpaperInfo wallpaper) => _themeCacheStore.ContainsWallpaper(wallpaper);
+    internal bool HasThemeOverride(WallpaperInfo wallpaper) => _themeOverrideStore.ContainsWallpaper(wallpaper);
 
     internal void SetActiveViewSortOverride(GallerySortRule[]? rules)
     {
@@ -617,12 +633,32 @@ public partial class MainViewModel
         var filters = useFolderFilters ? _classificationFilters : [];
         bool missingCharacter = useFolderFilters && MissingCharacterOnly;
         bool unclassifiedOnly = useFolderFilters && UnclassifiedOnly;
-        if (query.IsEmpty && filters.Count == 0 && !missingCharacter && !unclassifiedOnly) return wallpapers;
+        bool themeCachedOnly = useFolderFilters && ThemeCachedOnly;
+        if (query.IsEmpty && filters.Count == 0 && !missingCharacter && !unclassifiedOnly && !themeCachedOnly) return wallpapers;
         var indexedFilters = filters.Where(filter => filter.Kind != FacetKind.Preference).ToArray();
         var preferences = filters.Where(filter => filter.Kind == FacetKind.Preference).ToArray();
         var work = indexedFilters.Where(filter => filter.Kind == FacetKind.Work).Select(filter => (FacetKey?)filter).FirstOrDefault();
+
+        // Snapshot theme keys at most once per filter pass (zero locks/allocations on ordinary searches).
+        bool needThemeKeys = themeCachedOnly || query.NeedsThemeState;
+        HashSet<string>? cachedKeys = needThemeKeys && _themeCacheStore.Count > 0 ? _themeCacheStore.SnapshotKeys() : null;
+        HashSet<string>? overrideKeys = query.NeedsThemeState && _themeOverrideStore.Count > 0 ? _themeOverrideStore.SnapshotKeys() : null;
+
         return wallpapers.Where(wallpaper =>
         {
+            string? themeKey = null;
+            bool hasCache = false;
+            bool hasOverride = false;
+            if (needThemeKeys && (cachedKeys is not null || overrideKeys is not null))
+            {
+                themeKey = WallpaperThemeKey.FromWallpaper(wallpaper);
+                if (themeKey is not null)
+                {
+                    hasCache = cachedKeys?.Contains(themeKey) == true;
+                    hasOverride = overrideKeys?.Contains(themeKey) == true;
+                }
+            }
+            if (themeCachedOnly && !hasCache) return false;
             if (_classificationIndex is { } index && wallpaper.ProjectJsonPath is { } path)
             {
                 if (!index.Matches(path, indexedFilters)) return false;
@@ -641,7 +677,9 @@ public partial class MainViewModel
                         HasWallpaperTagOverrides(wallpaper),
                         isWeFav,
                         IsApprovedOf(wallpaper),
-                        DiskSizeOf(wallpaper));
+                        DiskSizeOf(wallpaper),
+                        hasCache,
+                        hasOverride);
                     if (!query.Matches(ctx)) return false;
                 }
                 return true;
@@ -657,7 +695,9 @@ public partial class MainViewModel
                     HasWallpaperTagOverrides(wallpaper),
                     WorkshopFavoriteFilter?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true,
                     IsApprovedOf(wallpaper),
-                    DiskSizeOf(wallpaper));
+                    DiskSizeOf(wallpaper),
+                    hasCache,
+                    hasOverride);
                 return query.Matches(ctx);
             }
             return true;

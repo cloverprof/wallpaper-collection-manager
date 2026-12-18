@@ -142,6 +142,8 @@ public sealed partial class MainPage
             ("is:unclassified", "未分类"),
             ("is:fav", "本地收藏"),
             ("is:manual", "人工覆盖"),
+            ("is:cached", "已有主题缓存"),
+            ("is:themed", "已调主题取景"),
             ("-r18", "排除 R18"),
             ("-web", "排除网页")
         ]);

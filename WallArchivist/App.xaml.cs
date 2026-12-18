@@ -171,6 +171,8 @@ namespace WallArchivist
             services.AddSingleton<IImageCacheService, ImageCacheService>();
             services.AddSingleton<IMonitorService, MonitorService>();
             services.AddSingleton<IColorService, ColorService>();
+            services.AddSingleton<WallpaperThemeOverrideStore>();
+            services.AddSingleton<WallpaperThemeCacheStore>();
             services.AddSingleton<IThemeService, ThemeService>();
             services.AddSingleton<IFavoritesService, FavoritesService>();
             services.AddSingleton<ITrayIconService, TrayIconService>();
@@ -461,6 +463,8 @@ namespace WallArchivist
             // 但 Cleanup 从未调用其 Dispose，导致系统主题变化回调在应用退出后仍被持有。
             var themeService = Services.GetService<IThemeService>();
             themeService?.Dispose();
+            var themeCache = Services.GetService<WallpaperThemeCacheStore>();
+            themeCache?.Dispose();
         }
 
         [DllImport("kernel32.dll")]

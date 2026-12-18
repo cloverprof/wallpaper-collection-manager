@@ -20,6 +20,7 @@ public partial class MainViewModel
         LoadGroups();
         LoadCategories();
         _directorySettings = _classificationStore.ReadDirectorySettings();
+        _themeOverrideStore.Reload();
         await LoadWallpapersAsync();
         return rollback;
     }

@@ -21,8 +21,11 @@ internal sealed class LibraryBackupStore(string profile)
     private const string Playlists = "playlists.json";
     private const string PlaylistContents = "playlist_contents.json";
     private const string Playback = "playback_config.json";
-    private static readonly string[] Sections =
+    private const string ThemeOverrides = WallpaperThemeOverrideStore.FileName;
+    private static readonly string[] RequiredSections =
         [Rules, Manual, DirectorySettings, Favorites, Metadata, Categories, Groups, Playlists, PlaylistContents, Playback];
+    private static readonly string[] Sections =
+        [Rules, Manual, DirectorySettings, Favorites, Metadata, Categories, Groups, Playlists, PlaylistContents, Playback, ThemeOverrides];
     private static readonly JsonSerializerOptions Json = ClassificationRules.JsonOptions;
 
     private sealed record PlaybackSettings(string? CurrentPlayingPlaylist = null, int PlayInterval = 300,
@@ -30,7 +33,7 @@ internal sealed class LibraryBackupStore(string profile)
 
     public static string Summarize(LibraryBackup backup)
     {
-        int works = 0, manual = 0, groups = 0, playlists = 0, favorites = 0;
+        int works = 0, manual = 0, groups = 0, playlists = 0, favorites = 0, themeOverrides = 0;
         try
         {
             if (backup.Files.TryGetValue(Rules, out var r) && r.TryGetProperty("works", out var w) && w.ValueKind == JsonValueKind.Array)
@@ -43,9 +46,14 @@ internal sealed class LibraryBackupStore(string profile)
                 playlists = p.GetArrayLength();
             if (backup.Files.TryGetValue(Favorites, out var f) && f.ValueKind == JsonValueKind.Array)
                 favorites = f.GetArrayLength();
+            if (backup.Files.TryGetValue(ThemeOverrides, out var t) && t.ValueKind == JsonValueKind.Object)
+                themeOverrides = t.EnumerateObject().Count();
         }
         catch { }
-        return UiText.Format($"内含：{works:N0} 作品规则 · {manual:N0} 条手动标签 · {groups:N0} 个分组 · {playlists:N0} 个播放列表 · {favorites:N0} 条收藏");
+        string summary = UiText.Format($"内含：{works:N0} 作品规则 · {manual:N0} 条手动标签 · {groups:N0} 个分组 · {playlists:N0} 个播放列表 · {favorites:N0} 条收藏");
+        if (themeOverrides > 0)
+            summary += UiText.Format($" · {themeOverrides:N0} 条壁纸主题设置");
+        return summary;
     }
 
     public string[] ListAutoBackups(int limit = 10)
@@ -97,14 +105,19 @@ internal sealed class LibraryBackupStore(string profile)
     {
         var backup = JsonSerializer.Deserialize<LibraryBackup>(ReadBounded(path), Json)
             ?? throw new InvalidDataException(UiText.Get("找不到可还原的备份数据。"));
-        if (backup.Version != Version || backup.CreatedAt == default || backup.Files is null || backup.Files.Count != Sections.Length
-            || Sections.Any(section => !backup.Files.ContainsKey(section)))
+        if (backup.Version != Version || backup.CreatedAt == default || backup.Files is null
+            || RequiredSections.Any(section => !backup.Files.ContainsKey(section))
+            || backup.Files.Keys.Any(key => !Sections.Contains(key, StringComparer.Ordinal)))
             throw new InvalidDataException(UiText.Get("备份版本或配置项目不完整。"));
-        return backup with
+        var normalized = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (string name in Sections)
         {
-            Files = Sections.ToDictionary(name => name,
-                name => Normalize(name, backup.Files[name], WorkshopWallpaperReference.ForPath), StringComparer.Ordinal)
-        };
+            if (backup.Files.TryGetValue(name, out var element))
+                normalized[name] = Normalize(name, element, WorkshopWallpaperReference.ForPath);
+            else
+                normalized[name] = Normalize(name, JsonSerializer.Deserialize<JsonElement>(DefaultSection(name), Json), WorkshopWallpaperReference.ForPath);
+        }
+        return backup with { Files = normalized };
     }
 
     public string Restore(LibraryBackup backup, string currentRules, IReadOnlyList<WallpaperInfo> library)
@@ -119,7 +132,17 @@ internal sealed class LibraryBackupStore(string profile)
                 || reference.StartsWith("unavailable:", StringComparison.OrdinalIgnoreCase)
                 ? reference : $"unavailable:{reference}";
         }
-        var replacement = Sections.ToDictionary(name => name, name => Normalize(name, backup.Files[name], Resolve).GetRawText());
+        var replacement = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string name in Sections)
+        {
+            if (backup.Files.TryGetValue(name, out var element))
+            {
+                Func<string, string> mapper = name == ThemeOverrides
+                    ? key => ResolveThemeOverrideKey(key, paths)
+                    : Resolve;
+                replacement[name] = Normalize(name, element, mapper).GetRawText();
+            }
+        }
         var original = Sections.ToDictionary(name => name, name =>
         {
             string path = Path.Combine(profile, name);
@@ -140,7 +163,8 @@ internal sealed class LibraryBackupStore(string profile)
         {
             foreach (string name in Sections)
             {
-                ClassificationStore.WriteAtomic(Path.Combine(profile, name), replacement[name]);
+                if (!replacement.TryGetValue(name, out string? content)) continue;
+                ClassificationStore.WriteAtomic(Path.Combine(profile, name), content);
                 applied.Add(name);
             }
         }
@@ -182,8 +206,25 @@ internal sealed class LibraryBackupStore(string profile)
             Groups or Playlists => JsonSerializer.SerializeToElement(Read<List<string>>(value).Where(HasText).Distinct()),
             PlaylistContents => SerializePlaylists(value, map),
             Playback => JsonSerializer.SerializeToElement(Read<PlaybackSettings>(value) with { IsPlaying = false }),
+            ThemeOverrides => SerializeThemeOverrides(value, map),
             _ => throw new InvalidDataException(UiText.Get("备份含无法识别的项目。"))
         };
+    }
+
+    private static string ResolveThemeOverrideKey(string reference, Dictionary<string, string> paths)
+    {
+        if (reference.StartsWith("workshop:", StringComparison.OrdinalIgnoreCase))
+            return WallpaperThemeKey.FromDirectory(reference) ?? reference;
+        if (paths.TryGetValue(reference, out string? path) && WallpaperThemeKey.FromPath(path) is { } key)
+            return key;
+        return WallpaperThemeKey.FromPath(reference) ?? reference;
+    }
+
+    private static JsonElement SerializeThemeOverrides(JsonElement value, Func<string, string> map)
+    {
+        var records = Read<Dictionary<string, WallpaperThemeOverride>>(value);
+        var normalized = WallpaperThemeOverrideStore.NormalizeMap(records, k => WallpaperThemeKey.MapForBackup(map(k)));
+        return JsonSerializer.SerializeToElement(normalized, Json);
     }
 
     private static JsonElement SerializeRules(JsonElement value)

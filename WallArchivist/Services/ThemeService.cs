@@ -18,7 +18,8 @@ public sealed class ThemeService : IThemeService
     private readonly UISettings _ui = new();
     private readonly AccessibilitySettings _accessibility = new();
     private FrameworkElement? _root;
-    internal AppearanceSettings Current { get; private set; } = AppearanceSettings.Read(LocalDataPaths.ProfileDirectory);
+    internal AppearanceSettings Persisted { get; private set; }
+    internal AppearanceSettings Current { get; private set; }
     internal static ThemeService Active => (ThemeService)App.Current.Services.GetService(typeof(IThemeService))!;
     internal event EventHandler? ThemeChanged;
     internal bool Animations => !Current.LowMemory && _ui.AnimationsEnabled && !_accessibility.HighContrast;
@@ -94,6 +95,7 @@ public sealed class ThemeService : IThemeService
     // Only the selected scene and the editor share an image. A cancelled draft never reaches disk.
     internal ThemeArtwork? Draft { get; set; }
     internal ThemeArtwork? Followed { get; set; }
+    internal string? FollowedWallpaperKey { get; set; }
     internal ThemePalette? DesktopPalette { get; set; }
     private string? _loadedId;
     private Microsoft.UI.Xaml.Media.Imaging.BitmapImage? _art;
@@ -106,7 +108,7 @@ public sealed class ThemeService : IThemeService
         return _art = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
         {
             AutoPlay = false,
-            DecodePixelWidth = 1920,
+            DecodePixelWidth = (int)ThemeArtwork.MaxDisplayWidth,
             DecodePixelType = Microsoft.UI.Xaml.Media.Imaging.DecodePixelType.Physical,
             CreateOptions = Microsoft.UI.Xaml.Media.Imaging.BitmapCreateOptions.IgnoreImageCache,
             UriSource = new Uri(AppearanceSettings.ArtworkPath(LocalDataPaths.ProfileDirectory, id))
@@ -119,8 +121,11 @@ public sealed class ThemeService : IThemeService
         _loadedId = null;
     }
 
+    internal void RecordPersisted(AppearanceSettings settings) => Persisted = settings.Normalize();
+
     public ThemeService()
     {
+        Persisted = Current = AppearanceSettings.Read(LocalDataPaths.ProfileDirectory);
         Glass.Changed += GlassChanged;
         _ui.ColorValuesChanged += ColorsChanged;
         _ui.AdvancedEffectsEnabledChanged += EffectsChanged;

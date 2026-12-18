@@ -7,7 +7,7 @@ internal sealed record SavedGalleryFolder(FacetKey Key, string Name);
 internal sealed record SavedGalleryView(string Name, SavedGalleryFolder[] Folders, Dictionary<int, FacetKind> Groupings,
     int RatingMode, bool MissingCharacterOnly, string SearchText, string FolderSearch, bool ClassificationOpen,
     bool ShowWallpapers, GallerySortRule[] SortRules, WallpaperRatingFilter? AgeRatings = null,
-    bool UnclassifiedOnly = false, bool Pinned = false)
+    bool UnclassifiedOnly = false, bool Pinned = false, bool ThemeCachedOnly = false)
 {
     public WallpaperRatingFilter GetAgeRatings() => AgeRatings is { } filter && (filter & ~WallpaperRatingFilter.All) == 0
         ? filter : WallpaperContentRatings.FromLegacyFilter(RatingMode);
