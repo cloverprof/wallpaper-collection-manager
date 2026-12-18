@@ -44,7 +44,6 @@ internal sealed class WallpaperPropertyPreset
 internal sealed class WallpaperConfigStore
 {
     private const int MaxConfigBytes = 16 * 1024 * 1024;
-    private const int MaxCachedWallpapers = 256;
 
     private static readonly JsonSerializerOptions StoreJsonOptions = new()
     {
@@ -202,11 +201,6 @@ internal sealed class WallpaperConfigStore
 
             if (!_state.CachedValues.TryGetValue(key, out var perMonitor))
             {
-                if (_state.CachedValues.Count >= MaxCachedWallpapers)
-                {
-                    string? oldest = _state.CachedValues.Keys.FirstOrDefault();
-                    if (oldest is not null) _state.CachedValues.Remove(oldest);
-                }
                 perMonitor = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
                 _state.CachedValues[key] = perMonitor;
             }

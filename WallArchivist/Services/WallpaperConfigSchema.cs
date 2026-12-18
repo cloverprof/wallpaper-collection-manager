@@ -541,20 +541,13 @@ internal static partial class WallpaperConfigSchema
                 using var stream = File.OpenRead(path);
                 using var doc = JsonDocument.Parse(stream);
                 if (doc.RootElement.ValueKind != JsonValueKind.Object) return EmptyDictionary;
-                // Keep only property & editor-property locale keys (~5% of file) instead of retaining 300KB+ of unrelated UI strings.
+                // Keep the full WE UI locale dictionary (~312 KB) so workshop properties referencing
+                // ui_settings_* / ui_workshop_tags_* / ui_editor_* keys all translate accurately.
                 var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var prop in doc.RootElement.EnumerateObject())
                 {
-                    if (prop.Value.ValueKind != JsonValueKind.String) continue;
-                    string k = prop.Name;
-                    if (k.StartsWith("ui_browse_properties_", StringComparison.OrdinalIgnoreCase)
-                        || k.StartsWith("ui_browse_lut_filter_", StringComparison.OrdinalIgnoreCase)
-                        || k.StartsWith("ui_editor_properties_", StringComparison.OrdinalIgnoreCase)
-                        || k.StartsWith("ui_editor_importer_type_", StringComparison.OrdinalIgnoreCase)
-                        || k.StartsWith("ui_editor_user_properties_", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (prop.Value.GetString() is { } val) map[k] = val;
-                    }
+                    if (prop.Value.ValueKind == JsonValueKind.String && prop.Value.GetString() is { } val)
+                        map[prop.Name] = val;
                 }
                 return map;
             }
