@@ -189,7 +189,11 @@
     "Text_WallpaperSets": "壁纸集",
     "Text_WallpapersAndFolders": "壁纸和文件夹",
     "Text_WallpapersWithoutAMatchAtTheNext": "没有匹配到下一层的壁纸会留在当前层。",
-    "Text_Workshop": "创意工坊"
+    "Text_Workshop": "创意工坊",
+    "Text_SearchCurrentWallpaperSet": "搜索当前壁纸集…",
+    "Text_SortWallpaperSet": "壁纸集排序",
+    "Text_WallpaperSetAgeFilter": "壁纸集年龄分级筛选",
+    "Text_WallpaperSetRandomPlayTip": "左键随机换一张；右键将当前壁纸集播成临时轮播。"
   },
   "English": {
     "\n\n将跳过 {0:N0} 张本地壁纸。": "\n\nLocal wallpapers to skip: {0:N0}.",
@@ -1917,6 +1921,19 @@
     "裁切或黑边相似": "Cropped or letterboxed",
     "混合匹配": "Mixed match",
     "壁纸集「{0}」": "Set “{0}”",
-    "播放列表「{0}」": "Playlist “{0}”"
+    "播放列表「{0}」": "Playlist “{0}”",
+    "搜索当前壁纸集…": "Search this set…",
+    "壁纸集排序": "Sort wallpaper set",
+    "壁纸集年龄分级筛选": "Wallpaper set age rating filter",
+    "左键随机换一张；右键将当前壁纸集播成临时轮播。": "Click for a random wallpaper from this set; right-click to start a temporary slideshow.",
+    "默认顺序": "Default order",
+    "名称 A→Z": "Name A–Z",
+    "体积从大到小": "Largest first",
+    "订阅时间最新": "Recently subscribed",
+    "集内随机换一张": "Random from this set",
+    "直接播此壁纸集": "Play this set as slideshow",
+    "当前壁纸集没有可切换的壁纸。": "No playable wallpapers in this set.",
+    "已按壁纸集「{0}」开始临时轮播（{1:N0} 张）。": "Started temporary slideshow from set “{0}” ({1:N0} wallpapers).",
+    "没有匹配当前搜索或分级的项目。": "No items match the current search or age rating filter."
   }
 }

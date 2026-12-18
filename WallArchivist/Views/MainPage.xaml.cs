@@ -893,9 +893,24 @@ namespace WallArchivist.Views
                 : UiText.Get("打开你创建的壁纸集。可新建文件夹、挑选壁纸或导入分类。"));
             if (open)
             {
-                _wallpaperSetsView ??= new WallpaperSetsView(ViewModel, ApplyGalleryWallpaper, PopulatePlaylistTargets, ExportWallpaperSetFolderAsSharePackAsync);
+                _wallpaperSetsView ??= new WallpaperSetsView(
+                    ViewModel,
+                    ApplyGalleryWallpaper,
+                    PopulatePlaylistTargets,
+                    ExportWallpaperSetFolderAsSharePackAsync,
+                    onRatingsChanged: () =>
+                    {
+                        RefreshAgeRatingFilters();
+                        UpdateUI();
+                    },
+                    onRandomFromSet: PickRandomFromWallpaperSet,
+                    onStartSetSlideshow: StartTemporarySlideshowFromWallpaperSet);
                 WallpaperSetsHost.Child ??= _wallpaperSetsView;
                 _wallpaperSetsView.Open();
+            }
+            else
+            {
+                _wallpaperSetsView?.OnHidden();
             }
             UpdateToolbarLayout();
         }

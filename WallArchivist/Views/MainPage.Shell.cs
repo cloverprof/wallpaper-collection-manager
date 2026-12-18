@@ -68,8 +68,13 @@ public sealed partial class MainPage
 
         void FocusSearch(KeyboardAcceleratorInvokedEventArgs args)
         {
-            if (!Available()) return;
+            if (!NoModalPopup()) return;
             CloseNavigation();
+            if (WallpaperSetsToggle.IsChecked == true)
+            {
+                if (_wallpaperSetsView?.FocusSearchBox() == true) args.Handled = true;
+                return;
+            }
             if (SearchBox.Focus(FocusState.Keyboard)) { SearchBox.SelectAll(); args.Handled = true; }
         }
         _searchShortcut.Invoked += (_, args) => FocusSearch(args);
@@ -339,6 +344,32 @@ public sealed partial class MainPage
 
     private WallpaperInfo[] CurrentFilteredPlaybackScope() =>
         (_showingPendingReviews ? ViewModel.VisiblePendingReviews() : ViewModel.Wallpapers).ToArray();
+
+    private void PickRandomFromWallpaperSet(WallpaperInfo[] scope, string setName)
+    {
+        if (ViewModel.IsLoading) return;
+        var picked = ViewModel.PickRandomWallpaper(scope);
+        if (picked is null)
+        {
+            ShowToastNotification(setName, UiText.Get("当前壁纸集没有可切换的壁纸。"));
+            return;
+        }
+        ShowToastNotification(UiText.Get("已随机切换壁纸"), picked.DisplayName);
+    }
+
+    private void StartTemporarySlideshowFromWallpaperSet(string setName, WallpaperInfo[] scope, int intervalSeconds, string playOrder)
+    {
+        string label = UiText.Format($"临时轮播 · {setName}");
+        if (ViewModel.StartTemporarySlideshow(label, scope, intervalSeconds, playOrder))
+        {
+            ShowToastNotification(UiText.Get("临时轮播"),
+                UiText.Format($"已按壁纸集「{setName}」开始临时轮播（{scope.Length:N0} 张）。"));
+        }
+        else
+        {
+            ShowToastNotification(UiText.Get("临时轮播"), UiText.Get("当前壁纸集没有可切换的壁纸。"));
+        }
+    }
 
     private void PickRandomFromCurrentScope(int monitorIndex = -1)
     {

@@ -64,6 +64,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <Grid ColumnSpacing="6">
@@ -89,7 +90,45 @@
                 <ToggleButton x:Name="SelectSetRowsButton" Grid.Column="1" Content="{StaticResource Text_MultiSelect2}" MinHeight="34" CornerRadius="8"
                               Click="SelectSetRows_Click" ToolTipService.ToolTip="{StaticResource Text_SelectWallpapersFoldersOrSetsToAdd}" />
             </Grid>
-            <StackPanel x:Name="SetPlaylistActions" Grid.Row="1" Spacing="5" Visibility="Collapsed">
+            <Grid x:Name="SetFilterBar" Grid.Row="1" ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="SetDirectorySearch" Height="34" MinWidth="0" CornerRadius="8" VerticalContentAlignment="Center"
+                         PlaceholderText="{StaticResource Text_SearchCurrentWallpaperSet}" TextChanged="SetDirectorySearch_TextChanged"
+                         AutomationProperties.Name="{StaticResource Text_SearchCurrentWallpaperSet}" />
+                <ComboBox x:Name="SetSortMode" Grid.Column="1" Height="34" MinWidth="96" CornerRadius="8"
+                          SelectionChanged="SetSortMode_SelectionChanged"
+                          AutomationProperties.Name="{StaticResource Text_SortWallpaperSet}"
+                          ToolTipService.ToolTip="{StaticResource Text_SortWallpaperSet}" />
+                <DropDownButton x:Name="SetRatingButton" Grid.Column="2" Content="{StaticResource Text_Filters}" Height="34" Padding="8,0" CornerRadius="8"
+                                AutomationProperties.Name="{StaticResource Text_WallpaperSetAgeFilter}"
+                                ToolTipService.ToolTip="{StaticResource Text_WallpaperSetAgeFilter}">
+                    <DropDownButton.Flyout>
+                        <Flyout Placement="BottomEdgeAlignedRight">
+                            <StackPanel MinWidth="188" Spacing="6">
+                                <TextBlock Text="{StaticResource Text_AgeRating}" FontWeight="SemiBold" />
+                                <StackPanel Spacing="2">
+                                    <CheckBox x:Name="SetEveryoneRating" Content="{StaticResource Text_EveryoneG}" MinWidth="0" Checked="SetRating_Changed" Unchecked="SetRating_Changed" />
+                                    <CheckBox x:Name="SetGuidanceRating" Content="{StaticResource Text_ParentalGuidancePG13}" MinWidth="0" Checked="SetRating_Changed" Unchecked="SetRating_Changed" />
+                                    <CheckBox x:Name="SetMatureRating" Content="{StaticResource Text_MatureR18}" MinWidth="0" Checked="SetRating_Changed" Unchecked="SetRating_Changed" />
+                                    <CheckBox x:Name="SetUnknownRating" Content="{StaticResource Text_UnknownRating}" MinWidth="0" Checked="SetRating_Changed" Unchecked="SetRating_Changed" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Flyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+                <Button x:Name="SetRandomButton" Grid.Column="3" Width="34" Height="34" Padding="0" CornerRadius="8"
+                        Click="SetRandomButton_Click" ContextRequested="SetRandomButton_ContextRequested"
+                        AutomationProperties.Name="{StaticResource Text_WallpaperSetRandomPlayTip}"
+                        ToolTipService.ToolTip="{StaticResource Text_WallpaperSetRandomPlayTip}">
+                    <FontIcon Glyph="&#xE8B1;" FontSize="15" />
+                </Button>
+            </Grid>
+            <StackPanel x:Name="SetPlaylistActions" Grid.Row="2" Spacing="5" Visibility="Collapsed">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <Button x:Name="SelectAllSetRowsButton" Content="{StaticResource Text_SelectAll}" MinHeight="34" CornerRadius="8"
                             Click="SelectAllSetRows_Click" />
@@ -98,7 +137,7 @@
                 </StackPanel>
                 <TextBlock x:Name="SetPlaylistSelectionText" Foreground="{ThemeResource TextSecondaryBrush}" />
             </StackPanel>
-            <ListView x:Name="SetDirectoryList" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="True"
+            <ListView x:Name="SetDirectoryList" Grid.Row="3" SelectionMode="None" IsItemClickEnabled="True"
                       ItemClick="Directory_ItemClick" SelectionChanged="SetDirectorySelection_Changed"
                       ItemContainerStyle="{StaticResource SetListItemStyle}"
                       AutomationProperties.Name="{StaticResource Text_WallpaperSetContents}" ScrollViewer.HorizontalScrollMode="Disabled">
@@ -119,8 +158,11 @@
                     </DataTemplate>
                 </ListView.ItemTemplate>
             </ListView>
-            <TextBlock x:Name="DirectoryEmpty" Grid.Row="2" Margin="6,4" TextWrapping="Wrap"
-                       Foreground="{ThemeResource TextSecondaryBrush}" IsHitTestVisible="False" />
+            <Border x:Name="DirectoryEmptyCard" Grid.Row="3" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="4,8"
+                    Padding="14,10" CornerRadius="10" Background="{ThemeResource SurfaceBrush}" BorderBrush="{ThemeResource BorderBrush}"
+                    BorderThickness="1" IsHitTestVisible="False">
+                <TextBlock x:Name="DirectoryEmpty" TextWrapping="Wrap" Foreground="{ThemeResource TextPrimaryBrush}" />
+            </Border>
         </Grid>
 
         <Grid x:Name="PickerPanel" Grid.Row="1" RowSpacing="8" Visibility="Collapsed">
