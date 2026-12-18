@@ -33,7 +33,7 @@ namespace WallArchivist.Views
             set => MessageText.Text = value;
         }
 
-        private void CloseTimer_Tick(object sender, object e)
+        private void CloseTimer_Tick(object? sender, object e)
         {
             _closeTimer.Stop();
             Close();

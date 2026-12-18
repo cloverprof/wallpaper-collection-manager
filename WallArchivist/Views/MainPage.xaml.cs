@@ -149,21 +149,27 @@ namespace WallArchivist.Views
 
         private async void MainPage_Loaded(object sender, RoutedEventArgs e)
         {
-            ApplyThemeResources();
-            StartFollowingWallpaper();
+            try
+            {
+                ApplyThemeResources();
+                StartFollowingWallpaper();
 
-            await ViewModel.LoadWallpapersAsync();
-            _folderPath.RestoreGroupings(ViewModel.ClassificationFolderGroupings);
-            SetClassificationPanelOpen(true);
-            
-            // 更新播放状态显示
-            UpdatePlaybackStatusDisplay();
-            await RefreshSortSubscriptionTimesAsync();
-            _ = CheckCommunityUpdateBannerOnStartupAsync();
-            await TryShowFirstRunOnboardingAsync();
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-                _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
-            
+                await ViewModel.LoadWallpapersAsync();
+                _folderPath.RestoreGroupings(ViewModel.ClassificationFolderGroupings);
+                SetClassificationPanelOpen(true);
+
+                // 更新播放状态显示
+                UpdatePlaybackStatusDisplay();
+                await RefreshSortSubscriptionTimesAsync();
+                _ = CheckCommunityUpdateBannerOnStartupAsync();
+                await TryShowFirstRunOnboardingAsync();
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"MainPage_Loaded warning: {ex}");
+            }
         }
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -355,19 +361,26 @@ namespace WallArchivist.Views
             }
             if (e.Key == Windows.System.VirtualKey.Enter && !_isBatchMode && XamlRoot is { } root)
             {
-                if (Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) is DependencyObject focused
-                    && FindParentOfType<GridViewItem>(focused) is { Content: WallpaperGalleryEntry entry } container)
+                try
                 {
-                    e.Handled = true;
-                    if (entry.Folder is { } folder)
+                    if (Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) is DependencyObject focused
+                        && FindParentOfType<GridViewItem>(focused) is { Content: WallpaperGalleryEntry entry } container)
                     {
-                        OpenClassificationFolder(folder);
+                        e.Handled = true;
+                        if (entry.Folder is { } folder)
+                        {
+                            OpenClassificationFolder(folder);
+                        }
+                        else if (entry.Wallpaper is { } wallpaper)
+                        {
+                            if (_showingPendingReviews) await OpenWallpaperReviewAsync(wallpaper);
+                            else ApplyGalleryWallpaper(wallpaper, container);
+                        }
                     }
-                    else if (entry.Wallpaper is { } wallpaper)
-                    {
-                        if (_showingPendingReviews) await OpenWallpaperReviewAsync(wallpaper);
-                        else ApplyGalleryWallpaper(wallpaper, container);
-                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"WallpaperList_KeyDown failed: {ex.Message}");
                 }
             }
         }
@@ -375,18 +388,25 @@ namespace WallArchivist.Views
         private async void WallpaperList_ItemClick(object sender, ItemClickEventArgs e)
         {
             if (_isBatchMode || _isDraggingGallery || e.ClickedItem is not WallpaperGalleryEntry entry) return;
-            if (entry.Folder is { } folder)
+            try
             {
-                OpenClassificationFolder(folder);
-                return;
-            }
+                if (entry.Folder is { } folder)
+                {
+                    OpenClassificationFolder(folder);
+                    return;
+                }
 
-            if (entry.Wallpaper is not { } wallpaper) return;
-            if (_showingPendingReviews) await OpenWallpaperReviewAsync(wallpaper);
-            else
+                if (entry.Wallpaper is not { } wallpaper) return;
+                if (_showingPendingReviews) await OpenWallpaperReviewAsync(wallpaper);
+                else
+                {
+                    var anchor = WallpaperList.ContainerFromItem(entry) as FrameworkElement ?? WallpaperList;
+                    ApplyGalleryWallpaper(wallpaper, anchor);
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                var anchor = WallpaperList.ContainerFromItem(entry) as FrameworkElement ?? WallpaperList;
-                ApplyGalleryWallpaper(wallpaper, anchor);
+                System.Diagnostics.Debug.WriteLine($"WallpaperList_ItemClick failed: {ex.Message}");
             }
         }
 

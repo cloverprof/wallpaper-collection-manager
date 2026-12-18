@@ -93,6 +93,9 @@ internal sealed partial class WorkshopSubscribeDialog
     private ScreenshotImportCoordinator? _screenshotCoordinator;
     private readonly Dictionary<string, BitmapImage> _sourceCoverBitmaps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<(WallpaperInfo Wallpaper, float VisualScore)>> _localMatchResults = new(StringComparer.Ordinal);
+    private CancellationTokenSource _screenshotRenderCts = new();
+    private DispatcherTimer? _screenshotRedrawTimer;
+    private bool _screenshotRedrawPending;
     private bool _ocrProbed;
 
     private ScreenshotImportCoordinator EnsureScreenshotCoordinator()
@@ -202,8 +205,33 @@ internal sealed partial class WorkshopSubscribeDialog
     private void CleanupScreenshotOnClose()
     {
         PreviewKeyDown -= OnDialogPreviewKeyDown;
+        _screenshotRedrawTimer?.Stop();
+        _screenshotRedrawPending = false;
+        try { _screenshotRenderCts.Cancel(); }
+        catch (ObjectDisposedException) { }
+        _screenshotRenderCts.Dispose();
         _sourceCoverBitmaps.Clear();
         _localMatchResults.Clear();
+    }
+
+    private void ScheduleScreenshotRedraw()
+    {
+        if (_dialogClosed || !_isScreenshotMode) return;
+        _screenshotRedrawPending = true;
+        if (_screenshotRedrawTimer is null)
+        {
+            _screenshotRedrawTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _screenshotRedrawTimer.Tick += (_, _) =>
+            {
+                _screenshotRedrawTimer.Stop();
+                if (_dialogClosed || !_screenshotRedrawPending) return;
+                _screenshotRedrawPending = false;
+                RenderScreenshotGroups();
+                UpdateSelectionSummary();
+            };
+        }
+        if (!_screenshotRedrawTimer.IsEnabled)
+            _screenshotRedrawTimer.Start();
     }
 
     private void SetScreenshotBusy(bool busy)
@@ -265,9 +293,13 @@ internal sealed partial class WorkshopSubscribeDialog
                 ShowStatus(UiText.Get("剪贴板当前是文本内容，可直接点击某行搜索框粘贴，或切到“按名称搜索”/“批量链接”标签。"));
             }
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException)
         {
             System.Diagnostics.Debug.WriteLine($"Clipboard probe failed: {ex.GetType().Name}");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Clipboard key handler failed: {ex.GetType().Name}: {ex.Message}");
         }
     }
 
@@ -477,16 +509,11 @@ internal sealed partial class WorkshopSubscribeDialog
                 _ratingFilter,
                 maxCandidatesPerCard: 4,
                 progress,
-                onCardUpdated: _ =>
-                {
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        RenderScreenshotGroups();
-                        UpdateSelectionSummary();
-                    });
-                },
+                onCardUpdated: _ => DispatcherQueue.TryEnqueue(ScheduleScreenshotRedraw),
                 ct);
 
+            _screenshotRedrawTimer?.Stop();
+            _screenshotRedrawPending = false;
             RenderScreenshotGroups();
             UpdateSelectionSummary();
 
@@ -694,7 +721,12 @@ internal sealed partial class WorkshopSubscribeDialog
 
     private void RenderScreenshotGroups()
     {
-        if (!_isScreenshotMode) return;
+        if (!_isScreenshotMode || _dialogClosed) return;
+
+        try { _screenshotRenderCts.Cancel(); }
+        catch (ObjectDisposedException) { }
+        _screenshotRenderCts.Dispose();
+        _screenshotRenderCts = new CancellationTokenSource();
 
         if (!_ocrProbed)
             UpdateOcrBanner(ScreenshotOcrService.ProbeOcrAvailability());
@@ -1082,13 +1114,16 @@ internal sealed partial class WorkshopSubscribeDialog
             Height = 64,
             Stretch = Stretch.UniformToFill
         };
-        if (_previewCache.TryGetValue(item.Id, out var cachedBmp))
+        if (TryGetCachedBitmap(item.Id, out var cachedBmp))
         {
             thumbImg.Source = cachedBmp;
         }
         else
         {
-            _ = LoadScreenshotCandidateThumbAsync(item, thumbImg, _previewCts.Token);
+            byte[]? preloaded = _screenshotCoordinator is not null &&
+                _screenshotCoordinator.TryGetCachedPreviewBytes(item.Id, out var cachedBytes) && cachedBytes is { Length: > 0 }
+                ? cachedBytes : null;
+            _ = LoadWorkshopPreviewAsync(item, thumbImg, decodeHeight: 140, preloaded, _screenshotRenderCts.Token);
         }
 
         var thumbBtn = new Button
@@ -1229,55 +1264,6 @@ internal sealed partial class WorkshopSubscribeDialog
         return candBorder;
     }
 
-    private async Task LoadScreenshotCandidateThumbAsync(WorkshopRemoteItem item, Image target, CancellationToken ct)
-    {
-        if (_previewCache.TryGetValue(item.Id, out var existing))
-        {
-            target.Source = existing;
-            return;
-        }
-
-        // Reuse bytes already downloaded by ScreenshotImportCoordinator for visual scoring (zero extra HTTP requests!)
-        byte[]? data = null;
-        if (_screenshotCoordinator is not null && _screenshotCoordinator.TryGetCachedPreviewBytes(item.Id, out var cachedBytes) && cachedBytes is { Length: > 0 })
-        {
-            data = cachedBytes;
-        }
-        else
-        {
-            await LoadPreviewAsync(item, target, ct);
-            return;
-        }
-
-        try
-        {
-            if (ct.IsCancellationRequested) return;
-            bool isGif = IsGifBytes(data);
-            if (isGif) _animatedPreviewIds.Add(item.Id);
-            var bitmap = new BitmapImage { DecodePixelHeight = 140, DecodePixelType = DecodePixelType.Physical, AutoPlay = _autoPlayGifCheck.IsChecked == true };
-            using var ms = new MemoryStream(data);
-            using var ras = ms.AsRandomAccessStream();
-            await bitmap.SetSourceAsync(ras);
-            if (ct.IsCancellationRequested) return;
-            while (_previewCache.Count >= MaxPreviewCacheCount && _previewCacheOrder.TryDequeue(out ulong evictedId))
-            {
-                _previewCache.Remove(evictedId);
-                _animatedPreviewIds.Remove(evictedId);
-            }
-            if (_previewCache.TryAdd(item.Id, bitmap))
-                _previewCacheOrder.Enqueue(item.Id);
-            else
-                _previewCache[item.Id] = bitmap;
-            target.Source = bitmap;
-            if (isGif && _autoPlayGifCheck.IsChecked == true)
-                bitmap.Play();
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Candidate thumb decode failed ({item.Id}): {ex.GetType().Name}");
-        }
-    }
-
     private void ShowZoomComparisonFlyout(FrameworkElement anchor, ScreenshotSourceCard sourceCard, RankedCandidateResult? candidate)
     {
         var flyout = new Flyout();
@@ -1322,10 +1308,15 @@ internal sealed partial class WorkshopSubscribeDialog
                 FontWeight = FontWeights.SemiBold
             });
             var candImg = new Image { Width = 340, Height = 192, Stretch = Stretch.Uniform };
-            if (_previewCache.TryGetValue(candidate.Item.Id, out var cBmp))
+            if (TryGetCachedBitmap(candidate.Item.Id, out var cBmp))
                 candImg.Source = cBmp;
             else
-                _ = LoadScreenshotCandidateThumbAsync(candidate.Item, candImg, _previewCts.Token);
+            {
+                byte[]? preloaded = _screenshotCoordinator is not null &&
+                    _screenshotCoordinator.TryGetCachedPreviewBytes(candidate.Item.Id, out var cachedBytes) && cachedBytes is { Length: > 0 }
+                    ? cachedBytes : null;
+                _ = LoadWorkshopPreviewAsync(candidate.Item, candImg, decodeHeight: 192, preloaded, _screenshotRenderCts.Token);
+            }
             rightCol.Children.Add(new Border
             {
                 Background = new SolidColorBrush(ColorHelper.FromArgb(255, 18, 20, 26)),

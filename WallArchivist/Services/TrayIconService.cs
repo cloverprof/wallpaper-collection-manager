@@ -23,14 +23,14 @@ namespace WallArchivist.Services
 
     public class TrayIconService : ITrayIconService, IDisposable
     {
-        private Window _window;
+        private Window? _window;
         private IntPtr _windowHandle;
         private uint _taskbarCreatedMessage;
         private bool _visible;
         private bool _disposed;
         private NOTIFYICONDATA _notifyIconData;
         private IntPtr _originalWndProc;
-        private WndProcDelegate _wndProcDelegate;
+        private WndProcDelegate? _wndProcDelegate;
 
         public void Initialize(Window window)
         {
@@ -85,7 +85,7 @@ namespace WallArchivist.Services
             {
                 case WM_LBUTTONUP:
                 case WM_LBUTTONDBLCLK:
-                    _window.DispatcherQueue.TryEnqueue(App.Current.OpenWindowedMode);
+                    _window?.DispatcherQueue.TryEnqueue(App.Current.OpenWindowedMode);
                     break;
                 case WM_RBUTTONUP:
                     ShowContextMenu();
@@ -129,11 +129,11 @@ namespace WallArchivist.Services
             // Process menu result
             System.Diagnostics.Debug.WriteLine($"Menu result: {result}");
             if (result == idWindow)
-                _window.DispatcherQueue.TryEnqueue(App.Current.OpenWindowedMode);
+                _window?.DispatcherQueue.TryEnqueue(App.Current.OpenWindowedMode);
             else if (result == idDock)
-                _window.DispatcherQueue.TryEnqueue(App.Current.OpenDockMode);
+                _window?.DispatcherQueue.TryEnqueue(App.Current.OpenDockMode);
             else if (result == idCloseDock)
-                _window.DispatcherQueue.TryEnqueue(App.Current.CloseDockMode);
+                _window?.DispatcherQueue.TryEnqueue(App.Current.CloseDockMode);
             else if (result == idSettings)
             {
                 ShowSettings();
@@ -426,7 +426,7 @@ namespace WallArchivist.Services
         private static extern IntPtr CreatePopupMenu();
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        private static extern bool AppendMenu(IntPtr hMenu, uint uFlags, uint uIDNewItem, string lpNewItem);
+        private static extern bool AppendMenu(IntPtr hMenu, uint uFlags, uint uIDNewItem, string? lpNewItem);
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern bool SetForegroundWindow(IntPtr hWnd);

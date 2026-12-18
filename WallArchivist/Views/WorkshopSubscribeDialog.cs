@@ -53,9 +53,6 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         public required TextBlock TitleBlock { get; init; }
     }
 
-    private static readonly HttpClient SystemPreviewClient = CreatePreviewClient(useProxy: true);
-    private static readonly HttpClient DirectPreviewClient = CreatePreviewClient(useProxy: false);
-
     private readonly MainViewModel _viewModel;
     private readonly IWallpaperService? _wallpaperService;
     private readonly string? _engineExecutable;
@@ -161,11 +158,6 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         new(500L * 1024 * 1024, UiText.Get("≤ 500 MB"))
     ];
 
-    private const int MaxPreviewCacheCount = 80;
-    private readonly Dictionary<ulong, BitmapImage> _previewCache = new();
-    private readonly HashSet<ulong> _animatedPreviewIds = new();
-    private readonly Queue<ulong> _previewCacheOrder = new();
-    private readonly SemaphoreSlim _previewGate = new(6);
     private readonly Dictionary<ulong, CardBinding> _cardBindings = new();
     private readonly HashSet<ulong> _selectedIds = new();
     private readonly HashSet<ulong> _trackedDownloads = new();
@@ -182,6 +174,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private uint _currentPage = 1;
     private uint _totalMatching;
     private bool _isBusy;
+    private bool _dialogClosed;
     private bool _suppressSelectionEvents;
     private ulong _autoApplyTargetId;
     private bool _hasUnrefreshedDownloads;
@@ -312,14 +305,23 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private UIElement BuildLayout(XamlRoot root)
     {
         bool narrow = root.Size.Width < 560;
-        var container = new StackPanel { Spacing = 10 };
+        var container = new Grid
+        {
+            RowSpacing = 8,
+            Height = Math.Clamp(root.Size.Height - 150, 380, 650)
+        };
+        container.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        container.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        container.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var topStack = new StackPanel { Spacing = 8 };
 
         // Mode tabs
         var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         tabs.Children.Add(_searchTabButton);
         tabs.Children.Add(_linksTabButton);
         tabs.Children.Add(_screenshotTabButton);
-        container.Children.Add(tabs);
+        topStack.Children.Add(tabs);
 
         // Mode A: Name search panel
         var searchRow = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
@@ -366,7 +368,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _sharedRatingRow.Children.Add(_ratingQuestionable);
         _sharedRatingRow.Children.Add(_ratingMature);
         _sharedRatingRow.Children.Add(_ratingUnknown);
-        container.Children.Add(_searchPanel);
+        topStack.Children.Add(_searchPanel);
 
         // Mode B: Batch links panel
         _linksPanel.Children.Add(_linksInput);
@@ -383,11 +385,11 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         linksActionRow.Children.Add(_parseLinksButton);
         linksActionRow.Children.Add(_directSubscribeButton);
         _linksPanel.Children.Add(linksActionRow);
-        container.Children.Add(_linksPanel);
+        topStack.Children.Add(_linksPanel);
 
         // Mode C: Screenshot import panel
         BuildScreenshotPanel(narrow);
-        container.Children.Add(_screenshotPanel);
+        topStack.Children.Add(_screenshotPanel);
 
         // Shared batch filter row (Type multi-select + Max File Size cap + Animated GIF preview) across all modes
         var typeLabel = new TextBlock { Text = UiText.Get("类型与体积："), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
@@ -418,25 +420,29 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             _sharedBatchFilterRow.Children.Add(_maxSizeBox);
             _sharedBatchFilterRow.Children.Add(_autoPlayGifCheck);
         }
-        container.Children.Add(_sharedBatchFilterRow);
+        topStack.Children.Add(_sharedBatchFilterRow);
 
         // Shared rating filter row (visible in Search & Screenshot modes)
-        container.Children.Add(_sharedRatingRow);
+        topStack.Children.Add(_sharedRatingRow);
 
         // Status bar
         _statusRow.Children.Add(_busyRing);
         _statusRow.Children.Add(_statusText);
-        container.Children.Add(_statusRow);
+        topStack.Children.Add(_statusRow);
+        container.Children.Add(topStack);
 
-        // Results scroll area
+        // Results scroll area fills remaining height cleanly so the footer is never clipped
         var resultsHost = new StackPanel { Spacing = 8 };
         resultsHost.Children.Add(_cardsGrid);
         resultsHost.Children.Add(_screenshotGroupsHost);
         resultsHost.Children.Add(_emptyHint);
         _resultsScroll.Content = resultsHost;
-        _resultsScroll.MaxHeight = Math.Clamp(root.Size.Height - 340, 200, 480);
-        _resultsScroll.MinHeight = 180;
+        _resultsScroll.VerticalAlignment = VerticalAlignment.Stretch;
+        _resultsScroll.MinHeight = 110;
+        Grid.SetRow(_resultsScroll, 1);
         container.Children.Add(_resultsScroll);
+
+        var bottomStack = new StackPanel { Spacing = 8 };
 
         // Pagination row
         _paginationRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -447,13 +453,13 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _paginationRow.Children.Add(_pageInfoText);
         Grid.SetColumn(_nextPageButton, 2);
         _paginationRow.Children.Add(_nextPageButton);
-        container.Children.Add(_paginationRow);
+        bottomStack.Children.Add(_paginationRow);
 
         // Options + footer action row
         var optionsPanel = new StackPanel { Orientation = narrow ? Orientation.Vertical : Orientation.Horizontal, Spacing = 10 };
         optionsPanel.Children.Add(_autoRefreshCheck);
         optionsPanel.Children.Add(_autoApplySingleCheck);
-        container.Children.Add(optionsPanel);
+        bottomStack.Children.Add(optionsPanel);
 
         var footer = new Grid { ColumnSpacing = 8, RowSpacing = 6 };
         if (narrow)
@@ -483,7 +489,9 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             Grid.SetColumn(_subscribeSelectedButton, 3);
             footer.Children.Add(_subscribeSelectedButton);
         }
-        container.Children.Add(footer);
+        bottomStack.Children.Add(footer);
+        Grid.SetRow(bottomStack, 2);
+        container.Children.Add(bottomStack);
 
         return container;
     }
@@ -602,6 +610,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
     private void CleanupOnClose()
     {
+        _dialogClosed = true;
         _downloadPollTimer.Stop();
         try { _activeOpCts?.Cancel(); }
         catch (ObjectDisposedException ex) { System.Diagnostics.Debug.WriteLine($"Workshop op CTS already disposed: {ex.Message}"); }
@@ -609,11 +618,11 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         catch (ObjectDisposedException ex) { System.Diagnostics.Debug.WriteLine($"Workshop preview CTS already disposed: {ex.Message}"); }
         _activeOpCts?.Dispose();
         _previewCts.Dispose();
-        _previewCache.Clear();
-        _animatedPreviewIds.Clear();
-        _previewCacheOrder.Clear();
+        ClearPreviewCache();
         _cardBindings.Clear();
         CleanupScreenshotOnClose();
+        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
     }
 
     private void SwitchMode(DialogMode nextMode)
@@ -798,31 +807,81 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                     ShowStatus(UiText.Get("请至少输入一行壁纸名称。"));
                     return;
                 }
-                int perQuery = autoSubscribeFirst ? 1 : 4;
-                int queryCount = queries.Length;
-                SetBusy(true, UiText.Format($"正在批量搜索 {queryCount:N0} 个壁纸名称…"));
-                var progress = new Progress<string>(msg => ShowStatus(msg));
-                var found = await WorkshopSubscriptions.BatchSearchByNamesAsync(
-                    _engineExecutable, queries, perQuery, sort, typeTag, _ratingFilter, progress, ct);
-
-                _isSearchPagination = false;
-                _paginationRow.Visibility = Visibility.Collapsed;
-                _currentItems = found.ToList();
-                _selectedIds.Clear();
-
                 if (autoSubscribeFirst)
                 {
-                    var ids = found.Select(i => i.Id).Distinct().ToArray();
-                    RenderCards();
-                    if (ids.Length == 0)
+                    int perQuery = filter.HasRestrictions ? 4 : 1;
+                    int queryCount = queries.Length;
+                    SetBusy(true, UiText.Format($"正在批量搜索 {queryCount:N0} 个壁纸名称…"));
+                    var progress = new Progress<string>(msg => ShowStatus(msg));
+
+                    if (filter.HasRestrictions)
                     {
-                        ShowStatus(UiText.Get("未找到符合条件的匹配壁纸。"));
-                        return;
+                        var grouped = await WorkshopSubscriptions.BatchSearchGroupedAsync(
+                            _engineExecutable, queries, perQuery, sort, typeTag, _ratingFilter, progress, ct);
+                        var batchPick = WorkshopCandidateSelection.SelectCompliantFirstPerQuery(
+                            grouped, queries, filter,
+                            id => _viewModel.FindInstalledWallpaperByWorkshopId(id) is not null,
+                            out var chosenItems);
+
+                        _isSearchPagination = false;
+                        _paginationRow.Visibility = Visibility.Collapsed;
+                        _currentItems = chosenItems;
+                        _selectedIds.Clear();
+                        RenderCards();
+
+                        if (batchPick.EligibleIds.Length == 0)
+                        {
+                            ShowStatus(batchPick.FilteredOutCount > 0
+                                ? UiText.Format($"批量搜索找到候选，但有 {batchPick.FilteredOutCount:N0} 项被类型或体积上限筛选跳过。")
+                                : batchPick.AlreadyOwnedCount > 0
+                                    ? UiText.Get("批量搜索匹配到的壁纸均已入库或已订阅。")
+                                    : UiText.Get("未找到符合条件的匹配壁纸。"));
+                            return;
+                        }
+                        await ExecuteSubscribeIdsAsync(batchPick.EligibleIds, expandCollections: false, singleAutoApply: batchPick.EligibleIds.Length == 1, ct);
+                        if (batchPick.FilteredOutCount > 0)
+                        {
+                            int skipped = batchPick.FilteredOutCount;
+                            ShowStatus($"{_statusText.Text} " + UiText.Format($"另有 {skipped:N0} 项因类型或体积超限被跳过。"));
+                        }
                     }
-                    await ExecuteSubscribeIdsAsync(ids, expandCollections: false, singleAutoApply: ids.Length == 1, ct);
+                    else
+                    {
+                        var found = await WorkshopSubscriptions.BatchSearchByNamesAsync(
+                            _engineExecutable, queries, candidatesPerQuery: 1, sort, typeTag, _ratingFilter, progress, ct);
+
+                        _isSearchPagination = false;
+                        _paginationRow.Visibility = Visibility.Collapsed;
+                        _currentItems = found.ToList();
+                        _selectedIds.Clear();
+                        RenderCards();
+
+                        var batchPick = WorkshopCandidateSelection.SelectCompliantBatch(
+                            _currentItems, filter,
+                            id => _viewModel.FindInstalledWallpaperByWorkshopId(id) is not null);
+                        if (batchPick.EligibleIds.Length == 0)
+                        {
+                            ShowStatus(batchPick.AlreadyOwnedCount > 0
+                                ? UiText.Get("批量搜索匹配到的壁纸均已入库或已订阅。")
+                                : UiText.Get("未找到符合条件的匹配壁纸。"));
+                            return;
+                        }
+                        await ExecuteSubscribeIdsAsync(batchPick.EligibleIds, expandCollections: false, singleAutoApply: batchPick.EligibleIds.Length == 1, ct);
+                    }
                 }
                 else
                 {
+                    int perQuery = 4;
+                    int queryCount = queries.Length;
+                    SetBusy(true, UiText.Format($"正在批量搜索 {queryCount:N0} 个壁纸名称…"));
+                    var progress = new Progress<string>(msg => ShowStatus(msg));
+                    var found = await WorkshopSubscriptions.BatchSearchByNamesAsync(
+                        _engineExecutable, queries, perQuery, sort, typeTag, _ratingFilter, progress, ct);
+
+                    _isSearchPagination = false;
+                    _paginationRow.Visibility = Visibility.Collapsed;
+                    _currentItems = found.ToList();
+                    _selectedIds.Clear();
                     var filterBatch = BuildActiveCandidateFilter();
                     foreach (var item in _currentItems)
                     {
@@ -854,13 +913,27 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
                 if (autoSubscribeFirst)
                 {
-                    var first = _currentItems.FirstOrDefault(item => !IsLocallyInstalled(item)) ?? _currentItems.FirstOrDefault();
-                    if (first is null)
+                    var pick = WorkshopCandidateSelection.SelectFirstCompliant(
+                        _currentItems, filter,
+                        id => _viewModel.FindInstalledWallpaperByWorkshopId(id) is not null);
+                    if (pick.Selected is not { } chosen)
                     {
-                        ShowStatus(UiText.Get("未找到匹配的壁纸，请尝试更换关键词或放宽分级筛选。"));
+                        if (pick.FilteredOutCount > 0)
+                        {
+                            int skipped = pick.FilteredOutCount;
+                            ShowStatus(UiText.Format($"当前结果均被类型或体积上限筛选排除（共 {skipped:N0} 项）。"));
+                        }
+                        else if (pick.AlreadyOwnedCount > 0)
+                        {
+                            ShowStatus(UiText.Get("当前结果中的壁纸均已入库或已订阅。"));
+                        }
+                        else
+                        {
+                            ShowStatus(UiText.Get("未找到匹配的壁纸，请尝试更换关键词或放宽分级筛选。"));
+                        }
                         return;
                     }
-                    await ExecuteSubscribeIdsAsync([first.Id], expandCollections: false, singleAutoApply: true, ct);
+                    await ExecuteSubscribeIdsAsync([chosen.Id], expandCollections: false, singleAutoApply: true, ct);
                 }
                 else
                 {
@@ -957,8 +1030,49 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
         try
         {
-            SetBusy(true, UiText.Get("正在展开合集并向 Steam 批量提交订阅…"));
-            await ExecuteSubscribeIdsAsync(parsed.Ids, expandCollections: true, singleAutoApply: parsed.Ids.Length == 1, ct);
+            var filter = BuildActiveCandidateFilter();
+            if (filter.HasRestrictions)
+            {
+                SetBusy(true, UiText.Get("正在展开合集并按类型与体积上限校验候选…"));
+                var progress = new Progress<string>(msg => ShowStatus(msg));
+                var lookup = await WorkshopSubscriptions.QueryItemsByIdsAsync(
+                    _engineExecutable, parsed.Ids, expandCollections: true, progress, ct);
+
+                _isSearchPagination = false;
+                _paginationRow.Visibility = Visibility.Collapsed;
+                _currentItems = lookup.Items.ToList();
+                _selectedIds.Clear();
+                RenderCards();
+
+                var selection = WorkshopCandidateSelection.SelectCompliantBatch(
+                    lookup.Items, filter,
+                    id => _viewModel.FindInstalledWallpaperByWorkshopId(id) is not null);
+                if (selection.EligibleIds.Length == 0)
+                {
+                    if (selection.FilteredOutCount > 0)
+                    {
+                        int skipped = selection.FilteredOutCount;
+                        ShowStatus(UiText.Format($"已解析链接，但全部 {skipped:N0} 项未订阅壁纸均被类型或体积上限筛选跳过。"));
+                    }
+                    else
+                    {
+                        ShowStatus(UiText.Get("所有解析出的壁纸均已入库或已订阅，无需重复下载。"));
+                    }
+                    return;
+                }
+
+                await ExecuteSubscribeIdsAsync(selection.EligibleIds, expandCollections: false, singleAutoApply: selection.EligibleIds.Length == 1, ct);
+                if (selection.FilteredOutCount > 0)
+                {
+                    int skipped = selection.FilteredOutCount;
+                    ShowStatus($"{_statusText.Text} " + UiText.Format($"另有 {skipped:N0} 项因类型或体积超限被跳过。"));
+                }
+            }
+            else
+            {
+                SetBusy(true, UiText.Get("正在展开合集并向 Steam 批量提交订阅…"));
+                await ExecuteSubscribeIdsAsync(parsed.Ids, expandCollections: true, singleAutoApply: parsed.Ids.Length == 1, ct);
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -1263,7 +1377,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             Grid.SetRow(binding.Root, i / columns);
             _cardsGrid.Children.Add(binding.Root);
 
-            _ = LoadPreviewAsync(item, binding.Cover, _previewCts.Token);
+            _ = LoadWorkshopPreviewAsync(item, binding.Cover, decodeHeight: 180, preloadedBytes: null, _previewCts.Token);
         }
 
         UpdateSelectionSummary();
@@ -1278,7 +1392,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        if (_previewCache.TryGetValue(item.Id, out var cachedImg))
+        if (TryGetCachedBitmap(item.Id, out var cachedImg))
             coverImage.Source = cachedImg;
 
         var coverBox = new Grid
@@ -1628,87 +1742,6 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         return string.Join("\n", lines);
     }
 
-    private async Task LoadPreviewAsync(WorkshopRemoteItem item, Image target, CancellationToken ct)
-    {
-        if (_previewCache.ContainsKey(item.Id)) return;
-        string url = WorkshopSubscriptions.BuildResizedPreviewUrl(item.PreviewUrl, 320, 200);
-        if (string.IsNullOrEmpty(url)) return;
-
-        try
-        {
-            await _previewGate.WaitAsync(ct);
-            byte[]? data;
-            try
-            {
-                data = await DownloadPreviewBytesAsync(url, ct);
-            }
-            finally
-            {
-                _previewGate.Release();
-            }
-            if (data is null || data.Length == 0 || ct.IsCancellationRequested) return;
-
-            bool isGif = IsGifBytes(data);
-            if (isGif) _animatedPreviewIds.Add(item.Id);
-            var bitmap = new BitmapImage { DecodePixelHeight = 180, DecodePixelType = DecodePixelType.Physical, AutoPlay = _autoPlayGifCheck.IsChecked == true };
-            using var ms = new MemoryStream(data);
-            using var ras = ms.AsRandomAccessStream();
-            await bitmap.SetSourceAsync(ras);
-            if (ct.IsCancellationRequested) return;
-            while (_previewCache.Count >= MaxPreviewCacheCount && _previewCacheOrder.TryDequeue(out ulong evictedId))
-            {
-                _previewCache.Remove(evictedId);
-                _animatedPreviewIds.Remove(evictedId);
-            }
-            if (_previewCache.TryAdd(item.Id, bitmap))
-                _previewCacheOrder.Enqueue(item.Id);
-            else
-                _previewCache[item.Id] = bitmap;
-            target.Source = bitmap;
-            if (isGif && _autoPlayGifCheck.IsChecked == true)
-                bitmap.Play();
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Workshop preview load failed ({item.Id}): {ex.Message}");
-        }
-    }
-
-    private static async Task<byte[]?> DownloadPreviewBytesAsync(string url, CancellationToken ct)
-    {
-        try
-        {
-            using var resp = await SystemPreviewClient.GetAsync(url, ct).ConfigureAwait(false);
-            if (resp.IsSuccessStatusCode)
-                return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
-        {
-            System.Diagnostics.Debug.WriteLine($"Workshop preview proxy fetch failed ({url}): {ex.Message}");
-        }
-
-        try
-        {
-            using var resp = await DirectPreviewClient.GetAsync(url, ct).ConfigureAwait(false);
-            if (resp.IsSuccessStatusCode)
-                return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
-        {
-            System.Diagnostics.Debug.WriteLine($"Workshop preview direct fetch failed ({url}): {ex.Message}");
-        }
-        return null;
-    }
-
-    private static HttpClient CreatePreviewClient(bool useProxy) => new(new HttpClientHandler
-    {
-        UseCookies = false,
-        UseProxy = useProxy,
-        Proxy = useProxy ? HttpClient.DefaultProxy : null,
-        AutomaticDecompression = DecompressionMethods.All
-    }) { Timeout = TimeSpan.FromSeconds(10) };
-
     private void SelectAllUnsubscribed()
     {
         var filter = BuildActiveCandidateFilter();
@@ -1734,22 +1767,6 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         long? maxBytes = (_maxSizeBox.SelectedItem as SizeCapChoice)?.MaxBytes;
         return new WorkshopCandidateFilter(types, maxBytes);
     }
-
-    private void RefreshGifPlayback()
-    {
-        bool play = _autoPlayGifCheck.IsChecked == true;
-        foreach (var (id, bmp) in _previewCache)
-        {
-            if (!_animatedPreviewIds.Contains(id)) continue;
-            bmp.AutoPlay = play;
-            if (play) bmp.Play();
-            else bmp.Stop();
-        }
-    }
-
-    private static bool IsGifBytes(byte[] data) =>
-        data.Length >= 6 && data[0] == (byte)'G' && data[1] == (byte)'I' && data[2] == (byte)'F'
-        && data[3] == (byte)'8' && (data[4] == (byte)'7' || data[4] == (byte)'9') && data[5] == (byte)'a';
 
     private void ClearSelection()
     {

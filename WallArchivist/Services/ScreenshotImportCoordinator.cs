@@ -11,6 +11,9 @@ internal sealed record WorkshopCandidateFilter(
 {
     public static WorkshopCandidateFilter Default { get; } = new(null, null);
 
+    public bool HasRestrictions =>
+        (AllowedTypes is { Count: > 0 and < 4 }) || (MaxFileSizeBytes is > 0);
+
     public bool IsTypeExcluded(WorkshopRemoteItem item)
     {
         if (AllowedTypes is null || AllowedTypes.Count == 0) return false;
@@ -26,6 +29,100 @@ internal sealed record WorkshopCandidateFilter(
 
     public string? SingleRequiredTypeTag =>
         AllowedTypes is { Count: 1 } ? AllowedTypes.First() : null;
+}
+
+internal sealed record WorkshopBatchSelectionResult(
+    ulong[] EligibleIds,
+    int AlreadyOwnedCount,
+    int FilteredOutCount);
+
+internal sealed record WorkshopAutoFirstSelectionResult(
+    WorkshopRemoteItem? Selected,
+    int AlreadyOwnedCount,
+    int FilteredOutCount);
+
+internal static class WorkshopCandidateSelection
+{
+    public static WorkshopAutoFirstSelectionResult SelectFirstCompliant(
+        IReadOnlyList<WorkshopRemoteItem> items,
+        WorkshopCandidateFilter filter,
+        Func<ulong, bool> isLocallyInstalled)
+    {
+        int owned = 0, filteredOut = 0;
+        foreach (var item in items)
+        {
+            if (isLocallyInstalled(item.Id) || item.IsInstalledOnSteam || item.IsSubscribedOnSteam)
+            {
+                owned++;
+                continue;
+            }
+            if (!filter.Allows(item))
+            {
+                filteredOut++;
+                continue;
+            }
+            return new(item, owned, filteredOut);
+        }
+        return new(null, owned, filteredOut);
+    }
+
+    public static WorkshopBatchSelectionResult SelectCompliantBatch(
+        IReadOnlyList<WorkshopRemoteItem> items,
+        WorkshopCandidateFilter filter,
+        Func<ulong, bool> isLocallyInstalled)
+    {
+        var eligible = new List<ulong>();
+        var seen = new HashSet<ulong>();
+        int owned = 0, filteredOut = 0;
+        foreach (var item in items)
+        {
+            if (!seen.Add(item.Id)) continue;
+            if (isLocallyInstalled(item.Id) || item.IsInstalledOnSteam || item.IsSubscribedOnSteam)
+            {
+                owned++;
+                continue;
+            }
+            if (!filter.Allows(item))
+            {
+                filteredOut++;
+                continue;
+            }
+            eligible.Add(item.Id);
+        }
+        return new(eligible.ToArray(), owned, filteredOut);
+    }
+
+    public static WorkshopBatchSelectionResult SelectCompliantFirstPerQuery(
+        IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>> grouped,
+        IReadOnlyList<string> queries,
+        WorkshopCandidateFilter filter,
+        Func<ulong, bool> isLocallyInstalled,
+        out List<WorkshopRemoteItem> chosenItems)
+    {
+        chosenItems = new List<WorkshopRemoteItem>();
+        var eligible = new List<ulong>();
+        var seen = new HashSet<ulong>();
+        int owned = 0, filteredOut = 0;
+
+        foreach (string query in queries)
+        {
+            if (!grouped.TryGetValue(query, out var candidates) || candidates.Count == 0) continue;
+            var pick = SelectFirstCompliant(candidates, filter, isLocallyInstalled);
+            if (pick.Selected is { } item)
+            {
+                chosenItems.Add(item);
+                if (seen.Add(item.Id))
+                    eligible.Add(item.Id);
+            }
+            else
+            {
+                chosenItems.Add(candidates[0]);
+                if (pick.FilteredOutCount > 0) filteredOut++;
+                else if (pick.AlreadyOwnedCount > 0) owned++;
+            }
+        }
+        return new(eligible.ToArray(), owned, filteredOut);
+    }
 }
 
 internal interface IWorkshopSearchGateway

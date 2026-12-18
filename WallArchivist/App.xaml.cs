@@ -489,7 +489,7 @@ namespace WallArchivist
         private void CurrentDomain_UnhandledException(object sender, System.UnhandledExceptionEventArgs e) =>
             WriteCrashLog("CrashLog_CurrentDomain.txt", (e.ExceptionObject as Exception)?.ToString() ?? "null");
 
-        private void TaskScheduler_UnobservedTaskException(object sender, System.Threading.Tasks.UnobservedTaskExceptionEventArgs e) =>
+        private void TaskScheduler_UnobservedTaskException(object? sender, System.Threading.Tasks.UnobservedTaskExceptionEventArgs e) =>
             WriteCrashLog("CrashLog_TaskScheduler.txt", e.Exception.ToString());
     }
 }

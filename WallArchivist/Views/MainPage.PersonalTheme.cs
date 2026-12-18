@@ -21,9 +21,16 @@ public sealed partial class MainPage
         image.Source = immediate;
         if (immediate is null && System.IO.Path.GetExtension(wallpaper.PreviewPath).Equals(".gif", StringComparison.OrdinalIgnoreCase))
         {
-            var loaded = await cache.GetThumbnailAsync(wallpaper.PreviewPath);
-            if (ReferenceEquals(image.DataContext, wallpaper) && !cache.IsPaused)
-                image.Source = loaded;
+            try
+            {
+                var loaded = await cache.GetThumbnailAsync(wallpaper.PreviewPath);
+                if (ReferenceEquals(image.DataContext, wallpaper) && !cache.IsPaused)
+                    image.Source = loaded;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Theme preview GIF load skipped: {ex.Message}");
+            }
         }
     }
 

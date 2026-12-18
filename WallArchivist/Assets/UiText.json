@@ -1852,6 +1852,14 @@
     "允许筛选与勾选场景类型壁纸。": "Allow filtering and selecting Scene wallpapers.",
     "允许筛选与勾选视频类型壁纸。": "Allow filtering and selecting Video wallpapers.",
     "允许筛选与勾选网页类型壁纸。": "Allow filtering and selecting Web wallpapers.",
-    "允许筛选与勾选应用类型壁纸。": "Allow filtering and selecting Application wallpapers."
+    "允许筛选与勾选应用类型壁纸。": "Allow filtering and selecting Application wallpapers.",
+    "批量搜索找到候选，但有 {0:N0} 项被类型或体积上限筛选跳过。": "Batch search found candidates, but {0:N0} item(s) were skipped by the active type or size filters.",
+    "批量搜索匹配到的壁纸均已入库或已订阅。": "All batch-matched wallpapers are already installed or subscribed.",
+    "另有 {0:N0} 项因类型或体积超限被跳过。": "{0:N0} additional item(s) were skipped due to type or size limits.",
+    "当前结果均被类型或体积上限筛选排除（共 {0:N0} 项）。": "All {0:N0} result(s) were excluded by the active type or file size filters.",
+    "当前结果中的壁纸均已入库或已订阅。": "All wallpapers in the current results are already installed or subscribed.",
+    "正在展开合集并按类型与体积上限校验候选…": "Expanding collections and checking candidates against type and file size filters…",
+    "已解析链接，但全部 {0:N0} 项未订阅壁纸均被类型或体积上限筛选跳过。": "Links resolved, but all {0:N0} unsubscribed item(s) were skipped by the active type or file size filters.",
+    "所有解析出的壁纸均已入库或已订阅，无需重复下载。": "All resolved wallpapers are already installed or subscribed."
   }
 }

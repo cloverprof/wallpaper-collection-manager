@@ -53,5 +53,52 @@ internal static class WorkshopDiscoveryChecks
             "BuildResizedPreviewUrl appends Steam CDN resize parameters cleanly");
         check(WorkshopSubscriptions.BuildResizedPreviewUrl(resized, 320, 200) == resized,
             "BuildResizedPreviewUrl is idempotent when imw= is already present");
+
+        // 6. WorkshopCandidateSelection: autoSubscribeFirst & DirectSubscribeLinks filter enforcement
+        var installedItem = MakeRemoteItem(1001, "video", 10L * 1024 * 1024, subscribed: false);
+        var oversizedVideo = MakeRemoteItem(1002, "video", 250L * 1024 * 1024, subscribed: false);
+        var wrongTypeScene = MakeRemoteItem(1003, "scene", 20L * 1024 * 1024, subscribed: false);
+        var compliantVideo = MakeRemoteItem(1004, "video", 45L * 1024 * 1024, subscribed: false);
+        var subscribedVideo = MakeRemoteItem(1005, "video", 15L * 1024 * 1024, subscribed: true);
+
+        var capFilter = new WorkshopCandidateFilter(
+            AllowedTypes: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "video" },
+            MaxFileSizeBytes: 100L * 1024 * 1024);
+        check(capFilter.HasRestrictions, "WorkshopCandidateFilter.HasRestrictions detects type/size restrictions");
+
+        var firstPick = WorkshopCandidateSelection.SelectFirstCompliant(
+            [installedItem, oversizedVideo, wrongTypeScene, compliantVideo],
+            capFilter,
+            id => id == 1001);
+        check(firstPick.Selected?.Id == 1004 && firstPick.AlreadyOwnedCount == 1 && firstPick.FilteredOutCount == 2,
+            "SelectFirstCompliant skips locally installed, oversized, and wrong-type candidates to pick first compliant item");
+
+        var nonePick = WorkshopCandidateSelection.SelectFirstCompliant(
+            [oversizedVideo, wrongTypeScene],
+            capFilter,
+            _ => false);
+        check(nonePick.Selected is null && nonePick.FilteredOutCount == 2,
+            "SelectFirstCompliant returns null and reports FilteredOutCount when all items violate filters");
+
+        var batchPick = WorkshopCandidateSelection.SelectCompliantBatch(
+            [installedItem, oversizedVideo, wrongTypeScene, compliantVideo, compliantVideo, subscribedVideo],
+            capFilter,
+            id => id == 1001);
+        check(batchPick.EligibleIds.SequenceEqual([1004UL]) && batchPick.AlreadyOwnedCount == 2 && batchPick.FilteredOutCount == 2,
+            "SelectCompliantBatch deduplicates and excludes owned, oversized, and wrong-type items");
+
+        var grouped = new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["q1"] = [oversizedVideo, compliantVideo],
+            ["q2"] = [wrongTypeScene]
+        };
+        var perQueryPick = WorkshopCandidateSelection.SelectCompliantFirstPerQuery(
+            grouped, ["q1", "q2"], capFilter, _ => false, out var chosenForUi);
+        check(perQueryPick.EligibleIds.SequenceEqual([1004UL]) && perQueryPick.FilteredOutCount == 1 && chosenForUi.Count == 2,
+            "SelectCompliantFirstPerQuery picks first compliant fallback within query and counts skipped query");
     }
+
+    private static WorkshopRemoteItem MakeRemoteItem(ulong id, string type, long bytes, bool subscribed) =>
+        new(id, $"Item {id}", "", 0, 0, 0, bytes, 10, 0, 0.9f, 100, 50,
+            [type], "", WallpaperContentRating.Everyone, type, "1920x1080", null, subscribed, false);
 }
