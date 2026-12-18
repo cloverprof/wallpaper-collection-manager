@@ -166,6 +166,7 @@ namespace WallArchivist
             // Register services
             services.AddSingleton<ISteamLibraryService, SteamLibraryService>();
             services.AddSingleton<IWallpaperService, WallpaperEngineService>();
+            services.AddSingleton<WallpaperConfigStore>();
             services.AddSingleton<IAutoHideService, AutoHideService>();
             services.AddSingleton<IImageCacheService, ImageCacheService>();
             services.AddSingleton<IMonitorService, MonitorService>();
@@ -448,7 +449,11 @@ namespace WallArchivist
             _dockMemoryReleaseTimer?.Stop();
 
             // Clean up tray icon service
-            if (window.Content is Frame { Content: MainPage page }) page.StopFollowingWallpaper();
+            if (window.Content is Frame { Content: MainPage page })
+            {
+                page.StopFollowingWallpaper();
+                page.ShutdownWallpaperConfigWindow();
+            }
             if (_windowMode == WindowMode.Dock) WindowChrome.SetFrameless(window, false);
             _trayIconService?.Dispose();
 

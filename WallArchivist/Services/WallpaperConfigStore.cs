@@ -1,0 +1,763 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using WallArchivist.Classification;
+
+namespace WallArchivist.Services;
+
+internal enum WallpaperConfigDisplayMode
+{
+    Floating = 0,
+    Sidebar = 1
+}
+
+internal sealed class WallpaperConfigWindowPreferences
+{
+    public WallpaperConfigDisplayMode DisplayMode { get; set; } = WallpaperConfigDisplayMode.Floating;
+    public double Opacity { get; set; } = 0.78;
+    public bool AutoCollapse { get; set; } = true;
+    public bool AlwaysOnTop { get; set; } = true;
+    public bool FollowSelection { get; set; } = true;
+    public int WindowX { get; set; } = int.MinValue;
+    public int WindowY { get; set; } = int.MinValue;
+    public int WindowWidth { get; set; } = 390;
+    public int WindowHeight { get; set; } = 680;
+    public int SidebarWidth { get; set; } = 360;
+}
+
+internal sealed class WallpaperPropertyPreset
+{
+    public required string Name { get; set; }
+    public Dictionary<string, JsonNode?> Properties { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public bool IsFromEngine { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+internal sealed class WallpaperConfigStore
+{
+    private const int MaxConfigBytes = 16 * 1024 * 1024;
+
+    private static readonly JsonSerializerOptions StoreJsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private sealed class PersistedState
+    {
+        public int Version { get; set; } = 1;
+        public WallpaperConfigWindowPreferences Preferences { get; set; } = new();
+        public Dictionary<string, List<PersistedPreset>> PresetsByWallpaper { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, Dictionary<string, JsonObject>> CachedValues { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class PersistedPreset
+    {
+        public string Name { get; set; } = "";
+        public JsonObject Properties { get; set; } = new();
+        public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+    }
+
+    // Compact mtime+length cached read-only snapshot of WE config.json (avoids re-parsing 70KB+ JSON on every lookup).
+    private sealed class EngineConfigSnapshot
+    {
+        public required string Path { get; init; }
+        public required long WriteTicks { get; init; }
+        public required long Length { get; init; }
+        public required Dictionary<string, string> ActiveByMonitor { get; init; }
+        public required Dictionary<string, Dictionary<string, Dictionary<string, JsonNode?>>> PropertiesByFile { get; init; }
+        public required Dictionary<string, List<WallpaperPropertyPreset>> PresetsByFile { get; init; }
+    }
+
+    private static readonly object SnapshotGate = new();
+    private static EngineConfigSnapshot? _cachedEngineSnapshot;
+
+    private readonly string _storePath;
+    private readonly object _gate = new();
+    private PersistedState _state;
+
+    public WallpaperConfigStore(string? profileDirectory = null)
+    {
+        string dir = string.IsNullOrWhiteSpace(profileDirectory) ? LocalDataPaths.ProfileDirectory : profileDirectory;
+        _storePath = Path.Combine(dir, "wallpaper-config.json");
+        _state = LoadState(_storePath);
+    }
+
+    public WallpaperConfigWindowPreferences GetPreferences()
+    {
+        lock (_gate)
+        {
+            var p = _state.Preferences;
+            return new WallpaperConfigWindowPreferences
+            {
+                DisplayMode = p.DisplayMode,
+                Opacity = Math.Clamp(p.Opacity, 0.25, 1.0),
+                AutoCollapse = p.AutoCollapse,
+                AlwaysOnTop = p.AlwaysOnTop,
+                FollowSelection = p.FollowSelection,
+                WindowX = p.WindowX,
+                WindowY = p.WindowY,
+                WindowWidth = Math.Clamp(p.WindowWidth, 300, 1200),
+                WindowHeight = Math.Clamp(p.WindowHeight, 360, 1400),
+                SidebarWidth = Math.Clamp(p.SidebarWidth, 300, 560)
+            };
+        }
+    }
+
+    public void SavePreferences(WallpaperConfigWindowPreferences prefs)
+    {
+        lock (_gate)
+        {
+            _state.Preferences = new WallpaperConfigWindowPreferences
+            {
+                DisplayMode = prefs.DisplayMode,
+                Opacity = Math.Clamp(prefs.Opacity, 0.25, 1.0),
+                AutoCollapse = prefs.AutoCollapse,
+                AlwaysOnTop = prefs.AlwaysOnTop,
+                FollowSelection = prefs.FollowSelection,
+                WindowX = prefs.WindowX,
+                WindowY = prefs.WindowY,
+                WindowWidth = Math.Clamp(prefs.WindowWidth, 300, 1200),
+                WindowHeight = Math.Clamp(prefs.WindowHeight, 360, 1400),
+                SidebarWidth = Math.Clamp(prefs.SidebarWidth, 300, 560)
+            };
+            SaveStateLocked();
+        }
+    }
+
+    public Dictionary<string, JsonNode?> LoadEffectiveValues(
+        WallpaperConfigDocument document,
+        int monitorIndex,
+        string? engineConfigPath)
+    {
+        var values = document.CreateDefaultValues();
+        string monitorKey = MonitorKey(monitorIndex);
+
+        if (GetEngineSnapshot(engineConfigPath) is { } snap
+            && snap.PropertiesByFile.TryGetValue(document.WallpaperFileKey, out var perMon))
+        {
+            if (!perMon.TryGetValue(monitorKey, out var engineProps))
+                perMon.TryGetValue("Monitor0", out engineProps);
+            if (engineProps is not null)
+            {
+                foreach (var (k, v) in engineProps)
+                    values[k] = v?.DeepClone();
+            }
+        }
+
+        lock (_gate)
+        {
+            if (_state.CachedValues.TryGetValue(document.WallpaperFileKey, out var cachedMon)
+                && cachedMon.TryGetValue(monitorKey, out var savedObj))
+            {
+                foreach (var (k, v) in savedObj)
+                    if (v is not null) values[k] = v.DeepClone();
+            }
+        }
+
+        return values;
+    }
+
+    public void RememberValues(
+        string wallpaperFileKey,
+        int monitorIndex,
+        IReadOnlyDictionary<string, JsonNode?> values,
+        IReadOnlyDictionary<string, JsonNode?>? defaults = null)
+    {
+        string key = WallpaperConfigSchema.NormalizeFileKey(wallpaperFileKey);
+        string monitorKey = MonitorKey(monitorIndex);
+
+        // Store only values that differ from defaults when defaults are provided (shrinks state file & memory >70%).
+        var obj = new JsonObject();
+        foreach (var (k, v) in values)
+        {
+            if (v is null) continue;
+            if (defaults is not null && defaults.TryGetValue(k, out var defVal)
+                && string.Equals(WallpaperConditionEvaluator.NodeToKeyString(v), WallpaperConditionEvaluator.NodeToKeyString(defVal), StringComparison.OrdinalIgnoreCase))
+                continue;
+            obj[k] = v.DeepClone();
+        }
+
+        lock (_gate)
+        {
+            if (obj.Count == 0)
+            {
+                if (_state.CachedValues.TryGetValue(key, out var existing) && existing.Remove(monitorKey))
+                {
+                    if (existing.Count == 0) _state.CachedValues.Remove(key);
+                    SaveStateLocked();
+                }
+                return;
+            }
+
+            if (!_state.CachedValues.TryGetValue(key, out var perMonitor))
+            {
+                perMonitor = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
+                _state.CachedValues[key] = perMonitor;
+            }
+            perMonitor[monitorKey] = obj;
+            SaveStateLocked();
+        }
+    }
+
+    public void ClearRememberedValues(string wallpaperFileKey, int monitorIndex)
+    {
+        string key = WallpaperConfigSchema.NormalizeFileKey(wallpaperFileKey);
+        string monitorKey = MonitorKey(monitorIndex);
+        lock (_gate)
+        {
+            if (_state.CachedValues.TryGetValue(key, out var perMonitor) && perMonitor.Remove(monitorKey))
+            {
+                if (perMonitor.Count == 0) _state.CachedValues.Remove(key);
+                SaveStateLocked();
+            }
+        }
+    }
+
+    public IReadOnlyList<WallpaperPropertyPreset> ListPresets(string wallpaperFileKey, string? engineConfigPath)
+    {
+        string key = WallpaperConfigSchema.NormalizeFileKey(wallpaperFileKey);
+        var list = new List<WallpaperPropertyPreset>();
+        var localNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        lock (_gate)
+        {
+            if (_state.PresetsByWallpaper.TryGetValue(key, out var localPresets))
+            {
+                foreach (var p in localPresets)
+                {
+                    var props = new Dictionary<string, JsonNode?>(p.Properties.Count, StringComparer.OrdinalIgnoreCase);
+                    foreach (var (pk, pv) in p.Properties)
+                        if (pv is not null) props[pk] = pv.DeepClone();
+                    list.Add(new WallpaperPropertyPreset
+                    {
+                        Name = p.Name,
+                        Properties = props,
+                        IsFromEngine = false,
+                        UpdatedAt = p.UpdatedAt
+                    });
+                    localNames.Add(p.Name);
+                }
+            }
+        }
+
+        if (GetEngineSnapshot(engineConfigPath) is { } snap
+            && snap.PresetsByFile.TryGetValue(key, out var enginePresets))
+        {
+            foreach (var ep in enginePresets)
+            {
+                if (!localNames.Contains(ep.Name))
+                    list.Add(ep);
+            }
+        }
+
+        return list.OrderBy(p => p.IsFromEngine ? 1 : 0)
+            .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+    }
+
+    public void SaveLocalPreset(string wallpaperFileKey, string presetName, IReadOnlyDictionary<string, JsonNode?> values)
+    {
+        string trimmed = presetName.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+            throw new InvalidOperationException(UiText.Get("请输入预设名称。"));
+
+        string key = WallpaperConfigSchema.NormalizeFileKey(wallpaperFileKey);
+        var obj = new JsonObject();
+        foreach (var (k, v) in values)
+            if (v is not null) obj[k] = v.DeepClone();
+
+        lock (_gate)
+        {
+            if (!_state.PresetsByWallpaper.TryGetValue(key, out var presets))
+            {
+                presets = [];
+                _state.PresetsByWallpaper[key] = presets;
+            }
+            var existing = presets.FirstOrDefault(p => string.Equals(p.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                existing.Name = trimmed;
+                existing.Properties = obj;
+                existing.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+            else
+            {
+                presets.Add(new PersistedPreset
+                {
+                    Name = trimmed,
+                    Properties = obj,
+                    UpdatedAt = DateTimeOffset.UtcNow
+                });
+            }
+            SaveStateLocked();
+        }
+    }
+
+    public bool DeleteLocalPreset(string wallpaperFileKey, string presetName)
+    {
+        string key = WallpaperConfigSchema.NormalizeFileKey(wallpaperFileKey);
+        lock (_gate)
+        {
+            if (!_state.PresetsByWallpaper.TryGetValue(key, out var presets)) return false;
+            int removed = presets.RemoveAll(p => string.Equals(p.Name, presetName, StringComparison.OrdinalIgnoreCase));
+            if (removed > 0)
+            {
+                if (presets.Count == 0) _state.PresetsByWallpaper.Remove(key);
+                SaveStateLocked();
+                return true;
+            }
+            return false;
+        }
+    }
+
+    public static string? ReadActiveWallpaperFile(string? engineConfigPath, int monitorIndex)
+    {
+        if (GetEngineSnapshot(engineConfigPath) is not { } snap) return null;
+        string monKey = MonitorKey(monitorIndex);
+        if (snap.ActiveByMonitor.TryGetValue(monKey, out var active)) return active;
+        return snap.ActiveByMonitor.Values.FirstOrDefault();
+    }
+
+    public async Task SyncToWallpaperEngineAsync(
+        string engineExecutable,
+        string wallpaperFileKey,
+        int monitorIndex,
+        IReadOnlyDictionary<string, JsonNode?> currentValues,
+        IReadOnlyList<WallpaperPropertyPreset>? presetsToSync = null,
+        IReadOnlyList<string>? applyToAllFileKeys = null,
+        IReadOnlyDictionary<string, JsonNode?>? applyToAllProperties = null,
+        int monitorCount = 1,
+        CancellationToken cancellationToken = default)
+    {
+        var playlists = new WallpaperEnginePlaylists(engineExecutable);
+        string configPath = playlists.ConfigPath;
+        string normalizedKey = WallpaperConfigSchema.NormalizeFileKey(wallpaperFileKey);
+        string monKey = MonitorKey(monitorIndex);
+
+        string? restartExe = playlists.IsRunning()
+            ? await GracefullyCloseEngineForWriteAsync(playlists, cancellationToken).ConfigureAwait(false)
+            : null;
+
+        try
+        {
+            using var mutex = new Mutex(false, playlists.WriteMutexName);
+            bool acquired = false;
+            try
+            {
+                acquired = mutex.WaitOne(TimeSpan.FromSeconds(5));
+                if (!acquired)
+                    throw new TimeoutException(UiText.Get("另一个操作正在保存 Wallpaper Engine 配置，请稍后重试。"));
+            }
+            catch (AbandonedMutexException) { acquired = true; }
+
+            try
+            {
+                if (playlists.IsRunning())
+                    throw new InvalidOperationException(UiText.Get("Wallpaper Engine 仍在运行，请退出后重试。"));
+
+                var (root, profile) = ReadMutableEngineProfile(configPath);
+                if (root is null || profile is null)
+                    throw new InvalidDataException(UiText.Get("Wallpaper Engine 配置格式无法识别。"));
+
+                var wprops = EnsureObject(profile, "wproperties");
+                WriteMonitorProperties(wprops, normalizedKey, monKey, currentValues);
+
+                if (presetsToSync is { Count: > 0 })
+                {
+                    var general = EnsureObject(profile, "general");
+                    var wpresets = EnsureObject(general, "wpresets");
+                    MergePresetsIntoEngine(wpresets, normalizedKey, presetsToSync);
+                }
+
+                if (applyToAllFileKeys is { Count: > 0 } && applyToAllProperties is { Count: > 0 })
+                {
+                    int monTotal = Math.Max(1, monitorCount);
+                    foreach (string targetFile in applyToAllFileKeys)
+                    {
+                        string targetNorm = WallpaperConfigSchema.NormalizeFileKey(targetFile);
+                        for (int m = 0; m < monTotal; m++)
+                            MergeMonitorProperties(wprops, targetNorm, MonitorKey(m), applyToAllProperties);
+                    }
+                }
+
+                string serialized = root.ToJsonString(ClassificationRules.JsonOptions);
+                if (playlists.IsRunning())
+                    throw new InvalidOperationException(UiText.Get("Wallpaper Engine 已重新打开，请退出后重试。"));
+
+                ClassificationStore.WriteAtomic(configPath, serialized, keepBackup: true);
+                lock (SnapshotGate) { _cachedEngineSnapshot = null; }
+            }
+            finally
+            {
+                if (acquired) mutex.ReleaseMutex();
+            }
+        }
+        finally
+        {
+            if (restartExe is not null && !playlists.IsRunning())
+            {
+                using var process = Process.Start(new ProcessStartInfo(restartExe)
+                {
+                    WorkingDirectory = Path.GetDirectoryName(restartExe)!,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    ArgumentList = { "-silent" }
+                });
+            }
+        }
+    }
+
+    internal static void WriteMonitorProperties(
+        JsonObject wprops,
+        string normalizedKey,
+        string monitorKey,
+        IReadOnlyDictionary<string, JsonNode?> values)
+    {
+        var fileObj = EnsureFileKeyObject(wprops, normalizedKey);
+        var monObj = new JsonObject();
+        foreach (var (k, v) in values)
+            if (v is not null) monObj[k] = v.DeepClone();
+        RemovePropertyIgnoreCase(fileObj, monitorKey);
+        fileObj[monitorKey] = monObj;
+    }
+
+    internal static void MergeMonitorProperties(
+        JsonObject wprops,
+        string normalizedKey,
+        string monitorKey,
+        IReadOnlyDictionary<string, JsonNode?> values)
+    {
+        var fileObj = EnsureFileKeyObject(wprops, normalizedKey);
+        var monObj = FindPropertyIgnoreCase(fileObj, monitorKey) as JsonObject;
+        if (monObj is null)
+        {
+            monObj = new JsonObject();
+            RemovePropertyIgnoreCase(fileObj, monitorKey);
+            fileObj[monitorKey] = monObj;
+        }
+        foreach (var (k, v) in values)
+            if (v is not null) monObj[k] = v.DeepClone();
+    }
+
+    internal static void MergePresetsIntoEngine(
+        JsonObject wpresets,
+        string normalizedKey,
+        IReadOnlyList<WallpaperPropertyPreset> presets)
+    {
+        var fileObj = EnsureFileKeyObject(wpresets, normalizedKey);
+        var arr = fileObj["presets"] as JsonArray;
+        if (arr is null)
+        {
+            arr = new JsonArray();
+            fileObj["presets"] = arr;
+        }
+
+        foreach (var preset in presets.Where(p => !p.IsFromEngine))
+        {
+            var propsObj = new JsonObject();
+            foreach (var (k, v) in preset.Properties)
+                if (v is not null) propsObj[k] = v.DeepClone();
+
+            var existing = arr.OfType<JsonObject>()
+                .FirstOrDefault(o => o["name"] is JsonValue nv && nv.TryGetValue<string>(out var n)
+                    && string.Equals(n, preset.Name, StringComparison.OrdinalIgnoreCase));
+
+            if (existing is not null)
+            {
+                existing["name"] = preset.Name;
+                existing["properties"] = propsObj;
+            }
+            else
+            {
+                arr.Add(new JsonObject { ["name"] = preset.Name, ["properties"] = propsObj });
+            }
+        }
+    }
+
+    private static EngineConfigSnapshot? GetEngineSnapshot(string? engineConfigPath)
+    {
+        if (string.IsNullOrWhiteSpace(engineConfigPath)) return null;
+        try
+        {
+            var info = new FileInfo(engineConfigPath);
+            if (!info.Exists || info.Length == 0 || info.Length > MaxConfigBytes) return null;
+            long ticks = info.LastWriteTimeUtc.Ticks;
+            long length = info.Length;
+
+            lock (SnapshotGate)
+            {
+                if (_cachedEngineSnapshot is { } cached
+                    && string.Equals(cached.Path, engineConfigPath, StringComparison.OrdinalIgnoreCase)
+                    && cached.WriteTicks == ticks && cached.Length == length)
+                {
+                    return cached;
+                }
+            }
+
+            var parsed = ParseEngineSnapshot(engineConfigPath, ticks, length);
+            if (parsed is not null)
+            {
+                lock (SnapshotGate) { _cachedEngineSnapshot = parsed; }
+            }
+            return parsed;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            Debug.WriteLine($"GetEngineSnapshot failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static EngineConfigSnapshot? ParseEngineSnapshot(string path, long ticks, long length)
+    {
+        using var stream = OpenSharedReadWithRetry(path);
+        using var doc = JsonDocument.Parse(stream);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+
+        JsonElement profile = default;
+        bool foundProfile = false;
+        foreach (var entry in doc.RootElement.EnumerateObject())
+        {
+            if (entry.Name.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase)
+                && entry.Value.ValueKind == JsonValueKind.Object)
+            {
+                profile = entry.Value;
+                foundProfile = true;
+                break;
+            }
+        }
+        if (!foundProfile) return null;
+
+        var activeByMon = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var propsByFile = new Dictionary<string, Dictionary<string, Dictionary<string, JsonNode?>>>(StringComparer.OrdinalIgnoreCase);
+        var presetsByFile = new Dictionary<string, List<WallpaperPropertyPreset>>(StringComparer.OrdinalIgnoreCase);
+
+        if (profile.TryGetProperty("general", out var general) && general.ValueKind == JsonValueKind.Object)
+        {
+            if (general.TryGetProperty("wallpaperconfig", out var wpCfg) && wpCfg.ValueKind == JsonValueKind.Object
+                && wpCfg.TryGetProperty("selectedwallpapers", out var selected) && selected.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var mon in selected.EnumerateObject())
+                {
+                    if (mon.Value.ValueKind == JsonValueKind.Object
+                        && mon.Value.TryGetProperty("file", out var f) && f.ValueKind == JsonValueKind.String
+                        && f.GetString() is { Length: > 0 } filePath)
+                    {
+                        activeByMon[mon.Name] = WallpaperConfigSchema.NormalizeFileKey(filePath);
+                    }
+                }
+            }
+
+            if (general.TryGetProperty("wpresets", out var wpresets) && wpresets.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var fileEntry in wpresets.EnumerateObject())
+                {
+                    if (fileEntry.Value.ValueKind != JsonValueKind.Object
+                        || !fileEntry.Value.TryGetProperty("presets", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                        continue;
+
+                    var list = new List<WallpaperPropertyPreset>();
+                    foreach (var item in arr.EnumerateArray())
+                    {
+                        if (item.ValueKind != JsonValueKind.Object) continue;
+                        if (!item.TryGetProperty("name", out var nElem) || nElem.ValueKind != JsonValueKind.String) continue;
+                        string? name = nElem.GetString();
+                        if (string.IsNullOrWhiteSpace(name)) continue;
+
+                        var pMap = new Dictionary<string, JsonNode?>(StringComparer.OrdinalIgnoreCase);
+                        if (item.TryGetProperty("properties", out var po) && po.ValueKind == JsonValueKind.Object)
+                        {
+                            foreach (var kv in po.EnumerateObject())
+                                pMap[kv.Name] = WallpaperConfigSchema.ToJsonNode(kv.Value);
+                        }
+                        list.Add(new WallpaperPropertyPreset { Name = name, Properties = pMap, IsFromEngine = true });
+                    }
+                    if (list.Count > 0)
+                        presetsByFile[WallpaperConfigSchema.NormalizeFileKey(fileEntry.Name)] = list;
+                }
+            }
+        }
+
+        if (profile.TryGetProperty("wproperties", out var wprops) && wprops.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var fileEntry in wprops.EnumerateObject())
+            {
+                if (fileEntry.Value.ValueKind != JsonValueKind.Object) continue;
+                var monMap = new Dictionary<string, Dictionary<string, JsonNode?>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var monEntry in fileEntry.Value.EnumerateObject())
+                {
+                    if (monEntry.Value.ValueKind != JsonValueKind.Object) continue;
+                    var kvMap = new Dictionary<string, JsonNode?>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var prop in monEntry.Value.EnumerateObject())
+                        kvMap[prop.Name] = WallpaperConfigSchema.ToJsonNode(prop.Value);
+                    monMap[monEntry.Name] = kvMap;
+                }
+                if (monMap.Count > 0)
+                    propsByFile[WallpaperConfigSchema.NormalizeFileKey(fileEntry.Name)] = monMap;
+            }
+        }
+
+        return new EngineConfigSnapshot
+        {
+            Path = path,
+            WriteTicks = ticks,
+            Length = length,
+            ActiveByMonitor = activeByMon,
+            PropertiesByFile = propsByFile,
+            PresetsByFile = presetsByFile
+        };
+    }
+
+    private static FileStream OpenSharedReadWithRetry(string path)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            }
+            catch (IOException) when (attempt < 3)
+            {
+                Thread.Sleep(40);
+            }
+        }
+    }
+
+    private static (JsonObject? Root, JsonObject? Profile) ReadMutableEngineProfile(string configPath)
+    {
+        using var stream = OpenSharedReadWithRetry(configPath);
+        if (stream.Length == 0 || stream.Length > MaxConfigBytes)
+            throw new InvalidDataException("Wallpaper Engine config.json size out of range.");
+        if (JsonNode.Parse(stream) is not JsonObject root) return (null, null);
+        var profile = root.FirstOrDefault(e => e.Key.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase)).Value as JsonObject;
+        return (root, profile);
+    }
+
+    private static async Task<string> GracefullyCloseEngineForWriteAsync(WallpaperEnginePlaylists playlists, CancellationToken cancellationToken)
+    {
+        string directory = Path.GetDirectoryName(playlists.ConfigPath)!;
+        nint tray = FindWindow("WPETrayWindow", null);
+        if (tray == 0 || GetWindowThreadProcessId(tray, out uint pid) == 0)
+            throw new InvalidOperationException(UiText.Get("无法安全关闭 Wallpaper Engine，请先从托盘手动退出后再同步。"));
+
+        using var engine = Process.GetProcessById((int)pid);
+        string? path = TryGetProcessPath(engine, out bool denied);
+        if (denied || path is null || !new[] { "wallpaper32.exe", "wallpaper64.exe" }.Any(name =>
+            StringComparer.OrdinalIgnoreCase.Equals(Path.Combine(directory, name), path)))
+            throw new InvalidOperationException(UiText.Get("无法安全关闭 Wallpaper Engine，请先从托盘手动退出后再同步。"));
+
+        foreach (string name in new[] { "wallpaperui", "ui32", "ui64" })
+        {
+            var editors = Process.GetProcessesByName(name);
+            try
+            {
+                foreach (var editor in editors)
+                {
+                    string? editorPath = TryGetProcessPath(editor, out bool editorDenied);
+                    if (editorDenied || editorPath?.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true)
+                        throw new InvalidOperationException(UiText.Get("请先关闭 Wallpaper Engine 主界面或编辑器窗口后再同步。"));
+                }
+            }
+            finally { foreach (var editor in editors) editor.Dispose(); }
+        }
+
+        if (!PostMessage(tray, 0x0010 /* WM_CLOSE */, 0, 0))
+            throw new InvalidOperationException(UiText.Get("无法向 Wallpaper Engine 发送关闭指令。"));
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        await engine.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+        await playlists.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+        return path;
+    }
+
+    private static string? TryGetProcessPath(Process process, out bool accessDenied)
+    {
+        accessDenied = false;
+        try { return process.MainModule?.FileName; }
+        catch (InvalidOperationException) { return null; }
+        catch (Win32Exception) { accessDenied = true; return null; }
+    }
+
+    private static JsonObject EnsureObject(JsonObject parent, string key)
+    {
+        if (parent[key] is JsonObject obj) return obj;
+        var created = new JsonObject();
+        parent[key] = created;
+        return created;
+    }
+
+    private static JsonObject? FindFileKeyObject(JsonObject container, string wallpaperFileKey)
+    {
+        string normalized = WallpaperConfigSchema.NormalizeFileKey(wallpaperFileKey);
+        foreach (var (k, v) in container)
+            if (v is JsonObject obj && string.Equals(WallpaperConfigSchema.NormalizeFileKey(k), normalized, StringComparison.OrdinalIgnoreCase))
+                return obj;
+        return null;
+    }
+
+    private static JsonObject EnsureFileKeyObject(JsonObject container, string normalizedKey)
+    {
+        if (FindFileKeyObject(container, normalizedKey) is { } existing) return existing;
+        var created = new JsonObject();
+        container[normalizedKey] = created;
+        return created;
+    }
+
+    private static JsonNode? FindPropertyIgnoreCase(JsonObject obj, string key)
+    {
+        if (obj.TryGetPropertyValue(key, out var direct)) return direct;
+        foreach (var (k, v) in obj)
+            if (string.Equals(k, key, StringComparison.OrdinalIgnoreCase)) return v;
+        return null;
+    }
+
+    private static void RemovePropertyIgnoreCase(JsonObject obj, string key)
+    {
+        string? existingKey = obj.Select(kv => kv.Key).FirstOrDefault(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
+        if (existingKey is not null) obj.Remove(existingKey);
+    }
+
+    internal static string MonitorKey(int monitorIndex) => $"Monitor{Math.Max(0, monitorIndex)}";
+
+    private static PersistedState LoadState(string path)
+    {
+        if (!File.Exists(path)) return new PersistedState();
+        try
+        {
+            return JsonSerializer.Deserialize<PersistedState>(File.ReadAllText(path), StoreJsonOptions) ?? new PersistedState();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Debug.WriteLine($"Failed to load wallpaper-config.json: {ex.Message}");
+            return new PersistedState();
+        }
+    }
+
+    private void SaveStateLocked()
+    {
+        try
+        {
+            ClassificationStore.WriteAtomic(_storePath, JsonSerializer.Serialize(_state, StoreJsonOptions));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"Failed to save wallpaper-config.json: {ex.Message}");
+        }
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindow(string type, string? name);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint pid);
+    [DllImport("user32.dll")] private static extern bool PostMessage(nint window, uint message, nuint wp, nint lp);
+}

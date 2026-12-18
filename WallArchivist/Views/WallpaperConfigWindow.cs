@@ -1,0 +1,576 @@
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.UI;
+using Microsoft.UI.Text;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using WallArchivist.Services;
+using Windows.Graphics;
+using Windows.UI;
+using WinRT.Interop;
+
+namespace WallArchivist.Views;
+
+internal sealed class WallpaperConfigWindow : Window
+{
+    private const int GwlExStyle = -20;
+    private const int WsExLayered = 0x00080000;
+    private const uint LwaAlpha = 0x00000002;
+    private const uint WmNcLButtonDown = 0x00A1;
+    private const nint HtCaption = 2;
+    private const int VkLButton = 0x01;
+    private const int CollapseDelayMs = 850;
+    private const int ExpandDwellMs = 110;
+    private const int PillWidthDip = 164;
+    private const int PillHeightDip = 38;
+
+    private readonly WallpaperConfigStore _store;
+    private readonly nint _hwnd;
+    private readonly OverlappedPresenter _presenter;
+    private readonly Grid _root;
+    private readonly Border _expandedFrame;
+    private readonly Border _panelHost;
+    private readonly Border _collapsedPill;
+    private readonly TextBlock _pillTitleText;
+    private readonly DispatcherTimer _hoverTimer;
+    private DispatcherTimer? _opacitySaveTimer;
+
+    private WallpaperConfigPanel? _attachedPanel;
+    private double _opacity = 0.78;
+    private bool _autoCollapse = true;
+    private bool _alwaysOnTop = true;
+    private bool _isCollapsed;
+    private bool _isClosingForShutdown;
+    private bool _suppressBoundsSave;
+    private RectInt32 _expandedBounds;
+    private long _outsideSince;
+    private long _insidePillSince;
+
+    public event Action? HiddenByUser;
+
+    public WallpaperConfigWindow(WallpaperConfigStore store)
+    {
+        _store = store;
+        Title = UiText.Get("WallArchivist · 壁纸配置");
+
+        // Transparent acrylic backdrop combined with WS_EX_LAYERED whole-window opacity
+        try { SystemBackdrop = new DesktopAcrylicBackdrop(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            SystemBackdrop = new GlassUnderlay();
+        }
+
+        _hwnd = WindowNative.GetWindowHandle(this);
+        _presenter = OverlappedPresenter.Create();
+        _presenter.IsMinimizable = false;
+        _presenter.IsMaximizable = false;
+        _presenter.IsResizable = true;
+        _presenter.IsAlwaysOnTop = true;
+        _presenter.SetBorderAndTitleBar(true, false);
+        AppWindow.SetPresenter(_presenter);
+        AppWindow.IsShownInSwitchers = true;
+
+        try { AppWindow.SetIcon(App.AppIconPath); }
+        catch (Exception ex) when (ex is System.IO.IOException or ArgumentException or COMException) { }
+
+        EnableLayeredWindowStyle();
+
+        _panelHost = new Border();
+        _expandedFrame = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(62, 255, 255, 255)),
+            Background = new SolidColorBrush(Color.FromArgb(148, 16, 20, 30)),
+            Child = _panelHost
+        };
+
+        // Sleek translucent mini-pill shown when mouse leaves window
+        var pillStack = new Grid { ColumnSpacing = 7, Padding = new Thickness(10, 0, 10, 0) };
+        pillStack.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        pillStack.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        pillStack.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var pillIcon = new FontIcon
+        {
+            Glyph = "\uE9E9",
+            FontSize = 13,
+            Foreground = new SolidColorBrush(Colors.White),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        pillStack.Children.Add(pillIcon);
+
+        _pillTitleText = new TextBlock
+        {
+            Text = UiText.Get("壁纸配置"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Colors.White),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(_pillTitleText, 1);
+        pillStack.Children.Add(_pillTitleText);
+
+        var expandGlyph = new FontIcon
+        {
+            Glyph = "\uE740",
+            FontSize = 11,
+            Opacity = 0.78,
+            Foreground = new SolidColorBrush(Colors.White),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(expandGlyph, 2);
+        pillStack.Children.Add(expandGlyph);
+
+        _collapsedPill = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
+            Background = new SolidColorBrush(Color.FromArgb(145, 16, 20, 30)),
+            Visibility = Visibility.Collapsed,
+            Child = pillStack
+        };
+        _collapsedPill.PointerPressed += Pill_PointerPressed;
+        _collapsedPill.Tapped += (_, _) => ExpandIfCollapsed();
+
+        _root = new Grid();
+        _root.Children.Add(_expandedFrame);
+        _root.Children.Add(_collapsedPill);
+        Content = _root;
+
+        ApplyThemeSurface();
+        ThemeService.Active.ThemeChanged += OnThemeChanged;
+
+        var prefs = _store.GetPreferences();
+        _opacity = Math.Clamp(prefs.Opacity, 0.25, 1.0);
+        _autoCollapse = prefs.AutoCollapse;
+        _alwaysOnTop = prefs.AlwaysOnTop;
+        _presenter.IsAlwaysOnTop = _alwaysOnTop;
+        RestoreInitialBounds(prefs);
+        ApplyWindowAlpha(_opacity);
+
+        AppWindow.Changed += AppWindow_Changed;
+        AppWindow.Closing += AppWindow_Closing;
+
+        _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+        _hoverTimer.Tick += HoverTimer_Tick;
+    }
+
+    public bool HasAttachedPanel(WallpaperConfigPanel panel) => ReferenceEquals(_attachedPanel, panel);
+
+    public void AttachPanel(WallpaperConfigPanel panel)
+    {
+        if (ReferenceEquals(_attachedPanel, panel)) return;
+        DetachPanel();
+
+        _attachedPanel = panel;
+        _panelHost.Child = panel;
+        panel.DragRegionElement.PointerPressed += DragRegion_PointerPressed;
+        panel.WallpaperLoaded += Panel_WallpaperLoaded;
+        UpdatePillTitle(panel.CurrentTitle);
+    }
+
+    public void DetachPanel()
+    {
+        if (_attachedPanel is null) return;
+        _attachedPanel.DragRegionElement.PointerPressed -= DragRegion_PointerPressed;
+        _attachedPanel.WallpaperLoaded -= Panel_WallpaperLoaded;
+        _panelHost.Child = null;
+        _attachedPanel = null;
+    }
+
+    public void ShowAndFocus()
+    {
+        ExpandIfCollapsed();
+        AppWindow.Show();
+        Activate();
+        _outsideSince = 0;
+        _insidePillSince = 0;
+        if (!_hoverTimer.IsEnabled) _hoverTimer.Start();
+    }
+
+    public void HideWindow()
+    {
+        _hoverTimer.Stop();
+        ExpandIfCollapsed(showAfter: false);
+        SaveBoundsToStore();
+        AppWindow.Hide();
+    }
+
+    public void SetOpacity(double opacity)
+    {
+        _opacity = Math.Clamp(opacity, 0.25, 1.0);
+        ApplyWindowAlpha(_isCollapsed ? CollapsedAlpha() : _opacity);
+        // Debounce disk write while dragging opacity slider so transparency stays 60fps
+        if (_opacitySaveTimer is null)
+        {
+            _opacitySaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+            _opacitySaveTimer.Tick += (_, _) =>
+            {
+                _opacitySaveTimer.Stop();
+                var prefs = _store.GetPreferences();
+                prefs.Opacity = _opacity;
+                _store.SavePreferences(prefs);
+            };
+        }
+        _opacitySaveTimer.Stop();
+        _opacitySaveTimer.Start();
+    }
+
+    public void SetAutoCollapse(bool enabled)
+    {
+        _autoCollapse = enabled;
+        if (!enabled) ExpandIfCollapsed();
+        var prefs = _store.GetPreferences();
+        prefs.AutoCollapse = enabled;
+        _store.SavePreferences(prefs);
+    }
+
+    public void SetAlwaysOnTop(bool enabled)
+    {
+        _alwaysOnTop = enabled;
+        _presenter.IsAlwaysOnTop = enabled;
+        var prefs = _store.GetPreferences();
+        prefs.AlwaysOnTop = enabled;
+        _store.SavePreferences(prefs);
+    }
+
+    public void Shutdown()
+    {
+        _isClosingForShutdown = true;
+        _hoverTimer.Stop();
+        _opacitySaveTimer?.Stop();
+        ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        DetachPanel();
+        try { Close(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+    }
+
+    private void Panel_WallpaperLoaded(string title, string _) => UpdatePillTitle(title);
+
+    private void UpdatePillTitle(string title)
+    {
+        _pillTitleText.Text = string.IsNullOrWhiteSpace(title) ? UiText.Get("壁纸配置") : title;
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e) => ApplyThemeSurface();
+
+    private void ApplyThemeSurface()
+    {
+        var theme = ThemeService.Active;
+        bool light = theme.Mode == ElementTheme.Light;
+        _root.RequestedTheme = theme.Mode;
+        if (light)
+        {
+            _expandedFrame.Background = new SolidColorBrush(Color.FromArgb(165, 246, 248, 252));
+            _expandedFrame.BorderBrush = new SolidColorBrush(Color.FromArgb(72, 20, 30, 50));
+            _collapsedPill.Background = new SolidColorBrush(Color.FromArgb(170, 240, 244, 250));
+            _collapsedPill.BorderBrush = new SolidColorBrush(Color.FromArgb(90, 20, 30, 50));
+            _pillTitleText.Foreground = new SolidColorBrush(Color.FromArgb(255, 20, 26, 36));
+        }
+        else
+        {
+            _expandedFrame.Background = new SolidColorBrush(Color.FromArgb(148, 16, 20, 30));
+            _expandedFrame.BorderBrush = new SolidColorBrush(Color.FromArgb(62, 255, 255, 255));
+            _collapsedPill.Background = new SolidColorBrush(Color.FromArgb(148, 16, 20, 30));
+            _collapsedPill.BorderBrush = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255));
+            _pillTitleText.Foreground = new SolidColorBrush(Colors.White);
+        }
+    }
+
+    private void RestoreInitialBounds(WallpaperConfigWindowPreferences prefs)
+    {
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+        var work = area.WorkArea;
+        double scale = WindowScale();
+        int width = Math.Clamp((int)Math.Round(prefs.WindowWidth * scale), (int)Math.Round(310 * scale), Math.Max(360, work.Width - 32));
+        int height = Math.Clamp((int)Math.Round(prefs.WindowHeight * scale), (int)Math.Round(380 * scale), Math.Max(420, work.Height - 32));
+
+        int x = prefs.WindowX != int.MinValue
+            ? prefs.WindowX
+            : work.X + work.Width - width - (int)Math.Round(24 * scale);
+        int y = prefs.WindowY != int.MinValue
+            ? prefs.WindowY
+            : work.Y + (work.Height - height) / 2;
+
+        _expandedBounds = ClampToWorkArea(new RectInt32(x, y, width, height));
+        _suppressBoundsSave = true;
+        try { AppWindow.MoveAndResize(_expandedBounds); }
+        finally { _suppressBoundsSave = false; }
+    }
+
+    private void DragRegion_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(_root).Properties.IsLeftButtonPressed) return;
+        if (IsInteractiveControl(e.OriginalSource as DependencyObject)) return;
+        BeginNativeDrag();
+    }
+
+    private void Pill_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(_root).Properties.IsLeftButtonPressed) return;
+        BeginNativeDrag();
+    }
+
+    private void BeginNativeDrag()
+    {
+        ReleaseCapture();
+        _ = SendMessage(_hwnd, WmNcLButtonDown, HtCaption, 0);
+    }
+
+    private static bool IsInteractiveControl(DependencyObject? source)
+    {
+        var current = source;
+        while (current is not null)
+        {
+            if (current is ButtonBase or TextBox or Slider or ComboBox or ToggleSwitch)
+                return true;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return false;
+    }
+
+    private void HoverTimer_Tick(object? sender, object e)
+    {
+        if (!IsWindowVisible(_hwnd) || IsIconic(_hwnd)) return;
+        if (!_autoCollapse)
+        {
+            if (_isCollapsed) ExpandIfCollapsed();
+            return;
+        }
+        if (!GetCursorPos(out var cursor) || !GetWindowRect(_hwnd, out var rect)) return;
+
+        bool leftMouseDown = (GetAsyncKeyState(VkLButton) & 0x8000) != 0;
+        if (leftMouseDown)
+        {
+            _outsideSince = 0;
+            return;
+        }
+
+        // Keep expanded while any flyout / color picker / combo / dialog popup is open
+        if (_root.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0)
+        {
+            _outsideSince = 0;
+            return;
+        }
+
+        const int margin = 12;
+        bool cursorInside = cursor.X >= rect.Left - margin && cursor.X <= rect.Right + margin
+            && cursor.Y >= rect.Top - margin && cursor.Y <= rect.Bottom + margin;
+        long now = Environment.TickCount64;
+
+        if (!_isCollapsed)
+        {
+            if (cursorInside)
+            {
+                _outsideSince = 0;
+                return;
+            }
+            if (_outsideSince == 0)
+            {
+                _outsideSince = now;
+                return;
+            }
+            if (now - _outsideSince >= CollapseDelayMs)
+            {
+                CollapseToPill();
+            }
+        }
+        else
+        {
+            bool strictlyInsidePill = cursor.X >= rect.Left && cursor.X <= rect.Right
+                && cursor.Y >= rect.Top && cursor.Y <= rect.Bottom;
+            if (!strictlyInsidePill)
+            {
+                _insidePillSince = 0;
+                return;
+            }
+            if (_insidePillSince == 0)
+            {
+                _insidePillSince = now;
+                return;
+            }
+            if (now - _insidePillSince >= ExpandDwellMs)
+            {
+                ExpandIfCollapsed();
+            }
+        }
+    }
+
+    private void CollapseToPill()
+    {
+        if (_isCollapsed) return;
+        _isCollapsed = true;
+        _insidePillSince = 0;
+        _outsideSince = 0;
+
+        var pos = AppWindow.Position;
+        var size = AppWindow.Size;
+        if (size.Width >= 260 && size.Height >= 260)
+            _expandedBounds = new RectInt32(pos.X, pos.Y, size.Width, size.Height);
+
+        double scale = WindowScale();
+        int pillW = (int)Math.Round(PillWidthDip * scale);
+        int pillH = (int)Math.Round(PillHeightDip * scale);
+
+        var area = DisplayArea.GetFromRect(_expandedBounds, DisplayAreaFallback.Nearest);
+        var work = area.WorkArea;
+        bool anchorRight = (_expandedBounds.X + _expandedBounds.Width / 2) >= (work.X + work.Width / 2);
+
+        int pillX = anchorRight ? _expandedBounds.X + _expandedBounds.Width - pillW : _expandedBounds.X;
+        int pillY = _expandedBounds.Y;
+        var pillBounds = ClampToWorkArea(new RectInt32(pillX, pillY, pillW, pillH));
+
+        _expandedFrame.Visibility = Visibility.Collapsed;
+        _collapsedPill.Visibility = Visibility.Visible;
+
+        _suppressBoundsSave = true;
+        try
+        {
+            _presenter.IsResizable = false;
+            AppWindow.MoveAndResize(pillBounds);
+        }
+        finally { _suppressBoundsSave = false; }
+
+        ApplyWindowAlpha(CollapsedAlpha());
+    }
+
+    private void ExpandIfCollapsed(bool showAfter = true)
+    {
+        if (!_isCollapsed) return;
+        _isCollapsed = false;
+        _outsideSince = 0;
+        _insidePillSince = 0;
+
+        // If user dragged the pill while collapsed, anchor expanded window to the pill's new position
+        var pillPos = AppWindow.Position;
+        var pillSize = AppWindow.Size;
+        var area = DisplayArea.GetFromRect(new RectInt32(pillPos.X, pillPos.Y, pillSize.Width, pillSize.Height), DisplayAreaFallback.Nearest);
+        var work = area.WorkArea;
+        bool anchorRight = (pillPos.X + pillSize.Width / 2) >= (work.X + work.Width / 2);
+
+        int newX = anchorRight ? pillPos.X + pillSize.Width - _expandedBounds.Width : pillPos.X;
+        int newY = pillPos.Y;
+        _expandedBounds = ClampToWorkArea(new RectInt32(newX, newY, _expandedBounds.Width, _expandedBounds.Height));
+
+        _collapsedPill.Visibility = Visibility.Collapsed;
+        _expandedFrame.Visibility = Visibility.Visible;
+
+        _suppressBoundsSave = true;
+        try
+        {
+            _presenter.IsResizable = true;
+            AppWindow.MoveAndResize(_expandedBounds);
+        }
+        finally { _suppressBoundsSave = false; }
+
+        ApplyWindowAlpha(_opacity);
+        if (showAfter) AppWindow.Show();
+    }
+
+    private void AppWindow_Changed(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_suppressBoundsSave || _isCollapsed) return;
+        if (!args.DidPositionChange && !args.DidSizeChange) return;
+        var pos = sender.Position;
+        var size = sender.Size;
+        if (size.Width >= 260 && size.Height >= 260)
+            _expandedBounds = new RectInt32(pos.X, pos.Y, size.Width, size.Height);
+    }
+
+    private void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_isClosingForShutdown) return;
+        args.Cancel = true;
+        HideWindow();
+        HiddenByUser?.Invoke();
+    }
+
+    private void SaveBoundsToStore()
+    {
+        double scale = WindowScale();
+        if (_expandedBounds.Width < 260 || _expandedBounds.Height < 260) return;
+        var prefs = _store.GetPreferences();
+        prefs.WindowX = _expandedBounds.X;
+        prefs.WindowY = _expandedBounds.Y;
+        prefs.WindowWidth = (int)Math.Round(_expandedBounds.Width / scale);
+        prefs.WindowHeight = (int)Math.Round(_expandedBounds.Height / scale);
+        _store.SavePreferences(prefs);
+    }
+
+    private RectInt32 ClampToWorkArea(RectInt32 rect)
+    {
+        var area = DisplayArea.GetFromRect(rect, DisplayAreaFallback.Nearest);
+        var work = area.WorkArea;
+        int w = Math.Min(rect.Width, work.Width);
+        int h = Math.Min(rect.Height, work.Height);
+        int x = Math.Clamp(rect.X, work.X, work.X + Math.Max(0, work.Width - w));
+        int y = Math.Clamp(rect.Y, work.Y, work.Y + Math.Max(0, work.Height - h));
+        return new RectInt32(x, y, w, h);
+    }
+
+    private double CollapsedAlpha() => Math.Clamp(Math.Min(_opacity * 0.62, 0.48), 0.28, 0.52);
+
+    private void EnableLayeredWindowStyle()
+    {
+        nint style = GetWindowLongPtr(_hwnd, GwlExStyle);
+        _ = SetWindowLongPtr(_hwnd, GwlExStyle, style | WsExLayered);
+    }
+
+    private void ApplyWindowAlpha(double unitOpacity)
+    {
+        byte alpha = (byte)Math.Clamp((int)Math.Round(unitOpacity * 255.0), 60, 255);
+        _ = SetLayeredWindowAttributes(_hwnd, 0, alpha, LwaAlpha);
+    }
+
+    private double WindowScale()
+    {
+        uint dpi = GetDpiForWindow(_hwnd);
+        return dpi > 0 ? dpi / 96.0 : 1.0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtr(nint hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtr(nint hWnd, int nIndex, nint dwNewLong);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetLayeredWindowAttributes(nint hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessage(nint hWnd, uint msg, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(nint hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hWnd);
+}

@@ -243,6 +243,11 @@ public sealed partial class WallpaperItem : UserControl
         var configure = new MenuFlyoutItem { Text = UiText.Get("配置此壁纸…"), IsEnabled = wallpaperService is not null };
         configure.Click += async (_, _) =>
         {
+            if (App.Current.MainWindow.Content is Frame { Content: MainPage page })
+            {
+                await page.OpenWallpaperConfigAsync(wallpaper);
+                return;
+            }
             if (wallpaperService is null) return;
             try { await wallpaperService.OpenWallpaperConfigurationAsync(wallpaper); }
             catch (Exception error) when (error is IOException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
