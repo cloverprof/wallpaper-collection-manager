@@ -16,6 +16,8 @@
     <Compile Include="..\..\WallArchivist\Services\LocalDataPaths.cs" Link="LocalDataPaths.cs" />
     <Compile Include="..\..\WallArchivist\Services\AppIdentity.cs" Link="AppIdentity.cs" />
     <Compile Include="..\..\WallArchivist\Services\AppearanceSettings.cs" Link="AppearanceSettings.cs" />
+    <Compile Include="..\..\WallArchivist\Services\ThemeVisualAnalyzer.cs" Link="ThemeVisualAnalyzer.cs" />
+    <Compile Include="..\..\WallArchivist\Services\DesktopWallpaperResolver.cs" Link="DesktopWallpaperResolver.cs" />
     <Compile Include="..\..\WallArchivist\Services\UiText.cs" Link="UiText.cs" />
     <EmbeddedResource Include="..\..\WallArchivist\Assets\UiText.json" LogicalName="WallArchivist.UiText.json" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperEnginePlaylists.cs" Link="WallpaperEnginePlaylists.cs" />

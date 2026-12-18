@@ -94,7 +94,7 @@ public sealed class ThemeService : IThemeService
     // Only the selected scene and the editor share an image. A cancelled draft never reaches disk.
     internal ThemeArtwork? Draft { get; set; }
     internal ThemeArtwork? Followed { get; set; }
-    internal string? DesktopTint { get; set; }
+    internal ThemePalette? DesktopPalette { get; set; }
     private string? _loadedId;
     private Microsoft.UI.Xaml.Media.Imaging.BitmapImage? _art;
     internal Microsoft.UI.Xaml.Media.Imaging.BitmapImage Artwork(string id)
@@ -172,6 +172,8 @@ public sealed class ThemeService : IThemeService
         return ink;
     }
 
+    private static Color ToColor(RgbColor rgb) => Color.FromArgb(255, rgb.R, rgb.G, rgb.B);
+
     internal void Apply(AppearanceSettings settings)
     {
         Current = settings.Normalize();
@@ -181,10 +183,29 @@ public sealed class ThemeService : IThemeService
         bool day = Current.Mode == ThemePreference.Light ||
             (Current.Mode == ThemePreference.FollowSystem && Luminance(system) > .5);
         if (!Current.Personal || !ShowScene || _loadedId != Current.ArtworkId) _art = null;
-        var tint = Current.LowMemory && Current.FollowWallpaper && DesktopTint is { } desktop ? Parse(desktop)
-            : Current.Personal && Current.ArtworkTint is { } hex ? Parse(hex) : (Color?)null;
-        var canvas = tint is { } hue ? Mix(hue, day ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black, day ? .89 : .81)
-            : Parse(day ? theme.Day : theme.Night);
+        ThemePalette? activePalette = Current.LowMemory && Current.FollowWallpaper && DesktopPalette is { } desktop ? desktop
+            : Current.Personal && Draft is { Palette: { } draftPalette } && Draft.Id == Current.ArtworkId ? draftPalette
+            : Current.Personal && Followed is { Palette: { } followedPalette } && Followed.Id == Current.ArtworkId ? followedPalette
+            : null;
+        Color canvas;
+        Color accent;
+        if (activePalette is not null)
+        {
+            var (synthesizedCanvas, synthesizedAccent) = ThemeVisualAnalyzer.SynthesizeColors(activePalette, day);
+            canvas = ToColor(synthesizedCanvas);
+            accent = ToColor(synthesizedAccent);
+        }
+        else if (Current.Personal && Current.ArtworkTint is { } hex)
+        {
+            var (synthesizedCanvas, synthesizedAccent) = ThemeVisualAnalyzer.SynthesizeFromHex(hex, Current.ArtworkAccent, day);
+            canvas = ToColor(synthesizedCanvas);
+            accent = ToColor(synthesizedAccent);
+        }
+        else
+        {
+            canvas = Parse(day ? theme.Day : theme.Night);
+            accent = Parse(day ? theme.DayAccent : theme.NightAccent);
+        }
         CanvasColor = highContrast ? system : Current.Background is { } background ? Parse(background) : canvas;
         day = Luminance(CanvasColor) > .179;
         Mode = day ? ElementTheme.Light : ElementTheme.Dark;
@@ -195,7 +216,6 @@ public sealed class ThemeService : IThemeService
         var surface = highContrast ? CanvasColor : Mix(CanvasColor, day ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black, .17);
         if (!highContrast && Luminance(CanvasColor) < .08) surface = Mix(CanvasColor, ink, .067);
         if (!highContrast && Luminance(CanvasColor) > .70) surface = Mix(CanvasColor, Microsoft.UI.Colors.White, .74);
-        var accent = tint is { } swatch ? Mix(swatch, ink, day ? .28 : .39) : Parse(day ? theme.DayAccent : theme.NightAccent);
         AccentColor = highContrast ? _ui.UIElementColor(UIElementType.Highlight) : Current.Accent is { } custom ? Parse(custom) : accent;
         var accentInk = highContrast ? _ui.UIElementColor(UIElementType.HighlightText)
             : Luminance(AccentColor) > .179 ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White;

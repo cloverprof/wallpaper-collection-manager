@@ -54,6 +54,7 @@ internal sealed record AppearanceSettings
     public string? ArtworkId { get; init; }
     public IconCrop? Icon { get; init; }
     public string? ArtworkTint { get; init; }
+    public string? ArtworkAccent { get; init; }
     public double ArtworkAspect { get; init; } = 16d / 9;
     public int FocusX { get; init; } = 50;
     public int FocusY { get; init; } = 50;
@@ -105,7 +106,7 @@ internal sealed record AppearanceSettings
     {
         Scene = Personal && !ValidId(ArtworkId) ? SceneTheme.DefaultId : Theme.Id,
         Icon = Icon is { } icon && ValidId(icon.Id) ? icon.Clamp() : null,
-        ArtworkId = ValidId(ArtworkId) ? ArtworkId : null, ArtworkTint = Hex(ArtworkTint),
+        ArtworkId = ValidId(ArtworkId) ? ArtworkId : null, ArtworkTint = Hex(ArtworkTint), ArtworkAccent = Hex(ArtworkAccent),
         ArtworkAspect = double.IsFinite(ArtworkAspect) ? Math.Clamp(ArtworkAspect, .01, 100) : 16d / 9,
         FocusX = Math.Clamp(FocusX, 0, 100), FocusY = Math.Clamp(FocusY, 0, 100), Zoom = Math.Clamp(Zoom, 100, 250),
         RailX = Math.Clamp(RailX, 0, 100), RailY = Math.Clamp(RailY, 0, 100), RailZoom = Math.Clamp(RailZoom, 100, 250),

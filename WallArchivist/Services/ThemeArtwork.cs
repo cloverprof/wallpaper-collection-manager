@@ -1,78 +1,138 @@
+using System.Buffers;
 using System.IO;
-using Windows.Storage.Streams;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
+using Windows.Media.Editing;
 using Windows.Storage;
+using Windows.Storage.Streams;
 
 namespace WallArchivist.Services;
 
 // Frame selection is shared with catalog previews. Keep just a single static, metadata-free
 // frame locally so a change of subscription, path or playback settings cannot change the skin.
-internal sealed record ThemeArtwork(string Id, string Tint, double Aspect, BitmapImage Image, byte[]? Png, bool FromEngine = false, string? SourcePath = null)
+internal sealed record ThemeArtwork(
+    string Id,
+    string Tint,
+    double Aspect,
+    BitmapImage Image,
+    byte[]? Png,
+    bool FromEngine = false,
+    string? SourcePath = null,
+    ThemePalette? Palette = null,
+    ThemeFraming? Framing = null)
 {
     private const uint MaxDisplayWidth = 1920;
+    private const int SampleWidth = 128;
+    private const int SampleHeight = 72;
+    private static readonly int[] RetryDelaysMs = [90, 160, 260, 420, 650];
+
+    // Stored strictly in a private non-record field so TakeRailBytes() releases the ONLY reference
+    // to the transient encoded JPEG/PNG buffer (zero retained LOH memory after GPU upload).
+    private byte[]? _transientRailBytes;
+
+    internal byte[]? TakeRailBytes() => Interlocked.Exchange(ref _transientRailBytes, null);
+    internal void ClearRailBytes() => Interlocked.Exchange(ref _transientRailBytes, null);
+
+    private ThemeArtwork WithTransientRailBytes(byte[]? bytes)
+    {
+        _transientRailBytes = bytes;
+        return this;
+    }
 
     internal static async Task<ThemeArtwork> ImportAsync(string path)
     {
         string fullPath = Path.GetFullPath(path);
-        using var fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var input = fileStream.AsRandomAccessStream();
-        return await DecodeAsync(input);
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                byte[] bytes = await ReadFileBytesOnceAsync(fullPath).ConfigureAwait(false);
+                using var input = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
+                return await DecodeAsync(input);
+            }
+            catch (Exception ex) when (attempt < 2 &&
+                (ex is IOException or UnauthorizedAccessException or COMException or InvalidDataException))
+            {
+                await Task.Delay(RetryDelaysMs[attempt]).ConfigureAwait(false);
+            }
+        }
     }
 
     // Automatic WE desktop-follow stays in memory only unless explicitly saved in Appearance.
-    // Decode directly to a display-capped BitmapImage without pinning a multi-MB PNG in LOH.
-    internal static async Task<ThemeArtwork> ImportTransientAsync(string path)
+    // Reads the file atomically once (single retry loop against WE mid-write locks), computes
+    // perceptual palette & saliency framing, and decodes directly to a display-capped BitmapImage.
+    internal static async Task<ThemeArtwork> ImportTransientAsync(string path, int monitorCount = 1)
     {
         string fullPath = Path.GetFullPath(path);
-        using var fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var input = fileStream.AsRandomAccessStream();
-        var decoder = await BitmapDecoder.CreateAsync(input);
-        uint ow = decoder.OrientedPixelWidth, oh = decoder.OrientedPixelHeight;
-        if (ow == 0 || oh == 0) throw new InvalidDataException();
-        var sample = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
-            new BitmapTransform { ScaledWidth = 128, ScaledHeight = 72 },
-            ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb);
-        string tint = SampleTint(sample.DetachPixelData());
-        input.Seek(0);
-        var image = new BitmapImage
+        for (int attempt = 0; ; attempt++)
         {
-            AutoPlay = false,
-            DecodePixelWidth = (int)Math.Min(MaxDisplayWidth, ow),
-            DecodePixelType = DecodePixelType.Physical
-        };
-        await image.SetSourceAsync(input);
-        return new(Guid.NewGuid().ToString("N"), tint, (double)ow / oh, image, null, FromEngine: false, SourcePath: fullPath);
+            try
+            {
+                byte[] bytes = await ReadFileBytesOnceAsync(fullPath);
+                return await DecodeTransientFromBytesAsync(bytes, fullPath, monitorCount);
+            }
+            catch (Exception ex) when (attempt < RetryDelaysMs.Length &&
+                (ex is IOException or UnauthorizedAccessException or COMException or InvalidDataException))
+            {
+                await Task.Delay(RetryDelaysMs[attempt]);
+            }
+        }
+    }
+
+    // Fast direct video frame extraction for video wallpapers so desktop-follow does not wait
+    // for Wallpaper Engine's lazy override JPEG flush.
+    internal static async Task<ThemeArtwork> ImportVideoFrameTransientAsync(string videoPath, int percent = 15)
+    {
+        string fullPath = Path.GetFullPath(videoPath);
+        var file = await StorageFile.GetFileFromPathAsync(fullPath);
+        var clip = await MediaClip.CreateFromFileAsync(file);
+        var props = clip.GetVideoEncodingProperties();
+        var movie = new MediaComposition();
+        movie.Clips.Add(clip);
+        var at = TimeSpan.FromTicks((long)(clip.OriginalDuration.Ticks * (Math.Clamp(percent, 0, 95) / 100d)));
+        double scale = Math.Min(1d, Math.Min((double)MaxDisplayWidth / Math.Max(1u, props.Width), 1080d / Math.Max(1u, props.Height)));
+        int width = Math.Max(1, (int)Math.Round(props.Width * scale));
+        int height = Math.Max(1, (int)Math.Round(props.Height * scale));
+        using var thumbStream = await movie.GetThumbnailAsync(at, width, height, VideoFramePrecision.NearestFrame);
+        using var reader = new DataReader(thumbStream.GetInputStreamAt(0));
+        uint size = checked((uint)thumbStream.Size);
+        if (size == 0) throw new InvalidDataException();
+        var bytes = new byte[size];
+        await reader.LoadAsync(size);
+        reader.ReadBytes(bytes);
+        return await DecodeTransientFromBytesAsync(bytes, sourcePath: null, monitorCount: 1);
     }
 
     // Low-memory mode only asks the decoder for a small palette sample, never a full scene.
-    internal static async Task<string> ReadTintAsync(string path)
+    internal static async Task<ThemePalette> ReadPaletteAsync(string path, int monitorCount = 1)
     {
         string fullPath = Path.GetFullPath(path);
-        using var fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var input = fileStream.AsRandomAccessStream();
-        var decoder = await BitmapDecoder.CreateAsync(input);
-        var sample = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
-            new BitmapTransform { ScaledWidth = 128, ScaledHeight = 72 },
-            ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb);
-        return SampleTint(sample.DetachPixelData());
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                byte[] bytes = await ReadFileBytesOnceAsync(fullPath).ConfigureAwait(false);
+                using var input = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
+                var decoder = await BitmapDecoder.CreateAsync(input);
+                var (frame, _) = await SelectBestFrameAsync(decoder);
+                uint ow = frame.OrientedPixelWidth, oh = frame.OrientedPixelHeight;
+                if (ow == 0 || oh == 0) throw new InvalidDataException();
+                var (sw, sh, pixels) = await ReadSamplePixelsAsync(frame);
+                return ThemeVisualAnalyzer.AnalyzePaletteOnly(pixels, sw, sh, (double)ow / oh, monitorCount);
+            }
+            catch (Exception ex) when (attempt < RetryDelaysMs.Length &&
+                (ex is IOException or UnauthorizedAccessException or COMException or InvalidDataException))
+            {
+                await Task.Delay(RetryDelaysMs[attempt]).ConfigureAwait(false);
+            }
+        }
     }
 
     internal static async Task<ThemeArtwork> DecodeAsync(IRandomAccessStream input)
     {
         var decoder = await BitmapDecoder.CreateAsync(input);
-        var frame = await decoder.GetFrameAsync(0);
-        if (decoder.FrameCount > 1 && await ContactSheetExporter.IsNearlyBlankAsync(frame))
-        {
-            uint count = decoder.FrameCount;
-            uint[] indices = [1, count / 4, count / 2, count - 1];
-            foreach (var index in indices.Distinct().Where(i => i > 0))
-            {
-                var candidate = await decoder.GetFrameAsync(index);
-                if (candidate.PixelWidth == frame.PixelWidth && candidate.PixelHeight == frame.PixelHeight &&
-                    !await ContactSheetExporter.IsNearlyBlankAsync(candidate)) { frame = candidate; break; }
-            }
-        }
+        var (frame, _) = await SelectBestFrameAsync(decoder);
 
         if (frame.PixelWidth == 0 || frame.PixelHeight == 0) throw new InvalidDataException();
         double scale = Math.Min(1, Math.Min(3840d / frame.OrientedPixelWidth, 2160d / frame.OrientedPixelHeight));
@@ -89,7 +149,7 @@ internal sealed record ThemeArtwork(string Id, string Tint, double Aspect, Bitma
     {
         var pixels = frame.Pixels;
         uint w = (uint)frame.Width, h = (uint)frame.Height;
-        string tint = SampleTint(pixels);
+        var analysis = AnalyzeFullFrame(pixels, frame.Width, frame.Height);
 
         using var stream = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
@@ -107,29 +167,141 @@ internal sealed record ThemeArtwork(string Id, string Tint, double Aspect, Bitma
         var bytes = new byte[checked((int)stream.Size)];
         await reader.LoadAsync((uint)bytes.Length);
         reader.ReadBytes(bytes);
-        return new(Guid.NewGuid().ToString("N"), tint, (double)w / h, image, bytes);
+        return new(Guid.NewGuid().ToString("N"), analysis.Palette.TintHex, (double)w / h, image, bytes,
+            Palette: analysis.Palette, Framing: analysis.Framing);
     }
 
-    private static string SampleTint(byte[] bgra)
+    private static async Task<byte[]> ReadFileBytesOnceAsync(string fullPath)
     {
-        // Quantize to 4 levels per channel. Prefer a frequently occurring, colorful midtone
-        // over bright highlights or black letterboxing. Keep neutral photos neutral.
-        var weights = new long[64];
-        var sums = new long[64, 3];
-        int stride = Math.Max(1, bgra.Length / 4 / 32000);
-        for (int i = 0; i < bgra.Length; i += stride * 4)
+        using var fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (fileStream.Length == 0 || fileStream.Length > 64 * 1024 * 1024)
+            throw new InvalidDataException($"Image file length out of range: {fileStream.Length}");
+        var buffer = new byte[checked((int)fileStream.Length)];
+        int offset = 0;
+        while (offset < buffer.Length)
         {
-            if (bgra[i + 3] < 128) continue;
-            int b = bgra[i], g = bgra[i + 1], r = bgra[i + 2];
-            int bin = (r >> 6) * 16 + (g >> 6) * 4 + (b >> 6);
-            int high = Math.Max(r, Math.Max(g, b)), low = Math.Min(r, Math.Min(g, b));
-            int vote = (high - low + 12) * (Math.Min(high, 255 - low) + 10);
-            weights[bin] += vote;
-            for (int c = 0; c < 3; c++) sums[bin, c] += bgra[i + 2 - c] * vote;
+            int read = await fileStream.ReadAsync(buffer.AsMemory(offset, buffer.Length - offset)).ConfigureAwait(false);
+            if (read == 0) break;
+            offset += read;
         }
-        int winner = Array.IndexOf(weights, weights.Max());
-        if (weights[winner] == 0) return "728DA2";
-        return string.Concat(Enumerable.Range(0, 3).Select(c => (sums[winner, c] / weights[winner]).ToString("X2")));
+        if (offset == 0) throw new InvalidDataException("Image file was empty.");
+        if (offset < buffer.Length) Array.Resize(ref buffer, offset);
+        return buffer;
+    }
+
+    private static async Task<ThemeArtwork> DecodeTransientFromBytesAsync(byte[] bytes, string? sourcePath, int monitorCount)
+    {
+        using var input = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
+        var decoder = await BitmapDecoder.CreateAsync(input);
+        var (frame, frameIndex) = await SelectBestFrameAsync(decoder);
+        uint ow = frame.OrientedPixelWidth, oh = frame.OrientedPixelHeight;
+        if (ow == 0 || oh == 0) throw new InvalidDataException();
+
+        double aspect = (double)ow / oh;
+        var (sw, sh, samplePixels) = await ReadSamplePixelsAsync(frame);
+        var analysis = ThemeVisualAnalyzer.Analyze(samplePixels, sw, sh, aspect, monitorCount);
+
+        byte[] displayBytes = bytes;
+        // Only re-encode when a multi-frame GIF skipped a blank frame 0.
+        if (frameIndex > 0)
+        {
+            uint fw = frame.OrientedPixelWidth, fh = frame.OrientedPixelHeight;
+            var framePixels = await frame.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
+                new BitmapTransform(), ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+            using var singleStream = new InMemoryRandomAccessStream();
+            var enc = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, singleStream);
+            enc.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, fw, fh, 96, 96, framePixels.DetachPixelData());
+            await enc.FlushAsync();
+            using var reader = new DataReader(singleStream.GetInputStreamAt(0));
+            displayBytes = new byte[checked((int)singleStream.Size)];
+            await reader.LoadAsync((uint)displayBytes.Length);
+            reader.ReadBytes(displayBytes);
+        }
+
+        using var imageStream = new MemoryStream(displayBytes, writable: false).AsRandomAccessStream();
+        var image = new BitmapImage
+        {
+            AutoPlay = false,
+            DecodePixelWidth = (int)Math.Min(MaxDisplayWidth, ow),
+            DecodePixelType = DecodePixelType.Physical
+        };
+        await image.SetSourceAsync(imageStream);
+        return new ThemeArtwork(Guid.NewGuid().ToString("N"), analysis.Palette.TintHex, aspect, image, null,
+            FromEngine: false, SourcePath: sourcePath, Palette: analysis.Palette, Framing: analysis.Framing)
+            .WithTransientRailBytes(displayBytes);
+    }
+
+    private static async Task<(BitmapFrame Frame, uint FrameIndex)> SelectBestFrameAsync(BitmapDecoder decoder)
+    {
+        var frame = await decoder.GetFrameAsync(0);
+        uint chosen = 0;
+        if (decoder.FrameCount > 1 && await ContactSheetExporter.IsNearlyBlankAsync(frame))
+        {
+            uint count = decoder.FrameCount;
+            uint[] indices = [1, count / 4, count / 2, count - 1];
+            foreach (var index in indices.Distinct().Where(i => i > 0))
+            {
+                var candidate = await decoder.GetFrameAsync(index);
+                if (candidate.PixelWidth == frame.PixelWidth && candidate.PixelHeight == frame.PixelHeight &&
+                    !await ContactSheetExporter.IsNearlyBlankAsync(candidate))
+                {
+                    frame = candidate;
+                    chosen = index;
+                    break;
+                }
+            }
+        }
+        return (frame, chosen);
+    }
+
+    private static async Task<(int Width, int Height, byte[] Pixels)> ReadSamplePixelsAsync(BitmapFrame frame)
+    {
+        uint ow = frame.OrientedPixelWidth, oh = frame.OrientedPixelHeight;
+        double scale = Math.Min(1d, Math.Min((double)SampleWidth / Math.Max(1u, ow), (double)SampleHeight / Math.Max(1u, oh)));
+        uint sw = Math.Max(1u, (uint)Math.Round(frame.PixelWidth * scale));
+        uint sh = Math.Max(1u, (uint)Math.Round(frame.PixelHeight * scale));
+        var sample = await frame.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
+            new BitmapTransform { ScaledWidth = sw, ScaledHeight = sh, InterpolationMode = BitmapInterpolationMode.Linear },
+            ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+        int outW = frame.OrientedPixelWidth != frame.PixelWidth ? (int)sh : (int)sw;
+        int outH = frame.OrientedPixelWidth != frame.PixelWidth ? (int)sw : (int)sh;
+        return (outW, outH, sample.DetachPixelData());
+    }
+
+    private static ThemeVisualAnalysis AnalyzeFullFrame(byte[] bgra, int width, int height)
+    {
+        if (width <= SampleWidth && height <= SampleHeight)
+            return ThemeVisualAnalyzer.Analyze(bgra, width, height, (double)width / Math.Max(1, height));
+
+        double scale = Math.Min((double)SampleWidth / width, (double)SampleHeight / height);
+        int sw = Math.Max(1, (int)Math.Round(width * scale));
+        int sh = Math.Max(1, (int)Math.Round(height * scale));
+        int byteCount = sw * sh * 4;
+        var small = ArrayPool<byte>.Shared.Rent(byteCount);
+        try
+        {
+            for (int y = 0; y < sh; y++)
+            {
+                int sy = Math.Min(height - 1, (int)((y + 0.5) * height / sh));
+                int srcRow = sy * width;
+                int dstRow = y * sw;
+                for (int x = 0; x < sw; x++)
+                {
+                    int sx = Math.Min(width - 1, (int)((x + 0.5) * width / sw));
+                    int src = (srcRow + sx) * 4;
+                    int dst = (dstRow + x) * 4;
+                    small[dst] = bgra[src];
+                    small[dst + 1] = bgra[src + 1];
+                    small[dst + 2] = bgra[src + 2];
+                    small[dst + 3] = bgra[src + 3];
+                }
+            }
+            return ThemeVisualAnalyzer.Analyze(small.AsSpan(0, byteCount), sw, sh, (double)width / Math.Max(1, height));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(small);
+        }
     }
 
     internal async Task SaveAsync(string directory, AppearanceSettings next, string? previous)

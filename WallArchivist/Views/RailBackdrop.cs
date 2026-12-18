@@ -19,6 +19,7 @@ internal sealed class RailBackdrop
     private CompositionMaskBrush? _mask;
     private SpriteVisual? _sprite;
     private string? _key;
+    private bool _translucent;
     private float _x, _y;
 
     internal RailBackdrop(FrameworkElement host)
@@ -38,31 +39,58 @@ internal sealed class RailBackdrop
         _ramp = null;
         _paint?.Dispose();
         _paint = null;
-        _surface?.Dispose();
-        _surface = null;
+        if (_surface is not null)
+        {
+            _surface.LoadCompleted -= Surface_LoadCompleted;
+            _surface.Dispose();
+            _surface = null;
+        }
         _stream?.Dispose();
         _stream = null;
         _key = null;
     }
 
-    internal void Show(AppearanceSettings prefs, string? atlas, ThemeArtwork? draft, bool enabled)
+    private void Surface_LoadCompleted(LoadedImageSurface sender, LoadedImageSourceLoadCompletedEventArgs args)
+    {
+        if (!ReferenceEquals(sender, _surface)) return;
+        sender.LoadCompleted -= Surface_LoadCompleted;
+        // Release encoded image stream as soon as WIC finishes uploading to the GPU surface.
+        _stream?.Dispose();
+        _stream = null;
+    }
+
+    internal void Show(AppearanceSettings prefs, string? atlas, ThemeArtwork? draft, bool enabled, bool translucent = false)
     {
         string? key = enabled && prefs.RailVisible ? prefs.Personal ? prefs.ArtworkId : atlas : null;
+        if (key is null) draft?.ClearRailBytes();
         if (_key != key)
         {
             Release();
             _key = key;
             if (key is null) return;
-            // RailArt is 221x192 DIPs; 512px max is >2x retina while using ~5.5x less memory than 1200px.
+            // RailArt is ~187-221x192 DIPs; 512px max is >2x retina while using ~5.5x less memory than 1200px.
             var maxSize = new Windows.Foundation.Size(512, 512);
             if (draft?.Id == key && draft.Png is { } png)
             {
                 _stream = new MemoryStream(png, writable: false).AsRandomAccessStream();
                 _surface = LoadedImageSurface.StartLoadFromStream(_stream, maxSize);
+                _surface.LoadCompleted += Surface_LoadCompleted;
+            }
+            else if (draft?.Id == key && draft.TakeRailBytes() is { } railBytes)
+            {
+                // Always stream transient desktop-follow frames instead of StartLoadFromUri so WinUI's
+                // process-wide URI bitmap cache never pins an older WallpaperEngineOverride.jpg.
+                _stream = new MemoryStream(railBytes, writable: false).AsRandomAccessStream();
+                _surface = LoadedImageSurface.StartLoadFromStream(_stream, maxSize);
+                _surface.LoadCompleted += Surface_LoadCompleted;
             }
             else if (draft?.Id == key && draft.SourcePath is { } srcPath)
             {
-                _surface = LoadedImageSurface.StartLoadFromUri(new Uri(srcPath), maxSize);
+                if (!TryStartStreamFromFile(srcPath, maxSize))
+                {
+                    _key = null;
+                    return;
+                }
             }
             else
             {
@@ -76,8 +104,7 @@ internal sealed class RailBackdrop
             _ramp = compositor.CreateLinearGradientBrush();
             _ramp.StartPoint = new(.5f, 0);
             _ramp.EndPoint = new(.5f, 1);
-            foreach (var (pos, opacity) in new (float, byte)[] { (0, 0), (.1f, 1), (.32f, 20), (.64f, 69), (.8f, 84), (1, 53) })
-                _ramp.ColorStops.Add(compositor.CreateColorGradientStop(pos, Color.FromArgb(opacity, 255, 255, 255)));
+            ApplyRampStops(compositor, translucent);
             _mask = compositor.CreateMaskBrush();
             _mask.Source = _paint;
             _mask.Mask = _ramp;
@@ -85,11 +112,50 @@ internal sealed class RailBackdrop
             _sprite.Brush = _mask;
             ElementCompositionPreview.SetElementChildVisual(_host, _sprite);
         }
+        else if (_ramp is not null && _translucent != translucent)
+        {
+            ApplyRampStops(ElementCompositionPreview.GetElementVisual(_host).Compositor, translucent);
+        }
         if (_paint is null) return;
         _paint.HorizontalAlignmentRatio = _x = prefs.Personal ? prefs.RailX / 100f : .5f;
         _paint.VerticalAlignmentRatio = _y = prefs.Personal ? prefs.RailY / 100f : .5f;
         _paint.Scale = new(prefs.Personal ? prefs.RailZoom / 100f : 1);
         Layout();
+    }
+
+    private bool TryStartStreamFromFile(string srcPath, Windows.Foundation.Size maxSize)
+    {
+        try
+        {
+            using var fileStream = new FileStream(srcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (fileStream.Length == 0 || fileStream.Length > 64 * 1024 * 1024) return false;
+            var mem = new MemoryStream(checked((int)fileStream.Length));
+            fileStream.CopyTo(mem);
+            mem.Position = 0;
+            _stream = mem.AsRandomAccessStream();
+            _surface = LoadedImageSurface.StartLoadFromStream(_stream, maxSize);
+            _surface.LoadCompleted += Surface_LoadCompleted;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            System.Diagnostics.Debug.WriteLine($"RailBackdrop stream read failed for {srcPath}: {ex.Message}");
+            return false;
+        }
+    }
+
+    private void ApplyRampStops(Compositor compositor, bool translucent)
+    {
+        if (_ramp is null) return;
+        _translucent = translucent;
+        _ramp.ColorStops.Clear();
+        // Peak softly in the upper-middle visual window (above the bottom nav buttons) and ease off
+        // behind "Wallpaper Engine" & "Settings" so labels stay crisp without muddy overlap.
+        (float Pos, byte Alpha)[] stops = translucent
+            ? [(0f, 0), (.12f, 8), (.30f, 64), (.54f, 82), (.74f, 44), (.90f, 22), (1f, 12)]
+            : [(0f, 0), (.12f, 12), (.30f, 86), (.54f, 108), (.74f, 62), (.90f, 34), (1f, 20)];
+        foreach (var (pos, alpha) in stops)
+            _ramp.ColorStops.Add(compositor.CreateColorGradientStop(pos, Color.FromArgb(alpha, 255, 255, 255)));
     }
 
     private void Layout()

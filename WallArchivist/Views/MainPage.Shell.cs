@@ -524,7 +524,7 @@ public sealed partial class MainPage
         {
             "city" => "Grate", "camp" => "Fabric", "prism" => "Flare", "gilt" => "Gold", _ => null
         } : null;
-        (_railArt ??= new RailBackdrop(RailArt)).Show(prefs, art, themes.Draft ?? themes.Followed, scene);
+        (_railArt ??= new RailBackdrop(RailArt)).Show(prefs, art, themes.Draft ?? themes.Followed, scene, themes.Translucent);
         ThemeName.Text = prefs.LowMemory ? UiText.Get("低占用") : prefs.Theme.Name;
         LibraryHeading.FontFamily = new FontFamily(prefs.Scene is "sakura" or "gilt" or "gothic" ? "Georgia, SimSun" : "Segoe UI Variable Display, Microsoft YaHei UI");
         LibraryCaption.FontFamily = new FontFamily(prefs.Scene == "city" ? "Cascadia Mono, Microsoft YaHei UI" : "Segoe UI Variable Text, Microsoft YaHei UI");

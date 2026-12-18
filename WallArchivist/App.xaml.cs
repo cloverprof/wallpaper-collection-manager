@@ -328,16 +328,20 @@ namespace WallArchivist
             window.AppWindow.Show();
             window.Activate();
             if (window.Content is Frame { Content: MainPage page })
+            {
+                page.SetDesktopFollowActive(true);
                 _ = page.RefreshClassificationOnOpenAsync();
+            }
         }
 
         private void AppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
         {
-            if (!_switchingWindowMode && !_cleanedUp && window.Content is Frame { Content: MainPage } &&
+            if (!_switchingWindowMode && !_cleanedUp && window.Content is Frame { Content: MainPage page } &&
                 (args.DidPresenterChange || args.DidSizeChange || args.DidVisibilityChange))
             {
                 bool inactive = !sender.IsVisible || sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
                 ThemeService.Active.PauseGlass(inactive);
+                page.SetDesktopFollowActive(!inactive);
                 if (!IsDockMode && inactive != _previewsPaused)
                     SetDockPreviewsPaused(inactive);
             }

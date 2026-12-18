@@ -291,10 +291,14 @@ public sealed partial class MainPage
                     $" · {imported.Image.PixelWidth} × {imported.Image.PixelHeight}";
                 _nextFrame.Visibility = item is null ? Visibility.Collapsed : Visibility.Visible;
                 themes.Draft = imported;
+                var framing = imported.Framing ?? ThemeFraming.Default;
                 Preview(Current with { Scene = SceneTheme.CustomId, ArtworkId = imported.Id, ArtworkTint = imported.Tint,
+                    ArtworkAccent = imported.Palette?.AccentHex,
                     ArtworkAspect = imported.Aspect, Accent = advance ? Current.Accent : null, Background = advance ? Current.Background : null,
-                    FocusX = advance ? Current.FocusX : 50, FocusY = advance ? Current.FocusY : 50, Zoom = advance ? Current.Zoom : 100,
-                    RailX = advance ? Current.RailX : 50, RailY = advance ? Current.RailY : 50, RailZoom = advance ? Current.RailZoom : 100 });
+                    FocusX = advance ? Current.FocusX : framing.FocusX, FocusY = advance ? Current.FocusY : framing.FocusY,
+                    Zoom = advance ? Current.Zoom : framing.Zoom,
+                    RailX = advance ? Current.RailX : framing.RailX, RailY = advance ? Current.RailY : framing.RailY,
+                    RailZoom = advance ? Current.RailZoom : framing.RailZoom });
                 _viewport.ChangeView(null, 0, null, true);
             }
             catch (Exception error) when (error is not OutOfMemoryException)

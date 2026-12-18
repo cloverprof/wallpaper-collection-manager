@@ -65,6 +65,7 @@ public sealed partial class MainPage
                         var toDisk = next with
                         {
                             Scene = disk.Scene, ArtworkId = disk.ArtworkId, ArtworkTint = disk.ArtworkTint,
+                            ArtworkAccent = disk.ArtworkAccent,
                             ArtworkAspect = disk.ArtworkAspect, FocusX = disk.FocusX, FocusY = disk.FocusY,
                             Zoom = disk.Zoom, RailX = disk.RailX, RailY = disk.RailY, RailZoom = disk.RailZoom,
                             Shade = disk.Shade, Pattern = disk.Pattern, Accent = disk.Accent, Background = disk.Background
@@ -79,7 +80,7 @@ public sealed partial class MainPage
                         }
                         else
                         {
-                            themes.DesktopTint = null;
+                            themes.DesktopPalette = null;
                             themes.Apply(next);
                         }
                     }
@@ -92,7 +93,7 @@ public sealed partial class MainPage
                         saved = true;
                         themeEdited = edited;
                         themes.Followed = null;
-                        if (!next.FollowWallpaper || !next.LowMemory) themes.DesktopTint = null;
+                        if (!next.FollowWallpaper || !next.LowMemory) themes.DesktopPalette = null;
                         themes.Apply(next);
                     }
                     if (form.IconChanged)
