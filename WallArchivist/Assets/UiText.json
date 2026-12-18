@@ -199,7 +199,9 @@
     "Text_TargetMonitor": "目标显示器：",
     "Text_SearchSyntaxHelp": "检索语法助手",
     "Text_WallpaperConfig": "壁纸配置",
-    "Text_ConfigureWallpaperSettingsDirectlyInWallArchivist": "在 WallArchivist 内直接实时配置壁纸属性、滤镜与预设"
+    "Text_ConfigureWallpaperSettingsDirectlyInWallArchivist": "在 WallArchivist 内直接实时配置壁纸属性、滤镜与预设",
+    "Text_ExpandHeader": "展开顶部栏",
+    "Text_CompactSearch": "搜索与筛选"
   },
   "English": {
     "\n\n将跳过 {0:N0} 张本地壁纸。": "\n\nLocal wallpapers to skip: {0:N0}.",
@@ -2111,6 +2113,8 @@
     "预设内容为空。": "Preset content is empty.",
     "颜色调整（亮度/对比度/饱和度/色相）": "Color adjustments (brightness / contrast / saturation / hue)",
     "鼠标移出时自动缩成透明小块": "Auto-collapse to translucent mini-pill when pointer leaves",
-    "鼠标视差": "Mouse parallax"
+    "鼠标视差": "Mouse parallax",
+    "展开顶部栏": "Expand top bar",
+    "搜索与筛选": "Search and filters"
   }
 }

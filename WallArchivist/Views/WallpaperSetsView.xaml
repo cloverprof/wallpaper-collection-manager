@@ -246,7 +246,7 @@
                 <TextBlock x:Name="ImportRulesSummary" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                            Foreground="{ThemeResource TextSecondaryBrush}" />
             </StackPanel>
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer x:Name="ImportRulesScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto">
                 <StackPanel Spacing="10">
                     <StackPanel x:Name="ImportLevelControls" Spacing="8" />
                     <TextBlock Text="{StaticResource Text_WallpapersWithoutAMatchAtTheNext}" TextWrapping="Wrap"

@@ -77,7 +77,16 @@ public sealed partial class MainPage
                 if (_wallpaperSetsView?.FocusSearchBox() == true) args.Handled = true;
                 return;
             }
+            if (_headerCollapse.IsCollapsed) ExpandHeaderManually();
             if (SearchBox.Focus(FocusState.Keyboard)) { SearchBox.SelectAll(); args.Handled = true; }
+            else
+            {
+                args.Handled = true;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (SearchBox.Focus(FocusState.Keyboard)) SearchBox.SelectAll();
+                });
+            }
         }
         _searchShortcut.Invoked += (_, args) => FocusSearch(args);
         _searchAltShortcut.Invoked += (_, args) => FocusSearch(args);
@@ -503,13 +512,16 @@ public sealed partial class MainPage
         var title = App.Current.MainWindow.AppWindow.TitleBar;
         double right = Math.Max(138, title.RightInset / (XamlRoot?.RasterizationScale ?? 1)) + 8;
         Masthead.Padding = new Thickness(20, 7, right, 7);
-        CaptionDrag.Margin = new Thickness(MenuButton.Visibility == Visibility.Visible ? 65 : 0,
-            0, right + WindowActions.ActualWidth + 5, 0);
+        bool hasLeading = MenuButton.Visibility == Visibility.Visible || CompactBackButton.Visibility == Visibility.Visible;
+        double left = !hasLeading ? 0
+            : MastheadLeadingActions.ActualWidth > 0 ? 20 + MastheadLeadingActions.ActualWidth + 6 : 65;
+        CaptionDrag.Margin = new Thickness(left, 0, right + WindowActions.ActualWidth + 5, 0);
     }
 
     private void UpdateToolbarLayout()
     {
         if (ViewModel is null || CategoryBar is null) return;
+        CacheExpandedHeaderHeights();
         double width = Workspace.ActualWidth;
         bool dock = App.Current.IsDockMode;
         bool small = dock || width is > 0 and < 530;
@@ -519,30 +531,85 @@ public sealed partial class MainPage
         var themes = ThemeService.Active;
         var prefs = themes.Current;
         bool scene = themes.ShowScene;
+        bool headerCollapsed = _headerCollapse.IsCollapsed;
         int inset = small ? 12 : 20;
-        Masthead.Height = !scene || prefs.CompactHeader ? (small ? 62 : 78) :
-            small ? 94 : Math.Clamp(width * (prefs.Theme.Atlas == "Seasons" ? .138 : .16), 112, 196);
+        double expandedMasthead = ComputeExpandedMastheadHeight(width, small, scene, prefs);
+        double collapsedMasthead = ComputeCollapsedMastheadHeight(small);
+        Masthead.Height = headerCollapsed ? collapsedMasthead : expandedMasthead;
+        Masthead.BorderThickness = headerCollapsed ? new Thickness(0, 0, 0, 1) : new Thickness(0);
+        Masthead.BorderBrush = headerCollapsed ? ThemeService.Brush("BorderBrush") : null;
         bool integrated = CaptionDrag.Visibility == Visibility.Visible;
         double top = integrated && small ? 48 : 0;
         Masthead.Margin = new Thickness(0, top, 0, 0);
-        Sky.Height = top + Masthead.Height + 58;
+        Sky.Height = headerCollapsed
+            ? top + collapsedMasthead + (scene ? 16 : 0)
+            : top + expandedMasthead + 58;
         Sky.Visibility = scene ? Visibility.Visible : Visibility.Collapsed;
+        Horizon.Height = headerCollapsed ? Math.Min(32, Sky.Height) : 100;
+        CaptionShade.Height = headerCollapsed ? Math.Max(48, top + collapsedMasthead) : 100;
         WashTail.Margin = new Thickness(0, Sky.Height, 0, 0);
-        WashTail.Visibility = scene && themes.Translucent ? Visibility.Visible : Visibility.Collapsed;
-        Masthead.Padding = new Thickness(inset, small ? 10 : 14, inset, 10);
+        WashTail.Visibility = scene && themes.Translucent && !headerCollapsed ? Visibility.Visible : Visibility.Collapsed;
+        Masthead.Padding = headerCollapsed
+            ? new Thickness(inset, small ? 4 : 7, inset, small ? 4 : 7)
+            : new Thickness(inset, small ? 10 : 14, inset, 10);
         Masthead.ColumnSpacing = small ? 7 : 10;
         WindowActions.Spacing = small ? 4 : 6;
-        WindowActions.VerticalAlignment = small || (!integrated && (!scene || prefs.CompactHeader))
+        WindowActions.VerticalAlignment = headerCollapsed || small || (!integrated && (!scene || prefs.CompactHeader))
             ? VerticalAlignment.Center : VerticalAlignment.Top;
-        UpdateCaptionLayout();
-        LibraryHeading.FontSize = small ? 19 : scene && !prefs.CompactHeader ? 30 : 23;
-        LibraryCaption.FontSize = small ? 11 : 13;
-        ThemeName.Visibility = small || integrated && width < 650 ? Visibility.Collapsed : Visibility.Visible;
-        AppearanceButton.Padding = small ? new Thickness(0) : new Thickness(11, 0, 11, 0);
+        bool showInlineCaption = !headerCollapsed || (!small && width >= 640);
+        if (headerCollapsed)
+        {
+            Grid.SetRow(LibraryHeading, 0);
+            Grid.SetColumn(LibraryHeading, 0);
+            Grid.SetColumnSpan(LibraryHeading, showInlineCaption ? 1 : 2);
+            LibraryHeading.MaxWidth = showInlineCaption ? Math.Clamp(width * 0.28, 130, 300) : double.PositiveInfinity;
+            LibraryHeading.VerticalAlignment = VerticalAlignment.Center;
+
+            Grid.SetRow(LibraryCaption, 0);
+            Grid.SetColumn(LibraryCaption, 1);
+            Grid.SetColumnSpan(LibraryCaption, 1);
+            LibraryCaption.Margin = new Thickness(10, 1, 0, 0);
+            LibraryCaption.VerticalAlignment = VerticalAlignment.Center;
+            LibraryCaption.Visibility = showInlineCaption ? Visibility.Visible : Visibility.Collapsed;
+            LibraryCaption.Opacity = 0.85;
+        }
+        else
+        {
+            Grid.SetRow(LibraryHeading, 0);
+            Grid.SetColumn(LibraryHeading, 0);
+            Grid.SetColumnSpan(LibraryHeading, 2);
+            LibraryHeading.MaxWidth = double.PositiveInfinity;
+            LibraryHeading.VerticalAlignment = VerticalAlignment.Top;
+
+            Grid.SetRow(LibraryCaption, 1);
+            Grid.SetColumn(LibraryCaption, 0);
+            Grid.SetColumnSpan(LibraryCaption, 2);
+            LibraryCaption.Margin = new Thickness(0, 5, 0, 0);
+            LibraryCaption.VerticalAlignment = VerticalAlignment.Top;
+            LibraryCaption.Visibility = Visibility.Visible;
+            LibraryCaption.Opacity = 1.0;
+        }
+        LibraryHeading.FontSize = headerCollapsed ? (small ? 15 : 16)
+            : small ? 19 : scene && !prefs.CompactHeader ? 30 : 23;
+        LibraryCaption.FontSize = headerCollapsed ? 12 : (small ? 11 : 13);
+        bool hideThemeName = small || (integrated && width < 650) || (headerCollapsed && width < 760);
+        ThemeName.Visibility = hideThemeName ? Visibility.Collapsed : Visibility.Visible;
+        AppearanceButton.Padding = hideThemeName ? new Thickness(0) : new Thickness(11, 0, 11, 0);
         CloseSidebarButton.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
         CategoryBar.Padding = new Thickness(inset, 4, inset, 8);
         CategoryBar.ColumnSpacing = small ? 4 : 8;
-        CategoryBar.Visibility = sets ? Visibility.Collapsed : Visibility.Visible;
+        bool hideCategoryBar = sets || (headerCollapsed && !KeepCategoryBarVisibleWhileCollapsed());
+        CategoryBar.Visibility = hideCategoryBar ? Visibility.Collapsed : Visibility.Visible;
+        LibraryContextChrome.Visibility = headerCollapsed && !KeepContextChromeVisibleWhileCollapsed()
+            ? Visibility.Collapsed : Visibility.Visible;
+        LibraryFilterChrome.Visibility = headerCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        bool canShowCompactBack = headerCollapsed && !sets && !_showingPendingReviews && !scenery && !_isBatchMode
+            && ClassificationPanel.Visibility == Visibility.Visible && _folderPath.Depth > 0;
+        CompactBackButton.Visibility = canShowCompactBack ? Visibility.Visible : Visibility.Collapsed;
+        CompactSearchButton.Visibility = headerCollapsed && !sets && hideCategoryBar && !small && width >= 560
+            ? Visibility.Visible : Visibility.Collapsed;
+        CompactExpandButton.Visibility = headerCollapsed ? Visibility.Visible : Visibility.Collapsed;
+        UpdateCaptionLayout();
         BrowseOptions.Spacing = small ? 3 : 6;
         MissingCharacterToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
         UnclassifiedOnlyToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
