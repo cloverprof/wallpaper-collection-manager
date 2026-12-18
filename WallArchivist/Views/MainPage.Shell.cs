@@ -182,9 +182,9 @@ public sealed partial class MainPage
             {
                 await ShowKeyboardShortcutsDialogAsync();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                CrashLog.Record("ShortcutsAccelerator", ex);
+                System.Diagnostics.Debug.WriteLine($"Shortcuts dialog failed: {ex}");
             }
         }
         _helpShortcut.Invoked += (_, args) => OpenShortcutsFromAccelerator(args, allowInTextBox: true);

@@ -308,7 +308,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         var container = new Grid
         {
             RowSpacing = 8,
-            Height = Math.Clamp(root.Size.Height - 150, 380, 650)
+            Height = Math.Clamp(root.Size.Height - 230, 300, 620)
         };
         container.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         container.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

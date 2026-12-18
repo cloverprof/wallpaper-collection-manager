@@ -152,8 +152,8 @@ internal sealed class RailBackdrop
         // Peak softly in the upper-middle visual window (above the bottom nav buttons) and ease off
         // behind "Wallpaper Engine" & "Settings" so labels stay crisp without muddy overlap.
         (float Pos, byte Alpha)[] stops = translucent
-            ? [(0f, 0), (.12f, 8), (.30f, 64), (.54f, 82), (.74f, 44), (.90f, 22), (1f, 12)]
-            : [(0f, 0), (.12f, 12), (.30f, 86), (.54f, 108), (.74f, 62), (.90f, 34), (1f, 20)];
+            ? [(0f, 0), (.12f, 4), (.30f, 22), (.54f, 28), (.74f, 16), (.90f, 8), (1f, 4)]
+            : [(0f, 0), (.12f, 6), (.30f, 32), (.54f, 42), (.74f, 24), (.90f, 12), (1f, 6)];
         foreach (var (pos, alpha) in stops)
             _ramp.ColorStops.Add(compositor.CreateColorGradientStop(pos, Color.FromArgb(alpha, 255, 255, 255)));
     }

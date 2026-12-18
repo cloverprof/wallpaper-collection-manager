@@ -166,7 +166,7 @@ internal static class SimilarWallpaperScanner
             {
                 RecurseSubdirectories = true,
                 IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.ReparsePoint
+                AttributesToSkip = System.IO.FileAttributes.ReparsePoint
             };
             long size = 0;
             foreach (string file in Directory.EnumerateFiles(directory, "*", options))

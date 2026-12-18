@@ -1179,9 +1179,19 @@ namespace WallArchivist.Views
                     UiText.Get("暂时移走所选壁纸。重新加载壁纸库后恢复显示。"), BatchHideButton_Click);
 
                 _batchSelectionCount = new TextBlock { FontSize = 13 };
-                var toolbar = new StackPanel { Spacing = 6, Margin = new Thickness(16, 0, 16, 8) };
-                toolbar.Children.Add(_batchSelectionCount);
-                toolbar.Children.Add(_batchToolbar);
+                var toolbarContent = new StackPanel { Spacing = 6 };
+                toolbarContent.Children.Add(_batchSelectionCount);
+                toolbarContent.Children.Add(_batchToolbar);
+                var toolbar = new Border
+                {
+                    Margin = new Thickness(16, 0, 16, 8),
+                    Padding = new Thickness(12, 8, 12, 10),
+                    CornerRadius = new CornerRadius(10),
+                    BorderThickness = new Thickness(1),
+                    Background = ThemeService.Brush("SurfaceBrush"),
+                    BorderBrush = ThemeService.Brush("BorderBrush"),
+                    Child = toolbarContent
+                };
                 _batchToolbarContainer.Children.Clear();
                 _batchToolbarContainer.Children.Add(toolbar);
                 WallpaperList.SelectionChanged += (_, _) =>

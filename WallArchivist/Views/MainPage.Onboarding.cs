@@ -20,7 +20,14 @@ public sealed partial class MainPage
 
     private async void OnboardingGuide_Click(object sender, RoutedEventArgs e)
     {
-        await ShowOnboardingGuideAsync(isFirstRun: false, initialModuleIndex: 0);
+        try
+        {
+            await ShowOnboardingGuideAsync(isFirstRun: false, initialModuleIndex: 0);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Onboarding failed: {ex}");
+        }
     }
 
     internal async Task ShowOnboardingGuideAsync(bool isFirstRun, int initialModuleIndex = 0)
@@ -38,33 +45,39 @@ public sealed partial class MainPage
             [
                 new(UiText.Get("找一张壁纸"), library,
                 [
-                    UiText.Get("在「分类目录」选作品，再按角色分组。侧栏导航在左上角。"),
-                    UiText.Get("按 Ctrl+F / Ctrl+K 搜索（支持 type:video -r18 或工坊链接），按 Alt+↑/←/→ 穿梭目录。悬停封面可读全名。"),
-                    UiText.Get("右键壁纸可切换桌面，点顶栏随机按钮（Ctrl+Shift+R）按当前筛选换壁纸或右键开临时轮播。「用作应用主题…」只改应用外观。")
-                ], UiText.Get("打开使用指南"), "manual"),
+                    UiText.Get("在「分类目录」选作品再按角色分组。搜索框旁点 ? 打开检索语法助手，快速插入 type:video、-r18、is:unclassified、size:>100m 等条件。"),
+                    UiText.Get("顶栏下方「当前条件条」可点 × 逐项取消筛选或排序；按 Ctrl+F / Ctrl+K 搜索，按 Alt+↑/←/→ 穿梭目录，悬停封面可读全名。"),
+                    UiText.Get("按 F1 或 Ctrl+/ 打开快捷键一览；点顶栏随机按钮（Ctrl+Shift+R）按当前筛选换壁纸或右键开临时轮播。")
+                ], UiText.Get("打开快捷键一览"), "shortcuts"),
+                new(UiText.Get("工坊搜索与截图找壁纸"), UiText.Get("在「创意工坊 → 搜索与订阅」按关键词搜封面、粘贴合集或直接从分享截图批匹配。"),
+                [
+                    UiText.Get("支持粘贴单个或多条工坊链接与合集，也能多选「视频 / 场景 / 网页 / 应用」与体积上限（50–500 MB），超限或已订阅条目会自动跳过。"),
+                    UiText.Get("切到「从截图找壁纸」按 Ctrl+V 直接粘贴 B 站或分享长图，全本地拆卡 + OCR + 视觉打分（不上传原图），支持 GIF 动图封面预播。"),
+                    UiText.Get("未匹配到的卡片可一键导出带编号拼图与 AI 搜词清单；Steam 下载完成后点「检查新订阅」核对新入库壁纸。")
+                ], UiText.Get("打开工坊订阅"), "workshop"),
                 new(UiText.Get("外观与封面"), UiText.Get("点右上角调色板换主题和配色。点左上角头像可导入自己的图标。"),
                 [
                     UiText.Get("背景默认跟随当前桌面壁纸；自选背景图时可分别裁切顶部横幅和左栏配图，拖动定位，滚轮缩放。"),
                     UiText.Get("在「窗口材质」调玻璃效果。实时折射会在本机采集屏幕，默认关闭。"),
-                    UiText.Get("在「轮播与性能」设置封面轮播和分级。低占用会暂停轮播、实时折射和背景特效。")
+                    UiText.Get("在「轮播与性能」设置封面轮播和分级；进入文件夹右键壁纸可固定封面。低占用会暂停轮播、实时折射与背景特效。")
                 ], UiText.Get("打开外观与性能"), "appearance"),
-                new(UiText.Get("筛选与收藏"), UiText.Get("用「筛选」组合年龄分级、未归类或 WE 收藏快捷项，用「排序」选择大小、热度或订阅时间等条件。"),
+                new(UiText.Get("筛选、视图与壁纸集"), UiText.Get("用「保存的视图」固化路径与条件，用「壁纸集」与「播放列表」整理和多屏轮播。"),
                 [
-                    UiText.Get("点「保存的视图」记住当前路径、筛选和排序。"),
-                    UiText.Get("进入文件夹，右键一张壁纸可固定封面。固定后这张封面不再轮播。"),
-                    UiText.Get("「批量操作」支持批量加/移标签、恢复自动标签、改分级或加入壁纸集，改完可按 Ctrl+Z 撤销。退订和删除会影响实际文件。")
+                    UiText.Get("「保存的视图」支持更新当前视图、重命名与「置顶到侧边栏」，置顶项可直接按 Ctrl+1..9 一键切换。"),
+                    UiText.Get("「壁纸集」现已自带搜索（Ctrl+F/K）、排序、同步年龄分级与一级随机/临时轮播入口，便于按专题一键开播。"),
+                    UiText.Get("「播放列表」支持指定目标显示器；多选「批量操作」可改标签/分级/壁纸集并支持 Ctrl+Z 撤销。")
                 ]),
-                new(UiText.Get("标签与 AI 分类"), UiText.Get("新下载的壁纸可在「检查新订阅」后进入「待确认标签」核对。"),
+                new(UiText.Get("待确认标签与 AI 分类"), UiText.Get("新下载的壁纸可在「检查新订阅」后进入「待确认标签」集中核对，并支持一键确认当前可见项。"),
                 [
                     UiText.Get("少量错标，右键「编辑标签…」即可。手动标签优先于个人规则和社区库。"),
                     UiText.Get("批量整理，去「规则与数据 → AI 分类与规则」导出未确认的作品或缺角色的壁纸。"),
                     UiText.Get("检查导出内容再发给 AI。只复制返回的增量 JSON，点「从剪贴板合并 AI 规则…」先看本库增删变动预览再应用。")
                 ], UiText.Get("打开 AI 分类教程"), "ai"),
-                new(UiText.Get("社区与备份"), UiText.Get("程序自带一份社区分类库。启动会检查新版，点「一键更新」才会下载更新包。"),
+                new(UiText.Get("社区、相似排查与健康巡检"), UiText.Get("自带社区分类库支持一键更新与变动预览，搭配相似壁纸排查和只读健康巡检保护本地库。"),
                 [
-                    UiText.Get("在「规则与数据」中可检查更新、预览并加载本地社区库、停用社区分类，或用「壁纸库健康巡检…」只读排查异常。"),
-                    UiText.Get("想投稿可在「分享与贡献」导出社区贡献包。发送前检查工坊 ID 和分级。"),
-                    UiText.Get("大批修改前用「备份与还原」导出配置，出错可直接「回滚历史快照…」。另存整份资料库可保留自选图片和图标。")
+                    UiText.Get("「相似壁纸对比」显示分辨率、宽高比、匹配类型（全帧/裁切）以及所属壁纸集/播放列表引用提示，支持「并非相似」持久化忽略与分屏应用。"),
+                    UiText.Get("「壁纸库健康巡检…」只读扫描损坏 project.json、缺图、孤立配置记录与超大体积 Top 20，仅安全清理勾选的孤立 JSON。"),
+                    UiText.Get("大批修改前用「备份与还原」或「回滚历史快照…」，可在「分享与贡献」导出社区贡献包。")
                 ], UiText.Get("管理社区分类库"), "community")
             ];
 
@@ -162,6 +175,8 @@ public sealed partial class MainPage
 
         switch (followUpAction)
         {
+            case "shortcuts": await ShowKeyboardShortcutsDialogAsync(); break;
+            case "workshop": SubscribeWorkshopButton_Click(this, new RoutedEventArgs()); break;
             case "manual": await OpenUserGuideAsync(); break;
             case "appearance": await EditAppearanceAsync(); break;
             case "ai": await OpenAiTutorialAsync(); break;

@@ -253,6 +253,7 @@ public sealed partial class MainPage
             var ws = new HyperlinkButton
             {
                 Content = UiText.Get("工坊页面"),
+                Foreground = ThemeService.Brush("PrimaryBrush"),
                 Padding = new Thickness(4, 2, 4, 2),
                 FontSize = 12,
                 NavigateUri = new Uri($"https://steamcommunity.com/sharedfiles/filedetails/?id={workshopId}")

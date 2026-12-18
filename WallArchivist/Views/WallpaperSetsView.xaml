@@ -98,13 +98,16 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBox x:Name="SetDirectorySearch" Height="34" MinWidth="0" CornerRadius="8" VerticalContentAlignment="Center"
+                         Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}"
                          PlaceholderText="{StaticResource Text_SearchCurrentWallpaperSet}" TextChanged="SetDirectorySearch_TextChanged"
                          AutomationProperties.Name="{StaticResource Text_SearchCurrentWallpaperSet}" />
                 <ComboBox x:Name="SetSortMode" Grid.Column="1" Height="34" MinWidth="96" CornerRadius="8"
+                          Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}"
                           SelectionChanged="SetSortMode_SelectionChanged"
                           AutomationProperties.Name="{StaticResource Text_SortWallpaperSet}"
                           ToolTipService.ToolTip="{StaticResource Text_SortWallpaperSet}" />
                 <DropDownButton x:Name="SetRatingButton" Grid.Column="2" Content="{StaticResource Text_Filters}" Height="34" Padding="8,0" CornerRadius="8"
+                                Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}"
                                 AutomationProperties.Name="{StaticResource Text_WallpaperSetAgeFilter}"
                                 ToolTipService.ToolTip="{StaticResource Text_WallpaperSetAgeFilter}">
                     <DropDownButton.Flyout>
