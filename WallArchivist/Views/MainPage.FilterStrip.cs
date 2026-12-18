@@ -1,0 +1,402 @@
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Media;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+
+namespace WallArchivist.Views;
+
+public sealed partial class MainPage
+{
+    private SolidColorBrush? _sharedTransparentBrush;
+    private SolidColorBrush SharedTransparentBrush => _sharedTransparentBrush ??= new(Microsoft.UI.Colors.Transparent);
+    private string _lastFilterStripSignature = "";
+
+    private void InvalidateFilterStrip()
+    {
+        _lastFilterStripSignature = "";
+        if (IsLoaded && ActiveFilterStrip is not null)
+            UpdateActiveFilterStrip();
+    }
+
+    private bool HasAnyActiveFilter()
+    {
+        if (ViewModel.GeneralSceneryOnly) return true;
+        if (ViewModel.AgeRatings != WallpaperRatingFilter.All) return true;
+        if (!string.IsNullOrWhiteSpace(ViewModel.SearchText)) return true;
+        if (ViewModel.MissingCharacterOnly || ViewModel.UnclassifiedOnly || ViewModel.WorkshopFavoriteFilter is not null) return true;
+        return false;
+    }
+
+    private void UpdateActiveFilterStrip()
+    {
+        if (ActiveFilterStrip is null || ActiveFilterChipsPanel is null) return;
+        if (ViewModel.IsLoading || WallpaperSetsHost.Visibility == Visibility.Visible)
+        {
+            if (ActiveFilterStrip.Visibility != Visibility.Collapsed)
+                ActiveFilterStrip.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        bool sceneryOnly = ViewModel.GeneralSceneryOnly;
+        bool nonDefaultRatings = !sceneryOnly && ViewModel.AgeRatings != WallpaperRatingFilter.All;
+        string search = ViewModel.SearchText?.Trim() ?? "";
+        bool hasSearch = search.Length > 0;
+        bool missingChar = !sceneryOnly && ViewModel.MissingCharacterOnly;
+        bool unclassified = !sceneryOnly && ViewModel.UnclassifiedOnly;
+        bool workshopFav = !sceneryOnly && ViewModel.WorkshopFavoriteFilter is not null;
+        var sortRules = ViewModel.GallerySortRules;
+        bool hasCustomSort = sortRules.Count > 0;
+        bool hasAnyFilter = sceneryOnly || nonDefaultRatings || hasSearch || missingChar || unclassified || workshopFav;
+
+        if (!hasAnyFilter && !hasCustomSort)
+        {
+            if (ActiveFilterStrip.Visibility != Visibility.Collapsed)
+                ActiveFilterStrip.Visibility = Visibility.Collapsed;
+            if (_lastFilterStripSignature.Length > 0)
+            {
+                _lastFilterStripSignature = "";
+                ActiveFilterChipsPanel.Children.Clear();
+            }
+            return;
+        }
+
+        string sortSig = hasCustomSort
+            ? string.Join(",", sortRules.Select(r => $"{(int)r.Field}:{(r.Descending ? 1 : 0)}"))
+            : "";
+        string signature = $"{(UiText.IsEnglish ? 1 : 0)}|{ThemeService.Active.Current.Theme.Id}|{(sceneryOnly ? 1 : 0)}|{(int)ViewModel.AgeRatings}|{search}|{(missingChar ? 1 : 0)}|{(unclassified ? 1 : 0)}|{(workshopFav ? 1 : 0)}|{sortSig}";
+
+        ActiveFilterStrip.Visibility = Visibility.Visible;
+        if (signature == _lastFilterStripSignature) return;
+        _lastFilterStripSignature = signature;
+
+        ActiveFilterChipsPanel.Children.Clear();
+
+        if (sceneryOnly)
+        {
+            ActiveFilterChipsPanel.Children.Add(BuildFilterChip(
+                UiText.Get("大众级风景"),
+                UiText.Get("大众级风景"),
+                () => SetGeneralSceneryOnly(false)));
+        }
+
+        if (nonDefaultRatings)
+        {
+            string ratingSummary = FormatCompactRatings(ViewModel.AgeRatings);
+            string label = UiText.Format($"分级：{ratingSummary}");
+            ActiveFilterChipsPanel.Children.Add(BuildFilterChip(
+                label,
+                label,
+                () =>
+                {
+                    ViewModel.AgeRatings = WallpaperRatingFilter.All;
+                    RefreshAgeRatingFilters();
+                    UpdateUI(resetScroll: true);
+                }));
+        }
+
+        if (hasSearch)
+        {
+            string trimmed = search.Length > 22 ? search[..21] + "…" : search;
+            string label = UiText.Format($"搜索：{trimmed}");
+            ActiveFilterChipsPanel.Children.Add(BuildFilterChip(
+                label,
+                UiText.Format($"搜索：{search}"),
+                () =>
+                {
+                    _searchDebounceTimer?.Stop();
+                    SearchBox.Text = "";
+                    ViewModel.SearchText = "";
+                    UpdateUI(resetScroll: true);
+                }));
+        }
+
+        if (unclassified)
+        {
+            string label = UiText.Get("未归类作品");
+            ActiveFilterChipsPanel.Children.Add(BuildFilterChip(
+                label,
+                label,
+                () =>
+                {
+                    UnclassifiedOnlyToggle.IsChecked = false;
+                    ViewModel.UnclassifiedOnly = false;
+                    UpdateUI(resetScroll: true);
+                }));
+        }
+
+        if (missingChar)
+        {
+            string label = UiText.Get("缺角色");
+            ActiveFilterChipsPanel.Children.Add(BuildFilterChip(
+                label,
+                label,
+                () =>
+                {
+                    MissingCharacterToggle.IsChecked = false;
+                    ViewModel.MissingCharacterOnly = false;
+                    UpdateUI(resetScroll: true);
+                }));
+        }
+
+        if (workshopFav)
+        {
+            string label = UiText.Get("WE 收藏");
+            ActiveFilterChipsPanel.Children.Add(BuildFilterChip(
+                label,
+                label,
+                () =>
+                {
+                    WorkshopFavoritesToggle.IsChecked = false;
+                    ViewModel.SetWorkshopFavoriteFilter(null);
+                    UpdateUI(resetScroll: true);
+                }));
+        }
+
+        if (hasCustomSort)
+        {
+            ActiveFilterChipsPanel.Children.Add(BuildSortChip(sortRules));
+        }
+
+        if (hasAnyFilter)
+        {
+            var reset = new Button
+            {
+                Content = UiText.Get("清空筛选"),
+                Height = 26,
+                Padding = new Thickness(8, 0, 8, 0),
+                CornerRadius = new CornerRadius(13),
+                FontSize = 12,
+                Background = SharedTransparentBrush,
+                BorderThickness = new Thickness(0),
+                Foreground = ThemeService.Brush("PrimaryBrush")
+            };
+            ToolTipService.SetToolTip(reset, UiText.Get("清除全部筛选条件并恢复默认年龄分级"));
+            AutomationProperties.SetName(reset, UiText.Get("清空筛选"));
+            reset.Click += (_, _) => ResetAllActiveFilters();
+            ActiveFilterChipsPanel.Children.Add(reset);
+        }
+    }
+
+    private void ResetAllActiveFilters()
+    {
+        _searchDebounceTimer?.Stop();
+        if (ViewModel.GeneralSceneryOnly)
+        {
+            _searchBeforeSceneryMode = "";
+            SetGeneralSceneryOnly(false);
+        }
+        bool changed = false;
+        if (ViewModel.AgeRatings != WallpaperRatingFilter.All)
+        {
+            ViewModel.AgeRatings = WallpaperRatingFilter.All;
+            RefreshAgeRatingFilters();
+            changed = true;
+        }
+        if (!string.IsNullOrEmpty(SearchBox.Text) || !string.IsNullOrEmpty(ViewModel.SearchText))
+        {
+            SearchBox.Text = "";
+            ViewModel.SearchText = "";
+            changed = true;
+        }
+        if (ViewModel.UnclassifiedOnly)
+        {
+            UnclassifiedOnlyToggle.IsChecked = false;
+            ViewModel.UnclassifiedOnly = false;
+            changed = true;
+        }
+        if (ViewModel.MissingCharacterOnly)
+        {
+            MissingCharacterToggle.IsChecked = false;
+            ViewModel.MissingCharacterOnly = false;
+            changed = true;
+        }
+        if (ViewModel.WorkshopFavoriteFilter is not null)
+        {
+            WorkshopFavoritesToggle.IsChecked = false;
+            ViewModel.SetWorkshopFavoriteFilter(null);
+            changed = true;
+        }
+        if (changed) UpdateUI(resetScroll: true);
+    }
+
+    private Border BuildFilterChip(string label, string tooltip, Action onRemove)
+    {
+        var border = new Border
+        {
+            Height = 26,
+            CornerRadius = new CornerRadius(13),
+            BorderThickness = new Thickness(1),
+            BorderBrush = ThemeService.Brush("BorderBrush"),
+            Background = ThemeService.Brush("SurfaceBrush")
+        };
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var text = new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 2, 0),
+            Foreground = ThemeService.Brush("TextPrimaryBrush")
+        };
+        ToolTipService.SetToolTip(text, tooltip);
+
+        var close = new Button
+        {
+            Width = 22,
+            Height = 22,
+            Padding = new Thickness(0),
+            Margin = new Thickness(0, 0, 2, 0),
+            CornerRadius = new CornerRadius(11),
+            Background = SharedTransparentBrush,
+            BorderThickness = new Thickness(0),
+            Content = new FontIcon
+            {
+                Glyph = "\uE711",
+                FontSize = 9,
+                Foreground = ThemeService.Brush("TextSecondaryBrush")
+            }
+        };
+        string removeTip = UiText.Format($"移除筛选「{label}」");
+        AutomationProperties.SetName(close, removeTip);
+        ToolTipService.SetToolTip(close, removeTip);
+        close.Click += (_, _) => onRemove();
+
+        row.Children.Add(text);
+        row.Children.Add(close);
+        border.Child = row;
+        return border;
+    }
+
+    private Border BuildSortChip(IReadOnlyList<GallerySortRule> rules)
+    {
+        var primary = rules[0];
+        bool isRandom = primary.Field == GallerySortField.Random;
+        string arrow = isRandom ? "" : (primary.Descending ? " ↓" : " ↑");
+        string extra = rules.Count > 1 ? $" +{rules.Count - 1}" : "";
+        string sortText = $"{ShortSortFieldName(primary.Field)}{arrow}{extra}";
+        string chipLabel = UiText.Format($"排序：{sortText}");
+
+        var border = new Border
+        {
+            Height = 26,
+            CornerRadius = new CornerRadius(13),
+            BorderThickness = new Thickness(1),
+            BorderBrush = ThemeService.Brush("PrimaryBrush"),
+            Background = ThemeService.Brush("SurfaceBrush")
+        };
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var action = new Button
+        {
+            Height = 24,
+            Padding = new Thickness(9, 0, 4, 0),
+            CornerRadius = new CornerRadius(12, 0, 0, 12),
+            Background = SharedTransparentBrush,
+            BorderThickness = new Thickness(0),
+            Content = new TextBlock
+            {
+                Text = chipLabel,
+                FontSize = 12,
+                Foreground = ThemeService.Brush("TextPrimaryBrush")
+            }
+        };
+        string actionTip = isRandom
+            ? UiText.Get("点击重新随机排列；点右侧关闭恢复默认排序。")
+            : UiText.Get("点击一键切换正序 / 倒序；点右侧关闭恢复默认排序。");
+        ToolTipService.SetToolTip(action, actionTip);
+        AutomationProperties.SetName(action, chipLabel);
+        action.Click += (_, _) =>
+        {
+            var current = ViewModel.GallerySortRules;
+            if (current.Count == 0) return;
+            if (current[0].Field == GallerySortField.Random)
+            {
+                ViewModel.RerollRandomSortSeed();
+                UpdateUI(resetScroll: true);
+                return;
+            }
+            var flipped = current.ToArray();
+            flipped[0] = flipped[0] with { Descending = !flipped[0].Descending };
+            try
+            {
+                if (ViewModel.HasActiveViewSortOverride)
+                    ViewModel.SetActiveViewSortOverride(flipped);
+                else
+                    ViewModel.SaveGallerySortRules(flipped);
+                UpdateUI(resetScroll: true);
+            }
+            catch (Exception error) when (IsBatchError(error))
+            {
+                ShowToastNotification(UiText.Get("排序保存失败"), error.Message);
+            }
+        };
+
+        var close = new Button
+        {
+            Width = 22,
+            Height = 22,
+            Padding = new Thickness(0),
+            Margin = new Thickness(0, 0, 2, 0),
+            CornerRadius = new CornerRadius(11),
+            Background = SharedTransparentBrush,
+            BorderThickness = new Thickness(0),
+            Content = new FontIcon
+            {
+                Glyph = "\uE711",
+                FontSize = 9,
+                Foreground = ThemeService.Brush("TextSecondaryBrush")
+            }
+        };
+        string resetTip = UiText.Get("恢复默认排序");
+        AutomationProperties.SetName(close, resetTip);
+        ToolTipService.SetToolTip(close, resetTip);
+        close.Click += (_, _) =>
+        {
+            try
+            {
+                if (ViewModel.HasActiveViewSortOverride)
+                    ViewModel.SetActiveViewSortOverride(null);
+                else
+                    ViewModel.SaveGallerySortRules([]);
+                UpdateUI(resetScroll: true);
+            }
+            catch (Exception error) when (IsBatchError(error))
+            {
+                ShowToastNotification(UiText.Get("排序保存失败"), error.Message);
+            }
+        };
+
+        row.Children.Add(action);
+        row.Children.Add(close);
+        border.Child = row;
+        return border;
+    }
+
+    private static string FormatCompactRatings(WallpaperRatingFilter ratings)
+    {
+        if (ratings == WallpaperRatingFilter.None) return UiText.Get("未选");
+        var parts = new List<string>(4);
+        if ((ratings & WallpaperRatingFilter.Everyone) != 0) parts.Add("G");
+        if ((ratings & WallpaperRatingFilter.Questionable) != 0) parts.Add("PG-13");
+        if ((ratings & WallpaperRatingFilter.Mature) != 0) parts.Add("R-18");
+        if ((ratings & WallpaperRatingFilter.Unknown) != 0) parts.Add("?");
+        return string.Join(" / ", parts);
+    }
+
+    internal static string ShortSortFieldName(GallerySortField field) => field switch
+    {
+        GallerySortField.WallpaperCount => UiText.Get("壁纸数"),
+        GallerySortField.DiskSize => UiText.Get("大小"),
+        GallerySortField.Name => UiText.Get("名称"),
+        GallerySortField.SubscriptionTime => UiText.Get("订阅时间"),
+        GallerySortField.CreationTime => UiText.Get("创建时间"),
+        GallerySortField.UpdateTime => UiText.Get("修改时间"),
+        GallerySortField.WorkshopSubscribers => UiText.Get("订阅量"),
+        GallerySortField.WorkshopFavorites => UiText.Get("收藏量"),
+        GallerySortField.WorkshopScore => UiText.Get("好评率"),
+        GallerySortField.ApprovedTrophy => UiText.Get("精选"),
+        GallerySortField.Random => UiText.Get("随机"),
+        _ => field.ToString()
+    };
+}

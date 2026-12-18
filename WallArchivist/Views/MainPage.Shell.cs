@@ -47,6 +47,18 @@ public sealed partial class MainPage
     private readonly KeyboardAccelerator _randomShortcut = new() { Key = VirtualKey.R, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
     private readonly KeyboardAccelerator _escapeShortcut = new() { Key = VirtualKey.Escape };
     private readonly KeyboardAccelerator _undoShortcut = new() { Key = VirtualKey.Z, Modifiers = VirtualKeyModifiers.Control };
+    private readonly KeyboardAccelerator[] _savedViewShortcuts =
+    [
+        new() { Key = VirtualKey.Number1, Modifiers = VirtualKeyModifiers.Control },
+        new() { Key = VirtualKey.Number2, Modifiers = VirtualKeyModifiers.Control },
+        new() { Key = VirtualKey.Number3, Modifiers = VirtualKeyModifiers.Control },
+        new() { Key = VirtualKey.Number4, Modifiers = VirtualKeyModifiers.Control },
+        new() { Key = VirtualKey.Number5, Modifiers = VirtualKeyModifiers.Control },
+        new() { Key = VirtualKey.Number6, Modifiers = VirtualKeyModifiers.Control },
+        new() { Key = VirtualKey.Number7, Modifiers = VirtualKeyModifiers.Control },
+        new() { Key = VirtualKey.Number8, Modifiers = VirtualKeyModifiers.Control },
+        new() { Key = VirtualKey.Number9, Modifiers = VirtualKeyModifiers.Control }
+    ];
 
     private void InitializeBrowsingKeys()
     {
@@ -160,6 +172,21 @@ public sealed partial class MainPage
         MainGrid.KeyboardAccelerators.Add(_randomShortcut);
         MainGrid.KeyboardAccelerators.Add(_escapeShortcut);
         MainGrid.KeyboardAccelerators.Add(_undoShortcut);
+        for (int i = 0; i < _savedViewShortcuts.Length; i++)
+        {
+            int slotIndex = i;
+            var acc = _savedViewShortcuts[i];
+            acc.Invoked += async (_, args) =>
+            {
+                if (!Available()) return;
+                if (XamlRoot is { } r && FocusManager.GetFocusedElement(r) is DependencyObject focused
+                    && FindParentOfType<TextBox>(focused) is not null)
+                    return;
+                args.Handled = true;
+                await ApplySavedViewByShortcutIndexAsync(slotIndex);
+            };
+            MainGrid.KeyboardAccelerators.Add(acc);
+        }
         UpdateBrowsingKeys();
     }
 
@@ -192,6 +219,7 @@ public sealed partial class MainPage
         _forwardShortcut.IsEnabled = Free(_forwardShortcut);
         _randomShortcut.IsEnabled = Free(_randomShortcut);
         _undoShortcut.IsEnabled = Free(_undoShortcut);
+        foreach (var acc in _savedViewShortcuts) acc.IsEnabled = Free(acc);
         ToolTipService.SetToolTip(SearchBox, UiText.Get("支持多词空格、-排除词，以及 type:video / work: / is:unclassified / size:>100m / 工坊 ID")
             + (_searchShortcut.IsEnabled ? "  Ctrl+F / Ctrl+K" : ""));
         ToolTipService.SetToolTip(ClassificationUp, UiText.Get("返回上一级") + (_upShortcut.IsEnabled ? "  Alt+↑" : ""));
@@ -475,6 +503,7 @@ public sealed partial class MainPage
         PendingReviewPanel.Margin = SceneryModePanel.Margin = ClassificationPanel.Margin;
         WallpaperList.Padding = new Thickness(inset - 6, 1, inset - 12, 14);
         UpdateHeading();
+        RefreshPinnedSavedViews();
         UpdateBatchToolbarLayout(width);
         UpdateCoverTimer();
     }
@@ -538,6 +567,8 @@ public sealed partial class MainPage
         if (_rotationPolicy != policy && IsLoaded && WallpaperList.Items.Count > 0) UpdateUI();
         _rotationPolicy = policy;
         if (resized || _lastScene != prefs.Scene || _lastFill != prefs.FillPreviews) RefreshRealizedCards();
+        InvalidateFilterStrip();
+        RefreshPinnedSavedViews(force: true);
         if (resized)
         {
             cache.ReleaseClearedResources();

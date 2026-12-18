@@ -64,6 +64,7 @@ namespace WallArchivist.Views
         private bool _restoringBatchSelection;
         private Grid? _batchToolbar;
         private TextBlock? _batchSelectionCount;
+        private Action? _emptyRecoveryAction;
 
         public MainPage()
         {
@@ -87,6 +88,8 @@ namespace WallArchivist.Views
             App.Current.WindowModeChanged -= UpdateAfterWindowModeChange;
             App.Current.MainWindow.AppWindow.Changed -= WindowVisibilityChanged;
             ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
+            ActiveFilterChipsPanel?.Children.Clear();
+            PinnedSavedViewsPanel?.Children.Clear();
         }
 
         private void BuildUI()
@@ -157,6 +160,7 @@ namespace WallArchivist.Views
                 await ViewModel.LoadWallpapersAsync();
                 _folderPath.RestoreGroupings(ViewModel.ClassificationFolderGroupings);
                 SetClassificationPanelOpen(true);
+                RefreshPinnedSavedViews(force: true);
 
                 // 更新播放状态显示
                 UpdatePlaybackStatusDisplay();
@@ -301,6 +305,7 @@ namespace WallArchivist.Views
                 finally { _restoringBatchSelection = false; }
             }
             UpdateBatchToolbarState();
+            UpdateActiveFilterStrip();
             UpdateHeading();
             UpdateCoverTimer();
 
@@ -308,12 +313,20 @@ namespace WallArchivist.Views
             WallpaperList.Visibility = entries.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             bool showEmpty = !ViewModel.IsLoading && entries.Length == 0;
             EmptyText.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
+            _emptyRecoveryAction = null;
+            EmptyActionButton.Visibility = Visibility.Collapsed;
             if (showEmpty && sceneryOnly)
             {
                 GalleryEmptyTitle.Text = UiText.Get("没有找到大众级风景壁纸");
-                GalleryEmptyHint.Text = string.IsNullOrWhiteSpace(SearchBox.Text)
-                    ? UiText.Get("此模式显示带景色主题标签的已下载大众级壁纸。")
-                    : UiText.Get("清空搜索可查看所有大众级风景壁纸。");
+                bool hasSearch = !string.IsNullOrWhiteSpace(SearchBox.Text);
+                GalleryEmptyHint.Text = hasSearch
+                    ? UiText.Get("清空搜索可查看所有大众级风景壁纸。")
+                    : UiText.Get("此模式显示带景色主题标签的已下载大众级壁纸。");
+                SetEmptyRecovery(hasSearch ? UiText.Get("清空搜索") : UiText.Get("退出大众级风景模式"), () =>
+                {
+                    if (hasSearch) { _searchDebounceTimer?.Stop(); SearchBox.Text = ""; ViewModel.SearchText = ""; UpdateUI(resetScroll: true); }
+                    else SetGeneralSceneryOnly(false);
+                });
             }
             else if (showEmpty && _showingPendingReviews)
             {
@@ -321,22 +334,42 @@ namespace WallArchivist.Views
                 GalleryEmptyHint.Text = ViewModel.PendingReviewCount == 0
                     ? UiText.Get("Steam 下载完成后，在「创意工坊」中点「检查新订阅」。")
                     : UiText.Get("清空搜索或调整内容分级，即可查看其他待确认壁纸。");
+                if (ViewModel.PendingReviewCount > 0 && HasAnyActiveFilter())
+                    SetEmptyRecovery(UiText.Get("清空筛选"), ResetAllActiveFilters);
             }
             else if (showEmpty && ViewModel.AgeRatings == WallpaperRatingFilter.None)
             {
                 GalleryEmptyTitle.Text = UiText.Get("尚未勾选年龄分级");
                 GalleryEmptyHint.Text = UiText.Get("打开「筛选」，勾选要显示的年龄分级。");
+                SetEmptyRecovery(UiText.Get("恢复全部分级"), () =>
+                {
+                    ViewModel.AgeRatings = WallpaperRatingFilter.All;
+                    RefreshAgeRatingFilters();
+                    UpdateUI(resetScroll: true);
+                });
             }
             else if (showEmpty && ViewModel.WorkshopFavoriteFilter is not null)
             {
                 GalleryEmptyTitle.Text = UiText.Get("当前范围没有已收藏的壁纸");
                 GalleryEmptyHint.Text = UiText.Get("调整筛选条件，或在「我的收藏」关闭收藏筛选。");
+                SetEmptyRecovery(UiText.Get("关闭收藏筛选"), () =>
+                {
+                    WorkshopFavoritesToggle.IsChecked = false;
+                    ViewModel.SetWorkshopFavoriteFilter(null);
+                    UpdateUI(resetScroll: true);
+                });
             }
             else if (showEmpty)
             {
                 GalleryEmptyTitle.Text = directory is null || ViewModel.Wallpapers.Count == 0 ? UiText.Get("没有找到壁纸") : UiText.Get("没有匹配的分类");
                 GalleryEmptyHint.Text = directory is null ? UiText.Get("检查工坊路径或调整搜索条件后重试。")
                     : UiText.Get("可以换一种分组，或打开「查看全部壁纸」。");
+                if (HasAnyActiveFilter())
+                    SetEmptyRecovery(UiText.Get("清空筛选"), ResetAllActiveFilters);
+                else if (ClassificationPanel.Visibility == Visibility.Visible && !string.IsNullOrEmpty(ClassificationFolderSearch.Text))
+                    SetEmptyRecovery(UiText.Get("清空文件夹搜索"), () => ClassificationFolderSearch.Text = "");
+                else if (ClassificationPanel.Visibility == Visibility.Visible && _folderPath.Depth > 0)
+                    SetEmptyRecovery(UiText.Get("返回上级目录"), () => GoToClassificationFolder(_folderPath.Depth - 1));
             }
 
             if (resetScroll)
@@ -1206,6 +1239,15 @@ namespace WallArchivist.Views
             }
         }
 
+        private void SetEmptyRecovery(string label, Action action)
+        {
+            _emptyRecoveryAction = action;
+            EmptyActionButton.Content = label;
+            EmptyActionButton.Visibility = Visibility.Visible;
+        }
+
+        private void EmptyActionButton_Click(object sender, RoutedEventArgs e) => _emptyRecoveryAction?.Invoke();
+
         private Button AddBatchToolbarButton(Grid parent, int column, string text, string description,
             RoutedEventHandler clickHandler)
         {
@@ -1213,10 +1255,11 @@ namespace WallArchivist.Views
             {
                 Content = text,
                 Padding = new Thickness(8, 4, 8, 4),
-                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                Background = ThemeService.Brush("SurfaceBrush"),
+                Foreground = ThemeService.Brush("TextPrimaryBrush"),
                 BorderThickness = new Microsoft.UI.Xaml.Thickness(1),
-                BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Gray),
-                CornerRadius = new Microsoft.UI.Xaml.CornerRadius(4)
+                BorderBrush = ThemeService.Brush("BorderBrush"),
+                CornerRadius = new Microsoft.UI.Xaml.CornerRadius(6)
             };
             button.Click += clickHandler;
             ToolTipService.SetToolTip(button, description);
