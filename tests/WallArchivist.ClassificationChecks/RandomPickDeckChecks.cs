@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using WallArchivist.Classification;
 using WallArchivist.Services;
 
 namespace WallArchivist.ClassificationChecks;
@@ -19,6 +20,8 @@ internal static class RandomPickDeckChecks
         CheckUsageHistoryStorePersistenceAndSafety(check);
         CheckQuickPk8And4BracketProgression(check);
         CheckQuickPkSmallPoolsAndSkipReset(check);
+        CheckCustomPoolBuilderFiltering(check);
+        CheckPruneSlotsOutsidePool(check);
     }
 
     private static List<WallpaperInfo> MakePool(int count, string prefix = "C:\\Workshop\\Item")
@@ -348,5 +351,155 @@ internal static class RandomPickDeckChecks
         pkExact.Reset(exactPool, nextDouble: rng);
         check(!pkExact.IsComplete && pkExact.TotalMatchesPlayed == 0 && pkExact.BracketSize == 8,
             "Reset restarts PK bracket cleanly at match 1");
+    }
+
+    private static void CheckCustomPoolBuilderFiltering(Action<bool, string> check)
+    {
+        const string rulesJson = """
+        {
+          "version": 1,
+          "works": [
+            { "id": "waves", "name": "鸣潮", "aliases": ["WuWa"], "characters": [
+              { "id": "phrolova", "name": "弗洛洛", "aliases": ["Phrolova"] },
+              { "id": "shore", "name": "守岸人", "aliases": ["Shorekeeper"] }
+            ] },
+            { "id": "pgr", "name": "战双帕弥什", "aliases": ["PGR"], "characters": [
+              { "id": "lucia", "name": "露西亚", "aliases": ["Lucia"] }
+            ] },
+            { "id": "genshin", "name": "原神", "aliases": ["Genshin"], "characters": [
+              { "id": "hutao", "name": "胡桃", "aliases": ["Hu Tao"] }
+            ] }
+          ],
+          "scenery": []
+        }
+        """;
+        var rules = ClassificationRules.Parse(rulesJson);
+
+        var w1 = new WallpaperInfo { Title = "WuWa Phrolova Blue", WorkshopId = "101", ProjectJsonPath = "C:\\W\\101\\project.json", Groups = ["Favorites"] };
+        var w2 = new WallpaperInfo { Title = "WuWa Shorekeeper Bright", WorkshopId = "102", ProjectJsonPath = "C:\\W\\102\\project.json", Groups = ["Chill"] };
+        var w3 = new WallpaperInfo { Title = "PGR Lucia Epic", WorkshopId = "103", ProjectJsonPath = "C:\\W\\103\\project.json", Groups = ["Favorites"] };
+        var w4 = new WallpaperInfo { Title = "Genshin Hu Tao Night", WorkshopId = "104", ProjectJsonPath = "C:\\W\\104\\project.json", Groups = ["Cozy"] };
+        var w5 = new WallpaperInfo { Title = "Unscanned Original", WorkshopId = "105", ProjectJsonPath = "C:\\W\\105\\project.json" };
+        var library = new List<WallpaperInfo> { w1, w2, w3, w4, w5 };
+        var mainFiltered = new List<WallpaperInfo> { w4 };
+
+        var inputs = library.Select(w => new ClassificationInput(
+            Key: w.ProjectJsonPath!,
+            WorkshopId: w.WorkshopId,
+            Title: w.Title ?? "",
+            Alias: null,
+            Type: "Scene",
+            WorkshopTags: [],
+            Preferences: [],
+            AuthorId: "author-1",
+            AuthorName: "Author")).ToArray();
+        var index = new ClassificationIndex(inputs, rules);
+
+        var visualStyles = new Dictionary<string, VisualStyleEntry>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["workshop:101"] = new() { ColorTones = ["blue", "cyan"], Brightness = "dark", Complexity = "intricate", Moods = ["melancholic", "solitary"], StyleScales = ["grand-epic"], HasSemantic = true },
+            ["workshop:102"] = new() { ColorTones = ["cyan"], Brightness = "bright", Complexity = "minimal", Moods = ["healing"], StyleScales = ["anime-fresh"], HasSemantic = true },
+            ["workshop:103"] = new() { ColorTones = ["blue"], Brightness = "dark", Complexity = "intricate", Moods = ["melancholic", "epic-intense"], StyleScales = ["grand-epic", "scifi-mecha"], HasSemantic = true },
+            ["workshop:104"] = new() { ColorTones = ["red", "orange"], Brightness = "dark", Complexity = "moderate", Moods = ["mysterious"], StyleScales = ["character-closeup"], HasSemantic = true }
+        };
+
+        var sets = new List<(string Id, string Name, HashSet<string> MemberKeys)>
+        {
+            ("set-a", "精选A", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workshop:101", "workshop:104" }),
+            ("set-b", "精选B", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "workshop:102" })
+        };
+        var setMap = sets.ToDictionary(s => s.Id, s => s.MemberKeys, StringComparer.OrdinalIgnoreCase);
+
+        // Catalog counts
+        var catalog = RandomPickDeckPoolFilter.BuildCatalog(library, index, visualStyles, sets);
+        check(catalog.HasVisualStyleData && catalog.VisualStyleIndexedCount == 4,
+            "Pool catalog detects 4 visually indexed wallpapers");
+        check(catalog.Works.First(w => w.Id == "waves").Count == 2 && catalog.Works.First(w => w.Id == "pgr").Count == 1,
+            "Pool catalog computes accurate work counts");
+        check(catalog.Moods.First(m => m.Id == "melancholic").Count == 2,
+            "Pool catalog computes accurate melancholic mood count");
+        check(catalog.Sets.First(s => s.Id == "set-a").Count == 2 && catalog.Sets.First(s => s.Id == "set-b").Count == 1,
+            "Pool catalog computes accurate wallpaper set member counts");
+
+        // Base modes
+        var filter = new RandomPickDeckPoolFilter { BaseMode = DeckPoolBaseMode.CurrentMainFilter };
+        check(filter.Evaluate(mainFiltered, library, index, visualStyles, setMap).Count == 1,
+            "CurrentMainFilter mode returns exact main filter snapshot");
+
+        filter.BaseMode = DeckPoolBaseMode.EntireLibrary;
+        check(filter.Evaluate(mainFiltered, library, index, visualStyles, setMap).Count == 5,
+            "EntireLibrary mode returns entire deduplicated library");
+
+        filter.BaseMode = DeckPoolBaseMode.CustomPool;
+        check(filter.Evaluate(mainFiltered, library, index, visualStyles, setMap).Count == 5,
+            "Empty CustomPool falls back cleanly to entire library");
+
+        // Multi-work OR
+        filter.SelectedWorks.Add("waves");
+        filter.SelectedWorks.Add("pgr");
+        var workOr = filter.Evaluate(mainFiltered, library, index, visualStyles, setMap);
+        check(workOr.Count == 3 && !workOr.Contains(w4) && !workOr.Contains(w5),
+            "Multi-work selection unions (OR) wallpapers from WuWa and PGR");
+
+        // Work + Mood AND (default cross-dimension intersection)
+        filter.SelectedMoods.Add("melancholic");
+        var workAndMood = filter.Evaluate(mainFiltered, library, index, visualStyles, setMap);
+        check(workAndMood.Count == 2 && workAndMood.Contains(w1) && workAndMood.Contains(w3),
+            "Cross-dimension AND combines (WuWa OR PGR) AND Melancholic cleanly");
+
+        // Tone + Brightness + Style combination
+        filter.ClearSelections();
+        filter.SelectedTones.Add("blue");
+        filter.SelectedBrightness.Add("dark");
+        filter.SelectedStyles.Add("grand-epic");
+        var vibeCombo = filter.Evaluate(mainFiltered, library, index, visualStyles, setMap);
+        check(vibeCombo.Count == 2 && vibeCombo.Contains(w1) && vibeCombo.Contains(w3),
+            "Tone + Brightness + Style combination isolates blue dark grand-epic wallpapers");
+
+        // Multi-set OR
+        filter.ClearSelections();
+        filter.SelectedSets.Add("set-a");
+        filter.SelectedSets.Add("set-b");
+        var setOr = filter.Evaluate(mainFiltered, library, index, visualStyles, setMap);
+        check(setOr.Count == 3 && setOr.Contains(w1) && setOr.Contains(w2) && setOr.Contains(w4),
+            "Multi-set selection unions wallpapers across selected sets");
+
+        // Union-All mode (OR across dimensions)
+        filter.ClearSelections();
+        filter.UnionAllDimensions = true;
+        filter.SelectedCharacters.Add("genshin/hutao");
+        filter.SelectedGroups.Add("Chill");
+        var unionAll = filter.Evaluate(mainFiltered, library, index, visualStyles, setMap);
+        check(unionAll.Count == 2 && unionAll.Contains(w2) && unionAll.Contains(w4),
+            "UnionAllDimensions mode matches wallpapers hitting ANY selected dimension");
+
+        // Visual-unscanned catalog safety
+        var emptyVisualCatalog = RandomPickDeckPoolFilter.BuildCatalog(library, index, visualStyles: null, wallpaperSets: null);
+        check(!emptyVisualCatalog.HasVisualStyleData && emptyVisualCatalog.VisualStyleIndexedCount == 0
+              && emptyVisualCatalog.Moods.Count == VisualStyleTaxonomy.Moods.Length,
+            "Catalog without visual style index reports HasVisualStyleData=false while preserving full taxonomy");
+    }
+
+    private static void CheckPruneSlotsOutsidePool(Action<bool, string> check)
+    {
+        var poolA = MakePool(6, "C:\\Pool\\A");
+        var service = new RandomPickDeckService();
+        service.DrawInitial(poolA, batchSize: 6, nextDouble: SeededRng(909));
+        var keptPin = service.Slots[0].Wallpaper;
+        var droppedPin = service.Slots[1].Wallpaper;
+        service.SetPinned(0, true);
+        service.SetPinned(1, true);
+
+        // New pool keeps keptPin, drops droppedPin, adds fresh items
+        var poolB = new List<WallpaperInfo> { keptPin };
+        poolB.AddRange(MakePool(5, "C:\\Pool\\B"));
+
+        int pruned = service.PruneSlotsOutsidePool(poolB);
+        check(pruned == 1, "PruneSlotsOutsidePool reports 1 removed pinned card");
+        var after = service.RerollUnpinned(poolB, batchSize: 6, nextDouble: SeededRng(910));
+        check(after.Count == 6
+              && after.Any(s => s.IsPinned && s.Wallpaper.ProjectJsonPath == keptPin.ProjectJsonPath)
+              && after.All(s => s.Wallpaper.ProjectJsonPath != droppedPin.ProjectJsonPath),
+            "Rerolling after pool switch keeps matching pinned card and excludes dropped card");
     }
 }

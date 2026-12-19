@@ -32,7 +32,11 @@ namespace WallArchivist.Views;
 
 internal sealed class RandomPickDeckOptions
 {
-    public required IReadOnlyList<WallpaperInfo> Pool { get; init; }
+    public required IReadOnlyList<WallpaperInfo> MainFilterPool { get; init; }
+    public required Func<IReadOnlyList<WallpaperInfo>> GetEntireLibrary { get; init; }
+    public required Func<ClassificationIndex?> GetClassificationIndex { get; init; }
+    public required Func<IReadOnlyDictionary<string, VisualStyleEntry>?> GetVisualStyles { get; init; }
+    public required Func<IReadOnlyList<(string Id, string Name, HashSet<string> MemberKeys)>> GetWallpaperSets { get; init; }
     public required string ScopeLabel { get; init; }
     public required bool IsFiltered { get; init; }
     public required RandomPickDeckService DeckService { get; init; }
@@ -87,6 +91,8 @@ public sealed partial class RandomPickDeckWindow : Window
 
         InitializeComponent();
         ConfigureWindowChrome();
+        InitializePoolBuilderState();
+        _currentPool = ResolveActivePool();
         ApplyLocalizedText();
         ApplyThemeResources();
 
@@ -97,8 +103,9 @@ public sealed partial class RandomPickDeckWindow : Window
         UpdateModeVisuals();
         UpdateBatchSizeButtons();
         UpdateScopeBadge();
+        UpdateScopeButtonVisual();
 
-        if (_options.Pool.Count == 0)
+        if (_currentPool.Count == 0)
         {
             ShowEmptyState();
         }
@@ -108,19 +115,22 @@ public sealed partial class RandomPickDeckWindow : Window
         }
         else
         {
-            _options.DeckService.DrawInitial(_options.Pool, _batchSize, _unplayedFirst);
+            _options.DeckService.DrawInitial(_currentPool, _batchSize, _unplayedFirst);
             RenderDeck();
         }
     }
 
-    internal void UpdatePool(IReadOnlyList<WallpaperInfo> pool, string scopeLabel, bool isFiltered, bool? switchToPk = null)
+    internal void UpdatePool(IReadOnlyList<WallpaperInfo> mainFilterPool, string scopeLabel, bool isFiltered, bool? switchToPk = null)
     {
         if (_isClosed) return;
-        // Recreate options snapshot via mutable update fields? Just update backing state cleanly.
-        _currentPool = pool;
+        _mainFilterPool = mainFilterPool;
         _scopeLabel = scopeLabel;
         _isFiltered = isFiltered;
+        RebuildPoolCatalog();
+        _currentPool = ResolveActivePool();
         UpdateScopeBadge();
+        UpdateScopeButtonVisual();
+        if (_isPoolDrawerOpen) RefreshPoolDrawerContent();
 
         if (switchToPk is { } pk && pk != _isPkMode)
         {
@@ -135,6 +145,8 @@ public sealed partial class RandomPickDeckWindow : Window
         }
 
         EmptyStatePanel.Visibility = Visibility.Collapsed;
+        DeckScrollViewer.Visibility = _isPkMode ? Visibility.Collapsed : Visibility.Visible;
+        PkArenaPanel.Visibility = _isPkMode ? Visibility.Visible : Visibility.Collapsed;
         if (_isPkMode)
         {
             if (_options.PkSession.IsEmpty || _options.PkSession.IsComplete)
@@ -150,6 +162,7 @@ public sealed partial class RandomPickDeckWindow : Window
         }
     }
 
+    private IReadOnlyList<WallpaperInfo> _mainFilterPool = [];
     private IReadOnlyList<WallpaperInfo> _currentPool = [];
     private string _scopeLabel = "";
     private bool _isFiltered;
@@ -157,7 +170,8 @@ public sealed partial class RandomPickDeckWindow : Window
     private void ConfigureWindowChrome()
     {
         Title = UiText.Get("壁纸盲盒 · 随机精选");
-        _currentPool = _options.Pool;
+        _mainFilterPool = _options.MainFilterPool;
+        _currentPool = _options.MainFilterPool;
         _scopeLabel = _options.ScopeLabel;
         _isFiltered = _options.IsFiltered;
 
@@ -238,6 +252,8 @@ public sealed partial class RandomPickDeckWindow : Window
         Root.RequestedTheme = ThemeService.Active.Mode;
         UpdateTitleBarCaptionColors();
         UpdateToggleStyles();
+        UpdateScopeButtonVisual();
+        if (_isPoolDrawerOpen) RefreshPoolDrawerContent();
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -256,9 +272,11 @@ public sealed partial class RandomPickDeckWindow : Window
     private void UpdateScopeBadge()
     {
         int uniqueCount = RandomPickDeckService.DeduplicatePool(_currentPool).Count;
-        ScopeBadgeText.Text = _isFiltered
-            ? UiText.Format($"当前筛选 · {uniqueCount:N0} 张")
-            : UiText.Format($"全部壁纸 · {uniqueCount:N0} 张");
+        ScopeBadgeText.Text = _poolFilter.BaseMode == DeckPoolBaseMode.CustomPool && _poolFilter.HasAnyCustomSelection
+            ? UiText.Format($"自定义卡池 ({_poolFilter.TotalSelectedCount}) · {uniqueCount:N0} 张")
+            : _isFiltered
+                ? UiText.Format($"当前筛选 · {uniqueCount:N0} 张")
+                : UiText.Format($"全部壁纸 · {uniqueCount:N0} 张");
     }
 
     private void UpdateModeVisuals()
@@ -1349,17 +1367,22 @@ public sealed partial class RandomPickDeckWindow : Window
     private void Root_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (_isClosed) return;
-        if (Content is FrameworkElement fe && fe.XamlRoot is { } root
-            && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not ToolTip))
+        if (Content is FrameworkElement fe && fe.XamlRoot is { } root)
         {
-            return;
+            if (VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not ToolTip))
+                return;
+
+            bool inTextBox = FocusManager.GetFocusedElement(root) is TextBox;
+            if (inTextBox && e.Key != VirtualKey.Escape)
+                return;
         }
 
         switch (e.Key)
         {
             case VirtualKey.Escape:
                 e.Handled = true;
-                Close();
+                if (_isPoolDrawerOpen) SetPoolDrawerOpen(false);
+                else Close();
                 break;
             case VirtualKey.Space or VirtualKey.R:
                 e.Handled = true;
@@ -1395,6 +1418,12 @@ public sealed partial class RandomPickDeckWindow : Window
         PkLeftCardHost.Child = null;
         PkRightCardHost.Child = null;
         PkWinnerCardHost.Child = null;
+        _poolContentHost?.Children.Clear();
+        PoolDrawerHost.Child = null;
+        _poolContentHost = null;
+        _poolSearchBox = null;
+        _poolCatalog = null;
+        _setMembersById = null;
     }
 
     #endregion

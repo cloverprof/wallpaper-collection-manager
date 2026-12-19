@@ -31,6 +31,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -60,6 +61,7 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
@@ -108,8 +110,20 @@
                                Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
 
+                <!-- Custom Pool Scope Drawer Toggle -->
+                <ToggleButton x:Name="ScopeDrawerButton" Grid.Column="3" Height="34" Padding="11,0"
+                              CornerRadius="8" BorderThickness="1"
+                              BorderBrush="{StaticResource BorderBrush}"
+                              Click="ScopeDrawerButton_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE71C;" FontSize="12.5" />
+                        <TextBlock x:Name="ScopeDrawerButtonLabel" FontSize="12" FontWeight="SemiBold" />
+                        <FontIcon x:Name="ScopeDrawerChevron" Glyph="&#xE70D;" FontSize="10" Opacity="0.75" />
+                    </StackPanel>
+                </ToggleButton>
+
                 <!-- Unplayed-First Toggle -->
-                <ToggleButton x:Name="UnplayedFirstToggle" Grid.Column="3" Height="34" Padding="12,0"
+                <ToggleButton x:Name="UnplayedFirstToggle" Grid.Column="4" Height="34" Padding="12,0"
                               CornerRadius="8" BorderThickness="1"
                               BorderBrush="{StaticResource BorderBrush}"
                               Click="UnplayedFirstToggle_Click">
@@ -120,7 +134,7 @@
                 </ToggleButton>
 
                 <!-- Primary Reroll / Restart Action -->
-                <Button x:Name="PrimaryActionButton" Grid.Column="4" Height="34" Padding="14,0"
+                <Button x:Name="PrimaryActionButton" Grid.Column="5" Height="34" Padding="14,0"
                         CornerRadius="8" Style="{StaticResource AccentButtonStyle}"
                         Click="PrimaryActionButton_Click">
                     <StackPanel Orientation="Horizontal" Spacing="7">
@@ -131,8 +145,14 @@
             </Grid>
         </Border>
 
+        <!-- Expandable Custom Pool Builder Drawer -->
+        <Border x:Name="PoolDrawerHost" Grid.Row="2" Margin="20,0,20,10" Padding="14,10" CornerRadius="12"
+                Background="{StaticResource SurfaceBrush}"
+                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                Visibility="Collapsed" />
+
         <!-- Main Stage -->
-        <Grid Grid.Row="2" Margin="20,0,20,0">
+        <Grid Grid.Row="3" Margin="20,0,20,0">
             <!-- Empty State -->
             <StackPanel x:Name="EmptyStatePanel" HorizontalAlignment="Center" VerticalAlignment="Center"
                         Spacing="10" Visibility="Collapsed">
@@ -248,7 +268,7 @@
         </Grid>
 
         <!-- Bottom Shortcut & Status Strip -->
-        <Border Grid.Row="3" Padding="20,7,20,10" Background="Transparent">
+        <Border Grid.Row="4" Padding="20,7,20,10" Background="Transparent">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

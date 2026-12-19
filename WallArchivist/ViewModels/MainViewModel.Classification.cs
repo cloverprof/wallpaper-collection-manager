@@ -20,6 +20,9 @@ public partial class MainViewModel
     private bool _personalRulesLoaded;
     private ClassificationIndex? _classificationIndex;
     private readonly VisualStyleIndex _visualStyleIndex = new(LocalDataPaths.ProfileDirectory);
+    internal ClassificationIndex? CurrentClassificationIndex => _classificationIndex;
+    internal bool HasVisualStyleIndex => _visualStyleIndex.Count > 0;
+    internal IReadOnlyDictionary<string, VisualStyleEntry> VisualStyleSnapshot() => _visualStyleIndex.Snapshot();
     private ClassificationHistory _history = new();
     private IReadOnlyList<FacetKey> _classificationFilters = [];
     private Dictionary<string, List<string>> _enginePreferences = new(StringComparer.Ordinal);
