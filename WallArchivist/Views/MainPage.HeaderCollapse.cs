@@ -55,6 +55,7 @@ public sealed partial class MainPage
     private FontFamily? _heroHeadingFont, _heroCaptionFont;
     private Brush? _heroHeadingBrush, _heroCaptionBrush;
     private SolidColorBrush? _sceneSurfaceBrush, _sceneHairlineBrush, _sceneForegroundBrush, _sceneCaptionBrush;
+    private SolidColorBrush? _translucentSurfaceBrush;
     private Brush? _collapsedSurfaceBrush, _collapsedHairlineBrush, _collapsedForegroundBrush, _collapsedCaptionBrush;
     private SolidColorBrush? _compactAccentFillBrush;
     private Style? _sceneButtonStyle, _compactHeaderButtonStyle;
@@ -94,6 +95,11 @@ public sealed partial class MainPage
             _wallpaperSetsView.ScrollOffsetChanged -= WallpaperSetsView_ScrollOffsetChanged;
             _wallpaperSetsView.ScrollResetRequested -= WallpaperSetsView_ScrollResetRequested;
         }
+        _headerMotionEasing?.Dispose();
+        _headerMotionEasing = null;
+        _openHeaderFlyouts = 0;
+        _ageRatingFlyoutOpen = false;
+        _headerReconcileQueued = false;
         if (!_headerCollapseWired) return;
         _headerCollapseWired = false;
         MastheadLeadingActions.SizeChanged -= MastheadLeadingActions_SizeChanged;
@@ -116,8 +122,11 @@ public sealed partial class MainPage
             _attachedWallpaperScrollViewer.ViewChanged += WallpaperScrollViewer_ViewChanged;
     }
 
-    private void MastheadLeadingActions_SizeChanged(object sender, SizeChangedEventArgs e) =>
+    private void MastheadLeadingActions_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.PreviousSize.Width == e.NewSize.Width) return;
         UpdateCaptionLayout();
+    }
 
     private void AgeRatingFlyout_Opened(object? sender, object e) => _ageRatingFlyoutOpen = true;
 
@@ -284,9 +293,16 @@ public sealed partial class MainPage
         {
             var canvas = themes.CanvasColor;
             byte alpha = themes.Mode == ElementTheme.Light ? (byte)245 : (byte)235; // ~96 % / ~92 %
-            _collapsedSurfaceBrush = themes.Translucent
-                ? new SolidColorBrush(Color.FromArgb(alpha, canvas.R, canvas.G, canvas.B))
-                : ThemeService.Brush("BackgroundBrush");
+            if (themes.Translucent)
+            {
+                _translucentSurfaceBrush ??= new SolidColorBrush();
+                _translucentSurfaceBrush.Color = Color.FromArgb(alpha, canvas.R, canvas.G, canvas.B);
+                _collapsedSurfaceBrush = _translucentSurfaceBrush;
+            }
+            else
+            {
+                _collapsedSurfaceBrush = ThemeService.Brush("BackgroundBrush");
+            }
             _collapsedHairlineBrush = ThemeService.Brush("BorderBrush");
             _collapsedForegroundBrush = ThemeService.Brush("TextPrimaryBrush");
             _collapsedCaptionBrush = ThemeService.Brush("TextSecondaryBrush");
@@ -503,12 +519,19 @@ public sealed partial class MainPage
         _lastObservedScrollOffset = verticalOffset;
         _lastObservedScrollableHeight = scrollableHeight;
         long now = Environment.TickCount64;
+
+        // Avoid VisualTree focus walks and ~15 WinRT property reads on every ViewChanged tick
+        // when the controller cannot collapse (already collapsed or still below collapse threshold).
+        bool canCollapseNow = !_headerCollapse.IsCollapsed && verticalOffset >= _headerCollapse.CollapseThreshold;
+        bool blockCollapse = canCollapseNow && HasBlockingHeaderInteraction();
+        double collapsibleDelta = canCollapseNow && !blockCollapse ? EstimateCollapsibleHeaderDelta() : 0;
+
         var result = _headerCollapse.Evaluate(
             verticalOffset,
             scrollableHeight,
-            EstimateCollapsibleHeaderDelta(),
+            collapsibleDelta,
             now,
-            HasBlockingHeaderInteraction());
+            blockCollapse);
 
         if (result.Changed)
         {

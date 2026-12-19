@@ -127,6 +127,74 @@ internal static class HeaderCollapseChecks
         var shrunkToFit = edgeCtrl.Evaluate(50, 0, delta, nowMs: 2500);
         check(!shrunkToFit.IsCollapsed && shrunkToFit.Changed, "Zero scrollableHeight expands collapsed header");
 
+        // 8. Lockout boundary, deferred collapse, and manual expand overriding lockout
+        var boundaryCtrl = new HeaderCollapseController();
+        boundaryCtrl.Evaluate(200, longScrollable, delta, nowMs: 1000);
+        // User manually expands immediately during collapse lockout -> never blocked
+        check(boundaryCtrl.ExpandManually(200, nowMs: 1050) && !boundaryCtrl.IsCollapsed && boundaryCtrl.IsManuallyExpanded,
+            "ExpandManually overrides active collapse lockout immediately");
+        // Scrolling down past relapse delta during expand lockout defers cleanly
+        var deferredRelapse = boundaryCtrl.Evaluate(320, longScrollable, delta, nowMs: 1150);
+        check(!deferredRelapse.IsCollapsed && !deferredRelapse.Changed && deferredRelapse.DeferredByLockout,
+            "Relapse during expand lockout is marked deferred");
+        // Exact lockout expiry timestamp (1050 + 220 = 1270) allows transition immediately
+        check(boundaryCtrl.LockoutRemainingMs(1270) == 0, "Lockout expires cleanly at exact boundary");
+        var exactExpiry = boundaryCtrl.Evaluate(320, longScrollable, delta, nowMs: 1270);
+        check(exactExpiry.IsCollapsed && exactExpiry.Changed && !exactExpiry.DeferredByLockout,
+            "Post-lockout evaluation at exact boundary collapses cleanly");
+
+        // 9. Manual expand returning to top clears manual pin so next scroll down collapses at default threshold
+        var returnTopCtrl = new HeaderCollapseController();
+        returnTopCtrl.Evaluate(400, longScrollable, delta, nowMs: 1000);
+        returnTopCtrl.ExpandManually(400, nowMs: 1300);
+        var atTop = returnTopCtrl.Evaluate(10, longScrollable, delta, nowMs: 1600);
+        check(!atTop.IsCollapsed && !atTop.Changed && !returnTopCtrl.IsManuallyExpanded,
+            "Returning to top after manual expand clears manual pin");
+        var normalCollapse = returnTopCtrl.Evaluate(72, longScrollable, delta, nowMs: 1700);
+        check(normalCollapse.IsCollapsed && normalCollapse.Changed,
+            "After manual pin clears at top, collapse resumes at normal threshold");
+
+        // 10. Scroll hot-path short-circuit invariant: passing delta=0 when collapsed or below CollapseThreshold
+        // must produce identical results to computing the full delta.
+        var fullCtrl = new HeaderCollapseController();
+        var fastCtrl = new HeaderCollapseController();
+        (double Offset, double Scrollable, long Now)[] scrollTrace =
+        [
+            (0, longScrollable, 100),
+            (40, longScrollable, 116),
+            (71.5, longScrollable, 132),
+            (80, longScrollable, 150),
+            (250, longScrollable - delta, 200),
+            (500, longScrollable - delta, 400),
+            (30, longScrollable - delta, 450),
+            (10, longScrollable - delta, 500),
+            (60, longScrollable, 800),
+            (90, longScrollable, 850)
+        ];
+        foreach (var (offset, scrollable, now) in scrollTrace)
+        {
+            var expected = fullCtrl.Evaluate(offset, scrollable, delta, now);
+            double fastDelta = !fastCtrl.IsCollapsed && offset >= fastCtrl.CollapseThreshold ? delta : 0;
+            var actual = fastCtrl.Evaluate(offset, scrollable, fastDelta, now);
+            check(expected == actual && fullCtrl.IsCollapsed == fastCtrl.IsCollapsed,
+                $"Scroll hot-path short-circuit matches full evaluation at offset={offset}, t={now}");
+        }
+
+        // 11. Constructor parameter validation (incl. NaN/Infinity)
+        static bool ThrowsOutOfRange(Action action)
+        {
+            try { action(); return false; }
+            catch (ArgumentOutOfRangeException) { return true; }
+        }
+        check(ThrowsOutOfRange(() => _ = new HeaderCollapseController(collapseThreshold: double.NaN)),
+            "NaN collapse threshold is rejected");
+        check(ThrowsOutOfRange(() => _ = new HeaderCollapseController(expandThreshold: double.PositiveInfinity)),
+            "Infinite expand threshold is rejected");
+        check(ThrowsOutOfRange(() => _ = new HeaderCollapseController(collapseThreshold: 16, expandThreshold: 16)),
+            "Equal collapse and expand thresholds are rejected");
+        check(ThrowsOutOfRange(() => _ = new HeaderCollapseController(manualExpandRelapseDelta: 0)),
+            "Non-positive manual expand relapse delta is rejected");
+
         Console.WriteLine("Header collapse checks passed.");
     }
 }

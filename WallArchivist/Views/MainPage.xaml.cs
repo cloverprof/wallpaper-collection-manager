@@ -244,8 +244,12 @@ namespace WallArchivist.Views
             return null;
         }
 
-        private void WallpaperList_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        private void WallpaperList_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            // Header collapse/expand only changes gallery height; skip ItemsWrapGrid churn when width is unchanged.
+            if (e.PreviousSize.Width > 0 && e.PreviousSize.Width == e.NewSize.Width) return;
             RecalculateGalleryColumns(e.NewSize.Width);
+        }
 
         private void RecalculateGalleryColumns(double width)
         {
@@ -256,9 +260,12 @@ namespace WallArchivist.Views
             if (available <= 0) return;
             bool compact = width < 465;
             int columns = compact && available >= 220 ? 2 : Math.Max(1, (int)Math.Round(available / PreferredGallerySlotWidth));
-            panel.CacheLength = ThemeService.Active.Current.LowMemory ? .25 : .75;
-            panel.ItemWidth = Math.Floor(available / columns);
-            panel.ItemHeight = Math.Floor(panel.ItemWidth * .64) + (compact ? 49 : 57);
+            double cacheLength = ThemeService.Active.Current.LowMemory ? .25 : .75;
+            double itemWidth = Math.Floor(available / columns);
+            double itemHeight = Math.Floor(itemWidth * .64) + (compact ? 49 : 57);
+            if (panel.CacheLength != cacheLength) panel.CacheLength = cacheLength;
+            if (panel.ItemWidth != itemWidth) panel.ItemWidth = itemWidth;
+            if (panel.ItemHeight != itemHeight) panel.ItemHeight = itemHeight;
         }
 
         private void AllButton_Click(object sender, RoutedEventArgs e)

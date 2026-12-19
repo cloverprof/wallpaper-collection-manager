@@ -32,13 +32,14 @@ internal sealed class HeaderCollapseController
         long transitionLockoutMs = DefaultTransitionLockoutMs,
         double manualExpandRelapseDelta = DefaultManualExpandRelapseDelta)
     {
-        if (expandThreshold < 0 || collapseThreshold <= expandThreshold)
+        if (!double.IsFinite(expandThreshold) || expandThreshold < 0
+            || !double.IsFinite(collapseThreshold) || collapseThreshold <= expandThreshold)
             throw new ArgumentOutOfRangeException(nameof(collapseThreshold), "Collapse threshold must exceed non-negative expand threshold.");
-        if (minPostCollapseScrollableMargin < 0)
+        if (!double.IsFinite(minPostCollapseScrollableMargin) || minPostCollapseScrollableMargin < 0)
             throw new ArgumentOutOfRangeException(nameof(minPostCollapseScrollableMargin));
         if (transitionLockoutMs < 0)
             throw new ArgumentOutOfRangeException(nameof(transitionLockoutMs));
-        if (manualExpandRelapseDelta <= 0)
+        if (!double.IsFinite(manualExpandRelapseDelta) || manualExpandRelapseDelta <= 0)
             throw new ArgumentOutOfRangeException(nameof(manualExpandRelapseDelta));
 
         _collapseThreshold = collapseThreshold;
