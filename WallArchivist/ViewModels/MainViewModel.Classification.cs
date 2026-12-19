@@ -44,6 +44,7 @@ public partial class MainViewModel
     public int LibraryCount => _wallpapers.Count;
     public string ClassificationRulesJson => _classificationRules.ToJson();
     public string PersonalClassificationRulesJson => _personalRules.ToJson();
+    internal ClassificationRules CurrentClassificationRules => _classificationRules;
     internal IReadOnlyList<HiddenClassificationFolder> HiddenClassificationFolders => _directorySettings.HiddenFolders;
     internal IReadOnlyDictionary<int, FacetKind> ClassificationFolderGroupings => _directorySettings.Groupings;
     private GallerySortRule[]? _activeViewSortOverride;

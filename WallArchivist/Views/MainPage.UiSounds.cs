@@ -24,6 +24,7 @@ public sealed partial class MainPage
         WallpaperSetsToggle,
         GalleryViewsButton,
         SubscribeWorkshopButton,
+        BilibiliHarvestButton,
         CheckWorkshopButton,
         PendingReviewButton,
         GalleryNamingButton,

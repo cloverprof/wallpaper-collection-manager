@@ -164,6 +164,13 @@
                                         <TextBlock Text="{StaticResource Text_SubscribeFromWorkshop}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
+                                <Button x:Name="BilibiliHarvestButton" Style="{StaticResource NavButton}" Click="BilibiliHarvestButton_Click"
+                                        AutomationProperties.Name="{StaticResource Text_BilibiliHarvest}" ToolTipService.ToolTip="{StaticResource Text_BilibiliHarvestTip}">
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <FontIcon Glyph="&#xE714;" FontSize="16" />
+                                        <TextBlock Text="{StaticResource Text_BilibiliHarvest}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                                 <Button x:Name="CheckWorkshopButton" Style="{StaticResource NavButton}" Click="CheckWorkshopButton_Click"
                                         AutomationProperties.Name="{StaticResource Text_CheckSubscriptions}" ToolTipService.ToolTip="{StaticResource Text_CheckForNewDownloadsFromSteamSuggest}">
                                     <StackPanel Orientation="Horizontal" Spacing="12">

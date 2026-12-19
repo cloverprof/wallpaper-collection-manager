@@ -1,0 +1,416 @@
+<Window
+    x:Class="WallArchivist.Views.BilibiliHarvestWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Title="">
+
+    <Grid x:Name="Root" Background="{StaticResource BackgroundBrush}">
+        <Grid.Resources>
+            <Style x:Key="ModePillStyle" TargetType="ToggleButton">
+                <Setter Property="Padding" Value="14,7" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+            </Style>
+            <Style x:Key="BucketTabStyle" TargetType="ToggleButton">
+                <Setter Property="Padding" Value="11,6" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+                <Setter Property="Background" Value="Transparent" />
+            </Style>
+            <Style x:Key="KpiChipStyle" TargetType="Border">
+                <Setter Property="Padding" Value="10,4" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+                <Setter Property="Background" Value="{StaticResource SideBrush}" />
+            </Style>
+        </Grid.Resources>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Custom Title Bar (drag region; keep interactive controls outside) -->
+        <Grid x:Name="TitleBarArea" Grid.Row="0" Height="46" Padding="20,0,150,0" Background="Transparent">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE714;" FontSize="15" Foreground="{StaticResource PrimaryBrush}" />
+                <TextBlock x:Name="WindowTitleText" FontSize="14.5" FontWeight="SemiBold"
+                           VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
+                <Border x:Name="SafeModeBadge" Padding="9,2" CornerRadius="10"
+                        Background="{StaticResource SelectionBrush}"
+                        BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                        VerticalAlignment="Center">
+                    <TextBlock x:Name="SafeModeBadgeText" FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{StaticResource PrimaryBrush}" />
+                </Border>
+            </StackPanel>
+        </Grid>
+
+        <!-- Row 1: Top Mode Switch & Account / AI Bridge Card -->
+        <Border Grid.Row="1" Margin="20,0,20,10" Padding="14,12" CornerRadius="12"
+                Background="{StaticResource SurfaceBrush}"
+                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+            <StackPanel Spacing="10">
+                <!-- Mode Switch Row -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Padding="3" CornerRadius="10"
+                            Background="{StaticResource SideBrush}"
+                            BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="3">
+                            <ToggleButton x:Name="BuiltInModeButton" Style="{StaticResource ModePillStyle}"
+                                          Click="BuiltInModeButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE774;" FontSize="13" />
+                                    <TextBlock x:Name="BuiltInModeLabel" />
+                                </StackPanel>
+                            </ToggleButton>
+                            <ToggleButton x:Name="AiBridgeModeButton" Style="{StaticResource ModePillStyle}"
+                                          Click="AiBridgeModeButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE99A;" FontSize="13" />
+                                    <TextBlock x:Name="AiBridgeModeLabel" />
+                                </StackPanel>
+                            </ToggleButton>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Shared Compact Filter Presets -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBlock x:Name="FilterTypeLabel" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <ComboBox x:Name="TypeFilterCombo" MinWidth="104" Height="32" FontSize="12"
+                                  SelectionChanged="FilterPreset_Changed" />
+                        <TextBlock x:Name="FilterSizeLabel" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <ComboBox x:Name="SizeCapCombo" MinWidth="98" Height="32" FontSize="12"
+                                  SelectionChanged="FilterPreset_Changed" />
+                        <TextBlock x:Name="MaxScanLabel" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <ComboBox x:Name="MaxScanCombo" MinWidth="82" Height="32" FontSize="12" />
+                        <CheckBox x:Name="CoverOcrCheck" MinWidth="0" FontSize="12" VerticalAlignment="Center"
+                                  IsChecked="True" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Built-in Official QR Mode Content -->
+                <Grid x:Name="BuiltInModePanel">
+                    <!-- Logged-Out: Official QR Login Card -->
+                    <Border x:Name="QrLoginCard" Padding="14,12" CornerRadius="10"
+                            Background="{StaticResource SideBrush}"
+                            BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                        <Grid ColumnSpacing="18">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Width="136" Height="136" CornerRadius="10"
+                                    Background="#FFFFFFFF" BorderBrush="{StaticResource BorderBrush}"
+                                    BorderThickness="1" Padding="6">
+                                <Grid>
+                                    <Image x:Name="QrCodeImage" Stretch="Uniform" />
+                                    <ProgressRing x:Name="QrLoadingRing" Width="28" Height="28"
+                                                  IsActive="False" Visibility="Collapsed"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
+                                <TextBlock x:Name="QrLoginHeading" FontSize="15" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="QrStatusText" FontSize="12.5" TextWrapping="Wrap"
+                                           Foreground="{StaticResource PrimaryBrush}" />
+                                <TextBlock x:Name="QrPrivacyHint" FontSize="11.5" TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextSecondaryBrush}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                                    <Button x:Name="RefreshQrButton" Height="32" Padding="12,0" CornerRadius="7"
+                                            Click="RefreshQrButton_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE72C;" FontSize="12.5" />
+                                            <TextBlock x:Name="RefreshQrLabel" FontSize="12" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Logged-In: Account Bar + Selectable Watch Later & Favorite Folders -->
+                    <Grid x:Name="LoggedInSourcePanel" Visibility="Collapsed" RowSpacing="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Width="34" Height="34" CornerRadius="17"
+                                    Background="{StaticResource SideBrush}"
+                                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                                <Image x:Name="AccountAvatarImage" Stretch="UniformToFill" />
+                            </Border>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock x:Name="AccountNicknameText" FontSize="13.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}" />
+                                    <TextBlock x:Name="AccountUidText" FontSize="11.5" VerticalAlignment="Center"
+                                               Foreground="{StaticResource TextSecondaryBrush}" />
+                                </StackPanel>
+                                <TextBlock x:Name="SourceSelectionHint" FontSize="11.5"
+                                           Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+
+                            <Button x:Name="RefreshSourcesButton" Grid.Column="2" Height="32" Padding="10,0" CornerRadius="7"
+                                    Click="RefreshSourcesButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="12" />
+                                    <TextBlock x:Name="RefreshSourcesLabel" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="LogoutButton" Grid.Column="3" Height="32" Padding="10,0" CornerRadius="7"
+                                    Click="LogoutButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <FontIcon Glyph="&#xF3B1;" FontSize="12" />
+                                    <TextBlock x:Name="LogoutLabel" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <Grid Grid.Row="1" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <ScrollViewer Grid.Column="0" MaxHeight="76" VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="SourceChecklistHost" Spacing="4" />
+                            </ScrollViewer>
+
+                            <Button x:Name="StartScanButton" Grid.Column="1" Height="38" Padding="18,0" CornerRadius="9"
+                                    VerticalAlignment="Bottom" Style="{StaticResource AccentButtonStyle}"
+                                    Click="StartScanButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE721;" FontSize="14" />
+                                    <TextBlock x:Name="StartScanLabel" FontSize="12.5" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Grid>
+                </Grid>
+
+                <!-- AI Browser Bridge Mode Content -->
+                <Grid x:Name="AiBridgeModePanel" Visibility="Collapsed" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Padding="12,10" CornerRadius="10"
+                            Background="{StaticResource SideBrush}"
+                            BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="AiStep1Title" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock x:Name="AiStep1Desc" FontSize="11.5" TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                            <Button x:Name="CopyAiPromptButton" Height="32" Padding="12,0" CornerRadius="7"
+                                    Click="CopyAiPromptButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE8C8;" FontSize="12.5" />
+                                    <TextBlock x:Name="CopyAiPromptLabel" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="1" Padding="12,10" CornerRadius="10"
+                            Background="{StaticResource SideBrush}"
+                            BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="AiStep2Title" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock x:Name="AiStep2Desc" FontSize="11.5" TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                            <Button x:Name="ExportPendingJsonButton" Height="32" Padding="12,0" CornerRadius="7"
+                                    Click="ExportPendingJsonButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xEDE1;" FontSize="12.5" />
+                                    <TextBlock x:Name="ExportPendingJsonLabel" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" Padding="12,10" CornerRadius="10"
+                            Background="{StaticResource SideBrush}"
+                            BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="AiStep3Title" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock x:Name="AiStep3Desc" FontSize="11.5" TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Button x:Name="ImportAiClipboardButton" Height="32" Padding="12,0" CornerRadius="7"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Click="ImportAiClipboardButton_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE77F;" FontSize="12.5" />
+                                        <TextBlock x:Name="ImportAiClipboardLabel" FontSize="12" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="ImportAiFileButton" Height="32" Padding="10,0" CornerRadius="7"
+                                        Click="ImportAiFileButton_Click">
+                                    <FontIcon Glyph="&#xE8E5;" FontSize="12.5" />
+                                </Button>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Row 2: Live Progress Bar & Accuracy KPI Summary Banner -->
+        <StackPanel Grid.Row="2" Margin="20,0,20,8" Spacing="8">
+            <Border x:Name="ProgressBanner" Visibility="Collapsed" Padding="12,8" CornerRadius="10"
+                    Background="{StaticResource SurfaceBrush}"
+                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Spacing="5">
+                        <TextBlock x:Name="ProgressStatusText" FontSize="12" TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                        <ProgressBar x:Name="ScanProgressBar" IsIndeterminate="True" Height="4" />
+                    </StackPanel>
+                    <Button x:Name="CancelScanButton" Grid.Column="1" Height="30" Padding="12,0" CornerRadius="7"
+                            VerticalAlignment="Center" Click="CancelScanButton_Click">
+                        <TextBlock x:Name="CancelScanLabel" FontSize="12" />
+                    </Button>
+                </Grid>
+            </Border>
+
+            <Border x:Name="SummaryBanner" Visibility="Collapsed" Padding="10,7" CornerRadius="10"
+                    Background="{StaticResource SurfaceBrush}"
+                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="KpiChipsHost" Orientation="Horizontal" Spacing="8" />
+                </ScrollViewer>
+            </Border>
+        </StackPanel>
+
+        <!-- Row 3: Bucket Tabs + Side-by-Side Verification Cards -->
+        <Grid Grid.Row="3" Margin="20,0,20,0" RowSpacing="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Tab Bar -->
+            <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="TabStripHost" Orientation="Horizontal" Spacing="6" />
+            </ScrollViewer>
+
+            <!-- Active Tab Helper Strip -->
+            <Border x:Name="TabContextBar" Grid.Row="1" Padding="10,6" CornerRadius="8"
+                    Background="{StaticResource SideBrush}"
+                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                    Visibility="Collapsed">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TabContextHintText" Grid.Column="0" FontSize="12"
+                               VerticalAlignment="Center" TextWrapping="Wrap"
+                               Foreground="{StaticResource TextSecondaryBrush}" />
+                    <StackPanel x:Name="TabContextActionsHost" Grid.Column="1" Orientation="Horizontal" Spacing="6" />
+                </Grid>
+            </Border>
+
+            <!-- Card List / Empty State -->
+            <Grid Grid.Row="2">
+                <StackPanel x:Name="EmptyStatePanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Spacing="8">
+                    <FontIcon Glyph="&#xE714;" FontSize="36" Foreground="{StaticResource TextSecondaryBrush}"
+                              HorizontalAlignment="Center" />
+                    <TextBlock x:Name="EmptyStateTitle" FontSize="15.5" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
+                    <TextBlock x:Name="EmptyStateSubtitle" FontSize="12.5" TextWrapping="Wrap" MaxWidth="520"
+                               TextAlignment="Center" HorizontalAlignment="Center"
+                               Foreground="{StaticResource TextSecondaryBrush}" />
+                </StackPanel>
+
+                <ScrollViewer x:Name="CardsScrollViewer" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled" Padding="0,2,4,10"
+                              Visibility="Collapsed">
+                    <StackPanel x:Name="CardsListHost" Spacing="10" />
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+
+        <!-- Row 4: Safe & Transparent Bottom Action Footer -->
+        <Border Grid.Row="4" Margin="20,6,20,16" Padding="14,10" CornerRadius="12"
+                Background="{StaticResource SurfaceBrush}"
+                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="FooterSummaryText" Grid.Column="0" FontSize="12.5" FontWeight="Medium"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Foreground="{StaticResource TextPrimaryBrush}" />
+
+                <Button x:Name="ExportReportButton" Grid.Column="1" Height="36" Padding="14,0" CornerRadius="8"
+                        IsEnabled="False" Click="ExportReportButton_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE9F9;" FontSize="13" />
+                        <TextBlock x:Name="ExportReportLabel" FontSize="12" />
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="ExecuteActionsButton" Grid.Column="2" Height="36" Padding="16,0" CornerRadius="8"
+                        Style="{StaticResource AccentButtonStyle}" IsEnabled="False"
+                        Click="ExecuteActionsButton_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <FontIcon Glyph="&#xE8FB;" FontSize="13.5" />
+                        <TextBlock x:Name="ExecuteActionsLabel" FontSize="12.5" FontWeight="SemiBold" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
