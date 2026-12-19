@@ -19,6 +19,7 @@ namespace WallArchivist.ViewModels
         private readonly IFavoritesService _favoritesService;
         private readonly WallpaperThemeOverrideStore _themeOverrideStore;
         private readonly WallpaperThemeCacheStore _themeCacheStore;
+        private readonly WallpaperUsageTracker? _usageTracker;
         private readonly SemaphoreSlim _wallpaperLoad = new(1);
         private readonly HashSet<string> _removedWorkshopProjects = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _temporarilyHiddenIds = new(StringComparer.Ordinal);
@@ -114,7 +115,8 @@ namespace WallArchivist.ViewModels
             IColorService colorService,
             IFavoritesService favoritesService,
             WallpaperThemeOverrideStore themeOverrideStore,
-            WallpaperThemeCacheStore themeCacheStore)
+            WallpaperThemeCacheStore themeCacheStore,
+            WallpaperUsageTracker? usageTracker = null)
         {
             _steamLibraryService = steamLibraryService;
             _wallpaperService = wallpaperService;
@@ -123,6 +125,7 @@ namespace WallArchivist.ViewModels
             _favoritesService = favoritesService;
             _themeOverrideStore = themeOverrideStore;
             _themeCacheStore = themeCacheStore;
+            _usageTracker = usageTracker;
             
             // 初始化播放列表文件路径
             string appFolderPath = LocalDataPaths.ProfileDirectory;
@@ -820,11 +823,15 @@ namespace WallArchivist.ViewModels
             if (chosen?.ProjectJsonPath is { Length: > 0 } path)
             {
                 SelectedWallpaper = chosen;
+                _usageTracker?.MarkPendingSwitchSource(path, UsageSwitchSource.Random);
                 _wallpaperService.SwitchWallpaper(path, monitorIndex);
                 return chosen;
             }
             return null;
         }
+
+        internal WallpaperUsageInsights? BuildUsageInsights(UsageRankBy rankBy = UsageRankBy.Composite) =>
+            _usageTracker?.BuildInsights(_wallpapers, _classificationIndex, rankBy);
 
         internal bool StartTemporarySlideshow(string label, IReadOnlyList<WallpaperInfo> wallpapers, int intervalSeconds, string playOrder)
         {

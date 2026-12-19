@@ -78,6 +78,7 @@ namespace WallArchivist.Views
             InitializeUiSoundHooks();
             InitializeRandomDeckHooks();
             InitializeLocalVisionMenu();
+            InitializeStatsAndVaultMenu();
             UpdateClassificationNavigation();
         }
 
@@ -91,6 +92,7 @@ namespace WallArchivist.Views
             ReleaseWallpaperConfigHooks();
             ReleaseUiSoundHooks();
             ReleaseRandomDeckHooks();
+            ShutdownStatsAndVaultWindow();
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
             App.Current.WindowModeChanging -= RememberGalleryPosition;
             App.Current.WindowModeChanged -= UpdateAfterWindowModeChange;
@@ -176,6 +178,7 @@ namespace WallArchivist.Views
                 UpdatePlaybackStatusDisplay();
                 await RefreshSortSubscriptionTimesAsync();
                 _ = CheckCommunityUpdateBannerOnStartupAsync();
+                _ = CheckRecoverableVaultBackupOnStartupAsync();
                 await TryShowFirstRunOnboardingAsync();
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                     _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));

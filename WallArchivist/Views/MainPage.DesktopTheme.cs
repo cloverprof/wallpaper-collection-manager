@@ -37,6 +37,8 @@ public sealed partial class MainPage
         (WallpaperThemeOverrideStore)App.Current.Services.GetService(typeof(WallpaperThemeOverrideStore))!;
     private WallpaperThemeCacheStore ThemeCache =>
         (WallpaperThemeCacheStore)App.Current.Services.GetService(typeof(WallpaperThemeCacheStore))!;
+    private WallpaperUsageTracker? UsageTracker =>
+        App.Current.Services.GetService(typeof(WallpaperUsageTracker)) as WallpaperUsageTracker;
 
     private string? ResolveWallpaperDisplayTitle(string? wallpaperKey)
     {
@@ -419,6 +421,15 @@ public sealed partial class MainPage
                 (latestOverride.WriteTicks != _seenOverride.WriteTicks || latestOverride.Length != _seenOverride.Length);
 
             _activeFiles = state.Files;
+
+            // Keep usage tracker synchronized immediately when WE config.json changes externally.
+            string? observedFile = hintedProject ?? state.Files.FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(observedFile))
+            {
+                string? observedKey = WallpaperUsageKey.Normalize(observedFile);
+                string? observedTitle = ResolveWallpaperDisplayTitle(observedKey);
+                UsageTracker?.ObserveExternalDesktopWallpaper(observedFile, observedTitle, "Monitor0");
+            }
 
             // Show the one-click setup hint only when WE's "Override wallpaper image" is off,
             // while still applying immediate local image/video/preview themes below.

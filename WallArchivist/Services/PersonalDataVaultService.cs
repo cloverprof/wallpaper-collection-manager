@@ -1,0 +1,1501 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using WallArchivist.Classification;
+
+namespace WallArchivist.Services;
+
+public enum VaultImportMode
+{
+    Merge = 0,
+    Replace = 1
+}
+
+internal sealed record VaultFileEntry(
+    string RelativePath,
+    string ZipEntryPath,
+    long SizeBytes,
+    string Sha256);
+
+internal sealed record VaultItemCounts(
+    int FileCount,
+    long TotalPayloadBytes,
+    int TrackedWallpaperCount,
+    int UsageSessionCount,
+    long TotalActiveScreenSeconds,
+    int RuleWorkCount,
+    int ManualTagCount,
+    int ThemeOverrideCount,
+    int WallpaperSetCount,
+    int SavedViewCount,
+    int FavoriteCount,
+    int GroupCount,
+    int PresetWallpaperCount);
+
+internal sealed record VaultManifest(
+    int SchemaVersion,
+    string AppVersion,
+    DateTimeOffset CreatedUtc,
+    string MachineTag,
+    string? ProfileTag,
+    List<VaultFileEntry> Files,
+    VaultItemCounts Summary);
+
+internal sealed record VaultInspectionResult(
+    string ZipPath,
+    long ArchiveSizeBytes,
+    VaultManifest Manifest);
+
+internal sealed record RecoverableBackupInfo(
+    string BackupPath,
+    VaultManifest Manifest,
+    string SourceLabel);
+
+internal sealed record VaultImportResult(
+    string RollbackBackupPath,
+    VaultImportMode Mode,
+    int FilesWritten,
+    int FilesMerged,
+    VaultManifest ImportedManifest);
+
+internal sealed record AutoBackupSnapshotInfo(
+    string FilePath,
+    string FileName,
+    DateTimeOffset LastWriteUtc,
+    long SizeBytes,
+    bool IsLatest);
+
+internal sealed record AutoBackupRunResult(
+    bool Performed,
+    string? LatestZipPath,
+    string? DailyZipPath,
+    bool ExternalMirrored,
+    string? ExternalMirrorPath,
+    string? SkipReason);
+
+/// <summary>
+/// 3-Layer Anti-Loss Personal Data Vault & Cross-PC Migration Service:
+/// - Layer 1: Cross-install rolling daily + latest auto-mirror under %LOCALAPPDATA%\WallArchivist\AutoBackup\
+/// - Layer 2: One-click export & cross-PC smart import (.wallarchivist-backup.zip) with SHA-256 verification,
+///            strict ZipSlip protection, pre-import rollback snapshot, and semantic Merge / Replace modes.
+/// - Layer 3: Optional external cloud-synced folder mirror (OneDrive / Quark / Nutstore / iCloud Drive).
+/// Strictly curates portable personal JSON/state files and excludes heavy binary caches (theme-cache/*.jpg, logs, .tmp, Backups).
+/// </summary>
+public sealed class PersonalDataVaultService : IDisposable
+{
+    internal const string BackupExtension = ".wallarchivist-backup.zip";
+    internal const string ManifestFileName = "vault-manifest.json";
+    internal const string LatestAutoBackupFileName = "latest" + BackupExtension;
+    internal const string DailyPrefix = "daily-";
+    internal const string PayloadPrefix = "payload/";
+    internal const int CurrentSchemaVersion = 1;
+    internal const int DailyRetentionCount = 7;
+
+    internal const int MaxZipEntries = 128;
+    internal const long MaxZipFileBytes = 32L * 1024 * 1024;
+    internal const long MaxSinglePayloadFileBytes = 8L * 1024 * 1024;
+    internal const long MaxTotalUncompressedBytes = 32L * 1024 * 1024;
+
+    private static readonly JsonSerializerOptions VaultJsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    /// <summary>
+    /// Curated allowlist of portable personal JSON/state files inside Library.
+    /// Explicitly excludes heavy binary caches (theme-cache/*.jpg), rebuildable scan caches,
+    /// large read-only community catalogs, logs, .tmp/.previous/.last-good files, and Backups/.
+    /// </summary>
+    internal static readonly string[] CuratedRelativeFiles =
+    [
+        WallpaperUsageTracker.FileName,          // usage-stats.json
+        "classification.rules.json",
+        "classification.manual.json",
+        "classification.overrides.json",
+        ClassificationHistory.FileName,          // classification.history.json
+        "classification.directory.json",
+        "classification.workshop.json",
+        "classification.community.meta.json",
+        WallpaperThemeOverrideStore.FileName,    // wallpaper-theme-overrides.json
+        AppearanceSettings.FileName,             // appearance.json
+        WallpaperSetStore.FileName,              // wallpaper-sets.json
+        "saved-views.json",
+        "wallpaper-config.json",
+        "workshop.json",
+        "visual-style-index.json",
+        LocalVisionModels.SceneryBankFile,       // visual-scenery-bank.json
+        "onboarding.json",
+        OnboardingState.FileName,                // onboarding.state.json
+        SimilarIgnoreStore.FileName,             // similar.ignored.json
+        "favorites.json",
+        "metadata.json",
+        "categories.json",
+        "groups.json",
+        "playlists.json",
+        "playlist_contents.json",
+        "playback_config.json",
+        "Review/queue.json"
+    ];
+
+    private static readonly HashSet<string> CuratedFileSet = new(CuratedRelativeFiles, StringComparer.OrdinalIgnoreCase);
+
+    private readonly string _profileDirectory;
+    private readonly string _autoBackupDirectory;
+    private readonly Func<DateTimeOffset> _utcNow;
+    private readonly int _minAutoBackupIntervalSeconds;
+    private readonly object _autoGate = new();
+    private readonly Timer _debounceTimer;
+
+    private DateTimeOffset _lastAutoBackupUtc = DateTimeOffset.MinValue;
+    private string? _lastAutoFingerprint;
+    private bool _pendingAutoEnabled;
+    private string? _pendingExtraFolder;
+    private volatile bool _disposed;
+
+    internal static string DefaultAutoBackupDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        AppIdentity.Name,
+        "AutoBackup");
+
+    internal string ProfileDirectory => _profileDirectory;
+    internal string AutoBackupDirectory => _autoBackupDirectory;
+
+    internal DateTimeOffset? LastAutoBackupUtc
+    {
+        get
+        {
+            lock (_autoGate)
+                return _lastAutoBackupUtc == DateTimeOffset.MinValue ? null : _lastAutoBackupUtc;
+        }
+    }
+
+    public PersonalDataVaultService()
+        : this(LocalDataPaths.ProfileDirectory, DefaultAutoBackupDirectory) { }
+
+    internal PersonalDataVaultService(
+        string profileDirectory,
+        string? autoBackupDirectory = null,
+        Func<DateTimeOffset>? utcNow = null,
+        int minAutoBackupIntervalSeconds = 180)
+    {
+        _profileDirectory = Path.GetFullPath(profileDirectory);
+        _autoBackupDirectory = Path.GetFullPath(string.IsNullOrWhiteSpace(autoBackupDirectory)
+            ? DefaultAutoBackupDirectory
+            : autoBackupDirectory);
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        _minAutoBackupIntervalSeconds = Math.Max(0, minAutoBackupIntervalSeconds);
+        _debounceTimer = new Timer(_ => ExecuteDebouncedBackup(), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    internal static bool IsCuratedPayloadFile(string relativePath)
+    {
+        string normalized = NormalizeRelativePath(relativePath);
+        return !string.IsNullOrEmpty(normalized) && CuratedFileSet.Contains(normalized);
+    }
+
+    internal bool HasMeaningfulPersonalData(string? profileDir = null)
+    {
+        string dir = string.IsNullOrWhiteSpace(profileDir) ? _profileDirectory : profileDir;
+        if (!Directory.Exists(dir)) return false;
+        var counts = ComputeCountsFromDirectory(dir);
+        return HasMeaningfulCounts(counts);
+    }
+
+    internal VaultManifest ExportBackupPackage(string profileDir, string outputZipPath, string? machineTag = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(profileDir);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputZipPath);
+
+        string sourceRoot = Path.GetFullPath(profileDir);
+        string targetZip = Path.GetFullPath(outputZipPath);
+        string? targetDir = Path.GetDirectoryName(targetZip);
+        if (string.IsNullOrEmpty(targetDir))
+            throw new InvalidDataException("Invalid output backup path.");
+
+        // Guard against exporting over any live curated personal file
+        foreach (string rel in CuratedRelativeFiles)
+        {
+            string livePath = Path.GetFullPath(Path.Combine(sourceRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
+            if (StringComparer.OrdinalIgnoreCase.Equals(targetZip, livePath))
+                throw new InvalidDataException("Backup output path cannot overwrite a live profile data file.");
+        }
+
+        var collected = CollectCuratedFiles(sourceRoot);
+        var entries = new List<VaultFileEntry>(collected.Count);
+        long totalPayloadBytes = 0;
+
+        foreach (var item in collected)
+        {
+            totalPayloadBytes += item.Bytes.Length;
+            if (totalPayloadBytes > MaxTotalUncompressedBytes)
+                throw new InvalidDataException("Personal data payload exceeds maximum archive size limit.");
+
+            string sha256 = Convert.ToHexString(SHA256.HashData(item.Bytes));
+            entries.Add(new VaultFileEntry(
+                item.RelativePath,
+                PayloadPrefix + item.RelativePath,
+                item.Bytes.Length,
+                sha256));
+        }
+
+        var summary = ComputeCountsFromPayload(collected, totalPayloadBytes);
+        var now = _utcNow();
+        var manifest = new VaultManifest(
+            SchemaVersion: CurrentSchemaVersion,
+            AppVersion: GetAppVersionString(),
+            CreatedUtc: now,
+            MachineTag: SanitizeTag(machineTag ?? Environment.MachineName, "UNKNOWN"),
+            ProfileTag: SanitizeTag(Path.GetFileName(Path.TrimEndingDirectorySeparator(sourceRoot)), "Library"),
+            Files: entries,
+            Summary: summary);
+
+        Directory.CreateDirectory(targetDir);
+        string tempZip = $"{targetZip}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var fs = new FileStream(tempZip, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var archive = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: false, Encoding.UTF8))
+            {
+                var manifestEntry = archive.CreateEntry(ManifestFileName, CompressionLevel.Optimal);
+                manifestEntry.LastWriteTime = now;
+                using (var ms = manifestEntry.Open())
+                {
+                    JsonSerializer.Serialize(ms, manifest, VaultJsonOptions);
+                }
+
+                for (int i = 0; i < collected.Count; i++)
+                {
+                    var item = collected[i];
+                    var zipEntry = archive.CreateEntry(entries[i].ZipEntryPath, CompressionLevel.Optimal);
+                    zipEntry.LastWriteTime = item.LastWriteUtc;
+                    using var entryStream = zipEntry.Open();
+                    entryStream.Write(item.Bytes, 0, item.Bytes.Length);
+                }
+            }
+
+            File.Move(tempZip, targetZip, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tempZip))
+            {
+                try { File.Delete(tempZip); } catch { }
+            }
+        }
+
+        return manifest;
+    }
+
+    internal VaultInspectionResult InspectBackupPackage(string zipPath)
+    {
+        var (archiveBytes, manifest, _) = ReadAndVerifyPackage(zipPath);
+        return new VaultInspectionResult(Path.GetFullPath(zipPath), archiveBytes, manifest);
+    }
+
+    internal bool TryInspectBackupPackage(string zipPath, out VaultInspectionResult? result, out string? error)
+    {
+        result = null;
+        error = null;
+        try
+        {
+            result = InspectBackupPackage(zipPath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    internal VaultImportResult ImportBackupPackage(string zipPath, string profileDir, VaultImportMode mode)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(zipPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(profileDir);
+
+        string targetProfile = Path.GetFullPath(profileDir);
+        Directory.CreateDirectory(targetProfile);
+
+        // 1. Strictly inspect & verify checksums + ZipSlip before touching anything in targetProfile.
+        var (_, manifest, verifiedPayloads) = ReadAndVerifyPackage(zipPath);
+
+        // 2. ALWAYS snapshot current profile to a rollback archive first!
+        string backupsDir = Path.Combine(targetProfile, "Backups");
+        Directory.CreateDirectory(backupsDir);
+        var now = _utcNow();
+        string rollbackPath = Path.Combine(
+            backupsDir,
+            $"pre-import-rollback-{now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}{BackupExtension}");
+        _ = ExportBackupPackage(targetProfile, rollbackPath);
+
+        int filesWritten = 0;
+        int filesMerged = 0;
+
+        if (mode == VaultImportMode.Replace)
+        {
+            var importedSet = new HashSet<string>(verifiedPayloads.Keys, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var (relPath, bytes) in verifiedPayloads)
+            {
+                string destPath = ResolveSafeTargetPath(targetProfile, relPath);
+                WriteAtomicBytes(destPath, bytes, keepBackup: true);
+                filesWritten++;
+            }
+
+            // Clear stale curated files that were not present in the replacement backup
+            foreach (string curated in CuratedRelativeFiles)
+            {
+                if (importedSet.Contains(curated)) continue;
+                string stalePath = ResolveSafeTargetPath(targetProfile, curated);
+                if (File.Exists(stalePath))
+                {
+                    try { File.Delete(stalePath); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        Debug.WriteLine($"Could not remove stale file {stalePath} during replace: {ex.Message}");
+                    }
+                }
+            }
+        }
+        else
+        {
+            // Smart Cross-PC Merge mode
+            foreach (var (relPath, importedBytes) in verifiedPayloads)
+            {
+                string destPath = ResolveSafeTargetPath(targetProfile, relPath);
+                if (!File.Exists(destPath))
+                {
+                    WriteAtomicBytes(destPath, importedBytes, keepBackup: false);
+                    filesWritten++;
+                    continue;
+                }
+
+                byte[] localBytes = ReadBoundedBytes(destPath, MaxSinglePayloadFileBytes);
+                byte[] mergedBytes = MergeSinglePayloadFile(relPath, localBytes, importedBytes);
+                WriteAtomicBytes(destPath, mergedBytes, keepBackup: true);
+                filesMerged++;
+            }
+        }
+
+        return new VaultImportResult(rollbackPath, mode, filesWritten, filesMerged, manifest);
+    }
+
+    internal void RequestDebouncedAutoBackup(bool enabled, string? extraBackupFolder, int debounceMs = 15_000)
+    {
+        if (_disposed || !enabled) return;
+        lock (_autoGate)
+        {
+            if (_disposed) return;
+            _pendingAutoEnabled = enabled;
+            _pendingExtraFolder = extraBackupFolder;
+            _debounceTimer.Change(Math.Max(250, debounceMs), Timeout.Infinite);
+        }
+    }
+
+    internal AutoBackupRunResult RunAutoBackup(
+        bool enabled = true,
+        string? extraBackupFolder = null,
+        bool force = false,
+        bool allowEmptyProfile = false,
+        bool ignoreInterval = false)
+    {
+        if (!enabled)
+            return new AutoBackupRunResult(false, null, null, false, null, "Auto-backup disabled.");
+
+        if (!Directory.Exists(_profileDirectory))
+            return new AutoBackupRunResult(false, null, null, false, null, "Profile directory does not exist.");
+
+        lock (_autoGate)
+        {
+            var now = _utcNow();
+            if (!force && !ignoreInterval && _lastAutoBackupUtc != DateTimeOffset.MinValue
+                && (now - _lastAutoBackupUtc).TotalSeconds < _minAutoBackupIntervalSeconds)
+            {
+                return new AutoBackupRunResult(false, null, null, false, null, "Debounced.");
+            }
+
+            bool hasData = HasMeaningfulPersonalData(_profileDirectory);
+            string latestPath = Path.Combine(_autoBackupDirectory, LatestAutoBackupFileName);
+
+            // Anti-clobber guard: never overwrite an existing rich auto-backup with a fresh/empty install!
+            if (!hasData && !allowEmptyProfile)
+            {
+                return new AutoBackupRunResult(false, null, null, false, null, "Profile has no personal data yet.");
+            }
+
+            string fingerprint = ComputeProfileFingerprint(_profileDirectory);
+            if (!force && string.Equals(fingerprint, _lastAutoFingerprint, StringComparison.Ordinal) && File.Exists(latestPath))
+            {
+                bool extOk = false;
+                string? extPath = null;
+                if (!string.IsNullOrWhiteSpace(extraBackupFolder))
+                {
+                    string expectedExternal = Path.Combine(extraBackupFolder.Trim(), LatestAutoBackupFileName);
+                    if (!File.Exists(expectedExternal))
+                        extOk = MirrorToExternalFolder(latestPath, extraBackupFolder, out extPath);
+                }
+                return new AutoBackupRunResult(false, latestPath, null, extOk, extPath, "No changes since last snapshot.");
+            }
+
+            try
+            {
+                Directory.CreateDirectory(_autoBackupDirectory);
+                string dailyName = $"{DailyPrefix}{now:yyyyMMdd}{BackupExtension}";
+                string dailyPath = Path.Combine(_autoBackupDirectory, dailyName);
+
+                _ = ExportBackupPackage(_profileDirectory, latestPath);
+                CopyAtomicFile(latestPath, dailyPath);
+                PruneDailySnapshotsLocked();
+
+                _lastAutoBackupUtc = now;
+                _lastAutoFingerprint = fingerprint;
+
+                bool mirrored = MirrorToExternalFolder(latestPath, extraBackupFolder, out string? externalPath);
+                return new AutoBackupRunResult(true, latestPath, dailyPath, mirrored, externalPath, null);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Debug.WriteLine($"Layer 1 auto-backup failed safely: {ex.Message}");
+                return new AutoBackupRunResult(false, null, null, false, null, ex.Message);
+            }
+        }
+    }
+
+    internal bool MirrorToExternalFolder(string sourceZipPath, string? extraBackupFolder, out string? destinationPath)
+    {
+        destinationPath = null;
+        if (string.IsNullOrWhiteSpace(extraBackupFolder) || !File.Exists(sourceZipPath))
+            return false;
+
+        try
+        {
+            string trimmed = extraBackupFolder.Trim();
+            if (trimmed.Length > 512 || trimmed.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+                return false;
+
+            string fullDir = Path.GetFullPath(trimmed);
+            string? root = Path.GetPathRoot(fullDir);
+            if (!string.IsNullOrEmpty(root) && !Directory.Exists(root))
+                return false; // Drive/share offline — fail safely without throwing.
+
+            Directory.CreateDirectory(fullDir);
+            string target = Path.Combine(fullDir, LatestAutoBackupFileName);
+            CopyAtomicFile(sourceZipPath, target);
+            destinationPath = target;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            Debug.WriteLine($"Layer 3 external mirror skipped ({extraBackupFolder}): {ex.Message}");
+            return false;
+        }
+    }
+
+    internal AutoBackupRunResult SyncExternalMirrorNow(string? extraBackupFolder)
+    {
+        if (string.IsNullOrWhiteSpace(extraBackupFolder))
+            return new AutoBackupRunResult(false, null, null, false, null, "No external sync folder configured.");
+
+        return RunAutoBackup(enabled: true, extraBackupFolder: extraBackupFolder, force: true, allowEmptyProfile: false);
+    }
+
+    /// <summary>
+    /// Detects when the current profile appears fresh/empty while Layer 1 AutoBackup holds valid personal data,
+    /// returning manifest details so the UI can offer a 1-click restore banner.
+    /// </summary>
+    internal RecoverableBackupInfo? DetectRecoverableBackup(string? profileDir = null)
+    {
+        string targetProfile = string.IsNullOrWhiteSpace(profileDir) ? _profileDirectory : profileDir;
+        if (HasMeaningfulPersonalData(targetProfile))
+            return null;
+
+        if (!Directory.Exists(_autoBackupDirectory))
+            return null;
+
+        var candidates = new List<(string Path, string Label)>();
+        string latestPath = Path.Combine(_autoBackupDirectory, LatestAutoBackupFileName);
+        if (File.Exists(latestPath))
+            candidates.Add((latestPath, "AutoBackup (latest)"));
+
+        try
+        {
+            foreach (string daily in Directory.EnumerateFiles(_autoBackupDirectory, $"{DailyPrefix}*{BackupExtension}")
+                .OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
+            {
+                candidates.Add((daily, $"AutoBackup ({Path.GetFileName(daily)})"));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"Could not enumerate auto-backups: {ex.Message}");
+        }
+
+        foreach (var (candidatePath, label) in candidates)
+        {
+            if (TryInspectBackupPackage(candidatePath, out var inspection, out _)
+                && inspection is not null
+                && HasMeaningfulCounts(inspection.Manifest.Summary))
+            {
+                return new RecoverableBackupInfo(inspection.ZipPath, inspection.Manifest, label);
+            }
+        }
+
+        return null;
+    }
+
+    internal IReadOnlyList<AutoBackupSnapshotInfo> ListAutoBackupSnapshots()
+    {
+        if (!Directory.Exists(_autoBackupDirectory)) return [];
+        try
+        {
+            var results = new List<AutoBackupSnapshotInfo>();
+            foreach (string file in Directory.EnumerateFiles(_autoBackupDirectory, "*" + BackupExtension))
+            {
+                var info = new FileInfo(file);
+                if (!info.Exists || info.Length == 0) continue;
+                bool isLatest = StringComparer.OrdinalIgnoreCase.Equals(info.Name, LatestAutoBackupFileName);
+                results.Add(new AutoBackupSnapshotInfo(
+                    info.FullName,
+                    info.Name,
+                    new DateTimeOffset(DateTime.SpecifyKind(info.LastWriteTimeUtc, DateTimeKind.Utc)),
+                    info.Length,
+                    isLatest));
+            }
+            return results
+                .OrderByDescending(s => s.IsLatest)
+                .ThenByDescending(s => s.LastWriteUtc)
+                .ThenByDescending(s => s.FileName, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    internal IReadOnlyList<AutoBackupSnapshotInfo> ListRollbackSnapshots(string? profileDir = null)
+    {
+        string backupsDir = Path.Combine(string.IsNullOrWhiteSpace(profileDir) ? _profileDirectory : profileDir, "Backups");
+        if (!Directory.Exists(backupsDir)) return [];
+        try
+        {
+            return Directory.EnumerateFiles(backupsDir, "pre-import-rollback-*" + BackupExtension)
+                .Select(f => new FileInfo(f))
+                .Where(info => info.Exists && info.Length > 0)
+                .OrderByDescending(info => info.LastWriteTimeUtc)
+                .Select(info => new AutoBackupSnapshotInfo(
+                    info.FullName,
+                    info.Name,
+                    new DateTimeOffset(DateTime.SpecifyKind(info.LastWriteTimeUtc, DateTimeKind.Utc)),
+                    info.Length,
+                    IsLatest: false))
+                .ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_autoGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _debounceTimer.Dispose();
+        }
+    }
+
+    private void ExecuteDebouncedBackup()
+    {
+        if (_disposed) return;
+        bool enabled;
+        string? extra;
+        lock (_autoGate)
+        {
+            if (_disposed) return;
+            enabled = _pendingAutoEnabled;
+            extra = _pendingExtraFolder;
+        }
+        _ = RunAutoBackup(enabled, extra, force: false);
+    }
+
+    private void PruneDailySnapshotsLocked()
+    {
+        try
+        {
+            var dailyFiles = Directory.EnumerateFiles(_autoBackupDirectory, $"{DailyPrefix}*{BackupExtension}")
+                .OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            for (int i = DailyRetentionCount; i < dailyFiles.Length; i++)
+            {
+                try { File.Delete(dailyFiles[i]); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Debug.WriteLine($"Could not prune old snapshot {dailyFiles[i]}: {ex.Message}");
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"Daily snapshot pruning warning: {ex.Message}");
+        }
+    }
+
+    private (long ArchiveBytes, VaultManifest Manifest, Dictionary<string, byte[]> Payloads) ReadAndVerifyPackage(string zipPath)
+    {
+        string fullZip = Path.GetFullPath(zipPath);
+        var fileInfo = new FileInfo(fullZip);
+        if (!fileInfo.Exists || fileInfo.Length == 0)
+            throw new InvalidDataException("Backup archive does not exist or is empty.");
+        if (fileInfo.Length > MaxZipFileBytes)
+            throw new InvalidDataException($"Backup archive exceeds the {MaxZipFileBytes / (1024 * 1024)} MB safety limit.");
+
+        using var fs = new FileStream(fullZip, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false, Encoding.UTF8);
+
+        if (archive.Entries.Count == 0 || archive.Entries.Count > MaxZipEntries)
+            throw new InvalidDataException($"Backup archive entry count ({archive.Entries.Count}) is invalid.");
+
+        // Validate EVERY entry path against ZipSlip traversal and unauthorized files before reading payloads.
+        ZipArchiveEntry? manifestZipEntry = null;
+        var payloadZipEntries = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var entry in archive.Entries)
+        {
+            ValidateZipEntryPath(entry.FullName);
+
+            // Ignore benign explicit directory entries (e.g. "payload/" or "payload/Review/")
+            if (entry.FullName.EndsWith('/'))
+                continue;
+
+            if (StringComparer.OrdinalIgnoreCase.Equals(entry.FullName, ManifestFileName))
+            {
+                if (manifestZipEntry is not null)
+                    throw new InvalidDataException("Duplicate manifest entry in backup archive.");
+                manifestZipEntry = entry;
+                continue;
+            }
+
+            if (!entry.FullName.StartsWith(PayloadPrefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Unexpected archive entry outside payload: '{entry.FullName}'.");
+
+            string rel = NormalizeRelativePath(entry.FullName[PayloadPrefix.Length..]);
+            if (string.IsNullOrEmpty(rel) || !CuratedFileSet.Contains(rel))
+                throw new InvalidDataException($"Backup archive contains non-curated or unsafe file: '{entry.FullName}'.");
+
+            if (!payloadZipEntries.TryAdd(rel, entry))
+                throw new InvalidDataException($"Duplicate payload file '{rel}' in backup archive.");
+        }
+
+        if (manifestZipEntry is null)
+            throw new InvalidDataException("Backup archive is missing vault-manifest.json.");
+
+        long cumulativeBytes = 0;
+        byte[] manifestBytes = ReadBoundedZipEntry(manifestZipEntry, MaxSinglePayloadFileBytes, ref cumulativeBytes);
+        var manifest = JsonSerializer.Deserialize<VaultManifest>(manifestBytes, VaultJsonOptions)
+            ?? throw new InvalidDataException("Backup manifest could not be parsed.");
+
+        if (manifest.SchemaVersion != CurrentSchemaVersion || manifest.Files is null || manifest.Summary is null)
+            throw new InvalidDataException($"Unsupported backup schema version: {manifest.SchemaVersion}.");
+
+        var verifiedPayloads = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var seenInManifest = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var fileMeta in manifest.Files)
+        {
+            if (fileMeta is null || string.IsNullOrWhiteSpace(fileMeta.RelativePath) || string.IsNullOrWhiteSpace(fileMeta.Sha256))
+                throw new InvalidDataException("Manifest contains an incomplete file entry.");
+
+            string rel = NormalizeRelativePath(fileMeta.RelativePath);
+            if (!CuratedFileSet.Contains(rel))
+                throw new InvalidDataException($"Manifest references non-curated path: '{fileMeta.RelativePath}'.");
+            if (!seenInManifest.Add(rel))
+                throw new InvalidDataException($"Manifest contains duplicate path: '{rel}'.");
+            if (!payloadZipEntries.TryGetValue(rel, out var zipEntry))
+                throw new InvalidDataException($"Manifest file '{rel}' is missing from archive.");
+
+            byte[] payloadBytes = ReadBoundedZipEntry(zipEntry, MaxSinglePayloadFileBytes, ref cumulativeBytes);
+            if (payloadBytes.Length != fileMeta.SizeBytes)
+                throw new InvalidDataException($"File size mismatch for '{rel}'.");
+
+            string actualSha = Convert.ToHexString(SHA256.HashData(payloadBytes));
+            if (!StringComparer.OrdinalIgnoreCase.Equals(actualSha, fileMeta.Sha256))
+                throw new InvalidDataException($"SHA-256 integrity check failed for '{rel}'.");
+
+            verifiedPayloads[rel] = payloadBytes;
+        }
+
+        if (payloadZipEntries.Count != verifiedPayloads.Count)
+            throw new InvalidDataException("Archive contains unindexed payload files not declared in manifest.");
+
+        return (fileInfo.Length, manifest, verifiedPayloads);
+    }
+
+    private static void ValidateZipEntryPath(string fullName)
+    {
+        if (string.IsNullOrWhiteSpace(fullName))
+            throw new InvalidDataException("Backup archive contains an empty entry path.");
+        if (fullName.Length > 260)
+            throw new InvalidDataException("Backup archive entry path exceeds maximum length.");
+
+        foreach (char c in fullName)
+        {
+            if (char.IsControl(c) || c == '\0' || c == ':')
+                throw new InvalidDataException($"Backup archive entry contains forbidden characters: '{fullName}'.");
+        }
+
+        if (fullName.StartsWith('/') || fullName.StartsWith('\\'))
+            throw new InvalidDataException($"Backup archive entry uses rooted path: '{fullName}'.");
+
+        string unified = fullName.Replace('\\', '/');
+        var segments = unified.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        foreach (string seg in segments)
+        {
+            if (seg == "." || seg == "..")
+                throw new InvalidDataException($"ZipSlip path traversal rejected: '{fullName}'.");
+        }
+
+        // Canonical full-path containment check against a synthetic root.
+        string virtualRoot = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "wallarchivist-zip-guard"));
+        string virtualRootWithSep = virtualRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        string combined = Path.GetFullPath(Path.Combine(virtualRoot, unified.Replace('/', Path.DirectorySeparatorChar)));
+        if (!combined.StartsWith(virtualRootWithSep, StringComparison.OrdinalIgnoreCase)
+            && !StringComparer.OrdinalIgnoreCase.Equals(combined, virtualRoot))
+        {
+            throw new InvalidDataException($"ZipSlip containment check rejected: '{fullName}'.");
+        }
+    }
+
+    private static byte[] ReadBoundedZipEntry(ZipArchiveEntry entry, long maxEntryBytes, ref long totalBytesRead)
+    {
+        using var stream = entry.Open();
+        using var ms = new MemoryStream();
+        byte[] buffer = new byte[16384];
+        long entryRead = 0;
+        int n;
+        while ((n = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            entryRead += n;
+            totalBytesRead += n;
+            if (entryRead > maxEntryBytes)
+                throw new InvalidDataException($"Archive entry '{entry.FullName}' exceeds single-file decompression limit.");
+            if (totalBytesRead > MaxTotalUncompressedBytes)
+                throw new InvalidDataException("Archive exceeds total uncompressed safety limit.");
+            ms.Write(buffer, 0, n);
+        }
+        return ms.ToArray();
+    }
+
+    private static string ResolveSafeTargetPath(string profileRoot, string curatedRelativePath)
+    {
+        string normalized = NormalizeRelativePath(curatedRelativePath);
+        if (string.IsNullOrEmpty(normalized) || !CuratedFileSet.Contains(normalized))
+            throw new InvalidDataException($"Refusing to write non-curated path '{curatedRelativePath}'.");
+
+        string rootWithSep = Path.GetFullPath(profileRoot)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        string target = Path.GetFullPath(Path.Combine(profileRoot, normalized.Replace('/', Path.DirectorySeparatorChar)));
+        if (!target.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Target path escapes profile directory: '{curatedRelativePath}'.");
+        return target;
+    }
+
+    private static byte[] MergeSinglePayloadFile(string relativePath, byte[] localBytes, byte[] importedBytes)
+    {
+        string key = NormalizeRelativePath(relativePath).ToLowerInvariant();
+        try
+        {
+            return key switch
+            {
+                "usage-stats.json" => MergeUsageStats(localBytes, importedBytes),
+                "wallpaper-theme-overrides.json" => MergeThemeOverrides(localBytes, importedBytes),
+                "wallpaper-sets.json" => MergeWallpaperSets(localBytes, importedBytes),
+                "saved-views.json" => MergeSavedViewsFile(localBytes, importedBytes),
+                "classification.directory.json" => MergeDirectorySettings(localBytes, importedBytes),
+                "classification.rules.json" => MergeClassificationRules(localBytes, importedBytes),
+                "classification.manual.json" or "classification.overrides.json" => MergeTagOverrides(localBytes, importedBytes),
+                "wallpaper-config.json" => MergeWallpaperConfig(localBytes, importedBytes),
+                "favorites.json" or "groups.json" or "playlists.json" => MergeStringArrayJson(localBytes, importedBytes),
+                "metadata.json" or "categories.json" or "classification.history.json" or "classification.workshop.json" =>
+                    MergeJsonObjectUnion(localBytes, importedBytes),
+                "appearance.json" => MergeAppearanceJson(localBytes, importedBytes),
+                _ => localBytes.Length > 0 ? localBytes : importedBytes
+            };
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException)
+        {
+            Debug.WriteLine($"Smart merge fallback for {relativePath}: {ex.Message}");
+            return localBytes.Length > 0 ? localBytes : importedBytes;
+        }
+    }
+
+    private static byte[] MergeUsageStats(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonSerializer.Deserialize<PersistedUsageState>(localBytes, ClassificationRules.JsonOptions) ?? new();
+        var imported = JsonSerializer.Deserialize<PersistedUsageState>(importedBytes, ClassificationRules.JsonOptions) ?? new();
+        var merged = WallpaperUsageTracker.MergePersistedStates(local, imported);
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+    }
+
+    private static byte[] MergeThemeOverrides(byte[] localBytes, byte[] importedBytes)
+    {
+        var localRaw = JsonSerializer.Deserialize<Dictionary<string, WallpaperThemeOverride>>(localBytes, ClassificationRules.JsonOptions) ?? [];
+        var importedRaw = JsonSerializer.Deserialize<Dictionary<string, WallpaperThemeOverride>>(importedBytes, ClassificationRules.JsonOptions) ?? [];
+        var merged = WallpaperThemeOverrideStore.NormalizeMap(localRaw);
+        var imported = WallpaperThemeOverrideStore.NormalizeMap(importedRaw);
+
+        foreach (var (key, impVal) in imported)
+        {
+            if (!merged.TryGetValue(key, out var locVal))
+            {
+                merged[key] = impVal;
+            }
+            else if (impVal.UpdatedUtc > locVal.UpdatedUtc)
+            {
+                merged[key] = impVal;
+            }
+        }
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+    }
+
+    private sealed record WallpaperSetDocument(int Version, WallpaperSetFolder[] Folders);
+
+    private static byte[] MergeWallpaperSets(byte[] localBytes, byte[] importedBytes)
+    {
+        var localDoc = JsonSerializer.Deserialize<WallpaperSetDocument>(localBytes, ClassificationRules.JsonOptions);
+        var impDoc = JsonSerializer.Deserialize<WallpaperSetDocument>(importedBytes, ClassificationRules.JsonOptions);
+        if (localDoc?.Folders is null) return importedBytes;
+        if (impDoc?.Folders is null) return localBytes;
+
+        var byId = new Dictionary<Guid, WallpaperSetFolder>();
+        var byParentAndName = new Dictionary<(Guid? ParentId, string Name), Guid>(ParentNameComparer.Instance);
+
+        foreach (var folder in localDoc.Folders)
+        {
+            if (folder is null || folder.Id == Guid.Empty || string.IsNullOrWhiteSpace(folder.Name)) continue;
+            byId[folder.Id] = folder;
+            byParentAndName[(folder.ParentId, folder.Name.Trim())] = folder.Id;
+        }
+
+        // Topological pass (roots first, then children) so parent remaps propagate cleanly.
+        var remaining = impDoc.Folders
+            .Where(f => f is not null && f.Id != Guid.Empty && !string.IsNullOrWhiteSpace(f.Name))
+            .ToList();
+        var idRemap = new Dictionary<Guid, Guid>();
+        bool progress = true;
+        while (remaining.Count > 0 && progress)
+        {
+            progress = false;
+            for (int i = remaining.Count - 1; i >= 0; i--)
+            {
+                var imp = remaining[i];
+                Guid? mappedParent = imp.ParentId is { } pid
+                    ? (idRemap.TryGetValue(pid, out var rp) ? rp : pid)
+                    : null;
+                if (mappedParent is { } parent && !byId.ContainsKey(parent))
+                    continue; // Wait for parent to be processed first.
+
+                if (byId.TryGetValue(imp.Id, out var existingById))
+                {
+                    byId[imp.Id] = existingById with { Wallpapers = UnionSetItems(existingById.Wallpapers, imp.Wallpapers) };
+                    idRemap[imp.Id] = imp.Id;
+                }
+                else if (byParentAndName.TryGetValue((mappedParent, imp.Name.Trim()), out var siblingId)
+                    && byId.TryGetValue(siblingId, out var existingSibling))
+                {
+                    byId[siblingId] = existingSibling with { Wallpapers = UnionSetItems(existingSibling.Wallpapers, imp.Wallpapers) };
+                    idRemap[imp.Id] = siblingId;
+                }
+                else
+                {
+                    var added = imp with
+                    {
+                        ParentId = mappedParent,
+                        Name = imp.Name.Trim(),
+                        Wallpapers = UnionSetItems([], imp.Wallpapers)
+                    };
+                    byId[added.Id] = added;
+                    byParentAndName[(added.ParentId, added.Name)] = added.Id;
+                    idRemap[imp.Id] = added.Id;
+                }
+
+                remaining.RemoveAt(i);
+                progress = true;
+            }
+        }
+
+        var mergedDoc = new WallpaperSetDocument(1, byId.Values.ToArray());
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(mergedDoc, ClassificationRules.JsonOptions));
+    }
+
+    private static WallpaperSetItem[] UnionSetItems(WallpaperSetItem[]? local, WallpaperSetItem[]? imported)
+    {
+        var map = new Dictionary<string, WallpaperSetItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in local ?? [])
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.Key)) continue;
+            string canonical = WallpaperUsageKey.Normalize(item.Key) ?? item.Key.Trim();
+            map[canonical] = item with { Key = canonical };
+        }
+        foreach (var item in imported ?? [])
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.Key)) continue;
+            string canonical = WallpaperUsageKey.Normalize(item.Key) ?? item.Key.Trim();
+            if (!map.TryGetValue(canonical, out var existing) || string.IsNullOrWhiteSpace(existing.Title))
+                map[canonical] = item with { Key = canonical };
+        }
+        return map.Values.ToArray();
+    }
+
+    private static byte[] MergeSavedViewsFile(byte[] localBytes, byte[] importedBytes)
+    {
+        var localViews = JsonSerializer.Deserialize<SavedGalleryView[]>(localBytes, ClassificationRules.JsonOptions);
+        var impViews = JsonSerializer.Deserialize<SavedGalleryView[]>(importedBytes, ClassificationRules.JsonOptions);
+        if (localViews is not null && impViews is not null)
+        {
+            var merged = SavedGalleryView.Normalize(localViews.Concat(impViews));
+            return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+        }
+        return localBytes;
+    }
+
+    private static byte[] MergeDirectorySettings(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonSerializer.Deserialize<ClassificationDirectorySettings>(localBytes, ClassificationRules.JsonOptions);
+        var imported = JsonSerializer.Deserialize<ClassificationDirectorySettings>(importedBytes, ClassificationRules.JsonOptions);
+        if (local is null) return importedBytes;
+        if (imported is null) return localBytes;
+
+        var normLocal = ClassificationStore.NormalizeDirectorySettings(local);
+        var normImp = ClassificationStore.NormalizeDirectorySettings(imported);
+
+        var groupings = new Dictionary<int, FacetKind>(normLocal.Groupings ?? []);
+        foreach (var (depth, kind) in normImp.Groupings ?? [])
+            groupings.TryAdd(depth, kind);
+
+        var hidden = (normLocal.HiddenFolders ?? [])
+            .Concat(normImp.HiddenFolders ?? [])
+            .DistinctBy(h => h.Key)
+            .ToArray();
+
+        var covers = (normLocal.Covers ?? [])
+            .Concat(normImp.Covers ?? [])
+            .GroupBy(c => string.Join('|', c.Path.Select(k => $"{(int)k.Kind}:{k.Id}")), StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToArray();
+
+        var savedViews = SavedGalleryView.Normalize((normLocal.SavedViews ?? []).Concat(normImp.SavedViews ?? []));
+        var shortcut = normLocal.SceneryShortcut ?? normImp.SceneryShortcut;
+
+        var merged = normLocal with
+        {
+            Groupings = groupings,
+            HiddenFolders = hidden,
+            Covers = covers,
+            SceneryShortcut = shortcut,
+            SavedViews = savedViews
+        };
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+    }
+
+    private static byte[] MergeClassificationRules(byte[] localBytes, byte[] importedBytes)
+    {
+        string localText = Encoding.UTF8.GetString(localBytes);
+        string importedText = Encoding.UTF8.GetString(importedBytes);
+        var localRules = ClassificationRules.Parse(localText);
+        var (merged, _) = localRules.MergeWithPatch(importedText);
+        return Encoding.UTF8.GetBytes(merged.ToJson());
+    }
+
+    private static byte[] MergeTagOverrides(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonSerializer.Deserialize<Dictionary<string, WallpaperTagOverrides>>(localBytes, ClassificationRules.JsonOptions);
+        var imported = JsonSerializer.Deserialize<Dictionary<string, WallpaperTagOverrides>>(importedBytes, ClassificationRules.JsonOptions);
+        if (local is null) return importedBytes;
+        if (imported is null) return localBytes;
+
+        var merged = new Dictionary<string, WallpaperTagOverrides>(local, StringComparer.OrdinalIgnoreCase);
+        foreach (var (rawKey, impVal) in imported)
+        {
+            if (string.IsNullOrWhiteSpace(rawKey) || impVal is null) continue;
+            if (!merged.TryGetValue(rawKey, out var locVal) || locVal is null)
+            {
+                merged[rawKey] = impVal;
+                continue;
+            }
+            var added = (locVal.Added ?? []).Concat(impVal.Added ?? []).DistinctBy(t => t.Key).ToArray();
+            var addedKeys = added.Select(t => t.Key).ToHashSet();
+            var removed = (locVal.Removed ?? []).Concat(impVal.Removed ?? [])
+                .Where(k => !addedKeys.Contains(k))
+                .Distinct()
+                .ToArray();
+            merged[rawKey] = new WallpaperTagOverrides(added, removed);
+        }
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+    }
+
+    private static byte[] MergeWallpaperConfig(byte[] localBytes, byte[] importedBytes)
+    {
+        var localNode = JsonNode.Parse(localBytes) as JsonObject;
+        var impNode = JsonNode.Parse(importedBytes) as JsonObject;
+        if (localNode is null) return importedBytes;
+        if (impNode is null) return localBytes;
+
+        if (TryGetObjectProperty(impNode, "PresetsByWallpaper", out var impPresets, out string presetsKeyName) && impPresets is not null)
+        {
+            if (!TryGetObjectProperty(localNode, "PresetsByWallpaper", out var locPresets, out _) || locPresets is null)
+            {
+                localNode[presetsKeyName] = impPresets.DeepClone();
+            }
+            else
+            {
+                foreach (var (wpKey, impListNode) in impPresets)
+                {
+                    if (impListNode is not JsonArray impList) continue;
+                    string? matchedLocWpKey = locPresets.Select(kv => kv.Key)
+                        .FirstOrDefault(k => StringComparer.OrdinalIgnoreCase.Equals(k, wpKey));
+                    if (matchedLocWpKey is null || locPresets[matchedLocWpKey] is not JsonArray locList)
+                    {
+                        locPresets[wpKey] = impList.DeepClone();
+                        continue;
+                    }
+                    var existingByName = new Dictionary<string, (int Index, DateTimeOffset UpdatedAt)>(StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < locList.Count; i++)
+                    {
+                        if (locList[i] is JsonObject obj && TryGetStringProperty(obj, "Name") is { Length: > 0 } name)
+                        {
+                            DateTimeOffset updated = TryReadTimestamp(TryGetPropertyNode(obj, "UpdatedAt"));
+                            existingByName[name] = (i, updated);
+                        }
+                    }
+                    foreach (var item in impList)
+                    {
+                        if (item is not JsonObject obj || TryGetStringProperty(obj, "Name") is not { Length: > 0 } name) continue;
+                        DateTimeOffset impUpdated = TryReadTimestamp(TryGetPropertyNode(obj, "UpdatedAt"));
+                        if (existingByName.TryGetValue(name, out var existing))
+                        {
+                            if (impUpdated > existing.UpdatedAt)
+                                locList[existing.Index] = obj.DeepClone();
+                        }
+                        else
+                        {
+                            existingByName[name] = (locList.Count, impUpdated);
+                            locList.Add(obj.DeepClone());
+                        }
+                    }
+                }
+            }
+        }
+
+        if (TryGetObjectProperty(impNode, "CachedValues", out var impCached, out string cachedKeyName) && impCached is not null)
+        {
+            if (!TryGetObjectProperty(localNode, "CachedValues", out var locCached, out _) || locCached is null)
+            {
+                localNode[cachedKeyName] = impCached.DeepClone();
+            }
+            else
+            {
+                foreach (var (k, v) in impCached)
+                {
+                    bool exists = locCached.Any(kv => StringComparer.OrdinalIgnoreCase.Equals(kv.Key, k));
+                    if (!exists && v is not null)
+                        locCached[k] = v.DeepClone();
+                }
+            }
+        }
+
+        return Encoding.UTF8.GetBytes(localNode.ToJsonString(ClassificationRules.JsonOptions));
+    }
+
+    private static bool TryGetObjectProperty(JsonObject parent, string targetName, out JsonObject? value, out string actualKey)
+    {
+        foreach (var kv in parent)
+        {
+            if (StringComparer.OrdinalIgnoreCase.Equals(kv.Key, targetName))
+            {
+                actualKey = kv.Key;
+                value = kv.Value as JsonObject;
+                return value is not null;
+            }
+        }
+        actualKey = targetName;
+        value = null;
+        return false;
+    }
+
+    private static JsonNode? TryGetPropertyNode(JsonObject parent, string targetName)
+    {
+        foreach (var kv in parent)
+        {
+            if (StringComparer.OrdinalIgnoreCase.Equals(kv.Key, targetName))
+                return kv.Value;
+        }
+        return null;
+    }
+
+    private static string? TryGetStringProperty(JsonObject parent, string targetName)
+    {
+        var node = TryGetPropertyNode(parent, targetName);
+        if (node is null) return null;
+        try { return node.GetValue<string>(); }
+        catch { return null; }
+    }
+
+    private static byte[] MergeStringArrayJson(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonSerializer.Deserialize<List<string>>(localBytes, ClassificationRules.JsonOptions) ?? [];
+        var imported = JsonSerializer.Deserialize<List<string>>(importedBytes, ClassificationRules.JsonOptions) ?? [];
+        var merged = local.Concat(imported)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+    }
+
+    private static byte[] MergeJsonObjectUnion(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonNode.Parse(localBytes) as JsonObject;
+        var imported = JsonNode.Parse(importedBytes) as JsonObject;
+        if (local is null) return importedBytes;
+        if (imported is null) return localBytes;
+
+        foreach (var (k, v) in imported)
+        {
+            if (v is null) continue;
+            if (!local.ContainsKey(k) || local[k] is null)
+                local[k] = v.DeepClone();
+        }
+        return Encoding.UTF8.GetBytes(local.ToJsonString(ClassificationRules.JsonOptions));
+    }
+
+    private static byte[] MergeAppearanceJson(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonSerializer.Deserialize<AppearanceSettings>(localBytes, ClassificationRules.JsonOptions)?.Normalize();
+        var imported = JsonSerializer.Deserialize<AppearanceSettings>(importedBytes, ClassificationRules.JsonOptions)?.Normalize();
+        if (local is null) return importedBytes;
+        if (imported is null) return localBytes;
+
+        // Preserve local visual preferences while adopting non-empty backup sync folder if local has none.
+        var merged = local with
+        {
+            ExtraBackupFolder = string.IsNullOrWhiteSpace(local.ExtraBackupFolder) ? imported.ExtraBackupFolder : local.ExtraBackupFolder,
+            UiSoundCustomFolder = string.IsNullOrWhiteSpace(local.UiSoundCustomFolder) ? imported.UiSoundCustomFolder : local.UiSoundCustomFolder
+        };
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged.Normalize(), ClassificationRules.JsonOptions));
+    }
+
+    private static DateTimeOffset TryReadTimestamp(JsonNode? node)
+    {
+        if (node is null) return DateTimeOffset.MinValue;
+        try
+        {
+            if (DateTimeOffset.TryParse(node.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
+                return dto;
+        }
+        catch { }
+        return DateTimeOffset.MinValue;
+    }
+
+    private sealed record CollectedPayloadFile(string RelativePath, byte[] Bytes, DateTimeOffset LastWriteUtc);
+
+    private static List<CollectedPayloadFile> CollectCuratedFiles(string profileRoot)
+    {
+        var list = new List<CollectedPayloadFile>();
+        if (!Directory.Exists(profileRoot)) return list;
+
+        foreach (string rel in CuratedRelativeFiles)
+        {
+            string fullPath = Path.Combine(profileRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+            var info = new FileInfo(fullPath);
+            if (!info.Exists || info.Length == 0 || info.Length > MaxSinglePayloadFileBytes)
+                continue;
+            try
+            {
+                byte[] bytes = ReadBoundedBytes(fullPath, MaxSinglePayloadFileBytes);
+                if (bytes.Length == 0) continue;
+                var mtime = new DateTimeOffset(DateTime.SpecifyKind(info.LastWriteTimeUtc, DateTimeKind.Utc));
+                list.Add(new CollectedPayloadFile(rel, bytes, mtime));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Debug.WriteLine($"Skipping unreadable curated file {fullPath}: {ex.Message}");
+            }
+        }
+        return list;
+    }
+
+    private static VaultItemCounts ComputeCountsFromDirectory(string profileRoot)
+    {
+        var collected = CollectCuratedFiles(profileRoot);
+        long total = collected.Sum(c => (long)c.Bytes.Length);
+        return ComputeCountsFromPayload(collected, total);
+    }
+
+    private static VaultItemCounts ComputeCountsFromPayload(List<CollectedPayloadFile> collected, long totalPayloadBytes)
+    {
+        int tracked = 0, sessions = 0, works = 0, manual = 0, overrides = 0, sets = 0, views = 0, favorites = 0, groups = 0, presets = 0;
+        long totalActive = 0;
+
+        foreach (var item in collected)
+        {
+            string key = item.RelativePath.ToLowerInvariant();
+            try
+            {
+                using var doc = JsonDocument.Parse(item.Bytes);
+                var root = doc.RootElement;
+                switch (key)
+                {
+                    case "usage-stats.json":
+                        if (root.ValueKind == JsonValueKind.Object)
+                        {
+                            if (root.TryGetProperty("records", out var recs) && recs.ValueKind == JsonValueKind.Object)
+                            {
+                                foreach (var prop in recs.EnumerateObject())
+                                {
+                                    tracked++;
+                                    if (prop.Value.ValueKind == JsonValueKind.Object
+                                        && prop.Value.TryGetProperty("activeScreenSeconds", out var act)
+                                        && act.TryGetInt64(out long sec))
+                                        totalActive += Math.Max(0L, sec);
+                                }
+                            }
+                            if (root.TryGetProperty("activeSession", out var activeEl) && activeEl.ValueKind == JsonValueKind.Object)
+                            {
+                                if (activeEl.TryGetProperty("accumulatedActiveSeconds", out var liveAct) && liveAct.TryGetInt64(out long lsec))
+                                    totalActive += Math.Max(0L, lsec);
+                                if (tracked == 0) tracked = 1;
+                            }
+                            if (root.TryGetProperty("recentSessions", out var sess) && sess.ValueKind == JsonValueKind.Array)
+                                sessions = sess.GetArrayLength();
+                        }
+                        break;
+
+                    case "classification.rules.json":
+                        if (root.ValueKind == JsonValueKind.Object
+                            && root.TryGetProperty("works", out var worksEl)
+                            && worksEl.ValueKind == JsonValueKind.Array)
+                            works = worksEl.GetArrayLength();
+                        break;
+
+                    case "classification.manual.json":
+                    case "classification.overrides.json":
+                        if (root.ValueKind == JsonValueKind.Object)
+                            manual += root.EnumerateObject().Count();
+                        break;
+
+                    case "wallpaper-theme-overrides.json":
+                        if (root.ValueKind == JsonValueKind.Object)
+                            overrides = root.EnumerateObject().Count();
+                        break;
+
+                    case "wallpaper-sets.json":
+                        if (root.ValueKind == JsonValueKind.Object
+                            && root.TryGetProperty("folders", out var foldersEl)
+                            && foldersEl.ValueKind == JsonValueKind.Array)
+                            sets = foldersEl.GetArrayLength();
+                        break;
+
+                    case "saved-views.json":
+                        if (root.ValueKind == JsonValueKind.Array)
+                            views += root.GetArrayLength();
+                        break;
+
+                    case "classification.directory.json":
+                        if (root.ValueKind == JsonValueKind.Object
+                            && root.TryGetProperty("savedViews", out var svEl)
+                            && svEl.ValueKind == JsonValueKind.Array)
+                            views += svEl.GetArrayLength();
+                        break;
+
+                    case "favorites.json":
+                        if (root.ValueKind == JsonValueKind.Array)
+                            favorites = root.GetArrayLength();
+                        break;
+
+                    case "groups.json":
+                        if (root.ValueKind == JsonValueKind.Array)
+                            groups = root.GetArrayLength();
+                        break;
+
+                    case "wallpaper-config.json":
+                        if (root.ValueKind == JsonValueKind.Object)
+                        {
+                            if ((root.TryGetProperty("PresetsByWallpaper", out var pEl) || root.TryGetProperty("presetsByWallpaper", out pEl))
+                                && pEl.ValueKind == JsonValueKind.Object)
+                                presets = pEl.EnumerateObject().Count();
+                        }
+                        break;
+                }
+            }
+            catch (JsonException) { }
+        }
+
+        return new VaultItemCounts(
+            collected.Count,
+            totalPayloadBytes,
+            tracked,
+            sessions,
+            totalActive,
+            works,
+            manual,
+            overrides,
+            sets,
+            views,
+            favorites,
+            groups,
+            presets);
+    }
+
+    private static bool HasMeaningfulCounts(VaultItemCounts c) =>
+        c.TrackedWallpaperCount > 0
+        || c.UsageSessionCount > 0
+        || c.RuleWorkCount > 0
+        || c.ManualTagCount > 0
+        || c.ThemeOverrideCount > 0
+        || c.WallpaperSetCount > 0
+        || c.SavedViewCount > 0
+        || c.FavoriteCount > 0
+        || c.GroupCount > 0
+        || c.PresetWallpaperCount > 0;
+
+    private static string ComputeProfileFingerprint(string profileRoot)
+    {
+        var sb = new StringBuilder(512);
+        foreach (string rel in CuratedRelativeFiles)
+        {
+            string fullPath = Path.Combine(profileRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+            try
+            {
+                var info = new FileInfo(fullPath);
+                if (info.Exists && info.Length > 0)
+                {
+                    sb.Append(rel).Append('|').Append(info.Length).Append('|').Append(info.LastWriteTimeUtc.Ticks).Append('\n');
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+    }
+
+    private static byte[] ReadBoundedBytes(string path, long maxBytes)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (fs.Length > maxBytes)
+            throw new InvalidDataException($"File '{Path.GetFileName(path)}' exceeds {maxBytes} byte limit.");
+        byte[] bytes = new byte[fs.Length];
+        int offset = 0;
+        while (offset < bytes.Length)
+        {
+            int read = fs.Read(bytes, offset, bytes.Length - offset);
+            if (read == 0) break;
+            offset += read;
+        }
+        return offset == bytes.Length ? bytes : bytes[..offset];
+    }
+
+    private static void WriteAtomicBytes(string path, byte[] bytes, bool keepBackup)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temp = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllBytes(temp, bytes);
+            if (keepBackup && File.Exists(path))
+            {
+                string backupPath = path + ".previous";
+                try
+                {
+                    if (File.Exists(backupPath) && (File.GetAttributes(backupPath) & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(backupPath, File.GetAttributes(backupPath) & ~FileAttributes.ReadOnly);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                File.Replace(temp, path, backupPath);
+            }
+            else
+            {
+                File.Move(temp, path, overwrite: true);
+            }
+        }
+        finally
+        {
+            if (File.Exists(temp))
+            {
+                try { File.Delete(temp); } catch { }
+            }
+        }
+    }
+
+    private static void CopyAtomicFile(string sourcePath, string destinationPath)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+        string temp = $"{destinationPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(sourcePath, temp, overwrite: true);
+            File.Move(temp, destinationPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp))
+            {
+                try { File.Delete(temp); } catch { }
+            }
+        }
+    }
+
+    private static string NormalizeRelativePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "";
+        string normalized = path.Trim().Replace('\\', '/').TrimStart('/');
+        if (normalized.Contains("..", StringComparison.Ordinal)) return "";
+        return normalized;
+    }
+
+    private static string SanitizeTag(string? raw, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return fallback;
+        var chars = raw.Trim().Where(c => !char.IsControl(c) && c != '/' && c != '\\').Take(48).ToArray();
+        return chars.Length > 0 ? new string(chars) : fallback;
+    }
+
+    private static string GetAppVersionString()
+    {
+        try
+        {
+            var asm = typeof(PersonalDataVaultService).Assembly;
+            var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(info))
+            {
+                int plus = info.IndexOf('+');
+                return plus > 0 ? info[..plus] : info;
+            }
+            return asm.GetName().Version?.ToString(3) ?? "0.7.0";
+        }
+        catch
+        {
+            return "0.7.0";
+        }
+    }
+
+    private sealed class ParentNameComparer : IEqualityComparer<(Guid? ParentId, string Name)>
+    {
+        public static readonly ParentNameComparer Instance = new();
+        public bool Equals((Guid? ParentId, string Name) x, (Guid? ParentId, string Name) y) =>
+            x.ParentId == y.ParentId && StringComparer.OrdinalIgnoreCase.Equals(x.Name, y.Name);
+        public int GetHashCode((Guid? ParentId, string Name) obj) =>
+            HashCode.Combine(obj.ParentId, StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Name));
+    }
+}

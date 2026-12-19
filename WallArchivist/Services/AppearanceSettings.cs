@@ -96,6 +96,8 @@ internal sealed record AppearanceSettings
     public string UiSoundPack { get; init; } = UiSoundPackIds.SoftGlass;
     public double UiSoundVolume { get; init; } = 0.55;
     public string UiSoundCustomFolder { get; init; } = "";
+    public bool AutoBackupEnabled { get; init; } = true;
+    public string ExtraBackupFolder { get; init; } = "";
     internal SceneTheme Theme => SceneTheme.Find(Scene);
     internal int CacheCapacity => LowMemory ? 36 : 128;
     internal int DecodeHeight => LowMemory ? 128 : 200;
@@ -139,7 +141,8 @@ internal sealed record AppearanceSettings
         ThemeCacheLimitMb = ThemeCacheLimitMb <= 0 ? 0 : Math.Clamp(ThemeCacheLimitMb, 50, 4096),
         UiSoundPack = UiSoundPackIds.Normalize(UiSoundPack),
         UiSoundVolume = double.IsFinite(UiSoundVolume) ? Math.Clamp(Math.Round(UiSoundVolume, 3), 0d, 1d) : 0.55,
-        UiSoundCustomFolder = NormalizeCustomSoundFolder(UiSoundCustomFolder)
+        UiSoundCustomFolder = NormalizeCustomSoundFolder(UiSoundCustomFolder),
+        ExtraBackupFolder = NormalizeCustomSoundFolder(ExtraBackupFolder)
     };
 
     private const int MaxAppearanceBytes = 1 * 1024 * 1024;

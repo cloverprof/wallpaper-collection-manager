@@ -23,6 +23,10 @@ namespace WallArchivist
         private Window window = Window.Current;
         private IAutoHideService? _autoHideService;
         private ITrayIconService? _trayIconService;
+        private IWallpaperService? _usageWallpaperService;
+        private WallpaperUsageTracker? _usageTracker;
+        private PersonalDataVaultService? _dataVault;
+        private WallpaperThemeOverrideStore? _themeOverrideStore;
         private DispatcherQueueTimer? _dockMemoryReleaseTimer;
 
         private AppInstance? _instance;
@@ -178,6 +182,8 @@ namespace WallArchivist
             services.AddSingleton<IColorService, ColorService>();
             services.AddSingleton<WallpaperThemeOverrideStore>();
             services.AddSingleton<WallpaperThemeCacheStore>();
+            services.AddSingleton<WallpaperUsageTracker>();
+            services.AddSingleton<PersonalDataVaultService>();
             services.AddSingleton<IThemeService, ThemeService>();
             services.AddSingleton<IFavoritesService, FavoritesService>();
             services.AddSingleton<ITrayIconService, TrayIconService>();
@@ -219,6 +225,7 @@ namespace WallArchivist
             _autoHideService = Services.GetRequiredService<IAutoHideService>();
             _trayIconService = Services.GetRequiredService<ITrayIconService>();
             _trayIconService.Initialize(window);
+            InitializeUsageAndVaultHooks();
             bool windowed = args.Contains("--windowed", StringComparer.OrdinalIgnoreCase);
             bool fullscreen = args.Contains("--fullscreen", StringComparer.OrdinalIgnoreCase);
             SetWindowMode(fullscreen ? WindowMode.Fullscreen : windowed ? WindowMode.Windowed : WindowMode.Dock, activate: false);
@@ -468,11 +475,155 @@ namespace WallArchivist
             // 修复：ThemeService 实现了 IDisposable（订阅了 UISettings.ColorValuesChanged），
             // 但 Cleanup 从未调用其 Dispose，导致系统主题变化回调在应用退出后仍被持有。
             var themeService = Services.GetService<IThemeService>();
+            var backupPrefs = ThemeService.Active.Persisted;
+            ShutdownUsageAndVaultHooks(backupPrefs);
             themeService?.Dispose();
             var themeCache = Services.GetService<WallpaperThemeCacheStore>();
             themeCache?.Dispose();
             LocalVisionModels.UnloadAllSharedSessions();
             UiSoundService.Shared.Dispose();
+        }
+
+        private void InitializeUsageAndVaultHooks()
+        {
+            _usageWallpaperService = Services.GetService<IWallpaperService>();
+            _usageTracker = Services.GetService<WallpaperUsageTracker>();
+            _dataVault = Services.GetService<PersonalDataVaultService>();
+            _themeOverrideStore = Services.GetService<WallpaperThemeOverrideStore>();
+
+            if (_usageTracker is not null && _usageWallpaperService is not null)
+            {
+                _usageWallpaperService.WallpaperSwitched += OnWallpaperSwitchedForUsage;
+                _usageTracker.SetDesktopProbe(CreateLightweightEngineDesktopProbe(_usageWallpaperService));
+                _ = Task.Run(() => ReconcileUsageOnStartup(_usageWallpaperService, _usageTracker));
+            }
+            if (_usageTracker is not null)
+                _usageTracker.Changed += OnPersonalDataChangedForAutoBackup;
+            if (_themeOverrideStore is not null)
+                _themeOverrideStore.Changed += OnPersonalDataChangedForAutoBackup;
+        }
+
+        private void ShutdownUsageAndVaultHooks(AppearanceSettings backupPrefs)
+        {
+            if (_usageWallpaperService is not null)
+                _usageWallpaperService.WallpaperSwitched -= OnWallpaperSwitchedForUsage;
+            if (_usageTracker is not null)
+            {
+                _usageTracker.Changed -= OnPersonalDataChangedForAutoBackup;
+                _usageTracker.SetDesktopProbe(null);
+                _usageTracker.Dispose();
+            }
+            if (_themeOverrideStore is not null)
+                _themeOverrideStore.Changed -= OnPersonalDataChangedForAutoBackup;
+            if (_dataVault is not null)
+            {
+                try
+                {
+                    _ = _dataVault.RunAutoBackup(
+                        enabled: backupPrefs.AutoBackupEnabled,
+                        extraBackupFolder: backupPrefs.ExtraBackupFolder,
+                        force: false,
+                        allowEmptyProfile: false,
+                        ignoreInterval: true);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Shutdown auto-backup skipped: {ex.Message}");
+                }
+                _dataVault.Dispose();
+            }
+        }
+
+        private void OnWallpaperSwitchedForUsage(string projectJsonPath)
+        {
+            if (_cleanedUp || _usageTracker is null) return;
+            string? title = ResolveWallpaperTitleSnapshot(projectJsonPath);
+            _usageTracker.RecordWallpaperSwitch(projectJsonPath, title, UsageSwitchSource.App);
+        }
+
+        private void OnPersonalDataChangedForAutoBackup(object? sender, EventArgs e)
+        {
+            if (_cleanedUp || _dataVault is null) return;
+            var prefs = ThemeService.Active.Persisted;
+            if (!prefs.AutoBackupEnabled) return;
+            _dataVault.RequestDebouncedAutoBackup(prefs.AutoBackupEnabled, prefs.ExtraBackupFolder);
+        }
+
+        private string? ResolveWallpaperTitleSnapshot(string? projectJsonPath)
+        {
+            if (string.IsNullOrWhiteSpace(projectJsonPath)) return null;
+            try
+            {
+                var vm = Services.GetService<MainViewModel>();
+                string? targetKey = WallpaperUsageKey.Normalize(projectJsonPath);
+                if (vm is not null && targetKey is not null)
+                {
+                    foreach (var wp in vm.WallpaperSetLibrary)
+                    {
+                        if (StringComparer.OrdinalIgnoreCase.Equals(WallpaperUsageKey.FromWallpaper(wp), targetKey))
+                            return wp.DisplayName;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Usage title lookup skipped: {ex.Message}");
+            }
+            return null;
+        }
+
+        private static Func<(string? File, string? Monitor)> CreateLightweightEngineDesktopProbe(IWallpaperService wallpaperService)
+        {
+            long lastTicks = 0;
+            long lastLength = 0;
+            string? cachedConfigPath = null;
+            WallpaperEnginePlaylists? playlists = null;
+
+            return () =>
+            {
+                try
+                {
+                    if (cachedConfigPath is null)
+                    {
+                        string? exe = wallpaperService.GetWallpaperEnginePath();
+                        if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return (null, null);
+                        playlists = new WallpaperEnginePlaylists(exe);
+                        cachedConfigPath = playlists.ConfigPath;
+                    }
+                    var stamp = DesktopWallpaperResolver.ReadFileStamp(cachedConfigPath);
+                    if (!stamp.Exists) return (null, null);
+                    if (stamp.WriteTicks == lastTicks && stamp.Length == lastLength)
+                        return (null, null);
+
+                    lastTicks = stamp.WriteTicks;
+                    lastLength = stamp.Length;
+                    var (_, selection) = playlists!.DesktopWallpaper();
+                    return string.IsNullOrWhiteSpace(selection) ? (null, null) : (selection, "Monitor0");
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Desktop usage probe skipped: {ex.Message}");
+                    return (null, null);
+                }
+            };
+        }
+
+        private void ReconcileUsageOnStartup(IWallpaperService wallpaperService, WallpaperUsageTracker tracker)
+        {
+            if (_cleanedUp) return;
+            try
+            {
+                string? exe = wallpaperService.GetWallpaperEnginePath();
+                if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
+                var playlists = new WallpaperEnginePlaylists(exe);
+                var (_, selection) = playlists.DesktopWallpaper();
+                if (!string.IsNullOrWhiteSpace(selection))
+                    tracker.ReconcileDesktopState(selection, ResolveWallpaperTitleSnapshot(selection), "Monitor0");
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Startup usage reconciliation skipped: {ex.Message}");
+            }
         }
 
         [DllImport("kernel32.dll")]

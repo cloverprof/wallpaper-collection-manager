@@ -11,6 +11,12 @@ public sealed partial class MainPage
         var appearance = new MenuFlyoutItem { Text = UiText.Get("外观与性能"), Icon = new FontIcon { Glyph = "\uE790" } };
         appearance.Click += AppearanceButton_Click;
         menu.Items.Add(appearance);
+        var statsItem = new MenuFlyoutItem { Text = UiText.Get("使用统计与最爱看板…"), Icon = new FontIcon { Glyph = "\uE9D9" } };
+        statsItem.Click += (_, _) => OpenUsageStatsWindow(UsageStatsTab.Overview);
+        menu.Items.Add(statsItem);
+        var vaultItem = new MenuFlyoutItem { Text = UiText.Get("数据保险箱与迁移…"), Icon = new FontIcon { Glyph = "\uE72E" } };
+        vaultItem.Click += (_, _) => OpenUsageStatsWindow(UsageStatsTab.Vault);
+        menu.Items.Add(vaultItem);
         var guideItem = new MenuFlyoutItem { Text = UiText.Get("新手引导与功能指南…") };
         ToolTipService.SetToolTip(guideItem, UiText.Get("随时打开分模块新手引导，可自由选模块查看或跳过。"));
         guideItem.Click += OnboardingGuide_Click;
