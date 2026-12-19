@@ -128,13 +128,12 @@ internal sealed partial class WallpaperHdExportWindow
         var selection = ThemeService.Brush("SelectionBrush");
         var primary = ThemeService.Brush("PrimaryBrush");
         var textPrimary = ThemeService.Brush("TextPrimaryBrush");
-        var transparent = new SolidColorBrush(Colors.Transparent);
         var border = _cardBorderBrush ?? ThemeService.Brush("BorderBrush");
 
         void StylePill(ToggleButton btn, bool active)
         {
             btn.IsChecked = active;
-            btn.Background = active ? selection : transparent;
+            btn.Background = active ? selection : _transparentBrush;
             btn.BorderBrush = active ? primary : border;
             btn.Foreground = active ? primary : textPrimary;
         }

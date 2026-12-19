@@ -416,10 +416,11 @@ public static class WallpaperHdExporter
         int customH,
         ExportImageFormat format,
         string outputPath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool allowUpscale = false)
     {
         ArgumentNullException.ThrowIfNull(bgraPixels);
-        var (outW, outH) = ComputeOutputDimensions(srcWidth, srcHeight, preset, customW, customH);
+        var (outW, outH) = ComputeOutputDimensions(srcWidth, srcHeight, preset, customW, customH, allowUpscale);
         return SaveBgraAsImageAsync(bgraPixels, srcWidth, srcHeight, outW, outH, format, outputPath, cancellationToken);
     }
 
@@ -457,7 +458,8 @@ public static class WallpaperHdExporter
         int customH,
         ExportImageFormat format,
         string outputPath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool allowUpscale = false)
     {
         if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
             throw new FileNotFoundException("Source image wallpaper file not found.", imagePath);
@@ -470,7 +472,7 @@ public static class WallpaperHdExporter
             if (!WicImageCodec.TryDecodeImageBytesToBgra(srcBytes, maxEdgeOrNull: null, out var frame))
                 throw new InvalidDataException($"Could not decode image wallpaper '{fullSrc}'.");
 
-            var (outW, outH) = ComputeOutputDimensions(frame.Width, frame.Height, preset, customW, customH);
+            var (outW, outH) = ComputeOutputDimensions(frame.Width, frame.Height, preset, customW, customH, allowUpscale);
 
             // Lossless fast-path: original size + matching container avoids re-encoding loss.
             if (outW == frame.Width && outH == frame.Height && MatchesFormatMagic(srcBytes, format))
@@ -606,12 +608,13 @@ public static class WallpaperHdExporter
         int customH,
         ExportImageFormat format,
         string outputPath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool allowUpscale = false)
     {
         var frame = await ExtractVideoFrameAsync(videoPath, timestampSeconds, maxEdgeOrNull: null, cancellationToken)
             .ConfigureAwait(false);
         return await SaveBgraAsImageAsync(
-            frame.Pixels, frame.Width, frame.Height, preset, customW, customH, format, outputPath, cancellationToken)
+            frame.Pixels, frame.Width, frame.Height, preset, customW, customH, format, outputPath, cancellationToken, allowUpscale)
             .ConfigureAwait(false);
     }
 

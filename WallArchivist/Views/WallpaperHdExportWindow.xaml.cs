@@ -58,6 +58,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private string? _lastOutputFolder;
 
     // Shared backdrop/surface brushes updated on ThemeChanged
+    private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
     private SolidColorBrush? _cardBrush;
     private SolidColorBrush? _cardBorderBrush;
     private SolidColorBrush? _subtleBrush;
@@ -356,23 +357,22 @@ internal sealed partial class WallpaperHdExportWindow : Window
         var primary = ThemeService.Brush("PrimaryBrush");
         var textPrimary = ThemeService.Brush("TextPrimaryBrush");
         var textSecondary = ThemeService.Brush("TextSecondaryBrush");
-        var transparent = new SolidColorBrush(Colors.Transparent);
         var border = _cardBorderBrush ?? ThemeService.Brush("BorderBrush");
 
         void StylePill(ToggleButton btn, bool active)
         {
             btn.IsChecked = active;
-            btn.Background = active ? selection : transparent;
+            btn.Background = active ? selection : _transparentBrush;
             btn.BorderBrush = active ? primary : border;
             btn.Foreground = active ? primary : textPrimary;
         }
 
         ExportTabButton.IsChecked = !_isUnpackTab;
-        ExportTabButton.Background = !_isUnpackTab ? selection : transparent;
+        ExportTabButton.Background = !_isUnpackTab ? selection : _transparentBrush;
         ExportTabButton.Foreground = !_isUnpackTab ? primary : textSecondary;
 
         UnpackTabButton.IsChecked = _isUnpackTab;
-        UnpackTabButton.Background = _isUnpackTab ? selection : transparent;
+        UnpackTabButton.Background = _isUnpackTab ? selection : _transparentBrush;
         UnpackTabButton.Foreground = _isUnpackTab ? primary : textSecondary;
 
         StylePill(ResOriginalButton, _preset == ExportResolutionPreset.Original);
@@ -705,9 +705,9 @@ internal sealed partial class WallpaperHdExportWindow : Window
         await CapturePreviewAsync();
     }
 
-    private async Task<bool> CapturePreviewAsync()
+    private async Task<bool> CapturePreviewAsync(bool allowWhenBusy = false)
     {
-        if (_source is null || _isBusy || _isClosed) return false;
+        if (_source is null || (!allowWhenBusy && _isBusy) || _isClosed) return false;
         CancelCapture();
         _captureCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         var ct = _captureCts.Token;
@@ -800,7 +800,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         }
         finally
         {
-            if (!_isClosed)
+            if (!_isClosed && !allowWhenBusy)
                 SetBusy(false);
         }
     }
@@ -933,25 +933,28 @@ internal sealed partial class WallpaperHdExportWindow : Window
         try
         {
             var (cw, ch) = ParseCustomDimensions();
+            bool allowUpscale = _preset == ExportResolutionPreset.Custom && (cw > _nativeWidth || ch > _nativeHeight);
+            bool needFreshRender = _source.Kind is ExportWallpaperKind.Scene or ExportWallpaperKind.Web
+                && (_previewBgra is null || _previewBgra.Width < outW || _previewBgra.Height < outH);
             ExportResult result;
 
             if (_source.Kind == ExportWallpaperKind.Image && _source.PrimaryFilePath is { Length: > 0 } imgPath)
             {
                 result = await WallpaperHdExporter.ExportImageWallpaperAsync(
-                    imgPath, _preset, cw, ch, _format, file.Path, _windowCts.Token);
+                    imgPath, _preset, cw, ch, _format, file.Path, _windowCts.Token, allowUpscale);
             }
             else if (_source.Kind == ExportWallpaperKind.Video && _source.PrimaryFilePath is { Length: > 0 } vidPath)
             {
                 CommitVideoTimestampText();
                 result = await WallpaperHdExporter.ExportVideoFrameAsync(
-                    vidPath, _videoTimestampSeconds, _preset, cw, ch, _format, file.Path, _windowCts.Token);
+                    vidPath, _videoTimestampSeconds, _preset, cw, ch, _format, file.Path, _windowCts.Token, allowUpscale);
             }
-            else if (_previewPngBytes is { Length: > 0 } cachedPng)
+            else if (!needFreshRender && _previewPngBytes is { Length: > 0 } cachedPng)
             {
                 result = await WallpaperHdExporter.SavePngOrConvertAsync(
                     cachedPng, outW, outH, _format, file.Path, _windowCts.Token);
             }
-            else if (_previewBgra is { } cachedBgra)
+            else if (!needFreshRender && _previewBgra is { } cachedBgra)
             {
                 result = await WallpaperHdExporter.SaveBgraAsImageAsync(
                     cachedBgra.Pixels, cachedBgra.Width, cachedBgra.Height,
@@ -959,7 +962,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
             }
             else
             {
-                bool ok = await CapturePreviewAsync();
+                bool ok = await CapturePreviewAsync(allowWhenBusy: true);
                 if (!ok || _isClosed) return;
                 SetBusy(true, UiText.Get("正在导出图像…"));
                 if (_previewPngBytes is { Length: > 0 } png)
@@ -998,11 +1001,12 @@ internal sealed partial class WallpaperHdExportWindow : Window
             if (_source?.Kind == ExportWallpaperKind.Image && _source.PrimaryFilePath is { Length: > 0 } imgPath)
             {
                 var (cw, ch) = ParseCustomDimensions();
+                bool allowUpscale = _preset == ExportResolutionPreset.Custom && (cw > _nativeWidth || ch > _nativeHeight);
                 string tmp = Path.Combine(Path.GetTempPath(), $"wa-clip-{Guid.NewGuid():N}.png");
                 try
                 {
                     var res = await WallpaperHdExporter.ExportImageWallpaperAsync(
-                        imgPath, _preset, cw, ch, ExportImageFormat.Png, tmp, _windowCts.Token);
+                        imgPath, _preset, cw, ch, ExportImageFormat.Png, tmp, _windowCts.Token, allowUpscale);
                     pngBytes = await File.ReadAllBytesAsync(res.OutputPath, _windowCts.Token);
                 }
                 finally
