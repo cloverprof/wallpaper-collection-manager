@@ -41,6 +41,65 @@ internal sealed class WallpaperPropertyPreset
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
+[Flags]
+internal enum WallpaperConfigModuleMask
+{
+    None = 0,
+    ColorAndFilter = 1 << 0,
+    AlignmentAndZoom = 1 << 1,
+    PlaybackAndAudio = 1 << 2,
+    ParallaxAndMisc = 1 << 3,
+    AllGeneral = ColorAndFilter | AlignmentAndZoom | PlaybackAndAudio | ParallaxAndMisc
+}
+
+internal enum WallpaperBatchTargetScope
+{
+    CurrentFilteredList = 0,
+    CurrentSelection = 1,
+    AspectRatioBucket = 2,
+    EntireLibrary = 3
+}
+
+internal sealed class WallpaperBatchRequest
+{
+    public required WallpaperBatchTargetScope Scope { get; init; }
+    public required WallpaperConfigModuleMask ModuleMask { get; init; }
+    public required IReadOnlyDictionary<string, JsonNode?> SourceProperties { get; init; }
+    public WallpaperAspectBucket TargetAspectBucket { get; init; } = WallpaperAspectBucket.Unknown;
+    public IReadOnlyList<WallpaperInfo>? FilteredWallpapers { get; init; }
+    public IReadOnlyList<WallpaperInfo>? SelectedWallpapers { get; init; }
+    public IReadOnlyList<WallpaperInfo>? AllLibraryWallpapers { get; init; }
+    public bool IncludeCurrentWallpaper { get; init; } = true;
+    public string? ExcludeProjectJsonPath { get; init; }
+    public int MonitorCount { get; init; } = 1;
+    public int? SpecificMonitorIndex { get; init; }
+}
+
+internal sealed record WallpaperBatchTargetItem(
+    WallpaperInfo Wallpaper,
+    string WallpaperFileKey,
+    WallpaperAspectInfo? AspectInfo = null);
+
+internal sealed record WallpaperBatchDryRunPreview(
+    WallpaperBatchTargetScope Scope,
+    WallpaperConfigModuleMask ModuleMask,
+    IReadOnlyList<WallpaperBatchTargetItem> Targets,
+    IReadOnlyDictionary<string, JsonNode?> EffectivePropertiesToWrite,
+    int SkippedMissingFiles,
+    int SkippedNonMatchingAspect,
+    int MonitorSlotsPerWallpaper)
+{
+    public int TargetWallpaperCount => Targets.Count;
+    public int TotalPropertyWriteCount => Targets.Count * EffectivePropertiesToWrite.Count * MonitorSlotsPerWallpaper;
+}
+
+internal sealed record WallpaperBatchApplyResult(
+    int UpdatedWallpapers,
+    int UpdatedMonitorEntries,
+    IReadOnlyList<string> AppliedPropertyKeys,
+    string? BackupPath,
+    bool Cancelled);
+
 internal sealed class WallpaperConfigStore
 {
     private const int MaxConfigBytes = 16 * 1024 * 1024;
@@ -58,6 +117,7 @@ internal sealed class WallpaperConfigStore
         public WallpaperConfigWindowPreferences Preferences { get; set; } = new();
         public Dictionary<string, List<PersistedPreset>> PresetsByWallpaper { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, Dictionary<string, JsonObject>> CachedValues { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<WallpaperFilterRecipe> FilterRecipes { get; set; } = [];
     }
 
     private sealed class PersistedPreset
@@ -317,6 +377,467 @@ internal sealed class WallpaperConfigStore
                 return true;
             }
             return false;
+        }
+    }
+
+    // ----------------- Named Custom Filter Recipes CRUD -----------------
+
+    public IReadOnlyList<WallpaperFilterRecipe> ListFilterRecipes()
+    {
+        lock (_gate)
+        {
+            if (_state.FilterRecipes is not { Count: > 0 })
+                return [];
+
+            return _state.FilterRecipes
+                .Select(r => r.CloneNormalized())
+                .OrderByDescending(r => r.UpdatedUtc)
+                .ThenBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToArray();
+        }
+    }
+
+    public WallpaperFilterRecipe SaveFilterRecipe(WallpaperFilterRecipe recipe)
+    {
+        ArgumentNullException.ThrowIfNull(recipe);
+        var normalized = recipe.CloneNormalized();
+        if (string.IsNullOrWhiteSpace(normalized.Name))
+            throw new InvalidOperationException(UiText.Get("请输入预设名称。"));
+
+        var now = DateTimeOffset.UtcNow;
+        lock (_gate)
+        {
+            _state.FilterRecipes ??= [];
+            int existingIdx = _state.FilterRecipes.FindIndex(r =>
+                string.Equals(r.Id, normalized.Id, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(r.Name, normalized.Name, StringComparison.OrdinalIgnoreCase));
+
+            if (existingIdx >= 0)
+            {
+                var prev = _state.FilterRecipes[existingIdx];
+                normalized.Id = string.IsNullOrWhiteSpace(prev.Id) ? normalized.Id : prev.Id;
+                normalized.CreatedUtc = prev.CreatedUtc == default ? now : prev.CreatedUtc;
+                normalized.UpdatedUtc = now;
+                _state.FilterRecipes[existingIdx] = normalized;
+            }
+            else
+            {
+                normalized.CreatedUtc = normalized.CreatedUtc == default ? now : normalized.CreatedUtc;
+                normalized.UpdatedUtc = now;
+                _state.FilterRecipes.Add(normalized);
+            }
+
+            SaveStateLocked();
+            return normalized.CloneNormalized();
+        }
+    }
+
+    public bool DeleteFilterRecipe(string idOrName)
+    {
+        if (string.IsNullOrWhiteSpace(idOrName)) return false;
+        string trimmed = idOrName.Trim();
+        lock (_gate)
+        {
+            if (_state.FilterRecipes is not { Count: > 0 }) return false;
+            int removed = _state.FilterRecipes.RemoveAll(r =>
+                string.Equals(r.Id, trimmed, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(r.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+            if (removed > 0)
+            {
+                SaveStateLocked();
+                return true;
+            }
+            return false;
+        }
+    }
+
+    public Dictionary<string, JsonNode?> ApplyFilterRecipeToConfig(
+        WallpaperFilterRecipe recipe,
+        IDictionary<string, JsonNode?> targetValues) =>
+        WallpaperColorFilters.ApplyToConfig(recipe, targetValues);
+
+    // ----------------- Modular & Scoped Batch Preset Engine -----------------
+
+    private static readonly string[] ColorAndFilterKeys =
+        ["wec_e", "wec_brs", "wec_con", "wec_sa", "wec_hue", "wcc_v", "wcc_amt"];
+
+    private static readonly string[] AlignmentAndZoomKeys =
+        ["alignment", "alignmentposition", "alignmentx", "alignmenty", "alignmentz", "alignmentfliph"];
+
+    private static readonly string[] PlaybackAndAudioKeys =
+        ["volume", "rate", "audiorecording"];
+
+    private static readonly string[] ParallaxAndMiscKeys =
+        ["cameraparallax"];
+
+    public static IReadOnlyList<string> GetKeysForModuleMask(WallpaperConfigModuleMask mask)
+    {
+        if (mask == WallpaperConfigModuleMask.None) return [];
+        var list = new List<string>(17);
+        if (mask.HasFlag(WallpaperConfigModuleMask.ColorAndFilter)) list.AddRange(ColorAndFilterKeys);
+        if (mask.HasFlag(WallpaperConfigModuleMask.AlignmentAndZoom)) list.AddRange(AlignmentAndZoomKeys);
+        if (mask.HasFlag(WallpaperConfigModuleMask.PlaybackAndAudio)) list.AddRange(PlaybackAndAudioKeys);
+        if (mask.HasFlag(WallpaperConfigModuleMask.ParallaxAndMisc)) list.AddRange(ParallaxAndMiscKeys);
+        return list;
+    }
+
+    public static Dictionary<string, JsonNode?> ExtractModuleProperties(
+        IReadOnlyDictionary<string, JsonNode?> sourceValues,
+        WallpaperConfigModuleMask mask)
+    {
+        var result = new Dictionary<string, JsonNode?>(StringComparer.OrdinalIgnoreCase);
+        if (sourceValues is null || mask == WallpaperConfigModuleMask.None) return result;
+
+        foreach (string key in GetKeysForModuleMask(mask))
+        {
+            if (sourceValues.TryGetValue(key, out var val) && val is not null)
+                result[key] = val.DeepClone();
+        }
+        return result;
+    }
+
+    public static WallpaperBatchDryRunPreview BuildBatchDryRunPreview(
+        WallpaperBatchRequest request,
+        WallpaperAspectClassifier? aspectClassifier = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        IReadOnlyList<WallpaperInfo> candidates = request.Scope switch
+        {
+            WallpaperBatchTargetScope.CurrentFilteredList => request.FilteredWallpapers ?? [],
+            WallpaperBatchTargetScope.CurrentSelection => request.SelectedWallpapers ?? [],
+            WallpaperBatchTargetScope.AspectRatioBucket => request.AllLibraryWallpapers ?? request.FilteredWallpapers ?? [],
+            WallpaperBatchTargetScope.EntireLibrary => request.AllLibraryWallpapers ?? [],
+            _ => []
+        };
+
+        var effectiveProps = ExtractModuleProperties(request.SourceProperties, request.ModuleMask);
+        var targets = new List<WallpaperBatchTargetItem>();
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? excludePath = !request.IncludeCurrentWallpaper && !string.IsNullOrWhiteSpace(request.ExcludeProjectJsonPath)
+            ? Path.GetFullPath(request.ExcludeProjectJsonPath)
+            : null;
+        var classifier = aspectClassifier ?? WallpaperAspectClassifier.Shared;
+
+        int skippedMissing = 0;
+        int skippedAspect = 0;
+
+        foreach (var wp in candidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (string.IsNullOrWhiteSpace(wp.ProjectJsonPath) || !File.Exists(wp.ProjectJsonPath))
+            {
+                skippedMissing++;
+                continue;
+            }
+
+            if (excludePath is not null
+                && string.Equals(Path.GetFullPath(wp.ProjectJsonPath), excludePath, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            WallpaperAspectInfo? aspectInfo = null;
+            if (request.Scope == WallpaperBatchTargetScope.AspectRatioBucket)
+            {
+                var classified = classifier.Classify(wp);
+                if (classified.Bucket != request.TargetAspectBucket)
+                {
+                    skippedAspect++;
+                    continue;
+                }
+                aspectInfo = classified;
+            }
+
+            string? fileKey = TryResolveWallpaperFileKeyFast(wp.ProjectJsonPath);
+            if (string.IsNullOrWhiteSpace(fileKey))
+            {
+                skippedMissing++;
+                continue;
+            }
+
+            if (seenKeys.Add(fileKey))
+                targets.Add(new WallpaperBatchTargetItem(wp, fileKey, aspectInfo));
+        }
+
+        int monitorSlots = request.SpecificMonitorIndex is >= 0 ? 1 : Math.Max(1, request.MonitorCount);
+        return new WallpaperBatchDryRunPreview(
+            request.Scope,
+            request.ModuleMask,
+            targets,
+            effectiveProps,
+            skippedMissing,
+            skippedAspect,
+            monitorSlots);
+    }
+
+    internal static int ApplyBatchToEngineJson(
+        JsonObject wprops,
+        WallpaperBatchDryRunPreview preview,
+        int? specificMonitorIndex = null,
+        int monitorCount = 1,
+        CancellationToken cancellationToken = default)
+    {
+        if (preview.Targets.Count == 0 || preview.EffectivePropertiesToWrite.Count == 0)
+            return 0;
+
+        int updatedMonitors = 0;
+        int monTotal = Math.Max(1, monitorCount);
+
+        foreach (var target in preview.Targets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string targetNorm = WallpaperConfigSchema.NormalizeFileKey(target.WallpaperFileKey);
+
+            if (specificMonitorIndex is { } monIdx and >= 0)
+            {
+                MergeMonitorProperties(wprops, targetNorm, MonitorKey(monIdx), preview.EffectivePropertiesToWrite);
+                updatedMonitors++;
+            }
+            else
+            {
+                for (int m = 0; m < monTotal; m++)
+                {
+                    MergeMonitorProperties(wprops, targetNorm, MonitorKey(m), preview.EffectivePropertiesToWrite);
+                    updatedMonitors++;
+                }
+            }
+        }
+
+        return updatedMonitors;
+    }
+
+    /// <summary>
+    /// Applies a modular, scoped batch update directly to an isolated WE config.json file with atomic backup.
+    /// Ideal for offline sync when WE is closed and for unit tests without touching the live WE process.
+    /// </summary>
+    public Task<WallpaperBatchApplyResult> ApplyBatchToConfigFileAsync(
+        string configPath,
+        WallpaperBatchRequest request,
+        WallpaperAspectClassifier? aspectClassifier = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(configPath);
+        ArgumentNullException.ThrowIfNull(request);
+
+        return Task.Run(() =>
+        {
+            var preview = BuildBatchDryRunPreview(request, aspectClassifier, cancellationToken);
+            if (preview.TargetWallpaperCount == 0 || preview.EffectivePropertiesToWrite.Count == 0)
+            {
+                return new WallpaperBatchApplyResult(
+                    UpdatedWallpapers: 0,
+                    UpdatedMonitorEntries: 0,
+                    AppliedPropertyKeys: preview.EffectivePropertiesToWrite.Keys.ToArray(),
+                    BackupPath: null,
+                    Cancelled: false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var (root, profile) = ReadMutableEngineProfile(configPath);
+            if (root is null || profile is null)
+                throw new InvalidDataException(UiText.Get("Wallpaper Engine 配置格式无法识别。"));
+
+            var wprops = EnsureObject(profile, "wproperties");
+            int updatedMonitors = ApplyBatchToEngineJson(
+                wprops, preview, request.SpecificMonitorIndex, request.MonitorCount, cancellationToken);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            string serialized = root.ToJsonString(ClassificationRules.JsonOptions);
+            ClassificationStore.WriteAtomic(configPath, serialized, keepBackup: true);
+            lock (SnapshotGate) { _cachedEngineSnapshot = null; }
+
+            UpdateLocalCacheForBatch(preview, request.SpecificMonitorIndex, request.MonitorCount);
+
+            string backupPath = configPath + ".previous";
+            return new WallpaperBatchApplyResult(
+                UpdatedWallpapers: preview.TargetWallpaperCount,
+                UpdatedMonitorEntries: updatedMonitors,
+                AppliedPropertyKeys: preview.EffectivePropertiesToWrite.Keys.ToArray(),
+                BackupPath: File.Exists(backupPath) ? backupPath : null,
+                Cancelled: false);
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Modular, scoped batch-apply into live Wallpaper Engine config.json (safe shutdown, mutex, atomic backup, silent restart).
+    /// </summary>
+    public async Task<WallpaperBatchApplyResult> ApplyBatchToWallpaperEngineAsync(
+        string engineExecutable,
+        WallpaperBatchRequest request,
+        string? currentWallpaperFileKey = null,
+        int currentMonitorIndex = 0,
+        IReadOnlyDictionary<string, JsonNode?>? currentValues = null,
+        WallpaperAspectClassifier? aspectClassifier = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(engineExecutable);
+        ArgumentNullException.ThrowIfNull(request);
+
+        var preview = await Task.Run(
+            () => BuildBatchDryRunPreview(request, aspectClassifier, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+
+        if (preview.TargetWallpaperCount == 0 || preview.EffectivePropertiesToWrite.Count == 0)
+        {
+            return new WallpaperBatchApplyResult(
+                UpdatedWallpapers: 0,
+                UpdatedMonitorEntries: 0,
+                AppliedPropertyKeys: preview.EffectivePropertiesToWrite.Keys.ToArray(),
+                BackupPath: null,
+                Cancelled: false);
+        }
+
+        var playlists = new WallpaperEnginePlaylists(engineExecutable);
+        string configPath = playlists.ConfigPath;
+
+        string? restartExe = playlists.IsRunning()
+            ? await GracefullyCloseEngineForWriteAsync(playlists, cancellationToken).ConfigureAwait(false)
+            : null;
+
+        try
+        {
+            using var mutex = new Mutex(false, playlists.WriteMutexName);
+            bool acquired = false;
+            try
+            {
+                acquired = mutex.WaitOne(TimeSpan.FromSeconds(5));
+                if (!acquired)
+                    throw new TimeoutException(UiText.Get("另一个操作正在保存 Wallpaper Engine 配置，请稍后重试。"));
+            }
+            catch (AbandonedMutexException) { acquired = true; }
+
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (playlists.IsRunning())
+                    throw new InvalidOperationException(UiText.Get("Wallpaper Engine 仍在运行，请退出后重试。"));
+
+                var (root, profile) = ReadMutableEngineProfile(configPath);
+                if (root is null || profile is null)
+                    throw new InvalidDataException(UiText.Get("Wallpaper Engine 配置格式无法识别。"));
+
+                var wprops = EnsureObject(profile, "wproperties");
+                if (!string.IsNullOrWhiteSpace(currentWallpaperFileKey) && currentValues is { Count: > 0 })
+                {
+                    WriteMonitorProperties(
+                        wprops,
+                        WallpaperConfigSchema.NormalizeFileKey(currentWallpaperFileKey),
+                        MonitorKey(currentMonitorIndex),
+                        currentValues);
+                }
+
+                int updatedMonitors = ApplyBatchToEngineJson(
+                    wprops, preview, request.SpecificMonitorIndex, request.MonitorCount, cancellationToken);
+
+                cancellationToken.ThrowIfCancellationRequested();
+                string serialized = root.ToJsonString(ClassificationRules.JsonOptions);
+                if (playlists.IsRunning())
+                    throw new InvalidOperationException(UiText.Get("Wallpaper Engine 已重新打开，请退出后重试。"));
+
+                ClassificationStore.WriteAtomic(configPath, serialized, keepBackup: true);
+                lock (SnapshotGate) { _cachedEngineSnapshot = null; }
+
+                UpdateLocalCacheForBatch(preview, request.SpecificMonitorIndex, request.MonitorCount);
+
+                string backupPath = configPath + ".previous";
+                return new WallpaperBatchApplyResult(
+                    UpdatedWallpapers: preview.TargetWallpaperCount,
+                    UpdatedMonitorEntries: updatedMonitors,
+                    AppliedPropertyKeys: preview.EffectivePropertiesToWrite.Keys.ToArray(),
+                    BackupPath: File.Exists(backupPath) ? backupPath : null,
+                    Cancelled: false);
+            }
+            finally
+            {
+                if (acquired) mutex.ReleaseMutex();
+            }
+        }
+        finally
+        {
+            if (restartExe is not null && !playlists.IsRunning())
+            {
+                using var process = Process.Start(new ProcessStartInfo(restartExe)
+                {
+                    WorkingDirectory = Path.GetDirectoryName(restartExe)!,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    ArgumentList = { "-silent" }
+                });
+            }
+        }
+    }
+
+    private void UpdateLocalCacheForBatch(
+        WallpaperBatchDryRunPreview preview,
+        int? specificMonitorIndex,
+        int monitorCount)
+    {
+        if (preview.Targets.Count == 0 || preview.EffectivePropertiesToWrite.Count == 0) return;
+
+        int monTotal = Math.Max(1, monitorCount);
+        lock (_gate)
+        {
+            bool changed = false;
+            foreach (var target in preview.Targets)
+            {
+                string key = WallpaperConfigSchema.NormalizeFileKey(target.WallpaperFileKey);
+                if (!_state.CachedValues.TryGetValue(key, out var perMonitor)) continue;
+
+                if (specificMonitorIndex is { } monIdx and >= 0)
+                {
+                    string monKey = MonitorKey(monIdx);
+                    if (perMonitor.TryGetValue(monKey, out var cachedObj))
+                    {
+                        foreach (var (pk, pv) in preview.EffectivePropertiesToWrite)
+                            if (pv is not null) cachedObj[pk] = pv.DeepClone();
+                        changed = true;
+                    }
+                }
+                else
+                {
+                    for (int m = 0; m < monTotal; m++)
+                    {
+                        string monKey = MonitorKey(m);
+                        if (perMonitor.TryGetValue(monKey, out var cachedObj))
+                        {
+                            foreach (var (pk, pv) in preview.EffectivePropertiesToWrite)
+                                if (pv is not null) cachedObj[pk] = pv.DeepClone();
+                            changed = true;
+                        }
+                    }
+                }
+            }
+
+            if (changed) SaveStateLocked();
+        }
+    }
+
+    private static string? TryResolveWallpaperFileKeyFast(string projectJsonPath)
+    {
+        try
+        {
+            string fullPath = Path.GetFullPath(projectJsonPath);
+            string dir = Path.GetDirectoryName(fullPath)!;
+            using var stream = File.OpenRead(fullPath);
+            using var doc = JsonDocument.Parse(stream);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+
+            string rawType = doc.RootElement.TryGetProperty("type", out var tp) && tp.ValueKind == JsonValueKind.String
+                ? tp.GetString()?.Trim().ToLowerInvariant() ?? ""
+                : "";
+            if (string.IsNullOrEmpty(rawType))
+                rawType = doc.RootElement.TryGetProperty("preset", out _) ? "preset" : "scene";
+
+            return WallpaperConfigSchema.ResolveWallpaperFileKey(fullPath, dir, doc.RootElement, rawType);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
+        {
+            return null;
         }
     }
 

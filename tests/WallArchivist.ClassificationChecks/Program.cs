@@ -586,6 +586,7 @@ SecurityAuditChecks.Run(Check);
 SimilarWallpaperChecks.Run(Check);
 WallArchivist.ClassificationChecks.FeatureLogicChecks.Run(Check);
 WallArchivist.ClassificationChecks.WallpaperConfigChecks.Run(Check);
+WallArchivist.ClassificationChecks.WallpaperConfigV2Checks.Run(Check);
 WallArchivist.ClassificationChecks.WallpaperThemeCacheChecks.Run(Check);
 WallArchivist.ClassificationChecks.HeaderCollapseChecks.Run(Check);
 WallArchivist.ClassificationChecks.LocalVisionChecks.Run(Check);

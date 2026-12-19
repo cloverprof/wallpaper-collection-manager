@@ -14,6 +14,9 @@
     <Compile Include="..\..\WallArchivist\Services\WallpaperConfigSchema.cs" Link="WallpaperConfigSchema.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperConditionEvaluator.cs" Link="WallpaperConditionEvaluator.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperConfigStore.cs" Link="WallpaperConfigStore.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperFramingMath.cs" Link="WallpaperFramingMath.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperColorFilters.cs" Link="WallpaperColorFilters.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperAspectClassifier.cs" Link="WallpaperAspectClassifier.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperScanCache.cs" Link="WallpaperScanCache.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperContentRatings.cs" Link="WallpaperContentRatings.cs" />
     <Compile Include="..\..\WallArchivist\Services\SteamLibraryService.cs" Link="SteamLibraryService.cs" />
