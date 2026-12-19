@@ -122,4 +122,53 @@ internal static class WindowMaterialHelper
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
     }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
+    internal static void PositionSecondaryWindow(
+        Window secondary,
+        Window? owner,
+        int preferredWidthDip,
+        int preferredHeightDip,
+        int minWidthDip,
+        int minHeightDip)
+    {
+        try
+        {
+            var referenceWindow = owner ?? secondary;
+            var display = DisplayArea.GetFromWindowId(referenceWindow.AppWindow.Id, DisplayAreaFallback.Nearest);
+            var work = display.WorkArea;
+            var workBounds = new WindowPlacementMath.Bounds(work.X, work.Y, work.Width, work.Height);
+
+            nint dpiHwnd = WinRT.Interop.WindowNative.GetWindowHandle(referenceWindow);
+            uint dpi = dpiHwnd != 0 ? GetDpiForWindow(dpiHwnd) : 96u;
+            double scale = Math.Max(1.0, (dpi > 0 ? dpi : 96u) / 96.0);
+
+            WindowPlacementMath.Bounds? ownerBounds = null;
+            if (owner is not null)
+            {
+                var pos = owner.AppWindow.Position;
+                var size = owner.AppWindow.Size;
+                if (size.Width > 0 && size.Height > 0)
+                    ownerBounds = new WindowPlacementMath.Bounds(pos.X, pos.Y, size.Width, size.Height);
+            }
+
+            var placed = WindowPlacementMath.SecondaryWindow(
+                workBounds,
+                ownerBounds,
+                preferredWidth: (int)Math.Round(preferredWidthDip * scale),
+                preferredHeight: (int)Math.Round(preferredHeightDip * scale),
+                minWidth: (int)Math.Round(minWidthDip * scale),
+                minHeight: (int)Math.Round(minHeightDip * scale),
+                cascadeX: (int)Math.Round(44 * scale),
+                cascadeY: (int)Math.Round(36 * scale));
+
+            secondary.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(placed.X, placed.Y, placed.Width, placed.Height));
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            secondary.AppWindow.Resize(new Windows.Graphics.SizeInt32(preferredWidthDip, preferredHeightDip));
+        }
+    }
 }

@@ -113,9 +113,6 @@ public sealed partial class BilibiliHarvestWindow : Window
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
 
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(nint hwnd);
-
     internal BilibiliHarvestWindow(BilibiliHarvestWindowOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
@@ -168,14 +165,10 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         _ = SetWindowLongPtr(hwnd, -8, ownerHwnd);
 
-        var display = DisplayArea.GetFromWindowId(owner.AppWindow.Id, DisplayAreaFallback.Nearest);
-        var area = display.WorkArea;
-        double scale = Math.Max(1.0, GetDpiForWindow(ownerHwnd) / 96.0);
-        int width = Math.Clamp((int)Math.Round(1260 * scale), 920, Math.Max(920, area.Width - 56));
-        int height = Math.Clamp((int)Math.Round(840 * scale), 620, Math.Max(620, area.Height - 56));
-        int x = area.X + Math.Max(0, (area.Width - width) / 2);
-        int y = area.Y + Math.Max(0, (area.Height - height) / 2);
-        AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+        WindowMaterialHelper.PositionSecondaryWindow(
+            this, owner,
+            preferredWidthDip: 1180, preferredHeightDip: 780,
+            minWidthDip: 920, minHeightDip: 620);
     }
 
     private void UpdateTitleBarCaptionColors() =>
@@ -915,25 +908,36 @@ public sealed partial class BilibiliHarvestWindow : Window
     {
         if (_isClosed || !_isScanning) return;
         long now = Environment.TickCount64;
-        if (!force && now - Volatile.Read(ref _lastLiveProgressTickMs) < 300)
+        if (!force && now - Volatile.Read(ref _lastLiveProgressTickMs) < 250)
             return;
         if (Interlocked.Exchange(ref _liveProgressQueued, 1) != 0 && !force)
             return;
 
         Volatile.Write(ref _lastLiveProgressTickMs, now);
-        DispatcherQueue.TryEnqueue(() =>
+        bool enqueued = DispatcherQueue.TryEnqueue(() =>
         {
             Interlocked.Exchange(ref _liveProgressQueued, 0);
             if (_isClosed || !_isScanning) return;
             ApplyLiveScanProgressUi();
         });
+        if (!enqueued)
+            Interlocked.Exchange(ref _liveProgressQueued, 0);
     }
 
     private void ApplyLiveScanProgressUi()
     {
         int total = _coordinator.CurrentScanTotal;
         int completed = _coordinator.CurrentScanCompleted;
-        if (total > 0)
+        int wpTotal = _coordinator.CurrentWallpaperTotal;
+        int wpCompleted = _coordinator.CurrentWallpaperCompleted;
+
+        if (wpTotal > 0)
+        {
+            ScanProgressBar.IsIndeterminate = false;
+            ScanProgressBar.Maximum = wpTotal;
+            ScanProgressBar.Value = Math.Clamp(wpCompleted, 0, wpTotal);
+        }
+        else if (total > 0)
         {
             ScanProgressBar.IsIndeterminate = false;
             ScanProgressBar.Maximum = total;
@@ -1267,6 +1271,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         AccountAvatarImage.Source = null;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         _coordinator.Clear();
+        _coordinator.Dispose();
         _apiClient.Dispose();
         _windowCts.Dispose();
     }

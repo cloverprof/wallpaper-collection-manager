@@ -791,31 +791,11 @@ internal sealed partial class UsageStatsWindow : Window
         _trackedImages.Clear();
     }
 
-    private void SizeAndCenterWindow()
-    {
-        try
-        {
-            var area = _options.OwnerWindow is { } owner
-                ? DisplayArea.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(WindowNative.GetWindowHandle(owner)), DisplayAreaFallback.Primary)
-                : DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
-
-            uint dpi = GetDpiForWindow(_hwnd);
-            double scale = dpi > 0 ? dpi / 96.0 : 1.0;
-
-            int workW = area.WorkArea.Width;
-            int workH = area.WorkArea.Height;
-            int w = Math.Min((int)(DefaultWidthDip * scale), Math.Max(480, workW - 48));
-            int h = Math.Min((int)(DefaultHeightDip * scale), Math.Max(400, workH - 48));
-            int x = area.WorkArea.X + (workW - w) / 2;
-            int y = area.WorkArea.Y + (workH - h) / 2;
-
-            AppWindow.MoveAndResize(new RectInt32(x, y, w, h));
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException)
-        {
-            AppWindow.Resize(new SizeInt32(DefaultWidthDip, DefaultHeightDip));
-        }
-    }
+    private void SizeAndCenterWindow() =>
+        WindowMaterialHelper.PositionSecondaryWindow(
+            this, _options.OwnerWindow,
+            preferredWidthDip: DefaultWidthDip, preferredHeightDip: DefaultHeightDip,
+            minWidthDip: MinWidthDip, minHeightDip: MinHeightDip);
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
@@ -829,7 +809,4 @@ internal sealed partial class UsageStatsWindow : Window
         ClearTrackedImages();
         _contentHost.Children.Clear();
     }
-
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(nint hwnd);
 }

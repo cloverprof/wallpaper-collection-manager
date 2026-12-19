@@ -96,9 +96,6 @@ public sealed partial class ThemeCropperDialog : Window
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool EnableWindow(nint hwnd, [MarshalAs(UnmanagedType.Bool)] bool enable);
 
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(nint hwnd);
-
     internal ThemeCropperDialog(ThemeCropRequest request)
     {
         _request = request;
@@ -208,13 +205,10 @@ public sealed partial class ThemeCropperDialog : Window
         bar.ButtonPressedBackgroundColor = Color.FromArgb(56, ink.R, ink.G, ink.B);
         // Owned by the main window so it stays above it; the owner is disabled while the cropper is open.
         _ = SetWindowLongPtr(WindowNative.GetWindowHandle(this), -8, _owner);
-        var display = DisplayArea.GetFromWindowId(owner.AppWindow.Id, DisplayAreaFallback.Nearest);
-        var area = display.WorkArea;
-        double scale = Math.Max(1, GetDpiForWindow(_owner) / 96d);
-        int width = (int)Math.Clamp(area.Width * .86, Math.Min(area.Width, 980 * scale), Math.Min(area.Width, 1680 * scale));
-        int height = (int)Math.Clamp(area.Height * .88, Math.Min(area.Height, 660 * scale), Math.Min(area.Height, 1080 * scale));
-        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X + (area.Width - width) / 2,
-            area.Y + (area.Height - height) / 2, width, height), display);
+        WindowMaterialHelper.PositionSecondaryWindow(
+            this, owner,
+            preferredWidthDip: 1280, preferredHeightDip: 820,
+            minWidthDip: 960, minHeightDip: 640);
         EnableWindow(_owner, false);
         try
         {

@@ -17,6 +17,7 @@ internal static class BilibiliHarvestChecks
         RunAiBridgeAndHistoryChecks(check).GetAwaiter().GetResult();
         RunUnlimitedScanLimitChecks(check).GetAwaiter().GetResult();
         RunTask14TimeoutAndRealDataRegressionChecks(check).GetAwaiter().GetResult();
+        RunTask17SpeedConcurrencyAndPipelineOrderChecks(check).GetAwaiter().GetResult();
         Console.WriteLine("Bilibili harvest checks passed.");
     }
 
@@ -1246,6 +1247,349 @@ internal static class BilibiliHarvestChecks
         public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections,
             bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
             Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
+        public bool IsLocallyInstalled(ulong workshopId) => false;
+        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
+    }
+
+    private static async Task RunTask17SpeedConcurrencyAndPipelineOrderChecks(Action<bool, string> check)
+    {
+        const int w = 256, h = 144;
+        byte[] artA = MakeArtwork(w, h, seed: 11);
+        byte[] artC = MakeArtwork(w, h, seed: 33);
+
+        // 1. Instant Non-Wallpaper Pre-Pass (< 5 ms, 0 network calls) + Stage 0 Batch Tier-1 Direct IDs
+        var mixedVideos = new List<BilibiliVideoItem>(208);
+        var batchIdMap = new Dictionary<ulong, WorkshopRemoteItem>();
+        for (int i = 1; i <= 200; i++)
+        {
+            mixedVideos.Add(MakeVideo(7000 + i, $"BV1NONWP{i:D4}", $"周末日常美食 Vlog #{i}", cover: $"mock://nonwp/{i}", desc: "普通生活记录"));
+        }
+        for (int i = 1; i <= 8; i++)
+        {
+            ulong wsId = 3400000000UL + (ulong)i;
+            batchIdMap[wsId] = MakeWorkshopItem(wsId, $"Direct WP #{i}", $"mock://ws/{i}");
+            mixedVideos.Add(MakeVideo(
+                7500 + i,
+                $"BV1DIRWP{i:D4}",
+                $"【4K动态壁纸】直出工坊壁纸 #{i}",
+                cover: $"mock://dir/{i}",
+                desc: $"Wallpaper Engine 链接 https://steamcommunity.com/sharedfiles/filedetails/?id={wsId}"));
+        }
+
+        var prepassBili = new InstrumentedBilibiliClient(mixedVideos, [], []);
+        var prepassGw = new InstrumentedWorkshopGateway([], batchIdMap, []);
+        using var prepassCoord = new BilibiliHarvestCoordinator(prepassBili, prepassGw);
+        var progressMessages = new List<string>();
+        var syncProgress = new SyncProgress<string>(msg =>
+        {
+            lock (progressMessages) progressMessages.Add(msg);
+        });
+
+        var prepassSummary = await prepassCoord.AnalyzeVideosAsync(
+            mixedVideos,
+            new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: true, EnableCoverOcrFallback: true),
+            syncProgress,
+            onItemUpdated: null,
+            CancellationToken.None);
+
+        check(prepassSummary.TotalScanned == 208
+            && prepassSummary.IgnoredNonWallpaperCount == 200
+            && prepassSummary.WallpaperVideosFound == 8
+            && prepassSummary.HighConfidenceTotalCount == 8
+            && prepassCoord.CurrentIgnoredCount == 200
+            && prepassCoord.CurrentWallpaperTotal == 8
+            && prepassCoord.CurrentWallpaperCompleted == 8
+            && prepassBili.DetailCallCount == 0
+            && prepassBili.PinnedCallCount == 0
+            && prepassBili.CoverDownloadCount == 0
+            && prepassGw.SearchCallCount == 0
+            && prepassGw.QueryByIdsCallCount == 1
+            && progressMessages.Any(m => m.Contains("已跳过 200 条普通视频，正在匹配 8 条壁纸视频 (0/8)", StringComparison.Ordinal)),
+            $"Pre-pass skips 200 non-wallpapers with 0 network calls, batch-resolves 8 direct IDs in 1 call with 0 cover downloads (detail={prepassBili.DetailCallCount}, pinned={prepassBili.PinnedCallCount}, cover={prepassBili.CoverDownloadCount}, idCalls={prepassGw.QueryByIdsCallCount})");
+
+        check(prepassCoord.Items.Select(x => x.Video.Aid).SequenceEqual(mixedVideos.Select(v => v.Aid)),
+            "Pre-pass + batch Stage 0 preserves exact deterministic input ordering across all 208 videos");
+
+        // 2. Stage 1 Steam Title Search FIRST -> Early-exit on high-confidence hit (0 Bilibili detail/pinned calls!)
+        // AND Cloud-Link Video WITH matching Steam Wallpaper IS matched cleanly (never falsely dropped!)
+        var stage1Videos = new[]
+        {
+            MakeVideo(8001, "BV1STG1A0001", "【4K动态壁纸】星海灯塔", cover: "mock://art/a", desc: "Wallpaper Engine"),
+            MakeVideo(8002, "BV1STG1B0002", "【4K动态壁纸】云海星辰", cover: "mock://art/a", desc: "夸克网盘自取：https://pan.quark.cn/s/cloudwp888")
+        };
+        var wsStar = MakeWorkshopItem(3500000001UL, "星海灯塔 4K", "mock://art/a");
+        var wsCloudReal = MakeWorkshopItem(3500000002UL, "云海星辰 4K", "mock://art/a");
+        var stage1Bili = new InstrumentedBilibiliClient(
+            stage1Videos,
+            pinnedComments: new() { [8001] = "不应该被拉取", [8002] = "不应该被拉取" },
+            coverBytes: new() { ["mock://art/a"] = Encoding.UTF8.GetBytes("mock://art/a") });
+        var stage1Gw = new InstrumentedWorkshopGateway(
+            searchResponses: new()
+            {
+                ["星海灯塔"] = [wsStar],
+                ["云海星辰"] = [wsCloudReal]
+            },
+            idResponses: new(),
+            decodedImages: new() { ["mock://art/a"] = new(artA, w, h) });
+        using var stage1Coord = new BilibiliHarvestCoordinator(stage1Bili, stage1Gw);
+
+        var stage1Summary = await stage1Coord.AnalyzeVideosAsync(
+            stage1Videos,
+            new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: true, EnableCoverOcrFallback: true),
+            progress: null,
+            onItemUpdated: null,
+            CancellationToken.None);
+
+        check(stage1Summary.HighConfidenceTotalCount == 2
+            && stage1Coord.Items[0].Bucket == BilibiliHarvestBucket.HighConfidence
+            && stage1Coord.Items[1].Bucket == BilibiliHarvestBucket.HighConfidence
+            && stage1Coord.Items[1].SelectedWorkshopIds.SequenceEqual([wsCloudReal.Id])
+            && stage1Bili.DetailCallCount == 0
+            && stage1Bili.PinnedCallCount == 0
+            && stage1Gw.SearchCallCount == 2,
+            $"Stage 1 Steam title search matches both normal and cloud-link videos with 0 Bilibili detail/pinned calls (high={stage1Summary.HighConfidenceTotalCount}, detail={stage1Bili.DetailCallCount}, pinned={stage1Bili.PinnedCallCount})");
+
+        // 3. Ordering verification: Steam Title Search runs BEFORE Bilibili Detail/Pinned on Steam Misses!
+        //    - Video 8101 (FavoriteFolder, empty intro, Steam title miss, pinned comment has Workshop ID) -> Steam search -> Detail -> Pinned -> Resolved!
+        //    - Video 8102 (WatchLater, Quark link, Steam search misses, pinned null) -> Steam search -> Pinned (detail skipped!) -> SuspectedFakeCloudOnly, OCR skipped!
+        var callTrace = new List<string>();
+        int ocrCalls = 0;
+        var stage2Videos = new[]
+        {
+            MakeVideo(8101, "BV1ORD000001", "【4K动态壁纸】未知冷门标题", cover: "mock://art/a", desc: "",
+                sourceKind: BilibiliSourceKind.FavoriteFolder, sourceName: "壁纸收藏", mediaId: 12345),
+            MakeVideo(8102, "BV1ORD000002", "【4K动态壁纸】仅网盘无工坊作品", cover: "mock://art/a",
+                desc: "夸克网盘免费领：https://pan.quark.cn/s/onlycloud999 提取码6666")
+        };
+        var wsPinnedRecovered = MakeWorkshopItem(3600000099UL, "Recovered By Pinned", "mock://art/a");
+        var orderBili = new InstrumentedBilibiliClient(
+            stage2Videos,
+            pinnedComments: new() { [8101] = "工坊ID：3600000099" },
+            coverBytes: new() { ["mock://art/a"] = Encoding.UTF8.GetBytes("mock://art/a") },
+            trace: callTrace);
+        var orderGw = new InstrumentedWorkshopGateway(
+            searchResponses: new() { ["仅网盘无工坊作品"] = [MakeWorkshopItem(3600000008UL, "Unrelated", "mock://art/c")] },
+            idResponses: new() { [wsPinnedRecovered.Id] = wsPinnedRecovered },
+            decodedImages: new()
+            {
+                ["mock://art/a"] = new(artA, w, h),
+                ["mock://art/c"] = new(artC, w, h)
+            },
+            trace: callTrace);
+        using var orderCoord = new BilibiliHarvestCoordinator(
+            orderBili,
+            orderGw,
+            rules: null,
+            coverOcrAsync: (_, _) => { Interlocked.Increment(ref ocrCalls); return Task.FromResult<string?>(null); })
+        {
+            MaxVideoConcurrency = 1 // Deterministic trace ordering per video
+        };
+
+        var orderSummary = await orderCoord.AnalyzeVideosAsync(
+            stage2Videos,
+            new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: true, EnableCoverOcrFallback: true),
+            progress: null,
+            onItemUpdated: null,
+            CancellationToken.None);
+
+        int idxSearch1 = callTrace.FindIndex(t => t == "search:未知冷门标题");
+        int idxDetail1 = callTrace.FindIndex(t => t == "detail:BV1ORD000001");
+        int idxPinned1 = callTrace.FindIndex(t => t == "pinned:8101");
+        int idxSearch2 = callTrace.FindIndex(t => t == "search:仅网盘无工坊作品");
+        int idxDetail2 = callTrace.FindIndex(t => t == "detail:BV1ORD000002");
+        int idxPinned2 = callTrace.FindIndex(t => t == "pinned:8102");
+
+        check(orderSummary.HighConfidenceTotalCount == 1
+            && orderSummary.SuspectedFakeCloudOnlyCount == 1
+            && orderCoord.Items[0].Bucket == BilibiliHarvestBucket.HighConfidence
+            && orderCoord.Items[0].MatchedTier == BilibiliMatchTier.Tier1DirectId
+            && orderCoord.Items[1].Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly
+            && idxSearch1 >= 0 && idxDetail1 > idxSearch1 && idxPinned1 > idxDetail1
+            && idxSearch2 >= 0 && idxDetail2 == -1 && idxPinned2 > idxSearch2
+            && ocrCalls == 0,
+            $"Steam search runs strictly before Bilibili detail/pinned; WatchLater cloud-link skips detail & OCR (trace: {string.Join(" -> ", callTrace)}, ocr={ocrCalls})");
+
+        // 4. Concurrent 4-way pipeline speedup + deterministic input ordering + thread-safe counts (16 slow videos x 50ms)
+        var slowVideos = Enumerable.Range(1, 16)
+            .Select(i => MakeVideo(9000 + i, $"BV1FAST{i:D5}", $"【4K动态壁纸】并发压测壁纸{i:D2}", cover: "mock://art/a", desc: "Wallpaper Engine"))
+            .ToArray();
+        var slowSearchResponses = new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>();
+        for (int i = 1; i <= 16; i++)
+        {
+            slowSearchResponses[$"并发压测壁纸{i:D2}"] = [MakeWorkshopItem(3700000000UL + (ulong)i, $"并发压测壁纸{i:D2}", "mock://art/a")];
+        }
+        var slowCoverBytes = new Dictionary<string, byte[]> { ["mock://art/a"] = Encoding.UTF8.GetBytes("mock://art/a") };
+        var slowDecoded = new Dictionary<string, DecodedImageBuffer> { ["mock://art/a"] = new(artA, w, h) };
+
+        // Baseline: sequential (MaxVideoConcurrency = 1)
+        using var seqCoord = new BilibiliHarvestCoordinator(
+            new InstrumentedBilibiliClient(slowVideos, [], slowCoverBytes),
+            new InstrumentedWorkshopGateway(slowSearchResponses, [], slowDecoded, searchDelayMs: 50))
+        {
+            MaxVideoConcurrency = 1
+        };
+        var swSeq = System.Diagnostics.Stopwatch.StartNew();
+        var seqSummary = await seqCoord.AnalyzeVideosAsync(
+            slowVideos,
+            new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: true, EnableCoverOcrFallback: false),
+            progress: null, onItemUpdated: null, CancellationToken.None);
+        swSeq.Stop();
+
+        // Concurrent: 4-way pipeline (default MaxVideoConcurrency = 4)
+        var concBili = new InstrumentedBilibiliClient(slowVideos, [], slowCoverBytes);
+        var concGw = new InstrumentedWorkshopGateway(slowSearchResponses, [], slowDecoded, searchDelayMs: 50);
+        using var concCoord = new BilibiliHarvestCoordinator(concBili, concGw);
+        int callbackCount = 0;
+        var swConc = System.Diagnostics.Stopwatch.StartNew();
+        var concSummary = await concCoord.AnalyzeVideosAsync(
+            slowVideos,
+            new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: true, EnableCoverOcrFallback: false),
+            progress: null,
+            onItemUpdated: _ => callbackCount++,
+            CancellationToken.None);
+        swConc.Stop();
+
+        double speedup = swSeq.Elapsed.TotalMilliseconds / Math.Max(1.0, swConc.Elapsed.TotalMilliseconds);
+        check(seqSummary.HighConfidenceTotalCount == 16
+            && concSummary.TotalScanned == 16
+            && concSummary.HighConfidenceTotalCount == 16
+            && concCoord.CurrentScanCompleted == 16
+            && concCoord.CurrentWallpaperCompleted == 16
+            && callbackCount == 16
+            && concBili.DetailCallCount == 0
+            && concBili.PinnedCallCount == 0
+            && concCoord.Items.Select(x => x.Video.Aid).SequenceEqual(slowVideos.Select(v => v.Aid))
+            && speedup >= 2.2,
+            $"4-way concurrent pipeline beats sequential cleanly while preserving exact order & thread-safe counts (seq={swSeq.ElapsedMilliseconds}ms, conc={swConc.ElapsedMilliseconds}ms, speedup={speedup:F2}x, maxInFlight={concGw.MaxConcurrentSearches})");
+
+        Console.WriteLine($"Bilibili Task 17 concurrency benchmark: sequential={swSeq.ElapsedMilliseconds}ms vs 4-way concurrent={swConc.ElapsedMilliseconds}ms ({speedup:F2}x speedup, peakInFlight={concGw.MaxConcurrentSearches}).");
+    }
+
+    private sealed class SyncProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
+    }
+
+    private sealed class InstrumentedBilibiliClient(
+        IReadOnlyList<BilibiliVideoItem> watchLater,
+        Dictionary<long, string> pinnedComments,
+        Dictionary<string, byte[]> coverBytes,
+        List<string>? trace = null) : IBilibiliApiClient
+    {
+        private int _detailCalls;
+        private int _pinnedCalls;
+        private int _coverDownloads;
+
+        public int DetailCallCount => Volatile.Read(ref _detailCalls);
+        public int PinnedCallCount => Volatile.Read(ref _pinnedCalls);
+        public int CoverDownloadCount => Volatile.Read(ref _coverDownloads);
+
+        public bool HasSavedSession => true;
+        public bool IsLoggedIn => true;
+        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) => throw new NotSupportedException();
+        public void Logout() { }
+        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) => Task.FromResult(new BilibiliAccountInfo(1, "Mock", "", true));
+        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) => Task.FromResult(watchLater);
+        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) => Task.FromResult<IReadOnlyList<BilibiliFavoriteFolder>>([]);
+        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) => Task.FromResult(new BilibiliFavoritePage([], false, 0));
+
+        public Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _detailCalls);
+            if (trace is not null) lock (trace) trace.Add($"detail:{bvid}");
+            var v = watchLater.FirstOrDefault(x => x.Bvid == bvid);
+            return Task.FromResult(v is null ? null : new BilibiliVideoDetail(v.Aid, v.Bvid, v.Title, v.Description, v.CoverUrl, v.CategoryName, v.OwnerName, v.OwnerMid, v.DurationSeconds, v.Tags));
+        }
+
+        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _pinnedCalls);
+            if (trace is not null) lock (trace) trace.Add($"pinned:{aid}");
+            return Task.FromResult(pinnedComments.TryGetValue(aid, out var text) ? text : null);
+        }
+
+        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _coverDownloads);
+            if (trace is not null) lock (trace) trace.Add($"cover:{coverUrl}");
+            return Task.FromResult(coverBytes.TryGetValue(coverUrl, out var bytes) ? bytes : null);
+        }
+
+        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct) => Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
+        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) => Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
+    }
+
+    private sealed class InstrumentedWorkshopGateway(
+        Dictionary<string, IReadOnlyList<WorkshopRemoteItem>> searchResponses,
+        Dictionary<ulong, WorkshopRemoteItem> idResponses,
+        Dictionary<string, DecodedImageBuffer> decodedImages,
+        List<string>? trace = null,
+        int searchDelayMs = 0) : IWorkshopSearchGateway
+    {
+        private int _searchCalls;
+        private int _queryByIdsCalls;
+        private int _inFlightSearches;
+        private int _maxConcurrentSearches;
+
+        public int SearchCallCount => Volatile.Read(ref _searchCalls);
+        public int QueryByIdsCallCount => Volatile.Read(ref _queryByIdsCalls);
+        public int MaxConcurrentSearches => Volatile.Read(ref _maxConcurrentSearches);
+
+        public async Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag,
+            WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _searchCalls);
+            if (trace is not null) lock (trace) trace.Add($"search:{query}");
+            int active = Interlocked.Increment(ref _inFlightSearches);
+            int prevMax;
+            do
+            {
+                prevMax = Volatile.Read(ref _maxConcurrentSearches);
+                if (active <= prevMax) break;
+            } while (Interlocked.CompareExchange(ref _maxConcurrentSearches, active, prevMax) != prevMax);
+
+            try
+            {
+                if (searchDelayMs > 0)
+                    await Task.Delay(searchDelayMs, ct);
+                var items = searchResponses.TryGetValue(query, out var list) ? list : [];
+                return new WorkshopSearchPage(items, (uint)items.Count, page);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _inFlightSearches);
+            }
+        }
+
+        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections,
+            IProgress<string>? progress, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _queryByIdsCalls);
+            if (trace is not null) lock (trace) trace.Add($"queryIds:{ids.Count}");
+            var found = new List<WorkshopRemoteItem>();
+            var missing = new List<ulong>();
+            foreach (ulong id in ids.Distinct())
+            {
+                if (idResponses.TryGetValue(id, out var item)) found.Add(item);
+                else missing.Add(id);
+            }
+            return Task.FromResult(new WorkshopDetailsLookupResult(found, missing.ToArray(), 0));
+        }
+
+        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) =>
+            Task.FromResult<byte[]?>(decodedImages.ContainsKey(previewUrl) ? Encoding.UTF8.GetBytes(previewUrl) : null);
+
+        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct)
+        {
+            string key = Encoding.UTF8.GetString(encodedBytes);
+            return Task.FromResult(decodedImages.TryGetValue(key, out var img) ? img : null);
+        }
+
+        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections,
+            bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
+            Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
+
         public bool IsLocallyInstalled(ulong workshopId) => false;
         public string? GetCachedAuthorName(ulong ownerSteamId) => null;
     }

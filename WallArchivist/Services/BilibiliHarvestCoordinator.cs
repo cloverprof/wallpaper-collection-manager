@@ -84,9 +84,25 @@ internal sealed record BilibiliHarvestExecutionResult(
     IReadOnlyList<BilibiliCleanupHistoryEntry> RecordedHistory,
     string[] Errors);
 
-internal sealed class BilibiliHarvestCoordinator
+internal sealed class BilibiliHarvestCoordinator : IDisposable
 {
     private const uint WallpaperEngineAppId = 431960u;
+    private const int DefaultVideoConcurrency = 4;
+    private const int PreviewDownloadConcurrency = 8;
+    private const int MaxCachedByteEntries = 256;
+    private const int MaxCachedSearchEntries = 512;
+    private const int MaxCachedProfileEntries = 1024;
+    private const float Tier2EarlyStopVisualThreshold = 0.75f;
+    private const float Tier3SkipVisualThreshold = 0.72f;
+    private const float Tier4OcrTriggerMaxVisual = 0.50f;
+    private const float PlausibleCandidateVisualThreshold = 0.45f;
+
+    private readonly record struct PreclassifiedVideo(
+        int Index,
+        BilibiliVideoItem Video,
+        BilibiliVideoClassification PrelimClass,
+        DirectWorkshopIdExtraction InitialDirectIds,
+        BilibiliFakeShareAssessment InitialFake);
 
     private readonly IBilibiliApiClient _biliClient;
     private readonly IWorkshopSearchGateway _workshopGateway;
@@ -95,6 +111,7 @@ internal sealed class BilibiliHarvestCoordinator
     private readonly BilibiliHarvestHistoryStore _historyStore;
 
     private readonly object _itemsSync = new();
+    private readonly object _callbackSync = new();
     private readonly List<BilibiliHarvestItem> _items = [];
     private readonly ConcurrentDictionary<string, IReadOnlyList<WorkshopRemoteItem>> _searchCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<ulong, WorkshopRemoteItem?> _idCache = new();
@@ -102,15 +119,20 @@ internal sealed class BilibiliHarvestCoordinator
     private readonly ConcurrentDictionary<string, byte[]?> _coverBytesCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<ulong, CoverVisualProfile?> _previewProfileCache = new();
     private readonly ConcurrentDictionary<ulong, byte[]?> _previewBytesCache = new();
-    private readonly SemaphoreSlim _previewGate = new(6);
-    private readonly HashSet<ulong> _subscribedThisSession = [];
+    private readonly SemaphoreSlim _previewGate = new(PreviewDownloadConcurrency);
+    private readonly ConcurrentDictionary<ulong, byte> _subscribedThisSession = new();
 
-    private WorkshopCandidateFilter _activeFilter = WorkshopCandidateFilter.Default;
+    private volatile WorkshopCandidateFilter _activeFilter = WorkshopCandidateFilter.Default;
     private bool _lastScanWasDryRun;
     private volatile int _currentScanTotal;
     private volatile int _currentScanCompleted;
+    private volatile int _currentWallpaperTotal;
+    private volatile int _currentWallpaperCompleted;
+    private volatile int _currentIgnoredCount;
+    private int _disposed;
 
     internal TimeSpan NetworkStepTimeout { get; set; } = TimeSpan.FromSeconds(12);
+    internal int MaxVideoConcurrency { get; set; } = DefaultVideoConcurrency;
 
     public BilibiliHarvestCoordinator(
         IBilibiliApiClient biliClient,
@@ -126,16 +148,29 @@ internal sealed class BilibiliHarvestCoordinator
         _historyStore = historyStore ?? new BilibiliHarvestHistoryStore();
     }
 
-    public IReadOnlyList<BilibiliHarvestItem> Items => _items;
+    public IReadOnlyList<BilibiliHarvestItem> Items
+    {
+        get
+        {
+            lock (_itemsSync) return _items.ToArray();
+        }
+    }
     public WorkshopCandidateFilter ActiveFilter => _activeFilter;
     public BilibiliHarvestHistoryStore HistoryStore => _historyStore;
     public int CurrentScanTotal => _currentScanTotal;
     public int CurrentScanCompleted => _currentScanCompleted;
+    public int CurrentWallpaperTotal => _currentWallpaperTotal;
+    public int CurrentWallpaperCompleted => _currentWallpaperCompleted;
+    public int CurrentIgnoredCount => _currentIgnoredCount;
 
     public bool TryGetCachedPreviewBytes(ulong workshopId, out byte[]? bytes) =>
         _previewBytesCache.TryGetValue(workshopId, out bytes);
 
-    private const int MaxCachedByteEntries = 256;
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _previewGate.Dispose();
+    }
 
     public void Clear()
     {
@@ -148,12 +183,17 @@ internal sealed class BilibiliHarvestCoordinator
         _nonWallpaperAppIds.Clear();
         _currentScanTotal = 0;
         _currentScanCompleted = 0;
+        _currentWallpaperTotal = 0;
+        _currentWallpaperCompleted = 0;
+        _currentIgnoredCount = 0;
     }
 
     public void SetCandidateFilter(WorkshopCandidateFilter? filter)
     {
         _activeFilter = filter ?? WorkshopCandidateFilter.Default;
-        foreach (var item in _items)
+        BilibiliHarvestItem[] snapshot;
+        lock (_itemsSync) snapshot = _items.ToArray();
+        foreach (var item in snapshot)
         {
             if (item.SelectedWorkshopIds.Count == 0) continue;
             item.SelectedWorkshopIds.RemoveAll(id =>
@@ -204,7 +244,9 @@ internal sealed class BilibiliHarvestCoordinator
             return 0;
 
         int updated = 0;
-        foreach (var item in _items)
+        BilibiliHarvestItem[] snapshot;
+        lock (_itemsSync) snapshot = _items.ToArray();
+        foreach (var item in snapshot)
         {
             if (item.Bucket != bucket || !item.CanCleanOnBilibili) continue;
             item.ShouldCleanup = enabled;
@@ -317,7 +359,7 @@ internal sealed class BilibiliHarvestCoordinator
     }
 
     public string ExportAnalysisReportJson(bool? isDryRunOverride = null) =>
-        BilibiliAiBridge.ExportAnalysisReportJson(BuildSummary(isDryRunOverride), _items);
+        BilibiliAiBridge.ExportAnalysisReportJson(BuildSummary(isDryRunOverride), Items);
 
     public async Task<BilibiliHarvestAnalysisSummary> AnalyzeVideosAsync(
         IReadOnlyList<BilibiliVideoItem> videos,
@@ -332,19 +374,133 @@ internal sealed class BilibiliHarvestCoordinator
             _activeFilter = options.CandidateFilter;
         _lastScanWasDryRun = options.IsDryRun;
 
-        lock (_itemsSync) _items.Clear();
         int total = videos.Count;
-        _currentScanTotal = total;
-        _currentScanCompleted = 0;
+        var resultSlots = new BilibiliHarvestItem?[total];
+        var wallpaperCandidates = new List<PreclassifiedVideo>();
+        var batchDirectIds = new List<ulong>();
+        var batchDirectIdSeen = new HashSet<ulong>();
+        BilibiliHarvestItem? lastIgnoredItem = null;
+        int ignoredCount = 0;
+
+        // Instant Pre-Pass (< 5 ms): classify all videos in memory and skip non-wallpaper videos with zero network calls.
         for (int i = 0; i < total; i++)
         {
             ct.ThrowIfCancellationRequested();
             var video = videos[i];
-            progress?.Report($"正在分析 ({i + 1}/{total})：{TruncateLabel(video.Title, 28)}");
-            var item = await AnalyzeSingleVideoAsync(video, aiHint: null, options, ct);
-            lock (_itemsSync) _items.Add(item);
-            _currentScanCompleted = i + 1;
-            onItemUpdated?.Invoke(item);
+            var prelimClass = BilibiliHarvestMatcher.ClassifyVideoSource(video);
+            if (prelimClass == BilibiliVideoClassification.IgnoredNonWallpaper)
+            {
+                var ignoredItem = CreateIgnoredHarvestItem(video);
+                resultSlots[i] = ignoredItem;
+                lastIgnoredItem = ignoredItem;
+                ignoredCount++;
+                continue;
+            }
+
+            var initialDirectIds = BilibiliHarvestMatcher.ExtractDirectWorkshopIds(video);
+            var initialFake = BilibiliHarvestMatcher.DetectFakeOrCloudShare(video);
+            wallpaperCandidates.Add(new PreclassifiedVideo(i, video, prelimClass, initialDirectIds, initialFake));
+
+            foreach (ulong id in initialDirectIds.AllIds)
+            {
+                if (id > 0 && !_idCache.ContainsKey(id) && batchDirectIdSeen.Add(id))
+                    batchDirectIds.Add(id);
+            }
+        }
+
+        int wpCount = wallpaperCandidates.Count;
+        _currentScanTotal = total;
+        _currentIgnoredCount = ignoredCount;
+        _currentWallpaperTotal = wpCount;
+        _currentWallpaperCompleted = 0;
+        _currentScanCompleted = ignoredCount;
+
+        lock (_itemsSync)
+        {
+            _items.Clear();
+            if (ignoredCount > 0)
+            {
+                for (int i = 0; i < total; i++)
+                {
+                    if (resultSlots[i] is { } pre)
+                        _items.Add(pre);
+                }
+            }
+        }
+
+        if (wpCount == 0)
+        {
+            if (ignoredCount > 0)
+            {
+                progress?.Report($"已跳过 {ignoredCount} 条普通视频，未发现壁纸视频。");
+                if (lastIgnoredItem is not null)
+                    onItemUpdated?.Invoke(lastIgnoredItem);
+            }
+            return BuildSummary(options.IsDryRun);
+        }
+
+        if (ignoredCount > 0)
+        {
+            progress?.Report($"已跳过 {ignoredCount} 条普通视频，正在匹配 {wpCount} 条壁纸视频 (0/{wpCount})…");
+            if (lastIgnoredItem is not null)
+                onItemUpdated?.Invoke(lastIgnoredItem);
+        }
+        else
+        {
+            progress?.Report($"正在匹配 {wpCount} 条壁纸视频 (0/{wpCount})…");
+        }
+
+        // Batch Tier-1 Direct ID resolution: resolve all known description Workshop IDs in ONE single QueryByIdsAsync call!
+        if (batchDirectIds.Count > 0)
+        {
+            await QueryIdsWithCacheAsync(batchDirectIds, expandCollections: true, ct);
+        }
+
+        int degree = Math.Clamp(MaxVideoConcurrency, 1, 8);
+        var parallelOptions = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = degree,
+            CancellationToken = ct
+        };
+
+        try
+        {
+            await Parallel.ForEachAsync(wallpaperCandidates, parallelOptions, async (entry, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                var item = await AnalyzeSingleVideoAsync(entry.Video, aiHint: null, options, token, entry);
+
+                lock (_callbackSync)
+                {
+                    token.ThrowIfCancellationRequested();
+                    lock (_itemsSync)
+                    {
+                        resultSlots[entry.Index] = item;
+                        _items.Add(item);
+                    }
+                    int doneWp = Interlocked.Increment(ref _currentWallpaperCompleted);
+                    Interlocked.Increment(ref _currentScanCompleted);
+
+                    string statusText = ignoredCount > 0
+                        ? $"已跳过 {ignoredCount} 条普通视频，正在匹配 {wpCount} 条壁纸视频 ({doneWp}/{wpCount})：{TruncateLabel(entry.Video.Title, 24)}"
+                        : $"正在匹配壁纸视频 ({doneWp}/{wpCount})：{TruncateLabel(entry.Video.Title, 28)}";
+                    progress?.Report(statusText);
+                    onItemUpdated?.Invoke(item);
+                }
+            });
+        }
+        finally
+        {
+            // Restore exact deterministic original video ordering in _items (even if canceled mid-scan)
+            lock (_itemsSync)
+            {
+                _items.Clear();
+                for (int i = 0; i < total; i++)
+                {
+                    if (resultSlots[i] is { } completed)
+                        _items.Add(completed);
+                }
+            }
         }
 
         return BuildSummary(options.IsDryRun);
@@ -367,16 +523,26 @@ internal sealed class BilibiliHarvestCoordinator
         _lastScanWasDryRun = options.IsDryRun;
 
         var imported = BilibiliAiBridge.ImportAiHarvestJson(rawJsonOrClipboard);
+        int total = imported.Entries.Count;
+        var resultSlots = new BilibiliHarvestItem?[total];
+
         lock (_itemsSync) _items.Clear();
-        _currentScanTotal = imported.Entries.Count;
+        _currentScanTotal = total;
         _currentScanCompleted = 0;
+        _currentWallpaperTotal = total;
+        _currentWallpaperCompleted = 0;
+        _currentIgnoredCount = 0;
 
-        for (int i = 0; i < imported.Entries.Count; i++)
+        if (total == 0)
+            return (imported, BuildSummary(options.IsDryRun));
+
+        var batchDirectIds = new List<ulong>();
+        var batchDirectIdSeen = new HashSet<ulong>();
+        var indexedEntries = new (int Index, BilibiliAiHarvestEntry Entry, BilibiliVideoItem Video)[total];
+
+        for (int i = 0; i < total; i++)
         {
-            ct.ThrowIfCancellationRequested();
             var entry = imported.Entries[i];
-            progress?.Report($"正在核验 AI 导入条目 ({i + 1}/{imported.Entries.Count})：{TruncateLabel(entry.Title, 28)}");
-
             var video = new BilibiliVideoItem(
                 Aid: entry.Aid,
                 Bvid: entry.Bvid,
@@ -393,10 +559,63 @@ internal sealed class BilibiliHarvestCoordinator
                 SourceName: entry.SourceName,
                 FavoriteMediaId: entry.MediaId);
 
-            var item = await AnalyzeSingleVideoAsync(video, aiHint: entry, options, ct);
-            lock (_itemsSync) _items.Add(item);
-            _currentScanCompleted = i + 1;
-            onItemUpdated?.Invoke(item);
+            indexedEntries[i] = (i, entry, video);
+
+            foreach (ulong id in entry.WorkshopIds)
+            {
+                if (id > 0 && !_idCache.ContainsKey(id) && batchDirectIdSeen.Add(id))
+                    batchDirectIds.Add(id);
+            }
+            foreach (ulong id in BilibiliHarvestMatcher.ExtractDirectWorkshopIds(video).AllIds)
+            {
+                if (id > 0 && !_idCache.ContainsKey(id) && batchDirectIdSeen.Add(id))
+                    batchDirectIds.Add(id);
+            }
+        }
+
+        if (batchDirectIds.Count > 0)
+            await QueryIdsWithCacheAsync(batchDirectIds, expandCollections: true, ct);
+
+        int degree = Math.Clamp(MaxVideoConcurrency, 1, 8);
+        var parallelOptions = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = degree,
+            CancellationToken = ct
+        };
+
+        try
+        {
+            await Parallel.ForEachAsync(indexedEntries, parallelOptions, async (row, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                var item = await AnalyzeSingleVideoAsync(row.Video, aiHint: row.Entry, options, token);
+
+                lock (_callbackSync)
+                {
+                    token.ThrowIfCancellationRequested();
+                    lock (_itemsSync)
+                    {
+                        resultSlots[row.Index] = item;
+                        _items.Add(item);
+                    }
+                    int done = Interlocked.Increment(ref _currentScanCompleted);
+                    Interlocked.Increment(ref _currentWallpaperCompleted);
+                    progress?.Report($"正在核验 AI 导入条目 ({done}/{total})：{TruncateLabel(row.Entry.Title, 28)}");
+                    onItemUpdated?.Invoke(item);
+                }
+            });
+        }
+        finally
+        {
+            lock (_itemsSync)
+            {
+                _items.Clear();
+                for (int i = 0; i < total; i++)
+                {
+                    if (resultSlots[i] is { } completed)
+                        _items.Add(completed);
+                }
+            }
         }
 
         return (imported, BuildSummary(options.IsDryRun));
@@ -463,13 +682,18 @@ internal sealed class BilibiliHarvestCoordinator
         ApplyDefaultSelections(item, directResolved);
     }
 
-    public IReadOnlyList<BilibiliVideoItem> GetPendingVideosForAiExport() =>
-        _items
-            .Where(i => i.Bucket is BilibiliHarvestBucket.NeedsReview
-                or BilibiliHarvestBucket.Unmatched
-                or BilibiliHarvestBucket.SuspectedCompilation)
-            .Select(i => i.Video)
-            .ToArray();
+    public IReadOnlyList<BilibiliVideoItem> GetPendingVideosForAiExport()
+    {
+        lock (_itemsSync)
+        {
+            return _items
+                .Where(i => i.Bucket is BilibiliHarvestBucket.NeedsReview
+                    or BilibiliHarvestBucket.Unmatched
+                    or BilibiliHarvestBucket.SuspectedCompilation)
+                .Select(i => i.Video)
+                .ToArray();
+        }
+    }
 
     public BilibiliHarvestAnalysisSummary BuildSummary(bool? isDryRunOverride = null)
     {
@@ -518,7 +742,7 @@ internal sealed class BilibiliHarvestCoordinator
                 {
                     var cand = item.Candidates.FirstOrDefault(c => c.Item.Id == id)?.Item;
                     if (cand is not null && (IsOwned(cand) || !_activeFilter.Allows(cand))) continue;
-                    if (_workshopGateway.IsLocallyInstalled(id) || _subscribedThisSession.Contains(id)) continue;
+                    if (_workshopGateway.IsLocallyInstalled(id) || _subscribedThisSession.ContainsKey(id)) continue;
                     uniqueSubIds.Add(id);
                     anyEligible = true;
                 }
@@ -565,6 +789,9 @@ internal sealed class BilibiliHarvestCoordinator
             new HashSet<ulong>(),
             new HashSet<ulong>());
 
+        BilibiliHarvestItem[] snapshot;
+        lock (_itemsSync) snapshot = _items.ToArray();
+
         // Hard Dry-Run zero-mutation guarantee: NEVER subscribes on Steam and NEVER deletes on Bilibili!
         if (execOptions.IsDryRun)
         {
@@ -574,7 +801,7 @@ internal sealed class BilibiliHarvestCoordinator
                 CleanedWatchLaterCount: 0,
                 CleanedFavoriteCount: 0,
                 CleanupFailedCount: 0,
-                SkippedCleanupCount: _items.Count(i => i.ShouldCleanup),
+                SkippedCleanupCount: snapshot.Count(i => i.ShouldCleanup),
                 RecordedHistory: [],
                 Errors: []);
         }
@@ -584,7 +811,7 @@ internal sealed class BilibiliHarvestCoordinator
         // 1. Collect deduplicated eligible Workshop IDs for subscription (never IgnoredNonWallpaper or SuspectedFakeCloudOnly)
         var idsToSubscribe = new List<ulong>();
         var idSeen = new HashSet<ulong>();
-        foreach (var item in _items)
+        foreach (var item in snapshot)
         {
             if (item.Bucket is BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
                 continue;
@@ -595,7 +822,7 @@ internal sealed class BilibiliHarvestCoordinator
             {
                 var cand = item.Candidates.FirstOrDefault(c => c.Item.Id == id)?.Item;
                 if (cand is not null && (IsOwned(cand) || !_activeFilter.Allows(cand))) continue;
-                if (_workshopGateway.IsLocallyInstalled(id) || _subscribedThisSession.Contains(id)) continue;
+                if (_workshopGateway.IsLocallyInstalled(id) || _subscribedThisSession.ContainsKey(id)) continue;
                 if (idSeen.Add(id))
                     idsToSubscribe.Add(id);
             }
@@ -613,14 +840,14 @@ internal sealed class BilibiliHarvestCoordinator
                 ct);
 
             foreach (ulong id in subResult.Succeeded.Concat(subResult.AlreadySubscribed).Concat(subResult.DownloadTriggered))
-                _subscribedThisSession.Add(id);
+                _subscribedThisSession[id] = 1;
         }
 
         // Mark items whose selected Workshop IDs are now all subscribed/owned
-        foreach (var item in _items)
+        foreach (var item in snapshot)
         {
             if (item.ShouldSubscribe && item.SelectedWorkshopIds.Count > 0
-                && item.SelectedWorkshopIds.All(id => _subscribedThisSession.Contains(id) || _workshopGateway.IsLocallyInstalled(id)))
+                && item.SelectedWorkshopIds.All(id => _subscribedThisSession.ContainsKey(id) || _workshopGateway.IsLocallyInstalled(id)))
             {
                 item.SubscribedInSession = true;
             }
@@ -633,7 +860,7 @@ internal sealed class BilibiliHarvestCoordinator
         int skippedCleanup = 0;
         var historyBatch = new List<BilibiliCleanupHistoryEntry>();
 
-        foreach (var item in _items)
+        foreach (var item in snapshot)
         {
             ct.ThrowIfCancellationRequested();
             if (!item.ShouldCleanup) continue;
@@ -748,11 +975,115 @@ internal sealed class BilibiliHarvestCoordinator
             Errors: errors.ToArray());
     }
 
+    private static BilibiliHarvestItem CreateIgnoredHarvestItem(BilibiliVideoItem video)
+    {
+        string rawTitle = video.Title ?? "";
+        return new BilibiliHarvestItem
+        {
+            Key = !string.IsNullOrWhiteSpace(video.Bvid) ? video.Bvid : $"av{video.Aid}",
+            Video = video,
+            SourceClassification = BilibiliVideoClassification.IgnoredNonWallpaper,
+            Bucket = BilibiliHarvestBucket.IgnoredNonWallpaper,
+            CleanedTitle = new BilibiliCleanedTitle(rawTitle, rawTitle, [], []),
+            StatusNote = "普通非壁纸视频，已自动忽略且永不清理"
+        };
+    }
+
+    private static DirectWorkshopIdExtraction MergeAiDirectIds(
+        DirectWorkshopIdExtraction extracted,
+        BilibiliAiHarvestEntry? aiHint)
+    {
+        if (aiHint is not { WorkshopIds.Length: > 0 })
+            return extracted;
+        var mergedExplicit = extracted.ExplicitIds.Concat(aiHint.WorkshopIds).Distinct().ToArray();
+        return new DirectWorkshopIdExtraction(mergedExplicit, extracted.ContextualBareIds, HasExplicitId: true);
+    }
+
+    private static BilibiliFakeShareAssessment MergeAiFakeShare(
+        BilibiliFakeShareAssessment detected,
+        BilibiliAiHarvestEntry? aiHint)
+    {
+        if (aiHint is null || (!aiHint.IsFakeShare && aiHint.CloudLinks.Length == 0))
+            return detected;
+        var mergedLinks = detected.CloudLinks.Concat(aiHint.CloudLinks).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var mergedKws = detected.MatchedKeywords.ToList();
+        if (aiHint.IsFakeShare && mergedKws.Count == 0 && mergedLinks.Length == 0)
+            mergedKws.Add("AI 标记为非工坊来源");
+        return new BilibiliFakeShareAssessment(
+            HasCloudBait: true,
+            CloudLinks: mergedLinks,
+            MatchedKeywords: mergedKws.ToArray(),
+            Reason: detected.Reason ?? "AI 检测到网盘引流或非创意工坊分享");
+    }
+
+    internal static bool ShouldFetchVideoDetail(
+        BilibiliVideoItem video,
+        DirectWorkshopIdExtraction directIds,
+        BilibiliFakeShareAssessment fakeAssessment,
+        BilibiliHarvestOptions options)
+    {
+        if (!options.FetchDetailsAndPinnedComments || string.IsNullOrWhiteSpace(video.Bvid))
+            return false;
+
+        // Already have an explicit Steam Workshop URL/ID -> no detail fetch needed
+        if (directIds.HasExplicitId)
+            return false;
+
+        // Clear cloud-drive link already present in desc with no Workshop ID -> skip redundant detail call
+        if (fakeAssessment.HasCloudBait && fakeAssessment.CloudLinks.Length > 0 && directIds.AllIds.Length == 0)
+            return false;
+
+        // Watch Later (/x/v2/history/toview/web) already returns the full description.
+        // Only fetch /view/detail when description is empty or very short (< 20 chars) so tags/full desc can help on Steam misses.
+        if (video.SourceKind == BilibiliSourceKind.WatchLater)
+            return (video.Description ?? "").Trim().Length < 20;
+
+        // Favorite folders often return truncated/empty intro; fetch detail on Steam misses.
+        return true;
+    }
+
+    internal static bool ShouldFetchPinnedComment(
+        BilibiliVideoItem video,
+        DirectWorkshopIdExtraction directIds,
+        BilibiliHarvestOptions options)
+    {
+        if (!options.FetchDetailsAndPinnedComments || video.Aid <= 0 || !string.IsNullOrWhiteSpace(video.PinnedComment))
+            return false;
+
+        // Explicit Workshop ID already available -> skip pinned comment
+        if (directIds.HasExplicitId)
+            return false;
+
+        return true;
+    }
+
+    private static int CountPlausibleCandidates(IReadOnlyList<RankedCandidateResult> rankedCandidates)
+    {
+        int count = 0;
+        for (int i = 0; i < rankedCandidates.Count; i++)
+        {
+            if ((rankedCandidates[i].VisualScore ?? 0f) >= PlausibleCandidateVisualThreshold
+                || rankedCandidates[i].PassedSimilarMatcher)
+            {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static bool IsShortCleanTitle(string cleanedQuery)
+    {
+        string s = (cleanedQuery ?? "").Trim();
+        return s.Length is >= 2 and <= 14
+            && s.IndexOfAny([' ', '\t', '-', '_', '/', '|', '·', '—']) < 0;
+    }
+
     private async Task<BilibiliHarvestItem> AnalyzeSingleVideoAsync(
         BilibiliVideoItem initialVideo,
         BilibiliAiHarvestEntry? aiHint,
         BilibiliHarvestOptions options,
-        CancellationToken ct)
+        CancellationToken ct,
+        PreclassifiedVideo? preclassified = null)
     {
         var item = new BilibiliHarvestItem
         {
@@ -765,23 +1096,216 @@ internal sealed class BilibiliHarvestCoordinator
 
         try
         {
-            // Step 1: Preliminary classification before making extra detail/comment requests
+            // Preliminary classification (reuses pre-pass result when available)
             var prelimClass = aiHint is not null
                 ? BilibiliVideoClassification.GenuineSingleWallpaper
-                : BilibiliHarvestMatcher.ClassifyVideoSource(initialVideo);
+                : (preclassified?.PrelimClass ?? BilibiliHarvestMatcher.ClassifyVideoSource(initialVideo));
 
             if (prelimClass == BilibiliVideoClassification.IgnoredNonWallpaper)
+                return CreateIgnoredHarvestItem(initialVideo);
+
+            var enriched = initialVideo;
+            var directIds = MergeAiDirectIds(
+                preclassified?.InitialDirectIds ?? BilibiliHarvestMatcher.ExtractDirectWorkshopIds(enriched),
+                aiHint);
+            item.DirectIds = directIds;
+
+            var fakeAssessment = MergeAiFakeShare(
+                preclassified?.InitialFake ?? BilibiliHarvestMatcher.DetectFakeOrCloudShare(enriched),
+                aiHint);
+            item.FakeShare = fakeAssessment;
+
+            var finalClass = aiHint is not null
+                ? (BilibiliHarvestMatcher.ClassifyVideoSource(enriched) == BilibiliVideoClassification.SuspectedCompilation && directIds.ExplicitIds.Length < 2
+                    ? BilibiliVideoClassification.SuspectedCompilation
+                    : BilibiliVideoClassification.GenuineSingleWallpaper)
+                : prelimClass;
+            item.SourceClassification = finalClass;
+
+            var cleaned = BilibiliTitleCleaner.Clean(enriched.Title);
+            item.CleanedTitle = cleaned;
+
+            var collected = new List<WorkshopRemoteItem>();
+            var collectedIds = new HashSet<ulong>();
+            var explicitResolvedIds = new HashSet<ulong>();
+            var directResolvedExplicitItems = new List<WorkshopRemoteItem>();
+            var triedQueries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var queriedDirectIds = new HashSet<ulong>();
+
+            DecodedImageBuffer? decodedCover = null;
+            CoverVisualProfile? coverProfile = null;
+            bool coverLoadAttempted = false;
+
+            async Task EnsureCoverDecodedAsync()
             {
-                item.SourceClassification = BilibiliVideoClassification.IgnoredNonWallpaper;
-                item.Bucket = BilibiliHarvestBucket.IgnoredNonWallpaper;
-                item.CleanedTitle = BilibiliTitleCleaner.Clean(initialVideo.Title);
-                item.StatusNote = "普通非壁纸视频，已自动忽略且永不清理";
-                return item;
+                if (coverLoadAttempted) return;
+                coverLoadAttempted = true;
+                decodedCover = await DownloadAndDecodeBiliCoverAsync(item, ct, RecordStepTimeout);
+                coverProfile = decodedCover is not null
+                    ? ScreenshotVisualScorer.CreateProfile(decodedCover.BgraPixels, decodedCover.Width, decodedCover.Height)
+                    : null;
             }
 
-            // Step 2: Enrich with full video detail (desc + tags) & best-effort pinned comment
-            var enriched = initialVideo;
-            if (options.FetchDetailsAndPinnedComments && !string.IsNullOrWhiteSpace(enriched.Bvid))
+            CandidateRankingOutcome ranking = new([], null, ScreenshotMatchConfidence.None, null);
+            var candProfiles = new Dictionary<ulong, CoverVisualProfile?>();
+            var baseTitleAnalysis = ScreenshotTitleCleaner.Analyze(cleaned.CleanedQuery);
+
+            async Task ReRankAsync(bool requireVisualScoring)
+            {
+                if (collected.Count == 0) return;
+                if (requireVisualScoring)
+                {
+                    await EnsureCoverDecodedAsync();
+                    if (coverProfile is not null)
+                    {
+                        var missingProfileItems = collected.Where(c => !candProfiles.ContainsKey(c.Id)).ToList();
+                        if (missingProfileItems.Count > 0)
+                        {
+                            var loaded = await LoadCandidateProfilesParallelAsync(coverProfile, missingProfileItems, ct, RecordStepTimeout);
+                            foreach (var (id, prof) in loaded) candProfiles[id] = prof;
+                        }
+                    }
+                }
+                ranking = ScreenshotVisualScorer.RankCandidates(
+                    baseTitleAnalysis,
+                    requireVisualScoring ? coverProfile : null,
+                    collected,
+                    candProfiles,
+                    explicitResolvedIds);
+            }
+
+            float BestVisual() => ranking.Candidates.Count > 0 ? (ranking.Candidates[0].VisualScore ?? 0f) : 0f;
+
+            async Task<bool> ResolveDirectIdsAsync(DirectWorkshopIdExtraction extraction)
+            {
+                ulong[] pendingIds = extraction.AllIds.Where(id => id > 0 && queriedDirectIds.Add(id)).ToArray();
+                ulong[] toLookup = pendingIds.Length > 0 ? pendingIds : extraction.AllIds;
+                bool timedOut = false;
+                if (toLookup.Length > 0)
+                {
+                    var foundById = await QueryIdsWithCacheAsync(
+                        toLookup,
+                        expandCollections: true,
+                        ct,
+                        onTimeout: () => { timedOut = true; RecordStepTimeout(); });
+                    foreach (var w in foundById)
+                    {
+                        if (collectedIds.Add(w.Id))
+                            collected.Add(w);
+                        if (extraction.ExplicitIds.Contains(w.Id))
+                        {
+                            explicitResolvedIds.Add(w.Id);
+                            if (!directResolvedExplicitItems.Any(x => x.Id == w.Id))
+                                directResolvedExplicitItems.Add(w);
+                        }
+                    }
+                }
+
+                if (directResolvedExplicitItems.Count > 0)
+                {
+                    item.MatchedTier = aiHint is { WorkshopIds.Length: > 0 }
+                        ? BilibiliMatchTier.AiHint
+                        : BilibiliMatchTier.Tier1DirectId;
+                    return false;
+                }
+
+                // Non-Wallpaper-Engine Workshop item (consumer_app_id != 431960) without wallpaper keywords -> ignore cleanly
+                if (aiHint is null
+                    && !timedOut
+                    && extraction.ExplicitIds.Length > 0
+                    && !BilibiliHarvestMatcher.HasWallpaperKeywordContext(enriched)
+                    && extraction.ExplicitIds.All(id => _nonWallpaperAppIds.ContainsKey(id) || (_idCache.TryGetValue(id, out var cachedItem) && cachedItem is null)))
+                {
+                    item.SourceClassification = BilibiliVideoClassification.IgnoredNonWallpaper;
+                    item.Bucket = BilibiliHarvestBucket.IgnoredNonWallpaper;
+                    item.StatusNote = "Steam 创意工坊条目不属于 Wallpaper Engine，已自动忽略";
+                    return true;
+                }
+
+                return false;
+            }
+
+            // =========================================================================
+            // STAGE 0: Free In-Memory / Batch-Cached Direct Workshop IDs (Zero Bilibili calls, skip cover download!)
+            // =========================================================================
+            if (directIds.AllIds.Length > 0)
+            {
+                bool ignoredAsNonWe = await ResolveDirectIdsAsync(directIds);
+                if (ignoredAsNonWe) return item;
+            }
+
+            // When Stage 0 already resolved explicit direct Workshop IDs, skip cover download, Steam search, and Bilibili detail/pinned!
+            if (directResolvedExplicitItems.Count > 0)
+            {
+                await ReRankAsync(requireVisualScoring: false);
+                return FinalizeHarvestItem(item, finalClass, directResolvedExplicitItems, fakeAssessment, ranking.Candidates, options, ref timedOutSteps);
+            }
+
+            if (collected.Count > 0)
+                await ReRankAsync(requireVisualScoring: true);
+
+            // =========================================================================
+            // STAGE 1: Steam Title Search FIRST (4-way concurrent, INCLUDING cloud-link videos! Zero Bilibili wait!)
+            // =========================================================================
+            if (finalClass != BilibiliVideoClassification.SuspectedCompilation)
+            {
+                var stage1Queries = new List<string>(4);
+                if (aiHint is { CandidateTitles.Length: > 0 })
+                    stage1Queries.AddRange(aiHint.CandidateTitles);
+                if (!string.IsNullOrWhiteSpace(cleaned.CleanedQuery))
+                    stage1Queries.Add(cleaned.CleanedQuery);
+                stage1Queries.AddRange(cleaned.FallbackQueries.Take(1));
+
+                int stage1Executed = 0;
+                const int maxStage1Queries = 2;
+                foreach (string q in stage1Queries)
+                {
+                    if (stage1Executed >= maxStage1Queries) break;
+                    string term = (q ?? "").Trim();
+                    if (term.Length < 2 || !triedQueries.Add(term)) continue;
+                    stage1Executed++;
+
+                    var hits = await SearchWithCacheAsync(
+                        term, options.Sort, _activeFilter.SingleRequiredTypeTag, options.RatingFilter, ct, RecordStepTimeout);
+                    int added = 0;
+                    foreach (var w in hits.Take(10))
+                    {
+                        if (collectedIds.Add(w.Id))
+                        {
+                            collected.Add(w);
+                            added++;
+                        }
+                    }
+
+                    if (added > 0)
+                    {
+                        await ReRankAsync(requireVisualScoring: true);
+                        if (BestVisual() >= Tier2EarlyStopVisualThreshold)
+                        {
+                            item.MatchedTier = aiHint is { CandidateTitles.Length: > 0 } && aiHint.CandidateTitles.Contains(term, StringComparer.OrdinalIgnoreCase)
+                                ? BilibiliMatchTier.AiHint
+                                : BilibiliMatchTier.Tier2CleanedTitle;
+                            break;
+                        }
+                    }
+                }
+
+                if (item.MatchedTier == BilibiliMatchTier.None && ranking.Candidates.Count > 0)
+                    item.MatchedTier = BilibiliMatchTier.Tier2CleanedTitle;
+
+                // If Stage 1 ALREADY reached High Confidence visual match (>= 0.78 + clear winner),
+                // STOP IMMEDIATELY — do NOT call Bilibili GetVideoDetailAsync or GetPinnedCommentTextAsync at all!
+                if (BilibiliHarvestMatcher.IsVisualHighConfidence(ranking.Candidates))
+                {
+                    return FinalizeHarvestItem(item, finalClass, directResolvedExplicitItems, fakeAssessment, ranking.Candidates, options, ref timedOutSteps);
+                }
+            }
+
+            // =========================================================================
+            // STAGE 2: Bilibili Detail + Pinned Comment ONLY on Stage 1 Misses!
+            // =========================================================================
+            bool enrichedChanged = false;
+            if (ShouldFetchVideoDetail(enriched, directIds, fakeAssessment, options))
             {
                 try
                 {
@@ -801,6 +1325,7 @@ internal sealed class BilibiliHarvestCoordinator
                             DurationSeconds = detail.DurationSeconds > 0 ? detail.DurationSeconds : enriched.DurationSeconds,
                             Tags = detail.Tags.Length > 0 ? detail.Tags : enriched.Tags
                         };
+                        enrichedChanged = true;
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -813,196 +1338,89 @@ internal sealed class BilibiliHarvestCoordinator
                 {
                     System.Diagnostics.Debug.WriteLine($"Video detail enrichment skipped for {enriched.Bvid}: {ex.GetType().Name}");
                 }
+            }
 
-                if (enriched.Aid > 0 && string.IsNullOrWhiteSpace(enriched.PinnedComment))
+            if (enrichedChanged)
+            {
+                directIds = MergeAiDirectIds(BilibiliHarvestMatcher.ExtractDirectWorkshopIds(enriched), aiHint);
+                item.DirectIds = directIds;
+            }
+
+            if (ShouldFetchPinnedComment(enriched, directIds, options))
+            {
+                try
                 {
-                    try
+                    using var pinnedCts = CreateStepTimeoutCts(ct);
+                    string? pinned = await _biliClient.GetPinnedCommentTextAsync(enriched.Aid, pinnedCts.Token);
+                    if (!string.IsNullOrWhiteSpace(pinned))
                     {
-                        using var pinnedCts = CreateStepTimeoutCts(ct);
-                        string? pinned = await _biliClient.GetPinnedCommentTextAsync(enriched.Aid, pinnedCts.Token);
-                        if (!string.IsNullOrWhiteSpace(pinned))
-                            enriched = enriched with { PinnedComment = pinned };
+                        enriched = enriched with { PinnedComment = pinned };
+                        enrichedChanged = true;
                     }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                    catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
-                    {
-                        RecordStepTimeout();
-                        System.Diagnostics.Debug.WriteLine($"Pinned comment fetch timed out for aid={enriched.Aid}");
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"Pinned comment fetch skipped for aid={enriched.Aid}: {ex.GetType().Name}");
-                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+                {
+                    RecordStepTimeout();
+                    System.Diagnostics.Debug.WriteLine($"Pinned comment fetch timed out for aid={enriched.Aid}");
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Pinned comment fetch skipped for aid={enriched.Aid}: {ex.GetType().Name}");
                 }
             }
 
-            item.Video = enriched;
-
-            // Step 3: Re-run classification, direct ID extraction, fake/cloud-share detection, and title cleaning on enriched data
-            var directIds = BilibiliHarvestMatcher.ExtractDirectWorkshopIds(enriched);
-            if (aiHint is { WorkshopIds.Length: > 0 })
+            if (enrichedChanged)
             {
-                var mergedExplicit = directIds.ExplicitIds.Concat(aiHint.WorkshopIds).Distinct().ToArray();
-                directIds = new DirectWorkshopIdExtraction(mergedExplicit, directIds.ContextualBareIds, HasExplicitId: true);
-            }
-            item.DirectIds = directIds;
+                item.Video = enriched;
 
-            var fakeAssessment = BilibiliHarvestMatcher.DetectFakeOrCloudShare(enriched);
-            if (aiHint is not null && (aiHint.IsFakeShare || aiHint.CloudLinks.Length > 0))
-            {
-                var mergedLinks = fakeAssessment.CloudLinks.Concat(aiHint.CloudLinks).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                var mergedKws = fakeAssessment.MatchedKeywords.ToList();
-                if (aiHint.IsFakeShare && mergedKws.Count == 0 && mergedLinks.Length == 0)
-                    mergedKws.Add("AI 标记为非工坊来源");
-                fakeAssessment = new BilibiliFakeShareAssessment(
-                    HasCloudBait: true,
-                    CloudLinks: mergedLinks,
-                    MatchedKeywords: mergedKws.ToArray(),
-                    Reason: fakeAssessment.Reason ?? "AI 检测到网盘引流或非创意工坊分享");
-            }
-            item.FakeShare = fakeAssessment;
+                directIds = MergeAiDirectIds(BilibiliHarvestMatcher.ExtractDirectWorkshopIds(enriched), aiHint);
+                item.DirectIds = directIds;
 
-            var finalClass = aiHint is not null
-                ? (BilibiliHarvestMatcher.ClassifyVideoSource(enriched) == BilibiliVideoClassification.SuspectedCompilation && directIds.ExplicitIds.Length < 2
-                    ? BilibiliVideoClassification.SuspectedCompilation
-                    : BilibiliVideoClassification.GenuineSingleWallpaper)
-                : BilibiliHarvestMatcher.ClassifyVideoSource(enriched);
-            item.SourceClassification = finalClass;
+                fakeAssessment = MergeAiFakeShare(BilibiliHarvestMatcher.DetectFakeOrCloudShare(enriched), aiHint);
+                item.FakeShare = fakeAssessment;
 
-            var cleaned = BilibiliTitleCleaner.Clean(enriched.Title);
-            item.CleanedTitle = cleaned;
+                finalClass = aiHint is not null
+                    ? (BilibiliHarvestMatcher.ClassifyVideoSource(enriched) == BilibiliVideoClassification.SuspectedCompilation && directIds.ExplicitIds.Length < 2
+                        ? BilibiliVideoClassification.SuspectedCompilation
+                        : BilibiliVideoClassification.GenuineSingleWallpaper)
+                    : BilibiliHarvestMatcher.ClassifyVideoSource(enriched);
+                item.SourceClassification = finalClass;
 
-            if (finalClass == BilibiliVideoClassification.IgnoredNonWallpaper)
-            {
-                item.Bucket = BilibiliHarvestBucket.IgnoredNonWallpaper;
-                item.StatusNote = "普通非壁纸视频，已自动忽略且永不清理";
-                return item;
-            }
-
-            // Step 4: Download & decode Bilibili cover image once (used for visual rerank + optional Tier 4 OCR)
-            DecodedImageBuffer? decodedCover = await DownloadAndDecodeBiliCoverAsync(item, ct, RecordStepTimeout);
-            CoverVisualProfile? coverProfile = decodedCover is not null
-                ? ScreenshotVisualScorer.CreateProfile(decodedCover.BgraPixels, decodedCover.Width, decodedCover.Height)
-                : null;
-
-            // Step 5: Multi-tier recall & visual reranking
-            var collected = new List<WorkshopRemoteItem>();
-            var collectedIds = new HashSet<ulong>();
-            var explicitResolvedIds = new HashSet<ulong>();
-            var directResolvedExplicitItems = new List<WorkshopRemoteItem>();
-            var triedQueries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            // --- TIER 1: Direct Workshop IDs ---
-            bool tier1TimedOut = false;
-            if (directIds.AllIds.Length > 0)
-            {
-                var foundById = await QueryIdsWithCacheAsync(
-                    directIds.AllIds,
-                    expandCollections: true,
-                    ct,
-                    onTimeout: () => { tier1TimedOut = true; RecordStepTimeout(); });
-                foreach (var w in foundById)
+                if (finalClass == BilibiliVideoClassification.IgnoredNonWallpaper)
                 {
-                    if (collectedIds.Add(w.Id))
-                        collected.Add(w);
-                    if (directIds.ExplicitIds.Contains(w.Id))
-                    {
-                        explicitResolvedIds.Add(w.Id);
-                        if (!directResolvedExplicitItems.Any(x => x.Id == w.Id))
-                            directResolvedExplicitItems.Add(w);
-                    }
-                }
-                if (directResolvedExplicitItems.Count > 0)
-                {
-                    item.MatchedTier = aiHint is { WorkshopIds.Length: > 0 }
-                        ? BilibiliMatchTier.AiHint
-                        : BilibiliMatchTier.Tier1DirectId;
-                }
-                else if (aiHint is null
-                    && !tier1TimedOut
-                    && directIds.ExplicitIds.Length > 0
-                    && !BilibiliHarvestMatcher.HasWallpaperKeywordContext(enriched)
-                    && directIds.ExplicitIds.All(id => _nonWallpaperAppIds.ContainsKey(id) || (_idCache.TryGetValue(id, out var cachedItem) && cachedItem is null)))
-                {
-                    // Explicit Steam Workshop link/ID resolved to non-Wallpaper-Engine (consumer_app_id != 431960)
-                    // or unavailable item, and the video has no wallpaper keywords -> ignore cleanly (e.g. game mods).
-                    item.SourceClassification = BilibiliVideoClassification.IgnoredNonWallpaper;
                     item.Bucket = BilibiliHarvestBucket.IgnoredNonWallpaper;
-                    item.StatusNote = "Steam 创意工坊条目不属于 Wallpaper Engine，已自动忽略";
+                    item.StatusNote = "普通非壁纸视频，已自动忽略且永不清理";
                     return item;
                 }
-            }
 
-            CandidateRankingOutcome ranking = new([], null, ScreenshotMatchConfidence.None, null);
-            var candProfiles = new Dictionary<ulong, CoverVisualProfile?>();
-            var baseTitleAnalysis = ScreenshotTitleCleaner.Analyze(cleaned.CleanedQuery);
-
-            async Task ReRankAsync()
-            {
-                if (collected.Count == 0) return;
-                var missingProfileItems = collected.Where(c => !candProfiles.ContainsKey(c.Id)).ToList();
-                if (missingProfileItems.Count > 0)
+                // Resolve any newly discovered direct Workshop IDs from full description or pinned comment
+                if (directIds.AllIds.Length > 0)
                 {
-                    var loaded = await LoadCandidateProfilesParallelAsync(coverProfile, missingProfileItems, ct, RecordStepTimeout);
-                    foreach (var (id, prof) in loaded) candProfiles[id] = prof;
+                    bool ignoredAsNonWe = await ResolveDirectIdsAsync(directIds);
+                    if (ignoredAsNonWe) return item;
+
+                    if (directResolvedExplicitItems.Count > 0)
+                    {
+                        await ReRankAsync(requireVisualScoring: false);
+                        return FinalizeHarvestItem(item, finalClass, directResolvedExplicitItems, fakeAssessment, ranking.Candidates, options, ref timedOutSteps);
+                    }
+                    if (collected.Count > 0)
+                        await ReRankAsync(requireVisualScoring: true);
                 }
-                ranking = ScreenshotVisualScorer.RankCandidates(
-                    baseTitleAnalysis, coverProfile, collected, candProfiles, explicitResolvedIds);
             }
 
-            if (collected.Count > 0)
-                await ReRankAsync();
+            // --- TIER 3: Bounded Cross-Language & Character/Work Alias Recall (max 2 queries) ---
+            bool skipAliasForCloudEmpty = fakeAssessment.HasCloudBait && fakeAssessment.CloudLinks.Length > 0 && collected.Count == 0;
+            bool skipAliasForShortCleanHit = collected.Count > 0
+                && BestVisual() >= BilibiliHarvestMatcher.NeedsReviewVisualThreshold
+                && IsShortCleanTitle(cleaned.CleanedQuery);
 
-            float BestVisual() => ranking.Candidates.Count > 0 ? (ranking.Candidates[0].VisualScore ?? 0f) : 0f;
-
-            // --- TIER 2: Cleaned Bilibili Title (and AI candidateTitles) -> Steam Workshop Search ---
-            if (directResolvedExplicitItems.Count == 0 && finalClass != BilibiliVideoClassification.SuspectedCompilation)
-            {
-                var tier2Queries = new List<string>();
-                if (aiHint is { CandidateTitles.Length: > 0 })
-                    tier2Queries.AddRange(aiHint.CandidateTitles);
-                if (!string.IsNullOrWhiteSpace(cleaned.CleanedQuery))
-                    tier2Queries.Add(cleaned.CleanedQuery);
-                tier2Queries.AddRange(cleaned.FallbackQueries.Take(2));
-
-                foreach (string q in tier2Queries)
-                {
-                    string term = (q ?? "").Trim();
-                    if (term.Length < 2 || !triedQueries.Add(term)) continue;
-
-                    var hits = await SearchWithCacheAsync(
-                        term, options.Sort, _activeFilter.SingleRequiredTypeTag, options.RatingFilter, ct, RecordStepTimeout);
-                    int added = 0;
-                    foreach (var w in hits.Take(10))
-                    {
-                        if (collectedIds.Add(w.Id))
-                        {
-                            collected.Add(w);
-                            added++;
-                        }
-                    }
-
-                    if (added > 0)
-                    {
-                        await ReRankAsync();
-                        if (BestVisual() >= BilibiliHarvestMatcher.HighConfidenceVisualThreshold)
-                        {
-                            item.MatchedTier = aiHint is { CandidateTitles.Length: > 0 } && aiHint.CandidateTitles.Contains(term, StringComparer.OrdinalIgnoreCase)
-                                ? BilibiliMatchTier.AiHint
-                                : BilibiliMatchTier.Tier2CleanedTitle;
-                            break;
-                        }
-                    }
-                }
-
-                if (item.MatchedTier == BilibiliMatchTier.None && ranking.Candidates.Count > 0)
-                    item.MatchedTier = BilibiliMatchTier.Tier2CleanedTitle;
-            }
-
-            // --- TIER 3: Cross-Language & Character/Work Alias Recall (for Renamed Workshop Uploads!) ---
             if (directResolvedExplicitItems.Count == 0
                 && finalClass != BilibiliVideoClassification.SuspectedCompilation
-                && BestVisual() < BilibiliHarvestMatcher.HighConfidenceVisualThreshold)
+                && !skipAliasForCloudEmpty
+                && !skipAliasForShortCleanHit
+                && BestVisual() < Tier3SkipVisualThreshold)
             {
                 string[] aliasQueries = BilibiliHarvestMatcher.BuildAliasExpandedQueries(
                     enriched.Title,
@@ -1010,9 +1428,9 @@ internal sealed class BilibiliHarvestCoordinator
                     enriched.Tags,
                     _rules,
                     triedQueries,
-                    maxQueries: 4);
+                    maxQueries: 2);
 
-                var usedAliases = new List<string>();
+                var usedAliases = new List<string>(aliasQueries.Length);
                 float beforeAliasBest = BestVisual();
 
                 foreach (string aq in aliasQueries)
@@ -1034,7 +1452,7 @@ internal sealed class BilibiliHarvestCoordinator
 
                     if (added > 0)
                     {
-                        await ReRankAsync();
+                        await ReRankAsync(requireVisualScoring: true);
                         if (BestVisual() > beforeAliasBest + 0.03f)
                             item.MatchedTier = BilibiliMatchTier.Tier3AliasRecall;
                         if (BestVisual() >= BilibiliHarvestMatcher.HighConfidenceVisualThreshold)
@@ -1045,95 +1463,82 @@ internal sealed class BilibiliHarvestCoordinator
                 item.AliasQueriesUsed = usedAliases.ToArray();
             }
 
-            // --- TIER 4: Cover OCR Fallback ---
+            // --- TIER 4: Cover OCR Fallback (only when < 2 plausible candidates, BestVisual < 0.50, and !HasCloudBait) ---
             if (options.EnableCoverOcrFallback
                 && _coverOcrAsync is not null
-                && decodedCover is not null
                 && directResolvedExplicitItems.Count == 0
                 && finalClass != BilibiliVideoClassification.SuspectedCompilation
-                && BestVisual() < BilibiliHarvestMatcher.FakeCloudVisualBypassThreshold)
+                && !fakeAssessment.HasCloudBait
+                && BestVisual() < Tier4OcrTriggerMaxVisual
+                && CountPlausibleCandidates(ranking.Candidates) < 2)
             {
-                string? ocrText = null;
-                try
+                await EnsureCoverDecodedAsync();
+                if (decodedCover is not null)
                 {
-                    using var ocrCts = CreateStepTimeoutCts(ct);
-                    ocrText = await _coverOcrAsync(decodedCover, ocrCts.Token);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
-                {
-                    RecordStepTimeout();
-                    System.Diagnostics.Debug.WriteLine($"Cover OCR timed out for {item.Key}");
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"Cover OCR skipped for {item.Key}: {ex.GetType().Name}");
-                }
-
-                if (!string.IsNullOrWhiteSpace(ocrText))
-                {
-                    item.CoverOcrText = ocrText.Trim();
-                    float beforeOcrBest = BestVisual();
-                    bool addedAny = false;
-
-                    var ocrIds = BilibiliHarvestMatcher.ExtractDirectWorkshopIdsFromTexts(ocrText);
-                    if (ocrIds.AllIds.Length > 0)
+                    string? ocrText = null;
+                    try
                     {
-                        var found = await QueryIdsWithCacheAsync(ocrIds.AllIds, expandCollections: true, ct, RecordStepTimeout);
-                        foreach (var w in found)
-                        {
-                            if (collectedIds.Add(w.Id)) { collected.Add(w); addedAny = true; }
-                            if (ocrIds.ExplicitIds.Contains(w.Id))
-                            {
-                                explicitResolvedIds.Add(w.Id);
-                                if (!directResolvedExplicitItems.Any(x => x.Id == w.Id))
-                                    directResolvedExplicitItems.Add(w);
-                            }
-                        }
+                        using var ocrCts = CreateStepTimeoutCts(ct);
+                        ocrText = await _coverOcrAsync(decodedCover, ocrCts.Token);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+                    {
+                        RecordStepTimeout();
+                        System.Diagnostics.Debug.WriteLine($"Cover OCR timed out for {item.Key}");
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Cover OCR skipped for {item.Key}: {ex.GetType().Name}");
                     }
 
-                    if (directResolvedExplicitItems.Count == 0)
+                    if (!string.IsNullOrWhiteSpace(ocrText))
                     {
-                        var ocrCleaned = BilibiliTitleCleaner.Clean(ocrText);
-                        if (ocrCleaned.CleanedQuery.Length >= 2 && triedQueries.Add(ocrCleaned.CleanedQuery))
+                        item.CoverOcrText = ocrText.Trim();
+                        float beforeOcrBest = BestVisual();
+                        bool addedAny = false;
+
+                        var ocrIds = BilibiliHarvestMatcher.ExtractDirectWorkshopIdsFromTexts(ocrText);
+                        if (ocrIds.AllIds.Length > 0)
                         {
-                            var hits = await SearchWithCacheAsync(
-                                ocrCleaned.CleanedQuery, options.Sort, _activeFilter.SingleRequiredTypeTag, options.RatingFilter, ct, RecordStepTimeout);
-                            foreach (var w in hits.Take(8))
+                            var found = await QueryIdsWithCacheAsync(ocrIds.AllIds, expandCollections: true, ct, RecordStepTimeout);
+                            foreach (var w in found)
                             {
                                 if (collectedIds.Add(w.Id)) { collected.Add(w); addedAny = true; }
+                                if (ocrIds.ExplicitIds.Contains(w.Id))
+                                {
+                                    explicitResolvedIds.Add(w.Id);
+                                    if (!directResolvedExplicitItems.Any(x => x.Id == w.Id))
+                                        directResolvedExplicitItems.Add(w);
+                                }
                             }
                         }
-                    }
 
-                    if (addedAny)
-                    {
-                        await ReRankAsync();
-                        if (directResolvedExplicitItems.Count > 0 || BestVisual() > beforeOcrBest + 0.03f)
-                            item.MatchedTier = BilibiliMatchTier.Tier4CoverOcr;
+                        if (directResolvedExplicitItems.Count == 0)
+                        {
+                            var ocrCleaned = BilibiliTitleCleaner.Clean(ocrText);
+                            if (ocrCleaned.CleanedQuery.Length >= 2 && triedQueries.Add(ocrCleaned.CleanedQuery))
+                            {
+                                var hits = await SearchWithCacheAsync(
+                                    ocrCleaned.CleanedQuery, options.Sort, _activeFilter.SingleRequiredTypeTag, options.RatingFilter, ct, RecordStepTimeout);
+                                foreach (var w in hits.Take(8))
+                                {
+                                    if (collectedIds.Add(w.Id)) { collected.Add(w); addedAny = true; }
+                                }
+                            }
+                        }
+
+                        if (addedAny)
+                        {
+                            await ReRankAsync(requireVisualScoring: directResolvedExplicitItems.Count == 0);
+                            if (directResolvedExplicitItems.Count > 0 || BestVisual() > beforeOcrBest + 0.03f)
+                                item.MatchedTier = BilibiliMatchTier.Tier4CoverOcr;
+                        }
                     }
                 }
             }
 
-            // Step 6: Finalize candidate list & assign bucket
-            int candidateCap = Math.Max(Math.Clamp(options.MaxCandidatesPerVideo, 3, 6), directResolvedExplicitItems.Count);
-            item.Candidates = ranking.Candidates.Take(candidateCap).ToArray();
-
-            item.Bucket = BilibiliHarvestMatcher.ClassifyHarvestBucket(
-                finalClass,
-                directResolvedExplicitItems,
-                fakeAssessment,
-                ranking.Candidates,
-                IsOwned);
-
-            ApplyDefaultSelections(item, directResolvedExplicitItems);
-            if (Volatile.Read(ref timedOutSteps) > 0 && item.Bucket is BilibiliHarvestBucket.Unmatched or BilibiliHarvestBucket.NeedsReview)
-            {
-                item.StatusNote = string.IsNullOrWhiteSpace(item.StatusNote)
-                    ? "部分网络请求超时，已跳过继续扫描"
-                    : $"{item.StatusNote}（部分网络请求超时）";
-            }
-            return item;
+            return FinalizeHarvestItem(item, finalClass, directResolvedExplicitItems, fakeAssessment, ranking.Candidates, options, ref timedOutSteps);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException)
@@ -1154,6 +1559,35 @@ internal sealed class BilibiliHarvestCoordinator
             item.ShouldCleanup = false;
             return item;
         }
+    }
+
+    private BilibiliHarvestItem FinalizeHarvestItem(
+        BilibiliHarvestItem item,
+        BilibiliVideoClassification finalClass,
+        IReadOnlyList<WorkshopRemoteItem> directResolvedExplicitItems,
+        BilibiliFakeShareAssessment fakeAssessment,
+        IReadOnlyList<RankedCandidateResult> rankedCandidates,
+        BilibiliHarvestOptions options,
+        ref int timedOutSteps)
+    {
+        int candidateCap = Math.Max(Math.Clamp(options.MaxCandidatesPerVideo, 3, 6), directResolvedExplicitItems.Count);
+        item.Candidates = rankedCandidates.Take(candidateCap).ToArray();
+
+        item.Bucket = BilibiliHarvestMatcher.ClassifyHarvestBucket(
+            finalClass,
+            directResolvedExplicitItems,
+            fakeAssessment,
+            rankedCandidates,
+            IsOwned);
+
+        ApplyDefaultSelections(item, directResolvedExplicitItems);
+        if (Volatile.Read(ref timedOutSteps) > 0 && item.Bucket is BilibiliHarvestBucket.Unmatched or BilibiliHarvestBucket.NeedsReview)
+        {
+            item.StatusNote = string.IsNullOrWhiteSpace(item.StatusNote)
+                ? "部分网络请求超时，已跳过继续扫描"
+                : $"{item.StatusNote}（部分网络请求超时）";
+        }
+        return item;
     }
 
     private void ApplyDefaultSelections(
@@ -1248,7 +1682,7 @@ internal sealed class BilibiliHarvestCoordinator
         _workshopGateway.IsLocallyInstalled(item.Id)
         || item.IsInstalledOnSteam
         || item.IsSubscribedOnSteam
-        || _subscribedThisSession.Contains(item.Id);
+        || _subscribedThisSession.ContainsKey(item.Id);
 
     private CancellationTokenSource CreateStepTimeoutCts(CancellationToken callerCt)
     {
@@ -1381,7 +1815,8 @@ internal sealed class BilibiliHarvestCoordinator
             using var stepCts = CreateStepTimeoutCts(ct);
             var page = await _workshopGateway.SearchAsync(term, sort, requiredTypeTag, ratingFilter, page: 1, stepCts.Token);
             var items = page.Items.Where(IsWallpaperEngineItem).Take(15).ToArray();
-            _searchCache[key] = items;
+            if (_searchCache.Count < MaxCachedSearchEntries)
+                _searchCache[key] = items;
             foreach (var it in items) _idCache[it.Id] = it;
             return items;
         }
@@ -1423,7 +1858,23 @@ internal sealed class BilibiliHarvestCoordinator
                 return;
             }
 
-            await _previewGate.WaitAsync(ct);
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                return;
+            }
+
+            bool acquired = false;
+            try
+            {
+                await _previewGate.WaitAsync(ct);
+                acquired = true;
+            }
+            catch (ObjectDisposedException)
+            {
+                ct.ThrowIfCancellationRequested();
+                return;
+            }
             try
             {
                 if (_previewProfileCache.TryGetValue(cand.Id, out var cached2))
@@ -1445,7 +1896,8 @@ internal sealed class BilibiliHarvestCoordinator
                     if (decoded is not null)
                         prof = ScreenshotVisualScorer.CreateProfile(decoded.BgraPixels, decoded.Width, decoded.Height);
                 }
-                _previewProfileCache[cand.Id] = prof;
+                if (_previewProfileCache.Count < MaxCachedProfileEntries)
+                    _previewProfileCache[cand.Id] = prof;
                 result[cand.Id] = prof;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1465,7 +1917,11 @@ internal sealed class BilibiliHarvestCoordinator
             }
             finally
             {
-                _previewGate.Release();
+                if (acquired)
+                {
+                    try { _previewGate.Release(); }
+                    catch (ObjectDisposedException) { }
+                }
             }
         });
 

@@ -112,14 +112,10 @@ internal sealed partial class WallpaperHdExportWindow : Window
         SetTitleBar(TitleBarArea);
         _ = SetWindowLongPtr(hwnd, -8, ownerHwnd);
 
-        var display = DisplayArea.GetFromWindowId(owner.AppWindow.Id, DisplayAreaFallback.Nearest);
-        var area = display.WorkArea;
-        double scale = Math.Max(1.0, GetDpiForWindow(ownerHwnd) / 96.0);
-        int width = Math.Clamp((int)Math.Round(1080 * scale), 780, Math.Max(780, area.Width - 64));
-        int height = Math.Clamp((int)Math.Round(720 * scale), 560, Math.Max(560, area.Height - 64));
-        int x = area.X + Math.Max(0, (area.Width - width) / 2);
-        int y = area.Y + Math.Max(0, (area.Height - height) / 2);
-        AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+        WindowMaterialHelper.PositionSecondaryWindow(
+            this, owner,
+            preferredWidthDip: 1060, preferredHeightDip: 700,
+            minWidthDip: 780, minHeightDip: 560);
     }
 
     private void ApplyWindowMaterialAndTheme()
@@ -1159,7 +1155,4 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern nint SetWindowLongPtr(nint hWnd, int nIndex, nint dwNewLong);
-
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(nint hwnd);
 }
