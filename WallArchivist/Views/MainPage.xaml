@@ -342,16 +342,16 @@
                                 <Button x:Name="CompactSearchButton" Style="{StaticResource CompactHeaderButton}" Visibility="Collapsed" Click="CompactSearchButton_Click"
                                         Height="32" MinWidth="32" MaxWidth="184" CornerRadius="8"
                                         AutomationProperties.Name="{StaticResource Text_CompactSearch}" ToolTipService.ToolTip="{StaticResource Text_CompactSearch}">
-                                    <Grid ColumnSpacing="6" VerticalAlignment="Center">
+                                    <Grid VerticalAlignment="Center">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <FontIcon x:Name="CompactContextIcon" Glyph="&#xE721;" FontSize="14" VerticalAlignment="Center" />
-                                        <TextBlock x:Name="CompactContextText" Grid.Column="1" FontSize="12" VerticalAlignment="Center"
+                                        <TextBlock x:Name="CompactContextText" Grid.Column="1" Margin="6,0,0,0" FontSize="12" VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1" Visibility="Collapsed" />
-                                        <TextBlock x:Name="CompactContextCount" Grid.Column="2" FontSize="12" FontWeight="SemiBold"
+                                        <TextBlock x:Name="CompactContextCount" Grid.Column="2" Margin="6,0,0,0" FontSize="12" FontWeight="SemiBold"
                                                    VerticalAlignment="Center" TextWrapping="NoWrap" Visibility="Collapsed" />
                                     </Grid>
                                 </Button>
