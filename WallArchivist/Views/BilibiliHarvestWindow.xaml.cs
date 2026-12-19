@@ -214,6 +214,16 @@ public sealed partial class BilibiliHarvestWindow : Window
                 new MaxScanPreset(1000, "1000")
             };
             MaxScanCombo.SelectedIndex = 0;
+            MaxScanCombo.SelectionChanged += (_, _) =>
+            {
+                if (_suppressFilterEvents || _isClosed) return;
+                if (MaxScanCombo.SelectedItem is MaxScanPreset preset)
+                {
+                    _suppressFilterEvents = true;
+                    MaxScanCombo.Text = preset.Label;
+                    _suppressFilterEvents = false;
+                }
+            };
         }
         finally
         {
@@ -442,6 +452,12 @@ public sealed partial class BilibiliHarvestWindow : Window
     private void FilterPreset_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressFilterEvents || _isClosed) return;
+        if (ReferenceEquals(sender, SizeCapCombo) && SizeCapCombo.SelectedItem is SizePreset preset)
+        {
+            _suppressFilterEvents = true;
+            SizeCapCombo.Text = preset.Label;
+            _suppressFilterEvents = false;
+        }
         ApplyActiveCandidateFilter();
     }
 
@@ -453,7 +469,10 @@ public sealed partial class BilibiliHarvestWindow : Window
             args.Handled = true;
             return;
         }
+        _suppressFilterEvents = true;
+        sender.SelectedIndex = -1;
         sender.Text = maxBytes is null ? UiText.Get("不限") : FormatSizeCapLabel(maxBytes.Value);
+        _suppressFilterEvents = false;
         args.Handled = true;
         ApplyActiveCandidateFilter();
     }
@@ -466,7 +485,10 @@ public sealed partial class BilibiliHarvestWindow : Window
             args.Handled = true;
             return;
         }
+        _suppressFilterEvents = true;
+        sender.SelectedIndex = -1;
         sender.Text = count <= 0 ? UiText.Get("不限") : count.ToString(CultureInfo.InvariantCulture);
+        _suppressFilterEvents = false;
         args.Handled = true;
     }
 
