@@ -91,6 +91,7 @@ namespace WallArchivist.Views
             ReleaseWallpaperConfigHooks();
             ReleaseUiSoundHooks();
             ReleaseRandomDeckHooks();
+            ShutdownBilibiliHarvestWindow();
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
             App.Current.WindowModeChanging -= RememberGalleryPosition;
             App.Current.WindowModeChanged -= UpdateAfterWindowModeChange;
