@@ -179,6 +179,7 @@ namespace WallArchivist.Views
                 await RefreshSortSubscriptionTimesAsync();
                 _ = CheckCommunityUpdateBannerOnStartupAsync();
                 _ = CheckRecoverableVaultBackupOnStartupAsync();
+                _ = CheckAppUpdateOnStartupAsync();
                 await TryShowFirstRunOnboardingAsync();
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                     _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));

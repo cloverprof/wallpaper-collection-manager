@@ -123,6 +123,15 @@ public sealed class ThemeService : IThemeService
 
     internal void RecordPersisted(AppearanceSettings settings) => Persisted = settings.Normalize();
 
+    internal void SetAutoCheckUpdates(bool enabled)
+    {
+        string directory = LocalDataPaths.ProfileDirectory;
+        var toDisk = AppearanceSettings.Read(directory) with { AutoCheckUpdates = enabled };
+        toDisk.Save(directory);
+        Persisted = toDisk.Normalize();
+        Current = Current with { AutoCheckUpdates = enabled };
+    }
+
     public ThemeService()
     {
         Persisted = Current = AppearanceSettings.Read(LocalDataPaths.ProfileDirectory);

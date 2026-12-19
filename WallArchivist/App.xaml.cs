@@ -633,31 +633,20 @@ namespace WallArchivist
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool EmptyWorkingSet(nint process);
 
-        private static void WriteCrashLog(string fileName, string content)
+        private void App_UnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
         {
-            foreach (string directory in new[] { AppContext.BaseDirectory, LocalDataPaths.ProfileDirectory, System.IO.Path.GetTempPath() })
-            {
-                if (string.IsNullOrWhiteSpace(directory)) continue;
-                try
-                {
-                    System.IO.Directory.CreateDirectory(directory);
-                    System.IO.File.WriteAllText(System.IO.Path.Combine(directory, fileName), content);
-                    return;
-                }
-                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
-                {
-                    System.Diagnostics.Debug.WriteLine($"Crash log write failed in {directory}: {ex.Message}");
-                }
-            }
+            DiagnosticsExporter.WriteBoundedCrashLog("App.UnhandledException", e.Exception, e.Message);
         }
 
-        private void App_UnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e) =>
-            WriteCrashLog("CrashLog_UnhandledException.txt", e.Exception.ToString());
+        private void CurrentDomain_UnhandledException(object sender, System.UnhandledExceptionEventArgs e)
+        {
+            var ex = e.ExceptionObject as Exception;
+            DiagnosticsExporter.WriteBoundedCrashLog("AppDomain.UnhandledException", ex, ex is null ? e.ExceptionObject?.ToString() : null);
+        }
 
-        private void CurrentDomain_UnhandledException(object sender, System.UnhandledExceptionEventArgs e) =>
-            WriteCrashLog("CrashLog_CurrentDomain.txt", (e.ExceptionObject as Exception)?.ToString() ?? "null");
-
-        private void TaskScheduler_UnobservedTaskException(object? sender, System.Threading.Tasks.UnobservedTaskExceptionEventArgs e) =>
-            WriteCrashLog("CrashLog_TaskScheduler.txt", e.Exception.ToString());
+        private void TaskScheduler_UnobservedTaskException(object? sender, System.Threading.Tasks.UnobservedTaskExceptionEventArgs e)
+        {
+            DiagnosticsExporter.WriteBoundedCrashLog("TaskScheduler.UnobservedTaskException", e.Exception);
+        }
     }
 }

@@ -98,6 +98,7 @@ internal sealed record AppearanceSettings
     public string UiSoundCustomFolder { get; init; } = "";
     public bool AutoBackupEnabled { get; init; } = true;
     public string ExtraBackupFolder { get; init; } = "";
+    public bool AutoCheckUpdates { get; init; } = true;
     internal SceneTheme Theme => SceneTheme.Find(Scene);
     internal int CacheCapacity => LowMemory ? 36 : 128;
     internal int DecodeHeight => LowMemory ? 128 : 200;
