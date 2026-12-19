@@ -38,27 +38,34 @@ public sealed partial class BilibiliHarvestWindow
         AddKpiChip(UiText.Format($"已忽略普通视频 {s.IgnoredNonWallpaperCount}"), null, null);
     }
 
+    private (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg) GetAccentBrushes(Color accent)
+    {
+        if (_accentBrushes.TryGetValue(accent, out var cached))
+            return cached;
+        var created = (
+            new SolidColorBrush(Color.FromArgb(30, accent.R, accent.G, accent.B)),
+            new SolidColorBrush(Color.FromArgb(110, accent.R, accent.G, accent.B)),
+            new SolidColorBrush(accent));
+        _accentBrushes[accent] = created;
+        return created;
+    }
+
     private void AddKpiChip(string label, Color? accent, string? tooltip)
     {
+        (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg)? pair = accent is { } a ? GetAccentBrushes(a) : null;
         var border = new Border
         {
             Padding = new Thickness(10, 4, 10, 4),
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
-            Background = accent is { } a
-                ? new SolidColorBrush(Color.FromArgb(30, a.R, a.G, a.B))
-                : ThemeService.Brush("SideBrush"),
-            BorderBrush = accent is { } b
-                ? new SolidColorBrush(Color.FromArgb(110, b.R, b.G, b.B))
-                : ThemeService.Brush("BorderBrush"),
+            Background = pair?.Bg ?? ThemeService.Brush("SideBrush"),
+            BorderBrush = pair?.Border ?? ThemeService.Brush("BorderBrush"),
             Child = new TextBlock
             {
                 Text = label,
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = accent is { } fg
-                    ? new SolidColorBrush(fg)
-                    : ThemeService.Brush("TextPrimaryBrush")
+                Foreground = pair?.Fg ?? ThemeService.Brush("TextPrimaryBrush")
             }
         };
         if (!string.IsNullOrWhiteSpace(tooltip))
@@ -121,13 +128,12 @@ public sealed partial class BilibiliHarvestWindow
         var sel = ThemeService.Brush("SelectionBrush");
         var border = ThemeService.Brush("BorderBrush");
         var text = ThemeService.Brush("TextPrimaryBrush");
-        var transparent = new SolidColorBrush(Colors.Transparent);
 
         foreach (var (tab, btn) in _tabButtons)
         {
             bool active = tab == _activeTab;
             btn.IsChecked = active;
-            btn.Background = active ? sel : transparent;
+            btn.Background = active ? sel : _transparentBrush;
             btn.BorderBrush = active ? primary : border;
             btn.Foreground = active ? primary : text;
             btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
@@ -716,13 +722,14 @@ public sealed partial class BilibiliHarvestWindow
                 searchBtn.IsEnabled = false;
                 try
                 {
-                    await _coordinator.ReSearchItemAsync(item, q, BuildHarvestOptions(isDryRun: true), CancellationToken.None);
+                    await _coordinator.ReSearchItemAsync(item, q, BuildHarvestOptions(isDryRun: true), _windowCts.Token);
                     if (_isClosed) return;
                     _activeCandidateIndex[item.Key] = 0;
                     RebuildTabs();
                     RenderActiveTab();
                     UpdateSummaryAndFooter();
                 }
+                catch (OperationCanceledException) { }
                 catch (Exception ex)
                 {
                     if (!_isClosed)
@@ -853,7 +860,8 @@ public sealed partial class BilibiliHarvestWindow
             var bmp = new BitmapImage
             {
                 DecodePixelWidth = CoverDecodeWidth,
-                DecodePixelType = DecodePixelType.Physical
+                DecodePixelType = DecodePixelType.Physical,
+                AutoPlay = false
             };
 
             if (IsGifBytes(bytes))
@@ -936,25 +944,25 @@ public sealed partial class BilibiliHarvestWindow
         _ => item.FakeShare.HasCloudBait ? Color.FromArgb(255, 220, 38, 38) : null
     };
 
-    private Border CreatePill(string text, Color? accent) => new()
+    private Border CreatePill(string text, Color? accent)
     {
-        Padding = new Thickness(7, 2, 7, 2),
-        CornerRadius = new CornerRadius(6),
-        Background = accent is { } a
-            ? new SolidColorBrush(Color.FromArgb(28, a.R, a.G, a.B))
-            : ThemeService.Brush("SideBrush"),
-        BorderBrush = accent is { } b
-            ? new SolidColorBrush(Color.FromArgb(100, b.R, b.G, b.B))
-            : ThemeService.Brush("BorderBrush"),
-        BorderThickness = new Thickness(1),
-        Child = new TextBlock
+        (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg)? pair = accent is { } a ? GetAccentBrushes(a) : null;
+        return new Border
         {
-            Text = text,
-            FontSize = 11,
-            FontWeight = accent is not null ? FontWeights.SemiBold : FontWeights.Normal,
-            Foreground = accent is { } fg ? new SolidColorBrush(fg) : ThemeService.Brush("TextSecondaryBrush")
-        }
-    };
+            Padding = new Thickness(7, 2, 7, 2),
+            CornerRadius = new CornerRadius(6),
+            Background = pair?.Bg ?? ThemeService.Brush("SideBrush"),
+            BorderBrush = pair?.Border ?? ThemeService.Brush("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            Child = new TextBlock
+            {
+                Text = text,
+                FontSize = 11,
+                FontWeight = accent is not null ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = pair?.Fg ?? ThemeService.Brush("TextSecondaryBrush")
+            }
+        };
+    }
 
     private HyperlinkButton CreateLinkButton(string text, string? url, bool bold, double maxFontSize = 12.5)
     {

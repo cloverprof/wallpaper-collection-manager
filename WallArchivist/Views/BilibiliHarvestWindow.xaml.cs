@@ -96,6 +96,9 @@ public sealed partial class BilibiliHarvestWindow : Window
     private CancellationTokenSource? _qrCts;
     private CancellationTokenSource? _scanCts;
     private CancellationTokenSource? _renderCts;
+    private readonly CancellationTokenSource _windowCts = new();
+    private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
+    private readonly Dictionary<Color, (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg)> _accentBrushes = new();
     private bool _isScanning;
     private bool _isExecuting;
     private bool _isClosed;
@@ -300,12 +303,11 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         var primary = ThemeService.Brush("PrimaryBrush");
         var sel = ThemeService.Brush("SelectionBrush");
-        var transparent = new SolidColorBrush(Colors.Transparent);
         var text = ThemeService.Brush("TextPrimaryBrush");
 
-        BuiltInModeButton.Background = builtIn ? sel : transparent;
+        BuiltInModeButton.Background = builtIn ? sel : _transparentBrush;
         BuiltInModeButton.Foreground = builtIn ? primary : text;
-        AiBridgeModeButton.Background = !builtIn ? sel : transparent;
+        AiBridgeModeButton.Background = !builtIn ? sel : _transparentBrush;
         AiBridgeModeButton.Foreground = !builtIn ? primary : text;
 
         BuiltInModePanel.Visibility = builtIn ? Visibility.Visible : Visibility.Collapsed;
@@ -369,7 +371,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             SetQrStatus(UiText.Get("正在验证已保存的 B 站登录态…"));
             try
             {
-                var info = await _apiClient.GetAccountInfoAsync(CancellationToken.None);
+                var info = await _apiClient.GetAccountInfoAsync(_windowCts.Token);
                 if (_isClosed) return;
                 if (info.IsLoggedIn)
                 {
@@ -377,7 +379,8 @@ public sealed partial class BilibiliHarvestWindow : Window
                     return;
                 }
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or ObjectDisposedException)
             {
                 System.Diagnostics.Debug.WriteLine($"Bilibili saved session validation skipped: {ex.GetType().Name}");
             }
@@ -411,10 +414,9 @@ public sealed partial class BilibiliHarvestWindow : Window
             var result = await _apiClient.GenerateQrCodeAsync(ct);
             if (_isClosed || ct.IsCancellationRequested) return;
 
-            _activeQrKey = result.QrcodeKey;
             RenderQrBitmap(result.QrMatrix);
             SetQrStatus(UiText.Get("等待扫码：请打开 B 站 App 扫一扫上方二维码"));
-            StartQrPolling();
+            StartQrPolling(result.QrcodeKey);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -441,12 +443,16 @@ public sealed partial class BilibiliHarvestWindow : Window
         {
             stream.Write(pixels, 0, pixels.Length);
         }
+        wb.Invalidate();
         QrCodeImage.Source = wb;
     }
 
-    private void StartQrPolling()
+    private void StartQrPolling(string qrcodeKey)
     {
         StopQrPolling();
+        if (_isClosed || string.IsNullOrWhiteSpace(qrcodeKey)) return;
+        _activeQrKey = qrcodeKey;
+        _qrCts = new CancellationTokenSource();
         _qrPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
         _qrPollTimer.Tick += OnQrPollTick;
         _qrPollTimer.Start();
@@ -503,7 +509,7 @@ public sealed partial class BilibiliHarvestWindow : Window
                     StopQrPolling();
                     QrCodeImage.Source = null;
                     UiSoundService.Shared.Play(UiSoundCue.Confirm);
-                    var info = await _apiClient.GetAccountInfoAsync(CancellationToken.None);
+                    var info = await _apiClient.GetAccountInfoAsync(_windowCts.Token);
                     if (!_isClosed)
                         await OnLoginSucceededAsync(info);
                     break;
@@ -547,7 +553,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         if (_isClosed || string.IsNullOrWhiteSpace(avatarUrl)) return;
         try
         {
-            byte[]? bytes = await _apiClient.DownloadCoverBytesAsync(avatarUrl, CancellationToken.None);
+            byte[]? bytes = await _apiClient.DownloadCoverBytesAsync(avatarUrl, _windowCts.Token);
             if (_isClosed || bytes is not { Length: > 0 }) return;
             using var ms = new MemoryStream(bytes, writable: false);
             using var ras = ms.AsRandomAccessStream();
@@ -579,11 +585,12 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         try
         {
-            _folders = await _apiClient.GetFavoriteFoldersAsync(_account.Mid, CancellationToken.None);
+            _folders = await _apiClient.GetFavoriteFoldersAsync(_account.Mid, _windowCts.Token);
             if (_isClosed) return;
             BuildSourceChecklist();
             SourceSelectionHint.Text = UiText.Get("勾选要扫描的来源，扫描阶段完全只读，不会删除任何 B 站视频。");
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             if (!_isClosed)
@@ -1050,6 +1057,7 @@ public sealed partial class BilibiliHarvestWindow : Window
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }
         StopQrPolling();
         CancelScan();
         CancelRenderCts();
@@ -1059,5 +1067,6 @@ public sealed partial class BilibiliHarvestWindow : Window
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         _coordinator.Clear();
         _apiClient.Dispose();
+        _windowCts.Dispose();
     }
 }

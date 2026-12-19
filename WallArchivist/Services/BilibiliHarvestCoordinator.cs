@@ -125,9 +125,16 @@ internal sealed class BilibiliHarvestCoordinator
     public bool TryGetCachedPreviewBytes(ulong workshopId, out byte[]? bytes) =>
         _previewBytesCache.TryGetValue(workshopId, out bytes);
 
+    private const int MaxCachedByteEntries = 256;
+
     public void Clear()
     {
         _items.Clear();
+        _coverBytesCache.Clear();
+        _previewBytesCache.Clear();
+        _previewProfileCache.Clear();
+        _searchCache.Clear();
+        _idCache.Clear();
     }
 
     public void SetCandidateFilter(WorkshopCandidateFilter? filter)
@@ -1149,7 +1156,8 @@ internal sealed class BilibiliHarvestCoordinator
         if (!_coverBytesCache.TryGetValue(item.Video.CoverUrl, out bytes))
         {
             bytes = await _biliClient.DownloadCoverBytesAsync(item.Video.CoverUrl, ct);
-            _coverBytesCache[item.Video.CoverUrl] = bytes;
+            if (_coverBytesCache.Count < MaxCachedByteEntries)
+                _coverBytesCache[item.Video.CoverUrl] = bytes;
         }
         item.CoverImageBytes = bytes;
         if (bytes is not { Length: > 0 }) return null;
@@ -1240,7 +1248,8 @@ internal sealed class BilibiliHarvestCoordinator
                 string resizedUrl = WorkshopSubscriptions.BuildResizedPreviewUrl(cand.PreviewUrl, 256, 160);
                 byte[]? bytes = await _workshopGateway.DownloadPreviewBytesAsync(
                     string.IsNullOrEmpty(resizedUrl) ? cand.PreviewUrl : resizedUrl, ct);
-                _previewBytesCache[cand.Id] = bytes;
+                if (_previewBytesCache.Count < MaxCachedByteEntries)
+                    _previewBytesCache[cand.Id] = bytes;
 
                 CoverVisualProfile? prof = null;
                 if (bytes is { Length: > 0 })
