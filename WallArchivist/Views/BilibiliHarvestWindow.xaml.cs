@@ -90,6 +90,7 @@ public sealed partial class BilibiliHarvestWindow : Window
     private CancellationTokenSource? _scanCts;
     private readonly CancellationTokenSource _windowCts = new();
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
+    private readonly SolidColorBrush _whiteBrush = new(Colors.White);
     private SystemBackdrop? _backdrop;
 
     // Theme-resolved shared brushes (Astra Section 2.6)
@@ -145,7 +146,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         RenderActiveTab();
         UpdateFooterSummary();
 
-        BatchActionsFlyout.Opening += (_, _) => PopulateBatchActionsMenu();
+        BatchActionsFlyout.Opening += OnBatchActionsFlyoutOpening;
         Root.SizeChanged += Root_SizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
         Closed += Window_Closed;
@@ -1531,6 +1532,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         QrCodeImage.Source = null;
         AccountAvatarImage.Source = null;
         Root.SizeChanged -= Root_SizeChanged;
+        BatchActionsFlyout.Opening -= OnBatchActionsFlyoutOpening;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         _coordinator.Clear();
         _coordinator.Dispose();

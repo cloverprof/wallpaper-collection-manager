@@ -200,9 +200,11 @@ public sealed partial class BilibiliHarvestWindow
             }
 
             UIElement element;
+            bool reused = false;
             if (pool.Count > 0)
             {
                 element = pool.Pop();
+                reused = true;
             }
             else
             {
@@ -220,6 +222,8 @@ public sealed partial class BilibiliHarvestWindow
 
             var ctrl = (RowController)((FrameworkElement)element).Tag;
             _owner._realizedControllers.Add(ctrl);
+            if (reused)
+                _owner.ApplyBrushesToRow(ctrl);
 
             if (args.Data is BilibiliCleanupHistoryEntry historyEntry)
                 _owner.BindHistoryRow(ctrl, historyEntry);
@@ -267,6 +271,8 @@ public sealed partial class BilibiliHarvestWindow
         _realizedControllers.Clear();
         _activeRows.Clear();
         _displayedRowKeys.Clear();
+        CardsRepeater.ItemsSource = null;
+        CardsRepeater.ItemTemplate = null;
         _rowFactory?.ClearPools();
     }
 
@@ -491,6 +497,8 @@ public sealed partial class BilibiliHarvestWindow
             && (s.UniqueWorkshopIdsToSubscribe > 0 || s.SelectedToCleanupVideoCount > 0);
     }
 
+    private void OnBatchActionsFlyoutOpening(object? sender, object e) => PopulateBatchActionsMenu();
+
     private void PopulateBatchActionsMenu()
     {
         BatchActionsFlyout.Items.Clear();
@@ -714,39 +722,53 @@ public sealed partial class BilibiliHarvestWindow
     private void RefreshRealizedRowBrushes()
     {
         foreach (var ctrl in _realizedControllers)
+            ApplyBrushesToRow(ctrl);
+    }
+
+    private void ApplyBrushesToRow(RowController ctrl)
+    {
+        ctrl.RootBorder.Background = _cardBrush;
+        ctrl.RootBorder.BorderBrush = _borderHairlineBrush;
+        if (ctrl.BiliCover is not null)
         {
-            ctrl.RootBorder.Background = _cardBrush;
-            ctrl.RootBorder.BorderBrush = _borderHairlineBrush;
-            if (ctrl.BiliCover is not null) ctrl.BiliCover.Frame.Background = _coverFallbackBrush;
-            if (ctrl.WsCover is not null) ctrl.WsCover.Frame.Background = _coverFallbackBrush;
-            if (ctrl.SpecStripBorder is not null) ctrl.SpecStripBorder.Background = _specStripBrush;
-            if (ctrl.BiliSourceTag is not null) ctrl.BiliSourceTag.Foreground = _textSecondaryBrush;
-            if (ctrl.WsSourceTag is not null) ctrl.WsSourceTag.Foreground = _textSecondaryBrush;
-            if (ctrl.BiliTitleText is not null) ctrl.BiliTitleText.Foreground = _textPrimaryBrush;
-            if (ctrl.WsTitleText is not null) ctrl.WsTitleText.Foreground = _textPrimaryBrush;
-            if (ctrl.SpecTypeText is not null) ctrl.SpecTypeText.Foreground = _textPrimaryBrush;
-            if (ctrl.SpecSizeText is not null) ctrl.SpecSizeText.Foreground = _textPrimaryBrush;
-            if (ctrl.SpecResText is not null) ctrl.SpecResText.Foreground = _textPrimaryBrush;
-            if (ctrl.SpecRatingText is not null) ctrl.SpecRatingText.Foreground = _textPrimaryBrush;
-            if (ctrl.SpecBasisText is not null) ctrl.SpecBasisText.Foreground = _textPrimaryBrush;
-            if (ctrl.CandCounterText is not null) ctrl.CandCounterText.Foreground = _textSecondaryBrush;
-            if (ctrl.StatusLineText is not null) ctrl.StatusLineText.Foreground = _textSecondaryBrush;
-            if (ctrl.IgnoredBadgeText is not null) ctrl.IgnoredBadgeText.Foreground = _textSecondaryBrush;
-            if (ctrl.HistoryTimeText is not null) ctrl.HistoryTimeText.Foreground = _textSecondaryBrush;
-            if (ctrl.HistorySourceText is not null) ctrl.HistorySourceText.Foreground = _textSecondaryBrush;
-            if (ctrl.HistoryActionText is not null) ctrl.HistoryActionText.Foreground = _textPrimaryBrush;
-            if (ctrl.HistoryIdsText is not null) ctrl.HistoryIdsText.Foreground = _textSecondaryBrush;
-            if (ctrl.BoundItem is not null && ctrl.SpecBasisDot is not null)
-                UpdateSpecStripVisuals(ctrl, ctrl.BoundItem, GetActiveCandidateIndex(ctrl.BoundItem));
+            ctrl.BiliCover.Frame.Background = _coverFallbackBrush;
+            if (ctrl.BiliCover.Placeholder is not null) ctrl.BiliCover.Placeholder.Foreground = _textSecondaryBrush;
         }
+        if (ctrl.WsCover is not null)
+        {
+            ctrl.WsCover.Frame.Background = _coverFallbackBrush;
+            if (ctrl.WsCover.Placeholder is not null) ctrl.WsCover.Placeholder.Foreground = _textSecondaryBrush;
+        }
+        if (ctrl.SpecStripBorder is not null) ctrl.SpecStripBorder.Background = _specStripBrush;
+        if (ctrl.BiliSourceTag is not null) ctrl.BiliSourceTag.Foreground = _textSecondaryBrush;
+        if (ctrl.WsSourceTag is not null) ctrl.WsSourceTag.Foreground = _textSecondaryBrush;
+        if (ctrl.BiliTitleText is not null) ctrl.BiliTitleText.Foreground = _textPrimaryBrush;
+        if (ctrl.WsTitleText is not null) ctrl.WsTitleText.Foreground = _textPrimaryBrush;
+        if (ctrl.SpecTypeText is not null) ctrl.SpecTypeText.Foreground = _textPrimaryBrush;
+        if (ctrl.SpecSizeText is not null) ctrl.SpecSizeText.Foreground = _textPrimaryBrush;
+        if (ctrl.SpecResText is not null) ctrl.SpecResText.Foreground = _textPrimaryBrush;
+        if (ctrl.SpecRatingText is not null) ctrl.SpecRatingText.Foreground = _textPrimaryBrush;
+        if (ctrl.SpecBasisText is not null) ctrl.SpecBasisText.Foreground = _textPrimaryBrush;
+        if (ctrl.CandCounterText is not null) ctrl.CandCounterText.Foreground = _textSecondaryBrush;
+        if (ctrl.SelectionStatusHint is not null) ctrl.SelectionStatusHint.Foreground = _textPrimaryBrush;
+        if (ctrl.StatusLineText is not null) ctrl.StatusLineText.Foreground = _textSecondaryBrush;
+        if (ctrl.IgnoredBadgeText is not null) ctrl.IgnoredBadgeText.Foreground = _textSecondaryBrush;
+        if (ctrl.HistoryTimeText is not null) ctrl.HistoryTimeText.Foreground = _textSecondaryBrush;
+        if (ctrl.HistorySourceText is not null) ctrl.HistorySourceText.Foreground = _textSecondaryBrush;
+        if (ctrl.HistoryActionText is not null) ctrl.HistoryActionText.Foreground = _textPrimaryBrush;
+        if (ctrl.HistoryIdsText is not null) ctrl.HistoryIdsText.Foreground = _textSecondaryBrush;
+        if (ctrl.BoundItem is not null && ctrl.SpecBasisDot is not null)
+            UpdateSpecStripVisuals(ctrl, ctrl.BoundItem, GetActiveCandidateIndex(ctrl.BoundItem));
     }
 
     private void RefreshRealizedRowSelections()
     {
         foreach (var ctrl in _realizedControllers)
         {
-            if (ctrl.BoundItem is not null)
-                UpdateActionColumn(ctrl, ctrl.BoundItem, GetActiveCandidateIndex(ctrl.BoundItem));
+            if (ctrl.BoundItem is not { } item) continue;
+            UpdateActionColumn(ctrl, item, GetActiveCandidateIndex(item));
+            if (ctrl.TemplateId == "Compilation" && _expandedCompilations.Contains(item.Key))
+                RenderCompilationChecklistIfExpanded(ctrl, item);
         }
     }
 
@@ -785,7 +807,7 @@ public sealed partial class BilibiliHarvestWindow
                 Text = badgeLabel,
                 FontSize = 11,
                 FontWeight = FontWeights.Medium,
-                Foreground = new SolidColorBrush(Colors.White),
+                Foreground = _whiteBrush,
                 VerticalAlignment = VerticalAlignment.Center
             }
         };
@@ -2038,6 +2060,28 @@ public sealed partial class BilibiliHarvestWindow
             rowBorder.Child = rowGrid;
             ctrl.ExpansionHost.Children.Add(rowBorder);
         }
+
+        if (item.CanCleanOnBilibili)
+        {
+            var videoCleanCheck = new CheckBox
+            {
+                Content = item.CleanedInSession
+                    ? UiText.Get("已移出")
+                    : UiText.Get(BilibiliCompareViewModel.GetCleanupLabelKey(item.Video.SourceKind)),
+                IsChecked = item.CleanedInSession || item.ShouldCleanup,
+                IsEnabled = !item.CleanedInSession && !_isScanning && !_isExecuting,
+                MinWidth = 0,
+                FontSize = 12.5,
+                Margin = new Thickness(4, 2, 0, 0)
+            };
+            videoCleanCheck.Click += (_, _) =>
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                _coordinator.SetItemCleanup(item, videoCleanCheck.IsChecked == true);
+                UpdateFooterSummary();
+            };
+            ctrl.ExpansionHost.Children.Add(videoCleanCheck);
+        }
     }
 
     private void ToggleInlineSearchBar(RowController ctrl)
@@ -2310,11 +2354,27 @@ public sealed partial class BilibiliHarvestWindow
 
     // ─── Keyboard Shortcuts (only when card row itself has focus) ────────────
 
+    private static (bool IsTextInput, bool IsInteractiveChild) InspectKeyOrigin(object? originalSource, DependencyObject stopAt)
+    {
+        bool interactive = false;
+        DependencyObject? cur = originalSource as DependencyObject;
+        while (cur is not null && !ReferenceEquals(cur, stopAt))
+        {
+            if (cur is TextBox or ComboBox or PasswordBox or AutoSuggestBox)
+                return (true, true);
+            if (cur is ButtonBase)
+                interactive = true;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return (false, interactive);
+    }
+
     private void AttachRowKeyboardShortcuts(RowController ctrl)
     {
         ctrl.RootBorder.KeyDown += (sender, e) =>
         {
-            if (e.OriginalSource is TextBox or ComboBox or PasswordBox or AutoSuggestBox)
+            var (isTextInput, isInteractiveChild) = InspectKeyOrigin(e.OriginalSource, ctrl.RootBorder);
+            if (isTextInput)
                 return;
 
             var item = ctrl.BoundItem;
@@ -2334,6 +2394,8 @@ public sealed partial class BilibiliHarvestWindow
                     e.Handled = true;
                     break;
                 case VirtualKey.Space:
+                    if (isInteractiveChild && !ctrlDown)
+                        break;
                     if (ctrlDown)
                     {
                         if (ctrl.CleanupCheck is { Visibility: Visibility.Visible, IsEnabled: true } cc)
@@ -2351,6 +2413,8 @@ public sealed partial class BilibiliHarvestWindow
                     }
                     break;
                 case VirtualKey.Enter:
+                    if (isInteractiveChild)
+                        break;
                     _ = OpenDualCoverZoomFromCtrlAsync(ctrl);
                     e.Handled = true;
                     break;
@@ -2408,7 +2472,8 @@ public sealed partial class BilibiliHarvestWindow
 
         try
         {
-            var body = new StackPanel { Spacing = 10, MinWidth = 760 };
+            double dialogContentWidth = Math.Clamp(Root.ActualWidth - 112, 560, 840);
+            var body = new StackPanel { Spacing = 10, Width = dialogContentWidth };
             var covers = new Grid { ColumnSpacing = 12 };
             covers.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             covers.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -2473,8 +2538,10 @@ public sealed partial class BilibiliHarvestWindow
                 Title = UiText.Get("封面放大对比"),
                 Content = body,
                 CloseButtonText = UiText.Get("关闭"),
-                DefaultButton = ContentDialogButton.Close
+                DefaultButton = ContentDialogButton.Close,
+                MaxWidth = 920
             };
+            dialog.Resources["ContentDialogMaxWidth"] = 920.0;
             await dialog.ShowAsync();
         }
         finally
@@ -2551,7 +2618,7 @@ public sealed partial class BilibiliHarvestWindow
         int decodeWidth,
         CancellationToken externalCt = default)
     {
-        if (slot.BoundKey == boundKey && slot.Image.Source is not null)
+        if (slot.BoundKey == boundKey && (slot.Image.Source is not null || slot.Cts is not null))
             return;
 
         slot.CancelAndClear();
@@ -2600,25 +2667,31 @@ public sealed partial class BilibiliHarvestWindow
             if (IsGifBytes(bytes))
             {
                 var ras = new InMemoryRandomAccessStream();
-                await ras.WriteAsync(bytes.AsBuffer());
-                await ras.FlushAsync();
-                ras.Seek(0);
-                if (_isClosed || ct.IsCancellationRequested || slot.Generation != expectedGen || slot.BoundKey != expectedKey)
+                bool transferred = false;
+                try
                 {
-                    ras.Dispose();
-                    return;
+                    await ras.WriteAsync(bytes.AsBuffer());
+                    await ras.FlushAsync();
+                    ras.Seek(0);
+                    if (_isClosed || ct.IsCancellationRequested || slot.Generation != expectedGen || slot.BoundKey != expectedKey)
+                        return;
+                    await bmp.SetSourceAsync(ras);
+                    if (_isClosed || ct.IsCancellationRequested || slot.Generation != expectedGen || slot.BoundKey != expectedKey)
+                        return;
+                    if (slot.GifStream is not null)
+                    {
+                        try { slot.GifStream.Dispose(); } catch (ObjectDisposedException) { }
+                    }
+                    slot.GifStream = ras;
+                    transferred = true;
                 }
-                await bmp.SetSourceAsync(ras);
-                if (_isClosed || ct.IsCancellationRequested || slot.Generation != expectedGen || slot.BoundKey != expectedKey)
+                finally
                 {
-                    ras.Dispose();
-                    return;
+                    if (!transferred)
+                    {
+                        try { ras.Dispose(); } catch (ObjectDisposedException) { }
+                    }
                 }
-                if (slot.GifStream is not null)
-                {
-                    try { slot.GifStream.Dispose(); } catch (ObjectDisposedException) { }
-                }
-                slot.GifStream = ras;
             }
             else
             {
@@ -2638,6 +2711,14 @@ public sealed partial class BilibiliHarvestWindow
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             System.Diagnostics.Debug.WriteLine($"Harvest slot image decode skipped: {ex.GetType().Name}");
+        }
+        finally
+        {
+            if (slot.Generation == expectedGen && slot.BoundKey == expectedKey && slot.Cts is { } doneCts)
+            {
+                slot.Cts = null;
+                try { doneCts.Dispose(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
