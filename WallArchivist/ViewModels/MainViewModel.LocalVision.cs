@@ -57,7 +57,7 @@ public partial class MainViewModel
             (previewPath, _) => DecodePreviewForVisualScanAsync(previewPath),
             forceRescan,
             progress,
-            cancellationToken), cancellationToken).ConfigureAwait(false);
+            cancellationToken), cancellationToken);
 
         if (report.ScannedCount > 0 || forceRescan)
         {
