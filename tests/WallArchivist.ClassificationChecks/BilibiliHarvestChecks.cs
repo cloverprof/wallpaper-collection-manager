@@ -1,0 +1,891 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+
+internal static class BilibiliHarvestChecks
+{
+    public static void Run(Action<bool, string> check)
+    {
+        RunQrEncoderChecks(check);
+        RunDpapiSessionAndApiClientChecks(check).GetAwaiter().GetResult();
+        RunClassifierAndFakeShareChecks(check);
+        RunTitleCleaningIdAndAliasChecks(check);
+        RunCoordinatorPipelineAndDryRunChecks(check).GetAwaiter().GetResult();
+        RunAiBridgeAndHistoryChecks(check).GetAwaiter().GetResult();
+        Console.WriteLine("Bilibili harvest checks passed.");
+    }
+
+    private static void RunQrEncoderChecks(Action<bool, string> check)
+    {
+        const string biliLoginUrl =
+            "https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1&qrcode_key=4f8a9c1234567890abcdef1234567890";
+
+        var qr = QrCodeEncoder.Encode(biliLoginUrl);
+        check(qr.Version >= 4 && qr.Size == qr.Version * 4 + 17 && qr.Modules.Length == qr.Size * qr.Size,
+            $"QR encoder produces valid ISO matrix for Bilibili login URL (V{qr.Version}, {qr.Size}x{qr.Size})");
+
+        // Verify all 3 finder patterns (7x7 outer ring dark, 5x5 inner ring light, 3x3 center dark)
+        bool FinderIntact(QrCodeMatrix m, int ox, int oy)
+        {
+            for (int y = 0; y < 7; y++)
+            {
+                for (int x = 0; x < 7; x++)
+                {
+                    int dist = Math.Max(Math.Abs(x - 3), Math.Abs(y - 3));
+                    bool expected = dist != 2;
+                    if (m.GetModule(ox + x, oy + y) != expected) return false;
+                }
+            }
+            return true;
+        }
+
+        check(FinderIntact(qr, 0, 0) && FinderIntact(qr, qr.Size - 7, 0) && FinderIntact(qr, 0, qr.Size - 7),
+            "QR matrix preserves all 3 finder patterns");
+
+        int darkCount = qr.Modules.Count(m => m);
+        double darkRatio = darkCount / (double)qr.Modules.Length;
+        check(darkRatio is > 0.25 and < 0.75, $"QR matrix has balanced dark/light ratio ({darkRatio:P1})");
+
+        var qrAgain = QrCodeEncoder.Encode(biliLoginUrl);
+        check(qr.Modules.SequenceEqual(qrAgain.Modules), "QR encoder is deterministic");
+
+        // Long V10+ payload (tests 16-bit length header & V7+ version information bits)
+        string longUrl = biliLoginUrl + "&extra=" + new string('a', 140);
+        var qrLong = QrCodeEncoder.Encode(longUrl);
+        check(qrLong.Version >= 10 && FinderIntact(qrLong, 0, 0),
+            $"QR encoder handles V10+ multi-block payloads cleanly (V{qrLong.Version})");
+
+        byte[] bgra = qr.RenderBgraPixels(modulePixelSize: 4, quietZoneModules: 4, out int pw, out int ph);
+        check(pw == (qr.Size + 8) * 4 && ph == pw && bgra.Length == pw * ph * 4,
+            "QR matrix renders pixel-accurate BGRA buffer with quiet zone");
+
+        byte[] bmp = qr.RenderBmpBytes(modulePixelSize: 4, quietZoneModules: 4);
+        check(bmp.Length > 54 && bmp[0] == (byte)'B' && bmp[1] == (byte)'M',
+            "QR matrix renders valid offline 24-bit BMP bytes");
+    }
+
+    private static async Task RunDpapiSessionAndApiClientChecks(Action<bool, string> check)
+    {
+        var tempDir = Directory.CreateTempSubdirectory("wallarchivist-bili-dpapi-");
+        try
+        {
+            // 1. DPAPI session store round-trip & plaintext non-exposure check
+            var store = new BilibiliSessionStore(tempDir.FullName);
+            check(!store.HasSavedSession && store.Load() is null, "Fresh profile has no saved Bilibili session");
+
+            var session = new BilibiliSessionData("secret_sess_token_abc123", "csrf_jct_999", "88481234", DateTimeOffset.UtcNow);
+            store.Save(session);
+            check(store.HasSavedSession && File.Exists(Path.Combine(tempDir.FullName, BilibiliSessionStore.FileName)),
+                "Session saved into bilibili-session.local.dat");
+
+            byte[] rawDisk = File.ReadAllBytes(store.SessionFilePath);
+            string diskAscii = Encoding.UTF8.GetString(rawDisk);
+            check(!diskAscii.Contains("secret_sess_token_abc123", StringComparison.Ordinal)
+                && !diskAscii.Contains("csrf_jct_999", StringComparison.Ordinal),
+                "DPAPI-encrypted session file on disk NEVER contains plaintext SESSDATA or bili_jct");
+
+            var loaded = store.Load();
+            check(loaded is not null
+                && loaded.SessData == session.SessData
+                && loaded.BiliJct == session.BiliJct
+                && loaded.DedeUserId == session.DedeUserId,
+                "DPAPI session round-trips identically for CurrentUser");
+
+            store.Delete();
+            check(!store.HasSavedSession && store.Load() is null,
+                "1-click Logout deletes bilibili-session.local.dat cleanly");
+
+            // 2. WBI key signing verification against documented reference keys
+            string mixin = BilibiliWbiSigner.ComputeMixinKey(
+                "7cd084941338484aae1ad9425b84077c",
+                "4932caff0ff746eab6f01bf08b70ac45");
+            check(mixin == "ea1db124af3c7062474693fa704f4ff8",
+                $"WBI mixin key matches official permutation table (got {mixin})");
+            string signed = BilibiliWbiSigner.SignQuery(
+                new Dictionary<string, string> { ["foo"] = "114", ["bar"] = "514", ["zab"] = "1919810" },
+                mixin,
+                unixTimestampSeconds: 1702204169);
+            check(signed == "bar=514&foo=114&wts=1702204169&zab=1919810&w_rid=8f6f2b5b3d485fe1886cec6a0be8c5d4",
+                $"WBI query signing produces exact expected w_rid (got {signed})");
+
+            // 3. Offline HTTP mock client: QR generate -> poll Waiting/Scanned/Success -> nav -> watch later -> pinned comment degradation -> cleanup form
+            int pollStep = 0;
+            bool failPinnedComment = false;
+            var recordedRequests = new List<(HttpMethod Method, string Url, string? Cookie, string? Body)>();
+
+            using var handler = new FakeHttpHandler(async req =>
+            {
+                string url = req.RequestUri!.ToString();
+                string? cookie = req.Headers.TryGetValues("Cookie", out var cVals) ? string.Join("; ", cVals) : null;
+                string? body = req.Content is not null ? await req.Content.ReadAsStringAsync() : null;
+                recordedRequests.Add((req.Method, url, cookie, body));
+
+                if (url.Contains("/qrcode/generate"))
+                {
+                    return JsonResp("""{"code":0,"data":{"url":"https://passport.bilibili.com/h5-app/passport/login/scan?qrcode_key=testkey123","qrcode_key":"testkey123"}}""");
+                }
+                if (url.Contains("/qrcode/poll"))
+                {
+                    pollStep++;
+                    if (pollStep == 1)
+                        return JsonResp("""{"code":0,"data":{"code":86101,"message":"未扫码"}}""");
+                    if (pollStep == 2)
+                        return JsonResp("""{"code":0,"data":{"code":86090,"message":"已扫码"}}""");
+                    var okResp = JsonResp("""{"code":0,"data":{"code":0,"url":"https://www.bilibili.com/?DedeUserID=424242&SESSDATA=mock_sess&bili_jct=mock_csrf"}}""");
+                    okResp.Headers.Add("Set-Cookie", "SESSDATA=mock_sess_cookie; Path=/; HttpOnly");
+                    okResp.Headers.Add("Set-Cookie", "bili_jct=mock_csrf_cookie; Path=/");
+                    okResp.Headers.Add("Set-Cookie", "DedeUserID=424242; Path=/");
+                    return okResp;
+                }
+                if (url.Contains("/x/web-interface/nav"))
+                {
+                    return JsonResp("""{"code":0,"data":{"isLogin":true,"mid":424242,"uname":"WallTester","face":"http://i0.hdslb.com/bfs/face/demo.jpg","wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}""");
+                }
+                if (url.Contains("/x/v2/history/toview/web"))
+                {
+                    return JsonResp("""{"code":0,"data":{"list":[{"aid":1001,"bvid":"BV1aa411c7mD","title":"【4K动态壁纸】守岸人","pic":"http://i0.hdslb.com/bfs/archive/a.jpg","desc":"Wallpaper Engine 分享","tname":"数码","duration":30,"owner":{"mid":99,"name":"壁纸君"}}]}}""");
+                }
+                if (url.Contains("/x/v2/reply/wbi/main"))
+                {
+                    if (failPinnedComment)
+                        return new HttpResponseMessage((HttpStatusCode)412) { Content = new StringContent("""{"code":-352,"message":"风控校验失败"}""") };
+                    return JsonResp("""{"code":0,"data":{"top":{"upper":{"content":{"message":"工坊ID：3262683806 欢迎自取"}}}}}""");
+                }
+                if (url.Contains("/x/v2/history/toview/del") || url.Contains("/x/v3/fav/resource/batch-del"))
+                {
+                    return JsonResp("""{"code":0,"message":"0"}""");
+                }
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using var client = new BilibiliApiClient(tempDir.FullName, handler, minRequestInterval: TimeSpan.Zero);
+            var qrGen = await client.GenerateQrCodeAsync(CancellationToken.None);
+            check(qrGen.QrcodeKey == "testkey123" && qrGen.QrMatrix.Size >= 21,
+                "BilibiliApiClient.GenerateQrCodeAsync parses qrcode_key and renders offline QR matrix");
+
+            var p1 = await client.PollQrCodeAsync(qrGen.QrcodeKey, CancellationToken.None);
+            var p2 = await client.PollQrCodeAsync(qrGen.QrcodeKey, CancellationToken.None);
+            var p3 = await client.PollQrCodeAsync(qrGen.QrcodeKey, CancellationToken.None);
+            check(p1.State == BilibiliQrPollState.Waiting
+                && p2.State == BilibiliQrPollState.Scanned
+                && p3.State == BilibiliQrPollState.Success
+                && client.IsLoggedIn
+                && File.Exists(store.SessionFilePath),
+                "PollQrCodeAsync transitions Waiting -> Scanned -> Success and persists DPAPI session");
+
+            var acc = await client.GetAccountInfoAsync(CancellationToken.None);
+            check(acc.IsLoggedIn && acc.Mid == 424242 && acc.Nickname == "WallTester"
+                && acc.AvatarUrl.StartsWith("https://", StringComparison.Ordinal),
+                "GetAccountInfoAsync reads logged-in profile and upgrades avatar URL to HTTPS");
+
+            var watchLater = await client.GetWatchLaterAsync(CancellationToken.None);
+            check(watchLater.Count == 1 && watchLater[0].Aid == 1001 && watchLater[0].Bvid == "BV1aa411c7mD",
+                "GetWatchLaterAsync parses watch-later items cleanly");
+
+            string? pinnedOk = await client.GetPinnedCommentTextAsync(1001, CancellationToken.None);
+            check(pinnedOk is not null && pinnedOk.Contains("3262683806"),
+                "GetPinnedCommentTextAsync fetches WBI-signed upper pinned comment");
+
+            failPinnedComment = true;
+            string? pinnedBlocked = await client.GetPinnedCommentTextAsync(1001, CancellationToken.None);
+            check(pinnedBlocked is null,
+                "GetPinnedCommentTextAsync degrades cleanly to null on -352 / HTTP 412 without throwing or bypassing");
+
+            var delWl = await client.RemoveFromWatchLaterAsync(1001, CancellationToken.None);
+            var delFav = await client.RemoveFromFavoriteFolderAsync(1001, 555666, CancellationToken.None);
+            check(delWl.Success && delFav.Success, "Cleanup POST endpoints succeed against mock Bilibili API");
+            check(recordedRequests.Any(r => r.Url.Contains("toview/del") && r.Body is not null && r.Body.Contains("aid=1001") && r.Body.Contains("csrf=mock_csrf_cookie"))
+                && recordedRequests.Any(r => r.Url.Contains("batch-del") && r.Body is not null && r.Body.Contains("resources=1001%3A2") && r.Body.Contains("media_id=555666") && r.Body.Contains("csrf=mock_csrf_cookie")),
+                "Cleanup POST requests send exact aid/resources/media_id and bili_jct CSRF form parameters");
+
+            client.Logout();
+            check(!client.IsLoggedIn && !File.Exists(store.SessionFilePath),
+                "BilibiliApiClient.Logout clears memory state and removes DPAPI session file");
+        }
+        finally
+        {
+            if (tempDir.Exists) tempDir.Delete(recursive: true);
+        }
+    }
+
+    private static void RunClassifierAndFakeShareChecks(Action<bool, string> check)
+    {
+        // 1. Genuine wallpaper videos vs non-wallpaper videos vs compilations
+        var genuine1 = MakeVideo(1, "BV1genuine001", "【4K动态壁纸】鸣潮 守岸人 星海落幕 | Wallpaper Engine", desc: "小红车壁纸分享");
+        var genuine2 = MakeVideo(2, "BV1genuine002", "绝美赛博夜景", desc: "链接：https://steamcommunity.com/sharedfiles/filedetails/?id=3262683806");
+        check(BilibiliHarvestMatcher.ClassifyVideoSource(genuine1) == BilibiliVideoClassification.GenuineSingleWallpaper
+            && BilibiliHarvestMatcher.ClassifyVideoSource(genuine2) == BilibiliVideoClassification.GenuineSingleWallpaper,
+            "Genuine Wallpaper Engine share videos classify as GenuineSingleWallpaper");
+
+        var nonWp1 = MakeVideo(3, "BV1normal0001", "罗翔说刑法：张三为什么总是倒霉", desc: "普法日常分享");
+        var nonWp2 = MakeVideo(4, "BV1normal0002", "黑神话悟空 全Boss无伤通关攻略", desc: "动作游戏攻略");
+        var nonWp3 = MakeVideo(5, "BV1normal0003", "ASMR 助眠掏耳低语", desc: "戴上耳机睡个好觉");
+        check(BilibiliHarvestMatcher.ClassifyVideoSource(nonWp1) == BilibiliVideoClassification.IgnoredNonWallpaper
+            && BilibiliHarvestMatcher.ClassifyVideoSource(nonWp2) == BilibiliVideoClassification.IgnoredNonWallpaper
+            && BilibiliHarvestMatcher.ClassifyVideoSource(nonWp3) == BilibiliVideoClassification.IgnoredNonWallpaper,
+            "Ordinary non-wallpaper videos classify as IgnoredNonWallpaper");
+
+        var compNoIds = MakeVideo(6, "BV1comp000001", "【小红车】精选10张神仙动态壁纸合集推荐！", desc: "每张都很惊艳，喜欢的点赞三连");
+        var compMultiIds = MakeVideo(7, "BV1comp000002", "【动态壁纸合集】3张守岸人壁纸推荐",
+            desc: "1. https://steamcommunity.com/sharedfiles/filedetails/?id=3262683801\n2. https://steamcommunity.com/sharedfiles/filedetails/?id=3262683802\n3. https://steamcommunity.com/sharedfiles/filedetails/?id=3262683803");
+        check(BilibiliHarvestMatcher.ClassifyVideoSource(compNoIds) == BilibiliVideoClassification.SuspectedCompilation,
+            "Compilation video without multiple explicit Workshop IDs is flagged as SuspectedCompilation");
+        check(BilibiliHarvestMatcher.ClassifyVideoSource(compMultiIds) == BilibiliVideoClassification.GenuineSingleWallpaper,
+            "Compilation video WITH multiple explicit Workshop IDs stays actionable (all IDs extracted)");
+
+        // 2. Fake / Cloud-only share detector
+        var quarkBait = MakeVideo(8, "BV1fake000001", "【4K动态壁纸】绝美夜景壁纸免费自取",
+            desc: "高清原图和视频已整理到夸克网盘：https://pan.quark.cn/s/abc123xyz 关注公众号领更多",
+            pinned: "链接放这里了：pan.baidu.com/s/1demoXYZ 提取码：6666");
+        var fakeInfo = BilibiliHarvestMatcher.DetectFakeOrCloudShare(quarkBait);
+        check(fakeInfo.HasCloudBait
+            && fakeInfo.CloudLinks.Any(l => l.Contains("pan.quark.cn/s/abc123xyz"))
+            && fakeInfo.CloudLinks.Any(l => l.Contains("pan.baidu.com/s/1demoXYZ"))
+            && fakeInfo.MatchedKeywords.Any(k => k.Contains("夸克网盘")),
+            "Fake/cloud-only detector catches Quark/Baidu links and bait phrases cleanly");
+
+        var bucketFake = BilibiliHarvestMatcher.ClassifyHarvestBucket(
+            BilibiliVideoClassification.GenuineSingleWallpaper,
+            directResolvedItems: [],
+            fakeInfo,
+            rankedCandidates: [MakeRanked(3999000001UL, "Unrelated", visualScore: 0.42f)],
+            isAlreadyOwned: _ => false);
+        check(bucketFake == BilibiliHarvestBucket.SuspectedFakeCloudOnly,
+            "Cloud-bait video with no Workshop ID and visual score < 0.65 classifies as SuspectedFakeCloudOnly");
+
+        // Same video if it HAS a genuine explicit Workshop ID -> HighConfidence (NOT fake!)
+        var genuineItem = MakeWorkshopItem(3262683806UL, "绝美夜景", "mock://a");
+        var bucketGenuineWithId = BilibiliHarvestMatcher.ClassifyHarvestBucket(
+            BilibiliVideoClassification.GenuineSingleWallpaper,
+            directResolvedItems: [genuineItem],
+            fakeInfo,
+            rankedCandidates: [MakeRanked(3262683806UL, "绝美夜景", visualScore: 0.90f, exactId: true)],
+            isAlreadyOwned: _ => false);
+        check(bucketGenuineWithId == BilibiliHarvestBucket.HighConfidence,
+            "Video with explicit Steam Workshop ID is NEVER misclassified as fake even if cloud words appear");
+
+        // Cloud bait that still passes visual match >= 0.65 -> NeedsReview / HighConfidence, NOT fake!
+        var bucketVisualBypass = BilibiliHarvestMatcher.ClassifyHarvestBucket(
+            BilibiliVideoClassification.GenuineSingleWallpaper,
+            directResolvedItems: [],
+            fakeInfo,
+            rankedCandidates: [MakeRanked(3262683806UL, "绝美夜景", visualScore: 0.70f)],
+            isAlreadyOwned: _ => false);
+        check(bucketVisualBypass == BilibiliHarvestBucket.NeedsReview,
+            "Cloud-bait video with visual match >= 0.65 bypasses SuspectedFakeCloudOnly into NeedsReview");
+    }
+
+    private static void RunTitleCleaningIdAndAliasChecks(Action<bool, string> check)
+    {
+        // 1. Direct multi-ID extraction & noise exclusion (BV, av, UID, QQ group, dates)
+        var multiIdVideo = MakeVideo(
+            10,
+            "BV1multi00001",
+            "【4K动态壁纸】流萤双版本",
+            desc: "BV1multi00001 av987654321 UID:1234567890 QQ群：888777666 日期20261219\n工坊ID：3262683806、3262683807",
+            pinned: "直达链接 https://steamcommunity.com/sharedfiles/filedetails/?id=3262683808");
+        var extracted = BilibiliHarvestMatcher.ExtractDirectWorkshopIds(multiIdVideo);
+        check(extracted.HasExplicitId
+            && extracted.ExplicitIds.SequenceEqual([3262683806UL, 3262683807UL, 3262683808UL]),
+            $"Multi-ID extractor extracts all 3 Workshop IDs while rejecting BV/av/UID/QQ/date (got: {string.Join(",", extracted.ExplicitIds)})");
+
+        // 2. Bilibili title cleaning
+        var cleaned = BilibiliTitleCleaner.Clean("【4K动态壁纸】小红车 鸣潮 守岸人 星海落幕 | 超清 60帧 免费 自制 #动态壁纸 #WallpaperEngine");
+        check(cleaned.CleanedQuery.Contains("鸣潮")
+            && cleaned.CleanedQuery.Contains("守岸人")
+            && !cleaned.CleanedQuery.Contains("小红车")
+            && !cleaned.CleanedQuery.Contains("60帧")
+            && !cleaned.CleanedQuery.Contains("#动态壁纸"),
+            $"BilibiliTitleCleaner strips clickbait/hashtags while keeping core work/character title (got '{cleaned.CleanedQuery}')");
+
+        // 3. Tier 3 cross-language & character/work alias recall
+        var rules = ClassificationRules.Parse("""
+        {
+          "version": 1,
+          "works": [
+            {
+              "id": "waves",
+              "name": "鸣潮",
+              "aliases": ["Wuthering Waves", "WuWa"],
+              "characters": [
+                { "id": "shore", "name": "守岸人", "aliases": ["The Shorekeeper", "Shorekeeper"] }
+              ]
+            }
+          ]
+        }
+        """);
+
+        string[] aliasQueries = BilibiliHarvestMatcher.BuildAliasExpandedQueries(
+            rawTitle: "【4K动态壁纸】鸣潮 守岸人 静谧星海",
+            cleanedTitle: "鸣潮 守岸人 静谧星海",
+            tags: ["鸣潮", "动态壁纸"],
+            rules: rules,
+            alreadyTriedQueries: ["鸣潮 守岸人 静谧星海"],
+            maxQueries: 5);
+
+        check(aliasQueries.Contains("守岸人", StringComparer.OrdinalIgnoreCase)
+            && aliasQueries.Any(q => q.Contains("Shorekeeper", StringComparison.OrdinalIgnoreCase)),
+            $"Tier 3 alias recall expands '鸣潮 守岸人' into compact CN + EN aliases (got: {string.Join(" | ", aliasQueries)})");
+    }
+
+    private static async Task RunCoordinatorPipelineAndDryRunChecks(Action<bool, string> check)
+    {
+        var tempDir = Directory.CreateTempSubdirectory("wallarchivist-bili-coord-");
+        try
+        {
+            const int w = 256, h = 144;
+            byte[] artA = MakeArtwork(w, h, seed: 11);
+            byte[] artB = MakeArtwork(w, h, seed: 22);
+            byte[] artC = MakeArtwork(w, h, seed: 33);
+            byte[] artBNoisy = BlendArtwork(artB, artC, alpha: 0.34f); // Produces medium 0.55..0.77 similarity for NeedsReview
+            byte[] artOcrTrigger = (byte[])artB.Clone();
+
+            var rules = ClassificationRules.Parse("""
+            {
+              "version": 1,
+              "works": [
+                {
+                  "id": "waves",
+                  "name": "鸣潮",
+                  "aliases": ["Wuthering Waves"],
+                  "characters": [
+                    { "id": "shore", "name": "守岸人", "aliases": ["The Shorekeeper"] }
+                  ]
+                }
+              ]
+            }
+            """);
+
+            var itemDirect = MakeWorkshopItem(3100000001UL, "今汐 4K", "mock://art/a");
+            var itemRenamedEn = MakeWorkshopItem(3100000002UL, "Shorekeeper Starlight 4K", "mock://art/a");
+            var itemOcr = MakeWorkshopItem(3100000003UL, "Hidden Title Wallpaper", "mock://art/b");
+            var itemOwned = MakeWorkshopItem(3100000004UL, "Already Owned Scenic", "mock://art/a");
+            var itemReview1 = MakeWorkshopItem(3100000005UL, "夜雨都市 A", "mock://art/b-noisy");
+            var itemReview2 = MakeWorkshopItem(3100000006UL, "夜雨都市 B", "mock://art/c");
+            var itemReview3 = MakeWorkshopItem(3100000007UL, "夜雨都市 C", "mock://art/a");
+            var itemWrong = MakeWorkshopItem(3100000008UL, "Unrelated Car", "mock://art/c");
+
+            var videos = new[]
+            {
+                // 1. Tier 1 Direct ID (pinned comment supplies ID!)
+                MakeVideo(101, "BV1test000001", "【4K动态壁纸】今汐 踏雪寻梅", cover: "mock://art/a", desc: "小红车分享"),
+                // 2. Tier 3 Renamed Workshop Upload (CN title -> EN alias "Shorekeeper" recalls itemRenamedEn!)
+                MakeVideo(102, "BV1test000002", "【4K动态壁纸】鸣潮 守岸人 静谧星海", cover: "mock://art/a", desc: "Wallpaper Engine 自用"),
+                // 3. Tier 4 Cover OCR Fallback (generic title, cover OCR reveals Workshop ID)
+                MakeVideo(103, "BV1test000003", "【动态壁纸】无题神秘壁纸", cover: "mock://art/ocr-trigger", desc: "小红车"),
+                // 4. Already Owned in local library!
+                MakeVideo(104, "BV1test000004", "【动态壁纸】已入库风景", cover: "mock://art/a", desc: "工坊ID：3100000004"),
+                // 5. Suspected Fake / Cloud-Only Share
+                MakeVideo(105, "BV1test000005", "【4K动态壁纸】绝美云端壁纸", cover: "mock://art/a", desc: "夸克网盘免费领：https://pan.quark.cn/s/fake999 私信领提取码"),
+                // 6. NeedsReview (medium visual score 0.55..0.77, top 3 switchable!)
+                MakeVideo(106, "BV1test000006", "【4K动态壁纸】夜雨都市", cover: "mock://art/b", desc: "Wallpaper Engine"),
+                // 7. SuspectedCompilation (no multi-IDs -> auto-cleanup MUST stay unchecked!)
+                MakeVideo(107, "BV1test000007", "【小红车】精选10张壁纸合集推荐", cover: "mock://art/b", desc: "合集分享"),
+                // 8. IgnoredNonWallpaper (MUST NEVER be touched or deleted!)
+                MakeVideo(108, "BV1test000008", "周末探店美食Vlog", cover: "mock://art/c", desc: "好吃极了"),
+                // 9. Favorite folder direct-ID video (to verify favorite cleanup & history!)
+                MakeVideo(109, "BV1test000009", "【壁纸分享】收藏夹今汐", cover: "mock://art/a", desc: "https://steamcommunity.com/sharedfiles/filedetails/?id=3100000001",
+                    sourceKind: BilibiliSourceKind.FavoriteFolder, sourceName: "精选壁纸", mediaId: 778899)
+            };
+
+            var biliMock = new MockBilibiliClient(
+                watchLater: videos,
+                pinnedComments: new() { [101] = "工坊ID：3100000001" },
+                coverBytes: new()
+                {
+                    ["mock://art/a"] = Encoding.UTF8.GetBytes("mock://art/a"),
+                    ["mock://art/b"] = Encoding.UTF8.GetBytes("mock://art/b"),
+                    ["mock://art/c"] = Encoding.UTF8.GetBytes("mock://art/c"),
+                    ["mock://art/ocr-trigger"] = Encoding.UTF8.GetBytes("mock://art/ocr-trigger")
+                });
+
+            var wsGateway = new MockHarvestWorkshopGateway(
+                searchResponses: new()
+                {
+                    ["Shorekeeper"] = [itemRenamedEn],
+                    ["The Shorekeeper"] = [itemRenamedEn],
+                    ["夜雨都市"] = [itemReview2, itemReview1, itemReview3],
+                    ["绝美云端壁纸"] = [itemWrong]
+                },
+                idResponses: new()
+                {
+                    [itemDirect.Id] = itemDirect,
+                    [itemOcr.Id] = itemOcr,
+                    [itemOwned.Id] = itemOwned
+                },
+                decodedImages: new()
+                {
+                    ["mock://art/a"] = new(artA, w, h),
+                    ["mock://art/b"] = new(artB, w, h),
+                    ["mock://art/c"] = new(artC, w, h),
+                    ["mock://art/b-noisy"] = new(artBNoisy, w, h),
+                    ["mock://art/ocr-trigger"] = new(artOcrTrigger, w, h)
+                },
+                installedIds: [itemOwned.Id]);
+
+            Task<string?> MockCoverOcr(DecodedImageBuffer img, CancellationToken _)
+            {
+                // Return printed Workshop ID ONLY for video 103's distinct cover buffer
+                return Task.FromResult<string?>(ReferenceEquals(img.BgraPixels, artOcrTrigger) ? "壁纸ID: 3100000003" : null);
+            }
+
+            var historyStore = new BilibiliHarvestHistoryStore(tempDir.FullName);
+            var coordinator = new BilibiliHarvestCoordinator(biliMock, wsGateway, rules, MockCoverOcr, historyStore);
+
+            // Run Dry-Run Analysis Mode
+            var summary = await coordinator.ScanWatchLaterAsync(
+                new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: true, EnableCoverOcrFallback: true),
+                progress: null,
+                onItemUpdated: null,
+                CancellationToken.None);
+
+            check(summary.IsDryRun
+                && summary.TotalScanned == 9
+                && summary.IgnoredNonWallpaperCount == 1
+                && summary.WallpaperVideosFound == 8,
+                $"Dry-run summary counts total/wallpaper/ignored accurately (total={summary.TotalScanned}, wp={summary.WallpaperVideosFound}, ignored={summary.IgnoredNonWallpaperCount})");
+
+            var r1 = coordinator.Items.Single(x => x.Video.Aid == 101);
+            var r2 = coordinator.Items.Single(x => x.Video.Aid == 102);
+            var r3 = coordinator.Items.Single(x => x.Video.Aid == 103);
+            var r4 = coordinator.Items.Single(x => x.Video.Aid == 104);
+            var r5 = coordinator.Items.Single(x => x.Video.Aid == 105);
+            var r6 = coordinator.Items.Single(x => x.Video.Aid == 106);
+            var r7 = coordinator.Items.Single(x => x.Video.Aid == 107);
+            var r8 = coordinator.Items.Single(x => x.Video.Aid == 108);
+            var r9 = coordinator.Items.Single(x => x.Video.Aid == 109);
+
+            check(r1.Bucket == BilibiliHarvestBucket.HighConfidence && r1.MatchedTier == BilibiliMatchTier.Tier1DirectId && r1.ShouldSubscribe && r1.ShouldCleanup,
+                "Tier 1 pinned-comment direct ID reaches HighConfidence and pre-checks subscribe & cleanup");
+            check(r2.Bucket == BilibiliHarvestBucket.HighConfidence && r2.MatchedTier == BilibiliMatchTier.Tier3AliasRecall
+                && r2.SelectedWorkshopIds.SequenceEqual([itemRenamedEn.Id]),
+                "Tier 3 cross-language alias recall matches renamed English Workshop upload with HighConfidence");
+            check(r3.Bucket == BilibiliHarvestBucket.HighConfidence && r3.MatchedTier == BilibiliMatchTier.Tier4CoverOcr
+                && r3.SelectedWorkshopIds.SequenceEqual([itemOcr.Id]),
+                "Tier 4 Cover OCR fallback extracts printed Workshop ID and promotes to HighConfidence");
+            check(r4.Bucket == BilibiliHarvestBucket.AlreadyOwned && !r4.ShouldSubscribe && !r4.ShouldCleanup,
+                "AlreadyOwned wallpaper is never re-subscribed and cleanup defaults to unchecked");
+            check(r5.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly && !r5.ShouldSubscribe && !r5.ShouldCleanup
+                && r5.FakeShare.CloudLinks.Any(l => l.Contains("pan.quark.cn/s/fake999")),
+                "SuspectedFakeCloudOnly captures cloud links, never subscribes wrong wallpaper, and leaves cleanup unchecked");
+            check(r6.Bucket == BilibiliHarvestBucket.NeedsReview && !r6.ShouldSubscribe && !r6.ShouldCleanup && r6.Candidates.Count == 3,
+                $"NeedsReview video stays unchecked with top-3 switchable candidates (bucket={r6.Bucket}, topVis={r6.Candidates.FirstOrDefault()?.VisualScore:F2}, cands={r6.Candidates.Count})");
+
+            // Verify exact bucket threshold boundaries (0.78 High, 0.55..0.77 NeedsReview, <0.55 Unmatched)
+            var noFake = new BilibiliFakeShareAssessment(false, [], [], null);
+            check(BilibiliHarvestMatcher.ClassifyHarvestBucket(BilibiliVideoClassification.GenuineSingleWallpaper, [], noFake, [MakeRanked(1UL, "T", 0.78f)], _ => false) == BilibiliHarvestBucket.HighConfidence
+                && BilibiliHarvestMatcher.ClassifyHarvestBucket(BilibiliVideoClassification.GenuineSingleWallpaper, [], noFake, [MakeRanked(1UL, "T", 0.77f)], _ => false) == BilibiliHarvestBucket.NeedsReview
+                && BilibiliHarvestMatcher.ClassifyHarvestBucket(BilibiliVideoClassification.GenuineSingleWallpaper, [], noFake, [MakeRanked(1UL, "T", 0.55f)], _ => false) == BilibiliHarvestBucket.NeedsReview
+                && BilibiliHarvestMatcher.ClassifyHarvestBucket(BilibiliVideoClassification.GenuineSingleWallpaper, [], noFake, [MakeRanked(1UL, "T", 0.54f)], _ => false) == BilibiliHarvestBucket.Unmatched,
+                "Bucket assignment enforces exact visual thresholds (High>=0.78, NeedsReview 0.55..0.77, Unmatched<0.55)");
+            check(r7.Bucket == BilibiliHarvestBucket.SuspectedCompilation && !r7.ShouldSubscribe && !r7.ShouldCleanup,
+                "SuspectedCompilation leaves subscribe and auto-cleanup unchecked by default");
+            check(r8.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper && !r8.ShouldSubscribe && !r8.ShouldCleanup,
+                "IgnoredNonWallpaper is never selected for subscribe or cleanup");
+
+            // Attempt to force cleanup on IgnoredNonWallpaper must be rejected!
+            coordinator.SetItemCleanup(r8, true);
+            coordinator.SetCleanupForBucket(BilibiliHarvestBucket.IgnoredNonWallpaper, true);
+            check(!r8.ShouldCleanup, "IgnoredNonWallpaper can NEVER be marked for cleanup");
+
+            // Dry-Run ExecuteConfirmedActionsAsync MUST guarantee ZERO mutations!
+            string dryReportJson = coordinator.ExportAnalysisReportJson(isDryRunOverride: true);
+            check(dryReportJson.Contains("wallarchivist-bilibili-analysis-report-v1")
+                && dryReportJson.Contains("SuspectedFakeCloudOnly")
+                && dryReportJson.Contains("pan.quark.cn/s/fake999"),
+                "ExportAnalysisReportJson exports complete dry-run accuracy breakdown JSON");
+
+            var dryExec = await coordinator.ExecuteConfirmedActionsAsync(
+                new BilibiliExecutionOptions(IsDryRun: true), progress: null, CancellationToken.None);
+            check(dryExec.WasDryRun
+                && wsGateway.SubscribeCallCount == 0
+                && biliMock.RemovedWatchLaterAids.Count == 0
+                && biliMock.RemovedFavoritePairs.Count == 0
+                && historyStore.LoadEntries().Count == 0,
+                "Dry-Run execution guarantees ZERO Steam subscribe calls, ZERO Bilibili deletes, and ZERO history writes");
+
+            // Real confirmed execution: also enable cleaning AlreadyOwned (r4) and FakeCloudOnly (r5) explicitly
+            coordinator.SetCleanupForBucket(BilibiliHarvestBucket.AlreadyOwned, true);
+            coordinator.SetCleanupForBucket(BilibiliHarvestBucket.SuspectedFakeCloudOnly, true);
+
+            var liveExec = await coordinator.ExecuteConfirmedActionsAsync(
+                new BilibiliExecutionOptions(
+                    IsDryRun: false,
+                    AllowCleanupWatchLater: true,
+                    AllowCleanupFavorites: true,
+                    AllowCleanupSuspectedFakeCloudOnly: true,
+                    AllowCleanupAlreadyOwned: true),
+                progress: null,
+                CancellationToken.None);
+
+            // r1 & r9 both map to 3100000001 -> must deduplicate to 3 unique IDs: 3100000001, 3100000002, 3100000003!
+            check(!liveExec.WasDryRun
+                && wsGateway.SubscribeCallCount == 1
+                && wsGateway.LastSubscribedIds.OrderBy(x => x).SequenceEqual([3100000001UL, 3100000002UL, 3100000003UL]),
+                $"Confirmed execution deduplicates Steam subscriptions across Watch Later & Favorites (got: {string.Join(",", wsGateway.LastSubscribedIds)})");
+
+            // Watch Later cleaned: 101, 102, 103, 104 (AlreadyOwned), 105 (FakeCloudOnly). Never 106/107/108!
+            check(liveExec.CleanedWatchLaterCount == 5
+                && biliMock.RemovedWatchLaterAids.OrderBy(x => x).SequenceEqual([101L, 102L, 103L, 104L, 105L])
+                && !biliMock.RemovedWatchLaterAids.Contains(107L)
+                && !biliMock.RemovedWatchLaterAids.Contains(108L),
+                "Watch Later cleanup removes ONLY confirmed items and NEVER touches compilations or non-wallpaper videos");
+
+            // Favorite cleaned: (109, 778899)
+            check(liveExec.CleanedFavoriteCount == 1
+                && biliMock.RemovedFavoritePairs.SequenceEqual([(109L, 778899L)]),
+                "Favorite folder cleanup sends exact (aid, mediaId) pair");
+
+            // History store atomic round-trip
+            var history = historyStore.LoadEntries();
+            check(history.Count == 6
+                && history.Any(h => h.Bvid == "BV1test000001" && h.VideoUrl == "https://www.bilibili.com/video/BV1test000001" && h.SubscribedWorkshopIds.Contains(3100000001UL))
+                && history.Any(h => h.Bvid == "BV1test000009" && h.FavoriteMediaId == 778899L),
+                $"Cleanup history persists all 6 removed videos atomically to bilibili-harvest-history.json (count={history.Count})");
+        }
+        finally
+        {
+            if (tempDir.Exists) tempDir.Delete(recursive: true);
+        }
+    }
+
+    private static async Task RunAiBridgeAndHistoryChecks(Action<bool, string> check)
+    {
+        var tempDir = Directory.CreateTempSubdirectory("wallarchivist-bili-ai-");
+        try
+        {
+            // 1. Export pending videos for AI + prompt generation
+            var pending = new[]
+            {
+                MakeVideo(201, "BV1pend000001", "【动态壁纸】未知名称壁纸", cover: "https://i0.hdslb.com/bfs/archive/p1.jpg", desc: "详情见置顶")
+            };
+            string exportedJson = BilibiliAiBridge.ExportPendingForAiJson(pending);
+            check(exportedJson.Contains(BilibiliAiBridge.PendingExportFormat) && exportedJson.Contains("BV1pend000001"),
+                "ExportPendingForAiJson produces valid pending JSON with bvid and format header");
+
+            string prompt = BilibiliAiBridge.GenerateAiAgentPrompt(@"C:\temp\pending.json");
+            check(prompt.Contains(BilibiliAiBridge.HarvestImportFormat)
+                && prompt.Contains(@"C:\temp\pending.json")
+                && prompt.Contains("pan.quark.cn")
+                && prompt.Contains("isFakeShare"),
+                "GenerateAiAgentPrompt includes strict JSON schema, export path, and fake-share detection instructions");
+
+            // 2. ImportAiHarvestJson: fenced JSON + duplicate BV dedup + unsafe URL stripping + invalid row skip
+            string aiMarkdownReply = """
+            好的，我已整理好结果：
+            ```json
+            {
+              "format": "wallarchivist-bilibili-harvest-v1",
+              "version": 1,
+              "entries": [
+                {
+                  "bvid": "BV1ai0000001",
+                  "aid": 301,
+                  "title": "【4K动态壁纸】流萤\u202E星穹",
+                  "coverUrl": "https://i0.hdslb.com/bfs/archive/ai1.jpg",
+                  "workshopIds": [3262683806, 431960],
+                  "candidateTitles": ["流萤"],
+                  "isFakeShare": false,
+                  "cloudLinks": [],
+                  "sourceType": "WatchLater",
+                  "mediaId": null
+                },
+                {
+                  "bvid": "BV1ai0000001",
+                  "aid": 301,
+                  "title": "重复项合并",
+                  "coverUrl": "file:///C:/Windows/win.ini",
+                  "workshopIds": ["3262683807"],
+                  "candidateTitles": ["Firefly"],
+                  "isFakeShare": false,
+                  "cloudLinks": ["file:///evil", "https://pan.quark.cn/s/ok123"],
+                  "sourceType": "WatchLater"
+                },
+                {
+                  "bvid": "BV1aiFake001",
+                  "aid": 302,
+                  "title": "【动态壁纸】网盘自取",
+                  "coverUrl": "https://i0.hdslb.com/bfs/archive/ai2.jpg",
+                  "workshopIds": [],
+                  "candidateTitles": [],
+                  "isFakeShare": true,
+                  "cloudLinks": ["https://pan.quark.cn/s/fakeonly"],
+                  "sourceType": "FavoriteFolder",
+                  "mediaId": 990011
+                },
+                {
+                  "bvid": "not-a-valid-bv",
+                  "aid": 0,
+                  "title": "无效记录"
+                }
+              ]
+            }
+            ```
+            """;
+
+            var imported = BilibiliAiBridge.ImportAiHarvestJson(aiMarkdownReply);
+            check(imported.Entries.Count == 2
+                && imported.DuplicateCount == 1
+                && imported.SkippedInvalidCount == 1,
+                $"ImportAiHarvestJson parses markdown-fenced JSON, merges duplicate BV, and skips invalid entries (entries={imported.Entries.Count}, dup={imported.DuplicateCount}, invalid={imported.SkippedInvalidCount})");
+
+            var first = imported.Entries[0];
+            check(first.WorkshopIds.SequenceEqual([3262683806UL, 3262683807UL])
+                && !first.Title.Contains('\u202E')
+                && first.CandidateTitles.SequenceEqual(["流萤", "Firefly"])
+                && first.CloudLinks.SequenceEqual(["https://pan.quark.cn/s/ok123"]),
+                "ImportAiHarvestJson filters appId 431960, strips BiDi overrides & file:// URLs, and merges duplicate BV data");
+
+            // Malformed JSON must throw InvalidDataException
+            bool rejectedMalformed = false;
+            try { _ = BilibiliAiBridge.ImportAiHarvestJson("{ broken json "); }
+            catch (InvalidDataException) { rejectedMalformed = true; }
+            check(rejectedMalformed, "ImportAiHarvestJson rejects malformed JSON cleanly with InvalidDataException");
+
+            // Feed AI JSON directly into BilibiliHarvestCoordinator verification pipeline
+            var biliMock = new MockBilibiliClient([], new(), new());
+            var wsGateway = new MockHarvestWorkshopGateway(
+                searchResponses: new(),
+                idResponses: new()
+                {
+                    [3262683806UL] = MakeWorkshopItem(3262683806UL, "流萤 1", ""),
+                    [3262683807UL] = MakeWorkshopItem(3262683807UL, "流萤 2", "")
+                },
+                decodedImages: new(),
+                installedIds: []);
+            var historyStore = new BilibiliHarvestHistoryStore(tempDir.FullName);
+            var coord = new BilibiliHarvestCoordinator(biliMock, wsGateway, null, null, historyStore);
+            var (_, aiSummary) = await coord.ImportAiHarvestJsonAsync(
+                aiMarkdownReply,
+                new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: false),
+                progress: null,
+                onItemUpdated: null,
+                CancellationToken.None);
+            check(aiSummary.HighConfidenceTotalCount == 1 && aiSummary.SuspectedFakeCloudOnlyCount == 1,
+                $"AI-imported entries route through identical coordinator verification pipeline (high={aiSummary.HighConfidenceTotalCount}, fake={aiSummary.SuspectedFakeCloudOnlyCount})");
+
+            // History store backup recovery check
+            var hStore = new BilibiliHarvestHistoryStore(tempDir.FullName);
+            hStore.AppendEntries([
+                new BilibiliCleanupHistoryEntry(DateTimeOffset.UtcNow, "BV1hist000001", 901, "https://www.bilibili.com/video/BV1hist000001",
+                    "历史记录测试", "稍后再看", BilibiliSourceKind.WatchLater, null, [3262683806UL], "RemoveWatchLater(Subscribed)")
+            ]);
+            hStore.AppendEntries([
+                new BilibiliCleanupHistoryEntry(DateTimeOffset.UtcNow, "BV1hist000002", 902, "https://www.bilibili.com/video/BV1hist000002",
+                    "历史记录测试2", "收藏夹", BilibiliSourceKind.FavoriteFolder, 12345, [3262683807UL], "RemoveFavorite(Subscribed)")
+            ]);
+            var loadedHist = hStore.LoadEntries();
+            check(loadedHist.Count == 2 && loadedHist[0].Bvid == "BV1hist000002" && loadedHist[1].Bvid == "BV1hist000001",
+                "BilibiliHarvestHistoryStore persists newest-first and round-trips cleanly");
+
+            // Corrupt primary file -> recovers from .previous backup!
+            File.WriteAllText(hStore.HistoryFilePath, "{corrupted");
+            var recoveredHist = hStore.LoadEntries();
+            check(recoveredHist.Count == 1 && recoveredHist[0].Bvid == "BV1hist000001",
+                "BilibiliHarvestHistoryStore recovers gracefully from .previous backup if primary file is corrupted");
+        }
+        finally
+        {
+            if (tempDir.Exists) tempDir.Delete(recursive: true);
+        }
+    }
+
+    private static BilibiliVideoItem MakeVideo(
+        long aid,
+        string bvid,
+        string title,
+        string cover = "",
+        string desc = "",
+        string? pinned = null,
+        BilibiliSourceKind sourceKind = BilibiliSourceKind.WatchLater,
+        string sourceName = "稍后再看",
+        long? mediaId = null) =>
+        new(aid, bvid, title, cover, desc, pinned, [], "", "UP测试", 1001, 30, sourceKind, sourceName, mediaId);
+
+    private static WorkshopRemoteItem MakeWorkshopItem(ulong id, string title, string previewUrl) =>
+        new(id, title, "", 12345UL, 1700000000u, 1700000000u, 12_000_000L, 100u, 1u, 0.99f, 5000UL, 1000UL,
+            ["Video", "Everyone"], previewUrl, WallpaperContentRating.Everyone, "video", "3840 x 2160",
+            null, IsSubscribedOnSteam: false, IsInstalledOnSteam: false);
+
+    private static RankedCandidateResult MakeRanked(ulong id, string title, float visualScore, bool exactId = false) =>
+        new(MakeWorkshopItem(id, title, ""), visualScore, 0.5f, visualScore, exactId, false, false, ScreenshotMatchConfidence.Review, "");
+
+    private static HttpResponseMessage JsonResp(string json) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+
+    private static byte[] MakeArtwork(int w, int h, int seed)
+    {
+        var buf = new byte[w * h * 4];
+        int mode = seed % 3;
+        for (int y = 0; y < h; y++)
+        {
+            float ny = y / (float)h;
+            for (int x = 0; x < w; x++)
+            {
+                float nx = x / (float)w;
+                float r, g, b;
+                if (mode == 0)
+                {
+                    float d = MathF.Sqrt((nx - 0.3f) * (nx - 0.3f) + (ny - 0.35f) * (ny - 0.35f));
+                    bool ridge = ny > 0.65f + 0.12f * MathF.Sin(nx * 6f);
+                    r = ridge ? 38f : Math.Clamp(240f - d * 180f, 45f, 250f);
+                    g = ridge ? 26f : Math.Clamp(160f - d * 140f + ny * 35f, 30f, 230f);
+                    b = ridge ? 55f : Math.Clamp(75f + nx * 80f, 25f, 185f);
+                }
+                else if (mode == 1)
+                {
+                    float d = MathF.Sqrt((nx - 0.72f) * (nx - 0.72f) + (ny - 0.42f) * (ny - 0.42f));
+                    bool pillar = nx < 0.28f && ny > 0.25f;
+                    r = pillar ? 30f : Math.Clamp(45f + (1f - d) * 145f, 25f, 225f);
+                    g = pillar ? 50f : Math.Clamp(120f + (1f - ny) * 95f - d * 40f, 40f, 240f);
+                    b = pillar ? 95f : Math.Clamp(185f + nx * 65f, 90f, 252f);
+                }
+                else
+                {
+                    float band = MathF.Exp(-MathF.Pow((ny - 0.50f - 0.14f * MathF.Cos(nx * 5f)) * 5.2f, 2f));
+                    r = Math.Clamp(45f + nx * 135f + band * 70f, 20f, 245f);
+                    g = Math.Clamp(95f + band * 145f, 35f, 250f);
+                    b = Math.Clamp(85f + (1f - nx) * 125f, 30f, 235f);
+                }
+                int o = (y * w + x) * 4;
+                buf[o] = (byte)b;
+                buf[o + 1] = (byte)g;
+                buf[o + 2] = (byte)r;
+                buf[o + 3] = 255;
+            }
+        }
+        return buf;
+    }
+
+    private static byte[] BlendArtwork(byte[] a, byte[] b, float alpha)
+    {
+        var outBuf = new byte[a.Length];
+        for (int i = 0; i < a.Length; i += 4)
+        {
+            outBuf[i] = (byte)Math.Clamp((int)(a[i] * (1f - alpha) + b[i] * alpha), 0, 255);
+            outBuf[i + 1] = (byte)Math.Clamp((int)(a[i + 1] * (1f - alpha) + b[i + 1] * alpha), 0, 255);
+            outBuf[i + 2] = (byte)Math.Clamp((int)(a[i + 2] * (1f - alpha) + b[i + 2] * alpha), 0, 255);
+            outBuf[i + 3] = 255;
+        }
+        return outBuf;
+    }
+
+    private sealed class FakeHttpHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            responder(request);
+    }
+
+    private sealed class MockBilibiliClient(
+        IReadOnlyList<BilibiliVideoItem> watchLater,
+        Dictionary<long, string> pinnedComments,
+        Dictionary<string, byte[]> coverBytes) : IBilibiliApiClient
+    {
+        public List<long> RemovedWatchLaterAids { get; } = [];
+        public List<(long Aid, long MediaId)> RemovedFavoritePairs { get; } = [];
+
+        public bool HasSavedSession => true;
+        public bool IsLoggedIn => true;
+
+        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) =>
+            Task.FromResult(new BilibiliQrGenerateResult("mock", "https://bilibili.com", QrCodeEncoder.Encode("https://bilibili.com")));
+
+        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) =>
+            Task.FromResult(new BilibiliQrPollResult(BilibiliQrPollState.Success, 0, "ok"));
+
+        public void Logout() { }
+
+        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) =>
+            Task.FromResult(new BilibiliAccountInfo(1, "MockUser", "", true));
+
+        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) =>
+            Task.FromResult(watchLater);
+
+        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<BilibiliFavoriteFolder>>([]);
+
+        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) =>
+            Task.FromResult(new BilibiliFavoritePage([], false, 0));
+
+        public Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct)
+        {
+            var found = watchLater.FirstOrDefault(v => v.Bvid == bvid);
+            if (found is null) return Task.FromResult<BilibiliVideoDetail?>(null);
+            return Task.FromResult<BilibiliVideoDetail?>(new BilibiliVideoDetail(
+                found.Aid, found.Bvid, found.Title, found.Description, found.CoverUrl,
+                found.CategoryName, found.OwnerName, found.OwnerMid, found.DurationSeconds, found.Tags));
+        }
+
+        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) =>
+            Task.FromResult(pinnedComments.TryGetValue(aid, out var text) ? text : null);
+
+        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct) =>
+            Task.FromResult(coverBytes.TryGetValue(coverUrl, out var bytes) ? bytes : null);
+
+        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct)
+        {
+            RemovedWatchLaterAids.Add(aid);
+            return Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
+        }
+
+        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct)
+        {
+            RemovedFavoritePairs.Add((aid, mediaId));
+            return Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
+        }
+    }
+
+    private sealed class MockHarvestWorkshopGateway(
+        Dictionary<string, IReadOnlyList<WorkshopRemoteItem>> searchResponses,
+        Dictionary<ulong, WorkshopRemoteItem> idResponses,
+        Dictionary<string, DecodedImageBuffer> decodedImages,
+        HashSet<ulong> installedIds) : IWorkshopSearchGateway
+    {
+        public int SubscribeCallCount { get; private set; }
+        public ulong[] LastSubscribedIds { get; private set; } = [];
+
+        public Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag,
+            WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
+        {
+            var items = searchResponses.TryGetValue(query, out var list) ? list : [];
+            return Task.FromResult(new WorkshopSearchPage(items, (uint)items.Count, page));
+        }
+
+        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections,
+            IProgress<string>? progress, CancellationToken ct)
+        {
+            var found = new List<WorkshopRemoteItem>();
+            var missing = new List<ulong>();
+            foreach (ulong id in ids.Distinct())
+            {
+                if (idResponses.TryGetValue(id, out var item)) found.Add(item);
+                else missing.Add(id);
+            }
+            return Task.FromResult(new WorkshopDetailsLookupResult(found, missing.ToArray(), 0));
+        }
+
+        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) =>
+            Task.FromResult<byte[]?>(decodedImages.ContainsKey(previewUrl) ? Encoding.UTF8.GetBytes(previewUrl) : null);
+
+        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct)
+        {
+            string key = Encoding.UTF8.GetString(encodedBytes);
+            return Task.FromResult(decodedImages.TryGetValue(key, out var img) ? img : null);
+        }
+
+        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections,
+            bool triggerDownload, IProgress<int>? progress, CancellationToken ct)
+        {
+            SubscribeCallCount++;
+            LastSubscribedIds = ids.ToArray();
+            var ok = ids.ToHashSet();
+            return Task.FromResult(new WorkshopSubscribeResult(ok, new HashSet<ulong>(), ok, new HashSet<ulong>(), new HashSet<ulong>()));
+        }
+
+        public bool IsLocallyInstalled(ulong workshopId) => installedIds.Contains(workshopId);
+        public string? GetCachedAuthorName(ulong ownerSteamId) => $"Author-{ownerSteamId}";
+    }
+}

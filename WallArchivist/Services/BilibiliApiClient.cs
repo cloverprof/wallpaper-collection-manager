@@ -1,0 +1,1263 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace WallArchivist.Services;
+
+internal enum BilibiliQrPollState
+{
+    Waiting,
+    Scanned,
+    Expired,
+    Success,
+    Error
+}
+
+internal enum BilibiliSourceKind
+{
+    WatchLater,
+    FavoriteFolder,
+    AiImport
+}
+
+internal sealed record BilibiliSessionData(
+    string SessData,
+    string BiliJct,
+    string DedeUserId,
+    DateTimeOffset SavedAtUtc)
+{
+    public bool IsValid =>
+        !string.IsNullOrWhiteSpace(SessData)
+        && !string.IsNullOrWhiteSpace(BiliJct)
+        && !string.IsNullOrWhiteSpace(DedeUserId);
+}
+
+internal sealed record BilibiliQrGenerateResult(
+    string QrcodeKey,
+    string Url,
+    QrCodeMatrix QrMatrix);
+
+internal sealed record BilibiliQrPollResult(
+    BilibiliQrPollState State,
+    int Code,
+    string Message,
+    BilibiliSessionData? Session = null);
+
+internal sealed record BilibiliAccountInfo(
+    long Mid,
+    string Nickname,
+    string AvatarUrl,
+    bool IsLoggedIn);
+
+internal sealed record BilibiliFavoriteFolder(
+    long MediaId,
+    string Title,
+    int MediaCount,
+    int Attr);
+
+internal sealed record BilibiliVideoItem(
+    long Aid,
+    string Bvid,
+    string Title,
+    string CoverUrl,
+    string Description,
+    string? PinnedComment,
+    string[] Tags,
+    string CategoryName,
+    string OwnerName,
+    long OwnerMid,
+    int DurationSeconds,
+    BilibiliSourceKind SourceKind,
+    string SourceName,
+    long? FavoriteMediaId = null)
+{
+    public string VideoUrl =>
+        !string.IsNullOrWhiteSpace(Bvid)
+            ? $"https://www.bilibili.com/video/{Bvid}"
+            : (Aid > 0 ? $"https://www.bilibili.com/video/av{Aid}" : "");
+}
+
+internal sealed record BilibiliFavoritePage(
+    IReadOnlyList<BilibiliVideoItem> Items,
+    bool HasMore,
+    int TotalCount);
+
+internal sealed record BilibiliVideoDetail(
+    long Aid,
+    string Bvid,
+    string Title,
+    string Description,
+    string CoverUrl,
+    string CategoryName,
+    string OwnerName,
+    long OwnerMid,
+    int DurationSeconds,
+    string[] Tags);
+
+internal sealed record BilibiliCleanupResult(
+    bool Success,
+    int Code,
+    string Message);
+
+internal interface IBilibiliApiClient
+{
+    bool HasSavedSession { get; }
+    bool IsLoggedIn { get; }
+
+    Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct);
+    Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct);
+    void Logout();
+
+    Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct);
+    Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct);
+    Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct);
+    Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct);
+    Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct);
+    Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct);
+    Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct);
+
+    Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct);
+    Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct);
+}
+
+/// <summary>
+/// Windows DPAPI (CurrentUser scope) encryption wrapper via crypt32.dll so Bilibili session cookies
+/// stay protected at rest without requiring additional NuGet dependencies.
+/// </summary>
+internal static class WindowsDpapi
+{
+    private const uint CryptProtectUiForbidden = 0x1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DataBlob
+    {
+        public int CbData;
+        public nint PbData;
+    }
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptProtectData(
+        ref DataBlob pDataIn,
+        string? szDataDescr,
+        nint pOptionalEntropy,
+        nint pvReserved,
+        nint pPromptStruct,
+        uint dwFlags,
+        out DataBlob pDataOut);
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptUnprotectData(
+        ref DataBlob pDataIn,
+        nint ppszDataDescr,
+        nint pOptionalEntropy,
+        nint pvReserved,
+        nint pPromptStruct,
+        uint dwFlags,
+        out DataBlob pDataOut);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint LocalFree(nint hMem);
+
+    public static byte[] ProtectCurrentUser(byte[] plainBytes, byte[]? optionalEntropy = null)
+    {
+        ArgumentNullException.ThrowIfNull(plainBytes);
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Windows DPAPI is only supported on Windows.");
+
+        DataBlob inBlob = default;
+        DataBlob entropyBlob = default;
+        DataBlob outBlob = default;
+        nint entropyPtr = 0;
+
+        try
+        {
+            inBlob.CbData = plainBytes.Length;
+            inBlob.PbData = Marshal.AllocHGlobal(Math.Max(1, plainBytes.Length));
+            if (plainBytes.Length > 0)
+                Marshal.Copy(plainBytes, 0, inBlob.PbData, plainBytes.Length);
+
+            if (optionalEntropy is { Length: > 0 })
+            {
+                entropyBlob.CbData = optionalEntropy.Length;
+                entropyBlob.PbData = Marshal.AllocHGlobal(optionalEntropy.Length);
+                Marshal.Copy(optionalEntropy, 0, entropyBlob.PbData, optionalEntropy.Length);
+                entropyPtr = Marshal.AllocHGlobal(Marshal.SizeOf<DataBlob>());
+                Marshal.StructureToPtr(entropyBlob, entropyPtr, false);
+            }
+
+            if (!CryptProtectData(ref inBlob, "WallArchivist Bilibili Session", entropyPtr, 0, 0, CryptProtectUiForbidden, out outBlob))
+                throw new CryptographicException($"DPAPI CryptProtectData failed (Win32 error {Marshal.GetLastWin32Error()}).");
+
+            var encrypted = new byte[outBlob.CbData];
+            if (outBlob.CbData > 0)
+                Marshal.Copy(outBlob.PbData, encrypted, 0, outBlob.CbData);
+            return encrypted;
+        }
+        finally
+        {
+            if (inBlob.PbData != 0)
+            {
+                ZeroMemory(inBlob.PbData, inBlob.CbData);
+                Marshal.FreeHGlobal(inBlob.PbData);
+            }
+            if (entropyBlob.PbData != 0) Marshal.FreeHGlobal(entropyBlob.PbData);
+            if (entropyPtr != 0) Marshal.FreeHGlobal(entropyPtr);
+            if (outBlob.PbData != 0) LocalFree(outBlob.PbData);
+        }
+    }
+
+    public static byte[] UnprotectCurrentUser(byte[] encryptedBytes, byte[]? optionalEntropy = null)
+    {
+        ArgumentNullException.ThrowIfNull(encryptedBytes);
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Windows DPAPI is only supported on Windows.");
+        if (encryptedBytes.Length == 0)
+            throw new CryptographicException("Encrypted DPAPI payload is empty.");
+
+        DataBlob inBlob = default;
+        DataBlob entropyBlob = default;
+        DataBlob outBlob = default;
+        nint entropyPtr = 0;
+
+        try
+        {
+            inBlob.CbData = encryptedBytes.Length;
+            inBlob.PbData = Marshal.AllocHGlobal(encryptedBytes.Length);
+            Marshal.Copy(encryptedBytes, 0, inBlob.PbData, encryptedBytes.Length);
+
+            if (optionalEntropy is { Length: > 0 })
+            {
+                entropyBlob.CbData = optionalEntropy.Length;
+                entropyBlob.PbData = Marshal.AllocHGlobal(optionalEntropy.Length);
+                Marshal.Copy(optionalEntropy, 0, entropyBlob.PbData, optionalEntropy.Length);
+                entropyPtr = Marshal.AllocHGlobal(Marshal.SizeOf<DataBlob>());
+                Marshal.StructureToPtr(entropyBlob, entropyPtr, false);
+            }
+
+            if (!CryptUnprotectData(ref inBlob, 0, entropyPtr, 0, 0, CryptProtectUiForbidden, out outBlob))
+                throw new CryptographicException($"DPAPI CryptUnprotectData failed (Win32 error {Marshal.GetLastWin32Error()}).");
+
+            var plain = new byte[outBlob.CbData];
+            if (outBlob.CbData > 0)
+                Marshal.Copy(outBlob.PbData, plain, 0, outBlob.CbData);
+            return plain;
+        }
+        finally
+        {
+            if (inBlob.PbData != 0) Marshal.FreeHGlobal(inBlob.PbData);
+            if (entropyBlob.PbData != 0) Marshal.FreeHGlobal(entropyBlob.PbData);
+            if (entropyPtr != 0) Marshal.FreeHGlobal(entropyPtr);
+            if (outBlob.PbData != 0)
+            {
+                ZeroMemory(outBlob.PbData, outBlob.CbData);
+                LocalFree(outBlob.PbData);
+            }
+        }
+    }
+
+    private static void ZeroMemory(nint ptr, int length)
+    {
+        if (ptr == 0 || length <= 0) return;
+        for (int i = 0; i < length; i++)
+            Marshal.WriteByte(ptr, i, 0);
+    }
+}
+
+/// <summary>
+/// Persists official Bilibili QR login session cookies encrypted via Windows DPAPI CurrentUser scope
+/// into bilibili-session.local.dat inside LocalDataPaths.ProfileDirectory.
+/// </summary>
+internal sealed class BilibiliSessionStore
+{
+    public const string FileName = "bilibili-session.local.dat";
+
+    private static readonly byte[] SessionEntropy =
+        Encoding.UTF8.GetBytes("WallArchivist.BilibiliSession.v1");
+
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    public string SessionFilePath { get; }
+
+    public BilibiliSessionStore(string? profileDirectory = null)
+    {
+        string dir = string.IsNullOrWhiteSpace(profileDirectory)
+            ? LocalDataPaths.ProfileDirectory
+            : profileDirectory;
+        SessionFilePath = Path.Combine(dir, FileName);
+    }
+
+    public bool HasSavedSession => File.Exists(SessionFilePath);
+
+    public void Save(BilibiliSessionData session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (!session.IsValid)
+            throw new ArgumentException("Bilibili session cookies are incomplete.", nameof(session));
+
+        string? dir = Path.GetDirectoryName(SessionFilePath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        byte[] plain = JsonSerializer.SerializeToUtf8Bytes(session, JsonOptions);
+        try
+        {
+            byte[] encrypted = WindowsDpapi.ProtectCurrentUser(plain, SessionEntropy);
+            string tempPath = SessionFilePath + ".tmp";
+            File.WriteAllBytes(tempPath, encrypted);
+            File.Move(tempPath, SessionFilePath, overwrite: true);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plain);
+        }
+    }
+
+    public BilibiliSessionData? Load()
+    {
+        if (!File.Exists(SessionFilePath))
+            return null;
+
+        try
+        {
+            byte[] encrypted = File.ReadAllBytes(SessionFilePath);
+            if (encrypted.Length == 0 || encrypted.Length > 64 * 1024)
+                return null;
+
+            byte[] plain = WindowsDpapi.UnprotectCurrentUser(encrypted, SessionEntropy);
+            try
+            {
+                var session = JsonSerializer.Deserialize<BilibiliSessionData>(plain, JsonOptions);
+                return session is { IsValid: true } ? session : null;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException or JsonException)
+        {
+            Debug.WriteLine($"Failed to load Bilibili DPAPI session: {ex.GetType().Name}");
+            return null;
+        }
+    }
+
+    public void Delete()
+    {
+        try
+        {
+            if (File.Exists(SessionFilePath))
+                File.Delete(SessionFilePath);
+            string tempPath = SessionFilePath + ".tmp";
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"Failed to delete Bilibili session file: {ex.GetType().Name}");
+        }
+    }
+}
+
+/// <summary>
+/// Implements official Bilibili Web WBI parameter signing (mixin key derived from /x/web-interface/nav).
+/// </summary>
+internal static class BilibiliWbiSigner
+{
+    private static readonly int[] MixinKeyEncTab =
+    [
+        46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+        27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
+        37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
+        22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52
+    ];
+
+    private static readonly char[] FilteredChars = ['!', '\'', '(', ')', '*'];
+
+    public static string ExtractKeyFromUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return "";
+        int slash = url.LastIndexOf('/');
+        string file = slash >= 0 ? url[(slash + 1)..] : url;
+        int dot = file.IndexOf('.');
+        return dot >= 0 ? file[..dot] : file;
+    }
+
+    public static string ComputeMixinKey(string imgKey, string subKey)
+    {
+        string raw = imgKey + subKey;
+        if (raw.Length < 64) return "";
+        var sb = new StringBuilder(32);
+        for (int i = 0; i < 32; i++)
+            sb.Append(raw[MixinKeyEncTab[i]]);
+        return sb.ToString();
+    }
+
+    public static string SignQuery(
+        IReadOnlyDictionary<string, string> parameters,
+        string mixinKey,
+        long? unixTimestampSeconds = null)
+    {
+        long wts = unixTimestampSeconds ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var sorted = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (k, v) in parameters)
+        {
+            if (k is "w_rid" or "wts") continue;
+            sorted[k] = StripFilteredChars(v ?? "");
+        }
+        sorted["wts"] = wts.ToString(CultureInfo.InvariantCulture);
+
+        var sb = new StringBuilder();
+        foreach (var (k, v) in sorted)
+        {
+            if (sb.Length > 0) sb.Append('&');
+            sb.Append(EncodeWbiValue(k)).Append('=').Append(EncodeWbiValue(v));
+        }
+
+        string query = sb.ToString();
+        byte[] hash = MD5.HashData(Encoding.UTF8.GetBytes(query + mixinKey));
+        string wrid = Convert.ToHexString(hash).ToLowerInvariant();
+        return $"{query}&w_rid={wrid}";
+    }
+
+    private static string StripFilteredChars(string value)
+    {
+        if (value.IndexOfAny(FilteredChars) < 0) return value;
+        var sb = new StringBuilder(value.Length);
+        foreach (char c in value)
+        {
+            if (c is not ('!' or '\'' or '(' or ')' or '*'))
+                sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    private static string EncodeWbiValue(string value)
+    {
+        // RFC 3986 uppercase percent-encoding matching Bilibili's WBI encoder (space -> %20)
+        return Uri.EscapeDataString(value);
+    }
+}
+
+/// <summary>
+/// Gentle, official-QR-only Bilibili Web API client with Windows DPAPI session storage,
+/// 350 ms request pacing, WBI signing, bounded cover downloads, and explicit-confirm cleanup endpoints.
+/// </summary>
+internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
+{
+    public const string DefaultUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    private const string RefererUrl = "https://www.bilibili.com/";
+    private const int MaxCoverBytes = 4 * 1024 * 1024; // 4 MB safety cap (prevents LOH bloat / DoS)
+
+    private readonly BilibiliSessionStore _sessionStore;
+    private readonly HttpClient _http;
+    private readonly bool _ownsHttpClient;
+    private readonly TimeSpan _minRequestInterval;
+    private readonly SemaphoreSlim _pacingGate = new(1, 1);
+    private readonly SemaphoreSlim _wbiGate = new(1, 1);
+    private DateTimeOffset _lastRequestUtc = DateTimeOffset.MinValue;
+    private BilibiliSessionData? _session;
+    private string? _wbiMixinKey;
+    private DateTimeOffset _wbiFetchedUtc = DateTimeOffset.MinValue;
+    private bool _disposed;
+
+    public BilibiliApiClient(
+        string? profileDirectory = null,
+        HttpMessageHandler? messageHandler = null,
+        TimeSpan? minRequestInterval = null)
+    {
+        _sessionStore = new BilibiliSessionStore(profileDirectory);
+        _session = _sessionStore.Load();
+        _minRequestInterval = minRequestInterval ?? TimeSpan.FromMilliseconds(350);
+
+        if (messageHandler is not null)
+        {
+            _http = new HttpClient(messageHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(20) };
+            _ownsHttpClient = true;
+        }
+        else
+        {
+            var handler = new HttpClientHandler
+            {
+                UseCookies = false, // We explicitly attach cookies ONLY to *.bilibili.com endpoints
+                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
+            };
+            _http = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(20) };
+            _ownsHttpClient = true;
+        }
+    }
+
+    public bool HasSavedSession => _session is { IsValid: true } || _sessionStore.HasSavedSession;
+    public bool IsLoggedIn => _session is { IsValid: true };
+
+    public void Logout()
+    {
+        _session = null;
+        _wbiMixinKey = null;
+        _wbiFetchedUtc = DateTimeOffset.MinValue;
+        _sessionStore.Delete();
+    }
+
+    public async Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct)
+    {
+        using var resp = await SendBiliRequestAsync(
+            HttpMethod.Get,
+            "https://passport.bilibili.com/x/passport-login/web/qrcode/generate",
+            attachSessionCookies: false,
+            formContent: null,
+            ct);
+
+        string json = await resp.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        int code = ReadInt(root, "code", -1);
+        if (code != 0 || !root.TryGetProperty("data", out var data))
+            throw new InvalidOperationException($"获取 B 站登录二维码失败（code={code}）：{ReadString(root, "message")}");
+
+        string qrKey = ReadString(data, "qrcode_key");
+        string url = ReadString(data, "url");
+        if (string.IsNullOrWhiteSpace(qrKey) || string.IsNullOrWhiteSpace(url))
+            throw new InvalidOperationException("B 站二维码接口返回缺少 qrcode_key 或 url。");
+
+        var matrix = QrCodeEncoder.Encode(url);
+        return new BilibiliQrGenerateResult(qrKey, url, matrix);
+    }
+
+    public async Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(qrcodeKey))
+            return new BilibiliQrPollResult(BilibiliQrPollState.Error, -1, "二维码凭证为空。");
+
+        string endpoint = $"https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key={Uri.EscapeDataString(qrcodeKey.Trim())}";
+        using var resp = await SendBiliRequestAsync(
+            HttpMethod.Get,
+            endpoint,
+            attachSessionCookies: false,
+            formContent: null,
+            ct);
+
+        string json = await resp.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        int topCode = ReadInt(root, "code", -1);
+        if (topCode != 0 || !root.TryGetProperty("data", out var data))
+            return new BilibiliQrPollResult(BilibiliQrPollState.Error, topCode, ReadString(root, "message", "轮询二维码状态失败"));
+
+        int pollCode = ReadInt(data, "code", -1);
+        string message = ReadString(data, "message");
+
+        switch (pollCode)
+        {
+            case 86101:
+                return new BilibiliQrPollResult(BilibiliQrPollState.Waiting, pollCode, string.IsNullOrWhiteSpace(message) ? "等待扫码" : message);
+            case 86090:
+                return new BilibiliQrPollResult(BilibiliQrPollState.Scanned, pollCode, string.IsNullOrWhiteSpace(message) ? "已扫码，请在手机端确认登录" : message);
+            case 86038:
+                return new BilibiliQrPollResult(BilibiliQrPollState.Expired, pollCode, string.IsNullOrWhiteSpace(message) ? "二维码已过期，请刷新" : message);
+            case 0:
+            {
+                var cookies = ExtractCookiesFromPollResponse(resp, ReadString(data, "url"));
+                if (!cookies.IsValid)
+                    return new BilibiliQrPollResult(BilibiliQrPollState.Error, -2, "登录响应缺少必要的会话凭证（SESSDATA / bili_jct / DedeUserID）。");
+
+                _session = cookies;
+                _sessionStore.Save(cookies);
+                return new BilibiliQrPollResult(BilibiliQrPollState.Success, 0, "登录成功", cookies);
+            }
+            default:
+                return new BilibiliQrPollResult(BilibiliQrPollState.Error, pollCode, string.IsNullOrWhiteSpace(message) ? $"未知状态（code={pollCode}）" : message);
+        }
+    }
+
+    public async Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct)
+    {
+        EnsureSessionLoaded();
+        if (_session is null)
+            return new BilibiliAccountInfo(0, "", "", IsLoggedIn: false);
+
+        using var resp = await SendBiliRequestAsync(
+            HttpMethod.Get,
+            "https://api.bilibili.com/x/web-interface/nav",
+            attachSessionCookies: true,
+            formContent: null,
+            ct);
+
+        string json = await resp.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("data", out var data))
+            return new BilibiliAccountInfo(0, "", "", IsLoggedIn: false);
+
+        TryUpdateWbiFromNavData(data);
+
+        bool isLogin = data.TryGetProperty("isLogin", out var loginEl) && loginEl.ValueKind == JsonValueKind.True;
+        if (!isLogin)
+            return new BilibiliAccountInfo(0, "", "", IsLoggedIn: false);
+
+        long mid = ReadLong(data, "mid");
+        string uname = ReadString(data, "uname");
+        string face = NormalizeHttpsImageUrl(ReadString(data, "face"));
+        return new BilibiliAccountInfo(mid, uname, face, IsLoggedIn: true);
+    }
+
+    public async Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct)
+    {
+        EnsureLoggedIn();
+        using var resp = await SendBiliRequestAsync(
+            HttpMethod.Get,
+            "https://api.bilibili.com/x/v2/history/toview/web",
+            attachSessionCookies: true,
+            formContent: null,
+            ct);
+
+        string json = await resp.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        int code = ReadInt(root, "code", -1);
+        if (code != 0)
+            throw new InvalidOperationException($"读取稍后再看列表失败（code={code}）：{ReadString(root, "message")}");
+
+        var list = new List<BilibiliVideoItem>();
+        if (root.TryGetProperty("data", out var data)
+            && data.TryGetProperty("list", out var itemsEl)
+            && itemsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in itemsEl.EnumerateArray())
+            {
+                long aid = ReadLong(item, "aid");
+                string bvid = ReadString(item, "bvid");
+                string title = ReadString(item, "title");
+                if (aid <= 0 && string.IsNullOrWhiteSpace(bvid)) continue;
+
+                string cover = NormalizeHttpsImageUrl(ReadString(item, "pic"));
+                string desc = ReadString(item, "desc");
+                string tname = ReadString(item, "tname");
+                int duration = ReadInt(item, "duration");
+                string ownerName = "";
+                long ownerMid = 0;
+                if (item.TryGetProperty("owner", out var ownerEl) && ownerEl.ValueKind == JsonValueKind.Object)
+                {
+                    ownerName = ReadString(ownerEl, "name");
+                    ownerMid = ReadLong(ownerEl, "mid");
+                }
+
+                list.Add(new BilibiliVideoItem(
+                    Aid: aid,
+                    Bvid: bvid,
+                    Title: title,
+                    CoverUrl: cover,
+                    Description: desc,
+                    PinnedComment: null,
+                    Tags: [],
+                    CategoryName: tname,
+                    OwnerName: ownerName,
+                    OwnerMid: ownerMid,
+                    DurationSeconds: duration,
+                    SourceKind: BilibiliSourceKind.WatchLater,
+                    SourceName: "稍后再看",
+                    FavoriteMediaId: null));
+            }
+        }
+
+        return list;
+    }
+
+    public async Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct)
+    {
+        EnsureLoggedIn();
+        if (mid <= 0) return [];
+
+        using var resp = await SendBiliRequestAsync(
+            HttpMethod.Get,
+            $"https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid={mid}",
+            attachSessionCookies: true,
+            formContent: null,
+            ct);
+
+        string json = await resp.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        int code = ReadInt(root, "code", -1);
+        if (code != 0)
+            throw new InvalidOperationException($"读取收藏夹列表失败（code={code}）：{ReadString(root, "message")}");
+
+        var folders = new List<BilibiliFavoriteFolder>();
+        if (root.TryGetProperty("data", out var data)
+            && data.ValueKind == JsonValueKind.Object
+            && data.TryGetProperty("list", out var listEl)
+            && listEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var f in listEl.EnumerateArray())
+            {
+                long id = ReadLong(f, "id");
+                string title = ReadString(f, "title");
+                int count = ReadInt(f, "media_count");
+                int attr = ReadInt(f, "attr");
+                if (id > 0)
+                    folders.Add(new BilibiliFavoriteFolder(id, title, count, attr));
+            }
+        }
+
+        return folders;
+    }
+
+    public async Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(
+        long mediaId,
+        int page,
+        int pageSize,
+        CancellationToken ct)
+    {
+        EnsureLoggedIn();
+        int safePage = Math.Max(1, page);
+        int safeSize = Math.Clamp(pageSize, 1, 20);
+        string url = $"https://api.bilibili.com/x/v3/fav/resource/list?media_id={mediaId}&pn={safePage}&ps={safeSize}&platform=web";
+
+        using var resp = await SendBiliRequestAsync(
+            HttpMethod.Get,
+            url,
+            attachSessionCookies: true,
+            formContent: null,
+            ct);
+
+        string json = await resp.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        int code = ReadInt(root, "code", -1);
+        if (code != 0)
+            throw new InvalidOperationException($"读取收藏夹内容失败（code={code}）：{ReadString(root, "message")}");
+
+        var items = new List<BilibiliVideoItem>();
+        bool hasMore = false;
+        int totalCount = 0;
+        string folderName = $"收藏夹 {mediaId}";
+
+        if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
+        {
+            hasMore = data.TryGetProperty("has_more", out var hm) && hm.ValueKind == JsonValueKind.True;
+            if (data.TryGetProperty("info", out var info) && info.ValueKind == JsonValueKind.Object)
+            {
+                totalCount = ReadInt(info, "media_count");
+                string t = ReadString(info, "title");
+                if (!string.IsNullOrWhiteSpace(t)) folderName = t;
+            }
+
+            if (data.TryGetProperty("medias", out var medias) && medias.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var m in medias.EnumerateArray())
+                {
+                    int type = ReadInt(m, "type", 2);
+                    if (type != 2) continue; // Only standard videos (type == 2)
+                    int attr = ReadInt(m, "attr", 0);
+                    if ((attr & 1) != 0) continue; // Invalid/deleted video
+
+                    long aid = ReadLong(m, "id");
+                    string bvid = ReadString(m, "bvid");
+                    string title = ReadString(m, "title");
+                    if (string.Equals(title, "已失效视频", StringComparison.Ordinal)) continue;
+
+                    string cover = NormalizeHttpsImageUrl(ReadString(m, "cover"));
+                    string intro = ReadString(m, "intro");
+                    int duration = ReadInt(m, "duration");
+                    string ownerName = "";
+                    long ownerMid = 0;
+                    if (m.TryGetProperty("upper", out var upper) && upper.ValueKind == JsonValueKind.Object)
+                    {
+                        ownerName = ReadString(upper, "name");
+                        ownerMid = ReadLong(upper, "mid");
+                    }
+
+                    items.Add(new BilibiliVideoItem(
+                        Aid: aid,
+                        Bvid: bvid,
+                        Title: title,
+                        CoverUrl: cover,
+                        Description: intro,
+                        PinnedComment: null,
+                        Tags: [],
+                        CategoryName: "",
+                        OwnerName: ownerName,
+                        OwnerMid: ownerMid,
+                        DurationSeconds: duration,
+                        SourceKind: BilibiliSourceKind.FavoriteFolder,
+                        SourceName: folderName,
+                        FavoriteMediaId: mediaId));
+                }
+            }
+        }
+
+        return new BilibiliFavoritePage(items, hasMore, totalCount);
+    }
+
+    public async Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(bvid)) return null;
+        EnsureSessionLoaded();
+
+        string url = $"https://api.bilibili.com/x/web-interface/view/detail?bvid={Uri.EscapeDataString(bvid.Trim())}";
+        using var resp = await SendBiliRequestAsync(
+            HttpMethod.Get,
+            url,
+            attachSessionCookies: _session is { IsValid: true },
+            formContent: null,
+            ct);
+
+        string json = await resp.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (ReadInt(root, "code", -1) != 0 || !root.TryGetProperty("data", out var data))
+            return null;
+
+        // Supports both /view/detail (data.View + data.Tags) and /view (data directly)
+        var viewEl = data.TryGetProperty("View", out var nestedView) && nestedView.ValueKind == JsonValueKind.Object
+            ? nestedView
+            : data;
+
+        long aid = ReadLong(viewEl, "aid");
+        string parsedBvid = ReadString(viewEl, "bvid", bvid.Trim());
+        string title = ReadString(viewEl, "title");
+        string desc = ReadString(viewEl, "desc");
+        string pic = NormalizeHttpsImageUrl(ReadString(viewEl, "pic"));
+        string tname = ReadString(viewEl, "tname");
+        int duration = ReadInt(viewEl, "duration");
+        string ownerName = "";
+        long ownerMid = 0;
+        if (viewEl.TryGetProperty("owner", out var ownerEl) && ownerEl.ValueKind == JsonValueKind.Object)
+        {
+            ownerName = ReadString(ownerEl, "name");
+            ownerMid = ReadLong(ownerEl, "mid");
+        }
+
+        var tags = new List<string>();
+        if (data.TryGetProperty("Tags", out var tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var tagObj in tagsEl.EnumerateArray())
+            {
+                string tagName = ReadString(tagObj, "tag_name");
+                if (!string.IsNullOrWhiteSpace(tagName) && !tags.Contains(tagName, StringComparer.OrdinalIgnoreCase))
+                    tags.Add(tagName);
+            }
+        }
+
+        return new BilibiliVideoDetail(aid, parsedBvid, title, desc, pic, tname, ownerName, ownerMid, duration, tags.ToArray());
+    }
+
+    public async Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct)
+    {
+        if (aid <= 0) return null;
+        EnsureSessionLoaded();
+
+        // Best-effort WBI-signed /x/v2/reply/wbi/main; gracefully returns null on rate-limit, risk control, or closed comments.
+        // NEVER attempts any anti-bot/captcha bypass.
+        try
+        {
+            string? mixinKey = await EnsureWbiMixinKeyAsync(ct);
+            string endpoint;
+            if (!string.IsNullOrEmpty(mixinKey))
+            {
+                string signed = BilibiliWbiSigner.SignQuery(new Dictionary<string, string>
+                {
+                    ["type"] = "1",
+                    ["oid"] = aid.ToString(CultureInfo.InvariantCulture),
+                    ["mode"] = "3",
+                    ["plat"] = "1",
+                    ["seek_rpid"] = "",
+                    ["web_location"] = "1315875"
+                }, mixinKey);
+                endpoint = $"https://api.bilibili.com/x/v2/reply/wbi/main?{signed}";
+            }
+            else
+            {
+                endpoint = $"https://api.bilibili.com/x/v2/reply?type=1&oid={aid}&sort=2&pn=1&ps=5";
+            }
+
+            using var resp = await SendBiliRequestAsync(
+                HttpMethod.Get,
+                endpoint,
+                attachSessionCookies: _session is { IsValid: true },
+                formContent: null,
+                ct);
+
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            string json = await resp.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (ReadInt(root, "code", -1) != 0 || !root.TryGetProperty("data", out var data))
+                return null;
+
+            return ExtractPinnedCommentMessage(data);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        {
+            Debug.WriteLine($"Best-effort pinned comment fetch degraded cleanly for aid={aid}: {ex.GetType().Name}");
+            return null;
+        }
+    }
+
+    public async Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct)
+    {
+        string normalized = NormalizeHttpsImageUrl(coverUrl);
+        if (string.IsNullOrWhiteSpace(normalized)) return null;
+        if (!Uri.TryCreate(normalized, UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps)
+            return null;
+
+        // Request compact 480x270 cover on Bilibili CDN to avoid LOH allocation and speed up visual scoring
+        string fetchUrl = BuildCompactBiliCoverUrl(normalized, uri);
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, fetchUrl);
+        req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+        req.Headers.TryAddWithoutValidation("Referer", RefererUrl);
+
+        try
+        {
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            if (resp.Content.Headers.ContentLength is { } len && len > MaxCoverBytes)
+                return null;
+
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            using var ms = new MemoryStream();
+            var buffer = new byte[16 * 1024];
+            int total = 0;
+            while (true)
+            {
+                int read = await stream.ReadAsync(buffer, ct);
+                if (read <= 0) break;
+                total += read;
+                if (total > MaxCoverBytes) return null;
+                ms.Write(buffer, 0, read);
+            }
+            return ms.Length > 0 ? ms.ToArray() : null;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+        {
+            Debug.WriteLine($"Bilibili cover download failed: {ex.GetType().Name}");
+            return null;
+        }
+    }
+
+    public async Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct)
+    {
+        EnsureLoggedIn();
+        if (aid <= 0)
+            return new BilibiliCleanupResult(false, -400, "无效的视频 AID。");
+
+        var form = new Dictionary<string, string>
+        {
+            ["aid"] = aid.ToString(CultureInfo.InvariantCulture),
+            ["csrf"] = _session!.BiliJct
+        };
+
+        using var resp = await SendBiliRequestAsync(
+            HttpMethod.Post,
+            "https://api.bilibili.com/x/v2/history/toview/del",
+            attachSessionCookies: true,
+            formContent: form,
+            ct);
+
+        return await ParseCleanupResponseAsync(resp, ct);
+    }
+
+    public async Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct)
+    {
+        EnsureLoggedIn();
+        if (aid <= 0 || mediaId <= 0)
+            return new BilibiliCleanupResult(false, -400, "无效的视频 AID 或收藏夹 ID。");
+
+        var form = new Dictionary<string, string>
+        {
+            ["resources"] = $"{aid}:2",
+            ["media_id"] = mediaId.ToString(CultureInfo.InvariantCulture),
+            ["platform"] = "web",
+            ["csrf"] = _session!.BiliJct
+        };
+
+        using var resp = await SendBiliRequestAsync(
+            HttpMethod.Post,
+            "https://api.bilibili.com/x/v3/fav/resource/batch-del",
+            attachSessionCookies: true,
+            formContent: form,
+            ct);
+
+        return await ParseCleanupResponseAsync(resp, ct);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (_ownsHttpClient) _http.Dispose();
+        _pacingGate.Dispose();
+        _wbiGate.Dispose();
+    }
+
+    private async Task<HttpResponseMessage> SendBiliRequestAsync(
+        HttpMethod method,
+        string url,
+        bool attachSessionCookies,
+        IReadOnlyDictionary<string, string>? formContent,
+        CancellationToken ct)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException("只允许访问受信任的 HTTPS 接口。");
+
+        await PaceRequestAsync(ct);
+
+        using var req = new HttpRequestMessage(method, uri);
+        req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+        req.Headers.TryAddWithoutValidation("Referer", RefererUrl);
+        req.Headers.TryAddWithoutValidation("Origin", "https://www.bilibili.com");
+
+        if (attachSessionCookies && _session is { IsValid: true } s && IsBilibiliHost(uri.Host))
+        {
+            string cookieHeader = $"SESSDATA={s.SessData}; bili_jct={s.BiliJct}; DedeUserID={s.DedeUserId}";
+            req.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
+        }
+
+        if (formContent is not null)
+            req.Content = new FormUrlEncodedContent(formContent);
+
+        return await _http.SendAsync(req, ct);
+    }
+
+    private async Task PaceRequestAsync(CancellationToken ct)
+    {
+        if (_minRequestInterval <= TimeSpan.Zero) return;
+        await _pacingGate.WaitAsync(ct);
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var elapsed = now - _lastRequestUtc;
+            if (_lastRequestUtc != DateTimeOffset.MinValue && elapsed < _minRequestInterval)
+            {
+                await Task.Delay(_minRequestInterval - elapsed, ct);
+            }
+            _lastRequestUtc = DateTimeOffset.UtcNow;
+        }
+        finally
+        {
+            _pacingGate.Release();
+        }
+    }
+
+    private async Task<string?> EnsureWbiMixinKeyAsync(CancellationToken ct)
+    {
+        if (!string.IsNullOrEmpty(_wbiMixinKey) && DateTimeOffset.UtcNow - _wbiFetchedUtc < TimeSpan.FromMinutes(10))
+            return _wbiMixinKey;
+
+        await _wbiGate.WaitAsync(ct);
+        try
+        {
+            if (!string.IsNullOrEmpty(_wbiMixinKey) && DateTimeOffset.UtcNow - _wbiFetchedUtc < TimeSpan.FromMinutes(10))
+                return _wbiMixinKey;
+
+            using var resp = await SendBiliRequestAsync(
+                HttpMethod.Get,
+                "https://api.bilibili.com/x/web-interface/nav",
+                attachSessionCookies: _session is { IsValid: true },
+                formContent: null,
+                ct);
+            if (!resp.IsSuccessStatusCode) return _wbiMixinKey;
+
+            string json = await resp.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("data", out var data))
+                TryUpdateWbiFromNavData(data);
+
+            return _wbiMixinKey;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch
+        {
+            return _wbiMixinKey;
+        }
+        finally
+        {
+            _wbiGate.Release();
+        }
+    }
+
+    private void TryUpdateWbiFromNavData(JsonElement navData)
+    {
+        if (!navData.TryGetProperty("wbi_img", out var wbi) || wbi.ValueKind != JsonValueKind.Object)
+            return;
+        string imgKey = BilibiliWbiSigner.ExtractKeyFromUrl(ReadString(wbi, "img_url"));
+        string subKey = BilibiliWbiSigner.ExtractKeyFromUrl(ReadString(wbi, "sub_url"));
+        string mixin = BilibiliWbiSigner.ComputeMixinKey(imgKey, subKey);
+        if (mixin.Length == 32)
+        {
+            _wbiMixinKey = mixin;
+            _wbiFetchedUtc = DateTimeOffset.UtcNow;
+        }
+    }
+
+    private void EnsureSessionLoaded()
+    {
+        _session ??= _sessionStore.Load();
+    }
+
+    private void EnsureLoggedIn()
+    {
+        EnsureSessionLoaded();
+        if (_session is not { IsValid: true })
+            throw new InvalidOperationException("尚未登录 B 站账号，请先扫码登录。");
+    }
+
+    private static BilibiliSessionData ExtractCookiesFromPollResponse(HttpResponseMessage resp, string? redirectUrl)
+    {
+        string sessData = "";
+        string biliJct = "";
+        string dedeUserId = "";
+
+        if (resp.Headers.TryGetValues("Set-Cookie", out var setCookies))
+        {
+            foreach (string raw in setCookies)
+            {
+                int semi = raw.IndexOf(';');
+                string pair = semi >= 0 ? raw[..semi] : raw;
+                int eq = pair.IndexOf('=');
+                if (eq <= 0) continue;
+                string name = pair[..eq].Trim();
+                string value = pair[(eq + 1)..].Trim();
+                if (name.Equals("SESSDATA", StringComparison.OrdinalIgnoreCase)) sessData = value;
+                else if (name.Equals("bili_jct", StringComparison.OrdinalIgnoreCase)) biliJct = value;
+                else if (name.Equals("DedeUserID", StringComparison.OrdinalIgnoreCase)) dedeUserId = value;
+            }
+        }
+
+        // Fallback: official QR poll data.url also includes SESSDATA, bili_jct, DedeUserID query params
+        if ((string.IsNullOrEmpty(sessData) || string.IsNullOrEmpty(biliJct) || string.IsNullOrEmpty(dedeUserId))
+            && !string.IsNullOrWhiteSpace(redirectUrl)
+            && Uri.TryCreate(redirectUrl, UriKind.Absolute, out var uri)
+            && !string.IsNullOrEmpty(uri.Query))
+        {
+            foreach (string part in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                int eq = part.IndexOf('=');
+                if (eq <= 0) continue;
+                string key = Uri.UnescapeDataString(part[..eq]);
+                string val = Uri.UnescapeDataString(part[(eq + 1)..]);
+                if (string.IsNullOrEmpty(sessData) && key.Equals("SESSDATA", StringComparison.OrdinalIgnoreCase)) sessData = val;
+                else if (string.IsNullOrEmpty(biliJct) && key.Equals("bili_jct", StringComparison.OrdinalIgnoreCase)) biliJct = val;
+                else if (string.IsNullOrEmpty(dedeUserId) && key.Equals("DedeUserID", StringComparison.OrdinalIgnoreCase)) dedeUserId = val;
+            }
+        }
+
+        return new BilibiliSessionData(sessData, biliJct, dedeUserId, DateTimeOffset.UtcNow);
+    }
+
+    private static string? ExtractPinnedCommentMessage(JsonElement data)
+    {
+        var messages = new List<string>();
+
+        static void TryAddReplyMessage(JsonElement replyEl, List<string> target)
+        {
+            if (replyEl.ValueKind != JsonValueKind.Object) return;
+            if (replyEl.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Object)
+            {
+                string msg = ReadString(content, "message").Trim();
+                if (msg.Length > 0 && !target.Contains(msg, StringComparer.Ordinal))
+                    target.Add(msg);
+            }
+        }
+
+        if (data.TryGetProperty("top", out var top) && top.ValueKind == JsonValueKind.Object)
+        {
+            if (top.TryGetProperty("upper", out var upperTop))
+                TryAddReplyMessage(upperTop, messages);
+        }
+
+        if (data.TryGetProperty("upper", out var upperObj) && upperObj.ValueKind == JsonValueKind.Object)
+        {
+            if (upperObj.TryGetProperty("top", out var upperPinned))
+                TryAddReplyMessage(upperPinned, messages);
+        }
+
+        if (data.TryGetProperty("top_replies", out var topReplies) && topReplies.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var r in topReplies.EnumerateArray())
+                TryAddReplyMessage(r, messages);
+        }
+
+        return messages.Count > 0 ? string.Join("\n", messages) : null;
+    }
+
+    private static async Task<BilibiliCleanupResult> ParseCleanupResponseAsync(HttpResponseMessage resp, CancellationToken ct)
+    {
+        string json = await resp.Content.ReadAsStringAsync(ct);
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            int code = ReadInt(root, "code", -1);
+            string msg = ReadString(root, "message");
+            return new BilibiliCleanupResult(code == 0, code, code == 0 ? "已移除" : (string.IsNullOrWhiteSpace(msg) ? $"操作失败（code={code}）" : msg));
+        }
+        catch (JsonException)
+        {
+            return new BilibiliCleanupResult(false, (int)resp.StatusCode, $"HTTP {(int)resp.StatusCode}");
+        }
+    }
+
+    internal static string NormalizeHttpsImageUrl(string? url)
+    {
+        string trimmed = (url ?? "").Trim();
+        if (trimmed.Length == 0) return "";
+        if (trimmed.StartsWith("//", StringComparison.Ordinal))
+            return "https:" + trimmed;
+        if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            return "https://" + trimmed["http://".Length..];
+        return trimmed;
+    }
+
+    private static string BuildCompactBiliCoverUrl(string normalizedUrl, Uri uri)
+    {
+        if ((uri.Host.EndsWith(".hdslb.com", StringComparison.OrdinalIgnoreCase)
+             || uri.Host.Equals("hdslb.com", StringComparison.OrdinalIgnoreCase))
+            && !normalizedUrl.Contains('@', StringComparison.Ordinal)
+            && !normalizedUrl.Contains('?', StringComparison.Ordinal))
+        {
+            return normalizedUrl + "@480w_270h.jpg";
+        }
+        return normalizedUrl;
+    }
+
+    private static bool IsBilibiliHost(string host) =>
+        host.Equals("bilibili.com", StringComparison.OrdinalIgnoreCase)
+        || host.EndsWith(".bilibili.com", StringComparison.OrdinalIgnoreCase);
+
+    private static string ReadString(JsonElement obj, string prop, string fallback = "") =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String
+            ? (el.GetString() ?? fallback)
+            : fallback;
+
+    private static int ReadInt(JsonElement obj, string prop, int fallback = 0)
+    {
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(prop, out var el)) return fallback;
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int v)) return v;
+        if (el.ValueKind == JsonValueKind.String && int.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int sv)) return sv;
+        return fallback;
+    }
+
+    private static long ReadLong(JsonElement obj, string prop, long fallback = 0)
+    {
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(prop, out var el)) return fallback;
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out long v)) return v;
+        if (el.ValueKind == JsonValueKind.String && long.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long sv)) return sv;
+        return fallback;
+    }
+}

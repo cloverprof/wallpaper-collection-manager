@@ -310,4 +310,32 @@ internal static class ScreenshotOcrService
         if (prepared.Length == 0 || pw <= 0 || ph <= 0) return "";
         return await RecognizeBgraRegionAsync(engine, prepared, pw, ph, ct);
     }
+
+    /// <summary>
+    /// Runs local Windows OCR on a single decoded cover image (e.g. Tier 4 Bilibili cover OCR fallback).
+    /// Returns null cleanly if OCR is unavailable or finds no text.
+    /// </summary>
+    public static async Task<string?> RecognizeTextFromImageAsync(DecodedImageBuffer image, CancellationToken ct)
+    {
+        if (image is null || image.Width < 16 || image.Height < 16) return null;
+        var ocrStatus = ProbeOcrAvailability();
+        if (!ocrStatus.IsAvailable || string.IsNullOrWhiteSpace(ocrStatus.LanguageTag))
+            return null;
+
+        OcrEngine? engine;
+        try
+        {
+            engine = OcrEngine.TryCreateFromLanguage(new Language(ocrStatus.LanguageTag));
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException)
+        {
+            return null;
+        }
+        if (engine is null) return null;
+
+        string text = await RecognizeWholeImageFallbackAsync(engine, image, isDark: true, ct);
+        if (string.IsNullOrWhiteSpace(text))
+            text = await RecognizeWholeImageFallbackAsync(engine, image, isDark: false, ct);
+        return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+    }
 }
