@@ -16,7 +16,7 @@
 
 <br />
 
-![WallArchivist folder hierarchy grouping Wallpaper Engine items by work and character](screenshots/v07-folders.jpg)
+![WallArchivist v0.8.0 main gallery featuring full-height sidebar artwork, quiet trailing navigation glyphs, liquid-glass aesthetics, and categorized folders](media/v08-main-gallery.png)
 
 </div>
 
@@ -78,9 +78,7 @@ WallArchivist starts as a compact edge sidebar by default (move the cursor to th
   - **Style & Scale (14)**: `style:grand-epic`, character-closeup, duo-group, ornate-painterly, anime-fresh, scifi-mecha, chinese-ink, high-fantasy, photorealistic, minimal-abstract, pixel-retro, dark-gothic, urban-city, nature-ecology
 - **Structured Search, Saved Views & Smart Prefixes**: Combine up to three of 11 sort criteria, pin **Saved Views** to the sidebar (`Ctrl+1..9` instant switch), enable **Smart Hierarchical Display Prefixes** (prepends character/work names in broad views and hides redundant prefixes inside matching folders without touching Workshop titles or files), and rely on a 20-step `Ctrl+Z` undo stack.
 
-![Structured query filtering and in-memory temporary slideshow](screenshots/v07-filter.webp)
-
-![Smart hierarchical prefixes disambiguating 26 wallpapers sharing the exact same title](screenshots/v07-prefixes.jpg)
+![Auto-collapsing 48px sticky header with active-context query pill maximizing vertical browsing space](media/v08-header-collapsed.png)
 
 <details>
 <summary>Query syntax & keyboard shortcuts reference</summary>
@@ -125,6 +123,8 @@ See [Classification & Advanced Query Syntax](library-classification.md#进阶检
 - **25 Annotated LUT Presets & Custom Filter Recipes**: Browse all 25 built-in Wallpaper Engine LUTs with bilingual descriptions and tone categories, or craft custom recipes combining brightness, contrast, saturation, hue shift, an intuitive `ShadowMood` curve, and base LUT blending—saved persistently and shareable as JSON/Base64.
 - **Scoped Modular Batch Presets**: Bundle framing, color, or audio adjustments into reusable presets and apply them across the **current filter results** or a specific **aspect-ratio group**, writing diff-only overrides cleanly to Wallpaper Engine `config.json`.
 
+![Wallpaper Engine Configuration Studio V2 featuring the interactive monitor framing canvas, taskbar strip, 5 Smart Fit presets, and fine controls](media/v08-config-studio.png)
+
 ---
 
 ### 4. Full-Composite HD Wallpaper Exporter & Built-In Pure C# PKG/TEX Unpacker
@@ -134,6 +134,8 @@ See [Classification & Advanced Query Syntax](library-classification.md#进阶检
   - **Scene**: Launches an isolated standalone Wallpaper Engine render window and captures the full shader/effect composite via `PrintWindow`, never modifying your active desktop wallpaper or WE `config.json`.
   - **Web**: Resolves local entry URIs and captures native high-resolution frames via WebView2.
 - **Built-In Pure C# PKG/TEX Unpacker**: Clean-room C# implementation with zero external `RePKG.exe` dependency. Streams `.pkg`/`.mpkg` (`PKGV0001`–`PKGV0022`) archives and decodes `.tex` (`TEXV`/`TEXI`/`TEXB` v1–v4, `DXT1`/`DXT3`/`DXT5`, `RGBA8888`/`RG88`/`R8`, LZ4 blocks, and embedded BMP/JPEG/PNG/GIF/WebP/MP4 containers) with strict bounds and path-traversal validation and zero full-archive RAM copies.
+
+![HD Composite Exporter and built-in pure C# PKG/TEX unpacker with category filters, live 4K TEX previews, and PNG conversion](media/v08-tools-export-or-stats.png)
 
 ---
 
@@ -147,7 +149,7 @@ See [Classification & Advanced Query Syntax](library-classification.md#进阶检
   - Features an **auto-collapsing sticky header** with scroll hysteresis and **zero-flash double-buffered folder cover crossfades**.
   - Optional **procedural UI sound effects** with 5 built-in synthesized packs (*Soft Glass*, *Soft Tactile*, *Dewdrop*, *Soft Wood*, *Muted Synth*) plus custom WAV folder support over shared-mode Win32 `waveOut`, releasing all audio handles after 12 seconds idle.
 
-![Nine built-in themes, custom palette, and independent framing controls](screenshots/v05-themes.png)
+![Large interactive visual cropper with corner-handle selection and real-proportion live sidebar and header previews](media/v08-visual-cropper.png)
 
 ---
 
@@ -160,6 +162,8 @@ See [Classification & Advanced Query Syntax](library-classification.md#进阶检
   - **Layer 2 (Verified Single-File Archive)**: One-click `.wallarchivist-backup.zip` export/import with per-file SHA-256 verification, ZipSlip protection, automatic pre-import rollback snapshots, and semantic **Merge** or **Replace** modes (heavy thumbnail/theme caches excluded).
   - **Layer 3 (Cloud-Synced Folder Mirror)**: Optionally mirrors backups into any local cloud sync directory (OneDrive, Quark, Nutstore, iCloud Drive, etc.).
 - **Library Maintenance Suite**: Side-by-side **Similar Wallpaper Comparison** (32×32 luminance Z-NCC + spatial chroma + multi-scale crop matching, set/playlist reference warnings, persistent ignore), **Library Health Inspector** (read-only broken `project.json`, missing previews, orphaned config cleanup with `.previous` backups, top-20 disk usage), **Wallpaper Sets & Multi-Monitor Playlists**, **Share Packs**, and **Community Contribution Packs**.
+
+![Random Pick Deck with pinned card, multi-scope custom pool drawer across Works, Characters, Sets, and 42-dimension Tone & Mood filters](media/v08-random-deck.png)
 
 ---
 
