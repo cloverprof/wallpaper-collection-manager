@@ -13,14 +13,15 @@
         <Grid x:Name="Art" Background="{ThemeResource BackgroundBrush}">
             <SymbolIcon x:Name="PreviewPlaceholder" Symbol="Pictures" Opacity="0.55" Visibility="Collapsed"
                         HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextSecondaryBrush}" />
-            <Image x:Name="PreviewImage" Stretch="Uniform" IsHitTestVisible="False" ImageFailed="PreviewImage_Failed"
-                   ImageOpened="PreviewImage_Opened" />
+            <Image x:Name="PreviewImage" Stretch="Uniform" IsHitTestVisible="False" Canvas.ZIndex="0" />
+            <Image x:Name="StandbyImage" Stretch="Uniform" IsHitTestVisible="False" Canvas.ZIndex="1"
+                   Visibility="Collapsed" />
             <Border x:Name="R18Badge" Background="#B4232A" CornerRadius="5" HorizontalAlignment="Left"
-                    VerticalAlignment="Top" Margin="7" Padding="5,2" Visibility="Collapsed" IsHitTestVisible="False">
+                    VerticalAlignment="Top" Margin="7" Padding="5,2" Visibility="Collapsed" IsHitTestVisible="False" Canvas.ZIndex="2">
                 <TextBlock Text="R18" Foreground="White" FontSize="11" FontWeight="SemiBold" />
             </Border>
             <Border x:Name="SizeBadge" Background="#C40D1420" CornerRadius="5" HorizontalAlignment="Right"
-                    VerticalAlignment="Top" Margin="7" Padding="6,2" Visibility="Collapsed" IsHitTestVisible="False">
+                    VerticalAlignment="Top" Margin="7" Padding="6,2" Visibility="Collapsed" IsHitTestVisible="False" Canvas.ZIndex="2">
                 <TextBlock x:Name="SizeBadgeText" Foreground="White" FontSize="11" FontWeight="SemiBold" />
             </Border>
         </Grid>
