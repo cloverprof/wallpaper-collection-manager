@@ -255,7 +255,7 @@ public sealed partial class MainPage
         });
         body.Children.Add(new TextBlock
         {
-            Text = UiText.Get("勾选要保留的景色分类（仅补充缺失景色，不覆盖已有标签，合并前会自动生成回滚快照）："),
+            Text = UiText.Get("勾选要添加的景色分类（只补充缺失标签，合并前自动保存快照）："),
             FontSize = 12,
             Foreground = ThemeService.Brush("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap
@@ -376,7 +376,7 @@ public sealed partial class MainPage
 
             var startDialog = new ContentDialog
             {
-                Title = UiText.Get("扫描视觉色调与氛围"),
+                Title = UiText.Get("扫描色调与氛围"),
                 XamlRoot = XamlRoot,
                 Content = body,
                 PrimaryButtonText = pendingCount > 0 ? UiText.Get("开始增量扫描") : UiText.Get("重新扫描"),
@@ -409,7 +409,7 @@ public sealed partial class MainPage
         }
         catch (Exception ex) when (IsClassificationError(ex) || ex is InvalidOperationException)
         {
-            ShowClassificationNotice(UiText.Format($"视觉色调与氛围扫描失败。{ex.Message}"));
+            ShowClassificationNotice(UiText.Format($"色调与氛围扫描失败。{ex.Message}"));
         }
         finally
         {
@@ -435,7 +435,7 @@ public sealed partial class MainPage
 
         var dialog = new ContentDialog
         {
-            Title = UiText.Get("扫描视觉色调与氛围"),
+            Title = UiText.Get("扫描色调与氛围"),
             XamlRoot = XamlRoot,
             Content = content,
             CloseButtonText = UiText.Get("取消")

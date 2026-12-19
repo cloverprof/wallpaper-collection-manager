@@ -184,7 +184,7 @@ public sealed partial class RandomPickDeckWindow
         ScopeDrawerButton.BorderBrush = ThemeService.Brush(highlight ? "PrimaryBrush" : "BorderBrush");
         ScopeDrawerButton.Foreground = ThemeService.Brush(highlight ? "PrimaryBrush" : "TextPrimaryBrush");
         ScopeDrawerButtonLabel.Text = customActive
-            ? UiText.Format($"卡池 ({_poolFilter.TotalSelectedCount})")
+            ? UiText.Format($"范围 ({_poolFilter.TotalSelectedCount})")
             : UiText.Get("抽取范围");
         ToolTipService.SetToolTip(ScopeDrawerButton, UiText.Get("展开自定义筛选范围（作品、角色、壁纸集、色调、氛围与风格）。"));
         AutomationProperties.SetName(ScopeDrawerButton, ScopeDrawerButtonLabel.Text);
@@ -214,7 +214,7 @@ public sealed partial class RandomPickDeckWindow
         var modeStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         _poolModeCurrentBtn = MakeCompactToggle(UiText.Get("当前筛选"), () => SwitchPoolBaseMode(DeckPoolBaseMode.CurrentMainFilter));
         _poolModeLibraryBtn = MakeCompactToggle(UiText.Get("全部壁纸"), () => SwitchPoolBaseMode(DeckPoolBaseMode.EntireLibrary));
-        _poolModeCustomBtn = MakeCompactToggle(UiText.Get("自定义卡池"), () => SwitchPoolBaseMode(DeckPoolBaseMode.CustomPool));
+        _poolModeCustomBtn = MakeCompactToggle(UiText.Get("自定义范围"), () => SwitchPoolBaseMode(DeckPoolBaseMode.CustomPool));
         modeStack.Children.Add(_poolModeCurrentBtn);
         modeStack.Children.Add(_poolModeLibraryBtn);
         modeStack.Children.Add(_poolModeCustomBtn);
@@ -410,7 +410,7 @@ public sealed partial class RandomPickDeckWindow
             int prunedPins = _options.DeckService.PruneSlotsOutsidePool(_currentPool);
             _options.DeckService.RerollUnpinned(_currentPool, _batchSize, _unplayedFirst);
             if (prunedPins > 0)
-                _appliedFeedbackText = UiText.Format($"已移出 {prunedPins} 张不在新卡池的锁定壁纸");
+                _appliedFeedbackText = UiText.Format($"已移出 {prunedPins} 张不在新范围内的锁定壁纸");
             RenderDeck();
         }
     }

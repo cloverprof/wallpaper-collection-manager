@@ -268,7 +268,7 @@ internal sealed partial class UsageStatsWindow
         // Merge vs Replace mode selector
         var mergeRadio = new RadioButton
         {
-            Content = UiText.Get("智能合并（推荐）：保留本机已有数据，合并规则、标签、视图并去重累加统计会话"),
+            Content = UiText.Get("合并导入（推荐）：保留本机数据，合并规则、标签、视图与统计"),
             GroupName = "VaultImportModeGroup",
             IsChecked = _pendingImportMode == VaultImportMode.Merge,
             FontSize = 12
@@ -578,7 +578,7 @@ internal sealed partial class UsageStatsWindow
             _pendingImport = null;
             await _options.ReloadAfterVaultImportAsync();
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
-            string modeLabel = mode == VaultImportMode.Merge ? UiText.Get("智能合并") : UiText.Get("完整覆盖");
+            string modeLabel = mode == VaultImportMode.Merge ? UiText.Get("合并导入") : UiText.Get("完整覆盖");
             _options.NotifyToast?.Invoke(UiText.Get("个人数据已恢复"), modeLabel);
             if (_isClosed) return;
             ApplyTheme(ThemeService.Active);

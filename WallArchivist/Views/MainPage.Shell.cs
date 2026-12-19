@@ -284,7 +284,7 @@ public sealed partial class MainPage
 
         var openDeck = new MenuFlyoutItem
         {
-            Text = UiText.Get("壁纸盲盒：抽一批挑选… (Ctrl+Shift+R)"),
+            Text = UiText.Get("随机抽选：抽一批挑选… (Ctrl+Shift+R)"),
             Icon = new FontIcon { Glyph = "\uE8A9" },
             IsEnabled = scope.Length > 0
         };
@@ -293,7 +293,7 @@ public sealed partial class MainPage
 
         var openPk = new MenuFlyoutItem
         {
-            Text = UiText.Get("壁纸盲盒：二选一 PK…"),
+            Text = UiText.Get("随机抽选：二选一对比…"),
             Icon = new FontIcon { Glyph = "\uE7EE" },
             IsEnabled = scope.Length > 0
         };
@@ -646,12 +646,12 @@ public sealed partial class MainPage
             : small ? 19 : scene && !prefs.CompactHeader ? 30 : 23;
         LibraryCaption.FontSize = headerCollapsed ? 12 : (small ? 11 : 13);
         ApplyHeaderTypography(headerCollapsed);
-        // The theme name is an expanded-state affordance; collapsed bars spend that width on context.
+        // Show the action label "主题外观" when expanded; collapsed bars keep the palette icon and put both action + active theme in tooltip.
         bool hideThemeName = headerCollapsed || small || (integrated && width < 650);
         ThemeName.Visibility = hideThemeName ? Visibility.Collapsed : Visibility.Visible;
         AppearanceButton.Padding = hideThemeName ? new Thickness(0) : new Thickness(11, 0, 11, 0);
-        ToolTipService.SetToolTip(AppearanceButton, hideThemeName && ThemeName.Text is { Length: > 0 } themeName
-            ? UiText.Format($"外观与性能 · {themeName}") : UiText.Get("外观与性能"));
+        string currentThemeSummary = CurrentThemeSummary(ThemeService.Active);
+        ToolTipService.SetToolTip(AppearanceButton, UiText.Format($"外观与主题（当前：{currentThemeSummary}）"));
         // Narrow/Dock collapsed bars shed the appearance entry first; it stays reachable once expanded.
         bool showAppearance = !(headerCollapsed && small);
         AppearanceButton.Visibility = showAppearance ? Visibility.Visible : Visibility.Collapsed;
@@ -721,6 +721,17 @@ public sealed partial class MainPage
         if (!inside) ClassificationShowWallpapers.Visibility = Visibility.Collapsed;
     }
 
+    private static string CurrentThemeSummary(ThemeService themes)
+    {
+        var prefs = themes.Current;
+        if (prefs.LowMemory) return UiText.Get("低占用模式");
+        if (prefs.Personal)
+            return prefs.FollowWallpaper && themes.Followed is not null
+                ? UiText.Get("跟随桌面壁纸")
+                : UiText.Get("自定义壁纸主题");
+        return prefs.Theme.Name;
+    }
+
     private void AppearanceChanged(object? sender, EventArgs e) => ApplyThemeResources();
 
     private void ApplyThemeResources()
@@ -741,7 +752,7 @@ public sealed partial class MainPage
             "city" => "Grate", "camp" => "Fabric", "prism" => "Flare", "gilt" => "Gold", _ => null
         } : null;
         (_railArt ??= new RailBackdrop(RailArt)).Show(prefs, art, themes.Draft ?? themes.Followed, scene, themes.Translucent);
-        ThemeName.Text = prefs.LowMemory ? UiText.Get("低占用") : prefs.Theme.Name;
+        ThemeName.Text = UiText.Get("主题外观");
         // Expanded hero keeps the theme's character fonts; ApplyHeaderTypography swaps in the
         // functional UI font and resolved brushes while the sticky header is collapsed.
         _heroHeadingFont = new FontFamily(prefs.Scene is "sakura" or "gilt" or "gothic" ? "Georgia, SimSun" : "Segoe UI Variable Display, Microsoft YaHei UI");

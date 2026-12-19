@@ -230,14 +230,14 @@ public sealed partial class MainPage
                     UiText.Get("支持筛选类型与体积上限，也能在 B 站收藏导入窗口批量匹配收藏视频里的壁纸。"),
                     UiText.Get("Steam 下载完成后点「检查新订阅」即可核对新入库壁纸。")
                 ], UiText.Get("打开工坊订阅"), "workshop"),
-                new(UiText.Get("外观与封面"), UiText.Get("点右上角调色板换主题与配色；背景默认跟随当前桌面壁纸。"),
+                new(UiText.Get("外观与封面"), UiText.Get("点右上角「主题外观」换主题与配色；背景默认跟随当前桌面壁纸。"),
                 [
                     UiText.Get("可在自选背景图时分别裁切顶部横幅和左栏配图，并在「窗口材质」调整玻璃效果。"),
                     UiText.Get("在「轮播与性能」管理封面轮播与低占用模式；主题缓存管理位于此窗口内。")
                 ], UiText.Get("打开外观与性能"), "appearance"),
                 new(UiText.Get("筛选、视图与壁纸集"), UiText.Get("用「保存的视图」保存路径与筛选，用「壁纸集」和「播放列表」整理与轮播。"),
                 [
-                    UiText.Get("置顶到侧栏的视图可按 Ctrl+1..9 一键切换。"),
+                    UiText.Get("置顶到侧栏的视图可按 Ctrl+1..9 切换。"),
                     UiText.Get("批量操作支持修改标签、分级与壁纸集，并可按 Ctrl+Z 撤销。")
                 ]),
                 new(UiText.Get("标签与分类规则"), UiText.Get("新壁纸可在「待确认标签」集中核对，少量错标直接右键「编辑标签…」。"),

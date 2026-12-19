@@ -107,7 +107,7 @@ public sealed partial class MainPage
             AddToGroup = (wp, groupName) =>
             {
                 ViewModel.AddWallpaperToGroup(wp, groupName);
-                ShowToastNotification(UiText.Get("壁纸盲盒"), UiText.Format($"已加入「{groupName}」：{wp.DisplayName}"));
+                ShowToastNotification(UiText.Get("随机抽选"), UiText.Format($"已加入「{groupName}」：{wp.DisplayName}"));
             },
             GetMonitors = () =>
             {

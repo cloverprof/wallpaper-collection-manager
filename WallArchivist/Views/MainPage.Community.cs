@@ -552,7 +552,7 @@ public sealed partial class MainPage
                 copyCodeBtn.Click += (_, _) =>
                 {
                     CopyPlainTextToClipboard(compactCode);
-                    previewFeedback.Text = UiText.Get("已复制评论区压缩短码，可直接贴进评论区或聊天框供他人一键识别。");
+                    previewFeedback.Text = UiText.Get("已复制压缩短码，可直接贴进评论区或聊天框。");
                     previewFeedback.Visibility = Visibility.Visible;
                 };
                 quickButtons.Children.Add(copyCodeBtn);

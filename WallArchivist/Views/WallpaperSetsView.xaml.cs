@@ -627,7 +627,7 @@ public sealed partial class WallpaperSetsView : UserControl
             if (_exportSharePack is not null)
             {
                 var share = new MenuFlyoutItem { Text = UiText.Get("导出为壁纸分享包…"), Icon = new SymbolIcon(Symbol.Share) };
-                ToolTipService.SetToolTip(share, UiText.Get("将此壁纸集及其子文件夹结构导出为分享包，发给好友一键订阅下载。"));
+                ToolTipService.SetToolTip(share, UiText.Get("将此壁纸集及其子文件夹结构导出为分享包。"));
                 share.Click += async (_, _) => await _exportSharePack(folder);
                 menu.Items.Add(share);
             }

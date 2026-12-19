@@ -706,7 +706,7 @@ public sealed partial class MainPage
         FollowNotice.Severity = InfoBarSeverity.Warning;
         FollowNotice.Title = UiText.Get("主题未跟随桌面");
         FollowNotice.Message = text;
-        FollowFixButton.Content = configure ? UiText.Get("一键配置并重启 WE") : UiText.Get("重新检测");
+        FollowFixButton.Content = configure ? UiText.Get("开启并重启 WE") : UiText.Get("重新检测");
         FollowNotice.IsOpen = true;
     }
 

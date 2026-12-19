@@ -176,7 +176,7 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private void ConfigureWindowChrome()
     {
-        Title = UiText.Get("壁纸盲盒 · 随机精选");
+        Title = UiText.Get("随机抽选");
         _mainFilterPool = _options.MainFilterPool;
         _currentPool = _options.MainFilterPool;
         _scopeLabel = _options.ScopeLabel;
@@ -220,20 +220,20 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private void ApplyLocalizedText()
     {
-        WindowTitleText.Text = UiText.Get("壁纸盲盒 · 随机精选");
+        WindowTitleText.Text = UiText.Get("随机抽选");
         DeckModeLabel.Text = UiText.Get("抽一批挑选");
-        PkModeLabel.Text = UiText.Get("二选一 PK");
+        PkModeLabel.Text = UiText.Get("二选一对比");
         BatchSizeLabel.Text = UiText.Get("每次抽");
         UnplayedFirstLabel.Text = UiText.Get("未用优先");
         ToolTipService.SetToolTip(UnplayedFirstToggle, UiText.Get("优先抽取尚未使用或较久未使用的壁纸。"));
         ToolTipService.SetToolTip(CustomBatchSizeBox, UiText.Get("输入自定义数量（1–48），回车应用。"));
         PkSkipPairLabel.Text = UiText.Get("换一对 (S)");
-        PkRestartLabel.Text = UiText.Get("重新开局 (R)");
-        PkPlayAgainLabel.Text = UiText.Get("再来一局");
+        PkRestartLabel.Text = UiText.Get("重新开始 (R)");
+        PkPlayAgainLabel.Text = UiText.Get("再来一轮");
         PkBackToDeckLabel.Text = UiText.Get("回到抽一批");
-        PkWinnerHeading.Text = UiText.Get("本局冠军壁纸");
+        PkWinnerHeading.Text = UiText.Get("最终入选壁纸");
         EmptyStateTitle.Text = UiText.Get("当前范围没有可抽取的壁纸");
-        EmptyStateSubtitle.Text = UiText.Get("请放宽主界面筛选条件或切换文件夹后再打开壁纸盲盒。");
+        EmptyStateSubtitle.Text = UiText.Get("请放宽主界面筛选条件或切换文件夹后重试。");
         AutomationProperties.SetName(DeckModeButton, DeckModeLabel.Text);
         AutomationProperties.SetName(PkModeButton, PkModeLabel.Text);
         AutomationProperties.SetName(UnplayedFirstToggle, UnplayedFirstLabel.Text);
@@ -271,7 +271,7 @@ public sealed partial class RandomPickDeckWindow : Window
     {
         int uniqueCount = _currentPool.Count;
         ScopeBadgeText.Text = _poolFilter.BaseMode == DeckPoolBaseMode.CustomPool && _poolFilter.HasAnyCustomSelection
-            ? UiText.Format($"自定义卡池 ({_poolFilter.TotalSelectedCount}) · {uniqueCount:N0} 张")
+            ? UiText.Format($"自定义范围 ({_poolFilter.TotalSelectedCount}) · {uniqueCount:N0} 张")
             : _isFiltered
                 ? UiText.Format($"当前筛选 · {uniqueCount:N0} 张")
                 : UiText.Format($"全部壁纸 · {uniqueCount:N0} 张");
@@ -332,8 +332,8 @@ public sealed partial class RandomPickDeckWindow : Window
         if (_isPkMode)
         {
             PrimaryActionGlyph.Glyph = "\uE72C";
-            PrimaryActionLabel.Text = UiText.Get("重新开局");
-            ToolTipService.SetToolTip(PrimaryActionButton, UiText.Get("重新抽取新一轮二选一 PK 阵容（R / Space）"));
+            PrimaryActionLabel.Text = UiText.Get("重新开始");
+            ToolTipService.SetToolTip(PrimaryActionButton, UiText.Get("重新抽取新一轮二选一对比（R / Space）"));
             return;
         }
 
@@ -356,7 +356,7 @@ public sealed partial class RandomPickDeckWindow : Window
     private void UpdateFooterText()
     {
         FooterHintText.Text = _isPkMode
-            ? UiText.Get("快捷键：← / → 二选一 · S 换一对 · R 重新开局 · Esc 关闭")
+            ? UiText.Get("快捷键：← / → 二选一 · S 换一对 · R 重新开始 · Esc 关闭")
             : UiText.Get("快捷键：Space / R 换掉未锁定 · 点击图钉锁住喜欢的壁纸 · Esc 关闭");
 
         if (!string.IsNullOrEmpty(_appliedFeedbackText))
@@ -816,7 +816,7 @@ public sealed partial class RandomPickDeckWindow : Window
 
         PkProgressBadgeText.Text = pk.ProgressLabel;
         PkSubtitleText.Text = pk.IsComplete
-            ? UiText.Get("点击下方按钮一键应用或再来一局")
+            ? UiText.Get("点击下方按钮应用壁纸或重新开始")
             : UiText.Get("点击更喜欢的那一张（或按 ← / →）");
 
         var token = BeginDecodeBatch(out int generation);
@@ -1231,7 +1231,7 @@ public sealed partial class RandomPickDeckWindow : Window
         }
         else
         {
-            parts.Add(UiText.Get("尚未在盲盒/记录中使用过"));
+            parts.Add(UiText.Get("尚无使用记录"));
         }
         return string.Join("\n", parts);
     }
