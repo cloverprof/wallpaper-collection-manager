@@ -22,6 +22,13 @@ public sealed partial class MainPage
         shortcuts.Click += async (_, _) => await ShowKeyboardShortcutsDialogAsync();
         menu.Items.Add(shortcuts);
         menu.Items.Add(new MenuFlyoutSeparator());
+        var checkUpdates = new MenuFlyoutItem { Text = UiText.Get("检查更新…"), Icon = new FontIcon { Glyph = "\uE895" } };
+        checkUpdates.Click += async (_, _) => await ShowUpdateAndAboutDialogAsync(autoCheckImmediately: true);
+        menu.Items.Add(checkUpdates);
+        var aboutDiag = new MenuFlyoutItem { Text = UiText.Get("关于与诊断信息…"), Icon = new FontIcon { Glyph = "\uE946" } };
+        aboutDiag.Click += async (_, _) => await ShowUpdateAndAboutDialogAsync(autoCheckImmediately: false);
+        menu.Items.Add(aboutDiag);
+        menu.Items.Add(new MenuFlyoutSeparator());
         var languages = new MenuFlyoutSubItem { Text = UiText.Get("语言") };
         ToolTipService.SetToolTip(languages, UiText.Get("切换语言时会重新打开 WallArchivist。"));
         AddLanguage(languages, "中文", english: false);

@@ -176,6 +176,7 @@ namespace WallArchivist.Views
                 UpdatePlaybackStatusDisplay();
                 await RefreshSortSubscriptionTimesAsync();
                 _ = CheckCommunityUpdateBannerOnStartupAsync();
+                _ = CheckAppUpdateOnStartupAsync();
                 await TryShowFirstRunOnboardingAsync();
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                     _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));

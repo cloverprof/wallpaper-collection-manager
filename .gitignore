@@ -44,7 +44,8 @@ ehthumbs.db
 
 # 构建工具文件
 MSBuildLogs/
-installer/
+artifacts/
+installer/Output/
 
 # 测试结果
 TestResults/
@@ -84,7 +85,6 @@ publish/
 
 # 安装配置和输出
 Output/
-WallArchivist.iss
 
 # 本地化文件
 *.xlf

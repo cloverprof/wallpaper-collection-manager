@@ -96,6 +96,7 @@ internal sealed record AppearanceSettings
     public string UiSoundPack { get; init; } = UiSoundPackIds.SoftGlass;
     public double UiSoundVolume { get; init; } = 0.55;
     public string UiSoundCustomFolder { get; init; } = "";
+    public bool AutoCheckUpdates { get; init; } = true;
     internal SceneTheme Theme => SceneTheme.Find(Scene);
     internal int CacheCapacity => LowMemory ? 36 : 128;
     internal int DecodeHeight => LowMemory ? 128 : 200;

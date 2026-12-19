@@ -1,0 +1,518 @@
+using System.IO;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.UI.Text;
+using WallArchivist.Services;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage.Pickers;
+using Windows.System;
+using WinRT.Interop;
+
+namespace WallArchivist.Views;
+
+public sealed partial class MainPage
+{
+    private bool _startupAppUpdateCheckStarted;
+    private bool _showingUpdateDialog;
+    private AppReleaseInfo? _cachedLatestRelease;
+
+    private async Task CheckAppUpdateOnStartupAsync()
+    {
+        if (_startupAppUpdateCheckStarted) return;
+        _startupAppUpdateCheckStarted = true;
+
+        try
+        {
+            if (!ThemeService.Active.Current.AutoCheckUpdates)
+                return;
+
+            string profileDir = LocalDataPaths.ProfileDirectory;
+            if (!AppUpdateService.ShouldRunSilentCheck(profileDir))
+                return;
+
+            AppUpdateService.RecordSilentCheckAttempt(profileDir);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var result = await AppUpdateService.CheckForUpdatesAsync(cts.Token);
+            if (result.Failed || !result.UpdateAvailable || result.LatestRelease is not { } release)
+                return;
+
+            _cachedLatestRelease = release;
+            ShowToastNotification(
+                UiText.Format($"发现新版本 {release.TagName}"),
+                UiText.Get("可在「设置 → 检查更新」一键无损更新或通过夸克网盘下载。"));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Silent app update check skipped: {ex.Message}");
+        }
+    }
+
+    private async Task ShowUpdateAndAboutDialogAsync(bool autoCheckImmediately)
+    {
+        if (_showingUpdateDialog || XamlRoot is null) return;
+        _showingUpdateDialog = true;
+        CancellationTokenSource? opCts = null;
+
+        try
+        {
+            var themes = ThemeService.Active;
+            var currentVer = AppUpdateService.GetCurrentVersion();
+            var installMode = AppUpdateService.DetectInstallMode();
+            string modeLabel = installMode == AppInstallMode.Installed
+                ? UiText.Get("标准安装版")
+                : UiText.Get("便携版");
+
+            var body = new StackPanel { Spacing = 12, MinWidth = 380 };
+
+            // Header: Version & Install Mode
+            var headerRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            headerRow.Children.Add(new TextBlock
+            {
+                Text = $"{AppIdentity.Name} v{currentVer}",
+                FontSize = 18,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            headerRow.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 2, 8, 2),
+                Background = ThemeService.Brush("SelectionBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = modeLabel,
+                    FontSize = 12,
+                    Foreground = ThemeService.Brush("PrimaryBrush")
+                }
+            });
+            body.Children.Add(headerRow);
+
+            // Auto-check toggle (persisted in AppearanceSettings, default true, max once per 24h)
+            var autoCheckToggle = new ToggleSwitch
+            {
+                Header = UiText.Get("启动时静默检查更新"),
+                IsOn = themes.Current.AutoCheckUpdates,
+                OnContent = UiText.Get("每 24 小时最多检查一次"),
+                OffContent = UiText.Get("仅手动检查")
+            };
+            autoCheckToggle.Toggled += (_, _) =>
+            {
+                try
+                {
+                    themes.SetAutoCheckUpdates(autoCheckToggle.IsOn);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Could not persist AutoCheckUpdates: {ex.Message}");
+                }
+            };
+            body.Children.Add(autoCheckToggle);
+
+            // Update check button + inline status
+            var checkButton = new Button
+            {
+                Content = UiText.Get("检查更新"),
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            var statusText = new TextBlock
+            {
+                Text = UiText.Get("点击「检查更新」查看 GitHub 最新版本。"),
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = ThemeService.Brush("TextSecondaryBrush"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var checkRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            checkRow.Children.Add(checkButton);
+            checkRow.Children.Add(statusText);
+            body.Children.Add(checkRow);
+
+            // Update available panel (hidden until an update is found)
+            var updateCard = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                BorderBrush = ThemeService.Brush("BorderBrush"),
+                Background = ThemeService.Brush("SurfaceBrush"),
+                Padding = new Thickness(12),
+                Visibility = Visibility.Collapsed
+            };
+            var updateCardStack = new StackPanel { Spacing = 8 };
+            var updateTitle = new TextBlock { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+            var changelogText = new TextBlock
+            {
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = ThemeService.Brush("TextSecondaryBrush"),
+                MaxLines = 10
+            };
+            var progressBar = new ProgressBar
+            {
+                Minimum = 0,
+                Maximum = 100,
+                Visibility = Visibility.Collapsed
+            };
+            var progressLabel = new TextBlock
+            {
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = ThemeService.Brush("TextSecondaryBrush"),
+                Visibility = Visibility.Collapsed
+            };
+
+            var oneClickUpdateBtn = new Button
+            {
+                Content = UiText.Get("一键无损更新"),
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? accentStyle) && accentStyle is Style style)
+                oneClickUpdateBtn.Style = style;
+
+            var quarkMirrorBtn = new Button
+            {
+                Content = UiText.Get("夸克网盘高速镜像"),
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            var githubReleaseBtn = new Button
+            {
+                Content = UiText.Get("打开 GitHub 发布页"),
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+
+            var secondaryActions = new Grid { ColumnSpacing = 8 };
+            secondaryActions.ColumnDefinitions.Add(new ColumnDefinition());
+            secondaryActions.ColumnDefinitions.Add(new ColumnDefinition());
+            Grid.SetColumn(quarkMirrorBtn, 0);
+            Grid.SetColumn(githubReleaseBtn, 1);
+            secondaryActions.Children.Add(quarkMirrorBtn);
+            secondaryActions.Children.Add(githubReleaseBtn);
+
+            updateCardStack.Children.Add(updateTitle);
+            updateCardStack.Children.Add(changelogText);
+            updateCardStack.Children.Add(progressBar);
+            updateCardStack.Children.Add(progressLabel);
+            updateCardStack.Children.Add(oneClickUpdateBtn);
+            updateCardStack.Children.Add(secondaryActions);
+            updateCard.Child = updateCardStack;
+            body.Children.Add(updateCard);
+
+            // Always-available quick links (Quark mirror + GitHub releases)
+            var linksRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            var quarkQuickLink = new HyperlinkButton
+            {
+                Content = UiText.Get("夸克网盘高速镜像"),
+                Padding = new Thickness(0, 2, 0, 2)
+            };
+            quarkQuickLink.Click += async (_, _) => await Launcher.LaunchUriAsync(new Uri(AppUpdateService.QuarkMirrorUrl));
+            var githubQuickLink = new HyperlinkButton
+            {
+                Content = UiText.Get("打开 GitHub 发布页"),
+                Padding = new Thickness(0, 2, 0, 2)
+            };
+            githubQuickLink.Click += async (_, _) => await Launcher.LaunchUriAsync(new Uri(AppUpdateService.ReleasesPageUrl));
+            linksRow.Children.Add(quarkQuickLink);
+            linksRow.Children.Add(githubQuickLink);
+            body.Children.Add(linksRow);
+
+            // Divider + Sanitized Diagnostics section
+            body.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
+            body.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("问题诊断与日志"),
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold
+            });
+            body.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("诊断报告仅包含版本号、系统、显示器分辨率/DPI、组件状态、壁纸数量与最近崩溃日志尾部；自动隐藏用户名与个人路径，绝不包含壁纸标题或隐私标签。"),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = ThemeService.Brush("TextSecondaryBrush")
+            });
+
+            var copyDiagBtn = new Button
+            {
+                Content = UiText.Get("复制诊断信息"),
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            var exportDiagBtn = new Button
+            {
+                Content = UiText.Get("导出诊断报告 (.txt)"),
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            var diagRow = new Grid { ColumnSpacing = 8 };
+            diagRow.ColumnDefinitions.Add(new ColumnDefinition());
+            diagRow.ColumnDefinitions.Add(new ColumnDefinition());
+            Grid.SetColumn(copyDiagBtn, 0);
+            Grid.SetColumn(exportDiagBtn, 1);
+            diagRow.Children.Add(copyDiagBtn);
+            diagRow.Children.Add(exportDiagBtn);
+            body.Children.Add(diagRow);
+
+            var diagStatusText = new TextBlock
+            {
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = ThemeService.Brush("PrimaryBrush"),
+                Visibility = Visibility.Collapsed
+            };
+            body.Children.Add(diagStatusText);
+
+            AppReleaseInfo? activeRelease = null;
+            bool updating = false;
+
+            void RenderRelease(AppReleaseInfo release)
+            {
+                activeRelease = release;
+                _cachedLatestRelease = release;
+                updateTitle.Text = release.PublishedAt is { } pub
+                    ? UiText.Format($"发现新版本 {release.TagName}（发布于 {pub.LocalDateTime:yyyy-MM-dd}）")
+                    : UiText.Format($"发现新版本 {release.TagName}");
+                string preview = AppUpdateService.FormatReleaseNotesPreview(release.Body);
+                changelogText.Text = preview.Length > 0 ? preview : UiText.Get("请点击下方查看完整更新说明。");
+                bool canOneClick = (installMode == AppInstallMode.Installed && release.HasInstallerPayload)
+                    || release.HasPortablePayload;
+                oneClickUpdateBtn.IsEnabled = canOneClick;
+                updateCard.Visibility = Visibility.Visible;
+            }
+
+            async Task RunCheckAsync()
+            {
+                if (updating) return;
+                opCts?.Cancel();
+                opCts?.Dispose();
+                opCts = new CancellationTokenSource();
+                var token = opCts.Token;
+
+                checkButton.IsEnabled = false;
+                statusText.Text = UiText.Get("正在检查更新…");
+                statusText.Foreground = ThemeService.Brush("TextSecondaryBrush");
+
+                var result = await AppUpdateService.CheckForUpdatesAsync(token);
+                if (token.IsCancellationRequested) return;
+
+                AppUpdateService.RecordSilentCheckAttempt(LocalDataPaths.ProfileDirectory);
+                checkButton.IsEnabled = true;
+
+                if (result.Failed)
+                {
+                    statusText.Text = result.ErrorMessage ?? UiText.Get("当前无法连接更新服务器，请检查网络或使用夸克网盘镜像。");
+                    statusText.Foreground = ThemeService.Brush("ErrorBrush");
+                    return;
+                }
+
+                if (result.UpdateAvailable && result.LatestRelease is { } release)
+                {
+                    statusText.Text = UiText.Format($"发现新版本 {release.TagName}");
+                    statusText.Foreground = ThemeService.Brush("PrimaryBrush");
+                    RenderRelease(release);
+                }
+                else
+                {
+                    updateCard.Visibility = Visibility.Collapsed;
+                    statusText.Text = UiText.Format($"已是最新版本 v{result.CurrentVersion}");
+                    statusText.Foreground = ThemeService.Brush("PrimaryBrush");
+                }
+            }
+
+            checkButton.Click += async (_, _) => await RunCheckAsync();
+
+            quarkMirrorBtn.Click += async (_, _) =>
+                await Launcher.LaunchUriAsync(new Uri(AppUpdateService.QuarkMirrorUrl));
+
+            githubReleaseBtn.Click += async (_, _) =>
+            {
+                string url = activeRelease?.HtmlUrl ?? AppUpdateService.ReleasesPageUrl;
+                await Launcher.LaunchUriAsync(new Uri(url));
+            };
+
+            oneClickUpdateBtn.Click += async (_, _) =>
+            {
+                if (updating || activeRelease is null) return;
+                updating = true;
+                opCts?.Cancel();
+                opCts?.Dispose();
+                opCts = new CancellationTokenSource();
+                var token = opCts.Token;
+
+                oneClickUpdateBtn.IsEnabled = false;
+                checkButton.IsEnabled = false;
+                progressBar.Visibility = Visibility.Visible;
+                progressBar.IsIndeterminate = true;
+                progressLabel.Visibility = Visibility.Visible;
+                progressLabel.Foreground = ThemeService.Brush("TextSecondaryBrush");
+                progressLabel.Text = UiText.Get("正在准备更新…");
+
+                var progress = new Progress<AppUpdateProgress>(p =>
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        progressLabel.Text = p.Stage;
+                        if (p.Percent is { } pct)
+                        {
+                            progressBar.IsIndeterminate = false;
+                            progressBar.Value = pct;
+                        }
+                        else
+                        {
+                            progressBar.IsIndeterminate = true;
+                        }
+                    });
+                });
+
+                try
+                {
+                    string stagedPath = await AppUpdateService.DownloadAndStageUpdateAsync(activeRelease, progress, token);
+                    if (token.IsCancellationRequested) return;
+
+                    progressBar.IsIndeterminate = false;
+                    progressBar.Value = 100;
+                    progressLabel.Text = UiText.Get("校验通过，正在启动无损更新并重启应用…");
+
+                    AppUpdateService.LaunchStagedUpdate(stagedPath);
+                    App.Current.Cleanup();
+                    App.Current.Exit();
+                }
+                catch (OperationCanceledException)
+                {
+                    progressBar.Visibility = Visibility.Collapsed;
+                    progressLabel.Text = UiText.Get("已取消更新。");
+                }
+                catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException
+                    or InvalidOperationException or UnauthorizedAccessException or COMException)
+                {
+                    progressBar.Visibility = Visibility.Collapsed;
+                    progressLabel.Foreground = ThemeService.Brush("ErrorBrush");
+                    progressLabel.Text = UiText.Format($"自动更新失败：{ex.Message}");
+                }
+                finally
+                {
+                    updating = false;
+                    checkButton.IsEnabled = true;
+                    if (activeRelease is not null)
+                    {
+                        oneClickUpdateBtn.IsEnabled = (installMode == AppInstallMode.Installed && activeRelease.HasInstallerPayload)
+                            || activeRelease.HasPortablePayload;
+                    }
+                }
+            };
+
+            copyDiagBtn.Click += (_, _) =>
+            {
+                try
+                {
+                    string report = BuildSanitizedDiagnosticsReport();
+                    var pkg = new DataPackage();
+                    pkg.SetText(report);
+                    Clipboard.SetContent(pkg);
+                    Clipboard.Flush();
+                    diagStatusText.Foreground = ThemeService.Brush("PrimaryBrush");
+                    diagStatusText.Text = UiText.Get("已复制脱敏诊断信息到剪贴板。");
+                    diagStatusText.Visibility = Visibility.Visible;
+                    ShowToastNotification(UiText.Get("诊断信息"), UiText.Get("已复制脱敏诊断信息到剪贴板。"));
+                }
+                catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException)
+                {
+                    diagStatusText.Foreground = ThemeService.Brush("ErrorBrush");
+                    diagStatusText.Text = UiText.Format($"复制诊断信息失败：{ex.Message}");
+                    diagStatusText.Visibility = Visibility.Visible;
+                }
+            };
+
+            exportDiagBtn.Click += async (_, _) =>
+            {
+                try
+                {
+                    var picker = new FileSavePicker
+                    {
+                        SuggestedFileName = $"WallArchivist-diagnostics-{DateTime.Now:yyyyMMdd-HHmm}"
+                    };
+                    picker.FileTypeChoices.Add(UiText.Get("文本文件"), [".txt"]);
+                    InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
+                    var file = await picker.PickSaveFileAsync();
+                    if (file is null) return;
+
+                    string report = BuildSanitizedDiagnosticsReport();
+                    await File.WriteAllTextAsync(file.Path, report, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                    diagStatusText.Foreground = ThemeService.Brush("PrimaryBrush");
+                    diagStatusText.Text = UiText.Format($"已导出脱敏诊断报告：{file.Name}");
+                    diagStatusText.Visibility = Visibility.Visible;
+                    ShowToastNotification(UiText.Get("诊断信息"), UiText.Format($"已导出脱敏诊断报告：{file.Name}"));
+                }
+                catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException)
+                {
+                    diagStatusText.Foreground = ThemeService.Brush("ErrorBrush");
+                    diagStatusText.Text = UiText.Format($"导出诊断报告失败：{ex.Message}");
+                    diagStatusText.Visibility = Visibility.Visible;
+                }
+            };
+
+            var dialog = new ContentDialog
+            {
+                Title = UiText.Get("关于、更新与诊断"),
+                XamlRoot = XamlRoot,
+                RequestedTheme = themes.Mode,
+                CloseButtonText = UiText.Get("关闭"),
+                DefaultButton = ContentDialogButton.Close,
+                Content = new ScrollViewer
+                {
+                    Content = body,
+                    MaxHeight = Math.Max(260, XamlRoot.Size.Height - 220),
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                }
+            };
+            dialog.Closed += (_, _) =>
+            {
+                opCts?.Cancel();
+                opCts?.Dispose();
+                opCts = null;
+            };
+
+            if (_cachedLatestRelease is { } cached && cached.Version > currentVer)
+            {
+                statusText.Text = UiText.Format($"发现新版本 {cached.TagName}");
+                statusText.Foreground = ThemeService.Brush("PrimaryBrush");
+                RenderRelease(cached);
+            }
+            else if (autoCheckImmediately)
+            {
+                dialog.Opened += async (_, _) => await RunCheckAsync();
+            }
+
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            opCts?.Cancel();
+            opCts?.Dispose();
+            _showingUpdateDialog = false;
+        }
+    }
+
+    private string BuildSanitizedDiagnosticsReport()
+    {
+        var monitorService = App.Current.Services.GetService(typeof(IMonitorService)) as IMonitorService;
+        var rawMonitors = monitorService?.GetAllMonitors() ?? [];
+        var monitorSnapshots = new List<DiagnosticsMonitorSnapshot>(rawMonitors.Count);
+        for (int i = 0; i < rawMonitors.Count; i++)
+        {
+            var m = rawMonitors[i];
+            monitorSnapshots.Add(DiagnosticsExporter.CreateMonitorSnapshot(
+                index: i + 1,
+                x: m.Bounds.X,
+                y: m.Bounds.Y,
+                width: m.Bounds.Width,
+                height: m.Bounds.Height,
+                isPrimary: m.IsPrimary));
+        }
+
+        var snapshot = DiagnosticsExporter.CaptureSnapshot(
+            libraryWallpaperCount: ViewModel.LibraryCount,
+            monitors: monitorSnapshots,
+            settings: ThemeService.Active.Current);
+        return DiagnosticsExporter.BuildReport(snapshot);
+    }
+}
