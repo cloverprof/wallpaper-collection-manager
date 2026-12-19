@@ -474,8 +474,11 @@ internal sealed partial class UsageStatsWindow
         finally
         {
             _isVaultBusy = false;
-            UpdateFooterStatus();
-            RenderActiveTab(keepScroll: true);
+            if (!_isClosed)
+            {
+                UpdateFooterStatus();
+                RenderActiveTab(keepScroll: true);
+            }
         }
     }
 
@@ -486,9 +489,9 @@ internal sealed partial class UsageStatsWindow
         {
             var picker = new FileSavePicker
             {
-                SuggestedFileName = $"WallArchivist-Migration-{DateTime.Now:yyyyMMdd}"
+                SuggestedFileName = $"WallArchivist-Migration-{DateTime.Now:yyyyMMdd}.wallarchivist-backup"
             };
-            picker.FileTypeChoices.Add(UiText.Get("WallArchivist 迁移备份包"), [PersonalDataVaultService.BackupExtension]);
+            picker.FileTypeChoices.Add(UiText.Get("WallArchivist 迁移备份包"), [".zip"]);
             InitializeWithWindow.Initialize(picker, _hwnd);
             var file = await picker.PickSaveFileAsync();
             if (file is null) return;
@@ -574,13 +577,14 @@ internal sealed partial class UsageStatsWindow
             var result = await Task.Run(() => vault.ImportBackupPackage(inspection.ZipPath, LocalDataPaths.ProfileDirectory, mode));
             _pendingImport = null;
             await _options.ReloadAfterVaultImportAsync();
-            ApplyTheme(ThemeService.Active);
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             string modeLabel = mode == VaultImportMode.Merge ? UiText.Get("智能合并") : UiText.Get("完整覆盖");
+            _options.NotifyToast?.Invoke(UiText.Get("个人数据已恢复"), modeLabel);
+            if (_isClosed) return;
+            ApplyTheme(ThemeService.Active);
             SetVaultStatus(
                 UiText.Format($"已完成{modeLabel}导入（写入 {result.FilesWritten} · 合并 {result.FilesMerged}）。导入前快照已保存为 {Path.GetFileName(result.RollbackBackupPath)}"),
                 isError: false);
-            _options.NotifyToast?.Invoke(UiText.Get("个人数据已恢复"), modeLabel);
             _insights = _options.BuildInsights(_rankBy);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -590,9 +594,12 @@ internal sealed partial class UsageStatsWindow
         finally
         {
             _isVaultBusy = false;
-            UpdateLiveHeaderPill();
-            UpdateFooterStatus();
-            RenderActiveTab(keepScroll: true);
+            if (!_isClosed)
+            {
+                UpdateLiveHeaderPill();
+                UpdateFooterStatus();
+                RenderActiveTab(keepScroll: true);
+            }
         }
     }
 

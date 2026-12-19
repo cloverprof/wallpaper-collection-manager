@@ -1634,9 +1634,9 @@ public sealed class WallpaperUsageTracker : IDisposable
         private IntPtr _hwnd;
         private IntPtr _hPowerNotify;
         private bool _wtsRegistered;
-        private bool _disposed;
+        private volatile bool _disposed;
 
-        internal bool IsRegistered => _hwnd != IntPtr.Zero && (_hPowerNotify != IntPtr.Zero || _wtsRegistered);
+        internal bool IsRegistered => Volatile.Read(ref _hwnd) != IntPtr.Zero && (_hPowerNotify != IntPtr.Zero || _wtsRegistered);
 
         private Win32UsageSystemMonitor(
             Action<bool> onSessionLock,
@@ -1709,12 +1709,19 @@ public sealed class WallpaperUsageTracker : IDisposable
                 }
 
                 // Regular top-level hidden window (not HWND_MESSAGE) so WM_POWERBROADCAST & WTS events arrive.
-                _hwnd = CreateWindowEx(0, _className, "", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
-                if (_hwnd == IntPtr.Zero)
+                IntPtr createdHwnd = CreateWindowEx(0, _className, "", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
+                if (createdHwnd == IntPtr.Zero)
                 {
                     SignalReadySafe();
                     return;
                 }
+                if (_disposed)
+                {
+                    DestroyWindow(createdHwnd);
+                    SignalReadySafe();
+                    return;
+                }
+                Volatile.Write(ref _hwnd, createdHwnd);
 
                 try
                 {
@@ -1751,7 +1758,7 @@ public sealed class WallpaperUsageTracker : IDisposable
             finally
             {
                 UnregisterNotificationsOnWindowThread();
-                _hwnd = IntPtr.Zero;
+                Volatile.Write(ref _hwnd, IntPtr.Zero);
                 if (atom != 0)
                     UnregisterClass(_className, hInstance);
                 GC.KeepAlive(_wndProc);
@@ -1842,7 +1849,7 @@ public sealed class WallpaperUsageTracker : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
-            IntPtr hwnd = _hwnd;
+            IntPtr hwnd = Volatile.Read(ref _hwnd);
             if (hwnd != IntPtr.Zero)
                 PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
             if (_thread.IsAlive && Thread.CurrentThread != _thread)

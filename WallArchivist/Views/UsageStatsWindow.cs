@@ -494,6 +494,7 @@ internal sealed partial class UsageStatsWindow : Window
 
     private void UpdateLiveHeaderPill()
     {
+        if (_isClosed) return;
         if (_insights is null || string.IsNullOrWhiteSpace(_insights.CurrentActiveWallpaperKey))
         {
             _livePill.Visibility = Visibility.Collapsed;
@@ -559,6 +560,7 @@ internal sealed partial class UsageStatsWindow : Window
 
     private void UpdateFooterStatus()
     {
+        if (_isClosed) return;
         if (_activeTab == UsageStatsTab.Vault && _options.DataVault is { } vault)
         {
             var last = vault.LastAutoBackupUtc;

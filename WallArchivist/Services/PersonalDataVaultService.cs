@@ -608,9 +608,12 @@ public sealed class PersonalDataVaultService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        _debounceTimer.Dispose();
+        lock (_autoGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _debounceTimer.Dispose();
+        }
     }
 
     private void ExecuteDebouncedBackup()
@@ -1389,7 +1392,7 @@ public sealed class PersonalDataVaultService : IDisposable
 
     private static byte[] ReadBoundedBytes(string path, long maxBytes)
     {
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         if (fs.Length > maxBytes)
             throw new InvalidDataException($"File '{Path.GetFileName(path)}' exceeds {maxBytes} byte limit.");
         byte[] bytes = new byte[fs.Length];
