@@ -28,6 +28,7 @@ public sealed partial class MainPage
         _configWallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
         if (_configWallpaperService is not null)
             _configWallpaperService.WallpaperSwitched += OnEngineWallpaperSwitchedForConfig;
+        UpdateWallpaperConfigRailState();
     }
 
     private void ReleaseWallpaperConfigHooks()
@@ -43,6 +44,30 @@ public sealed partial class MainPage
         _wallpaperConfigPanel?.Dispose();
         _wallpaperConfigPanel = null;
         _wallpaperConfigOpen = false;
+        UpdateWallpaperConfigRailState();
+    }
+
+    internal void UpdateWallpaperConfigRailState()
+    {
+        if (WallpaperConfigTrailingIcon is null || WallpaperConfigLeftIcon is null) return;
+        bool floating = ConfigStore.GetPreferences().DisplayMode == WallpaperConfigDisplayMode.Floating;
+        // DockRight (E90D) for docked right panel, OpenInNewWindow (E8A7) for floating window.
+        WallpaperConfigTrailingIcon.Glyph = floating ? "\uE8A7" : "\uE90D";
+        WallpaperConfigTrailingIcon.FontSize = floating ? 11 : 12;
+
+        if (_wallpaperConfigOpen)
+        {
+            var accent = ThemeService.Brush("PrimaryBrush");
+            WallpaperConfigTrailingIcon.Foreground = accent;
+            WallpaperConfigLeftIcon.Foreground = floating
+                ? ThemeService.Brush("TextPrimaryBrush")
+                : accent;
+        }
+        else
+        {
+            WallpaperConfigTrailingIcon.Foreground = ThemeService.Brush("TextSecondaryBrush");
+            WallpaperConfigLeftIcon.Foreground = ThemeService.Brush("TextPrimaryBrush");
+        }
     }
 
     private WallpaperConfigStore ConfigStore =>
@@ -90,7 +115,10 @@ public sealed partial class MainPage
         win.HiddenByUser += () =>
         {
             if (ConfigStore.GetPreferences().DisplayMode == WallpaperConfigDisplayMode.Floating)
+            {
                 _wallpaperConfigOpen = false;
+                UpdateWallpaperConfigRailState();
+            }
         };
         _wallpaperConfigWindow = win;
         return win;
@@ -195,6 +223,7 @@ public sealed partial class MainPage
 
         WallpaperConfigSidebarHost.Width = Math.Clamp(sidebarWidth, 300, 560);
         WallpaperConfigSidebarHost.Visibility = Visibility.Visible;
+        UpdateWallpaperConfigRailState();
         UpdateSidebarGlassBrush();
         UpdateSidebarCaptionPadding();
         return panel;
@@ -212,6 +241,7 @@ public sealed partial class MainPage
         if (!reuse) win.AttachPanel(panel);
 
         win.ShowAndFocus();
+        UpdateWallpaperConfigRailState();
         return panel;
     }
 
@@ -224,6 +254,7 @@ public sealed partial class MainPage
         _wallpaperConfigWindow?.HideWindow();
         _wallpaperConfigPanel?.Dispose();
         _wallpaperConfigPanel = null;
+        UpdateWallpaperConfigRailState();
     }
 
     private void OnEngineWallpaperSwitchedForConfig(string projectJsonPath)

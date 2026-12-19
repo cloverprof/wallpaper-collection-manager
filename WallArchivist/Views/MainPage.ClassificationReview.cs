@@ -84,7 +84,6 @@ public sealed partial class MainPage
         string description = _showingPendingReviews ? UiText.Get("关闭待确认列表，返回之前浏览的壁纸库。")
             : UiText.Format($"查看新订阅的标签建议，逐张修改或确认。{summary}。");
         AutomationProperties.SetHelpText(PendingReviewButton, description);
-        ToolTipService.SetToolTip(PendingReviewButton, description);
         if (!_showingPendingReviews) return;
 
         PendingReviewSummary.Text = ViewModel.IsLoading ? UiText.Get("正在读取待确认记录…")

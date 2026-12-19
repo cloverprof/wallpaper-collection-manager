@@ -556,7 +556,7 @@ public sealed partial class RandomPickDeckWindow
                     new FontIcon { Glyph = "\uE946", FontSize = 12.5, Foreground = ThemeService.Brush("PrimaryBrush") },
                     new TextBlock
                     {
-                        Text = UiText.Get("尚未建立视觉色调与氛围索引：请先在主界面「规则与数据 → 扫描视觉色调与氛围…」执行一次扫描。"),
+                        Text = UiText.Get("尚未建立视觉色调与氛围索引：请先在主界面「规则与数据 → 扫描色调与氛围…」执行一次扫描。"),
                         FontSize = 11.5,
                         TextWrapping = TextWrapping.Wrap,
                         Foreground = ThemeService.Brush("TextPrimaryBrush")

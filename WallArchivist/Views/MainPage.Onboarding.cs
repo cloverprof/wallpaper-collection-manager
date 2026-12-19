@@ -9,14 +9,191 @@ public sealed partial class MainPage
     private sealed record GuideChapter(string Name, string Summary, string[] Steps, string? ActionLabel = null, string? ActionId = null);
 
     private bool _onboardingDialogOpen;
+    private bool _firstRunBannerActive;
+    private bool _firstRunUserInteracted;
+    private bool _firstRunHasVisualIndex;
+    private bool _firstRunCompactMode;
+    private string _firstRunFullText = "";
+    private string _firstRunShortText = "";
 
-    private async Task TryShowFirstRunOnboardingAsync()
+    private bool IsFirstRunWelcomeBannerVisible() =>
+        _firstRunBannerActive && FirstRunWelcomeBanner is { Visibility: Visibility.Visible };
+
+    private void MarkFirstRunUserInteracted()
     {
-        if (_onboardingDialogOpen || XamlRoot is null) return;
-        bool shouldShow = await Task.Run(() => OnboardingState.TryClaimFirstRun(LocalDataPaths.ProfileDirectory));
-        if (!shouldShow) return;
-        await ShowOnboardingGuideAsync(isFirstRun: true, initialModuleIndex: 0);
+        _firstRunUserInteracted = true;
     }
+
+    private async Task TryShowFirstRunWelcomeAsync()
+    {
+        if (_onboardingDialogOpen || XamlRoot is null || !IsLoaded) return;
+        bool claimed = await Task.Run(() => OnboardingState.TryClaimFirstRun(LocalDataPaths.ProfileDirectory));
+        if (!claimed || !IsLoaded || XamlRoot is null) return;
+
+        bool interacted = _firstRunUserInteracted
+            || _folderPath.Depth > 0
+            || !string.IsNullOrEmpty(SearchBox.Text)
+            || !string.IsNullOrEmpty(ClassificationFolderSearch.Text)
+            || WallpaperSetsToggle.IsChecked == true
+            || _showingPendingReviews
+            || ViewModel.GeneralSceneryOnly;
+
+        var decision = OnboardingState.DecideFirstRunSurface(
+            isFirstRunClaimed: true,
+            isLoaded: !ViewModel.IsLoading,
+            libraryCount: ViewModel.LibraryCount,
+            hasUserInteracted: interacted);
+
+        if (decision != FirstRunWelcomeKind.WelcomeWithLibrary)
+            return;
+
+        // Compute community match count once (LocalItemHitCount deduplicates by Workshop ID).
+        int total = ViewModel.LibraryCount;
+        var community = ViewModel.GetCommunityCatalogStatus();
+        int hits = community.LocalItemHitCount;
+        _firstRunHasVisualIndex = ViewModel.HasVisualStyleIndex;
+
+        if (hits > 0)
+        {
+            _firstRunFullText = UiText.Format($"已找到 {total:N0} 张壁纸 · 社区分类匹配 {hits:N0} 项");
+            _firstRunShortText = UiText.Format($"{total:N0} 张壁纸 · 匹配 {hits:N0} 项");
+        }
+        else if (community.Enabled)
+        {
+            _firstRunFullText = UiText.Format($"已找到 {total:N0} 张壁纸，可按作品或作者浏览。");
+            _firstRunShortText = UiText.Format($"已找到 {total:N0} 张壁纸");
+        }
+        else
+        {
+            _firstRunFullText = UiText.Format($"已找到 {total:N0} 张壁纸。");
+            _firstRunShortText = UiText.Format($"已找到 {total:N0} 张壁纸");
+        }
+
+        UpdateFirstRunVisualActionLabel();
+        _firstRunBannerActive = true;
+        FirstRunWelcomeBanner.Visibility = Visibility.Visible;
+        UpdateFirstRunWelcomeLayout(Workspace.ActualWidth);
+    }
+
+    private void UpdateFirstRunVisualActionLabel()
+    {
+        if (FirstRunVisualActionButton is null) return;
+        FirstRunVisualActionButton.Content = _firstRunHasVisualIndex
+            ? UiText.Get("按视觉色调")
+            : UiText.Get("扫描色调与氛围…");
+    }
+
+    private void DismissFirstRunWelcomeBanner()
+    {
+        if (!_firstRunBannerActive && FirstRunWelcomeBanner.Visibility != Visibility.Visible)
+            return;
+        _firstRunBannerActive = false;
+        FirstRunWelcomeBanner.Visibility = Visibility.Collapsed;
+        ShowDeferredCommunityUpdateBannerIfReady();
+    }
+
+    private void FirstRunWelcomeBanner_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (FirstRunWelcomeBanner.Visibility == Visibility.Visible)
+            UpdateFirstRunWelcomeLayout(Workspace.ActualWidth > 0 ? Workspace.ActualWidth : e.NewSize.Width);
+    }
+
+    private void UpdateFirstRunWelcomeLayout(double availableWidth)
+    {
+        if (FirstRunWelcomeBanner is null || FirstRunWelcomeBanner.Visibility != Visibility.Visible)
+            return;
+
+        bool dock = App.Current.IsDockMode;
+        double narrowBreak = UiText.IsEnglish ? 640 : 560;
+        double mediumBreak = UiText.IsEnglish ? 860 : 760;
+        bool narrow = availableWidth > 0 && availableWidth < narrowBreak;
+        bool medium = !narrow && availableWidth > 0 && availableWidth < mediumBreak;
+        _firstRunCompactMode = dock || narrow;
+
+        FirstRunWelcomeText.Text = (dock || narrow || medium) ? _firstRunShortText : _firstRunFullText;
+        FirstRunAppearanceButton.Visibility = (dock || narrow || medium) ? Visibility.Collapsed : Visibility.Visible;
+        FirstRunVisualActionButton.Visibility = dock ? Visibility.Collapsed : Visibility.Visible;
+
+        if (narrow && !dock)
+        {
+            Grid.SetRow(FirstRunWelcomeText, 0);
+            Grid.SetColumn(FirstRunWelcomeText, 0);
+            Grid.SetColumnSpan(FirstRunWelcomeText, 2);
+
+            Grid.SetRow(FirstRunWelcomeActions, 1);
+            Grid.SetColumn(FirstRunWelcomeActions, 0);
+            Grid.SetColumnSpan(FirstRunWelcomeActions, 3);
+            FirstRunWelcomeActions.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+        else
+        {
+            Grid.SetRow(FirstRunWelcomeText, 0);
+            Grid.SetColumn(FirstRunWelcomeText, 0);
+            Grid.SetColumnSpan(FirstRunWelcomeText, 1);
+
+            Grid.SetRow(FirstRunWelcomeActions, 0);
+            Grid.SetColumn(FirstRunWelcomeActions, 1);
+            Grid.SetColumnSpan(FirstRunWelcomeActions, 1);
+            FirstRunWelcomeActions.HorizontalAlignment = HorizontalAlignment.Right;
+        }
+    }
+
+    private async void FirstRunVisualAction_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (_firstRunHasVisualIndex || ViewModel.HasVisualStyleIndex)
+            {
+                _firstRunHasVisualIndex = true;
+                DismissFirstRunWelcomeBanner();
+                if (WallpaperSetsToggle.IsChecked == true) SetWallpaperSetsOpen(false);
+                SetClassificationPanelOpen(true);
+                ApplyClassificationGrouping(FacetKind.ColorTone);
+                return;
+            }
+
+            await OpenVisualVibeScanDialogAsync();
+            if (ViewModel.HasVisualStyleIndex)
+            {
+                _firstRunHasVisualIndex = true;
+                UpdateFirstRunVisualActionLabel();
+                if (_firstRunCompactMode)
+                    FirstRunVisualActionButton.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"First-run visual action failed: {ex}");
+        }
+    }
+
+    private async void FirstRunAppearance_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await EditAppearanceAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"First-run appearance failed: {ex}");
+        }
+    }
+
+    private async void FirstRunGuide_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            DismissFirstRunWelcomeBanner();
+            await ShowOnboardingGuideAsync(isFirstRun: false, initialModuleIndex: 0);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"First-run guide failed: {ex}");
+        }
+    }
+
+    private void FirstRunDismiss_Click(object sender, RoutedEventArgs e) =>
+        DismissFirstRunWelcomeBanner();
 
     private async void OnboardingGuide_Click(object sender, RoutedEventArgs e)
     {
@@ -39,45 +216,39 @@ public sealed partial class MainPage
         try
         {
             var library = ViewModel.LibraryCount > 0
-                ? UiText.Format($"已找到 {ViewModel.LibraryCount:N0} 张壁纸，其中 {ViewModel.GetCommunityCatalogStatus().LocalItemHitCount:N0} 张匹配到社区库的工坊 ID。")
-                : UiText.Get("暂时没找到壁纸。请确认 Steam 已下载工坊壁纸，然后点「检查新订阅」。");
+                ? UiText.Format($"已找到 {ViewModel.LibraryCount:N0} 张壁纸，社区分类匹配 {ViewModel.GetCommunityCatalogStatus().LocalItemHitCount:N0} 项。")
+                : UiText.Get("还没有找到壁纸。在创意工坊订阅壁纸后，Steam 下载完成点「检查新订阅」。");
             GuideChapter[] chapters =
             [
-                new(UiText.Get("找一张壁纸"), library,
+                new(UiText.Get("浏览与搜索"), library,
                 [
-                    UiText.Get("在「分类目录」选作品再按角色分组。搜索框旁点 ? 打开检索语法助手，快速插入 type:video、-r18、is:unclassified、size:>100m 等条件。"),
-                    UiText.Get("顶栏下方「当前条件条」可点 × 逐项取消筛选或排序；按 Ctrl+F / Ctrl+K 搜索，按 Alt+↑/←/→ 穿梭目录，悬停封面可读全名。"),
-                    UiText.Get("按 F1 或 Ctrl+/ 打开快捷键一览；点顶栏随机按钮（Ctrl+Shift+R）按当前筛选换壁纸或右键开临时轮播。")
+                    UiText.Get("在「分类目录」按作品、角色、作者或色调浏览；按 Ctrl+F / Ctrl+K 搜索，点 ? 查看检索语法。"),
+                    UiText.Get("按 Alt+↑/←/→ 穿梭目录，按 F1 或 Ctrl+/ 查看全部快捷键。")
                 ], UiText.Get("打开快捷键一览"), "shortcuts"),
-                new(UiText.Get("工坊搜索与截图找壁纸"), UiText.Get("在「创意工坊 → 搜索与订阅」按关键词搜封面、粘贴合集或直接从分享截图批匹配。"),
+                new(UiText.Get("工坊订阅与截图搜索"), UiText.Get("在「创意工坊 → 搜索与订阅」按关键词搜封面、粘贴链接或从截图找壁纸。"),
                 [
-                    UiText.Get("支持粘贴单个或多条工坊链接与合集，也能多选「视频 / 场景 / 网页 / 应用」与体积上限（50–500 MB），超限或已订阅条目会自动跳过。"),
-                    UiText.Get("切到「从截图找壁纸」按 Ctrl+V 直接粘贴 B 站或分享长图，全本地拆卡 + OCR + 视觉打分（不上传原图），支持 GIF 动图封面预播。"),
-                    UiText.Get("未匹配到的卡片可一键导出带编号拼图与 AI 搜词清单；Steam 下载完成后点「检查新订阅」核对新入库壁纸。")
+                    UiText.Get("支持筛选类型与体积上限，也能在 B 站收藏导入窗口批量匹配收藏视频里的壁纸。"),
+                    UiText.Get("Steam 下载完成后点「检查新订阅」即可核对新入库壁纸。")
                 ], UiText.Get("打开工坊订阅"), "workshop"),
-                new(UiText.Get("外观与封面"), UiText.Get("点右上角调色板换主题和配色。点左上角头像可导入自己的图标。"),
+                new(UiText.Get("外观与封面"), UiText.Get("点右上角调色板换主题与配色；背景默认跟随当前桌面壁纸。"),
                 [
-                    UiText.Get("背景默认跟随当前桌面壁纸；自选背景图时可分别裁切顶部横幅和左栏配图，拖动定位，滚轮缩放。"),
-                    UiText.Get("在「窗口材质」调玻璃效果。实时折射会在本机采集屏幕，默认关闭。"),
-                    UiText.Get("在「轮播与性能」设置封面轮播和分级；进入文件夹右键壁纸可固定封面。低占用会暂停轮播、实时折射与背景特效。")
+                    UiText.Get("可在自选背景图时分别裁切顶部横幅和左栏配图，并在「窗口材质」调整玻璃效果。"),
+                    UiText.Get("在「轮播与性能」管理封面轮播与低占用模式；主题缓存管理位于此窗口内。")
                 ], UiText.Get("打开外观与性能"), "appearance"),
-                new(UiText.Get("筛选、视图与壁纸集"), UiText.Get("用「保存的视图」固化路径与条件，用「壁纸集」与「播放列表」整理和多屏轮播。"),
+                new(UiText.Get("筛选、视图与壁纸集"), UiText.Get("用「保存的视图」保存路径与筛选，用「壁纸集」和「播放列表」整理与轮播。"),
                 [
-                    UiText.Get("「保存的视图」支持更新当前视图、重命名与「置顶到侧边栏」，置顶项可直接按 Ctrl+1..9 一键切换。"),
-                    UiText.Get("「壁纸集」现已自带搜索（Ctrl+F/K）、排序、同步年龄分级与一级随机/临时轮播入口，便于按专题一键开播。"),
-                    UiText.Get("「播放列表」支持指定目标显示器；多选「批量操作」可改标签/分级/壁纸集并支持 Ctrl+Z 撤销。")
+                    UiText.Get("置顶到侧栏的视图可按 Ctrl+1..9 一键切换。"),
+                    UiText.Get("批量操作支持修改标签、分级与壁纸集，并可按 Ctrl+Z 撤销。")
                 ]),
-                new(UiText.Get("待确认标签与 AI 分类"), UiText.Get("新下载的壁纸可在「检查新订阅」后进入「待确认标签」集中核对，并支持一键确认当前可见项。"),
+                new(UiText.Get("标签与分类规则"), UiText.Get("新壁纸可在「待确认标签」集中核对，少量错标直接右键「编辑标签…」。"),
                 [
-                    UiText.Get("少量错标，右键「编辑标签…」即可。手动标签优先于个人规则和社区库。"),
-                    UiText.Get("批量整理，去「规则与数据 → AI 分类与规则」导出未确认的作品或缺角色的壁纸。"),
-                    UiText.Get("检查导出内容再发给 AI。只复制返回的增量 JSON，点「从剪贴板合并 AI 规则…」先看本库增删变动预览再应用。")
+                    UiText.Get("手动标签优先于个人规则和社区分类库。"),
+                    UiText.Get("批量整理可在「规则与数据 → AI 分类与规则」导出待分类项并预览合并结果。")
                 ], UiText.Get("打开 AI 分类教程"), "ai"),
-                new(UiText.Get("社区、相似排查与健康巡检"), UiText.Get("自带社区分类库支持一键更新与变动预览，搭配相似壁纸排查和只读健康巡检保护本地库。"),
+                new(UiText.Get("社区分类与壁纸库维护"), UiText.Get("自带社区分类库支持更新与变动预览，并配有相似排查和健康检查。"),
                 [
-                    UiText.Get("「相似壁纸对比」显示分辨率、宽高比、匹配类型（全帧/裁切）以及所属壁纸集/播放列表引用提示，支持「并非相似」持久化忽略与分屏应用。"),
-                    UiText.Get("「壁纸库健康巡检…」只读扫描损坏 project.json、缺图、孤立配置记录与超大体积 Top 20，仅安全清理勾选的孤立 JSON。"),
-                    UiText.Get("大批修改前用「备份与还原」或「回滚历史快照…」，可在「分享与贡献」导出社区贡献包。")
+                    UiText.Get("「规则与数据 → 壁纸库检查」包含相似壁纸对比与只读健康检查。"),
+                    UiText.Get("修改前可在「设置 → 数据备份与迁移」或「配置备份与还原 → 回滚历史快照…」做好备份。")
                 ], UiText.Get("管理社区分类库"), "community")
             ];
 
@@ -113,10 +284,10 @@ public sealed partial class MainPage
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot,
-                Title = UiText.Get("快速开始"),
+                Title = UiText.Get("功能指南"),
                 Content = panel,
                 SecondaryButtonText = UiText.Get("上一步"),
-                CloseButtonText = isFirstRun ? UiText.Get("跳过") : UiText.Get("关闭"),
+                CloseButtonText = UiText.Get("关闭"),
                 DefaultButton = ContentDialogButton.Primary
             };
             FitBatchDialog(dialog);

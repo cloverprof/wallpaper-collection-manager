@@ -15,6 +15,7 @@ public sealed partial class MainPage
 {
     private bool _startupCommunityCheckStarted;
     private bool _communityBannerUpdating;
+    private string? _deferredCommunityBannerText;
 
     private async Task CheckCommunityUpdateBannerOnStartupAsync()
     {
@@ -26,13 +27,30 @@ public sealed partial class MainPage
             var manifest = await ViewModel.CheckCommunityUpdateManifestSilentlyAsync(cts.Token);
             if (manifest is null) return;
 
-            CommunityUpdateBannerText.Text = UiText.Format($"发现新版社区分类库 {manifest.Version}（{manifest.WorkCount:N0} 作品 · {manifest.ItemCount:N0} 条壁纸标签，不覆盖个人规则与手动标签）");
-            CommunityUpdateBanner.Visibility = Visibility.Visible;
+            string text = UiText.Format($"发现新版社区分类库 {manifest.Version}（{manifest.WorkCount:N0} 作品 · {manifest.ItemCount:N0} 条壁纸标签，不覆盖个人规则与手动标签）");
+            if (OnboardingState.ShouldShowCommunityUpdateBanner(IsFirstRunWelcomeBannerVisible()))
+            {
+                CommunityUpdateBannerText.Text = text;
+                CommunityUpdateBanner.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _deferredCommunityBannerText = text;
+            }
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Silent community manifest check skipped: {ex.Message}");
         }
+    }
+
+    private void ShowDeferredCommunityUpdateBannerIfReady()
+    {
+        if (_deferredCommunityBannerText is not { } text) return;
+        if (!OnboardingState.ShouldShowCommunityUpdateBanner(IsFirstRunWelcomeBannerVisible())) return;
+        _deferredCommunityBannerText = null;
+        CommunityUpdateBannerText.Text = text;
+        CommunityUpdateBanner.Visibility = Visibility.Visible;
     }
 
     private async void CommunityUpdateBannerApply_Click(object sender, RoutedEventArgs e)

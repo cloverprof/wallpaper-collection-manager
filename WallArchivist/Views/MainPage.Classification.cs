@@ -121,12 +121,17 @@ public sealed partial class MainPage
     private void ClassificationKind_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updatingFolderNavigation || ClassificationKind.SelectedItem is not FacetChoice choice) return;
-        if (!_folderPath.TrySetGrouping(choice.Kind))
+        ApplyClassificationGrouping(choice.Kind);
+    }
+
+    private void ApplyClassificationGrouping(FacetKind kind)
+    {
+        if (!_folderPath.TrySetGrouping(kind))
         {
             UpdateClassificationNavigation();
             return;
         }
-        try { ViewModel.SaveClassificationGrouping(_folderPath.Depth, choice.Kind); }
+        try { ViewModel.SaveClassificationGrouping(_folderPath.Depth, kind); }
         catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"分组方式保存失败。{ex.Message}")); }
         _showFolderWallpapers = false;
         UpdateClassificationNavigation();
@@ -141,7 +146,11 @@ public sealed partial class MainPage
 
     private void OpenClassificationFolder(FacetOption folder)
     {
-        if (IsShowingClassificationFolders && _folderPath.TryOpen(folder)) ApplyClassificationFolder();
+        if (IsShowingClassificationFolders && _folderPath.TryOpen(folder))
+        {
+            MarkFirstRunUserInteracted();
+            ApplyClassificationFolder();
+        }
     }
 
     private void ClassificationUp_Click(object sender, RoutedEventArgs e)
@@ -1000,7 +1009,7 @@ public sealed partial class MainPage
         finally
         {
             _workshopLookup = null;
-            ClassificationAuthorsAction.Text = UiText.Get("从 Steam 补全工坊作者");
+            ClassificationAuthorsAction.Text = UiText.Get("从 Steam 补全作者与标签…");
             UpdateUI();
         }
     }
