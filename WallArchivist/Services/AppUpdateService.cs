@@ -814,11 +814,18 @@ foreach ($file in $payloadFiles) {
     Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
 }
 
-# 4. Relaunch WallArchivist.exe with original arguments
+# 4. Relaunch WallArchivist.exe with original arguments (preserve spaces & quotes in Win32 command line)
 $exePath = Join-Path $TargetDir 'WallArchivist.exe'
 if (Test-Path -LiteralPath $exePath) {
     if ($RelaunchArgs.Count -gt 0) {
-        Start-Process -FilePath $exePath -ArgumentList $RelaunchArgs -WorkingDirectory $TargetDir
+        $quotedArgs = foreach ($arg in $RelaunchArgs) {
+            if ($arg -match '[\s"]') {
+                '"' + ($arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+            } else {
+                $arg
+            }
+        }
+        Start-Process -FilePath $exePath -ArgumentList ($quotedArgs -join ' ') -WorkingDirectory $TargetDir
     } else {
         Start-Process -FilePath $exePath -WorkingDirectory $TargetDir
     }
