@@ -148,7 +148,13 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         _historyStore = historyStore ?? new BilibiliHarvestHistoryStore();
     }
 
-    public IReadOnlyList<BilibiliHarvestItem> Items => _items;
+    public IReadOnlyList<BilibiliHarvestItem> Items
+    {
+        get
+        {
+            lock (_itemsSync) return _items.ToArray();
+        }
+    }
     public WorkshopCandidateFilter ActiveFilter => _activeFilter;
     public BilibiliHarvestHistoryStore HistoryStore => _historyStore;
     public int CurrentScanTotal => _currentScanTotal;
@@ -353,7 +359,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
     }
 
     public string ExportAnalysisReportJson(bool? isDryRunOverride = null) =>
-        BilibiliAiBridge.ExportAnalysisReportJson(BuildSummary(isDryRunOverride), _items);
+        BilibiliAiBridge.ExportAnalysisReportJson(BuildSummary(isDryRunOverride), Items);
 
     public async Task<BilibiliHarvestAnalysisSummary> AnalyzeVideosAsync(
         IReadOnlyList<BilibiliVideoItem> videos,
@@ -1852,7 +1858,23 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                 return;
             }
 
-            await _previewGate.WaitAsync(ct);
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                return;
+            }
+
+            bool acquired = false;
+            try
+            {
+                await _previewGate.WaitAsync(ct);
+                acquired = true;
+            }
+            catch (ObjectDisposedException)
+            {
+                ct.ThrowIfCancellationRequested();
+                return;
+            }
             try
             {
                 if (_previewProfileCache.TryGetValue(cand.Id, out var cached2))
@@ -1895,7 +1917,11 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             }
             finally
             {
-                _previewGate.Release();
+                if (acquired)
+                {
+                    try { _previewGate.Release(); }
+                    catch (ObjectDisposedException) { }
+                }
             }
         });
 
