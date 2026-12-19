@@ -14,7 +14,7 @@ public sealed partial class MainPage
 
     private async void AppearanceButton_Click(object sender, RoutedEventArgs e) => await EditAppearanceAsync();
 
-    private async Task EditAppearanceAsync(WallpaperInfo? initialImage = null, bool showIcon = false)
+    private async Task EditAppearanceAsync(WallpaperInfo? initialImage = null, bool showIcon = false, bool openCropper = false)
     {
         if (_editingAppearance || XamlRoot is null) return;
         CloseNavigation();
@@ -35,13 +35,27 @@ public sealed partial class MainPage
             var form = new AppearanceEditor(column, dialog, themes, narrow);
             form.Build();
             form.BuildPersonal(this);
-            if (initialImage is not null) dialog.Opened += async (_, _) => await form.LoadImageAsync(initialImage);
+            if (initialImage is not null || openCropper) dialog.Opened += async (_, _) =>
+            {
+                if (initialImage is not null) await form.LoadImageAsync(initialImage);
+                // Right-click "Crop as app theme…" jumps straight into the large visual cropper.
+                if (openCropper && (initialImage is null || ReferenceEquals(form.ChosenWallpaper, initialImage)))
+                    await form.OpenCropperAsync();
+            };
             var error = new TextBlock { Foreground = ThemeService.Brush("ErrorBrush"), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
             dialog.Content = form.Sections(Math.Max(146, XamlRoot.Size.Height - 282), error, showIcon);
             dialog.PrimaryButtonClick += async (_, args) =>
             {
                 if (form.Busy) { args.Cancel = true; return; }
                 var pending = args.GetDeferral();
+                try { if (!await SaveAsync()) args.Cancel = true; }
+                finally { pending.Complete(); }
+            };
+            // "Apply & save" in the visual cropper commits through the exact same pipeline, then closes.
+            form.Commit = async () => { if (await SaveAsync()) dialog.Hide(); };
+
+            async Task<bool> SaveAsync()
+            {
                 string directory = LocalDataPaths.ProfileDirectory;
                 IconCrop? staged = null;
                 form.SetSaving(true);
@@ -79,6 +93,8 @@ public sealed partial class MainPage
                                 form.VideoFramePercent,
                                 form.VideoFrameChanged,
                                 form.ColorsResetClicked);
+                            // "Reset to auto" in the cropper drops that target's framing so it follows smart framing again.
+                            captured = captured?.WithoutFraming(form.BannerFramingIsAuto, form.RailFramingIsAuto);
                             if (captured is not null) ThemeOverrides.Set(activeWallpaperKey, captured);
                             else ThemeOverrides.Remove(activeWallpaperKey);
                         }
@@ -163,17 +179,18 @@ public sealed partial class MainPage
                         };
                         AppIconArtwork.Discard(original.Icon, directory);
                     }
+                    return true;
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     if (!saved) AppIconArtwork.Discard(staged, directory);
-                    args.Cancel = true;
                     error.Text = UiText.Get("无法保存外观设置") + " · " + ex.Message;
                     error.Visibility = Visibility.Visible;
                     error.StartBringIntoView();
+                    return false;
                 }
-                finally { form.SetSaving(false); pending.Complete(); }
-            };
+                finally { form.SetSaving(false); }
+            }
             dialog.Closed += (_, _) => form.ReleasePreviews();
             await dialog.ShowAsync();
             openCacheManager = form.OpenCacheManagerAfterClose;

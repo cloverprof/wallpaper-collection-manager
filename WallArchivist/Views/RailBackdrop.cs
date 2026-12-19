@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml.Hosting;
@@ -8,18 +9,25 @@ using Windows.UI;
 
 namespace WallArchivist.Views;
 
-// Fade the artwork itself. Painting over it with the pane's flat color leaves a seam on glass.
+// Wallpaper themes paint the artwork across the whole sidebar, topped by a pane-tinted readability scrim
+// that adapts to light/dark mode and to how bright the artwork is. Built-in scenes keep their small
+// decorative strip at the bottom, faded through its own alpha so glass never shows a seam.
 internal sealed class RailBackdrop
 {
+    private const float StripHeight = 192;
     private readonly FrameworkElement _host;
     private LoadedImageSurface? _surface;
     private IRandomAccessStream? _stream;
     private CompositionSurfaceBrush? _paint;
     private CompositionLinearGradientBrush? _ramp;
     private CompositionMaskBrush? _mask;
-    private SpriteVisual? _sprite;
+    private CompositionLinearGradientBrush? _scrimBrush;
+    private ContainerVisual? _root;
+    private SpriteVisual? _art;
+    private SpriteVisual? _scrim;
     private string? _key;
-    private bool _translucent;
+    private bool _full;
+    private (bool Translucent, bool Light, Color Tint, double Luma)? _look;
     private float _x, _y;
 
     internal RailBackdrop(FrameworkElement host)
@@ -31,8 +39,15 @@ internal sealed class RailBackdrop
     internal void Release()
     {
         ElementCompositionPreview.SetElementChildVisual(_host, null);
-        _sprite?.Dispose();
-        _sprite = null;
+        _root?.Children.RemoveAll();
+        _art?.Dispose();
+        _art = null;
+        _scrim?.Dispose();
+        _scrim = null;
+        _root?.Dispose();
+        _root = null;
+        _scrimBrush?.Dispose();
+        _scrimBrush = null;
         _mask?.Dispose();
         _mask = null;
         _ramp?.Dispose();
@@ -48,6 +63,7 @@ internal sealed class RailBackdrop
         _stream?.Dispose();
         _stream = null;
         _key = null;
+        _look = null;
     }
 
     private void Surface_LoadCompleted(LoadedImageSurface sender, LoadedImageSourceLoadCompletedEventArgs args)
@@ -68,8 +84,8 @@ internal sealed class RailBackdrop
             Release();
             _key = key;
             if (key is null) return;
-            // RailArt is ~187-221x192 DIPs; 512px max is >2x retina while using ~5.5x less memory than 1200px.
-            var maxSize = new Windows.Foundation.Size(512, 512);
+            _full = prefs.Personal;
+            var maxSize = _full ? FullHeightDecodeSize(prefs.ArtworkAspect) : new Windows.Foundation.Size(512, 512);
             if (draft?.Id == key && draft.Png is { } png)
             {
                 _stream = new MemoryStream(png, writable: false).AsRandomAccessStream();
@@ -101,26 +117,50 @@ internal sealed class RailBackdrop
             var compositor = ElementCompositionPreview.GetElementVisual(_host).Compositor;
             _paint = compositor.CreateSurfaceBrush(_surface);
             _paint.Stretch = CompositionStretch.UniformToFill;
-            _ramp = compositor.CreateLinearGradientBrush();
-            _ramp.StartPoint = new(.5f, 0);
-            _ramp.EndPoint = new(.5f, 1);
-            ApplyRampStops(compositor, translucent);
-            _mask = compositor.CreateMaskBrush();
-            _mask.Source = _paint;
-            _mask.Mask = _ramp;
-            _sprite = compositor.CreateSpriteVisual();
-            _sprite.Brush = _mask;
-            ElementCompositionPreview.SetElementChildVisual(_host, _sprite);
-        }
-        else if (_ramp is not null && _translucent != translucent)
-        {
-            ApplyRampStops(ElementCompositionPreview.GetElementVisual(_host).Compositor, translucent);
+            _root = compositor.CreateContainerVisual();
+            _art = compositor.CreateSpriteVisual();
+            if (_full)
+            {
+                _art.Brush = _paint;
+                _scrimBrush = compositor.CreateLinearGradientBrush();
+                _scrimBrush.StartPoint = new(.5f, 0);
+                _scrimBrush.EndPoint = new(.5f, 1);
+                _scrim = compositor.CreateSpriteVisual();
+                _scrim.Brush = _scrimBrush;
+            }
+            else
+            {
+                _ramp = compositor.CreateLinearGradientBrush();
+                _ramp.StartPoint = new(.5f, 0);
+                _ramp.EndPoint = new(.5f, 1);
+                _mask = compositor.CreateMaskBrush();
+                _mask.Source = _paint;
+                _mask.Mask = _ramp;
+                _art.Brush = _mask;
+            }
+            _root.Children.InsertAtTop(_art);
+            if (_scrim is not null) _root.Children.InsertAtTop(_scrim);
+            ElementCompositionPreview.SetElementChildVisual(_host, _root);
         }
         if (_paint is null) return;
+        ApplyLook(prefs, translucent);
         _paint.HorizontalAlignmentRatio = _x = prefs.Personal ? prefs.RailX / 100f : .5f;
         _paint.VerticalAlignmentRatio = _y = prefs.Personal ? prefs.RailY / 100f : .5f;
         _paint.Scale = new(prefs.Personal ? prefs.RailZoom / 100f : 1);
         Layout();
+    }
+
+    // Decode just tall enough for the sidebar (window height at ~0.8× physical pixels; the scrim hides the
+    // softness) instead of the full source: a 16:9 frame for a 1000-DIP window costs ~4 MB of GPU memory.
+    private Windows.Foundation.Size FullHeightDecodeSize(double artworkAspect)
+    {
+        double scale = _host.XamlRoot?.RasterizationScale ?? 1;
+        double height = Math.Max(_host.ActualHeight, _host.XamlRoot?.Size.Height ?? 0);
+        if (height < 1) height = 900;
+        double aspect = double.IsFinite(artworkAspect) ? Math.Clamp(artworkAspect, .2, 6) : 16d / 9;
+        double pixels = Math.Clamp(height * scale * .8, 480, 1200);
+        double width = Math.Min(pixels * aspect, 2400);
+        return new(Math.Ceiling(width), Math.Ceiling(width / aspect));
     }
 
     private bool TryStartStreamFromFile(string srcPath, Windows.Foundation.Size maxSize)
@@ -152,10 +192,27 @@ internal sealed class RailBackdrop
         }
     }
 
-    private void ApplyRampStops(Compositor compositor, bool translucent)
+    private void ApplyLook(AppearanceSettings prefs, bool translucent)
     {
+        var themes = ThemeService.Active;
+        bool light = themes.Mode == ElementTheme.Light;
+        var tint = themes.CanvasColor;
+        double luma = ArtworkLuma(prefs.ArtworkTint);
+        var look = (translucent, light, tint, luma);
+        if (_look == look) return;
+        _look = look;
+        var compositor = ElementCompositionPreview.GetElementVisual(_host).Compositor;
+        if (_full)
+        {
+            if (_art is not null) _art.Opacity = ArtOpacity(translucent);
+            if (_scrimBrush is null) return;
+            _scrimBrush.ColorStops.Clear();
+            foreach (var (pos, alpha) in ScrimProfile(light, luma, translucent))
+                _scrimBrush.ColorStops.Add(compositor.CreateColorGradientStop(pos,
+                    Color.FromArgb((byte)Math.Round(alpha * 255), tint.R, tint.G, tint.B)));
+            return;
+        }
         if (_ramp is null) return;
-        _translucent = translucent;
         _ramp.ColorStops.Clear();
         // Peak softly in the upper-middle visual window (above the bottom nav buttons) and ease off
         // behind "Wallpaper Engine" & "Settings" so labels stay crisp without muddy overlap.
@@ -166,10 +223,46 @@ internal sealed class RailBackdrop
             _ramp.ColorStops.Add(compositor.CreateColorGradientStop(pos, Color.FromArgb(alpha, 255, 255, 255)));
     }
 
+    /// <summary>Artwork opacity under the scrim; glass finishes let a little more desktop through.</summary>
+    internal static float ArtOpacity(bool translucent) => translucent ? .82f : 1f;
+
+    /// <summary>Relative luminance (0..1) of the artwork's dominant tint; mid-grey when unknown.</summary>
+    internal static double ArtworkLuma(string? hex)
+    {
+        if (AppearanceSettings.Hex(hex) is not { } valid ||
+            !int.TryParse(valid, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int rgb)) return .35;
+        static double Channel(int value)
+        {
+            double c = value / 255d;
+            return c <= .03928 ? c / 12.92 : Math.Pow((c + .055) / 1.055, 2.4);
+        }
+        return .2126 * Channel(rgb >> 16 & 255) + .7152 * Channel(rgb >> 8 & 255) + .0722 * Channel(rgb & 255);
+    }
+
+    /// <summary>
+    /// Pane-tinted scrim alpha along the sidebar height. Denser behind the brand row at the top and the
+    /// Wallpaper Engine / Settings buttons at the bottom, lighter mid-rail so the artwork reads clearly.
+    /// Bright artwork under white (dark-mode) labels, or dark artwork under dark (light-mode) labels,
+    /// pushes the scrim up so text keeps its contrast in both themes.
+    /// </summary>
+    internal static (float Offset, double Alpha)[] ScrimProfile(bool light, double artworkLuma, bool translucent)
+    {
+        double luma = double.IsFinite(artworkLuma) ? Math.Clamp(artworkLuma, 0, 1) : .35;
+        double clash = light ? 1 - Math.Sqrt(luma) : Math.Sqrt(luma);
+        double baseAlpha = (light ? .56 : .46) + clash * (light ? .26 : .34) - (translucent ? .04 : 0);
+        (float Offset, double Weight)[] shape = [(0f, 1.16), (.16f, 1.02), (.42f, .86), (.64f, .88), (.84f, 1.04), (1f, 1.2)];
+        return shape.Select(s => (s.Offset, Math.Clamp(baseAlpha * s.Weight, .32, .94))).ToArray();
+    }
+
     private void Layout()
     {
-        if (_sprite is null || _paint is null) return;
-        _sprite.Size = new((float)_host.ActualWidth, (float)_host.ActualHeight);
-        _paint.CenterPoint = _sprite.Size * new System.Numerics.Vector2(_x, _y);
+        if (_root is null || _art is null || _paint is null) return;
+        float w = (float)_host.ActualWidth, h = (float)_host.ActualHeight;
+        _root.Size = new(w, h);
+        float artHeight = _full ? h : Math.Min(StripHeight, h);
+        _art.Size = new(w, artHeight);
+        _art.Offset = new(0, h - artHeight, 0);
+        if (_scrim is not null) _scrim.Size = new(w, h);
+        _paint.CenterPoint = _art.Size * new System.Numerics.Vector2(_x, _y);
     }
 }

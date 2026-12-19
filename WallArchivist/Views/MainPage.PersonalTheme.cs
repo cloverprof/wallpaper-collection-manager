@@ -8,6 +8,16 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
+    /// <summary>Live sidebar size (the backdrop spans the whole rail) used to lock the cropper's aspect.</summary>
+    internal Windows.Foundation.Size RailCropSize => RailArt.ActualWidth >= 1 && RailArt.ActualHeight >= 1
+        ? new(RailArt.ActualWidth, RailArt.ActualHeight)
+        : new(Shell.OpenPaneLength, Math.Max(600, ActualHeight));
+
+    /// <summary>Live top-banner artwork size; falls back to a typical masthead when the scene is hidden.</summary>
+    internal Windows.Foundation.Size BannerCropSize => ArtHost.ActualWidth >= 1 && ArtHost.ActualHeight >= 1
+        ? new(ArtHost.ActualWidth, ArtHost.ActualHeight)
+        : new(Math.Max(640, Workspace.ActualWidth), 190);
+
     private async void ArtworkPreview_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
     {
         if (sender is not Image image || App.Current.Services.GetService(typeof(IImageCacheService)) is not IImageCacheService cache)
@@ -47,6 +57,15 @@ public sealed partial class MainPage
         private readonly TextBlock _frameLabel = new() { FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), Margin = new Thickness(12) };
         private readonly Border _frameVeil = new();
+        private MainPage? _page;
+        private double _railAspect = 187d / 820;
+        private CropFraming? _bannerAuto, _railAuto;
+        /// <summary>Runs the dialog's save pipeline and closes it (wired by EditAppearanceAsync).</summary>
+        internal Func<Task>? Commit { get; set; }
+        internal bool BannerFramingIsAuto => _bannerAuto is { } a &&
+            Current.FocusX == a.FocusX && Current.FocusY == a.FocusY && Current.Zoom == a.Zoom;
+        internal bool RailFramingIsAuto => _railAuto is { } a &&
+            Current.RailX == a.FocusX && Current.RailY == a.FocusY && Current.RailZoom == a.Zoom;
         private AppearanceSettings Frame => !_rail ? Current :
             Current with { FocusX = Current.RailX, FocusY = Current.RailY, Zoom = Current.RailZoom, Pattern = 0, Shade = 0 };
 
@@ -87,6 +106,9 @@ public sealed partial class MainPage
 
         internal void BuildPersonal(MainPage page)
         {
+            _page = page;
+            var railSize = page.RailCropSize;
+            _railAspect = railSize.Width / railSize.Height;
             _followedWallpaperKey = themes.Followed is not null && Current.Personal && Current.ArtworkId == themes.Followed.Id
                 ? themes.FollowedWallpaperKey : null;
             OverrideBaseline = Current;
@@ -137,15 +159,30 @@ public sealed partial class MainPage
                 _rail = rail;
                 railTarget.IsChecked = rail;
                 headerTarget.IsChecked = !rail;
-                _framing.Height = rail ? (narrow ? 130 : 161) : narrow ? 84 : 101;
-                _framing.Width = rail ? _framing.Height * (UiText.IsEnglish ? 220 : 186) / 192 : double.NaN;
+                _framing.Height = rail ? (narrow ? 190 : 236) : narrow ? 84 : 101;
+                // The sidebar artwork spans the whole rail now, so the preview keeps the live rail aspect.
+                _framing.Width = rail ? Math.Max(36, _framing.Height * _railAspect) : double.NaN;
                 _frameLabel.Text = rail ? UiText.Get("设置") : UiText.Get("壁纸库");
-                _frameLabel.FontSize = rail ? 13 : 18;
+                _frameLabel.FontSize = rail ? 11 : 18;
+                _frameLabel.Margin = new Thickness(rail ? 6 : 12);
+                _frameLabel.Foreground = rail ? ThemeService.Brush("TextPrimaryBrush") : new SolidColorBrush(Microsoft.UI.Colors.White);
                 _frameLabel.VerticalAlignment = rail ? VerticalAlignment.Bottom : VerticalAlignment.Center;
                 var shade = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = rail ? new(0, 1) : new(.76, 0) };
-                shade.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(rail ? (byte)215 : (byte)180, 5, 10, 18) });
-                shade.GradientStops.Add(new GradientStop { Color = Microsoft.UI.Colors.Transparent, Offset = rail ? .66 : 1 });
-                if (rail) shade.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(110, 5, 10, 18), Offset = 1 });
+                if (rail)
+                {
+                    var tint = themes.CanvasColor;
+                    foreach (var (offset, alpha) in RailBackdrop.ScrimProfile(themes.Mode == ElementTheme.Light,
+                        RailBackdrop.ArtworkLuma(Current.ArtworkTint), themes.Translucent))
+                        shade.GradientStops.Add(new GradientStop
+                        {
+                            Offset = offset, Color = Windows.UI.Color.FromArgb((byte)Math.Round(alpha * 255), tint.R, tint.G, tint.B)
+                        });
+                }
+                else
+                {
+                    shade.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(180, 5, 10, 18) });
+                    shade.GradientStops.Add(new GradientStop { Color = Microsoft.UI.Colors.Transparent, Offset = 1 });
+                }
                 _frameVeil.Background = shade;
                 Preview(Current);
             }
@@ -153,17 +190,31 @@ public sealed partial class MainPage
             railTarget.Click += (_, _) => Target(true);
             _personal.Children.Add(Row(headerTarget, railTarget));
             _personal.Children.Add(_framing);
+            var cropLabel = UiText.Get("调整取景 / 自定义裁剪…");
+            var crop = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 8,
+                    Children = { new FontIcon { Glyph = "\uE7A8", FontSize = 14 }, new TextBlock { Text = cropLabel } }
+                }
+            };
+            string cropHelp = UiText.Get("在完整原图上分别框选侧栏背景与顶栏横幅，实时预览可读性。");
+            AutomationProperties.SetName(crop, cropLabel);
+            AutomationProperties.SetHelpText(crop, cropHelp);
+            ToolTipService.SetToolTip(crop, cropHelp);
+            crop.Click += async (_, _) => await OpenCropperAsync();
+            _personal.Children.Add(crop);
             var help = new TextBlock
             {
-                Text = UiText.Get("拖动画面取景，滚轮缩放。保存静态图和配色，低占用时只用配色。"),
+                Text = UiText.Get("拖动小预览微调、滚轮缩放；或打开大窗口在完整原图上精确裁剪。保存静态图和配色，低占用时只用配色。"),
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = ThemeService.Brush("TextSecondaryBrush")
             };
             _personal.Children.Add(Row(_sourceInfo, _nextFrame));
             _nextFrame.Click += async (_, _) => { if (_chosen is { } item) await LoadImageAsync(item, true); };
             _personal.Children.Add(help);
-            AddControl(UiText.Get("缩放"), 100, 250, p => p.Zoom, v => Framed(Frame.FocusX, Frame.FocusY, v));
-            AddControl(UiText.Get("左右取景"), 0, 100, p => p.FocusX, v => Framed(v, Frame.FocusY, Frame.Zoom));
-            AddControl(UiText.Get("上下取景"), 0, 100, p => p.FocusY, v => Framed(Frame.FocusX, v, Frame.Zoom));
             _shadeRow = AddControl(UiText.Get("压暗背景"), 0, 80, p => p.Shade, v => Current with { Shade = v });
             _pattern.ItemsSource = new[] { UiText.Get("原图"), UiText.Get("胶片颗粒"), UiText.Get("斜向网点"), UiText.Get("黑点与青雾") };
             _pattern.SelectionChanged += (_, _) =>
@@ -522,6 +573,57 @@ public sealed partial class MainPage
             stack.Children.Add(empty);
             flyout.Content = stack;
             flyout.ShowAt(anchor);
+        }
+
+        /// <summary>
+        /// Opens the large visual cropper on the full artwork. Apply & save writes the new banner and
+        /// sidebar framing to the live theme, then commits the dialog (appearance.json + Layer A override).
+        /// </summary>
+        internal async Task<bool> OpenCropperAsync()
+        {
+            if (_busy || _page is null || !Current.Personal || Current.ArtworkId is not { } id) return false;
+            _busy = true;
+            dialog.IsPrimaryButtonEnabled = false;
+            ThemeCropResult? result = null;
+            try
+            {
+                var art = themes.Draft?.Id == id ? themes.Draft : themes.Followed?.Id == id ? themes.Followed : null;
+                var auto = art?.Framing ?? ThemeFraming.Default;
+                var image = themes.Artwork(id);
+                int width = art is { SourceWidth: > 0 } ? art.SourceWidth : image.PixelWidth;
+                int height = art is { SourceHeight: > 0 } ? art.SourceHeight : image.PixelHeight;
+                string? label = _chosen?.DisplayName ?? (_followedWallpaperKey is not null ? UiText.Get("当前桌面壁纸") : null);
+                var request = new ThemeCropRequest(image, Current.ArtworkAspect, width, height,
+                    _page.RailCropSize, _page.BannerCropSize,
+                    new CropFraming(Current.FocusX, Current.FocusY, Current.Zoom),
+                    new CropFraming(Current.RailX, Current.RailY, Current.RailZoom),
+                    new CropFraming(auto.FocusX, auto.FocusY, auto.Zoom),
+                    new CropFraming(auto.RailX, auto.RailY, auto.RailZoom),
+                    _rail, Current.ArtworkTint, label);
+                result = await new ThemeCropperDialog(request).ShowAsync();
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Theme cropper failed: {error}");
+                _notice.Foreground = ThemeService.Brush("ErrorBrush");
+                _notice.Text = UiText.Get("无法打开裁剪窗口") + " · " + error.Message;
+                _notice.Visibility = Visibility.Visible;
+            }
+            finally
+            {
+                _busy = false;
+                dialog.IsPrimaryButtonEnabled = true;
+            }
+            if (result is null) return false;
+            _bannerAuto = result.BannerIsAuto ? result.Banner : null;
+            _railAuto = result.RailIsAuto ? result.Rail : null;
+            Preview(Current with
+            {
+                FocusX = result.Banner.FocusX, FocusY = result.Banner.FocusY, Zoom = result.Banner.Zoom,
+                RailX = result.Rail.FocusX, RailY = result.Rail.FocusY, RailZoom = result.Rail.Zoom, RailVisible = true
+            });
+            if (Commit is { } commit) await commit();
+            return true;
         }
     }
 }

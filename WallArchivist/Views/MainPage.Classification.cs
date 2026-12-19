@@ -370,6 +370,10 @@ public sealed partial class MainPage
                 theme.Click += async (_, _) => await EditAppearanceAsync(wallpaper);
                 int insertAt = Math.Min(1, menu.Items.Count);
                 menu.Items.Insert(insertAt, theme);
+                var crop = new MenuFlyoutItem { Text = UiText.Get("裁剪为应用主题…"), Icon = new FontIcon { Glyph = "\uE7A8" } };
+                ToolTipService.SetToolTip(crop, UiText.Get("打开大窗口，在完整原图上分别裁剪侧栏背景与顶栏横幅。"));
+                crop.Click += async (_, _) => await EditAppearanceAsync(wallpaper, openCropper: true);
+                menu.Items.Insert(++insertAt, crop);
 
                 if (CreateClearThemeCacheMenuItem(wallpaper) is { } clearCacheItem)
                     menu.Items.Insert(insertAt + 1, clearCacheItem);

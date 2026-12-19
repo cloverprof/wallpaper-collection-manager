@@ -256,6 +256,25 @@ internal sealed record WallpaperThemeOverride
 
         return result.HasAnyOverride ? result : null;
     }
+
+    /// <summary>
+    /// Drops the banner and/or sidebar framing so that target falls back to smart auto framing again
+    /// (e.g. after "Reset to auto" in the visual cropper). Returns null when nothing else remains.
+    /// </summary>
+    internal WallpaperThemeOverride? WithoutFraming(bool banner, bool rail)
+    {
+        if (!banner && !rail) return HasAnyOverride ? this : null;
+        var trimmed = this with
+        {
+            FocusX = banner ? null : FocusX,
+            FocusY = banner ? null : FocusY,
+            Zoom = banner ? null : Zoom,
+            RailX = rail ? null : RailX,
+            RailY = rail ? null : RailY,
+            RailZoom = rail ? null : RailZoom
+        };
+        return trimmed.HasAnyOverride ? trimmed : null;
+    }
 }
 
 /// <summary>

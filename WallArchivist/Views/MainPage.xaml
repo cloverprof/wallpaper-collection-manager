@@ -66,7 +66,7 @@
                             <RowDefinition Height="*" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <Grid x:Name="RailArt" Grid.RowSpan="3" VerticalAlignment="Bottom" Height="192"
+                        <Grid x:Name="RailArt" Grid.RowSpan="3"
                               Margin="-12,0" IsHitTestVisible="False" />
                         <StackPanel Margin="0,12,0,2" Orientation="Horizontal" Spacing="6">
                             <Button x:Name="EditIconButton" Padding="0" Background="Transparent" BorderThickness="0" Click="EditIcon_Click">
