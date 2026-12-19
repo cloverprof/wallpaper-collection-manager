@@ -9,7 +9,7 @@ internal sealed record BilibiliHarvestOptions(
     bool FetchDetailsAndPinnedComments = true,
     bool EnableCoverOcrFallback = true,
     int MaxCandidatesPerVideo = 3,
-    int MaxVideosToScan = 200,
+    int MaxVideosToScan = 0,
     WorkshopSearchSort Sort = WorkshopSearchSort.Relevance,
     WallpaperRatingFilter RatingFilter = WallpaperRatingFilter.All,
     WorkshopCandidateFilter? CandidateFilter = null);
@@ -206,10 +206,10 @@ internal sealed class BilibiliHarvestCoordinator
         Action<BilibiliHarvestItem>? onItemUpdated,
         CancellationToken ct)
     {
-        progress?.Report("正在读取 B 站「稍后再看」列表…");
+        progress?.Report("正在读取稍后再看…");
         var videos = await _biliClient.GetWatchLaterAsync(ct);
-        int limit = Math.Max(1, options.MaxVideosToScan);
-        return await AnalyzeVideosAsync(videos.Take(limit).ToArray(), options, progress, onItemUpdated, ct);
+        int limit = options.MaxVideosToScan <= 0 ? int.MaxValue : options.MaxVideosToScan;
+        return await AnalyzeVideosAsync(limit == int.MaxValue ? videos.ToArray() : videos.Take(limit).ToArray(), options, progress, onItemUpdated, ct);
     }
 
     public async Task<BilibiliHarvestAnalysisSummary> ScanFavoriteFolderAsync(
@@ -220,7 +220,7 @@ internal sealed class BilibiliHarvestCoordinator
         Action<BilibiliHarvestItem>? onItemUpdated,
         CancellationToken ct)
     {
-        int limit = Math.Max(1, options.MaxVideosToScan);
+        int limit = options.MaxVideosToScan <= 0 ? int.MaxValue : options.MaxVideosToScan;
         var collected = new List<BilibiliVideoItem>();
         int page = 1;
 
@@ -260,7 +260,7 @@ internal sealed class BilibiliHarvestCoordinator
         CancellationToken ct)
     {
         options ??= new BilibiliHarvestOptions();
-        int limit = Math.Max(1, options.MaxVideosToScan);
+        int limit = options.MaxVideosToScan <= 0 ? int.MaxValue : options.MaxVideosToScan;
         var collected = new List<BilibiliVideoItem>();
         var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -809,7 +809,7 @@ internal sealed class BilibiliHarvestCoordinator
                 var mergedLinks = fakeAssessment.CloudLinks.Concat(aiHint.CloudLinks).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 var mergedKws = fakeAssessment.MatchedKeywords.ToList();
                 if (aiHint.IsFakeShare && mergedKws.Count == 0 && mergedLinks.Length == 0)
-                    mergedKws.Add("AI 标记为网盘/假分享");
+                    mergedKws.Add("AI 标记为非工坊来源");
                 fakeAssessment = new BilibiliFakeShareAssessment(
                     HasCloudBait: true,
                     CloudLinks: mergedLinks,
@@ -1110,8 +1110,8 @@ internal sealed class BilibiliHarvestCoordinator
             case BilibiliHarvestBucket.SuspectedFakeCloudOnly:
             {
                 item.StatusNote = item.FakeShare.Reason is not null
-                    ? $"疑似网盘引流/假分享（{item.FakeShare.Reason}），未自动订阅"
-                    : "疑似网盘引流/非创意工坊分享，未自动订阅";
+                    ? $"仅检测到网盘链接（{item.FakeShare.Reason}），未自动订阅"
+                    : "未提供工坊 ID，仅检测到网盘链接，未自动订阅";
                 break;
             }
             case BilibiliHarvestBucket.NeedsReview:

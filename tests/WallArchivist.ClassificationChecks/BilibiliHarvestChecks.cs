@@ -15,6 +15,7 @@ internal static class BilibiliHarvestChecks
         RunTitleCleaningIdAndAliasChecks(check);
         RunCoordinatorPipelineAndDryRunChecks(check).GetAwaiter().GetResult();
         RunAiBridgeAndHistoryChecks(check).GetAwaiter().GetResult();
+        RunUnlimitedScanLimitChecks(check).GetAwaiter().GetResult();
         Console.WriteLine("Bilibili harvest checks passed.");
     }
 
@@ -836,6 +837,86 @@ internal static class BilibiliHarvestChecks
             RemovedFavoritePairs.Add((aid, mediaId));
             return Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
         }
+    }
+
+    private static async Task RunUnlimitedScanLimitChecks(Action<bool, string> check)
+    {
+        var defaults = new BilibiliHarvestOptions();
+        check(defaults.MaxVideosToScan == 0, "BilibiliHarvestOptions defaults MaxVideosToScan to 0 (unlimited)");
+
+        var allItems = Enumerable.Range(1, 350)
+            .Select(i => new BilibiliVideoItem(
+                Aid: i,
+                Bvid: $"BV1TEST{i:D5}",
+                Title: $"日常美食教程 #{i}",
+                CoverUrl: "",
+                Description: "",
+                PinnedComment: null,
+                Tags: [],
+                CategoryName: "美食",
+                OwnerName: "Chef",
+                OwnerMid: 1,
+                DurationSeconds: 120,
+                SourceKind: BilibiliSourceKind.FavoriteFolder,
+                SourceName: "LargeFolder",
+                FavoriteMediaId: 999))
+            .ToArray();
+
+        var client = new PagedMockBilibiliClient(allItems);
+        var gateway = new MockHarvestWorkshopGateway([], [], [], []);
+        var coordinator = new BilibiliHarvestCoordinator(client, gateway);
+
+        var unlimitedSummary = await coordinator.ScanFavoriteFolderAsync(
+            999,
+            "LargeFolder",
+            new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: false, EnableCoverOcrFallback: false, MaxVideosToScan: 0),
+            progress: null,
+            onItemUpdated: null,
+            CancellationToken.None);
+        check(unlimitedSummary.TotalScanned == 350,
+            $"Unlimited (0) scan reads all 350 items across 18 pages (got {unlimitedSummary.TotalScanned})");
+
+        var customSummary = await coordinator.ScanFavoriteFolderAsync(
+            999,
+            "LargeFolder",
+            new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: false, EnableCoverOcrFallback: false, MaxVideosToScan: 250),
+            progress: null,
+            onItemUpdated: null,
+            CancellationToken.None);
+        check(customSummary.TotalScanned == 250,
+            $"Custom scan limit 250 (>200) scans exactly 250 items (got {customSummary.TotalScanned})");
+    }
+
+    private sealed class PagedMockBilibiliClient(IReadOnlyList<BilibiliVideoItem> folderItems) : IBilibiliApiClient
+    {
+        public bool HasSavedSession => true;
+        public bool IsLoggedIn => true;
+        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) => throw new NotSupportedException();
+        public void Logout() { }
+        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) =>
+            Task.FromResult(new BilibiliAccountInfo(1, "Mock", "", true));
+        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<BilibiliVideoItem>>([]);
+        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<BilibiliFavoriteFolder>>([]);
+        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct)
+        {
+            int skip = Math.Max(0, page - 1) * pageSize;
+            var slice = folderItems.Skip(skip).Take(pageSize).ToArray();
+            bool hasMore = skip + slice.Length < folderItems.Count;
+            return Task.FromResult(new BilibiliFavoritePage(slice, hasMore, folderItems.Count));
+        }
+        public Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct) =>
+            Task.FromResult<BilibiliVideoDetail?>(null);
+        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) =>
+            Task.FromResult<string?>(null);
+        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct) =>
+            Task.FromResult<byte[]?>(null);
+        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct) =>
+            Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
+        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) =>
+            Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
     }
 
     private sealed class MockHarvestWorkshopGateway(

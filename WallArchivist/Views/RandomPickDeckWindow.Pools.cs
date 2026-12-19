@@ -186,7 +186,7 @@ public sealed partial class RandomPickDeckWindow
         ScopeDrawerButtonLabel.Text = customActive
             ? UiText.Format($"卡池 ({_poolFilter.TotalSelectedCount})")
             : UiText.Get("抽取范围");
-        ToolTipService.SetToolTip(ScopeDrawerButton, UiText.Get("展开自定义盲盒卡池（可多选游戏、角色、壁纸集、色调、氛围与场景风格）。"));
+        ToolTipService.SetToolTip(ScopeDrawerButton, UiText.Get("展开自定义筛选范围（作品、角色、壁纸集、色调、氛围与风格）。"));
         AutomationProperties.SetName(ScopeDrawerButton, ScopeDrawerButtonLabel.Text);
     }
 
@@ -207,7 +207,7 @@ public sealed partial class RandomPickDeckWindow
         {
             Padding = new Thickness(2),
             CornerRadius = new CornerRadius(8),
-            Background = ThemeService.Brush("SideBrush"),
+            Background = _cardSubtleBrush,
             BorderBrush = ThemeService.Brush("BorderBrush"),
             BorderThickness = new Thickness(1)
         };

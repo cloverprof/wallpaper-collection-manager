@@ -8,7 +8,7 @@
     mc:Ignorable="d"
     Title="">
 
-    <Grid x:Name="Root" Background="{StaticResource BackgroundBrush}">
+    <Grid x:Name="Root">
         <Grid.Resources>
             <Style x:Key="MockNav" TargetType="StackPanel">
                 <Setter Property="Orientation" Value="Horizontal" />
@@ -64,7 +64,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Border Padding="3" CornerRadius="11" Background="{StaticResource SurfaceBrush}"
+            <Border x:Name="TargetSwitchCard" Padding="3" CornerRadius="11" Background="{StaticResource SurfaceBrush}"
                     BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                 <StackPanel Orientation="Horizontal" Spacing="3">
                     <ToggleButton x:Name="RailTarget" Style="{StaticResource TargetToggle}">

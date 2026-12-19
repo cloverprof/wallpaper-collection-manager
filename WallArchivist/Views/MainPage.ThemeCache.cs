@@ -185,16 +185,21 @@ public sealed partial class MainPage
                 Foreground = ThemeService.Brush("TextSecondaryBrush")
             };
 
-            int[] limitValues = [100, 250, 500, 0];
+            int[] limitValues = [100, 250, 500, 1000, 0];
             var limitCombo = new ComboBox
             {
-                ItemsSource = new[] { "100 MB", "250 MB", "500 MB", UiText.Get("不限") },
-                MinWidth = 116
+                ItemsSource = new[] { "100 MB", "250 MB", "500 MB", "1000 MB", UiText.Get("不限") },
+                IsEditable = true,
+                MinWidth = 122
             };
+            ToolTipService.SetToolTip(limitCombo, UiText.Get("可选择预设或直接输入 MB 数值，0 或留空为不限。"));
             int currentLimit = ThemeService.Active.Current.ThemeCacheLimitMb;
             int initialLimitIdx = Array.IndexOf(limitValues, currentLimit);
             bool syncingLimit = true;
-            limitCombo.SelectedIndex = initialLimitIdx >= 0 ? initialLimitIdx : 1;
+            if (initialLimitIdx >= 0)
+                limitCombo.SelectedIndex = initialLimitIdx;
+            else
+                limitCombo.Text = currentLimit <= 0 ? UiText.Get("不限") : $"{currentLimit} MB";
             syncingLimit = false;
 
             var limitRow = new Grid { ColumnSpacing = 8 };
@@ -393,10 +398,9 @@ public sealed partial class MainPage
                 }
             }
 
-            limitCombo.SelectionChanged += (_, _) =>
+            void ApplyThemeCacheLimit(int nextLimit)
             {
-                if (syncingLimit || limitCombo.SelectedIndex < 0 || limitCombo.SelectedIndex >= limitValues.Length) return;
-                int nextLimit = limitValues[limitCombo.SelectedIndex];
+                nextLimit = nextLimit <= 0 ? 0 : Math.Clamp(nextLimit, 50, 4096);
                 try
                 {
                     string dir = LocalDataPaths.ProfileDirectory;
@@ -413,6 +417,44 @@ public sealed partial class MainPage
                 {
                     ShowToastNotification(UiText.Get("无法保存外观设置"), ex.Message);
                 }
+            }
+
+            limitCombo.SelectionChanged += (_, _) =>
+            {
+                if (syncingLimit || limitCombo.SelectedIndex < 0 || limitCombo.SelectedIndex >= limitValues.Length) return;
+                ApplyThemeCacheLimit(limitValues[limitCombo.SelectedIndex]);
+            };
+
+            limitCombo.TextSubmitted += (_, args) =>
+            {
+                string raw = (args.Text ?? "").Trim();
+                if (string.IsNullOrEmpty(raw) || raw == "0"
+                    || string.Equals(raw, "不限", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(raw, "Unlimited", StringComparison.OrdinalIgnoreCase))
+                {
+                    syncingLimit = true;
+                    limitCombo.Text = UiText.Get("不限");
+                    syncingLimit = false;
+                    args.Handled = true;
+                    ApplyThemeCacheLimit(0);
+                    return;
+                }
+
+                string numPart = raw.EndsWith("MB", StringComparison.OrdinalIgnoreCase)
+                    ? raw[..^2].Trim()
+                    : raw;
+                if (int.TryParse(numPart, out int parsedMb) && parsedMb >= 0)
+                {
+                    int clamped = parsedMb == 0 ? 0 : Math.Clamp(parsedMb, 50, 4096);
+                    syncingLimit = true;
+                    limitCombo.Text = clamped == 0 ? UiText.Get("不限") : $"{clamped} MB";
+                    syncingLimit = false;
+                    args.Handled = true;
+                    ApplyThemeCacheLimit(clamped);
+                    return;
+                }
+
+                args.Handled = true;
             };
 
             sortCombo.SelectionChanged += (_, _) => RefreshView();

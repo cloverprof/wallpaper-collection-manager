@@ -79,6 +79,7 @@ internal sealed partial class UsageStatsWindow : Window
     private bool _isClosed;
     private bool _isLight;
     private bool _isVaultBusy;
+    private SystemBackdrop? _backdrop;
 
     private UsageStatsTab _activeTab = UsageStatsTab.Overview;
     private UsageRankBy _rankBy = UsageRankBy.Composite;
@@ -92,7 +93,6 @@ internal sealed partial class UsageStatsWindow : Window
     private bool _vaultMessageIsError;
 
     // Theme-reactive instance brushes (zero leaks, zero resource dictionary errors)
-    private SolidColorBrush _bgTintBrush = new(Color.FromArgb(196, 15, 19, 28));
     private SolidColorBrush _cardBrush = new(Color.FromArgb(156, 25, 31, 46));
     private SolidColorBrush _cardSubtleBrush = new(Color.FromArgb(118, 30, 37, 54));
     private SolidColorBrush _cardHoverBrush = new(Color.FromArgb(182, 36, 44, 64));
@@ -124,13 +124,7 @@ internal sealed partial class UsageStatsWindow : Window
     {
         _options = options;
         _activeTab = initialTab;
-        Title = UiText.Get("WallArchivist · 使用统计与数据保险箱");
-
-        try { SystemBackdrop = new DesktopAcrylicBackdrop(); }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException)
-        {
-            SystemBackdrop = new GlassUnderlay();
-        }
+        Title = UiText.Get("WallArchivist · 使用统计与备份");
 
         _hwnd = WindowNative.GetWindowHandle(this);
         _presenter = OverlappedPresenter.Create();
@@ -175,7 +169,7 @@ internal sealed partial class UsageStatsWindow : Window
 
         _titleText = new TextBlock
         {
-            Text = UiText.Get("使用统计与数据保险箱"),
+            Text = UiText.Get("使用统计与备份"),
             FontSize = 14.5,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
@@ -249,8 +243,8 @@ internal sealed partial class UsageStatsWindow : Window
         AddTabButton(UsageStatsTab.Overview, "\uE9D9", UiText.Get("总览与排行"));
         AddTabButton(UsageStatsTab.Facets, "\uE8EC", UiText.Get("作品与角色"));
         AddTabButton(UsageStatsTab.Timeline, "\uE81C", UiText.Get("最近切换"));
-        AddTabButton(UsageStatsTab.Unused, "\uE734", UiText.Get("冷门宝藏"));
-        AddTabButton(UsageStatsTab.Vault, "\uE72E", UiText.Get("数据保险箱"));
+        AddTabButton(UsageStatsTab.Unused, "\uE734", UiText.Get("尚未使用"));
+        AddTabButton(UsageStatsTab.Vault, "\uE72E", UiText.Get("数据备份"));
 
         var tabBar = new Border
         {
@@ -388,18 +382,16 @@ internal sealed partial class UsageStatsWindow : Window
 
     private void ApplyTheme(ThemeService themes)
     {
-        _isLight = themes.Mode == ElementTheme.Light
-            || (themes.Mode == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
-
-        _root.RequestedTheme = _isLight ? ElementTheme.Light : ElementTheme.Dark;
+        WindowMaterialHelper.Sync(this, _root, ref _backdrop);
+        _isLight = themes.Mode == ElementTheme.Light;
         Color accent = GetThemeAccentColor(themes);
+        bool translucent = themes.Translucent;
 
         if (_isLight)
         {
-            _bgTintBrush.Color = Color.FromArgb(228, 246, 248, 252);
-            _cardBrush.Color = Color.FromArgb(220, 255, 255, 255);
-            _cardSubtleBrush.Color = Color.FromArgb(190, 240, 244, 252);
-            _cardHoverBrush.Color = Color.FromArgb(245, 248, 250, 255);
+            _cardBrush.Color = translucent ? Color.FromArgb(182, 255, 255, 255) : Color.FromArgb(255, 255, 255, 255);
+            _cardSubtleBrush.Color = translucent ? Color.FromArgb(132, 240, 244, 252) : Color.FromArgb(255, 240, 244, 252);
+            _cardHoverBrush.Color = translucent ? Color.FromArgb(215, 248, 250, 255) : Color.FromArgb(255, 248, 250, 255);
             _borderBrush.Color = Color.FromArgb(34, 15, 23, 42);
             _borderStrongBrush.Color = Color.FromArgb(135, accent.R, accent.G, accent.B);
             _textPrimaryBrush.Color = Color.FromArgb(255, 22, 28, 42);
@@ -416,10 +408,9 @@ internal sealed partial class UsageStatsWindow : Window
         }
         else
         {
-            _bgTintBrush.Color = Color.FromArgb(210, 14, 18, 27);
-            _cardBrush.Color = Color.FromArgb(164, 24, 30, 44);
-            _cardSubtleBrush.Color = Color.FromArgb(124, 30, 38, 56);
-            _cardHoverBrush.Color = Color.FromArgb(196, 36, 45, 66);
+            _cardBrush.Color = translucent ? Color.FromArgb(30, 255, 255, 255) : Color.FromArgb(255, 24, 30, 44);
+            _cardSubtleBrush.Color = translucent ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(255, 30, 38, 56);
+            _cardHoverBrush.Color = translucent ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(255, 36, 45, 66);
             _borderBrush.Color = Color.FromArgb(46, 255, 255, 255);
             _borderStrongBrush.Color = Color.FromArgb(140, accent.R, accent.G, accent.B);
             _textPrimaryBrush.Color = Color.FromArgb(255, 241, 245, 255);
@@ -435,7 +426,6 @@ internal sealed partial class UsageStatsWindow : Window
             _trackBrush.Color = Color.FromArgb(42, 255, 255, 255);
         }
 
-        _root.Background = _bgTintBrush;
         _headerIcon.Foreground = _accentBrush;
         _titleText.Foreground = _textPrimaryBrush;
         _tabBarBorder.BorderBrush = _borderBrush;
@@ -446,17 +436,7 @@ internal sealed partial class UsageStatsWindow : Window
         _refreshButton.BorderBrush = _borderBrush;
         _refreshButton.Foreground = _textPrimaryBrush;
 
-        if (AppWindowTitleBar.IsCustomizationSupported())
-        {
-            var tb = AppWindow.TitleBar;
-            tb.ButtonBackgroundColor = Colors.Transparent;
-            tb.ButtonInactiveBackgroundColor = Colors.Transparent;
-            tb.ButtonForegroundColor = _textPrimaryBrush.Color;
-            tb.ButtonHoverForegroundColor = _textPrimaryBrush.Color;
-            tb.ButtonHoverBackgroundColor = _isLight
-                ? Color.FromArgb(22, 0, 0, 0)
-                : Color.FromArgb(28, 255, 255, 255);
-        }
+        WindowMaterialHelper.ApplyTitleBarColors(this, _textPrimaryBrush.Color);
 
         UpdateTabStyles();
     }
@@ -565,8 +545,8 @@ internal sealed partial class UsageStatsWindow : Window
         {
             var last = vault.LastAutoBackupUtc;
             _statusText.Text = last is not null
-                ? UiText.Format($"自动保护目录：{vault.AutoBackupDirectory} · 上次快照：{last.Value.ToLocalTime():yyyy-MM-dd HH:mm}")
-                : UiText.Format($"自动保护目录：{vault.AutoBackupDirectory}");
+                ? UiText.Format($"备份目录：{vault.AutoBackupDirectory} · 上次：{last.Value.ToLocalTime():yyyy-MM-dd HH:mm}")
+                : UiText.Format($"备份目录：{vault.AutoBackupDirectory}");
             return;
         }
 

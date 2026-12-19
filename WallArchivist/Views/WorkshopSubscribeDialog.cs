@@ -105,7 +105,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private readonly Button _clearLinksButton = new() { Content = UiText.Get("清空"), Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
     private readonly TextBlock _linksCountText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _parseLinksButton = new() { Content = UiText.Get("解析封面与详情比对"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _directSubscribeButton = new() { Content = UiText.Get("直接一键订阅全部"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _directSubscribeButton = new() { Content = UiText.Get("直接订阅全部"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
 
     // Shared status, results & footer controls
     private readonly StackPanel _statusRow = new() { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
@@ -240,8 +240,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _searchTabButton.Content = UiText.Get("按名称搜索与比对");
         _linksTabButton.Content = UiText.Get("批量链接 / 合集订阅");
         _screenshotTabButton.Content = UiText.Get("从截图找壁纸");
-        ToolTipService.SetToolTip(_searchTabButton, UiText.Get("按壁纸名称搜索工坊，支持一键订阅首项、封面比对或每行批量搜名。"));
-        ToolTipService.SetToolTip(_linksTabButton, UiText.Get("批量粘贴工坊链接、合集链接或工坊 ID，自动识别并一键订阅下载。"));
+        ToolTipService.SetToolTip(_searchTabButton, UiText.Get("按壁纸名称搜索工坊，支持订阅首项、封面比对或每行批量搜名。"));
+        ToolTipService.SetToolTip(_linksTabButton, UiText.Get("批量粘贴工坊链接、合集链接或工坊 ID，识别后订阅下载。"));
         ToolTipService.SetToolTip(_screenshotTabButton, UiText.Get("粘贴 B 站等壁纸分享截图或选择本地图片，本地拆卡识别标题、比对封面后确认批量下载。"));
 
         ToolTipService.SetToolTip(_searchInput, UiText.Get("输入壁纸名称、角色或作品名；留空直接点搜索可浏览近期热门壁纸。"));
@@ -279,14 +279,14 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         ToolTipService.SetToolTip(_linksInput, UiText.Get("支持混合文本粘贴，自动过滤非工坊网址、分辨率和 17 位作者 ID，并自动展开工坊合集链接。"));
         ToolTipService.SetToolTip(_pasteClipboardButton, UiText.Get("将剪贴板内容追加粘贴到输入框并立即统计工坊 ID。"));
         ToolTipService.SetToolTip(_importFileButton, UiText.Get("从本地 .txt / .md / .csv 文件读取壁纸链接列表。"));
-        ToolTipService.SetToolTip(_openSharePackButton, UiText.Get("打开好友发来的 .wallshare.json 壁纸分享包，一键下载并复刻分类。"));
+        ToolTipService.SetToolTip(_openSharePackButton, UiText.Get("打开 .wallshare.json 壁纸分享包，下载并导入分类。"));
         ToolTipService.SetToolTip(_clearLinksButton, UiText.Get("清空当前输入的链接内容。"));
         ToolTipService.SetToolTip(_parseLinksButton, UiText.Get("先从 Steam 拉取每条链接的封面、大小、评分与合集子项，核对后再决定订阅哪些。"));
         ToolTipService.SetToolTip(_directSubscribeButton, UiText.Get("跳过封面预览，直接展开合集并批量订阅所有未订阅项，同时触发 Steam 高优先级下载。"));
 
         ToolTipService.SetToolTip(_prevPageButton, UiText.Get("查看上一页搜索结果。"));
         ToolTipService.SetToolTip(_nextPageButton, UiText.Get("查看下一页搜索结果。"));
-        ToolTipService.SetToolTip(_selectAllUnsubButton, UiText.Get("一键勾选当前列表中尚未订阅的壁纸。"));
+        ToolTipService.SetToolTip(_selectAllUnsubButton, UiText.Get("勾选当前列表中尚未订阅的壁纸。"));
         ToolTipService.SetToolTip(_clearSelectionButton, UiText.Get("取消勾选所有候选壁纸。"));
         ToolTipService.SetToolTip(_autoRefreshCheck, UiText.Get("Steam 下载完成后自动扫描新壁纸并加入待确认分类队列。"));
         ToolTipService.SetToolTip(_autoApplySingleCheck, UiText.Get("单张壁纸通过“自动订阅首项”或卡片“立即下载”下完后，自动切换为当前桌面壁纸。"));
@@ -649,8 +649,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             ? UiText.Get("全选高可信项")
             : UiText.Get("全选未订阅");
         ToolTipService.SetToolTip(_selectAllUnsubButton, _mode == DialogMode.Screenshot
-            ? UiText.Get("为每个封面与标题高可信匹配的来源自动勾选其首项（跳过已入库、已订阅与待复核项）。")
-            : UiText.Get("一键勾选当前列表中尚未订阅的壁纸。"));
+            ? UiText.Get("为每个高可信匹配的来源自动勾选首项（跳过已入库、已订阅与待确认项）。")
+            : UiText.Get("勾选当前列表中尚未订阅的壁纸。"));
 
         Brush? accent = Application.Current.Resources.TryGetValue("PrimaryBrush", out var p) ? p as Brush : null;
         Brush? accentFg = Application.Current.Resources.TryGetValue("PrimaryActionForegroundBrush", out var pf) ? pf as Brush : null;

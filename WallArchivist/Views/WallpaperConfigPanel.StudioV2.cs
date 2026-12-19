@@ -452,7 +452,7 @@ internal sealed partial class WallpaperConfigPanel
             CornerRadius = new CornerRadius(5),
             Content = new FontIcon { Glyph = "\uE81D", FontSize = 10 }
         };
-        ToolTipService.SetToolTip(btn, UiText.Get("一键居中并满屏填充"));
+        ToolTipService.SetToolTip(btn, UiText.Get("居中并填充屏幕"));
         btn.Click += async (_, _) => await RunSmartFitAsync(SmartFitMode.FillCenter);
         return btn;
     }
@@ -738,7 +738,7 @@ internal sealed partial class WallpaperConfigPanel
 
         _recipeEmptyText = new TextBlock
         {
-            Text = UiText.Get("暂无自定义滤镜，调好参数后点击“保存为自定义滤镜…”即可一键复用。"),
+            Text = UiText.Get("暂无自定义滤镜，调整参数后可保存以便复用。"),
             FontSize = 11,
             Opacity = 0.68,
             TextWrapping = TextWrapping.Wrap

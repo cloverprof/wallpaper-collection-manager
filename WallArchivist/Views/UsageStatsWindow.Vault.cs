@@ -19,8 +19,8 @@ internal sealed partial class UsageStatsWindow
     {
         if (_options.DataVault is not { } vault)
         {
-            _contentHost.Children.Add(BuildEmptyState("\uE72E", UiText.Get("数据保险箱暂不可用"),
-                UiText.Get("个人数据保险箱服务尚未初始化。")));
+            _contentHost.Children.Add(BuildEmptyState("\uE72E", UiText.Get("数据备份暂不可用"),
+                UiText.Get("备份服务尚未初始化。")));
             return;
         }
 
@@ -85,7 +85,7 @@ internal sealed partial class UsageStatsWindow
                     Children =
                     {
                         new FontIcon { Glyph = "\uEA18", FontSize = 15, Foreground = prefs.AutoBackupEnabled ? _successBrush : _warningBrush },
-                        new TextBlock { Text = UiText.Get("第 1 层 · 跨重装本地自动守护"), FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush },
+                        new TextBlock { Text = UiText.Get("自动备份"), FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush },
                         new Border
                         {
                             CornerRadius = new CornerRadius(999),
@@ -94,7 +94,7 @@ internal sealed partial class UsageStatsWindow
                             VerticalAlignment = VerticalAlignment.Center,
                             Child = new TextBlock
                             {
-                                Text = prefs.AutoBackupEnabled ? UiText.Get("保护中") : UiText.Get("已暂停"),
+                                Text = prefs.AutoBackupEnabled ? UiText.Get("已开启") : UiText.Get("已关闭"),
                                 FontSize = 10,
                                 FontWeight = FontWeights.SemiBold,
                                 Foreground = prefs.AutoBackupEnabled ? _successBrush : _warningBrush
@@ -104,7 +104,7 @@ internal sealed partial class UsageStatsWindow
                 },
                 new TextBlock
                 {
-                    Text = UiText.Get("将统计、规则、手动标签、壁纸集、视图与主题覆写轻量镜像到系统目录（仅 JSON，不含大缓存），卸载重装或换目录也不丢。"),
+                    Text = UiText.Get("将统计、规则、标签、壁纸集、视图与主题设置保存为本地 JSON 快照。"),
                     FontSize = 11.5,
                     Foreground = _textSecondaryBrush,
                     TextWrapping = TextWrapping.Wrap
@@ -185,12 +185,12 @@ internal sealed partial class UsageStatsWindow
                     Children =
                     {
                         new FontIcon { Glyph = "\uE8B8", FontSize = 15, Foreground = _accentBrush },
-                        new TextBlock { Text = UiText.Get("第 2 层 · 一键导出与跨机迁移包"), FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush }
+                        new TextBlock { Text = UiText.Get("导出与导入备份包"), FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush }
                     }
                 },
                 new TextBlock
                 {
-                    Text = UiText.Get("生成带 SHA-256 校验与清单摘要的 .wallarchivist-backup.zip，换电脑或重装系统时一键导入，自动支持智能合并与导入前安全回滚。"),
+                    Text = UiText.Get("导出为带校验清单的 .wallarchivist-backup.zip 文件，可用于跨设备迁移。"),
                     FontSize = 11.5,
                     Foreground = _textSecondaryBrush,
                     TextWrapping = TextWrapping.Wrap
@@ -199,7 +199,7 @@ internal sealed partial class UsageStatsWindow
         });
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var exportBtn = CreateActionButton("\uEDE1", UiText.Get("一键导出迁移包…"), primary: true, enabled: !_isVaultBusy);
+        var exportBtn = CreateActionButton("\uEDE1", UiText.Get("导出备份包…"), primary: true, enabled: !_isVaultBusy);
         exportBtn.Click += async (_, _) => await ExportMigrationPackageAsync(vault);
         actions.Children.Add(exportBtn);
 
@@ -287,7 +287,7 @@ internal sealed partial class UsageStatsWindow
 
         body.Children.Add(new TextBlock
         {
-            Text = UiText.Get("安全保障：写入前会自动将本机当前配置保存为 Backups/pre-import-rollback-*.wallarchivist-backup.zip，随时可无损回滚。"),
+            Text = UiText.Get("导入前会自动保存当前配置快照。"),
             FontSize = 11,
             Foreground = _successBrush,
             TextWrapping = TextWrapping.Wrap
@@ -327,12 +327,12 @@ internal sealed partial class UsageStatsWindow
                     Children =
                     {
                         new FontIcon { Glyph = "\uE753", FontSize = 15, Foreground = hasFolder ? _successBrush : _textSecondaryBrush },
-                        new TextBlock { Text = UiText.Get("第 3 层 · 外部云盘同步目录（可选）"), FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush }
+                        new TextBlock { Text = UiText.Get("外部同步目录"), FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush }
                     }
                 },
                 new TextBlock
                 {
-                    Text = UiText.Get("可指定 OneDrive、夸克网盘、坚果云等本地同步目录，自动同步一份最新迁移包实现无感多端备份（离线自动跳过不报错）。"),
+                    Text = UiText.Get("指定 OneDrive 等本地同步文件夹，自动复制最新备份包。"),
                     FontSize = 11.5,
                     Foreground = _textSecondaryBrush,
                     TextWrapping = TextWrapping.Wrap

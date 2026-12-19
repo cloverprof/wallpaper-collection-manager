@@ -271,6 +271,8 @@ public sealed record DeckSlot(int Index, WallpaperInfo Wallpaper, bool IsPinned)
 public sealed class RandomPickDeckService
 {
     public static readonly int[] SupportedBatchSizes = [3, 6, 9, 12];
+    public const int MinBatchSize = 1;
+    public const int MaxBatchSize = 48;
     public const int DefaultBatchSize = 6;
     public const int DefaultHistoryCapacity = 256;
 
@@ -293,11 +295,8 @@ public sealed class RandomPickDeckService
 
     public static int NormalizeBatchSize(int batchSize)
     {
-        foreach (int supported in SupportedBatchSizes)
-        {
-            if (supported == batchSize) return supported;
-        }
-        return DefaultBatchSize;
+        if (batchSize <= 0) return DefaultBatchSize;
+        return Math.Clamp(batchSize, MinBatchSize, MaxBatchSize);
     }
 
     public static List<WallpaperInfo> DeduplicatePool(IReadOnlyList<WallpaperInfo> pool)

@@ -28,14 +28,14 @@ public sealed partial class BilibiliHarvestWindow
 
         AddKpiChip(UiText.Format($"壁纸视频 {s.WallpaperVideosFound}"), null, null);
         AddKpiChip(
-            UiText.Format($"高可信命中 {s.HighConfidenceTotalCount}"),
+            UiText.Format($"已匹配 {s.HighConfidenceTotalCount}"),
             Color.FromArgb(255, 22, 163, 74),
-            UiText.Format($"工坊ID直出 {s.DirectIdMatchedCount} · 视觉高可信 {s.VisualHighConfidenceCount}"));
-        AddKpiChip(UiText.Format($"已在本地库 {s.AlreadyOwnedCount}"), Color.FromArgb(255, 14, 165, 233), null);
-        AddKpiChip(UiText.Format($"待复核 {s.NeedsReviewCount}"), Color.FromArgb(255, 217, 119, 6), null);
-        AddKpiChip(UiText.Format($"疑似网盘假分享 {s.SuspectedFakeCloudOnlyCount}"), Color.FromArgb(255, 220, 38, 38), null);
-        AddKpiChip(UiText.Format($"疑似合集 {s.SuspectedCompilationCount}"), Color.FromArgb(255, 124, 58, 237), null);
-        AddKpiChip(UiText.Format($"已忽略普通视频 {s.IgnoredNonWallpaperCount}"), null, null);
+            UiText.Format($"工坊 ID {s.DirectIdMatchedCount} · 封面匹配 {s.VisualHighConfidenceCount}"));
+        AddKpiChip(UiText.Format($"已在本地 {s.AlreadyOwnedCount}"), Color.FromArgb(255, 14, 165, 233), null);
+        AddKpiChip(UiText.Format($"待确认 {s.NeedsReviewCount}"), Color.FromArgb(255, 217, 119, 6), null);
+        AddKpiChip(UiText.Format($"非工坊来源 {s.SuspectedFakeCloudOnlyCount}"), Color.FromArgb(255, 220, 38, 38), null);
+        AddKpiChip(UiText.Format($"多图合集 {s.SuspectedCompilationCount}"), Color.FromArgb(255, 124, 58, 237), null);
+        AddKpiChip(UiText.Format($"已忽略 {s.IgnoredNonWallpaperCount}"), null, null);
     }
 
     private (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg) GetAccentBrushes(Color accent)
@@ -58,7 +58,7 @@ public sealed partial class BilibiliHarvestWindow
             Padding = new Thickness(10, 4, 10, 4),
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
-            Background = pair?.Bg ?? ThemeService.Brush("SideBrush"),
+            Background = pair?.Bg ?? _cardSubtleBrush,
             BorderBrush = pair?.Border ?? ThemeService.Brush("BorderBrush"),
             Child = new TextBlock
             {
@@ -81,11 +81,11 @@ public sealed partial class BilibiliHarvestWindow
         var counts = ComputeTabCounts();
         var order = new[]
         {
-            (HarvestTab.HighConfidence, UiText.Format($"高可信命中 ({counts[HarvestTab.HighConfidence]})")),
-            (HarvestTab.AlreadyOwned, UiText.Format($"已在本地库 ({counts[HarvestTab.AlreadyOwned]})")),
-            (HarvestTab.NeedsReview, UiText.Format($"待人工复核 ({counts[HarvestTab.NeedsReview]})")),
-            (HarvestTab.SuspectedFakeCloudOnly, UiText.Format($"疑似网盘假分享 ({counts[HarvestTab.SuspectedFakeCloudOnly]})")),
-            (HarvestTab.SuspectedCompilation, UiText.Format($"疑似合集 ({counts[HarvestTab.SuspectedCompilation]})")),
+            (HarvestTab.HighConfidence, UiText.Format($"已匹配 ({counts[HarvestTab.HighConfidence]})")),
+            (HarvestTab.AlreadyOwned, UiText.Format($"已在本地 ({counts[HarvestTab.AlreadyOwned]})")),
+            (HarvestTab.NeedsReview, UiText.Format($"待确认 ({counts[HarvestTab.NeedsReview]})")),
+            (HarvestTab.SuspectedFakeCloudOnly, UiText.Format($"非工坊来源 ({counts[HarvestTab.SuspectedFakeCloudOnly]})")),
+            (HarvestTab.SuspectedCompilation, UiText.Format($"多图合集 ({counts[HarvestTab.SuspectedCompilation]})")),
             (HarvestTab.Unmatched, UiText.Format($"未匹配 ({counts[HarvestTab.Unmatched]})")),
             (HarvestTab.IgnoredNonWallpaper, UiText.Format($"已忽略 ({counts[HarvestTab.IgnoredNonWallpaper]})")),
             (HarvestTab.History, UiText.Format($"清理历史 ({counts[HarvestTab.History]})"))
@@ -112,6 +112,7 @@ public sealed partial class BilibiliHarvestWindow
                 UiSoundService.Shared.Play(UiSoundCue.Tap);
                 _activeTab = tab;
                 _visibleCardLimit = 60;
+                _visibleHistoryLimit = 200;
                 UpdateTabVisuals();
                 RenderActiveTab();
             };
@@ -200,13 +201,13 @@ public sealed partial class BilibiliHarvestWindow
 
         if (s.TotalScanned == 0)
         {
-            FooterSummaryText.Text = UiText.Get("先在上方扫描 B 站来源或导入 AI 分析 JSON，干跑阶段绝不会修改 Steam 或 B 站。");
+            FooterSummaryText.Text = UiText.Get("扫描收藏来源或导入 JSON 后，在此确认订阅与清理。");
             ExportReportButton.IsEnabled = false;
             ExecuteActionsButton.IsEnabled = false;
             return;
         }
 
-        FooterSummaryText.Text = UiText.Format($"将订阅 {s.UniqueWorkshopIdsToSubscribe} 张壁纸 · 成功后将清理 {s.SelectedToCleanupVideoCount} 条视频 · 保留 {kept} 条普通/未确认视频");
+        FooterSummaryText.Text = UiText.Format($"待订阅 {s.UniqueWorkshopIdsToSubscribe} 项 · 待清理 {s.SelectedToCleanupVideoCount} 条 · 保留 {kept} 条");
         ExportReportButton.IsEnabled = !_isScanning && !_isExecuting;
         ExecuteActionsButton.IsEnabled = !_isScanning && !_isExecuting
             && (s.UniqueWorkshopIdsToSubscribe > 0 || s.SelectedToCleanupVideoCount > 0);
@@ -235,8 +236,8 @@ public sealed partial class BilibiliHarvestWindow
             EmptyStatePanel.Visibility = Visibility.Visible;
             if (_coordinator.Items.Count == 0)
             {
-                EmptyStateTitle.Text = UiText.Get("还没有扫描结果");
-                EmptyStateSubtitle.Text = UiText.Get("扫码登录后选择「稍后再看」或收藏夹点击开始只读扫描，或切换到「AI 浏览器联动模式」导入 JSON。");
+                EmptyStateTitle.Text = UiText.Get("暂无扫描结果");
+                EmptyStateSubtitle.Text = UiText.Get("扫码登录后选择来源开始扫描，或切换到「JSON 导入」。");
             }
             else
             {
@@ -262,12 +263,17 @@ public sealed partial class BilibiliHarvestWindow
 
         if (items.Length > showCount)
         {
+            var expandRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 4, 0, 8)
+            };
             var loadMore = new Button
             {
                 Content = UiText.Format($"显示更多（剩余 {items.Length - showCount} 条）"),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 4, 0, 8),
-                Padding = new Thickness(18, 7, 18, 7),
+                Padding = new Thickness(16, 7, 16, 7),
                 CornerRadius = new CornerRadius(8)
             };
             loadMore.Click += (_, _) =>
@@ -275,7 +281,20 @@ public sealed partial class BilibiliHarvestWindow
                 _visibleCardLimit += 60;
                 RenderActiveTab();
             };
-            CardsListHost.Children.Add(loadMore);
+            var showAll = new Button
+            {
+                Content = UiText.Format($"显示全部（共 {items.Length} 条）"),
+                Padding = new Thickness(16, 7, 16, 7),
+                CornerRadius = new CornerRadius(8)
+            };
+            showAll.Click += (_, _) =>
+            {
+                _visibleCardLimit = items.Length;
+                RenderActiveTab();
+            };
+            expandRow.Children.Add(loadMore);
+            expandRow.Children.Add(showAll);
+            CardsListHost.Children.Add(expandRow);
         }
     }
 
@@ -290,13 +309,13 @@ public sealed partial class BilibiliHarvestWindow
         TabContextBar.Visibility = Visibility.Visible;
         TabContextHintText.Text = bucket switch
         {
-            BilibiliHarvestBucket.HighConfidence => UiText.Get("已通过工坊 ID 直出或高置信封面视觉匹配，默认勾选订阅并在订阅成功后清理。"),
-            BilibiliHarvestBucket.AlreadyOwned => UiText.Get("这些壁纸已在你的本地库中，无需重复订阅；默认不自动清理，可一键勾选清理已入库视频。"),
-            BilibiliHarvestBucket.NeedsReview => UiText.Get("封面相似度介于中等区间，默认不订阅也不清理；请对比左右封面或切换候选后再决定。"),
-            BilibiliHarvestBucket.SuspectedFakeCloudOnly => UiText.Get("检测到网盘/私信/公众号引流且无工坊 ID，已屏蔽自动订阅；你可点击链接核实或自行决定是否清理。"),
-            BilibiliHarvestBucket.SuspectedCompilation => UiText.Get("疑似多壁纸合集/盘点且未列出多个工坊 ID，默认取消清理以防误删。"),
-            BilibiliHarvestBucket.Unmatched => UiText.Get("未找到可靠创意工坊匹配，可手动改词重搜，或一键导出给 AI 助手深挖简介与置顶评论。"),
-            _ => UiText.Get("普通非壁纸视频，已被保护并永不自动订阅或删除。")
+            BilibiliHarvestBucket.HighConfidence => UiText.Get("已按工坊 ID 或封面匹配，默认勾选订阅并在成功后清理。"),
+            BilibiliHarvestBucket.AlreadyOwned => UiText.Get("本地已存在对应壁纸，默认不清理，可按需勾选移出。"),
+            BilibiliHarvestBucket.NeedsReview => UiText.Get("封面相似度中等，请核对候选后再勾选。"),
+            BilibiliHarvestBucket.SuspectedFakeCloudOnly => UiText.Get("未提供工坊 ID，仅检测到网盘链接，已跳过自动订阅。"),
+            BilibiliHarvestBucket.SuspectedCompilation => UiText.Get("包含多个壁纸合集信息，默认不清理。"),
+            BilibiliHarvestBucket.Unmatched => UiText.Get("未找到匹配项，可修改关键词重搜或导出 JSON。"),
+            _ => UiText.Get("非壁纸视频，不参与订阅或清理。")
         };
 
         if (bucket != BilibiliHarvestBucket.IgnoredNonWallpaper)
@@ -367,7 +386,7 @@ public sealed partial class BilibiliHarvestWindow
         {
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(12),
-            Background = ThemeService.Brush("SurfaceBrush"),
+            Background = _cardBrush,
             BorderBrush = item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly
                 ? new SolidColorBrush(Color.FromArgb(140, 220, 38, 38))
                 : ThemeService.Brush("BorderBrush"),
@@ -414,7 +433,7 @@ public sealed partial class BilibiliHarvestWindow
             Width = 160,
             Height = 100,
             CornerRadius = new CornerRadius(8),
-            Background = ThemeService.Brush("SideBrush"),
+            Background = _cardSubtleBrush,
             Child = coverImg,
             VerticalAlignment = VerticalAlignment.Top
         };
@@ -456,7 +475,7 @@ public sealed partial class BilibiliHarvestWindow
         {
             var warningStack = new StackPanel { Spacing = 4, Margin = new Thickness(0, 2, 0, 0) };
             warningStack.Children.Add(CreatePill(
-                UiText.Get("⚠ 网盘引流 / 疑似假分享"),
+                UiText.Get("仅网盘链接"),
                 Color.FromArgb(255, 220, 38, 38)));
 
             if (item.FakeShare.CloudLinks.Length > 0)
@@ -533,7 +552,7 @@ public sealed partial class BilibiliHarvestWindow
                 Width = 160,
                 Height = 100,
                 CornerRadius = new CornerRadius(8),
-                Background = ThemeService.Brush("SideBrush"),
+                Background = _cardSubtleBrush,
                 Child = wsImg,
                 VerticalAlignment = VerticalAlignment.Top
             };
@@ -675,7 +694,7 @@ public sealed partial class BilibiliHarvestWindow
                 var cleanCheck = new CheckBox
                 {
                     Content = item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly
-                        ? UiText.Get("确认移出这条疑似网盘假分享视频")
+                        ? UiText.Get("移出此视频")
                         : UiText.Get("成功后移出稍后再看/收藏夹"),
                     IsChecked = item.ShouldCleanup,
                     MinWidth = 0,
@@ -785,13 +804,14 @@ public sealed partial class BilibiliHarvestWindow
         EmptyStatePanel.Visibility = Visibility.Collapsed;
         CardsScrollViewer.Visibility = Visibility.Visible;
 
-        foreach (var entry in entries.Take(200))
+        int showHistoryCount = Math.Min(entries.Count, _visibleHistoryLimit);
+        foreach (var entry in entries.Take(showHistoryCount))
         {
             var row = new Border
             {
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(12, 9, 12, 9),
-                Background = ThemeService.Brush("SurfaceBrush"),
+                Background = _cardBrush,
                 BorderBrush = ThemeService.Brush("BorderBrush"),
                 BorderThickness = new Thickness(1)
             };
@@ -834,6 +854,42 @@ public sealed partial class BilibiliHarvestWindow
             grid.Children.Add(timeText);
             row.Child = grid;
             CardsListHost.Children.Add(row);
+        }
+
+        if (entries.Count > showHistoryCount)
+        {
+            var expandRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 4, 0, 8)
+            };
+            var loadMore = new Button
+            {
+                Content = UiText.Format($"显示更多（剩余 {entries.Count - showHistoryCount} 条）"),
+                Padding = new Thickness(16, 7, 16, 7),
+                CornerRadius = new CornerRadius(8)
+            };
+            loadMore.Click += (_, _) =>
+            {
+                _visibleHistoryLimit += 200;
+                RenderActiveTab();
+            };
+            var showAll = new Button
+            {
+                Content = UiText.Format($"显示全部（共 {entries.Count} 条）"),
+                Padding = new Thickness(16, 7, 16, 7),
+                CornerRadius = new CornerRadius(8)
+            };
+            showAll.Click += (_, _) =>
+            {
+                _visibleHistoryLimit = entries.Count;
+                RenderActiveTab();
+            };
+            expandRow.Children.Add(loadMore);
+            expandRow.Children.Add(showAll);
+            CardsListHost.Children.Add(expandRow);
         }
     }
 
@@ -951,7 +1007,7 @@ public sealed partial class BilibiliHarvestWindow
         {
             Padding = new Thickness(7, 2, 7, 2),
             CornerRadius = new CornerRadius(6),
-            Background = pair?.Bg ?? ThemeService.Brush("SideBrush"),
+            Background = pair?.Bg ?? _cardSubtleBrush,
             BorderBrush = pair?.Border ?? ThemeService.Brush("BorderBrush"),
             BorderThickness = new Thickness(1),
             Child = new TextBlock

@@ -7,7 +7,7 @@
     mc:Ignorable="d"
     Title="">
 
-    <Grid x:Name="Root" Background="{StaticResource BackgroundBrush}">
+    <Grid x:Name="Root">
         <Grid.Resources>
             <Style x:Key="SegmentToggleStyle" TargetType="ToggleButton">
                 <Setter Property="Padding" Value="14,6" />
@@ -53,7 +53,7 @@
         </Grid>
 
         <!-- Top Control Strip -->
-        <Border Grid.Row="1" Margin="20,0,20,10" Padding="10,8" CornerRadius="12"
+        <Border x:Name="TopStripCard" Grid.Row="1" Margin="20,0,20,10" Padding="10,8" CornerRadius="12"
                 Background="{StaticResource SurfaceBrush}"
                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
             <Grid ColumnSpacing="10">
@@ -67,7 +67,7 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Mode Switch -->
-                <Border Grid.Column="0" Padding="3" CornerRadius="10"
+                <Border x:Name="ModeSwitchCard" Grid.Column="0" Padding="3" CornerRadius="10"
                         Background="{StaticResource SideBrush}"
                         BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                     <StackPanel Orientation="Horizontal" Spacing="2">
@@ -97,6 +97,12 @@
                     <ToggleButton x:Name="Batch6Button" Style="{StaticResource BatchPillStyle}" Content="6" Tag="6" Click="BatchSizeButton_Click" />
                     <ToggleButton x:Name="Batch9Button" Style="{StaticResource BatchPillStyle}" Content="9" Tag="9" Click="BatchSizeButton_Click" />
                     <ToggleButton x:Name="Batch12Button" Style="{StaticResource BatchPillStyle}" Content="12" Tag="12" Click="BatchSizeButton_Click" />
+                    <TextBox x:Name="CustomBatchSizeBox" Width="54" Height="30" Padding="6,2"
+                             FontSize="12" VerticalAlignment="Center"
+                             TextAlignment="Center"
+                             PlaceholderText="1-48"
+                             KeyDown="CustomBatchSizeBox_KeyDown"
+                             LostFocus="CustomBatchSizeBox_LostFocus" />
                 </StackPanel>
 
                 <!-- PK Progress Summary (PK mode only) -->

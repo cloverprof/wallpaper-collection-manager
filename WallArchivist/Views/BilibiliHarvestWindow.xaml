@@ -7,7 +7,7 @@
     mc:Ignorable="d"
     Title="">
 
-    <Grid x:Name="Root" Background="{StaticResource BackgroundBrush}">
+    <Grid x:Name="Root">
         <Grid.Resources>
             <Style x:Key="ModePillStyle" TargetType="ToggleButton">
                 <Setter Property="Padding" Value="14,7" />
@@ -48,18 +48,11 @@
                 <FontIcon Glyph="&#xE714;" FontSize="15" Foreground="{StaticResource PrimaryBrush}" />
                 <TextBlock x:Name="WindowTitleText" FontSize="14.5" FontWeight="SemiBold"
                            VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
-                <Border x:Name="SafeModeBadge" Padding="9,2" CornerRadius="10"
-                        Background="{StaticResource SelectionBrush}"
-                        BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
-                        VerticalAlignment="Center">
-                    <TextBlock x:Name="SafeModeBadgeText" FontSize="11.5" FontWeight="SemiBold"
-                               Foreground="{StaticResource PrimaryBrush}" />
-                </Border>
             </StackPanel>
         </Grid>
 
-        <!-- Row 1: Top Mode Switch & Account / AI Bridge Card -->
-        <Border Grid.Row="1" Margin="20,0,20,10" Padding="14,12" CornerRadius="12"
+        <!-- Row 1: Top Mode Switch & Account / JSON Import Card -->
+        <Border x:Name="TopPanelCard" Grid.Row="1" Margin="20,0,20,10" Padding="14,12" CornerRadius="12"
                 Background="{StaticResource SurfaceBrush}"
                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
             <StackPanel Spacing="10">
@@ -71,7 +64,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <Border Grid.Column="0" Padding="3" CornerRadius="10"
+                    <Border x:Name="ModeSwitchContainer" Grid.Column="0" Padding="3" CornerRadius="10"
                             Background="{StaticResource SideBrush}"
                             BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                         <StackPanel Orientation="Horizontal" Spacing="3">
@@ -100,11 +93,15 @@
                                   SelectionChanged="FilterPreset_Changed" />
                         <TextBlock x:Name="FilterSizeLabel" FontSize="12" VerticalAlignment="Center"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
-                        <ComboBox x:Name="SizeCapCombo" MinWidth="98" Height="32" FontSize="12"
-                                  SelectionChanged="FilterPreset_Changed" />
+                        <ComboBox x:Name="SizeCapCombo" MinWidth="106" Height="32" FontSize="12"
+                                  IsEditable="True"
+                                  SelectionChanged="FilterPreset_Changed"
+                                  TextSubmitted="SizeCapCombo_TextSubmitted" />
                         <TextBlock x:Name="MaxScanLabel" FontSize="12" VerticalAlignment="Center"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
-                        <ComboBox x:Name="MaxScanCombo" MinWidth="82" Height="32" FontSize="12" />
+                        <ComboBox x:Name="MaxScanCombo" MinWidth="92" Height="32" FontSize="12"
+                                  IsEditable="True"
+                                  TextSubmitted="MaxScanCombo_TextSubmitted" />
                         <CheckBox x:Name="CoverOcrCheck" MinWidth="0" FontSize="12" VerticalAlignment="Center"
                                   IsChecked="True" />
                     </StackPanel>
@@ -233,7 +230,7 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <Border Grid.Column="0" Padding="12,10" CornerRadius="10"
+                    <Border x:Name="AiStep1Card" Grid.Column="0" Padding="12,10" CornerRadius="10"
                             Background="{StaticResource SideBrush}"
                             BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                         <StackPanel Spacing="6">
@@ -251,7 +248,7 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Grid.Column="1" Padding="12,10" CornerRadius="10"
+                    <Border x:Name="AiStep2Card" Grid.Column="1" Padding="12,10" CornerRadius="10"
                             Background="{StaticResource SideBrush}"
                             BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                         <StackPanel Spacing="6">
@@ -269,7 +266,7 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Grid.Column="2" Padding="12,10" CornerRadius="10"
+                    <Border x:Name="AiStep3Card" Grid.Column="2" Padding="12,10" CornerRadius="10"
                             Background="{StaticResource SideBrush}"
                             BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                         <StackPanel Spacing="6">
@@ -379,8 +376,8 @@
             </Grid>
         </Grid>
 
-        <!-- Row 4: Safe & Transparent Bottom Action Footer -->
-        <Border Grid.Row="4" Margin="20,6,20,16" Padding="14,10" CornerRadius="12"
+        <!-- Row 4: Bottom Action Footer -->
+        <Border x:Name="FooterCard" Grid.Row="4" Margin="20,6,20,16" Padding="14,10" CornerRadius="12"
                 Background="{StaticResource SurfaceBrush}"
                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
             <Grid ColumnSpacing="12">

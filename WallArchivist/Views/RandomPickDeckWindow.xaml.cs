@@ -69,6 +69,9 @@ public sealed partial class RandomPickDeckWindow : Window
     private readonly SolidColorBrush _pillR18Bg = new(Color.FromArgb(205, 178, 42, 62));
     private readonly SolidColorBrush _pillUnplayedBg = new(Color.FromArgb(205, 38, 128, 92));
     private readonly SolidColorBrush _pillWhiteFg = new(Colors.White);
+    private SystemBackdrop? _backdrop;
+    private SolidColorBrush _cardBrush = new(Color.FromArgb(30, 255, 255, 255));
+    private SolidColorBrush _cardSubtleBrush = new(Color.FromArgb(18, 255, 255, 255));
     private CancellationTokenSource? _decodeCts;
     private int _renderGeneration;
     private bool _isPkMode;
@@ -179,13 +182,7 @@ public sealed partial class RandomPickDeckWindow : Window
         _scopeLabel = _options.ScopeLabel;
         _mainIsFiltered = _options.IsFiltered;
         _isFiltered = _options.IsFiltered;
-
-        try { SystemBackdrop = new DesktopAcrylicBackdrop(); }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException)
-        {
-            try { SystemBackdrop = new GlassUnderlay(); }
-            catch (Exception fallbackEx) when (fallbackEx is COMException or InvalidOperationException) { }
-        }
+        WindowMaterialHelper.Sync(this, Root, ref _backdrop);
 
         var owner = App.Current.MainWindow;
         var ownerHwnd = WindowNative.GetWindowHandle(owner);
@@ -218,19 +215,8 @@ public sealed partial class RandomPickDeckWindow : Window
         AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
     }
 
-    private void UpdateTitleBarCaptionColors()
-    {
-        try
-        {
-            var bar = AppWindow.TitleBar;
-            var ink = ThemeService.Brush("TextPrimaryBrush").Color;
-            bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
-            bar.ButtonForegroundColor = ink;
-            bar.ButtonHoverBackgroundColor = Color.FromArgb(34, ink.R, ink.G, ink.B);
-            bar.ButtonPressedBackgroundColor = Color.FromArgb(56, ink.R, ink.G, ink.B);
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-    }
+    private void UpdateTitleBarCaptionColors() =>
+        WindowMaterialHelper.ApplyTitleBarColors(this, ThemeService.Brush("TextPrimaryBrush").Color);
 
     private void ApplyLocalizedText()
     {
@@ -238,8 +224,9 @@ public sealed partial class RandomPickDeckWindow : Window
         DeckModeLabel.Text = UiText.Get("抽一批挑选");
         PkModeLabel.Text = UiText.Get("二选一 PK");
         BatchSizeLabel.Text = UiText.Get("每次抽");
-        UnplayedFirstLabel.Text = UiText.Get("冷门优先");
-        ToolTipService.SetToolTip(UnplayedFirstToggle, UiText.Get("优先抽取从未用过或很久没换上的壁纸（捞宝模式）。"));
+        UnplayedFirstLabel.Text = UiText.Get("未用优先");
+        ToolTipService.SetToolTip(UnplayedFirstToggle, UiText.Get("优先抽取尚未使用或较久未使用的壁纸。"));
+        ToolTipService.SetToolTip(CustomBatchSizeBox, UiText.Get("输入自定义数量（1–48），回车应用。"));
         PkSkipPairLabel.Text = UiText.Get("换一对 (S)");
         PkRestartLabel.Text = UiText.Get("重新开局 (R)");
         PkPlayAgainLabel.Text = UiText.Get("再来一局");
@@ -254,7 +241,13 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private void ApplyThemeResources()
     {
-        Root.RequestedTheme = ThemeService.Active.Mode;
+        var theme = ThemeService.Active;
+        WindowMaterialHelper.Sync(this, Root, ref _backdrop);
+        _cardBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: false);
+        _cardSubtleBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: true);
+        TopStripCard.Background = _cardBrush;
+        ModeSwitchCard.Background = _cardSubtleBrush;
+        PoolDrawerHost.Background = _cardBrush;
         UpdateTitleBarCaptionColors();
         UpdateToggleStyles();
         UpdateScopeButtonVisual();
@@ -321,6 +314,12 @@ public sealed partial class RandomPickDeckWindow : Window
             btn.Background = active ? selectionBrush : transparent;
             btn.BorderBrush = active ? primaryBrush : borderBrush;
             btn.Foreground = active ? primaryBrush : ThemeService.Brush("TextPrimaryBrush");
+        }
+        bool isCustom = !RandomPickDeckService.SupportedBatchSizes.Contains(_batchSize);
+        if (CustomBatchSizeBox is not null)
+        {
+            CustomBatchSizeBox.Text = isCustom ? _batchSize.ToString() : "";
+            CustomBatchSizeBox.BorderBrush = isCustom ? primaryBrush : borderBrush;
         }
     }
 
@@ -1311,6 +1310,40 @@ public sealed partial class RandomPickDeckWindow : Window
     private void BatchSizeButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not ToggleButton { Tag: string tag } || !int.TryParse(tag, out int nextSize)) return;
+        ApplyBatchSize(nextSize);
+    }
+
+    private void CustomBatchSizeBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            e.Handled = true;
+            CommitCustomBatchSize();
+        }
+    }
+
+    private void CustomBatchSizeBox_LostFocus(object sender, RoutedEventArgs e) => CommitCustomBatchSize();
+
+    private void CommitCustomBatchSize()
+    {
+        string raw = CustomBatchSizeBox.Text?.Trim() ?? "";
+        if (raw.Length == 0)
+        {
+            UpdateBatchSizeButtons();
+            return;
+        }
+        if (int.TryParse(raw, out int parsed) && parsed >= RandomPickDeckService.MinBatchSize)
+        {
+            ApplyBatchSize(parsed);
+        }
+        else
+        {
+            UpdateBatchSizeButtons();
+        }
+    }
+
+    private void ApplyBatchSize(int nextSize)
+    {
         int normalized = RandomPickDeckService.NormalizeBatchSize(nextSize);
         if (normalized == _batchSize)
         {

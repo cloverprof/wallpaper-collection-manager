@@ -98,7 +98,7 @@ public sealed partial class MainPage
             var body = new StackPanel { Spacing = 10 };
             body.Children.Add(new TextBlock
             {
-                Text = UiText.Get("使用内置离线 TinyCLIP 模型为缺少景色标签的壁纸生成初步景色建议。绝不覆盖你的手动标签或已有词典/社区分类，应用前可预览并支持快照回滚。模型在空闲 18 秒后自动释放内存。"),
+                Text = UiText.Get("使用本地离线 TinyCLIP 模型为缺少景色标签的壁纸生成建议，不覆盖手动标签或已有分类。"),
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 12,
                 Foreground = ThemeService.Brush("TextSecondaryBrush")

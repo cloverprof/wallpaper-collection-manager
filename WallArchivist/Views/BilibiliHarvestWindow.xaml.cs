@@ -99,6 +99,10 @@ public sealed partial class BilibiliHarvestWindow : Window
     private readonly CancellationTokenSource _windowCts = new();
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
     private readonly Dictionary<Color, (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg)> _accentBrushes = new();
+    private SystemBackdrop? _backdrop;
+    private SolidColorBrush _cardBrush = new(Color.FromArgb(30, 255, 255, 255));
+    private SolidColorBrush _cardSubtleBrush = new(Color.FromArgb(18, 255, 255, 255));
+    private int _visibleHistoryLimit = 200;
     private bool _isScanning;
     private bool _isExecuting;
     private bool _isClosed;
@@ -139,14 +143,8 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private void ConfigureWindowChrome()
     {
-        Title = UiText.Get("B 站壁纸收割助手");
-
-        try { SystemBackdrop = new DesktopAcrylicBackdrop(); }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException)
-        {
-            try { SystemBackdrop = new GlassUnderlay(); }
-            catch (Exception fallbackEx) when (fallbackEx is COMException or InvalidOperationException) { }
-        }
+        Title = UiText.Get("B 站收藏导入");
+        WindowMaterialHelper.Sync(this, Root, ref _backdrop);
 
         var owner = App.Current.MainWindow;
         var ownerHwnd = WindowNative.GetWindowHandle(owner);
@@ -178,19 +176,8 @@ public sealed partial class BilibiliHarvestWindow : Window
         AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
     }
 
-    private void UpdateTitleBarCaptionColors()
-    {
-        try
-        {
-            var bar = AppWindow.TitleBar;
-            var ink = ThemeService.Brush("TextPrimaryBrush").Color;
-            bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
-            bar.ButtonForegroundColor = ink;
-            bar.ButtonHoverBackgroundColor = Color.FromArgb(34, ink.R, ink.G, ink.B);
-            bar.ButtonPressedBackgroundColor = Color.FromArgb(56, ink.R, ink.G, ink.B);
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-    }
+    private void UpdateTitleBarCaptionColors() =>
+        WindowMaterialHelper.ApplyTitleBarColors(this, ThemeService.Brush("TextPrimaryBrush").Color);
 
     private void InitializeFilterPresets()
     {
@@ -209,21 +196,24 @@ public sealed partial class BilibiliHarvestWindow : Window
 
             SizeCapCombo.ItemsSource = new[]
             {
-                new SizePreset(null, UiText.Get("不限体积")),
-                new SizePreset(50L * 1024 * 1024, "≤ 50 MB"),
-                new SizePreset(150L * 1024 * 1024, "≤ 150 MB"),
-                new SizePreset(500L * 1024 * 1024, "≤ 500 MB"),
-                new SizePreset(1024L * 1024 * 1024, "≤ 1 GB")
+                new SizePreset(null, UiText.Get("不限")),
+                new SizePreset(50L * 1024 * 1024, "50 MB"),
+                new SizePreset(100L * 1024 * 1024, "100 MB"),
+                new SizePreset(200L * 1024 * 1024, "200 MB"),
+                new SizePreset(500L * 1024 * 1024, "500 MB"),
+                new SizePreset(1024L * 1024 * 1024, "1 GB")
             };
             SizeCapCombo.SelectedIndex = 0;
 
             MaxScanCombo.ItemsSource = new[]
             {
-                new MaxScanPreset(50, "50"),
+                new MaxScanPreset(0, UiText.Get("不限")),
                 new MaxScanPreset(100, "100"),
-                new MaxScanPreset(200, "200")
+                new MaxScanPreset(300, "300"),
+                new MaxScanPreset(500, "500"),
+                new MaxScanPreset(1000, "1000")
             };
-            MaxScanCombo.SelectedIndex = 2;
+            MaxScanCombo.SelectedIndex = 0;
         }
         finally
         {
@@ -233,56 +223,74 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private void ApplyLocalizedText()
     {
-        WindowTitleText.Text = UiText.Get("B 站壁纸收割助手");
-        SafeModeBadgeText.Text = UiText.Get("只读干跑安全模式");
+        WindowTitleText.Text = UiText.Get("B 站收藏导入");
 
-        BuiltInModeLabel.Text = UiText.Get("内置直连扫 B 站（零门槛）");
-        AiBridgeModeLabel.Text = UiText.Get("AI 浏览器联动模式（极客）");
+        BuiltInModeLabel.Text = UiText.Get("扫码导入");
+        AiBridgeModeLabel.Text = UiText.Get("JSON 导入");
 
         FilterTypeLabel.Text = UiText.Get("类型");
         FilterSizeLabel.Text = UiText.Get("体积");
         MaxScanLabel.Text = UiText.Get("上限");
-        CoverOcrCheck.Content = UiText.Get("封面 OCR 兜底");
-        ToolTipService.SetToolTip(CoverOcrCheck, UiText.Get("当标题匹配较弱时，尝试识别视频封面上的工坊 ID 或文字。"));
+        CoverOcrCheck.Content = UiText.Get("识别封面文字");
+        ToolTipService.SetToolTip(CoverOcrCheck, UiText.Get("标题无匹配时，识别封面中的工坊 ID 或文字。"));
+        ToolTipService.SetToolTip(SizeCapCombo, UiText.Get("可选择预设或直接输入 MB 数值，0 或留空为不限。"));
+        ToolTipService.SetToolTip(MaxScanCombo, UiText.Get("可选择预设或直接输入扫描数量，0 或留空为不限。"));
 
         QrLoginHeading.Text = UiText.Get("使用 B 站手机客户端扫码登录");
-        QrStatusText.Text = UiText.Get("正在生成官方登录二维码…");
-        QrPrivacyHint.Text = UiText.Get("仅调用 B 站官方网页扫码接口，凭证通过 Windows DPAPI 加密存放在本地，绝不读取浏览器 Cookie 或密码。");
+        QrStatusText.Text = UiText.Get("正在生成登录二维码…");
+        QrPrivacyHint.Text = UiText.Get("登录凭证仅加密保存在本地。");
         RefreshQrLabel.Text = UiText.Get("刷新二维码");
 
-        SourceSelectionHint.Text = UiText.Get("勾选要扫描的来源，扫描阶段完全只读，不会删除任何 B 站视频。");
+        SourceSelectionHint.Text = UiText.Get("选择要扫描的来源，扫描不会修改收藏内容。");
         RefreshSourcesLabel.Text = UiText.Get("刷新列表");
         LogoutLabel.Text = UiText.Get("退出登录");
-        StartScanLabel.Text = UiText.Get("开始只读扫描分析（不会删任何视频）");
+        StartScanLabel.Text = UiText.Get("开始扫描");
 
-        AiStep1Title.Text = UiText.Get("① 复制 AI 协作提示词");
-        AiStep1Desc.Text = UiText.Get("教任意浏览器 AI 逐条读简介与置顶评论、识别网盘假分享并输出标准 JSON。");
-        CopyAiPromptLabel.Text = UiText.Get("复制 AI 浏览器协作提示词");
+        AiStep1Title.Text = UiText.Get("1. 复制提示词");
+        AiStep1Desc.Text = UiText.Get("供外部浏览器或 AI 读取简介与置顶评论并输出标准 JSON。");
+        CopyAiPromptLabel.Text = UiText.Get("复制提示词");
 
-        AiStep2Title.Text = UiText.Get("② 导出待扫清单 JSON");
-        AiStep2Desc.Text = UiText.Get("把待复核/未匹配视频（或当前已读列表）导出为本地 JSON 交给 AI 精查。");
-        ExportPendingJsonLabel.Text = UiText.Get("导出待扫清单 JSON");
+        AiStep2Title.Text = UiText.Get("2. 导出待分析清单");
+        AiStep2Desc.Text = UiText.Get("将待确认或未匹配视频导出为 JSON 文件。");
+        ExportPendingJsonLabel.Text = UiText.Get("导出 JSON");
 
-        AiStep3Title.Text = UiText.Get("③ 导入 AI 分析结果");
-        AiStep3Desc.Text = UiText.Get("将 AI 输出的 JSON 粘贴导入，自动走同一套封面视觉校验与订阅清理流程。");
+        AiStep3Title.Text = UiText.Get("3. 导入分析结果");
+        AiStep3Desc.Text = UiText.Get("导入 JSON 后执行相同的封面比对与筛选。");
         ImportAiClipboardLabel.Text = UiText.Get("从剪贴板导入");
-        ToolTipService.SetToolTip(ImportAiFileButton, UiText.Get("从本地 JSON 文件导入 AI 分析结果…"));
+        ToolTipService.SetToolTip(ImportAiFileButton, UiText.Get("从 JSON 文件导入…"));
 
-        CancelScanLabel.Text = UiText.Get("取消扫描");
-        ExportReportLabel.Text = UiText.Get("仅导出分析报告 (干跑验证)");
-        ExecuteActionsLabel.Text = UiText.Get("一键执行：订阅并清理已勾选视频");
+        CancelScanLabel.Text = UiText.Get("取消");
+        ExportReportLabel.Text = UiText.Get("导出报告");
+        ExecuteActionsLabel.Text = UiText.Get("订阅并清理所选");
 
         AutomationProperties.SetName(BuiltInModeButton, BuiltInModeLabel.Text);
         AutomationProperties.SetName(AiBridgeModeButton, AiBridgeModeLabel.Text);
-        AutomationProperties.SetName(ImportAiFileButton, UiText.Get("从文件导入 AI JSON"));
+        AutomationProperties.SetName(ImportAiFileButton, UiText.Get("从文件导入 JSON"));
     }
 
     private void ApplyThemeResources()
     {
-        Root.RequestedTheme = ThemeService.Active.Mode;
+        var theme = ThemeService.Active;
+        WindowMaterialHelper.Sync(this, Root, ref _backdrop);
+        _cardBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: false);
+        _cardSubtleBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: true);
+
+        TopPanelCard.Background = _cardBrush;
+        ModeSwitchContainer.Background = _cardSubtleBrush;
+        QrLoginCard.Background = _cardSubtleBrush;
+        AiStep1Card.Background = _cardSubtleBrush;
+        AiStep2Card.Background = _cardSubtleBrush;
+        AiStep3Card.Background = _cardSubtleBrush;
+        ProgressBanner.Background = _cardBrush;
+        SummaryBanner.Background = _cardBrush;
+        TabContextBar.Background = _cardSubtleBrush;
+        FooterCard.Background = _cardBrush;
+
         UpdateTitleBarCaptionColors();
         UpdateModeVisuals();
         UpdateTabVisuals();
+        if (_coordinator.Items.Count > 0 || _activeTab == HarvestTab.History)
+            RenderActiveTab();
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -331,10 +339,86 @@ public sealed partial class BilibiliHarvestWindow : Window
         UpdateModeVisuals();
     }
 
+    private long? ResolveSizeCapBytes()
+    {
+        string raw = SizeCapCombo.Text?.Trim() ?? "";
+        if (TryParseSizeCapText(raw, out long? parsed))
+            return parsed;
+        if (SizeCapCombo.SelectedItem is SizePreset preset)
+            return preset.MaxBytes;
+        return null;
+    }
+
+    private int ResolveMaxScanCount()
+    {
+        string raw = MaxScanCombo.Text?.Trim() ?? "";
+        if (TryParseMaxScanText(raw, out int parsed))
+            return parsed;
+        if (MaxScanCombo.SelectedItem is MaxScanPreset preset)
+            return preset.Count;
+        return 0;
+    }
+
+    private static bool TryParseMaxScanText(string raw, out int count)
+    {
+        count = 0;
+        if (string.IsNullOrWhiteSpace(raw)
+            || string.Equals(raw, "不限", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(raw, "Unlimited", StringComparison.OrdinalIgnoreCase))
+        {
+            count = 0;
+            return true;
+        }
+        if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int val) && val >= 0)
+        {
+            count = val;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryParseSizeCapText(string raw, out long? maxBytes)
+    {
+        maxBytes = null;
+        if (string.IsNullOrWhiteSpace(raw)
+            || string.Equals(raw, "0", StringComparison.Ordinal)
+            || string.Equals(raw, "不限", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(raw, "不限体积", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(raw, "Unlimited", StringComparison.OrdinalIgnoreCase))
+        {
+            maxBytes = null;
+            return true;
+        }
+
+        string cleaned = raw.Replace("≤", "", StringComparison.Ordinal).Replace("<=", "", StringComparison.Ordinal).Trim();
+        double multiplier = 1024d * 1024d; // Default custom number unit: MB
+        if (cleaned.EndsWith("GB", StringComparison.OrdinalIgnoreCase))
+        {
+            multiplier = 1024d * 1024d * 1024d;
+            cleaned = cleaned[..^2].Trim();
+        }
+        else if (cleaned.EndsWith("MB", StringComparison.OrdinalIgnoreCase))
+        {
+            cleaned = cleaned[..^2].Trim();
+        }
+        else if (cleaned.EndsWith("KB", StringComparison.OrdinalIgnoreCase))
+        {
+            multiplier = 1024d;
+            cleaned = cleaned[..^2].Trim();
+        }
+
+        if (double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out double num) && num >= 0)
+        {
+            maxBytes = num == 0 ? null : (long)Math.Round(num * multiplier);
+            return true;
+        }
+        return false;
+    }
+
     private WorkshopCandidateFilter BuildActiveCandidateFilter()
     {
         var type = (TypeFilterCombo.SelectedItem as TypePreset)?.Tag;
-        var maxBytes = (SizeCapCombo.SelectedItem as SizePreset)?.MaxBytes;
+        var maxBytes = ResolveSizeCapBytes();
         HashSet<string>? types = string.IsNullOrWhiteSpace(type)
             ? null
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase) { type };
@@ -343,7 +427,7 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private BilibiliHarvestOptions BuildHarvestOptions(bool isDryRun = true)
     {
-        int maxScan = (MaxScanCombo.SelectedItem as MaxScanPreset)?.Count ?? 200;
+        int maxScan = ResolveMaxScanCount();
         return new BilibiliHarvestOptions(
             IsDryRun: isDryRun,
             FetchDetailsAndPinnedComments: true,
@@ -358,6 +442,43 @@ public sealed partial class BilibiliHarvestWindow : Window
     private void FilterPreset_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressFilterEvents || _isClosed) return;
+        ApplyActiveCandidateFilter();
+    }
+
+    private void SizeCapCombo_TextSubmitted(ComboBox sender, ComboBoxTextSubmittedEventArgs args)
+    {
+        if (_isClosed) return;
+        if (!TryParseSizeCapText(args.Text?.Trim() ?? "", out long? maxBytes))
+        {
+            args.Handled = true;
+            return;
+        }
+        sender.Text = maxBytes is null ? UiText.Get("不限") : FormatSizeCapLabel(maxBytes.Value);
+        args.Handled = true;
+        ApplyActiveCandidateFilter();
+    }
+
+    private void MaxScanCombo_TextSubmitted(ComboBox sender, ComboBoxTextSubmittedEventArgs args)
+    {
+        if (_isClosed) return;
+        if (!TryParseMaxScanText(args.Text?.Trim() ?? "", out int count))
+        {
+            args.Handled = true;
+            return;
+        }
+        sender.Text = count <= 0 ? UiText.Get("不限") : count.ToString(CultureInfo.InvariantCulture);
+        args.Handled = true;
+    }
+
+    private static string FormatSizeCapLabel(long bytes)
+    {
+        if (bytes >= 1024L * 1024 * 1024 && bytes % (1024L * 1024 * 1024) == 0)
+            return $"{bytes / (1024L * 1024 * 1024)} GB";
+        return $"{Math.Max(1L, (long)Math.Round(bytes / (1024d * 1024d)))} MB";
+    }
+
+    private void ApplyActiveCandidateFilter()
+    {
         _coordinator.SetCandidateFilter(BuildActiveCandidateFilter());
         UpdateSummaryAndFooter();
         if (_activeTab != HarvestTab.History && _coordinator.Items.Count > 0)
@@ -542,7 +663,6 @@ public sealed partial class BilibiliHarvestWindow : Window
         LoggedInSourcePanel.Visibility = Visibility.Visible;
         AccountNicknameText.Text = string.IsNullOrWhiteSpace(info.Nickname) ? "Bilibili" : info.Nickname;
         AccountUidText.Text = $"UID {info.Mid}";
-        SafeModeBadgeText.Text = UiText.Format($"已登录：{AccountNicknameText.Text}");
 
         _ = LoadAccountAvatarAsync(info.AvatarUrl);
         await LoadSourcesAsync();
@@ -588,7 +708,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             _folders = await _apiClient.GetFavoriteFoldersAsync(_account.Mid, _windowCts.Token);
             if (_isClosed) return;
             BuildSourceChecklist();
-            SourceSelectionHint.Text = UiText.Get("勾选要扫描的来源，扫描阶段完全只读，不会删除任何 B 站视频。");
+            SourceSelectionHint.Text = UiText.Get("选择要扫描的来源，扫描不会修改收藏内容。");
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -658,7 +778,6 @@ public sealed partial class BilibiliHarvestWindow : Window
         AccountAvatarImage.Source = null;
         LoggedInSourcePanel.Visibility = Visibility.Collapsed;
         QrLoginCard.Visibility = Visibility.Visible;
-        SafeModeBadgeText.Text = UiText.Get("只读干跑安全模式");
         _ = RefreshQrCodeAsync();
     }
 
@@ -748,7 +867,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         _scanCts = new CancellationTokenSource();
         _isScanning = true;
         ProgressBanner.Visibility = Visibility.Visible;
-        ProgressStatusText.Text = UiText.Get("正在准备只读扫描…");
+        ProgressStatusText.Text = UiText.Get("正在准备扫描…");
         ScanProgressBar.IsIndeterminate = true;
         StartScanButton.IsEnabled = false;
         ImportAiClipboardButton.IsEnabled = false;
@@ -789,7 +908,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         UiSoundService.Shared.Play(UiSoundCue.Confirm);
         string prompt = BilibiliAiBridge.GenerateAiAgentPrompt();
         CopyTextToClipboard(prompt);
-        _options.ShowToast(UiText.Get("已复制提示词"), UiText.Get("可直接粘贴给任意浏览器 AI 助手进行分析。"));
+        _options.ShowToast(UiText.Get("已复制提示词"), UiText.Get("可粘贴给外部浏览器或 AI 工具。"));
     }
 
     private async void ExportPendingJsonButton_Click(object sender, RoutedEventArgs e)
@@ -801,7 +920,7 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         if (pending.Count == 0)
         {
-            _options.ShowToast(UiText.Get("暂无可导出视频"), UiText.Get("请先在「内置直连模式」做一次扫描，或直接复制提示词让 AI 浏览页面。"));
+            _options.ShowToast(UiText.Get("暂无可导出视频"), UiText.Get("请先在「扫码导入」执行扫描。"));
             return;
         }
 
@@ -911,7 +1030,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         string report = _coordinator.ExportAnalysisReportJson(isDryRunOverride: true);
         string? saved = await SaveJsonWithPickerAsync($"bilibili-dryrun-report-{DateTime.Now:yyyyMMdd-HHmm}.json", report);
         if (saved is not null && !_isClosed)
-            _options.ShowToast(UiText.Get("已导出干跑报告"), Path.GetFileName(saved));
+            _options.ShowToast(UiText.Get("已导出报告"), Path.GetFileName(saved));
     }
 
     private async void ExecuteActionsButton_Click(object sender, RoutedEventArgs e)
@@ -945,14 +1064,14 @@ public sealed partial class BilibiliHarvestWindow : Window
         {
             dialogBody.Children.Add(new TextBlock
             {
-                Text = UiText.Format($"其中包含你手动勾选的：已入库视频 {ownedCleanCount} 条，疑似网盘假分享 {fakeCleanCount} 条。"),
+                Text = UiText.Format($"其中包含已勾选的：已入库视频 {ownedCleanCount} 条，非工坊来源 {fakeCleanCount} 条。"),
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = new SolidColorBrush(Color.FromArgb(255, 217, 119, 6))
             });
         }
         dialogBody.Children.Add(new TextBlock
         {
-            Text = UiText.Format($"其余 {keptCount} 条普通/未确认视频绝不会被删除。所有被移出视频均记录在「清理历史」页，随时可点击 BV 链接找回。"),
+            Text = UiText.Format($"其余 {keptCount} 条视频保持不变。已移出的视频记录在「清理历史」中。"),
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
             Foreground = ThemeService.Brush("TextSecondaryBrush")
@@ -961,7 +1080,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         var confirm = new ContentDialog
         {
             XamlRoot = Root.XamlRoot,
-            Title = UiText.Get("确认执行订阅与安全清理"),
+            Title = UiText.Get("确认订阅并清理"),
             Content = dialogBody,
             PrimaryButtonText = UiText.Get("确认执行"),
             CloseButtonText = UiText.Get("取消"),
@@ -974,7 +1093,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _isExecuting = true;
         ProgressBanner.Visibility = Visibility.Visible;
-        ProgressStatusText.Text = UiText.Get("正在执行 Steam 订阅与安全清理…");
+        ProgressStatusText.Text = UiText.Get("正在订阅并清理所选视频…");
         ExecuteActionsButton.IsEnabled = false;
         ExportReportButton.IsEnabled = false;
         CancelScanButton.IsEnabled = false;

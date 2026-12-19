@@ -14,7 +14,7 @@ public sealed partial class MainPage
         var statsItem = new MenuFlyoutItem { Text = UiText.Get("使用统计与最爱看板…"), Icon = new FontIcon { Glyph = "\uE9D9" } };
         statsItem.Click += (_, _) => OpenUsageStatsWindow(UsageStatsTab.Overview);
         menu.Items.Add(statsItem);
-        var vaultItem = new MenuFlyoutItem { Text = UiText.Get("数据保险箱与迁移…"), Icon = new FontIcon { Glyph = "\uE72E" } };
+        var vaultItem = new MenuFlyoutItem { Text = UiText.Get("数据备份与迁移…"), Icon = new FontIcon { Glyph = "\uE72E" } };
         vaultItem.Click += (_, _) => OpenUsageStatsWindow(UsageStatsTab.Vault);
         menu.Items.Add(vaultItem);
         var guideItem = new MenuFlyoutItem { Text = UiText.Get("新手引导与功能指南…") };

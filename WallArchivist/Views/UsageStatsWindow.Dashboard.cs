@@ -55,9 +55,9 @@ internal sealed partial class UsageStatsWindow
 
         var unusedCard = BuildKpiCard(
             "\uE734",
-            UiText.Get("从未挂过（压箱底）"),
+            UiText.Get("尚未使用"),
             UiText.Format($"{ins.NeverUsedCount:N0} 张"),
-            ins.NeverUsedCount > 0 ? UiText.Get("点击去挖掘冷门宝藏") : UiText.Get("全库已全部体验！"),
+            ins.NeverUsedCount > 0 ? UiText.Get("查看列表") : UiText.Get("已全部使用"),
             ins.NeverUsedCount > 0 ? _warningBrush : _successBrush);
         if (ins.NeverUsedCount > 0)
         {
@@ -623,15 +623,15 @@ internal sealed partial class UsageStatsWindow
     {
         if (_insights is not { } ins)
         {
-            _contentHost.Children.Add(BuildEmptyState("\uE734", UiText.Get("暂无冷门宝藏数据"),
-                UiText.Get("加载壁纸库后可在此发现从未挂过的壁纸。")));
+            _contentHost.Children.Add(BuildEmptyState("\uE734", UiText.Get("暂无数据"),
+                UiText.Get("加载壁纸库后可在此查看尚未使用过的壁纸。")));
             return;
         }
 
         if (ins.NeverUsedWallpapers.Count == 0)
         {
-            _contentHost.Children.Add(BuildEmptyState("\uE735", UiText.Get("全库已全部体验！"),
-                UiText.Get("你的壁纸库里每一张都至少陪伴过你一次，真是一位用心的收藏家。")));
+            _contentHost.Children.Add(BuildEmptyState("\uE735", UiText.Get("已全部使用"),
+                UiText.Get("当前壁纸库中的每一张壁纸均有使用记录。")));
             return;
         }
 
@@ -649,14 +649,14 @@ internal sealed partial class UsageStatsWindow
             {
                 new TextBlock
                 {
-                    Text = UiText.Format($"发现 {ins.NeverUsedWallpapers.Count:N0} 张从未挂过的冷门宝藏"),
+                    Text = UiText.Format($"尚未使用：{ins.NeverUsedWallpapers.Count:N0} 张"),
                     FontSize = 14.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = _textPrimaryBrush
                 },
                 new TextBlock
                 {
-                    Text = UiText.Get("挑一张试试，给压箱底的壁纸一次登场机会。"),
+                    Text = UiText.Get("暂无使用记录的壁纸。"),
                     FontSize = 11.5,
                     Foreground = _textSecondaryBrush
                 }
@@ -678,7 +678,7 @@ internal sealed partial class UsageStatsWindow
                 Children =
                 {
                     new FontIcon { Glyph = "\uE8B1", FontSize = 13, Foreground = _accentBrush },
-                    new TextBlock { Text = UiText.Get("随机体验一张"), FontSize = 12.5, FontWeight = FontWeights.Medium }
+                    new TextBlock { Text = UiText.Get("随机切换"), FontSize = 12.5, FontWeight = FontWeights.Medium }
                 }
             }
         };
@@ -688,7 +688,7 @@ internal sealed partial class UsageStatsWindow
             var pick = ins.NeverUsedWallpapers[_random.Next(ins.NeverUsedWallpapers.Count)];
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             _options.ApplyWallpaper(pick, -1);
-            _options.NotifyToast?.Invoke(UiText.Get("已切换冷门宝藏"), pick.DisplayName);
+            _options.NotifyToast?.Invoke(UiText.Get("已切换壁纸"), pick.DisplayName);
         };
         Grid.SetColumn(randomBtn, 1);
         header.Children.Add(randomBtn);

@@ -26,7 +26,7 @@ public sealed partial class MainPage
             Text = UiText.Get("使用统计与最爱看板…"),
             Icon = new FontIcon { Glyph = "\uE9D9" }
         };
-        ToolTipService.SetToolTip(statsItem, UiText.Get("查看亮屏陪伴时长、严格挂图跨度、最爱排行、作品/角色偏好与冷门宝藏。"));
+        ToolTipService.SetToolTip(statsItem, UiText.Get("查看使用时长、排行、作品与角色统计。"));
         statsItem.Click += (_, _) => OpenUsageStatsWindow(UsageStatsTab.Overview);
 
         flyout.Items.Insert(0, statsItem);
@@ -34,10 +34,10 @@ public sealed partial class MainPage
 
         var vaultItem = new MenuFlyoutItem
         {
-            Text = UiText.Get("个人数据保险箱与跨机迁移…"),
+            Text = UiText.Get("数据备份与迁移…"),
             Icon = new FontIcon { Glyph = "\uE72E" }
         };
-        ToolTipService.SetToolTip(vaultItem, UiText.Get("管理三层防丢备份：本地自动守护、一键导出/智能合并迁移包与云盘同步目录。"));
+        ToolTipService.SetToolTip(vaultItem, UiText.Get("管理自动备份、导入导出备份包与外部同步目录。"));
         vaultItem.Click += (_, _) => OpenUsageStatsWindow(UsageStatsTab.Vault);
 
         MenuFlyoutSubItem? backupSubmenu = flyout.Items

@@ -57,8 +57,8 @@ public sealed partial class MainPage
                 {
                     UpdateUI();
                     ShowToastNotification(
-                        UiText.Get("B 站壁纸收割完成"),
-                        UiText.Get("已触发 Steam 下载并刷新本地壁纸库与分类建议。"));
+                        UiText.Get("B 站收藏导入完成"),
+                        UiText.Get("已触发 Steam 下载并刷新壁纸库。"));
                 });
             },
             ShowToast = (title, body) => DispatcherQueue.TryEnqueue(() => ShowToastNotification(title, body))

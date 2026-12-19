@@ -62,8 +62,14 @@ internal static class RandomPickDeckChecks
                 $"Deck draw of {size} assigns contiguous slot indices");
         }
 
-        check(RandomPickDeckService.NormalizeBatchSize(5) == RandomPickDeckService.DefaultBatchSize,
-            "Unsupported batch size falls back to default 6");
+        check(RandomPickDeckService.NormalizeBatchSize(0) == RandomPickDeckService.DefaultBatchSize,
+            "Zero batch size falls back to default 6");
+        check(RandomPickDeckService.NormalizeBatchSize(5) == 5,
+            "Custom batch size 5 is preserved");
+        check(RandomPickDeckService.NormalizeBatchSize(24) == 24,
+            "Custom batch size 24 is preserved");
+        check(RandomPickDeckService.NormalizeBatchSize(999) == RandomPickDeckService.MaxBatchSize,
+            "Oversized batch size clamps cleanly to MaxBatchSize");
         check(RandomPickDeckService.NormalizeBatchSize(9) == 9,
             "Supported batch size 9 is preserved");
     }

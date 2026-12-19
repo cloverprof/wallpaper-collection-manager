@@ -41,7 +41,7 @@ public sealed partial class MainPage
             _cachedLatestRelease = release;
             ShowToastNotification(
                 UiText.Format($"发现新版本 {release.TagName}"),
-                UiText.Get("可在「设置 → 检查更新」一键无损更新或通过夸克网盘下载。"));
+                UiText.Get("可在「设置 → 检查更新」下载更新。"));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -164,7 +164,7 @@ public sealed partial class MainPage
 
             var oneClickUpdateBtn = new Button
             {
-                Content = UiText.Get("一键无损更新"),
+                Content = UiText.Get("下载并更新"),
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
             if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? accentStyle) && accentStyle is Style style)
@@ -226,7 +226,7 @@ public sealed partial class MainPage
             });
             body.Children.Add(new TextBlock
             {
-                Text = UiText.Get("诊断报告仅包含版本号、系统、显示器分辨率/DPI、组件状态、壁纸数量与最近崩溃日志尾部；自动隐藏用户名与个人路径，绝不包含壁纸标题或隐私标签。"),
+                Text = UiText.Get("包含版本、系统、显示器信息、壁纸数量与最近错误日志；已移除个人路径与壁纸标题。"),
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = ThemeService.Brush("TextSecondaryBrush")

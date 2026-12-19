@@ -87,6 +87,7 @@ public sealed partial class ThemeCropperDialog : Window
     private bool _drawArmed;
     private nint _owner;
     private bool _finished;
+    private SystemBackdrop? _backdrop;
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
@@ -103,7 +104,8 @@ public sealed partial class ThemeCropperDialog : Window
         _request = request;
         InitializeComponent();
         var themes = ThemeService.Active;
-        Root.RequestedTheme = themes.Mode;
+        ApplyWindowMaterial(themes);
+        themes.ThemeChanged += OnThemeChanged;
         Title = UiText.Get("调整主题取景");
         TitleText.Text = Title;
         SourceText.Text = request.SourceLabel ?? "";
@@ -162,6 +164,7 @@ public sealed partial class ThemeCropperDialog : Window
         Root.Loaded += (_, _) => Stage.Focus(FocusState.Programmatic);
         Closed += (_, _) =>
         {
+            ThemeService.Active.ThemeChanged -= OnThemeChanged;
             _result.TrySetResult(null);
             RestoreOwner();
             Stage.ReleaseCursor();
@@ -249,6 +252,26 @@ public sealed partial class ThemeCropperDialog : Window
 
     private ThemeCropResult BuildResult() =>
         new(CurrentFraming(BannerIndex), CurrentFraming(RailIndex), _isAuto[BannerIndex], _isAuto[RailIndex]);
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        if (_finished) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_finished) return;
+            var themes = ThemeService.Active;
+            ApplyWindowMaterial(themes);
+            PaintMocks(themes);
+        });
+    }
+
+    private void ApplyWindowMaterial(ThemeService themes)
+    {
+        WindowMaterialHelper.Sync(this, Root, ref _backdrop);
+        TargetSwitchCard.Background = WindowMaterialHelper.CreateCardBrush(themes, subtle: true);
+        AutoChip.Background = WindowMaterialHelper.CreateCardBrush(themes, subtle: true);
+        WindowMaterialHelper.ApplyTitleBarColors(this, ThemeService.Brush("TextPrimaryBrush").Color);
+    }
 
     private void PaintMocks(ThemeService themes)
     {
