@@ -33,6 +33,58 @@ internal sealed record LocalVisualScanReport(
 
 public partial class MainViewModel
 {
+    internal int VisualStyleIndexedCount => _visualStyleIndex.Count;
+
+    internal Task<(int TotalWithPreview, int AlreadyIndexed, int PendingCount)> CountVisualVibeStatusAsync()
+    {
+        // Snapshot UI-owned _wallpapers on the calling thread before touching disk stamps in Task.Run.
+        var candidates = CollectVisualVibeCandidates();
+        bool requireSemantic = VisualVibeClassifier.Shared.IsSemanticAvailable;
+        return Task.Run(() => VisualVibeScanner.CountScanStatus(candidates, _visualStyleIndex, requireSemantic));
+    }
+
+    internal async Task<VisualVibeScanReport> ScanVisualVibeAsync(
+        bool forceRescan,
+        IProgress<VisualVibeScanProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        var candidates = CollectVisualVibeCandidates();
+
+        var report = await Task.Run(() => VisualVibeScanner.ScanAsync(
+            candidates,
+            _visualStyleIndex,
+            VisualVibeClassifier.Shared,
+            (previewPath, _) => DecodePreviewForVisualScanAsync(previewPath),
+            forceRescan,
+            progress,
+            cancellationToken), cancellationToken);
+
+        if (report.ScannedCount > 0 || forceRescan)
+        {
+            await WithClassificationUpdateAsync(async () =>
+            {
+                await RebuildClassificationAsync(_classificationRules, _workshopCache);
+                FilterWallpapers(forceNotify: true);
+            });
+        }
+
+        return report;
+    }
+
+    private List<VisualVibeCandidate> CollectVisualVibeCandidates()
+    {
+        var candidates = new List<VisualVibeCandidate>(_wallpapers.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var wp in _wallpapers)
+        {
+            string? key = VisualStyleIndex.KeyOf(wp);
+            if (string.IsNullOrWhiteSpace(key) || !seen.Add(key)) continue;
+            if (string.IsNullOrWhiteSpace(wp.PreviewPath)) continue;
+            candidates.Add(new VisualVibeCandidate(key, wp.PreviewPath));
+        }
+        return candidates;
+    }
+
     internal LocalVisualCandidateCounts CountLocalVisualCandidates()
     {
         int unclassified = 0, allMissing = 0, filteredMissing = 0;

@@ -23,18 +23,28 @@ public sealed partial class MainPage
         ToolTipService.SetToolTip(item, UiText.Get("使用内置离线视觉模型为缺少景色标签的壁纸补充景色建议，不覆盖手动和已有词典分类。"));
         item.Click += async (_, _) => await OpenLocalVisualPreClassifyDialogAsync();
 
+        var vibeItem = new MenuFlyoutItem
+        {
+            Text = UiText.Get("扫描视觉色调与氛围…"),
+            Icon = new FontIcon { Glyph = "\uE790" }
+        };
+        ToolTipService.SetToolTip(vibeItem, UiText.Get("离线分析全库壁纸的主色调、明暗度、画面繁简、情绪氛围与场面画风（增量跳过已扫描项，不修改分类规则）。"));
+        vibeItem.Click += async (_, _) => await OpenVisualVibeScanDialogAsync();
+
         // Insert right inside the AI & Rules submenu (or at top of the flyout if not found).
         MenuFlyoutSubItem? aiSubmenu = flyout.Items
             .OfType<MenuFlyoutSubItem>()
             .FirstOrDefault(s => string.Equals(s.Text, UiText.Get("AI 分类与规则"), StringComparison.Ordinal));
         if (aiSubmenu is not null)
         {
-            aiSubmenu.Items.Insert(0, item);
-            aiSubmenu.Items.Insert(1, new MenuFlyoutSeparator());
+            aiSubmenu.Items.Insert(0, vibeItem);
+            aiSubmenu.Items.Insert(1, item);
+            aiSubmenu.Items.Insert(2, new MenuFlyoutSeparator());
         }
         else
         {
-            flyout.Items.Insert(Math.Min(4, flyout.Items.Count), item);
+            flyout.Items.Insert(Math.Min(4, flyout.Items.Count), vibeItem);
+            flyout.Items.Insert(Math.Min(5, flyout.Items.Count), item);
         }
     }
 
@@ -344,5 +354,173 @@ public sealed partial class MainPage
         var decision = await ViewModel.ApplyLocalVisualSuggestionsAsync(filtered);
         UpdateUI();
         ShowClassificationNotice(UiText.Format($"已为 {decision.IncludedCount:N0} 张壁纸补充离线视觉景色标签（保留已有与手动标签；可在「规则与数据 → 备份 → 回滚快照」一键撤销）。"));
+    }
+
+    private bool IsVisualVibeEmptyPromptNeeded()
+    {
+        if (ViewModel.VisualStyleIndexedCount > 0 || ViewModel.LibraryCount == 0)
+            return false;
+        if (ClassificationPanel.Visibility == Visibility.Visible
+            && _folderPath.Grouping is { } kind
+            && VisualStyleTaxonomy.IsVisualFacet(kind))
+            return true;
+        return WallpaperSearchQuery.Parse(ViewModel.SearchText).UsesVisualStyle;
+    }
+
+    private async Task OpenVisualVibeScanDialogAsync()
+    {
+        if (_runningLocalVision || _editingClassification || _workshopLookup is not null || ViewModel.IsLoading || XamlRoot is null)
+            return;
+
+        _runningLocalVision = true;
+        try
+        {
+            var (totalWithPreview, alreadyIndexed, pendingCount) = await ViewModel.CountVisualVibeStatusAsync();
+            if (totalWithPreview == 0)
+            {
+                ShowClassificationNotice(UiText.Get("当前壁纸库中没有可分析预览图的壁纸。"));
+                return;
+            }
+
+            bool hasSemantic = VisualVibeClassifier.Shared.IsSemanticAvailable;
+            var forceCheck = new CheckBox
+            {
+                Content = UiText.Format($"强制全量重新扫描（全部 {totalWithPreview:N0} 张）"),
+                IsChecked = pendingCount == 0 && alreadyIndexed > 0
+            };
+
+            var body = new StackPanel { Spacing = 10 };
+            body.Children.Add(new TextBlock
+            {
+                Text = hasSemantic
+                    ? UiText.Get("单次解码同步提取主色调（10类）、明暗度、画面繁简度、情绪氛围（12类）与场面画风（14类）。结果写入独立索引文件，绝不污染你的手动分类规则，模型空闲 18 秒后自动释放内存。")
+                    : UiText.Get("未找到离线氛围向量库，将仅执行极速像素分析（主色调、明暗度、画面繁简度）。结果写入独立索引文件，不修改分类规则。"),
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12,
+                Foreground = ThemeService.Brush("TextSecondaryBrush")
+            });
+            body.Children.Add(new TextBlock
+            {
+                Text = UiText.Format($"全库可扫描 {totalWithPreview:N0} 张 · 已最新 {alreadyIndexed:N0} 张 · 待增量扫描 {pendingCount:N0} 张"),
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12.5
+            });
+            if (alreadyIndexed > 0)
+                body.Children.Add(forceCheck);
+
+            var startDialog = new ContentDialog
+            {
+                Title = UiText.Get("扫描视觉色调与氛围"),
+                XamlRoot = XamlRoot,
+                Content = body,
+                PrimaryButtonText = pendingCount > 0 ? UiText.Get("开始增量扫描") : UiText.Get("重新扫描"),
+                CloseButtonText = UiText.Get("取消"),
+                DefaultButton = ContentDialogButton.Primary
+            };
+            FitBatchDialog(startDialog);
+
+            if (await startDialog.ShowAsync() != ContentDialogResult.Primary)
+                return;
+
+            bool forceRescan = forceCheck.IsChecked == true;
+            var report = await RunVisualVibeScanWithProgressAsync(forceRescan, totalWithPreview);
+            if (report is null) return;
+
+            UpdateUI(resetScroll: true);
+
+            if (report.Canceled)
+            {
+                ShowClassificationNotice(UiText.Format($"已取消视觉扫描，并保留本次新扫描的 {report.ScannedCount:N0} 张结果（累计已索引 {report.IndexedTotalCount:N0} 张）。"));
+            }
+            else if (report.ScannedCount == 0 && report.SkippedUpToDateCount > 0)
+            {
+                ShowClassificationNotice(UiText.Format($"全部 {report.SkippedUpToDateCount:N0} 张壁纸视觉索引均已是最新，可直接按视觉色调、氛围或画风浏览与搜索。"));
+            }
+            else
+            {
+                ShowClassificationNotice(UiText.Format($"视觉扫描完成：新分析 {report.ScannedCount:N0} 张、跳过最新 {report.SkippedUpToDateCount:N0} 张（耗时 {report.ElapsedMilliseconds / 1000.0:F1}s），累计已索引 {report.IndexedTotalCount:N0} 张。"));
+            }
+        }
+        catch (Exception ex) when (IsClassificationError(ex) || ex is InvalidOperationException)
+        {
+            ShowClassificationNotice(UiText.Format($"视觉色调与氛围扫描失败。{ex.Message}"));
+        }
+        finally
+        {
+            _runningLocalVision = false;
+        }
+    }
+
+    private async Task<VisualVibeScanReport?> RunVisualVibeScanWithProgressAsync(bool forceRescan, int totalCount)
+    {
+        if (XamlRoot is null) return null;
+
+        using var cts = new CancellationTokenSource();
+        var progressBar = new ProgressBar { Minimum = 0, Maximum = Math.Max(1, totalCount), Value = 0 };
+        var statusText = new TextBlock
+        {
+            Text = UiText.Format($"正在准备扫描 0 / {totalCount:N0} 张壁纸…"),
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12
+        };
+        var content = new StackPanel { Spacing = 10 };
+        content.Children.Add(statusText);
+        content.Children.Add(progressBar);
+
+        var dialog = new ContentDialog
+        {
+            Title = UiText.Get("扫描视觉色调与氛围"),
+            XamlRoot = XamlRoot,
+            Content = content,
+            CloseButtonText = UiText.Get("取消")
+        };
+        FitBatchDialog(dialog);
+
+        bool closedByWork = false;
+        bool dialogOpened = false;
+        dialog.Opened += (_, _) =>
+        {
+            dialogOpened = true;
+            if (closedByWork) dialog.Hide();
+        };
+        dialog.CloseButtonClick += (_, _) =>
+        {
+            if (!closedByWork) cts.Cancel();
+        };
+
+        var progress = new Progress<VisualVibeScanProgress>(p =>
+        {
+            progressBar.Maximum = Math.Max(1, p.Total);
+            progressBar.Value = p.Completed;
+            statusText.Text = UiText.Format($"进度 {p.Completed:N0} / {p.Total:N0} · 新分析 {p.Scanned:N0} 张 · 跳过最新 {p.SkippedUpToDate:N0} 张");
+        });
+
+        VisualVibeScanReport? report = null;
+        Exception? failure = null;
+
+        async Task RunScanAsync()
+        {
+            try
+            {
+                report = await ViewModel.ScanVisualVibeAsync(forceRescan, progress, cts.Token);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+            finally
+            {
+                closedByWork = true;
+                if (dialogOpened) dialog.Hide();
+            }
+        }
+
+        var scanTask = RunScanAsync();
+        await dialog.ShowAsync();
+        await scanTask;
+
+        if (failure is OperationCanceledException) return report;
+        if (failure is not null) throw failure;
+        return report;
     }
 }

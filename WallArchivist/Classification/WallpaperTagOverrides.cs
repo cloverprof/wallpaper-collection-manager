@@ -6,6 +6,7 @@ internal sealed record WallpaperTagOverrides(ClassificationTag[] Added, FacetKey
 
     public static bool CanEdit(FacetKey key) => Enum.IsDefined(key.Kind)
         && key.Kind is not (FacetKind.Preference or FacetKind.TitleKeyword)
+        && !Services.VisualStyleTaxonomy.IsVisualFacet(key.Kind)
         && !string.IsNullOrWhiteSpace(key.Id);
 
     public static FacetKey? ParentWork(FacetKey key)

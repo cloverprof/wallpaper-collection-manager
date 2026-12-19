@@ -199,6 +199,7 @@ internal static class LocalVisionModels
     internal const string HumanFaceModelFile = "yunet_2023mar.onnx";
     internal const string VisualEncoderModelFile = "tinyclip_vit8m_uint8.onnx";
     internal const string SceneryBankFile = "visual-scenery-bank.json";
+    internal const string VibeBankFile = "visual-vibe-bank.json";
 
     internal static string DefaultModelsDirectory =>
         Path.Combine(AppContext.BaseDirectory, "Assets", "Models");

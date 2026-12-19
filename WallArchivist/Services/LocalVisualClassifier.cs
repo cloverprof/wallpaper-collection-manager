@@ -89,6 +89,7 @@ internal sealed class LocalVisualClassifier : IDisposable
     }
 
     internal bool IsAvailable => _session.ModelExists && File.Exists(_bankPath);
+    internal bool HasEncoderModel => _session.ModelExists;
     internal bool IsSessionLoaded => _session.IsLoaded;
 
     internal void UnloadSession() => _session.UnloadNow();
@@ -372,7 +373,7 @@ internal sealed class LocalVisualClassifier : IDisposable
         }));
     }
 
-    private bool TryComputeImageEmbedding(ReadOnlySpan<byte> bgra, int width, int height, Span<float> destination)
+    internal bool TryComputeImageEmbedding(ReadOnlySpan<byte> bgra, int width, int height, Span<float> destination)
     {
         int tensorLen = 3 * InputSize * InputSize;
         float[] buffer = ArrayPool<float>.Shared.Rent(tensorLen);
@@ -552,7 +553,7 @@ internal sealed class LocalVisualClassifier : IDisposable
         }
     }
 
-    private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
+    internal static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {
         int len = Math.Min(a.Length, b.Length);
         int i = 0;

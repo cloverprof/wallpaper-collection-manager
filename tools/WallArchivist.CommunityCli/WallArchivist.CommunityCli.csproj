@@ -11,6 +11,8 @@
     <Compile Include="..\..\WallArchivist\Services\FavoritesService.cs" Link="Services\FavoritesService.cs" />
     <Compile Include="..\..\WallArchivist\Services\LocalDataPaths.cs" Link="Services\LocalDataPaths.cs" />
     <Compile Include="..\..\WallArchivist\Services\UiText.cs" Link="Services\UiText.cs" />
+    <Compile Include="..\..\WallArchivist\Services\VisualStyleTaxonomy.cs" Link="Services\VisualStyleTaxonomy.cs" />
+    <Compile Include="..\..\WallArchivist\Services\VisualStyleIndex.cs" Link="Services\VisualStyleIndex.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperContentRatings.cs" Link="Services\WallpaperContentRatings.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperEngineService.cs" Link="Services\WallpaperEngineService.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperScanCache.cs" Link="Services\WallpaperScanCache.cs" />

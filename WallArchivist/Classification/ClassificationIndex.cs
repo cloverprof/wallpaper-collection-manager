@@ -1,6 +1,10 @@
 namespace WallArchivist.Classification;
 
-public enum FacetKind { Work, Character, Author, Type, Scenery, WorkshopTag, Preference, TitleKeyword, Custom }
+public enum FacetKind
+{
+    Work, Character, Author, Type, Scenery, WorkshopTag, Preference, TitleKeyword, Custom,
+    ColorTone, Brightness, Complexity, Mood, StyleScale
+}
 public readonly record struct FacetKey(FacetKind Kind, string Id);
 public sealed record ClassificationTag(FacetKey Key, string Name, string Evidence,
     IReadOnlyList<string>? SearchAliases = null, string? NameInWork = null);
@@ -52,6 +56,12 @@ public sealed class ClassificationIndex
     public IReadOnlyList<string> FrequentKeywords { get; }
 
     public ClassificationIndex(IEnumerable<ClassificationInput> inputs, ClassificationRules rules)
+        : this(inputs, rules, visualStyles: null) { }
+
+    internal ClassificationIndex(
+        IEnumerable<ClassificationInput> inputs,
+        ClassificationRules rules,
+        IReadOnlyDictionary<string, Services.VisualStyleEntry>? visualStyles)
     {
         var works = (rules.Works ?? []).Select(work => (
             Rule: work, Match: Matcher.Create(work.Name, work.Aliases),
@@ -152,6 +162,13 @@ public sealed class ClassificationIndex
                 Add(FacetKind.Preference, TextKey.Normalize(preference), preference, "已有标记");
             foreach (var tag in imported?.CustomTags ?? [])
                 Add(FacetKind.Custom, TextKey.Normalize(tag), tag, importedEvidence);
+
+            if (visualStyles is { Count: > 0 }
+                && Services.VisualStyleIndex.KeyOf(input.WorkshopId, input.Key) is { } visualKey
+                && visualStyles.TryGetValue(visualKey, out var visual))
+            {
+                AddVisualStyleTags(visual, Add);
+            }
 
             _entries[input.Key] = new Entry(title, alias, tags, tags, SearchTerms(title, alias, tags.Values));
         }
@@ -378,6 +395,32 @@ public sealed class ClassificationIndex
         if (filter == UnconfirmedWork)
             return entry.Tags.Keys.All(tag => tag.Kind != FacetKind.Work);
         return entry.Tags.ContainsKey(filter);
+    }
+
+    private static void AddVisualStyleTags(
+        Services.VisualStyleEntry visual,
+        Action<FacetKind, string, string, string, string[]?, string?> add)
+    {
+        const string pixelEvidence = "像素视觉分析";
+        const string semanticEvidence = "离线视觉氛围";
+
+        foreach (string id in visual.ColorTones)
+            if (Services.VisualStyleTaxonomy.TryGet(FacetKind.ColorTone, id, out var def))
+                add(FacetKind.ColorTone, def.Id, Services.UiText.Get(def.Name), pixelEvidence, def.SearchAliases, null);
+
+        if (Services.VisualStyleTaxonomy.TryGet(FacetKind.Brightness, visual.Brightness, out var brightDef))
+            add(FacetKind.Brightness, brightDef.Id, Services.UiText.Get(brightDef.Name), pixelEvidence, brightDef.SearchAliases, null);
+
+        if (Services.VisualStyleTaxonomy.TryGet(FacetKind.Complexity, visual.Complexity, out var compDef))
+            add(FacetKind.Complexity, compDef.Id, Services.UiText.Get(compDef.Name), pixelEvidence, compDef.SearchAliases, null);
+
+        foreach (string id in visual.Moods)
+            if (Services.VisualStyleTaxonomy.TryGet(FacetKind.Mood, id, out var def))
+                add(FacetKind.Mood, def.Id, Services.UiText.Get(def.Name), semanticEvidence, def.SearchAliases, null);
+
+        foreach (string id in visual.StyleScales)
+            if (Services.VisualStyleTaxonomy.TryGet(FacetKind.StyleScale, id, out var def))
+                add(FacetKind.StyleScale, def.Id, Services.UiText.Get(def.Name), semanticEvidence, def.SearchAliases, null);
     }
 
     private static string TypeName(string type) => type switch
