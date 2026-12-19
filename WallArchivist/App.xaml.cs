@@ -234,6 +234,8 @@ namespace WallArchivist
             _windowedMaximized = savedSession?.IsMaximized == true;
             var launchMode = SessionStateStore.ResolveLaunchWindowMode(args, savedSession);
             SetWindowMode(launchMode, activate: false, persistChange: false);
+            if (savedSession is null)
+                _sessionStateStore.SeedInitialWindowState(launchMode, CurrentNormalBounds(), _windowedMaximized);
 
             _trayIconService.Show();
 

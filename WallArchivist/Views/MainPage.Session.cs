@@ -15,6 +15,7 @@ public sealed partial class MainPage
     private int _pendingScrollRestoreAttempts;
     private bool _pendingScrollRestoreWired;
     private bool _applyingRestoredScroll;
+    private long _lastSetsScrollSaveTickMs;
 
     private void InitializeSessionPersistence()
     {
@@ -48,8 +49,13 @@ public sealed partial class MainPage
 
     private void OnWallpaperSetsSessionChanged() => ScheduleSessionWorkspaceSave();
 
-    private void OnWallpaperSetsScrollChanged(double verticalOffset, double scrollableHeight) =>
+    private void OnWallpaperSetsScrollChanged(double verticalOffset, double scrollableHeight)
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastSetsScrollSaveTickMs < 250) return;
+        _lastSetsScrollSaveTickMs = now;
         ScheduleSessionWorkspaceSave();
+    }
 
     private void AttachSessionScrollViewer(ScrollViewer? scrollViewer)
     {
@@ -73,7 +79,7 @@ public sealed partial class MainPage
                 CancelPendingSessionScrollRestore();
         }
 
-        if (_sessionRestored && !_restoringSession && !_applyingRestoredScroll)
+        if (_sessionRestored && !_restoringSession && !_applyingRestoredScroll && !e.IsIntermediate)
             ScheduleSessionWorkspaceSave();
     }
 

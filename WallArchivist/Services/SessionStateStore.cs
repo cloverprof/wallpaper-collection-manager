@@ -249,6 +249,26 @@ public sealed class SessionStateStore : IDisposable
         Flush();
     }
 
+    internal void SeedInitialWindowState(
+        SessionWindowMode mode,
+        SessionWindowBounds? normalBounds,
+        bool isMaximized)
+    {
+        lock (_stateGate)
+        {
+            if (_disposed) return;
+            var safeMode = Enum.IsDefined(mode) ? mode : SessionWindowMode.Dock;
+            var preservedBounds = normalBounds is { IsValid: true } valid ? valid : _current.WindowBounds;
+            _current = _current with
+            {
+                SchemaVersion = SessionState.CurrentSchemaVersion,
+                WindowMode = safeMode,
+                WindowBounds = preservedBounds,
+                IsMaximized = isMaximized
+            };
+        }
+    }
+
     internal void UpdateWindowState(
         SessionWindowMode mode,
         SessionWindowBounds? normalBounds,
@@ -309,30 +329,33 @@ public sealed class SessionStateStore : IDisposable
 
     internal void Flush()
     {
-        SessionState snapshot;
-        string canonical;
-        lock (_stateGate)
+        lock (_ioGate)
         {
-            if (!_dirty) return;
-            if (!_disposed)
-                _debounceTimer.Change(Timeout.Infinite, Timeout.Infinite);
-            snapshot = _current;
-            canonical = SerializeCanonical(snapshot);
-            if (string.Equals(canonical, _lastWrittenPayload, StringComparison.Ordinal) && File.Exists(_filePath))
-            {
-                _dirty = false;
-                return;
-            }
-        }
-
-        string json = JsonSerializer.Serialize(snapshot, JsonOptions);
-        if (TryWriteAtomic(_filePath, json))
-        {
+            SessionState snapshot;
+            string canonical;
             lock (_stateGate)
             {
-                _lastWrittenPayload = canonical;
-                if (ReferenceEquals(_current, snapshot))
+                if (!_dirty) return;
+                if (!_disposed)
+                    _debounceTimer.Change(Timeout.Infinite, Timeout.Infinite);
+                snapshot = _current;
+                canonical = SerializeCanonical(snapshot);
+                if (string.Equals(canonical, _lastWrittenPayload, StringComparison.Ordinal) && File.Exists(_filePath))
+                {
                     _dirty = false;
+                    return;
+                }
+            }
+
+            string json = JsonSerializer.Serialize(snapshot, JsonOptions);
+            if (TryWriteAtomicCore(_filePath, json))
+            {
+                lock (_stateGate)
+                {
+                    _lastWrittenPayload = canonical;
+                    if (ReferenceEquals(_current, snapshot))
+                        _dirty = false;
+                }
             }
         }
     }
@@ -532,33 +555,30 @@ public sealed class SessionStateStore : IDisposable
         }
     }
 
-    private bool TryWriteAtomic(string path, string json)
+    private static bool TryWriteAtomicCore(string path, string json)
     {
-        lock (_ioGate)
+        string tempPath = path + ".tmp";
+        try
         {
-            string tempPath = path + ".tmp";
-            try
-            {
-                string? dir = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(dir))
-                    Directory.CreateDirectory(dir);
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
 
-                File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                File.Move(tempPath, path, overwrite: true);
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(tempPath, path, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            System.Diagnostics.Debug.WriteLine($"SessionStateStore write skipped ({path}): {ex.Message}");
+            return false;
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
             {
-                System.Diagnostics.Debug.WriteLine($"SessionStateStore write skipped ({path}): {ex.Message}");
-                return false;
-            }
-            finally
-            {
-                if (File.Exists(tempPath))
-                {
-                    try { File.Delete(tempPath); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                }
+                try { File.Delete(tempPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
         }
     }
