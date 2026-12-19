@@ -25,7 +25,7 @@ internal sealed record SceneTheme(string Id, string Name, string? Atlas, int Row
     ];
 
     internal const string DefaultId = "city", CustomId = "custom";
-    internal static readonly SceneTheme Personal = new(CustomId, UiText.Get("我的壁纸"), "Personal", 0,
+    internal static readonly SceneTheme Personal = new(CustomId, UiText.Get("自定义壁纸主题"), "Personal", 0,
         "121821", "F1F4F8", "91C5F9", "215A9A", 8);
 
     internal static SceneTheme Find(string? id) => id == CustomId ? Personal

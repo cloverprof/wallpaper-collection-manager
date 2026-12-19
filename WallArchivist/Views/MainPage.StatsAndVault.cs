@@ -154,7 +154,7 @@ public sealed partial class MainPage
 
         var restoreBtn = new Button
         {
-            Content = UiText.Get("一键恢复数据")
+            Content = UiText.Get("恢复数据")
         };
         restoreBtn.Click += async (_, _) => await ConfirmAndRestoreRecoverableBackupAsync(vault, recoverable);
 
@@ -164,7 +164,7 @@ public sealed partial class MainPage
             IsClosable = true,
             Severity = InfoBarSeverity.Informational,
             Margin = new Thickness(16, 4, 16, 4),
-            Title = UiText.Get("检测到本地自动备份，可一键恢复个人数据"),
+            Title = UiText.Get("检测到本地自动备份，可恢复个人数据"),
             Message = UsageStatsFormatters.FormatManifestHeadline(recoverable.Manifest)
                 + " · " + UsageStatsFormatters.FormatManifestCompactSummary(recoverable.Manifest),
             ActionButton = restoreBtn

@@ -327,7 +327,7 @@ public sealed partial class MainPage
         };
         string actionTip = isRandom
             ? UiText.Get("点击重新随机排列；点右侧关闭恢复默认排序。")
-            : UiText.Get("点击一键切换正序 / 倒序；点右侧关闭恢复默认排序。");
+            : UiText.Get("点击切换正序 / 倒序；点右侧关闭恢复默认排序。");
         ToolTipService.SetToolTip(action, actionTip);
         AutomationProperties.SetName(action, chipLabel);
         action.Click += (_, _) =>

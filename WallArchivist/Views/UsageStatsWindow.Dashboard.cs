@@ -17,7 +17,7 @@ internal sealed partial class UsageStatsWindow
         if (_insights is not { } ins)
         {
             _contentHost.Children.Add(BuildEmptyState("\uE9D9", UiText.Get("暂无统计数据"),
-                UiText.Get("切换壁纸后，这里会自动记录亮屏陪伴时长、严格挂图跨度和最爱排行。")));
+                UiText.Get("切换壁纸后，这里会记录使用时长、挂图时长和常用排行。")));
             return;
         }
 
@@ -30,14 +30,14 @@ internal sealed partial class UsageStatsWindow
 
         kpiGrid.Children.Add(BuildKpiCard(
             "\uE7E8",
-            UiText.Get("亮屏陪伴总时长"),
+            UiText.Get("亮屏使用总时长"),
             UsageStatsFormatters.FormatDurationCompact(ins.TotalActiveScreenSeconds),
             UiText.Get("仅在解锁亮屏时累计"),
             _accentBrush));
 
         var spanCard = BuildKpiCard(
             "\uE787",
-            UiText.Get("严格挂图总跨度"),
+            UiText.Get("挂图总时长"),
             UsageStatsFormatters.FormatDurationCompact(ins.TotalCalendarSpanSeconds),
             UiText.Get("跨重启连续计算日历跨度"),
             _warningBrush);
@@ -48,7 +48,7 @@ internal sealed partial class UsageStatsWindow
             "\uE8AB",
             UiText.Get("累计切换次数"),
             UiText.Format($"{ins.TotalSwitches:N0} 次"),
-            UiText.Format($"已体验 {ins.DistinctUsedCount:N0} / {ins.LibraryTotalCount:N0} 张"),
+            UiText.Format($"已使用 {ins.DistinctUsedCount:N0} / {ins.LibraryTotalCount:N0} 张"),
             _successBrush);
         Grid.SetColumn(switchCard, 2);
         kpiGrid.Children.Add(switchCard);
@@ -98,7 +98,7 @@ internal sealed partial class UsageStatsWindow
                 new FontIcon { Glyph = "\uE735", FontSize = 15, Foreground = _goldBrush },
                 new TextBlock
                 {
-                    Text = UiText.Get("最爱壁纸排行榜"),
+                    Text = UiText.Get("常用壁纸排行"),
                     FontSize = 15,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = _textPrimaryBrush
@@ -141,8 +141,8 @@ internal sealed partial class UsageStatsWindow
         var ranked = ins.GetRanked(_rankBy);
         if (ranked.Count == 0)
         {
-            _contentHost.Children.Add(BuildEmptyState("\uE735", UiText.Get("还没有上榜壁纸"),
-                UiText.Get("在主图库或随机抽卡切换几张壁纸后，排行榜会实时亮起。")));
+            _contentHost.Children.Add(BuildEmptyState("\uE735", UiText.Get("暂无排行记录"),
+                UiText.Get("切换几张壁纸后，这里会显示使用排行。")));
             return;
         }
 
@@ -285,7 +285,7 @@ internal sealed partial class UsageStatsWindow
             Children =
             {
                 new FontIcon { Glyph = "\uE7C1", FontSize = 12.5, Foreground = _goldBrush },
-                new TextBlock { Text = UiText.Get("历史最长连续陪伴"), FontSize = 11, Foreground = _textSecondaryBrush }
+                new TextBlock { Text = UiText.Get("最长连续使用"), FontSize = 11, Foreground = _textSecondaryBrush }
             }
         });
         if (ins.LongestStreakSeconds > 0 && !string.IsNullOrWhiteSpace(ins.LongestStreakTitle))
@@ -433,7 +433,7 @@ internal sealed partial class UsageStatsWindow
         if (_insights is not { } ins)
         {
             _contentHost.Children.Add(BuildEmptyState("\uE8EC", UiText.Get("暂无作品与角色偏好数据"),
-                UiText.Get("使用壁纸并完成基础分类后，这里会自动统计你最常陪伴的作品与角色。")));
+                UiText.Get("使用壁纸并完成分类后，这里会统计最常使用的作品与角色。")));
             return;
         }
 
@@ -443,14 +443,14 @@ internal sealed partial class UsageStatsWindow
 
         columns.Children.Add(BuildFacetColumn(
             "\uE8B7",
-            UiText.Get("最爱作品"),
+            UiText.Get("常用作品"),
             ins.FavoriteWorks,
             UiText.Get("暂无已归类作品的使用记录。"),
             _accentBrush));
 
         var charCol = BuildFacetColumn(
             "\uE77B",
-            UiText.Get("最爱角色"),
+            UiText.Get("常用角色"),
             ins.FavoriteCharacters,
             UiText.Get("暂无已归类角色的使用记录。"),
             _successBrush);

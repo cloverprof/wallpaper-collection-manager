@@ -120,7 +120,7 @@ public sealed partial class ThemeCropperDialog : Window
         StageCaption.Text = request.SourceWidth > 0
             ? UiText.Format($"完整原图 · {request.SourceWidth} × {request.SourceHeight}")
             : UiText.Get("完整原图");
-        ToolTipService.SetToolTip(ResetButton, UiText.Get("将当前目标恢复为智能自动取景"));
+        ToolTipService.SetToolTip(ResetButton, UiText.Get("将当前目标恢复为自动取景"));
         AutomationPropertiesHelper(ApplyButton, ApplyText.Text);
         AutomationPropertiesHelper(ResetButton, ResetText.Text);
         AutomationPropertiesHelper(Stage, HintText.Text);

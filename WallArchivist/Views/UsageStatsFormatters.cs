@@ -59,10 +59,10 @@ internal static class UsageStatsFormatters
 
     internal static string FormatRankBy(UsageRankBy rankBy) => rankBy switch
     {
-        UsageRankBy.ActiveScreen => UiText.Get("亮屏陪伴时长"),
-        UsageRankBy.CalendarSpan => UiText.Get("严格挂图跨度"),
+        UsageRankBy.ActiveScreen => UiText.Get("亮屏时长"),
+        UsageRankBy.CalendarSpan => UiText.Get("挂图时长"),
         UsageRankBy.Switches => UiText.Get("切换次数"),
-        _ => UiText.Get("综合最爱")
+        _ => UiText.Get("综合排行")
     };
 
     internal static string FormatWallpaperType(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
@@ -89,7 +89,7 @@ internal static class UsageStatsFormatters
         [
             (UiText.Get("统计记录壁纸"), UiText.Format($"{s.TrackedWallpaperCount:N0} 张")),
             (UiText.Get("切换会话日志"), UiText.Format($"{s.UsageSessionCount:N0} 条")),
-            (UiText.Get("累计亮屏陪伴"), FormatDurationCompact(s.TotalActiveScreenSeconds)),
+            (UiText.Get("累计亮屏"), FormatDurationCompact(s.TotalActiveScreenSeconds)),
             (UiText.Get("分类规则作品"), UiText.Format($"{s.RuleWorkCount:N0} 项")),
             (UiText.Get("手动标签覆盖"), UiText.Format($"{s.ManualTagCount:N0} 项")),
             (UiText.Get("主题取景覆写"), UiText.Format($"{s.ThemeOverrideCount:N0} 项")),

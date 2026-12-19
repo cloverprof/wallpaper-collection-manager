@@ -28,7 +28,7 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
     private readonly CheckBox _rateR18 = new() { IsChecked = false };
     private readonly CheckBox _rateUnknown = new() { IsChecked = true };
 
-    private readonly CheckBox _includeRulesCheck = new() { Content = UiText.Get("包含分类规则与标签（推荐 · 对方一键复刻作品/角色/景色/自定义标签）"), IsChecked = true };
+    private readonly CheckBox _includeRulesCheck = new() { Content = UiText.Get("包含分类规则与标签（推荐）"), IsChecked = true };
     private readonly CheckBox _includeSetCheck = new() { Content = UiText.Get("保留壁纸集嵌套目录结构（仅导出壁纸集时生效）"), IsChecked = true };
     private readonly CheckBox _includeNamesCheck = new() { Content = UiText.Get("包含自定义显示名称（不含私人收藏与本地路径）"), IsChecked = false };
     private readonly CheckBox _exportLinksTxtCheck = new() { Content = UiText.Get("同时生成纯链接清单 TXT（方便发到群聊或评论区）"), IsChecked = false };
@@ -274,7 +274,7 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
             ResultToastTitle = UiText.Get("已导出壁纸分享包");
             ResultToastMessage = wroteTxt
                 ? UiText.Format($"已保存 {exported:N0} 张壁纸及分类信息（含纯链接清单 TXT）。")
-                : UiText.Format($"已保存 {exported:N0} 张壁纸及分类信息，可直接发给好友一键复刻。");
+                : UiText.Format($"已保存 {exported:N0} 张壁纸及分类信息。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or COMException)
         {
@@ -313,7 +313,7 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
 
             int exported = pack.Items.Length;
             ResultToastTitle = UiText.Get("已复制壁纸分享包");
-            ResultToastMessage = UiText.Format($"已复制 {exported:N0} 张壁纸的分享包到剪贴板，对方点「从剪贴板导入分享包」即可一键复刻。");
+            ResultToastMessage = UiText.Format($"已复制 {exported:N0} 张壁纸的分享包到剪贴板，对方可通过「从剪贴板导入分享包」导入。");
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or COMException)
         {
@@ -368,7 +368,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
     private readonly StackPanel _statusRow = new() { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
     private readonly ProgressRing _busyRing = new() { Width = 16, Height = 16, IsActive = false, Visibility = Visibility.Collapsed };
     private readonly TextBlock _statusText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button _executeButton = new() { Content = UiText.Get("一键订阅并复刻分类"), Height = 34, Padding = new Thickness(14, 0, 14, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _executeButton = new() { Content = UiText.Get("订阅并导入分类"), Height = 34, Padding = new Thickness(14, 0, 14, 0), CornerRadius = new CornerRadius(6) };
 
     private readonly Dictionary<string, CheckBox> _workChecks = new(StringComparer.Ordinal);
     private SharePackWorkGroup[] _visibleGroups = [];

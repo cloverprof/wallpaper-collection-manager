@@ -372,7 +372,7 @@ public sealed partial class MainPage
             AddSwitch(_fill, UiText.Get("缩略图铺满卡片"), value => Current with { FillPreviews = value });
             AddSwitch(_showRail, UiText.Get("显示左栏配图"), value => Current with { RailVisible = value });
             AddSwitch(_compact, UiText.Get("紧凑页眉"), value => Current with { CompactHeader = value });
-            AddSwitch(_smartFaceFraming, UiText.Get("智能人脸取景（横幅与左栏）"), value => Current with { SmartFaceFraming = value });
+            AddSwitch(_smartFaceFraming, UiText.Get("人脸自动取景（横幅与左栏）"), value => Current with { SmartFaceFraming = value });
             _performance.Children.Add(new TextBlock
             {
                 Text = UiText.Get("首次生成主题缓存时用内置离线视觉模型定位动漫或真人面部，避免横幅与左栏切头；空闲自动释放内存。"),

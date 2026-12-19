@@ -19,7 +19,7 @@ public sealed partial class MainPage
             var diskSizes = ViewModel.DiskSizesSnapshot();
 
             var report = await ShowBatchProgressAsync(
-                UiText.Get("壁纸库健康巡检"),
+                UiText.Get("壁纸库健康检查"),
                 UiText.Format($"正在只读扫描 {wallpapers.Length:N0} 张壁纸与本地配置…"),
                 (_, cancellation) => Task.Run(() =>
                 {
@@ -203,7 +203,7 @@ public sealed partial class MainPage
 
         var dialog = new ContentDialog
         {
-            Title = UiText.Get("壁纸库健康巡检"),
+            Title = UiText.Get("壁纸库健康检查"),
             XamlRoot = root,
             Content = body,
             CloseButtonText = UiText.Get("关闭"),

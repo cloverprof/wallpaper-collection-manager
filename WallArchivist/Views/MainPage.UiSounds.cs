@@ -272,8 +272,8 @@ public sealed partial class MainPage
             _clearSoundFolderBtn.IsEnabled = controlsActive && hasFolder;
 
             _soundHint.Text = lowMemory
-                ? UiText.Get("低占用模式下已自动静音，不占用音频内存与句柄。")
-                : UiText.Get("默认关闭；采用轻量共享音频播放，不干扰壁纸音频，空闲 12 秒自动释放内存与句柄。");
+                ? UiText.Get("低占用模式下已静音。")
+                : UiText.Get("默认关闭；不影响壁纸音频，空闲 12 秒自动释放。");
         }
     }
 }

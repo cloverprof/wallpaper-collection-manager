@@ -100,7 +100,7 @@ public sealed partial class MainPage
 
             if (items.Count == 0)
             {
-                ShowToastNotification(UiText.Get("安全回滚"), UiText.Get("目前没有可用的历史快照。每次修改规则、导入社区包或还原备份时会自动生成快照。"));
+                ShowToastNotification(UiText.Get("回滚快照"), UiText.Get("目前没有可用的历史快照。每次修改规则、导入社区包或还原备份时会自动生成快照。"));
                 return;
             }
 
@@ -114,7 +114,7 @@ public sealed partial class MainPage
 
             var dialog = new ContentDialog
             {
-                Title = UiText.Get("安全回滚到历史快照"),
+                Title = UiText.Get("回滚历史快照"),
                 XamlRoot = XamlRoot,
                 Content = new StackPanel
                 {
@@ -141,17 +141,17 @@ public sealed partial class MainPage
                 case "rules":
                     await ViewModel.RollbackPreviousPersonalRulesAsync();
                     GoToClassificationFolder(0);
-                    ShowToastNotification(UiText.Get("安全回滚"), UiText.Get("已回滚到上一版个人分类规则。"));
+                    ShowToastNotification(UiText.Get("回滚快照"), UiText.Get("已回滚到上一版个人分类规则。"));
                     break;
                 case "manual":
                     await ViewModel.RollbackPreviousManualOverridesAsync();
                     UpdateUI();
-                    ShowToastNotification(UiText.Get("安全回滚"), UiText.Get("已回滚到上一版手动标签。"));
+                    ShowToastNotification(UiText.Get("回滚快照"), UiText.Get("已回滚到上一版手动标签。"));
                     break;
                 case "community":
                     await ViewModel.RollbackPreviousCommunityPackAsync();
                     UpdateUI();
-                    ShowToastNotification(UiText.Get("安全回滚"), UiText.Get("已回滚到上一版社区分类库。"));
+                    ShowToastNotification(UiText.Get("回滚快照"), UiText.Get("已回滚到上一版社区分类库。"));
                     break;
                 case "auto-backup" when chosen.FilePath is { Length: > 0 }:
                     await RestoreBackupFileWithPreviewAsync(chosen.FilePath);

@@ -389,9 +389,9 @@ namespace WallArchivist.Views
             }
             else if (showEmpty && IsVisualVibeEmptyPromptNeeded())
             {
-                GalleryEmptyTitle.Text = UiText.Get("尚未扫描视觉色调与氛围");
-                GalleryEmptyHint.Text = UiText.Get("离线扫描壁纸的主色调、明暗度、繁简度、情绪氛围与画风后，即可按视觉维度浏览与检索（不修改你的分类规则）。");
-                SetEmptyRecovery(UiText.Get("扫描视觉色调与氛围…"), () => _ = OpenVisualVibeScanDialogAsync());
+                GalleryEmptyTitle.Text = UiText.Get("尚未扫描色调与氛围");
+                GalleryEmptyHint.Text = UiText.Get("离线分析主色调、明暗、繁简度、氛围与画风后，即可按视觉维度浏览与筛选。");
+                SetEmptyRecovery(UiText.Get("扫描色调与氛围…"), () => _ = OpenVisualVibeScanDialogAsync());
             }
             else if (showEmpty && ViewModel.LibraryCount == 0 && !HasAnyActiveFilter())
             {
@@ -1020,10 +1020,12 @@ namespace WallArchivist.Views
         private void UpdateWindowModeButton()
         {
             bool dock = App.Current.IsDockMode;
-            string action = dock ? UiText.Get("打开窗口") : UiText.Get("返回侧栏");
+            string action = dock ? UiText.Get("切换为窗口模式") : UiText.Get("切换贴边停靠");
             WindowModeIcon.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
             DockGlyph.Visibility = dock ? Visibility.Collapsed : Visibility.Visible;
-            ToolTipService.SetToolTip(WindowModeButton, dock ? UiText.Get("切换到窗口模式") : UiText.Get("返回侧栏模式"));
+            ToolTipService.SetToolTip(WindowModeButton, dock
+                ? UiText.Get("切换为窗口模式（当前：贴边停靠）")
+                : UiText.Get("切换贴边停靠（当前：窗口模式）"));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(WindowModeButton, action);
         }
 

@@ -185,10 +185,10 @@ public sealed partial class MainPage
     private void UpdateClassificationViewCaption()
     {
         bool showingFolders = ClassificationFolderSearch.Visibility == Visibility.Visible;
-        string caption = showingFolders ? UiText.Get("全部壁纸") : UiText.Get("返回分类");
+        string caption = showingFolders ? UiText.Get("本类壁纸") : UiText.Get("返回分类");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ClassificationShowWallpapers, caption);
         ClassificationShowWallpapers.Content = ClassificationToolbar.ActualWidth is > 0 and < 430 && UiText.IsEnglish
-            ? (showingFolders ? "All" : "Folders") : caption;
+            ? (showingFolders ? "Items" : "Folders") : caption;
     }
 
     private void ClassificationNavigation_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => e.Handled = true;
@@ -348,7 +348,7 @@ public sealed partial class MainPage
             var parentPath = _folderPath.Filters;
             menu.Items.Add(CreateFolderNamingAction([.. parentPath, folder.Key], folder.Name));
             var exportShareFolder = new MenuFlyoutItem { Text = UiText.Get("导出此分类为分享包…"), Icon = new SymbolIcon(Symbol.Share) };
-            ToolTipService.SetToolTip(exportShareFolder, UiText.Get("把这个文件夹下的壁纸及分类规则导出为分享包，发给好友一键下载并复刻分类。"));
+            ToolTipService.SetToolTip(exportShareFolder, UiText.Get("将此文件夹内的壁纸及分类规则导出为分享包。"));
             FacetKey[] folderScopePath = [.. parentPath, folder.Key];
             exportShareFolder.Click += async (_, _) =>
             {

@@ -306,7 +306,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _sectionsHost = new StackPanel { Padding = new Thickness(12, 2, 12, 14), Spacing = 10 };
         _emptyHint = new TextBlock
         {
-            Text = UiText.Get("在壁纸库右键任意壁纸并点击“配置此壁纸”，或点击左侧“配置当前壁纸”开始调整。"),
+            Text = UiText.Get("在壁纸库右键壁纸选「配置此壁纸」，或点左侧「壁纸配置」开始调整。"),
             TextWrapping = TextWrapping.Wrap,
             Opacity = 0.72,
             FontSize = 12.5,
