@@ -76,6 +76,7 @@ namespace WallArchivist.Views
             BuildUI();
             InitializeWallpaperConfigHooks();
             InitializeUiSoundHooks();
+            InitializeRandomDeckHooks();
             InitializeLocalVisionMenu();
             UpdateClassificationNavigation();
         }
@@ -89,6 +90,7 @@ namespace WallArchivist.Views
             ReleaseHeaderCollapse();
             ReleaseWallpaperConfigHooks();
             ReleaseUiSoundHooks();
+            ReleaseRandomDeckHooks();
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
             App.Current.WindowModeChanging -= RememberGalleryPosition;
             App.Current.WindowModeChanged -= UpdateAfterWindowModeChange;
@@ -303,6 +305,7 @@ namespace WallArchivist.Views
             UpdateSceneryShortcutBinding();
             GallerySortButton.IsEnabled = !ViewModel.IsLoading;
             QuickRandomButton.IsEnabled = !ViewModel.IsLoading && wallpapers.Count > 0;
+            RandomDeckButton.IsEnabled = !ViewModel.IsLoading && wallpapers.Count > 0;
             GalleryNamingButton.IsEnabled = !sceneryOnly && !ViewModel.IsLoading && ViewModel.LibraryCount > 0;
             entries = SortGalleryEntries(entries);
             var selected = _isBatchMode ? WallpaperList.SelectedItems.OfType<WallpaperGalleryEntry>().ToArray() : [];

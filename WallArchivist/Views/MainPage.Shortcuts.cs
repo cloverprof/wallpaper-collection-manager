@@ -274,7 +274,7 @@ public sealed partial class MainPage
             [
                 ("Alt + ↑", "返回上一级分类目录"),
                 ("Alt + ← / →", "后退或前进浏览历史"),
-                ("Ctrl + Shift + R", "在当前筛选范围内随机换一张壁纸")
+                ("Ctrl + Shift + R", "打开壁纸盲盒（抽一批 / 二选一 PK）")
             ]);
 
             AddGroup("编辑、工坊与帮助",

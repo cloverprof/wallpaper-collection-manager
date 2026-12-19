@@ -28,6 +28,7 @@
     <Compile Include="..\..\WallArchivist\Services\UiSoundSynthesizer.cs" Link="UiSoundSynthesizer.cs" />
     <Compile Include="..\..\WallArchivist\Services\UiSoundWavLoader.cs" Link="UiSoundWavLoader.cs" />
     <Compile Include="..\..\WallArchivist\Services\UiSoundService.cs" Link="UiSoundService.cs" />
+    <Compile Include="..\..\WallArchivist\Services\RandomPickDeckService.cs" Link="RandomPickDeckService.cs" />
     <Compile Include="..\..\WallArchivist\Services\ThemeVisualAnalyzer.cs" Link="ThemeVisualAnalyzer.cs" />
     <Compile Include="..\..\WallArchivist\Services\LocalVisionSessionPool.cs" Link="LocalVisionSessionPool.cs" />
     <Compile Include="..\..\WallArchivist\Services\LocalFaceDetector.cs" Link="LocalFaceDetector.cs" />

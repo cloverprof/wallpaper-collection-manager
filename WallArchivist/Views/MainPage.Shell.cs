@@ -115,7 +115,7 @@ public sealed partial class MainPage
         _randomShortcut.Invoked += (_, args) =>
         {
             if (!Available()) return;
-            PickRandomFromCurrentScope();
+            OpenRandomPickDeck();
             args.Handled = true;
         };
         _escapeShortcut.Invoked += (_, args) =>
@@ -275,12 +275,30 @@ public sealed partial class MainPage
 
         var randomOne = new MenuFlyoutItem
         {
-            Text = UiText.Get("随机换一张壁纸 (Ctrl+Shift+R)"),
+            Text = UiText.Get("随机换一张壁纸"),
             Icon = new FontIcon { Glyph = "\uE8B1" },
             IsEnabled = scope.Length > 0
         };
         randomOne.Click += (_, _) => PickRandomFromCurrentScope();
         menu.Items.Add(randomOne);
+
+        var openDeck = new MenuFlyoutItem
+        {
+            Text = UiText.Get("壁纸盲盒：抽一批挑选… (Ctrl+Shift+R)"),
+            Icon = new FontIcon { Glyph = "\uE8A9" },
+            IsEnabled = scope.Length > 0
+        };
+        openDeck.Click += (_, _) => OpenRandomPickDeck(startInPkMode: false);
+        menu.Items.Add(openDeck);
+
+        var openPk = new MenuFlyoutItem
+        {
+            Text = UiText.Get("壁纸盲盒：二选一 PK…"),
+            Icon = new FontIcon { Glyph = "\uE7EE" },
+            IsEnabled = scope.Length > 0
+        };
+        openPk.Click += (_, _) => OpenRandomPickDeck(startInPkMode: true);
+        menu.Items.Add(openPk);
 
         ViewModel.LoadMonitors();
         if (ViewModel.Monitors.Count > 1 && scope.Length > 0)
