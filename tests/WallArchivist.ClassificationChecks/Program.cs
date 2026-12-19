@@ -579,6 +579,7 @@ ClassificationHistoryChecks.Run(Check);
 WorkshopDiscoveryChecks.Run(Check);
 ScreenshotImportChecks.Run(Check);
 BilibiliHarvestChecks.Run(Check);
+WallArchivist.ClassificationChecks.BilibiliCompareUiChecks.Run(Check);
 WallpaperSharePackChecks.Run(Check);
 GallerySortingChecks.Run(Check);
 CommunityClassificationChecks.Run(Check);

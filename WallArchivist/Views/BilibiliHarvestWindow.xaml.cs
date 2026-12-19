@@ -1,21 +1,19 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI;
-using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Graphics;
 using Windows.Storage;
 using Windows.Storage.Pickers;
-using Windows.Storage.Streams;
-using Windows.System;
 using Windows.UI;
 using WinRT.Interop;
 
@@ -33,11 +31,10 @@ internal sealed class BilibiliHarvestWindowOptions
 }
 
 /// <summary>
-/// Dual-mode Bilibili Wallpaper Harvester window:
-///   1. Built-in Official Web QR Scan (DPAPI-protected session, gentle pacing, read-only dry-run default).
-///   2. AI Browser Bridge Mode (copy prompt, export pending JSON, import AI JSON into same review pipeline).
-/// Strictly enforces bounded cover decoding, Image.Source cleanup on tab switch/rescan/close,
-/// and explicit confirmation before any Bilibili Watch Later / Favorite deletion.
+/// Dual-mode Bilibili Wallpaper Harvester window (Task 21 redesigned comparison UI):
+///   - Compact ~180 DIP fixed chrome (36 DIP title + 40 DIP collapsible summary/progress + 40 DIP 8-tab bar + 48 DIP footer).
+///   - Virtualized ItemsRepeater + StackLayout with per-row image lifecycle and in-place candidate flipping.
+///   - Built-in Official Web QR Scan (DPAPI-protected session) and AI JSON Bridge modes preserved intact.
 /// </summary>
 public sealed partial class BilibiliHarvestWindow : Window
 {
@@ -45,18 +42,6 @@ public sealed partial class BilibiliHarvestWindow : Window
     {
         BuiltIn,
         AiBridge
-    }
-
-    private enum HarvestTab
-    {
-        HighConfidence,
-        AlreadyOwned,
-        NeedsReview,
-        SuspectedFakeCloudOnly,
-        SuspectedCompilation,
-        Unmatched,
-        IgnoredNonWallpaper,
-        History
     }
 
     private sealed record TypePreset(string? Tag, string Label)
@@ -79,30 +64,51 @@ public sealed partial class BilibiliHarvestWindow : Window
     private readonly BilibiliHarvestCoordinator _coordinator;
     private readonly List<CheckBox> _folderCheckBoxes = [];
     private readonly Dictionary<string, int> _activeCandidateIndex = new(StringComparer.Ordinal);
-    private readonly List<Image> _renderedImages = [];
-    private readonly List<InMemoryRandomAccessStream> _retainedStreams = [];
     private readonly HashSet<string> _expandedFakeLinks = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _expandedCompilations = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _expandedSourceCandidates = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _expandedSearchBars = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _expandedHistoryIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _displayedRowKeys = new(StringComparer.Ordinal);
+    private readonly ConcurrentQueue<BilibiliHarvestItem> _pendingScanItems = new();
 
     private CheckBox? _watchLaterCheck;
     private BilibiliAccountInfo? _account;
     private IReadOnlyList<BilibiliFavoriteFolder> _folders = [];
     private HarvestMode _mode = HarvestMode.BuiltIn;
-    private HarvestTab _activeTab = HarvestTab.HighConfidence;
+    private BilibiliTabKey _activeTab = BilibiliTabKey.HighConfidence;
     private BilibiliHarvestAnalysisSummary? _lastSummary;
-    private int _visibleCardLimit = 60;
+    private int _cachedHistoryCount;
+    private bool _sourcePanelExpanded = true;
+    private bool _userSwitchedTab;
+    private int _scanEpoch;
+    private string _latestProgressMessage = "";
 
     private string? _activeQrKey;
     private DispatcherTimer? _qrPollTimer;
     private CancellationTokenSource? _qrCts;
     private CancellationTokenSource? _scanCts;
-    private CancellationTokenSource? _renderCts;
     private readonly CancellationTokenSource _windowCts = new();
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
-    private readonly Dictionary<Color, (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg)> _accentBrushes = new();
     private SystemBackdrop? _backdrop;
-    private SolidColorBrush _cardBrush = new(Color.FromArgb(30, 255, 255, 255));
-    private SolidColorBrush _cardSubtleBrush = new(Color.FromArgb(18, 255, 255, 255));
-    private int _visibleHistoryLimit = 200;
+
+    // Theme-resolved shared brushes (Astra Section 2.6)
+    private SolidColorBrush _panelBrush = new(Color.FromArgb(204, 20, 27, 38));
+    private SolidColorBrush _panelSubtleBrush = new(Color.FromArgb(18, 255, 255, 255));
+    private SolidColorBrush _cardBrush = new(Color.FromArgb(204, 20, 27, 38));
+    private SolidColorBrush _specStripBrush = new(Color.FromArgb(230, 36, 48, 64));
+    private SolidColorBrush _coverFallbackBrush = new(Color.FromArgb(255, 22, 28, 36));
+    private SolidColorBrush _badgeOverlayBrush = new(Color.FromArgb(176, 0, 0, 0));
+    private SolidColorBrush _textPrimaryBrush = new(Color.FromArgb(255, 245, 247, 251));
+    private SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(255, 212, 220, 231));
+    private SolidColorBrush _borderHairlineBrush = new(Color.FromArgb(38, 255, 255, 255));
+    private SolidColorBrush _tabActiveBgBrush = new(Color.FromArgb(28, 255, 255, 255));
+    private SolidColorBrush _tabAccentLineBrush = new(Color.FromArgb(255, 96, 165, 250));
+    private SolidColorBrush _dotExactBrush = new(Color.FromArgb(255, 101, 215, 164));
+    private SolidColorBrush _dotPendingBrush = new(Color.FromArgb(255, 255, 198, 107));
+    private SolidColorBrush _dotConflictBrush = new(Color.FromArgb(255, 255, 137, 137));
+
+    private BilibiliCoverSize _currentCoverSize = new(160, 90);
     private long _lastLiveProgressTickMs;
     private int _liveProgressQueued;
     private bool _isScanning;
@@ -127,13 +133,20 @@ public sealed partial class BilibiliHarvestWindow : Window
         InitializeComponent();
         ConfigureWindowChrome();
         InitializeFilterPresets();
+        InitializeCardsRepeater();
+        CreateTabs();
         ApplyLocalizedText();
         ApplyThemeResources();
+        RefreshHistoryCountCache();
+        UpdateSourcePanelVisibility();
+        UpdateSourceSummaryHeader();
         UpdateModeVisuals();
-        RebuildTabs();
+        UpdateTabCounts(_coordinator.BuildSummary(isDryRunOverride: true));
         RenderActiveTab();
         UpdateFooterSummary();
 
+        BatchActionsFlyout.Opening += (_, _) => PopulateBatchActionsMenu();
+        Root.SizeChanged += Root_SizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
         Closed += Window_Closed;
 
@@ -169,10 +182,24 @@ public sealed partial class BilibiliHarvestWindow : Window
             this, owner,
             preferredWidthDip: 1180, preferredHeightDip: 780,
             minWidthDip: 920, minHeightDip: 620);
+
+        _currentCoverSize = BilibiliCompareViewModel.ResolveCoverSize(1180);
+    }
+
+    private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed) return;
+        var next = BilibiliCompareViewModel.ResolveCoverSize(e.NewSize.Width);
+        if (Math.Abs(next.Width - _currentCoverSize.Width) < 0.5
+            && Math.Abs(next.Height - _currentCoverSize.Height) < 0.5)
+            return;
+
+        _currentCoverSize = next;
+        UpdateRealizedCoverSizes(next);
     }
 
     private void UpdateTitleBarCaptionColors() =>
-        WindowMaterialHelper.ApplyTitleBarColors(this, ThemeService.Brush("TextPrimaryBrush").Color);
+        WindowMaterialHelper.ApplyTitleBarColors(this, _textPrimaryBrush.Color);
 
     private void InitializeFilterPresets()
     {
@@ -250,6 +277,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         RefreshSourcesLabel.Text = UiText.Get("刷新列表");
         LogoutLabel.Text = UiText.Get("退出登录");
         StartScanLabel.Text = UiText.Get("开始扫描");
+        CompactRescanLabel.Text = UiText.Get("重新扫描");
 
         AiStep1Title.Text = UiText.Get("1. 复制提示词");
         AiStep1Desc.Text = UiText.Get("供外部浏览器或 AI 读取简介与置顶评论并输出标准 JSON。");
@@ -265,37 +293,113 @@ public sealed partial class BilibiliHarvestWindow : Window
         ToolTipService.SetToolTip(ImportAiFileButton, UiText.Get("从 JSON 文件导入…"));
 
         CancelScanLabel.Text = UiText.Get("取消");
+        BatchActionsLabel.Text = UiText.Get("批量选择");
         ExportReportLabel.Text = UiText.Get("导出报告");
-        ExecuteActionsLabel.Text = UiText.Get("订阅并清理所选");
+        ExecuteActionsLabel.Text = UiText.Get("确认执行");
+
+        UpdateTabLabels();
 
         AutomationProperties.SetName(BuiltInModeButton, BuiltInModeLabel.Text);
         AutomationProperties.SetName(AiBridgeModeButton, AiBridgeModeLabel.Text);
         AutomationProperties.SetName(ImportAiFileButton, UiText.Get("从文件导入 JSON"));
+        AutomationProperties.SetName(ToggleSourcePanelButton, UiText.Get("展开或收起来源设置"));
+        AutomationProperties.SetName(BatchActionsButton, BatchActionsLabel.Text);
     }
 
     private void ApplyThemeResources()
     {
         var theme = ThemeService.Active;
+        bool light = theme.Mode == ElementTheme.Light;
+        bool translucent = theme.Translucent && theme.Finish != WindowFinish.Solid;
         WindowMaterialHelper.Sync(this, Root, ref _backdrop);
-        _cardBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: false);
-        _cardSubtleBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: true);
 
-        TopPanelCard.Background = _cardBrush;
-        ModeSwitchContainer.Background = _cardSubtleBrush;
-        QrLoginCard.Background = _cardSubtleBrush;
-        AiStep1Card.Background = _cardSubtleBrush;
-        AiStep2Card.Background = _cardSubtleBrush;
-        AiStep3Card.Background = _cardSubtleBrush;
-        ProgressBanner.Background = _cardBrush;
-        SummaryBanner.Background = _cardBrush;
-        TabContextBar.Background = _cardSubtleBrush;
-        FooterCard.Background = _cardBrush;
+        if (!translucent)
+        {
+            _panelBrush = ThemeService.Brush("SurfaceBrush");
+            _panelSubtleBrush = ThemeService.Brush("SideBrush");
+            _cardBrush = ThemeService.Brush("SurfaceBrush");
+            _specStripBrush = ThemeService.Brush("SideBrush");
+            _coverFallbackBrush = ThemeService.Brush("SideBrush");
+            _textPrimaryBrush = ThemeService.Brush("TextPrimaryBrush");
+            _textSecondaryBrush = ThemeService.Brush("TextSecondaryBrush");
+            _borderHairlineBrush = ThemeService.Brush("BorderBrush");
+            _tabActiveBgBrush = ThemeService.Brush("SelectionBrush");
+        }
+        else if (light)
+        {
+            _panelBrush = new SolidColorBrush(Color.FromArgb(230, 247, 249, 252));
+            _panelSubtleBrush = new SolidColorBrush(Color.FromArgb(196, 236, 241, 247));
+            _cardBrush = new SolidColorBrush(Color.FromArgb(235, 247, 249, 252));
+            _specStripBrush = new SolidColorBrush(Color.FromArgb(242, 230, 236, 244));
+            _coverFallbackBrush = new SolidColorBrush(Color.FromArgb(255, 224, 230, 238));
+            _textPrimaryBrush = new SolidColorBrush(Color.FromArgb(255, 20, 27, 38));
+            _textSecondaryBrush = new SolidColorBrush(Color.FromArgb(255, 59, 72, 90));
+            _borderHairlineBrush = new SolidColorBrush(Color.FromArgb(36, 20, 27, 38));
+            _tabActiveBgBrush = new SolidColorBrush(Color.FromArgb(30, 20, 27, 38));
+        }
+        else
+        {
+            // Dark glass values from Astra Section 2.6
+            _panelBrush = new SolidColorBrush(Color.FromArgb(204, 20, 27, 38));
+            _panelSubtleBrush = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255));
+            _cardBrush = new SolidColorBrush(Color.FromArgb(204, 20, 27, 38));
+            _specStripBrush = new SolidColorBrush(Color.FromArgb(230, 36, 48, 64));
+            _coverFallbackBrush = new SolidColorBrush(Color.FromArgb(255, 22, 28, 36));
+            _textPrimaryBrush = new SolidColorBrush(Color.FromArgb(255, 245, 247, 251));
+            _textSecondaryBrush = new SolidColorBrush(Color.FromArgb(255, 212, 220, 231));
+            _borderHairlineBrush = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255));
+            _tabActiveBgBrush = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255));
+        }
+
+        _tabAccentLineBrush = ThemeService.Brush("PrimaryBrush");
+        _dotExactBrush = new SolidColorBrush(light ? Color.FromArgb(255, 22, 163, 74) : Color.FromArgb(255, 101, 215, 164));
+        _dotPendingBrush = new SolidColorBrush(light ? Color.FromArgb(255, 217, 119, 6) : Color.FromArgb(255, 255, 198, 107));
+        _dotConflictBrush = new SolidColorBrush(light ? Color.FromArgb(255, 220, 38, 38) : Color.FromArgb(255, 255, 137, 137));
+
+        WindowTitleText.Foreground = _textPrimaryBrush;
+        TopPanelCard.Background = _panelBrush;
+        TopPanelCard.BorderBrush = _borderHairlineBrush;
+        SourceDetailPanel.BorderBrush = _borderHairlineBrush;
+        ModeSwitchContainer.Background = _panelSubtleBrush;
+        ModeSwitchContainer.BorderBrush = _borderHairlineBrush;
+        QrLoginCard.Background = _panelSubtleBrush;
+        QrLoginCard.BorderBrush = _borderHairlineBrush;
+        AiStep1Card.Background = _panelSubtleBrush;
+        AiStep1Card.BorderBrush = _borderHairlineBrush;
+        AiStep2Card.Background = _panelSubtleBrush;
+        AiStep2Card.BorderBrush = _borderHairlineBrush;
+        AiStep3Card.Background = _panelSubtleBrush;
+        AiStep3Card.BorderBrush = _borderHairlineBrush;
+        TabBarBorder.BorderBrush = _borderHairlineBrush;
+        FooterCard.Background = _panelBrush;
+        FooterCard.BorderBrush = _borderHairlineBrush;
+
+        SourceSummaryText.Foreground = _textPrimaryBrush;
+        ToggleSourceChevron.Foreground = _textSecondaryBrush;
+        ProgressStatusText.Foreground = _textSecondaryBrush;
+        FilterTypeLabel.Foreground = _textSecondaryBrush;
+        FilterSizeLabel.Foreground = _textSecondaryBrush;
+        MaxScanLabel.Foreground = _textSecondaryBrush;
+        QrLoginHeading.Foreground = _textPrimaryBrush;
+        QrPrivacyHint.Foreground = _textSecondaryBrush;
+        AccountNicknameText.Foreground = _textPrimaryBrush;
+        AccountUidText.Foreground = _textSecondaryBrush;
+        SourceSelectionHint.Foreground = _textSecondaryBrush;
+        AiStep1Title.Foreground = _textPrimaryBrush;
+        AiStep1Desc.Foreground = _textSecondaryBrush;
+        AiStep2Title.Foreground = _textPrimaryBrush;
+        AiStep2Desc.Foreground = _textSecondaryBrush;
+        AiStep3Title.Foreground = _textPrimaryBrush;
+        AiStep3Desc.Foreground = _textSecondaryBrush;
+        EmptyStateTitle.Foreground = _textPrimaryBrush;
+        EmptyStateSubtitle.Foreground = _textSecondaryBrush;
+        FooterSummaryText.Foreground = _textPrimaryBrush;
+        SourceStatusDot.Fill = _account is { IsLoggedIn: true } ? _dotExactBrush : _dotPendingBrush;
 
         UpdateTitleBarCaptionColors();
         UpdateModeVisuals();
         UpdateTabVisuals();
-        if (_coordinator.Items.Count > 0 || _activeTab == HarvestTab.History)
-            RenderActiveTab();
+        RefreshRealizedRowBrushes();
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -308,15 +412,87 @@ public sealed partial class BilibiliHarvestWindow : Window
         });
     }
 
+    private void ToggleSourcePanelButton_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _sourcePanelExpanded = !_sourcePanelExpanded;
+        UpdateSourcePanelVisibility();
+    }
+
+    private void UpdateSourcePanelVisibility()
+    {
+        SourceDetailPanel.Visibility = _sourcePanelExpanded ? Visibility.Visible : Visibility.Collapsed;
+        ToggleSourceChevron.Glyph = _sourcePanelExpanded ? "\uE70E" : "\uE70D";
+        CompactRescanButton.Visibility = !_sourcePanelExpanded && !_isScanning && !_isExecuting && _account is { IsLoggedIn: true }
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void UpdateSourceSummaryHeader()
+    {
+        bool includeWatchLater = _watchLaterCheck?.IsChecked ?? true;
+        var selectedFolders = _folderCheckBoxes
+            .Where(cb => cb.IsChecked == true && cb.Tag is BilibiliFavoriteFolder)
+            .Select(cb => ((BilibiliFavoriteFolder)cb.Tag).Title)
+            .ToArray();
+
+        string summary;
+        string tooltip;
+        if (_mode == HarvestMode.AiBridge)
+        {
+            summary = UiText.Get("JSON 导入");
+            tooltip = UiText.Get("从外部 AI 或浏览器导出的 JSON 结果");
+        }
+        else if (_account is not { IsLoggedIn: true })
+        {
+            summary = UiText.Get("未登录 B 站");
+            tooltip = UiText.Get("扫码登录后选择稍后再看或收藏夹");
+        }
+        else
+        {
+            var raw = BilibiliCompareViewModel.FormatSourceSummary(includeWatchLater, selectedFolders);
+            summary = raw.Summary == "未选择来源" ? UiText.Get("未选择来源") : raw.Summary;
+            tooltip = raw.FullTooltip;
+            int total = _coordinator.CurrentScanTotal;
+            if (total > 0)
+                summary = $"{summary} · {UiText.Format($"{total} 条")}";
+        }
+
+        SourceSummaryText.Text = summary;
+        ToolTipService.SetToolTip(ToggleSourcePanelButton, string.IsNullOrWhiteSpace(tooltip) ? null : tooltip);
+        SourceStatusDot.Fill = _account is { IsLoggedIn: true } || _mode == HarvestMode.AiBridge
+            ? _dotExactBrush
+            : _dotPendingBrush;
+    }
+
+    private void SetScanControlsEnabled(bool enabled)
+    {
+        BuiltInModeButton.IsEnabled = enabled;
+        AiBridgeModeButton.IsEnabled = enabled;
+        TypeFilterCombo.IsEnabled = enabled;
+        SizeCapCombo.IsEnabled = enabled;
+        MaxScanCombo.IsEnabled = enabled;
+        CoverOcrCheck.IsEnabled = enabled;
+        RefreshSourcesButton.IsEnabled = enabled;
+        LogoutButton.IsEnabled = enabled;
+        StartScanButton.IsEnabled = enabled;
+        ImportAiClipboardButton.IsEnabled = enabled;
+        ImportAiFileButton.IsEnabled = enabled;
+        CompactRescanButton.IsEnabled = enabled;
+        if (_watchLaterCheck is not null) _watchLaterCheck.IsEnabled = enabled;
+        foreach (var cb in _folderCheckBoxes)
+            cb.IsEnabled = enabled;
+    }
+
     private void UpdateModeVisuals()
     {
         bool builtIn = _mode == HarvestMode.BuiltIn;
         BuiltInModeButton.IsChecked = builtIn;
         AiBridgeModeButton.IsChecked = !builtIn;
 
-        var primary = ThemeService.Brush("PrimaryBrush");
-        var sel = ThemeService.Brush("SelectionBrush");
-        var text = ThemeService.Brush("TextPrimaryBrush");
+        var primary = _tabAccentLineBrush;
+        var sel = _tabActiveBgBrush;
+        var text = _textPrimaryBrush;
 
         BuiltInModeButton.Background = builtIn ? sel : _transparentBrush;
         BuiltInModeButton.Foreground = builtIn ? primary : text;
@@ -325,10 +501,12 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         BuiltInModePanel.Visibility = builtIn ? Visibility.Visible : Visibility.Collapsed;
         AiBridgeModePanel.Visibility = !builtIn ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSourceSummaryHeader();
     }
 
     private void BuiltInModeButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isScanning || _isExecuting) return;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _mode = HarvestMode.BuiltIn;
         UpdateModeVisuals();
@@ -338,6 +516,7 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private void AiBridgeModeButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isScanning || _isExecuting) return;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _mode = HarvestMode.AiBridge;
         StopQrPolling();
@@ -396,7 +575,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         }
 
         string cleaned = raw.Replace("≤", "", StringComparison.Ordinal).Replace("<=", "", StringComparison.Ordinal).Trim();
-        double multiplier = 1024d * 1024d; // Default custom number unit: MB
+        double multiplier = 1024d * 1024d;
         if (cleaned.EndsWith("GB", StringComparison.OrdinalIgnoreCase))
         {
             multiplier = 1024d * 1024d * 1024d;
@@ -497,9 +676,11 @@ public sealed partial class BilibiliHarvestWindow : Window
     private void ApplyActiveCandidateFilter()
     {
         _coordinator.SetCandidateFilter(BuildActiveCandidateFilter());
-        UpdateSummaryAndFooter();
-        if (_activeTab != HarvestTab.History && _coordinator.Items.Count > 0)
-            RenderActiveTab();
+        var summary = _coordinator.BuildSummary(isDryRunOverride: true);
+        _lastSummary = summary;
+        UpdateTabCounts(summary);
+        UpdateFooterSummary(summary);
+        RefreshRealizedRowSelections();
     }
 
     private async Task InitializeSessionOrQrAsync()
@@ -681,6 +862,8 @@ public sealed partial class BilibiliHarvestWindow : Window
         LoggedInSourcePanel.Visibility = Visibility.Visible;
         AccountNicknameText.Text = string.IsNullOrWhiteSpace(info.Nickname) ? "Bilibili" : info.Nickname;
         AccountUidText.Text = $"UID {info.Mid}";
+        UpdateSourceSummaryHeader();
+        UpdateSourcePanelVisibility();
 
         _ = LoadAccountAvatarAsync(info.AvatarUrl);
         await LoadSourcesAsync();
@@ -726,6 +909,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             _folders = await _apiClient.GetFavoriteFoldersAsync(_account.Mid, _windowCts.Token);
             if (_isClosed) return;
             BuildSourceChecklist();
+            UpdateSourceSummaryHeader();
             SourceSelectionHint.Text = UiText.Get("选择要扫描的来源，扫描不会修改收藏内容。");
         }
         catch (OperationCanceledException) when (_windowCts.IsCancellationRequested || _isClosed) { }
@@ -736,7 +920,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         }
         finally
         {
-            if (!_isClosed) RefreshSourcesButton.IsEnabled = true;
+            if (!_isClosed && !_isScanning) RefreshSourcesButton.IsEnabled = true;
         }
     }
 
@@ -753,10 +937,10 @@ public sealed partial class BilibiliHarvestWindow : Window
             MinWidth = 0,
             FontSize = 12.5
         };
+        _watchLaterCheck.Click += (_, _) => UpdateSourceSummaryHeader();
         wrap.Children.Add(_watchLaterCheck);
         SourceChecklistHost.Children.Add(wrap);
 
-        // Wrap favorite folders cleanly into rows of 4 for compact layout
         StackPanel? currentRow = null;
         int col = 0;
         foreach (var folder in _folders)
@@ -780,6 +964,7 @@ public sealed partial class BilibiliHarvestWindow : Window
                 FontSize = 12,
                 Tag = folder
             };
+            cb.Click += (_, _) => UpdateSourceSummaryHeader();
             _folderCheckBoxes.Add(cb);
             currentRow.Children.Add(cb);
             col++;
@@ -788,6 +973,7 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private void LogoutButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isScanning || _isExecuting) return;
         UiSoundService.Shared.Play(UiSoundCue.SoftBack);
         CancelScan();
         _apiClient.Logout();
@@ -796,8 +982,14 @@ public sealed partial class BilibiliHarvestWindow : Window
         AccountAvatarImage.Source = null;
         LoggedInSourcePanel.Visibility = Visibility.Collapsed;
         QrLoginCard.Visibility = Visibility.Visible;
+        _sourcePanelExpanded = true;
+        UpdateSourcePanelVisibility();
+        UpdateSourceSummaryHeader();
         _ = RefreshQrCodeAsync();
     }
+
+    private void CompactRescanButton_Click(object sender, RoutedEventArgs e) =>
+        StartScanButton_Click(sender, e);
 
     private async void StartScanButton_Click(object sender, RoutedEventArgs e)
     {
@@ -815,15 +1007,14 @@ public sealed partial class BilibiliHarvestWindow : Window
         }
 
         UiSoundService.Shared.Play(UiSoundCue.Tap);
-        BeginScanUi();
-        ClearRenderedImages();
-        _activeCandidateIndex.Clear();
-        _expandedFakeLinks.Clear();
-        _visibleCardLimit = 60;
-
+        int epoch = BeginScanUi();
         var progress = new Progress<string>(msg =>
         {
-            if (!_isClosed) ProgressStatusText.Text = msg;
+            if (!_isClosed && epoch == _scanEpoch)
+            {
+                _latestProgressMessage = msg;
+                ProgressStatusText.Text = msg;
+            }
         });
 
         var scanToken = _scanCts!.Token;
@@ -834,81 +1025,123 @@ public sealed partial class BilibiliHarvestWindow : Window
                 selectedFolders,
                 BuildHarvestOptions(isDryRun: true),
                 progress,
-                onItemUpdated: _ => ScheduleLiveScanProgressUpdate(
-                    force: _coordinator.CurrentScanTotal > 0
-                        && _coordinator.CurrentScanCompleted >= _coordinator.CurrentScanTotal),
+                onItemUpdated: item => EnqueueScannedItem(item, epoch),
                 scanToken);
 
-            if (_isClosed) return;
+            if (_isClosed || epoch != _scanEpoch) return;
+            FlushPendingScanItems();
             _lastSummary = summary;
-            _activeTab = PickBestInitialTab(summary);
+            if (!_userSwitchedTab)
+                _activeTab = PickBestInitialTab(summary);
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
-            RebuildKpiChips(summary);
-            RebuildTabs();
+            UpdateTabVisuals();
+            UpdateTabCounts(summary);
             RenderActiveTab();
-            UpdateFooterSummary();
+            UpdateFooterSummary(summary);
+            ProgressStatusText.Text = UiText.Format($"扫描完成 · 共 {summary.TotalScanned} 条");
         }
         catch (OperationCanceledException) when (scanToken.IsCancellationRequested || _isClosed)
         {
-            if (!_isClosed)
+            if (!_isClosed && epoch == _scanEpoch)
             {
-                ProgressStatusText.Text = UiText.Get("已取消扫描。");
-                _lastSummary = _coordinator.BuildSummary(isDryRunOverride: true);
-                RebuildKpiChips(_lastSummary);
-                RebuildTabs();
+                FlushPendingScanItems();
+                var summary = _coordinator.BuildSummary(isDryRunOverride: true);
+                _lastSummary = summary;
+                UpdateTabCounts(summary);
                 RenderActiveTab();
-                UpdateFooterSummary();
+                UpdateFooterSummary(summary);
+                ProgressStatusText.Text = UiText.Format($"已取消扫描 · 已分析 {summary.TotalScanned} 条");
             }
         }
         catch (Exception ex)
         {
-            if (!_isClosed)
+            if (!_isClosed && epoch == _scanEpoch)
+            {
+                FlushPendingScanItems();
+                var summary = _coordinator.BuildSummary(isDryRunOverride: true);
+                _lastSummary = summary;
+                UpdateTabCounts(summary);
+                UpdateFooterSummary(summary);
                 _options.ShowToast(UiText.Get("扫描出错"), ex.Message);
+            }
         }
         finally
         {
-            EndScanUi();
+            if (epoch == _scanEpoch)
+                EndScanUi();
         }
     }
 
-    private HarvestTab PickBestInitialTab(BilibiliHarvestAnalysisSummary s)
+    private static BilibiliTabKey PickBestInitialTab(BilibiliHarvestAnalysisSummary s)
     {
-        if (s.HighConfidenceTotalCount > 0) return HarvestTab.HighConfidence;
-        if (s.AlreadyOwnedCount > 0) return HarvestTab.AlreadyOwned;
-        if (s.NeedsReviewCount > 0) return HarvestTab.NeedsReview;
-        if (s.SuspectedFakeCloudOnlyCount > 0) return HarvestTab.SuspectedFakeCloudOnly;
-        if (s.SuspectedCompilationCount > 0) return HarvestTab.SuspectedCompilation;
-        if (s.UnmatchedCount > 0) return HarvestTab.Unmatched;
-        return HarvestTab.IgnoredNonWallpaper;
+        if (s.HighConfidenceTotalCount > 0) return BilibiliTabKey.HighConfidence;
+        if (s.AlreadyOwnedCount > 0) return BilibiliTabKey.AlreadyOwned;
+        if (s.NeedsReviewCount > 0) return BilibiliTabKey.NeedsReview;
+        if (s.SuspectedFakeCloudOnlyCount > 0) return BilibiliTabKey.SuspectedFakeCloudOnly;
+        if (s.SuspectedCompilationCount > 0) return BilibiliTabKey.SuspectedCompilation;
+        if (s.UnmatchedCount > 0) return BilibiliTabKey.Unmatched;
+        return BilibiliTabKey.IgnoredNonWallpaper;
     }
 
-    private void BeginScanUi()
+    private int BeginScanUi()
     {
         CancelScan();
         _scanCts = new CancellationTokenSource();
+        int epoch = Interlocked.Increment(ref _scanEpoch);
         _isScanning = true;
+        _userSwitchedTab = false;
         Volatile.Write(ref _lastLiveProgressTickMs, 0);
         Interlocked.Exchange(ref _liveProgressQueued, 0);
-        ProgressBanner.Visibility = Visibility.Visible;
-        ProgressStatusText.Text = UiText.Get("正在准备扫描…");
-        ProgressKpiText.Text = "";
-        ProgressKpiText.Visibility = Visibility.Collapsed;
+
+        while (_pendingScanItems.TryDequeue(out _)) { }
+        _activeCandidateIndex.Clear();
+        _expandedFakeLinks.Clear();
+        _expandedCompilations.Clear();
+        _expandedSourceCandidates.Clear();
+        _expandedSearchBars.Clear();
+        ClearDisplayedRows();
+
+        // Auto-collapse source details when scan starts so 5-6 cards are visible immediately
+        _sourcePanelExpanded = false;
+        UpdateSourcePanelVisibility();
+
+        _latestProgressMessage = UiText.Get("正在准备扫描…");
+        ProgressStatusText.Text = _latestProgressMessage;
+        ScanProgressBar.Visibility = Visibility.Visible;
         ScanProgressBar.IsIndeterminate = true;
         ScanProgressBar.Minimum = 0;
         ScanProgressBar.Maximum = 100;
         ScanProgressBar.Value = 0;
-        StartScanButton.IsEnabled = false;
-        ImportAiClipboardButton.IsEnabled = false;
-        ImportAiFileButton.IsEnabled = false;
-        ExecuteActionsButton.IsEnabled = false;
+        CancelScanButton.Visibility = Visibility.Visible;
+        CancelScanButton.IsEnabled = true;
+
+        var emptySummary = new BilibiliHarvestAnalysisSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, true);
+        _lastSummary = emptySummary;
+        UpdateTabCounts(emptySummary);
+        UpdateFooterSummary(emptySummary);
+        UpdateSourceSummaryHeader();
+        SetScanControlsEnabled(false);
         ExportReportButton.IsEnabled = false;
+        ExecuteActionsButton.IsEnabled = false;
+        BatchActionsButton.IsEnabled = false;
+
+        return epoch;
     }
 
-    private void ScheduleLiveScanProgressUpdate(bool force = false)
+    private void EnqueueScannedItem(BilibiliHarvestItem item, int epoch)
     {
-        if (_isClosed || !_isScanning) return;
+        if (_isClosed || epoch != _scanEpoch) return;
+        _pendingScanItems.Enqueue(item);
+        bool force = _coordinator.CurrentScanTotal > 0
+            && _coordinator.CurrentScanCompleted >= _coordinator.CurrentScanTotal;
+        ScheduleLiveScanProgressUpdate(epoch, force);
+    }
+
+    private void ScheduleLiveScanProgressUpdate(int epoch, bool force = false)
+    {
+        if (_isClosed || !_isScanning || epoch != _scanEpoch) return;
         long now = Environment.TickCount64;
-        if (!force && now - Volatile.Read(ref _lastLiveProgressTickMs) < 250)
+        if (!force && now - Volatile.Read(ref _lastLiveProgressTickMs) < 300)
             return;
         if (Interlocked.Exchange(ref _liveProgressQueued, 1) != 0 && !force)
             return;
@@ -917,7 +1150,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         bool enqueued = DispatcherQueue.TryEnqueue(() =>
         {
             Interlocked.Exchange(ref _liveProgressQueued, 0);
-            if (_isClosed || !_isScanning) return;
+            if (_isClosed || !_isScanning || epoch != _scanEpoch) return;
             ApplyLiveScanProgressUi();
         });
         if (!enqueued)
@@ -944,28 +1177,26 @@ public sealed partial class BilibiliHarvestWindow : Window
             ScanProgressBar.Value = Math.Clamp(completed, 0, total);
         }
 
+        // Single BuildSummary pass updates tabs, incremental list rows, and footer together
         var live = _coordinator.BuildSummary(isDryRunOverride: true);
-        if (total > 0)
-        {
-            ProgressKpiText.Text = UiText.Format(
-                $"已扫描 {completed}/{total} · 壁纸 {live.WallpaperVideosFound} · 已匹配 {live.HighConfidenceTotalCount} · 非工坊 {live.SuspectedFakeCloudOnlyCount} · 已忽略 {live.IgnoredNonWallpaperCount}");
-            ProgressKpiText.Visibility = Visibility.Visible;
-        }
-        if (live.TotalScanned > 0)
-            RebuildKpiChips(live);
+        _lastSummary = live;
+        UpdateSourceSummaryHeader();
+        UpdateTabCounts(live);
+        FlushPendingScanItems();
+        UpdateFooterSummary(live);
     }
 
     private void EndScanUi()
     {
         _isScanning = false;
         if (_isClosed) return;
-        ProgressBanner.Visibility = Visibility.Collapsed;
-        ProgressKpiText.Visibility = Visibility.Collapsed;
         ScanProgressBar.IsIndeterminate = false;
-        StartScanButton.IsEnabled = true;
-        ImportAiClipboardButton.IsEnabled = true;
-        ImportAiFileButton.IsEnabled = true;
-        UpdateFooterSummary();
+        ScanProgressBar.Visibility = Visibility.Collapsed;
+        CancelScanButton.Visibility = Visibility.Collapsed;
+        SetScanControlsEnabled(true);
+        UpdateSourcePanelVisibility();
+        UpdateSourceSummaryHeader();
+        UpdateFooterSummary(_lastSummary);
     }
 
     private void CancelScanButton_Click(object sender, RoutedEventArgs e)
@@ -1060,15 +1291,14 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private async Task RunAiImportAsync(string rawJson)
     {
-        BeginScanUi();
-        ClearRenderedImages();
-        _activeCandidateIndex.Clear();
-        _expandedFakeLinks.Clear();
-        _visibleCardLimit = 60;
-
+        int epoch = BeginScanUi();
         var progress = new Progress<string>(msg =>
         {
-            if (!_isClosed) ProgressStatusText.Text = msg;
+            if (!_isClosed && epoch == _scanEpoch)
+            {
+                _latestProgressMessage = msg;
+                ProgressStatusText.Text = msg;
+            }
         });
 
         var scanToken = _scanCts!.Token;
@@ -1078,32 +1308,46 @@ public sealed partial class BilibiliHarvestWindow : Window
                 rawJson,
                 BuildHarvestOptions(isDryRun: true),
                 progress,
-                onItemUpdated: _ => ScheduleLiveScanProgressUpdate(
-                    force: _coordinator.CurrentScanTotal > 0
-                        && _coordinator.CurrentScanCompleted >= _coordinator.CurrentScanTotal),
+                onItemUpdated: item => EnqueueScannedItem(item, epoch),
                 scanToken);
 
-            if (_isClosed) return;
+            if (_isClosed || epoch != _scanEpoch) return;
+            FlushPendingScanItems();
             _lastSummary = summary;
-            _activeTab = PickBestInitialTab(summary);
+            if (!_userSwitchedTab)
+                _activeTab = PickBestInitialTab(summary);
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
-            RebuildKpiChips(summary);
-            RebuildTabs();
+            UpdateTabVisuals();
+            UpdateTabCounts(summary);
             RenderActiveTab();
-            UpdateFooterSummary();
+            UpdateFooterSummary(summary);
+            ProgressStatusText.Text = UiText.Format($"导入完成 · 共 {summary.TotalScanned} 条");
 
             if (importInfo.Warnings.Length > 0)
                 _options.ShowToast(UiText.Get("AI 结果已核验导入"), string.Join("；", importInfo.Warnings.Take(2)));
         }
-        catch (OperationCanceledException) when (scanToken.IsCancellationRequested || _isClosed) { }
+        catch (OperationCanceledException) when (scanToken.IsCancellationRequested || _isClosed)
+        {
+            if (!_isClosed && epoch == _scanEpoch)
+            {
+                FlushPendingScanItems();
+                var summary = _coordinator.BuildSummary(isDryRunOverride: true);
+                _lastSummary = summary;
+                UpdateTabCounts(summary);
+                RenderActiveTab();
+                UpdateFooterSummary(summary);
+                ProgressStatusText.Text = UiText.Format($"已取消导入 · 已分析 {summary.TotalScanned} 条");
+            }
+        }
         catch (Exception ex)
         {
-            if (!_isClosed)
+            if (!_isClosed && epoch == _scanEpoch)
                 _options.ShowToast(UiText.Get("AI JSON 解析失败"), ex.Message);
         }
         finally
         {
-            EndScanUi();
+            if (epoch == _scanEpoch)
+                EndScanUi();
         }
     }
 
@@ -1127,11 +1371,13 @@ public sealed partial class BilibiliHarvestWindow : Window
             return;
         }
 
-        int wlCleanCount = _coordinator.Items.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && i.Video.SourceKind == BilibiliSourceKind.WatchLater);
-        int favCleanCount = _coordinator.Items.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && i.Video.SourceKind == BilibiliSourceKind.FavoriteFolder);
-        int fakeCleanCount = _coordinator.Items.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && i.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly);
-        int ownedCleanCount = _coordinator.Items.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && i.Bucket == BilibiliHarvestBucket.AlreadyOwned);
-        int keptCount = _coordinator.Items.Count - summary.SelectedToCleanupVideoCount;
+        var snapshot = _coordinator.Items;
+        int wlCleanCount = snapshot.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && i.Video.SourceKind == BilibiliSourceKind.WatchLater);
+        int favCleanCount = snapshot.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && i.Video.SourceKind == BilibiliSourceKind.FavoriteFolder);
+        int fakeCleanCount = snapshot.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && i.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly);
+        int ownedCleanCount = snapshot.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && i.Bucket == BilibiliHarvestBucket.AlreadyOwned);
+        int cleanupWithoutSubscribeCount = snapshot.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && !i.ShouldSubscribe);
+        int keptCount = Math.Max(0, snapshot.Count - summary.SelectedToCleanupVideoCount);
 
         var dialogBody = new StackPanel { Spacing = 8 };
         dialogBody.Children.Add(new TextBlock
@@ -1144,21 +1390,30 @@ public sealed partial class BilibiliHarvestWindow : Window
             Text = UiText.Format($"成功后将从 B 站移出 {summary.SelectedToCleanupVideoCount} 条视频（稍后再看 {wlCleanCount} 条 · 收藏夹 {favCleanCount} 条）。"),
             TextWrapping = TextWrapping.Wrap
         });
+        if (cleanupWithoutSubscribeCount > 0)
+        {
+            dialogBody.Children.Add(new TextBlock
+            {
+                Text = UiText.Format($"注意：有 {cleanupWithoutSubscribeCount} 条仅勾选了移出、未勾选订阅，将直接移出。"),
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = _dotPendingBrush
+            });
+        }
         if (fakeCleanCount > 0 || ownedCleanCount > 0)
         {
             dialogBody.Children.Add(new TextBlock
             {
-                Text = UiText.Format($"其中包含已勾选的：已入库视频 {ownedCleanCount} 条，非工坊来源 {fakeCleanCount} 条。"),
+                Text = UiText.Format($"其中包含：已拥有 {ownedCleanCount} 条，非工坊来源 {fakeCleanCount} 条。"),
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = new SolidColorBrush(Color.FromArgb(255, 217, 119, 6))
+                Foreground = _dotPendingBrush
             });
         }
         dialogBody.Children.Add(new TextBlock
         {
-            Text = UiText.Format($"其余 {keptCount} 条视频保持不变。已移出的视频记录在「清理历史」中。"),
+            Text = UiText.Format($"其余 {keptCount} 条视频保持不变。已移出的视频记录在「历史」中。"),
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
-            Foreground = ThemeService.Brush("TextSecondaryBrush")
+            Foreground = _textSecondaryBrush
         });
 
         var confirm = new ContentDialog
@@ -1176,13 +1431,14 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _isExecuting = true;
-        ProgressBanner.Visibility = Visibility.Visible;
-        ProgressStatusText.Text = UiText.Get("正在订阅并清理所选视频…");
-        ProgressKpiText.Visibility = Visibility.Collapsed;
+        ScanProgressBar.Visibility = Visibility.Visible;
         ScanProgressBar.IsIndeterminate = true;
+        ProgressStatusText.Text = UiText.Get("正在订阅并清理所选视频…");
+        SetScanControlsEnabled(false);
         ExecuteActionsButton.IsEnabled = false;
         ExportReportButton.IsEnabled = false;
-        CancelScanButton.IsEnabled = false;
+        BatchActionsButton.IsEnabled = false;
+        CancelScanButton.Visibility = Visibility.Collapsed;
 
         var progress = new Progress<string>(msg =>
         {
@@ -1206,14 +1462,18 @@ public sealed partial class BilibiliHarvestWindow : Window
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
 
             int subCount = execResult.SubscribeResult.Succeeded.Count + execResult.SubscribeResult.DownloadTriggered.Count;
-            string resultMsg = UiText.Format($"订阅成功 {subCount} 张 · 清理稍后再看 {execResult.CleanedWatchLaterCount} 条 · 清理收藏夹 {execResult.CleanedFavoriteCount} 条");
+            string resultMsg = UiText.Format($"订阅成功 {subCount} 张 · 移出稍后再看 {execResult.CleanedWatchLaterCount} 条 · 移出收藏夹 {execResult.CleanedFavoriteCount} 条");
             if (execResult.CleanupFailedCount > 0)
-                resultMsg += " · " + UiText.Format($"清理失败 {execResult.CleanupFailedCount} 条");
+                resultMsg += " · " + UiText.Format($"移出失败 {execResult.CleanupFailedCount} 条");
             _options.ShowToast(UiText.Get("执行完成"), resultMsg);
 
-            RebuildTabs();
+            RefreshHistoryCountCache();
+            var updated = _coordinator.BuildSummary(isDryRunOverride: true);
+            _lastSummary = updated;
+            UpdateTabCounts(updated);
             RenderActiveTab();
-            UpdateSummaryAndFooter();
+            UpdateFooterSummary(updated);
+            ProgressStatusText.Text = resultMsg;
 
             if (subCount > 0)
                 await _options.OnSubscribedRefreshAsync(CancellationToken.None);
@@ -1228,9 +1488,11 @@ public sealed partial class BilibiliHarvestWindow : Window
             _isExecuting = false;
             if (!_isClosed)
             {
-                ProgressBanner.Visibility = Visibility.Collapsed;
-                CancelScanButton.IsEnabled = true;
-                UpdateFooterSummary();
+                ScanProgressBar.IsIndeterminate = false;
+                ScanProgressBar.Visibility = Visibility.Collapsed;
+                SetScanControlsEnabled(true);
+                UpdateSourcePanelVisibility();
+                UpdateFooterSummary(_lastSummary);
             }
         }
     }
@@ -1265,10 +1527,10 @@ public sealed partial class BilibiliHarvestWindow : Window
         try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }
         StopQrPolling();
         CancelScan();
-        CancelRenderCts();
-        ClearRenderedImages();
+        DisposeAllRealizedRows();
         QrCodeImage.Source = null;
         AccountAvatarImage.Source = null;
+        Root.SizeChanged -= Root_SizeChanged;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         _coordinator.Clear();
         _coordinator.Dispose();
