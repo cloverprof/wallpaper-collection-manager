@@ -93,7 +93,7 @@ public sealed partial class MainPage
         }
 
         App.Current.MainWindow.Activated += MainWindow_ActivatedForRailHints;
-        _railAccessibility.HighContrastChanged += RailAccessibility_HighContrastChanged;
+        ThemeService.Active.ThemeChanged += RailHints_ThemeChanged;
         ApplyTrailingIconsRestOpacity();
     }
 
@@ -134,7 +134,7 @@ public sealed partial class MainPage
         }
 
         App.Current.MainWindow.Activated -= MainWindow_ActivatedForRailHints;
-        _railAccessibility.HighContrastChanged -= RailAccessibility_HighContrastChanged;
+        ThemeService.Active.ThemeChanged -= RailHints_ThemeChanged;
         _railHintPressedHandler = null;
     }
 
@@ -519,6 +519,6 @@ public sealed partial class MainPage
             DismissRailHintImmediate();
     }
 
-    private void RailAccessibility_HighContrastChanged(AccessibilitySettings sender, object args) =>
+    private void RailHints_ThemeChanged(object? sender, EventArgs args) =>
         DispatcherQueue.TryEnqueue(ApplyTrailingIconsRestOpacity);
 }
