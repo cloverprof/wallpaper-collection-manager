@@ -54,6 +54,8 @@
     <Compile Include="..\..\WallArchivist\Services\WindowPlacementMath.cs" Link="WindowPlacementMath.cs" />
     <Compile Include="..\..\WallArchivist\Services\HeaderCollapseController.cs" Link="HeaderCollapseController.cs" />
     <Compile Include="..\..\WallArchivist\Services\CoverCrossfadeStateMachine.cs" Link="CoverCrossfadeStateMachine.cs" />
+    <Compile Include="..\..\WallArchivist\Services\PkgTexUnpacker.cs" Link="PkgTexUnpacker.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperHdExporter.cs" Link="WallpaperHdExporter.cs" />
     <Compile Include="..\..\WallArchivist\Services\SimilarWallpaperMatcher.cs" Link="SimilarWallpaperMatcher.cs" />
     <Compile Include="..\..\WallArchivist\Services\ScreenshotCardDetector.cs" Link="ScreenshotCardDetector.cs" />
     <Compile Include="..\..\WallArchivist\Services\ScreenshotTitleCleaner.cs" Link="ScreenshotTitleCleaner.cs" />

@@ -388,7 +388,9 @@ public sealed partial class MainPage
                 menu.Items.Insert(++insertAt, crop);
 
                 if (CreateClearThemeCacheMenuItem(wallpaper) is { } clearCacheItem)
-                    menu.Items.Insert(insertAt + 1, clearCacheItem);
+                    menu.Items.Insert(++insertAt, clearCacheItem);
+
+                menu.Items.Insert(insertAt + 1, CreateHdExportMenuItem(wallpaper));
             }
             if (_showingPendingReviews)
             {

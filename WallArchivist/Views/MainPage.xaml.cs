@@ -94,6 +94,7 @@ namespace WallArchivist.Views
             ReleaseRandomDeckHooks();
             ShutdownStatsAndVaultWindow();
             ShutdownBilibiliHarvestWindow();
+            ShutdownHdExportWindow();
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
             App.Current.WindowModeChanging -= RememberGalleryPosition;
             App.Current.WindowModeChanged -= UpdateAfterWindowModeChange;
