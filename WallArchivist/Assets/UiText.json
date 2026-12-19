@@ -203,7 +203,10 @@
     "Text_ThemeCacheManager": "主题缓存管理…",
     "Text_ManageThemeCacheAndManualFraming": "查看与清理壁纸主题缓存、调整容量上限并快速筛选已缓存壁纸。",
     "Text_ThemeCachedOnly": "仅有主题缓存",
-    "Text_ShowWallpapersWithThemeCache": "仅显示已有主题跟随缓存的壁纸，方便结合多选批量清理。"
+    "Text_ShowWallpapersWithThemeCache": "仅显示已有主题跟随缓存的壁纸，方便结合多选批量清理。",
+    "Text_ExpandHeader": "展开顶部栏",
+    "Text_CompactSearch": "搜索与筛选",
+    "Text_ExpandSearchFiltersAndCategories": "展开搜索、筛选与分类工具"
   },
   "English": {
     "\n\n将跳过 {0:N0} 张本地壁纸。": "\n\nLocal wallpapers to skip: {0:N0}.",
@@ -2169,6 +2172,15 @@
     "缓存容量上限": "Cache size limit",
     "缓存容量上限（超出时自动按 LRU 淘汰，优先保护已调主题的壁纸）": "Cache limit (LRU eviction protects wallpapers with manual theme overrides first)",
     "重置此壁纸手动取景/配色": "Reset this wallpaper's manual framing/colors",
-    "默认仅删除主题缓存，保留已保存的手动取景与配色设置。": "By default, only cached theme files are deleted; saved manual framing and colors are preserved."
+    "默认仅删除主题缓存，保留已保存的手动取景与配色设置。": "By default, only cached theme files are deleted; saved manual framing and colors are preserved.",
+    "展开顶部栏": "Expand top bar",
+    "搜索与筛选": "Search and filters",
+    "展开搜索、筛选与分类工具": "Expand search, filters and category tools",
+    "外观与性能 · {0}": "Appearance & performance · {0}",
+    "返回上一级 · Alt+↑": "Up one level · Alt+↑",
+    "本层 · {0}": "This level · {0}",
+    "本层搜索：{0}": "Folder search: {0}",
+    "筛选 {0} 项": "{0} active filters",
+    "搜索壁纸 · Ctrl+F / Ctrl+K": "Search wallpapers · Ctrl+F / Ctrl+K"
   }
 }

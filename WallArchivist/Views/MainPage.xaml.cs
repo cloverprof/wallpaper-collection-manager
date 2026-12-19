@@ -84,6 +84,7 @@ namespace WallArchivist.Views
             StopSilenceTimer();
             _searchDebounceTimer?.Stop();
             _coverTimer.Stop();
+            ReleaseHeaderCollapse();
             ReleaseWallpaperConfigHooks();
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
             App.Current.WindowModeChanging -= RememberGalleryPosition;
@@ -133,10 +134,12 @@ namespace WallArchivist.Views
 
             InitializeBrowsingKeys();
             InitializeAgeRatingFilters();
+            InitializeHeaderCollapse();
 
             _wallpaperList.Loaded += (_, _) =>
             {
                 _wallpaperScrollViewer = FindScrollViewer(WallpaperList);
+                AttachWallpaperScrollViewer(_wallpaperScrollViewer);
                 RecalculateGalleryColumns(WallpaperList.ActualWidth);
             };
             _wallpaperList.PointerCanceled += GridView_PointerCanceled;
@@ -241,20 +244,28 @@ namespace WallArchivist.Views
             return null;
         }
 
-        private void WallpaperList_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        private void WallpaperList_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            // Header collapse/expand only changes gallery height; skip ItemsWrapGrid churn when width is unchanged.
+            if (e.PreviousSize.Width > 0 && e.PreviousSize.Width == e.NewSize.Width) return;
             RecalculateGalleryColumns(e.NewSize.Width);
+        }
 
         private void RecalculateGalleryColumns(double width)
         {
             if (WallpaperList.ItemsPanelRoot is not ItemsWrapGrid panel || width <= 0) return;
             _wallpaperScrollViewer ??= FindScrollViewer(WallpaperList);
+            AttachWallpaperScrollViewer(_wallpaperScrollViewer);
             double available = width - WallpaperList.Padding.Left - WallpaperList.Padding.Right - GalleryScrollbarWidth;
             if (available <= 0) return;
             bool compact = width < 465;
             int columns = compact && available >= 220 ? 2 : Math.Max(1, (int)Math.Round(available / PreferredGallerySlotWidth));
-            panel.CacheLength = ThemeService.Active.Current.LowMemory ? .25 : .75;
-            panel.ItemWidth = Math.Floor(available / columns);
-            panel.ItemHeight = Math.Floor(panel.ItemWidth * .64) + (compact ? 49 : 57);
+            double cacheLength = ThemeService.Active.Current.LowMemory ? .25 : .75;
+            double itemWidth = Math.Floor(available / columns);
+            double itemHeight = Math.Floor(itemWidth * .64) + (compact ? 49 : 57);
+            if (panel.CacheLength != cacheLength) panel.CacheLength = cacheLength;
+            if (panel.ItemWidth != itemWidth) panel.ItemWidth = itemWidth;
+            if (panel.ItemHeight != itemHeight) panel.ItemHeight = itemHeight;
         }
 
         private void AllButton_Click(object sender, RoutedEventArgs e)
@@ -379,6 +390,11 @@ namespace WallArchivist.Views
                 StopInertia();
                 if (_wallpaperScrollViewer is { VerticalOffset: > 0 } sv)
                     sv.ChangeView(null, 0, null, disableAnimation: true);
+                ResetHeaderCollapse(refreshLayout: true);
+            }
+            else if (ViewModel.IsLoading || entries.Length == 0)
+            {
+                ResetHeaderCollapse(refreshLayout: true);
             }
             if (WallpaperSetsHost.Visibility == Visibility.Visible) _wallpaperSetsView?.RefreshLibrary();
         }
@@ -867,7 +883,17 @@ namespace WallArchivist.Views
                 VoiceIcon.ClearValue(IconElement.ForegroundProperty);
         }
 
-        private void CategoryBar_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateToolbarLayout();
+        private void CategoryBar_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            // Height-only changes (e.g. the bar re-appearing after a header expand) need no relayout;
+            // avoids a second full toolbar pass feeding back from every collapse transition.
+            if (e.PreviousSize.Width == e.NewSize.Width)
+            {
+                CacheExpandedHeaderHeights();
+                return;
+            }
+            UpdateToolbarLayout();
+        }
 
         private string SearchPlaceholder() => CategoryBar.ActualWidth is > 0 and < 480
             ? UiText.Get("搜索壁纸") : UiText.Get("搜索壁纸名称或标签");
@@ -895,18 +921,23 @@ namespace WallArchivist.Views
                 : UiText.Get("打开你创建的壁纸集。可新建文件夹、挑选壁纸或导入分类。"));
             if (open)
             {
-                _wallpaperSetsView ??= new WallpaperSetsView(
-                    ViewModel,
-                    ApplyGalleryWallpaper,
-                    PopulatePlaylistTargets,
-                    ExportWallpaperSetFolderAsSharePackAsync,
-                    onRatingsChanged: () =>
-                    {
-                        RefreshAgeRatingFilters();
-                        UpdateUI();
-                    },
-                    onRandomFromSet: PickRandomFromWallpaperSet,
-                    onStartSetSlideshow: StartTemporarySlideshowFromWallpaperSet);
+                if (_wallpaperSetsView is null)
+                {
+                    _wallpaperSetsView = new WallpaperSetsView(
+                        ViewModel,
+                        ApplyGalleryWallpaper,
+                        PopulatePlaylistTargets,
+                        ExportWallpaperSetFolderAsSharePackAsync,
+                        onRatingsChanged: () =>
+                        {
+                            RefreshAgeRatingFilters();
+                            UpdateUI();
+                        },
+                        onRandomFromSet: PickRandomFromWallpaperSet,
+                        onStartSetSlideshow: StartTemporarySlideshowFromWallpaperSet);
+                    _wallpaperSetsView.ScrollOffsetChanged += WallpaperSetsView_ScrollOffsetChanged;
+                    _wallpaperSetsView.ScrollResetRequested += WallpaperSetsView_ScrollResetRequested;
+                }
                 WallpaperSetsHost.Child ??= _wallpaperSetsView;
                 _wallpaperSetsView.Open();
             }
@@ -914,6 +945,7 @@ namespace WallArchivist.Views
             {
                 _wallpaperSetsView?.OnHidden();
             }
+            ResetHeaderCollapse(refreshLayout: false);
             UpdateToolbarLayout();
         }
 
@@ -978,6 +1010,7 @@ namespace WallArchivist.Views
         private void UpdateAfterWindowModeChange(object? sender, EventArgs args)
         {
             ConfigureCaption();
+            ResetHeaderCollapse(refreshLayout: false);
             UpdateRail(MainGrid.ActualWidth);
             UpdateWindowModeButton();
             PaintWindow(ThemeService.Active);
@@ -1202,7 +1235,7 @@ namespace WallArchivist.Views
                 {
                     if (!_restoringBatchSelection) UpdateBatchToolbarState();
                 };
-                UpdateBatchToolbarLayout(CategoryBar.ActualWidth);
+                UpdateBatchToolbarLayout(Workspace.ActualWidth > 0 ? Workspace.ActualWidth : CategoryBar.ActualWidth);
                 UpdateBatchToolbarState();
                 _batchToolbarContainer.Visibility = Visibility.Visible;
             }

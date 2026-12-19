@@ -11,7 +11,7 @@ public sealed partial class MainPage
     private readonly SceneBackdrop _scene = new();
     private RailBackdrop? _railArt;
     private readonly DispatcherTimer _coverTimer = new();
-    private string _folderSummary = "", _compactSummary = "";
+    private string _folderSummary = "", _compactSummary = "", _collapsedSummary = "";
     private bool _previewsPaused;
     private (bool Active, bool Mature, bool Unknown) _rotationPolicy;
     private int _coverIndex;
@@ -77,7 +77,16 @@ public sealed partial class MainPage
                 if (_wallpaperSetsView?.FocusSearchBox() == true) args.Handled = true;
                 return;
             }
+            if (_headerCollapse.IsCollapsed) ExpandHeaderManually();
             if (SearchBox.Focus(FocusState.Keyboard)) { SearchBox.SelectAll(); args.Handled = true; }
+            else
+            {
+                args.Handled = true;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (SearchBox.Focus(FocusState.Keyboard)) SearchBox.SelectAll();
+                });
+            }
         }
         _searchShortcut.Invoked += (_, args) => FocusSearch(args);
         _searchAltShortcut.Invoked += (_, args) => FocusSearch(args);
@@ -471,6 +480,7 @@ public sealed partial class MainPage
         LibraryCaption.Text = sets ? UiText.Get("手动整理的收藏")
             : _showingPendingReviews ? UiText.Format($"{ViewModel.PendingReviewCount:N0} 张待确认")
             : scenery || !folders ? UiText.Format($"{ViewModel.Wallpapers.Count:N0} 张壁纸")
+            : _headerCollapse.IsCollapsed ? _collapsedSummary
             : narrow ? _compactSummary : _folderSummary;
         if (UndoLastEditAction is not null)
         {
@@ -482,6 +492,7 @@ public sealed partial class MainPage
         }
         ToolTipService.SetToolTip(LibraryHeading, LibraryHeading.Text);
         ToolTipService.SetToolTip(LibraryCaption, browsing && folders ? _folderSummary : LibraryCaption.Text);
+        UpdateCompactHeaderContext();
     }
 
     private void ConfigureCaption()
@@ -492,6 +503,21 @@ public sealed partial class MainPage
         if (extended) window.SetTitleBar(CaptionDrag);
     }
 
+    /// <summary>
+    /// Width (DIP) reserved for the native caption buttons. The inset is reported in physical pixels;
+    /// 138 DIP is only a fallback until the system has measured it.
+    /// </summary>
+    private double CaptionRightReserve()
+    {
+        var title = App.Current.MainWindow.AppWindow.TitleBar;
+        double scale = XamlRoot?.RasterizationScale ?? 1;
+        double inset = scale > 0 ? title.RightInset / scale : 0;
+        return inset > 0 ? inset : 138;
+    }
+
+    /// <summary>
+    /// Only owns the drag region. Masthead padding/geometry is decided once in UpdateToolbarLayout.
+    /// </summary>
     private void UpdateCaptionLayout()
     {
         if (CaptionDrag.Visibility != Visibility.Visible) return;
@@ -501,17 +527,24 @@ public sealed partial class MainPage
             CaptionDrag.Margin = new Thickness(0);
             return;
         }
-        // Native caption insets are physical pixels. The custom buttons sit beside them.
-        var title = App.Current.MainWindow.AppWindow.TitleBar;
-        double right = Math.Max(138, title.RightInset / (XamlRoot?.RasterizationScale ?? 1)) + 8;
-        Masthead.Padding = new Thickness(20, 7, right, 7);
-        CaptionDrag.Margin = new Thickness(MenuButton.Visibility == Visibility.Visible ? 65 : 0,
-            0, right + WindowActions.ActualWidth + 5, 0);
+        // Exclude the interactive groups using the real padding and measured group widths.
+        var pad = Masthead.Padding;
+        bool hasLeading = MenuButton.Visibility == Visibility.Visible || CompactBackButton.Visibility == Visibility.Visible;
+        double left = !hasLeading ? 0
+            : MastheadLeadingActions.ActualWidth > 0 ? pad.Left + MastheadLeadingActions.ActualWidth + 6 : 65;
+        CaptionDrag.Margin = new Thickness(left, 0, pad.Right + WindowActions.ActualWidth + 5, 0);
     }
 
-    private void UpdateToolbarLayout()
+    private void UpdateToolbarLayout() => UpdateToolbarLayout(headerTransitionOnly: false);
+
+    /// <param name="headerTransitionOnly">
+    /// True for scroll-driven collapse/expand swaps: skips work that does not depend on header state
+    /// (pinned saved views, batch toolbar width, cover rotation timer).
+    /// </param>
+    private void UpdateToolbarLayout(bool headerTransitionOnly)
     {
         if (ViewModel is null || CategoryBar is null) return;
+        CacheExpandedHeaderHeights();
         double width = Workspace.ActualWidth;
         bool dock = App.Current.IsDockMode;
         bool small = dock || width is > 0 and < 530;
@@ -521,30 +554,104 @@ public sealed partial class MainPage
         var themes = ThemeService.Active;
         var prefs = themes.Current;
         bool scene = themes.ShowScene;
+        bool headerCollapsed = _headerCollapse.IsCollapsed;
         int inset = small ? 12 : 20;
-        Masthead.Height = !scene || prefs.CompactHeader ? (small ? 62 : 78) :
-            small ? 94 : Math.Clamp(width * (prefs.Theme.Atlas == "Seasons" ? .138 : .16), 112, 196);
+        double expandedMasthead = ComputeExpandedMastheadHeight(width, small, scene, prefs);
+        double collapsedMasthead = ComputeCollapsedMastheadHeight(small);
+        Masthead.Height = headerCollapsed ? collapsedMasthead : expandedMasthead;
         bool integrated = CaptionDrag.Visibility == Visibility.Visible;
+        // Wide integrated windows share the masthead row with the native caption buttons.
+        bool captionBeside = integrated && !small;
         double top = integrated && small ? 48 : 0;
         Masthead.Margin = new Thickness(0, top, 0, 0);
-        Sky.Height = top + Masthead.Height + 58;
+        // Collapsed: no artwork bleed below the bar; the gallery starts right under the hairline.
+        Sky.Height = headerCollapsed ? top + collapsedMasthead : top + expandedMasthead + 58;
         Sky.Visibility = scene ? Visibility.Visible : Visibility.Collapsed;
+        Horizon.Visibility = headerCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        CaptionShade.Height = headerCollapsed ? Math.Max(48, top + collapsedMasthead) : 100;
         WashTail.Margin = new Thickness(0, Sky.Height, 0, 0);
-        WashTail.Visibility = scene && themes.Translucent ? Visibility.Visible : Visibility.Collapsed;
-        Masthead.Padding = new Thickness(inset, small ? 10 : 14, inset, 10);
-        Masthead.ColumnSpacing = small ? 7 : 10;
-        WindowActions.Spacing = small ? 4 : 6;
-        WindowActions.VerticalAlignment = small || (!integrated && (!scene || prefs.CompactHeader))
+        WashTail.Visibility = scene && themes.Translucent && !headerCollapsed ? Visibility.Visible : Visibility.Collapsed;
+        ApplyCollapsedSurface(headerCollapsed, top + collapsedMasthead);
+        double captionReserve = captionBeside ? CaptionRightReserve() : 0;
+        // Collapsed bars centre their content with zero vertical padding so 34/32 DIP targets never clip.
+        Masthead.Padding = headerCollapsed
+            ? new Thickness(inset, 0, captionBeside ? captionReserve + 12 : inset, 0)
+            : captionBeside ? new Thickness(20, 7, captionReserve + 8, 7)
+            : new Thickness(inset, small ? 10 : 14, inset, 10);
+        bool canShowCompactBack = headerCollapsed && !sets && !_showingPendingReviews && !scenery && !_isBatchMode
+            && ClassificationPanel.Visibility == Visibility.Visible && _folderPath.Depth > 0;
+        bool hasLeading = MenuButton.Visibility == Visibility.Visible || canShowCompactBack;
+        // Explicit gaps instead of Grid.ColumnSpacing so an empty leading column adds no offset and the
+        // title shares one left edge with the search box and the first gallery column.
+        double leadingGap = headerCollapsed ? (small ? 6 : 8) : (small ? 7 : 10);
+        double actionsGap = headerCollapsed ? (small ? 8 : 12) : (small ? 7 : 10);
+        MastheadTitleGrid.Margin = new Thickness(hasLeading ? leadingGap : 0, 0, actionsGap, 0);
+        MastheadLeadingActions.Spacing = headerCollapsed ? (small ? 3 : 4) : 6;
+        WindowActions.Spacing = headerCollapsed ? (small ? 3 : 4) : small ? 4 : 6;
+        WindowActions.VerticalAlignment = headerCollapsed || small || (!integrated && (!scene || prefs.CompactHeader))
             ? VerticalAlignment.Center : VerticalAlignment.Top;
-        UpdateCaptionLayout();
-        LibraryHeading.FontSize = small ? 19 : scene && !prefs.CompactHeader ? 30 : 23;
-        LibraryCaption.FontSize = small ? 11 : 13;
-        ThemeName.Visibility = small || integrated && width < 650 ? Visibility.Collapsed : Visibility.Visible;
-        AppearanceButton.Padding = small ? new Thickness(0) : new Thickness(11, 0, 11, 0);
+        bool showInlineCaption = !headerCollapsed || (!small && width >= 640);
+        if (headerCollapsed)
+        {
+            Grid.SetRow(LibraryHeading, 0);
+            Grid.SetColumn(LibraryHeading, 0);
+            Grid.SetColumnSpan(LibraryHeading, showInlineCaption ? 1 : 2);
+            LibraryHeading.MaxWidth = showInlineCaption ? Math.Clamp(width * 0.28, 130, 300) : double.PositiveInfinity;
+            LibraryHeading.VerticalAlignment = VerticalAlignment.Center;
+
+            Grid.SetRow(LibraryCaption, 0);
+            Grid.SetColumn(LibraryCaption, 1);
+            Grid.SetColumnSpan(LibraryCaption, 1);
+            LibraryCaption.Margin = new Thickness(10, 1, 0, 0);
+            LibraryCaption.VerticalAlignment = VerticalAlignment.Center;
+            LibraryCaption.Visibility = showInlineCaption ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else
+        {
+            Grid.SetRow(LibraryHeading, 0);
+            Grid.SetColumn(LibraryHeading, 0);
+            Grid.SetColumnSpan(LibraryHeading, 2);
+            LibraryHeading.MaxWidth = double.PositiveInfinity;
+            LibraryHeading.VerticalAlignment = VerticalAlignment.Top;
+
+            Grid.SetRow(LibraryCaption, 1);
+            Grid.SetColumn(LibraryCaption, 0);
+            Grid.SetColumnSpan(LibraryCaption, 2);
+            LibraryCaption.Margin = new Thickness(0, 5, 0, 0);
+            LibraryCaption.VerticalAlignment = VerticalAlignment.Top;
+            LibraryCaption.Visibility = Visibility.Visible;
+        }
+        LibraryHeading.FontSize = headerCollapsed ? (small ? 15 : 16)
+            : small ? 19 : scene && !prefs.CompactHeader ? 30 : 23;
+        LibraryCaption.FontSize = headerCollapsed ? 12 : (small ? 11 : 13);
+        ApplyHeaderTypography(headerCollapsed);
+        // The theme name is an expanded-state affordance; collapsed bars spend that width on context.
+        bool hideThemeName = headerCollapsed || small || (integrated && width < 650);
+        ThemeName.Visibility = hideThemeName ? Visibility.Collapsed : Visibility.Visible;
+        AppearanceButton.Padding = hideThemeName ? new Thickness(0) : new Thickness(11, 0, 11, 0);
+        ToolTipService.SetToolTip(AppearanceButton, hideThemeName && ThemeName.Text is { Length: > 0 } themeName
+            ? UiText.Format($"外观与性能 · {themeName}") : UiText.Get("外观与性能"));
+        // Narrow/Dock collapsed bars shed the appearance entry first; it stays reachable once expanded.
+        bool showAppearance = !(headerCollapsed && small);
+        AppearanceButton.Visibility = showAppearance ? Visibility.Visible : Visibility.Collapsed;
         CloseSidebarButton.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
         CategoryBar.Padding = new Thickness(inset, 4, inset, 8);
         CategoryBar.ColumnSpacing = small ? 4 : 8;
-        CategoryBar.Visibility = sets ? Visibility.Collapsed : Visibility.Visible;
+        var focusRegion = headerCollapsed ? GetHeaderFocusRegion() : HeaderFocusRegion.None;
+        bool hideCategoryBar = sets || (headerCollapsed && !KeepCategoryBarVisibleWhileCollapsed(focusRegion));
+        CategoryBar.Visibility = hideCategoryBar ? Visibility.Collapsed : Visibility.Visible;
+        LibraryContextChrome.Visibility = headerCollapsed && !KeepContextChromeVisibleWhileCollapsed(focusRegion)
+            ? Visibility.Collapsed : Visibility.Visible;
+        LibraryFilterChrome.Visibility = headerCollapsed && !KeepFilterChromeVisibleWhileCollapsed(focusRegion)
+            ? Visibility.Collapsed : Visibility.Visible;
+        CompactBackButton.Visibility = canShowCompactBack ? Visibility.Visible : Visibility.Collapsed;
+        CompactSearchButton.Visibility = headerCollapsed && !sets && hideCategoryBar
+            ? Visibility.Visible : Visibility.Collapsed;
+        CompactExpandButton.Visibility = headerCollapsed ? Visibility.Visible : Visibility.Collapsed;
+        CompactActionsDivider.Visibility = headerCollapsed && !small && showAppearance
+            ? Visibility.Visible : Visibility.Collapsed;
+        ApplyHeaderButtonChrome(headerCollapsed, small);
+        UpdateCaptionLayout();
         BrowseOptions.Spacing = small ? 3 : 6;
         MissingCharacterToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
         UnclassifiedOnlyToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
@@ -561,6 +668,7 @@ public sealed partial class MainPage
         PendingReviewPanel.Margin = SceneryModePanel.Margin = ClassificationPanel.Margin;
         WallpaperList.Padding = new Thickness(inset - 6, 1, inset - 12, 14);
         UpdateHeading();
+        if (headerTransitionOnly) return;
         RefreshPinnedSavedViews();
         UpdateBatchToolbarLayout(width);
         UpdateCoverTimer();
@@ -613,10 +721,14 @@ public sealed partial class MainPage
         } : null;
         (_railArt ??= new RailBackdrop(RailArt)).Show(prefs, art, themes.Draft ?? themes.Followed, scene, themes.Translucent);
         ThemeName.Text = prefs.LowMemory ? UiText.Get("低占用") : prefs.Theme.Name;
-        LibraryHeading.FontFamily = new FontFamily(prefs.Scene is "sakura" or "gilt" or "gothic" ? "Georgia, SimSun" : "Segoe UI Variable Display, Microsoft YaHei UI");
-        LibraryCaption.FontFamily = new FontFamily(prefs.Scene == "city" ? "Cascadia Mono, Microsoft YaHei UI" : "Segoe UI Variable Text, Microsoft YaHei UI");
-        LibraryHeading.Foreground = scene ? new SolidColorBrush(Microsoft.UI.Colors.White) : ThemeService.Brush("TextPrimaryBrush");
-        LibraryCaption.Foreground = scene ? new SolidColorBrush(Color.FromArgb(239, 240, 249, 255)) : ThemeService.Brush("TextSecondaryBrush");
+        // Expanded hero keeps the theme's character fonts; ApplyHeaderTypography swaps in the
+        // functional UI font and resolved brushes while the sticky header is collapsed.
+        _heroHeadingFont = new FontFamily(prefs.Scene is "sakura" or "gilt" or "gothic" ? "Georgia, SimSun" : "Segoe UI Variable Display, Microsoft YaHei UI");
+        _heroCaptionFont = prefs.Scene == "city" ? new FontFamily("Cascadia Mono, Microsoft YaHei UI") : FunctionalHeaderFont;
+        _heroHeadingBrush = scene ? new SolidColorBrush(Microsoft.UI.Colors.White) : ThemeService.Brush("TextPrimaryBrush");
+        _heroCaptionBrush = scene ? new SolidColorBrush(Color.FromArgb(239, 240, 249, 255)) : ThemeService.Brush("TextSecondaryBrush");
+        RefreshCollapsedChromeBrushes();
+        if (!themes.Animations) StopHeaderMotion();
         var cache = (IImageCacheService)App.Current.Services.GetService(typeof(IImageCacheService))!;
         bool resized = cache.SetLowMemory(prefs.LowMemory);
         if (WallpaperList.ItemsPanelRoot is ItemsWrapGrid items) items.CacheLength = prefs.LowMemory ? .25 : .75;

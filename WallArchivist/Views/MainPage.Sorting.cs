@@ -46,6 +46,7 @@ public sealed partial class MainPage
                 ShowToastNotification(UiText.Get("排序保存失败"), error.Message);
             }
         };
+        TrackHeaderAnchoredFlyout(flyout);
         flyout.ShowAt(GallerySortButton);
     }
 

@@ -59,6 +59,13 @@ public sealed partial class WallpaperSetsView : UserControl
     private bool _updatingPicker;
     private bool _syncingRatingChecks;
     private bool _busy;
+    private ScrollViewer? _directoryScrollViewer;
+    private ScrollViewer? _pickerScrollViewer;
+    private ScrollViewer? _sourceScrollViewer;
+    private ScrollViewer? _rulesScrollViewer;
+
+    internal event Action<double, double>? ScrollOffsetChanged;
+    internal event Action? ScrollResetRequested;
 
     internal WallpaperSetsView(MainViewModel model, Action<WallpaperInfo, FrameworkElement> applyWallpaper,
         Action<IList<MenuFlyoutItemBase>, PlaylistSelection> populatePlaylistTargets,
@@ -84,6 +91,105 @@ public sealed partial class WallpaperSetsView : UserControl
             UiText.Get("订阅时间最新")
         };
         SetSortMode.SelectedIndex = 0;
+        Loaded += WallpaperSetsView_Loaded;
+        Unloaded += WallpaperSetsView_Unloaded;
+        SetDirectoryList.Loaded += ListScrollHost_Loaded;
+        SetWallpaperPicker.Loaded += ListScrollHost_Loaded;
+        SetSourceList.Loaded += ListScrollHost_Loaded;
+    }
+
+    private void WallpaperSetsView_Loaded(object sender, RoutedEventArgs e)
+    {
+        EnsureScrollViewersAttached();
+    }
+
+    private void WallpaperSetsView_Unloaded(object sender, RoutedEventArgs e)
+    {
+        DetachAllScrollViewers();
+    }
+
+    private void ListScrollHost_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceEquals(sender, SetDirectoryList))
+            ReplaceScrollViewer(ref _directoryScrollViewer, FindChildScrollViewer(SetDirectoryList));
+        else if (ReferenceEquals(sender, SetWallpaperPicker))
+            ReplaceScrollViewer(ref _pickerScrollViewer, FindChildScrollViewer(SetWallpaperPicker));
+        else if (ReferenceEquals(sender, SetSourceList))
+            ReplaceScrollViewer(ref _sourceScrollViewer, FindChildScrollViewer(SetSourceList));
+    }
+
+    private void EnsureScrollViewersAttached()
+    {
+        if (_directoryScrollViewer is null)
+            ReplaceScrollViewer(ref _directoryScrollViewer, FindChildScrollViewer(SetDirectoryList));
+        if (_pickerScrollViewer is null)
+            ReplaceScrollViewer(ref _pickerScrollViewer, FindChildScrollViewer(SetWallpaperPicker));
+        if (_sourceScrollViewer is null)
+            ReplaceScrollViewer(ref _sourceScrollViewer, FindChildScrollViewer(SetSourceList));
+        if (_rulesScrollViewer is null)
+            ReplaceScrollViewer(ref _rulesScrollViewer, ImportRulesScrollViewer);
+    }
+
+    private void ReplaceScrollViewer(ref ScrollViewer? slot, ScrollViewer? next)
+    {
+        if (ReferenceEquals(slot, next)) return;
+        if (slot is not null)
+            slot.ViewChanged -= ChildScrollViewer_ViewChanged;
+        slot = next;
+        if (slot is not null)
+            slot.ViewChanged += ChildScrollViewer_ViewChanged;
+    }
+
+    private void DetachAllScrollViewers()
+    {
+        ReplaceScrollViewer(ref _directoryScrollViewer, null);
+        ReplaceScrollViewer(ref _pickerScrollViewer, null);
+        ReplaceScrollViewer(ref _sourceScrollViewer, null);
+        ReplaceScrollViewer(ref _rulesScrollViewer, null);
+    }
+
+    private void ChildScrollViewer_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer sv || Visibility != Visibility.Visible) return;
+        if (!IsScrollViewerOnActivePage(sv)) return;
+        ScrollOffsetChanged?.Invoke(sv.VerticalOffset, sv.ScrollableHeight);
+    }
+
+    private bool IsScrollViewerOnActivePage(ScrollViewer sv) => _page switch
+    {
+        Page.Directory => DirectoryPanel.Visibility == Visibility.Visible && ReferenceEquals(sv, _directoryScrollViewer),
+        Page.Pick => PickerPanel.Visibility == Visibility.Visible && ReferenceEquals(sv, _pickerScrollViewer),
+        Page.ImportSource => ImportSourcePanel.Visibility == Visibility.Visible && ReferenceEquals(sv, _sourceScrollViewer),
+        Page.ImportRules => ImportRulesPanel.Visibility == Visibility.Visible && ReferenceEquals(sv, _rulesScrollViewer),
+        _ => false
+    };
+
+    private static ScrollViewer? FindChildScrollViewer(DependencyObject parent)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(parent);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is ScrollViewer sv) return sv;
+            var nested = FindChildScrollViewer(child);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    private void ResetActivePageScroll()
+    {
+        ScrollViewer? active = _page switch
+        {
+            Page.Directory => _directoryScrollViewer,
+            Page.Pick => _pickerScrollViewer,
+            Page.ImportSource => _sourceScrollViewer,
+            Page.ImportRules => _rulesScrollViewer,
+            _ => null
+        };
+        if (active is { VerticalOffset: > 0 })
+            active.ChangeView(null, 0, null, disableAnimation: true);
+        ScrollResetRequested?.Invoke();
     }
 
     internal bool FocusSearchBox()
@@ -295,6 +401,8 @@ public sealed partial class WallpaperSetsView : UserControl
         SetStatus(status);
         RefreshNavigation();
         if (page == Page.Directory) RefreshDirectory();
+        EnsureScrollViewersAttached();
+        ResetActivePageScroll();
     }
 
     private void RefreshNavigation()
