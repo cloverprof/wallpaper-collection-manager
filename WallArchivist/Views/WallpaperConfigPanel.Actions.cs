@@ -91,9 +91,14 @@ internal sealed partial class WallpaperConfigPanel
         {
             string name = nameBox.Text.Trim();
             _store.SaveLocalPreset(_document.WallpaperFileKey, name, _values);
+            UiSoundService.Shared.Play(UiSoundCue.Confirm);
             SetStatus(UiText.Format($"已保存预设“{name}”（免重启 WE）"));
         }
-        catch (InvalidOperationException ex) { SetStatus(ex.Message); }
+        catch (InvalidOperationException ex)
+        {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            SetStatus(ex.Message);
+        }
     }
 
     private async Task OpenShareJsonDialogAsync()

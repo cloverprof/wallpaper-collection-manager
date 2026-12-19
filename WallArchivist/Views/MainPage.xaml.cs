@@ -75,6 +75,7 @@ namespace WallArchivist.Views
             Unloaded += MainPage_Unloaded;
             BuildUI();
             InitializeWallpaperConfigHooks();
+            InitializeUiSoundHooks();
             InitializeLocalVisionMenu();
             UpdateClassificationNavigation();
         }
@@ -87,6 +88,7 @@ namespace WallArchivist.Views
             _coverTimer.Stop();
             ReleaseHeaderCollapse();
             ReleaseWallpaperConfigHooks();
+            ReleaseUiSoundHooks();
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
             App.Current.WindowModeChanging -= RememberGalleryPosition;
             App.Current.WindowModeChanged -= UpdateAfterWindowModeChange;
@@ -444,6 +446,7 @@ namespace WallArchivist.Views
             {
                 if (entry.Folder is { } folder)
                 {
+                    UiSoundService.Shared.Play(UiSoundCue.Tap);
                     OpenClassificationFolder(folder);
                     return;
                 }

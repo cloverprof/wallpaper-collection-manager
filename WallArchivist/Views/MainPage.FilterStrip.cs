@@ -195,7 +195,8 @@ public sealed partial class MainPage
     private void ResetAllActiveFilters()
     {
         _searchDebounceTimer?.Stop();
-        if (ViewModel.GeneralSceneryOnly)
+        bool wasScenery = ViewModel.GeneralSceneryOnly;
+        if (wasScenery)
         {
             _searchBeforeSceneryMode = "";
             SetGeneralSceneryOnly(false);
@@ -238,6 +239,7 @@ public sealed partial class MainPage
             changed = true;
         }
         if (changed) UpdateUI(resetScroll: true);
+        if (changed || wasScenery) UiSoundService.Shared.Play(UiSoundCue.SoftBack);
     }
 
     private Border BuildFilterChip(string label, string tooltip, Action onRemove)
@@ -281,7 +283,11 @@ public sealed partial class MainPage
         string removeTip = UiText.Format($"移除筛选「{label}」");
         AutomationProperties.SetName(close, removeTip);
         ToolTipService.SetToolTip(close, removeTip);
-        close.Click += (_, _) => onRemove();
+        close.Click += (_, _) =>
+        {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            onRemove();
+        };
 
         row.Children.Add(text);
         row.Children.Add(close);

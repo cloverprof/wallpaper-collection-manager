@@ -163,6 +163,7 @@ public sealed partial class MainPage
                         };
                         AppIconArtwork.Discard(original.Icon, directory);
                     }
+                    UiSoundService.Shared.Play(UiSoundCue.Confirm);
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
@@ -171,6 +172,7 @@ public sealed partial class MainPage
                     error.Text = UiText.Get("无法保存外观设置") + " · " + ex.Message;
                     error.Visibility = Visibility.Visible;
                     error.StartBringIntoView();
+                    UiSoundService.Shared.Play(UiSoundCue.SoftBack);
                 }
                 finally { form.SetSaving(false); pending.Complete(); }
             };
@@ -183,7 +185,11 @@ public sealed partial class MainPage
         {
             _editingAppearance = false;
             themes.Draft = null;
-            if (!saved) themes.Apply(original);
+            if (!saved)
+            {
+                themes.Apply(original);
+                UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            }
             ResumeWallpaperFollow(saved, original, themeEdited);
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
@@ -224,7 +230,11 @@ public sealed partial class MainPage
                 tabs.ColumnDefinitions.Add(new ColumnDefinition());
                 var tab = new ToggleButton { Content = UiText.Get(labels[i]), FontSize = narrow ? 12 : 14, MinWidth = 0, Padding = new Thickness(3, 5, 3, 5),
                     HorizontalAlignment = HorizontalAlignment.Stretch };
-                tab.Click += (_, _) => Select(index);
+                tab.Click += (_, _) =>
+                {
+                    UiSoundService.Shared.Play(UiSoundCue.Tap);
+                    Select(index);
+                };
                 Grid.SetColumn(tab, index);
                 buttons.Add(tab);
                 tabs.Children.Add(tab);
@@ -291,7 +301,11 @@ public sealed partial class MainPage
                     HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
                 };
                 AutomationProperties.SetName(button, scene.Name);
-                button.Click += (_, _) => Preview(Current with { Scene = scene.Id, Accent = null, Background = null });
+                button.Click += (_, _) =>
+                {
+                    UiSoundService.Shared.Play(UiSoundCue.Tap);
+                    Preview(Current with { Scene = scene.Id, Accent = null, Background = null });
+                };
                 Grid.SetRow(button, index / 3);
                 Grid.SetColumn(button, index++ % 3);
                 tiles.Children.Add(button);
@@ -347,6 +361,8 @@ public sealed partial class MainPage
                 Text = UiText.Get("首次生成主题缓存时用内置离线视觉模型定位动漫或真人面部，避免横幅与左栏切头；空闲自动释放内存。"),
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = ThemeService.Brush("TextSecondaryBrush")
             });
+
+            BuildUiSounds();
 
             _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
             _performance.Children.Add(new TextBlock
@@ -425,6 +441,7 @@ public sealed partial class MainPage
                     (int)(themes.Mode == ElementTheme.Light ? ThemePreference.Light : ThemePreference.Dark);
                 SyncPersonal();
                 SyncMaterials();
+                SyncUiSounds();
                 _accent.Background = new SolidColorBrush(themes.AccentColor);
                 _background.Background = new SolidColorBrush(themes.CanvasColor);
                 _follow.IsOn = Current.FollowWallpaper;
@@ -479,7 +496,11 @@ public sealed partial class MainPage
             toggle.MinWidth = 0;
             toggle.Width = 54;
             AutomationProperties.SetName(toggle, label);
-            toggle.Toggled += (_, _) => Preview(change(toggle.IsOn));
+            toggle.Toggled += (_, _) =>
+            {
+                if (!_syncing) UiSoundService.Shared.Play(UiSoundCue.Tap);
+                Preview(change(toggle.IsOn));
+            };
             return Row(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, toggle);
         }
 

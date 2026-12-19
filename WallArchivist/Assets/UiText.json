@@ -2206,6 +2206,24 @@
     "正在加载离线视觉模型并分析 0 / {0:N0} 张…": "Loading offline vision model and analyzing 0 / {0:N0}…",
     "预览本地视觉初筛结果": "Preview local visual pre-classification",
     "首次生成主题缓存时用内置离线视觉模型定位动漫或真人面部，避免横幅与左栏切头；空闲自动释放内存。": "Uses bundled offline vision models on first theme cache build to frame anime and human faces cleanly in the banner and sidebar; auto-unloads when idle.",
-    "高置信度样例预览：": "High-confidence sample preview:"
+    "高置信度样例预览：": "High-confidence sample preview:",
+    "柔玻璃": "Soft Glass",
+    "轻轴机械": "Soft Tactile",
+    "露珠水滴": "Dewdrop",
+    "暖木轻击": "Soft Wood",
+    "柔和电子": "Muted Synth",
+    "自定义音频文件夹": "Custom WAV folder",
+    "按钮提示音": "UI button sounds",
+    "音效风格": "Sound pack",
+    "试听": "Preview",
+    "试听点击与确认音效": "Preview tap and confirm cues",
+    "提示音音量 · {0}%": "Sound volume · {0}%",
+    "提示音音量": "Sound volume",
+    "选择音频文件夹…": "Choose WAV folder…",
+    "未选择文件夹（缺失音效将回退至「柔玻璃」）": "No folder selected (missing clips fall back to Soft Glass)",
+    "支持在文件夹内放置 tap.wav、confirm.wav、back.wav（标准 PCM WAV，单个 ≤ 1 MB），缺失或无效文件自动回退至柔玻璃。": "Place optional tap.wav, confirm.wav, and back.wav (standard PCM WAV, ≤ 1 MB each) in the folder; missing or invalid files fall back to Soft Glass.",
+    "低占用模式下已自动静音，不占用音频内存与句柄。": "Automatically muted in Low-Memory mode with zero audio buffers or handles.",
+    "默认关闭；采用轻量共享音频播放，不干扰壁纸音频，空闲 12 秒自动释放内存与句柄。": "Off by default; uses lightweight shared audio playback without interfering with wallpaper audio, and releases memory and handles after 12s idle.",
+    "选择自定义音频文件夹失败": "Could not pick custom sound folder"
   }
 }
