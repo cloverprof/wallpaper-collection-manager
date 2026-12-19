@@ -35,6 +35,7 @@ public sealed partial class WallpaperItem : UserControl
 
     private Image? _watchedStandby;
     private int _watchedStandbyGeneration;
+    private long _pendingStartedTick;
     private WallpaperInfo? _pendingCoverInfo;
     private WallpaperGalleryEntry? _pendingEntry;
 
@@ -161,6 +162,8 @@ public sealed partial class WallpaperItem : UserControl
         }
         ElementCompositionPreview.GetElementVisual(PreviewImage).StopAnimation("Opacity");
         ElementCompositionPreview.GetElementVisual(StandbyImage).StopAnimation("Opacity");
+        if (_crossfade.HasDisplayedCover)
+            ElementCompositionPreview.GetElementVisual(LayerElement(_crossfade.ActiveLayer)).Opacity = 1f;
     }
 
     internal void CancelPendingPreview()
@@ -236,9 +239,15 @@ public sealed partial class WallpaperItem : UserControl
 
     internal async void AdvanceCover()
     {
-        if (_hovered || _crossfade.IsAnimating || _crossfade.PendingGeneration != 0
+        if (_hovered || _crossfade.IsAnimating
             || Entry?.Covers is not { Count: > 1 } covers || _imageCache is null || _imageCache.IsPaused)
             return;
+
+        if (_crossfade.PendingGeneration != 0)
+        {
+            if (Environment.TickCount64 - _pendingStartedTick < 4000) return;
+            CancelPendingPreview();
+        }
 
         try
         {
@@ -277,7 +286,11 @@ public sealed partial class WallpaperItem : UserControl
 
                 bool alreadyDecoded = IsSourceDecoded(source);
                 var decision = _crossfade.RequestRotation(identity, next.PreviewPath, animationsEnabled, alreadyDecoded);
-                if (decision.Kind == CoverTransitionKind.None) return;
+                if (decision.Kind == CoverTransitionKind.None)
+                {
+                    if (_crossfade.IsSameDisplayed(identity, next.PreviewPath)) continue;
+                    return;
+                }
 
                 if (decision.Kind == CoverTransitionKind.InstantSwap)
                 {
@@ -314,6 +327,7 @@ public sealed partial class WallpaperItem : UserControl
 
                 if (decision.Kind == CoverTransitionKind.StagePending)
                 {
+                    _pendingStartedTick = Environment.TickCount64;
                     WatchStandbyImage(standby, decision.Generation);
                     standby.Source = source;
                     return;
@@ -321,6 +335,7 @@ public sealed partial class WallpaperItem : UserControl
 
                 if (decision.Kind == CoverTransitionKind.StartCrossfade)
                 {
+                    _pendingStartedTick = Environment.TickCount64;
                     standby.Source = source;
                     int pendingGen = decision.Generation;
                     var capturedEntry = entry;
@@ -404,13 +419,32 @@ public sealed partial class WallpaperItem : UserControl
         CancelActiveAnimation();
 
         var visual = ElementCompositionPreview.GetElementVisual(standby);
+        var outgoing = LayerElement(_crossfade.ActiveLayer);
+        var outgoingVisual = ReferenceEquals(outgoing, standby)
+            ? null
+            : ElementCompositionPreview.GetElementVisual(outgoing);
         var compositor = visual.Compositor;
+        var easing = GetCrossfadeEasing(compositor);
+        var duration = TimeSpan.FromMilliseconds(CoverCrossfadeStateMachine.CrossfadeDurationMs);
         visual.Opacity = 0f;
 
         var fade = compositor.CreateScalarKeyFrameAnimation();
         fade.InsertKeyFrame(0f, 0f);
-        fade.InsertKeyFrame(1f, 1f, GetCrossfadeEasing(compositor));
-        fade.Duration = TimeSpan.FromMilliseconds(CoverCrossfadeStateMachine.CrossfadeDurationMs);
+        fade.InsertKeyFrame(1f, 1f, easing);
+        fade.Duration = duration;
+
+        // Hold outgoing layer opaque while incoming ramps to ~85% (zero dark dip on same-aspect covers),
+        // then smoothly dissolve any exposed letterbox edges on mixed-aspect Uniform covers.
+        ScalarKeyFrameAnimation? outgoingFade = null;
+        if (outgoingVisual is not null)
+        {
+            outgoingVisual.Opacity = 1f;
+            outgoingFade = compositor.CreateScalarKeyFrameAnimation();
+            outgoingFade.InsertKeyFrame(0f, 1f);
+            outgoingFade.InsertKeyFrame(0.55f, 1f);
+            outgoingFade.InsertKeyFrame(1f, 0f, easing);
+            outgoingFade.Duration = duration;
+        }
 
         var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
         TypedEventHandler<object, CompositionBatchCompletedEventArgs>? completed = null;
@@ -434,8 +468,8 @@ public sealed partial class WallpaperItem : UserControl
 
             var active = LayerElement(done.TargetLayer);
             var activeVisual = ElementCompositionPreview.GetElementVisual(active);
-            activeVisual.Opacity = 1f;
             activeVisual.StopAnimation("Opacity");
+            activeVisual.Opacity = 1f;
             Canvas.SetZIndex(active, 0);
 
             if (done.ClearLayer is { } oldSlot)
@@ -446,6 +480,8 @@ public sealed partial class WallpaperItem : UserControl
         _activeBatchHandler = completed;
         batch.Completed += completed;
         visual.StartAnimation("Opacity", fade);
+        if (outgoingVisual is not null && outgoingFade is not null)
+            outgoingVisual.StartAnimation("Opacity", outgoingFade);
         batch.End();
     }
 
