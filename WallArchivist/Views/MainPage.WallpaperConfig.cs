@@ -59,7 +59,11 @@ public sealed partial class MainPage
         var monitorService = (IMonitorService)(App.Current.Services.GetService(typeof(IMonitorService))
             ?? throw new InvalidOperationException("IMonitorService missing"));
 
-        var panel = new WallpaperConfigPanel(wallpaperService, monitorService, ConfigStore, ViewModel);
+        var panel = new WallpaperConfigPanel(wallpaperService, monitorService, ConfigStore, ViewModel)
+        {
+            FilteredWallpapersProvider = () => ViewModel.Wallpapers.ToArray(),
+            SelectedWallpapersProvider = () => SelectedGalleryWallpapers().ToArray()
+        };
         panel.SetHostContext(isFloatingMode, hostProvider);
         panel.SyncPreferencesToUi(ConfigStore.GetPreferences());
         panel.RefreshMonitors();

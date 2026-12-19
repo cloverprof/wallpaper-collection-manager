@@ -110,6 +110,8 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     public FrameworkElement DragRegionElement => _headerBar;
     public WallpaperInfo? CurrentWallpaper => _wallpaper;
     public string CurrentTitle => _wallpaper?.DisplayName ?? _document?.Title ?? UiText.Get("壁纸配置");
+    public Func<IReadOnlyList<WallpaperInfo>>? FilteredWallpapersProvider { get; set; }
+    public Func<IReadOnlyList<WallpaperInfo>>? SelectedWallpapersProvider { get; set; }
 
     public WallpaperConfigPanel(
         IWallpaperService wallpaperService,
@@ -372,7 +374,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         syncToWeItem.Click += async (_, _) => await SyncCurrentToEngineAsync();
         moreMenu.Items.Add(syncToWeItem);
 
-        var applyAllItem = new MenuFlyoutItem { Text = UiText.Get("应用通用设置到所有壁纸…"), Icon = new FontIcon { Glyph = "\uE8FD" } };
+        var applyAllItem = new MenuFlyoutItem { Text = UiText.Get("批量应用预设与通用设置…"), Icon = new FontIcon { Glyph = "\uE8FD" } };
         applyAllItem.Click += async (_, _) => await OpenApplyToAllDialogAsync();
         moreMenu.Items.Add(applyAllItem);
 
@@ -411,12 +413,21 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
         RefreshMonitors();
         SyncPreferencesToUi(_store.GetPreferences());
+        ApplyStudioV2ThemeBrushes();
+        ThemeService.Active.ThemeChanged += OnPanelThemeChanged;
+    }
+
+    private void OnPanelThemeChanged(object? sender, EventArgs e)
+    {
+        if (!_disposed) ApplyStudioV2ThemeBrushes();
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        ThemeService.Active.ThemeChanged -= OnPanelThemeChanged;
+        ResetStudioV2References();
         _debounceTimer?.Stop();
         _debounceTimer = null;
         _loadCts?.Cancel();
@@ -541,6 +552,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _subtitleText.Text = FormatTypeBadge(doc.WallpaperType);
         UpdateLiveBadge();
         LoadThumbnail(wallpaper.PreviewPath ?? doc.PreviewPath);
+        PrepareStudioV2StateForLoadedWallpaper(wallpaper, doc, effectiveMon);
 
         BuildPropertyControls();
         ApplyFilterAndConditions(fullPass: true);
@@ -590,6 +602,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         if (_bindingByKey.TryGetValue(def.Key, out var binding) && binding.ResetButton is { } resetBtn)
             UpdateResetButtonVisibility(resetBtn, def, newValue);
 
+        NotifyStudioV2PropertyEdited(def.Key, newValue);
         ApplyFilterAndConditions(fullPass: false);
 
         if (immediate)

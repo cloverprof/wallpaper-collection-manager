@@ -242,86 +242,307 @@ internal sealed partial class WallpaperConfigPanel
         string? exe = _wallpaperService.GetWallpaperEnginePath();
         if (string.IsNullOrEmpty(exe)) { SetStatus(UiText.Get("未找到 Wallpaper Engine。")); return; }
 
-        var items = new (string Label, string[] Keys)[]
-        {
-            (UiText.Get("音量"), ["volume"]),
-            (UiText.Get("播放速度"), ["rate"]),
-            (UiText.Get("对齐与缩放"), ["alignment", "alignmentposition", "alignmentx", "alignmenty", "alignmentz", "alignmentfliph"]),
-            (UiText.Get("颜色调整（亮度/对比度/饱和度/色相）"), ["wec_e", "wec_brs", "wec_con", "wec_sa", "wec_hue"]),
-            (UiText.Get("图像滤镜与强度"), ["wcc_v", "wcc_amt"]),
-            (UiText.Get("鼠标视差"), ["cameraparallax"])
-        };
+        var allLibrary = _viewModel.AllWallpapersSnapshot;
+        var filteredList = FilteredWallpapersProvider?.Invoke() ?? _viewModel.Wallpapers.ToArray();
+        var selectedList = SelectedWallpapersProvider?.Invoke() ?? [];
+        var savedPresets = _store.ListPresets(_document.WallpaperFileKey, _wallpaperService.GetWallpaperEngineConfigPath());
 
-        var checkStack = new StackPanel { Spacing = 6 };
-        checkStack.Children.Add(new TextBlock
+        var content = new StackPanel { Spacing = 10, MinWidth = 370 };
+
+        // 1. Source selector (current wallpaper or any saved preset)
+        var sourceStack = new StackPanel { Spacing = 4 };
+        sourceStack.Children.Add(new TextBlock
         {
-            Text = UiText.Get("勾选要批量写入全库壁纸的通用设置（写入 WE config.json 时会安全退出并重启 WE）："),
-            TextWrapping = TextWrapping.Wrap, FontSize = 12
+            Text = UiText.Get("参数来源"),
+            FontSize = 11.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
         });
-
-        var boxes = new List<(CheckBox Box, string[] Keys)>();
-        foreach (var (label, keys) in items)
+        var sourceCombo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, FontSize = 12 };
+        sourceCombo.Items.Add(new ComboBoxItem
         {
-            var cb = new CheckBox { Content = label, IsChecked = keys[0] is "volume" or "alignment" };
-            boxes.Add((cb, keys));
-            checkStack.Children.Add(cb);
+            Content = UiText.Get("当前壁纸参数"),
+            Tag = (IReadOnlyDictionary<string, JsonNode?>)_values
+        });
+        foreach (var preset in savedPresets)
+        {
+            string label = preset.IsFromEngine ? $"{preset.Name}  [WE]" : preset.Name;
+            sourceCombo.Items.Add(new ComboBoxItem
+            {
+                Content = UiText.Format($"预设：{label}"),
+                Tag = preset.Properties
+            });
         }
+        sourceCombo.SelectedIndex = 0;
+        sourceStack.Children.Add(sourceCombo);
+        content.Children.Add(sourceStack);
+
+        // 2. Module mask checkboxes
+        var moduleStack = new StackPanel { Spacing = 4 };
+        moduleStack.Children.Add(new TextBlock
+        {
+            Text = UiText.Get("勾选要应用的模块"),
+            FontSize = 11.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+        });
+        var moduleGrid = new Grid { ColumnSpacing = 12, RowSpacing = 2 };
+        moduleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        moduleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        moduleGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        moduleGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var cbColor = new CheckBox { Content = UiText.Get("调色与滤镜"), IsChecked = false, FontSize = 12 };
+        var cbAlign = new CheckBox { Content = UiText.Get("画面对齐与缩放"), IsChecked = true, FontSize = 12 };
+        var cbPlayback = new CheckBox { Content = UiText.Get("播放与音量"), IsChecked = true, FontSize = 12 };
+        var cbParallax = new CheckBox { Content = UiText.Get("视差与其他"), IsChecked = false, FontSize = 12 };
+        SetColumn(cbColor, 0); SetRow(cbColor, 0); moduleGrid.Children.Add(cbColor);
+        SetColumn(cbAlign, 1); SetRow(cbAlign, 0); moduleGrid.Children.Add(cbAlign);
+        SetColumn(cbPlayback, 0); SetRow(cbPlayback, 1); moduleGrid.Children.Add(cbPlayback);
+        SetColumn(cbParallax, 1); SetRow(cbParallax, 1); moduleGrid.Children.Add(cbParallax);
+        moduleStack.Children.Add(moduleGrid);
+        content.Children.Add(moduleStack);
+
+        // 3. Target scope selector
+        var scopeStack = new StackPanel { Spacing = 4 };
+        scopeStack.Children.Add(new TextBlock
+        {
+            Text = UiText.Get("应用范围"),
+            FontSize = 11.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+        });
+        var rbFiltered = new RadioButton
+        {
+            Content = UiText.Format($"当前主列表筛选结果 ({filteredList.Count} 张)"),
+            GroupName = "BatchScope",
+            IsChecked = filteredList.Count > 0 && selectedList.Count == 0,
+            IsEnabled = filteredList.Count > 0,
+            FontSize = 12
+        };
+        var rbSelected = new RadioButton
+        {
+            Content = UiText.Format($"当前多选壁纸 ({selectedList.Count} 张)"),
+            GroupName = "BatchScope",
+            IsChecked = selectedList.Count > 0,
+            IsEnabled = selectedList.Count > 0,
+            FontSize = 12
+        };
+        var rbAspect = new RadioButton
+        {
+            Content = UiText.Get("按画面比例筛选"),
+            GroupName = "BatchScope",
+            FontSize = 12
+        };
+        var aspectCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            FontSize = 12,
+            Margin = new Thickness(28, 0, 0, 2),
+            IsEnabled = false,
+            PlaceholderText = UiText.Get("正在统计各比例壁纸数量…")
+        };
+        var rbLibrary = new RadioButton
+        {
+            Content = UiText.Format($"全部在库壁纸 ({allLibrary.Count} 张)"),
+            GroupName = "BatchScope",
+            IsChecked = filteredList.Count == 0 && selectedList.Count == 0,
+            FontSize = 12
+        };
+        scopeStack.Children.Add(rbFiltered);
+        scopeStack.Children.Add(rbSelected);
+        scopeStack.Children.Add(rbAspect);
+        scopeStack.Children.Add(aspectCombo);
+        scopeStack.Children.Add(rbLibrary);
+        content.Children.Add(scopeStack);
+
+        // 4. Dry-run summary & backup notice
+        var previewText = new TextBlock
+        {
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+        };
+        var backupNotice = new TextBlock
+        {
+            Text = UiText.Get("写入前将自动备份 Wallpaper Engine 的 config.json（.previous）。如 WE 正在运行，将安全退出并在完成后静默重启。"),
+            FontSize = 11,
+            Opacity = 0.78,
+            TextWrapping = TextWrapping.Wrap
+        };
+        var summaryCard = new Border
+        {
+            Background = _studioCardBgBrush,
+            BorderBrush = _studioCardBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(9, 7, 9, 7),
+            Child = new StackPanel { Spacing = 3, Children = { previewText, backupNotice } }
+        };
+        content.Children.Add(summaryCard);
 
         var dialog = new ContentDialog
         {
-            Title = UiText.Get("应用通用设置到所有壁纸"),
-            Content = checkStack,
-            PrimaryButtonText = UiText.Get("写入全库"),
+            Title = UiText.Get("批量应用预设与通用设置"),
+            Content = content,
+            PrimaryButtonText = UiText.Get("确认写入"),
             CloseButtonText = UiText.Get("取消"),
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
-        var selectedProps = new Dictionary<string, JsonNode?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (cb, keys) in boxes)
+        WallpaperConfigModuleMask GetMask()
         {
-            if (cb.IsChecked != true) continue;
-            foreach (string key in keys)
-                if (_values.TryGetValue(key, out var val) && val is not null)
-                    selectedProps[key] = val.DeepClone();
+            var mask = WallpaperConfigModuleMask.None;
+            if (cbColor.IsChecked == true) mask |= WallpaperConfigModuleMask.ColorAndFilter;
+            if (cbAlign.IsChecked == true) mask |= WallpaperConfigModuleMask.AlignmentAndZoom;
+            if (cbPlayback.IsChecked == true) mask |= WallpaperConfigModuleMask.PlaybackAndAudio;
+            if (cbParallax.IsChecked == true) mask |= WallpaperConfigModuleMask.ParallaxAndMisc;
+            return mask;
         }
-        if (selectedProps.Count == 0) { SetStatus(UiText.Get("请至少勾选一项要应用的设置。")); return; }
+
+        WallpaperBatchTargetScope GetScope() =>
+            rbSelected.IsChecked == true ? WallpaperBatchTargetScope.CurrentSelection
+            : rbAspect.IsChecked == true ? WallpaperBatchTargetScope.AspectRatioBucket
+            : rbLibrary.IsChecked == true ? WallpaperBatchTargetScope.EntireLibrary
+            : WallpaperBatchTargetScope.CurrentFilteredList;
+
+        WallpaperAspectBucket GetBucket() =>
+            aspectCombo.SelectedItem is ComboBoxItem { Tag: WallpaperAspectBucket b } ? b : WallpaperAspectBucket.Standard16x9;
+
+        IReadOnlyDictionary<string, JsonNode?> GetSourceProps() =>
+            sourceCombo.SelectedItem is ComboBoxItem { Tag: IReadOnlyDictionary<string, JsonNode?> dict } ? dict : _values;
+
+        Dictionary<WallpaperAspectBucket, int>? cachedBucketCounts = null;
+        int monitorCount = Math.Max(1, _monitorService.GetMonitorCount());
+
+        void UpdateSummary()
+        {
+            aspectCombo.IsEnabled = rbAspect.IsChecked == true && cachedBucketCounts is not null;
+            var mask = GetMask();
+            var scope = GetScope();
+            var sourceProps = GetSourceProps();
+            var extracted = WallpaperConfigStore.ExtractModuleProperties(sourceProps, mask);
+
+            if (mask == WallpaperConfigModuleMask.None || extracted.Count == 0)
+            {
+                previewText.Text = UiText.Get("请至少勾选一个包含有效参数的模块。");
+                dialog.IsPrimaryButtonEnabled = false;
+                return;
+            }
+
+            int estCount = scope switch
+            {
+                WallpaperBatchTargetScope.CurrentFilteredList => filteredList.Count,
+                WallpaperBatchTargetScope.CurrentSelection => selectedList.Count,
+                WallpaperBatchTargetScope.AspectRatioBucket => cachedBucketCounts is not null && cachedBucketCounts.TryGetValue(GetBucket(), out int c) ? c : 0,
+                WallpaperBatchTargetScope.EntireLibrary => allLibrary.Count,
+                _ => 0
+            };
+
+            if (scope == WallpaperBatchTargetScope.AspectRatioBucket && cachedBucketCounts is null)
+            {
+                previewText.Text = UiText.Get("正在统计各画面比例壁纸数量…");
+                dialog.IsPrimaryButtonEnabled = false;
+                return;
+            }
+
+            if (estCount == 0)
+            {
+                previewText.Text = UiText.Get("当前范围没有可写入的壁纸。");
+                dialog.IsPrimaryButtonEnabled = false;
+                return;
+            }
+
+            previewText.Text = UiText.Format($"预计写入 {estCount} 张壁纸 · {extracted.Count} 项参数（覆盖 {monitorCount} 个显示器槽位）");
+            dialog.IsPrimaryButtonEnabled = true;
+        }
+
+        // Wire live summary updates
+        sourceCombo.SelectionChanged += (_, _) => UpdateSummary();
+        cbColor.Click += (_, _) => UpdateSummary();
+        cbAlign.Click += (_, _) => UpdateSummary();
+        cbPlayback.Click += (_, _) => UpdateSummary();
+        cbParallax.Click += (_, _) => UpdateSummary();
+        rbFiltered.Checked += (_, _) => UpdateSummary();
+        rbSelected.Checked += (_, _) => UpdateSummary();
+        rbAspect.Checked += (_, _) => UpdateSummary();
+        rbLibrary.Checked += (_, _) => UpdateSummary();
+        aspectCombo.SelectionChanged += (_, _) => UpdateSummary();
+
+        // Populate aspect-ratio buckets lazily off the UI thread so dialog opens instantaneously
+        using var bucketCts = new System.Threading.CancellationTokenSource();
+        var bucketToken = bucketCts.Token;
+        _ = Task.Run(() => WallpaperAspectClassifier.Shared.SummarizeBuckets(allLibrary), bucketToken)
+            .ContinueWith(t =>
+            {
+                if (t.IsCanceled || t.IsFaulted || bucketToken.IsCancellationRequested) return;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (bucketToken.IsCancellationRequested) return;
+                    cachedBucketCounts = t.Result;
+                    aspectCombo.Items.Clear();
+                    var orderedBuckets = new[]
+                    {
+                        WallpaperAspectBucket.Standard16x9,
+                        WallpaperAspectBucket.Tall16x10,
+                        WallpaperAspectBucket.Ultrawide21x9,
+                        WallpaperAspectBucket.Classic4x3OrSquare,
+                        WallpaperAspectBucket.Portrait,
+                        WallpaperAspectBucket.Unknown
+                    };
+                    int bestIdx = 0;
+                    int bestCount = -1;
+                    for (int i = 0; i < orderedBuckets.Length; i++)
+                    {
+                        var b = orderedBuckets[i];
+                        int cnt = cachedBucketCounts.GetValueOrDefault(b, 0);
+                        if (cnt == 0 && b == WallpaperAspectBucket.Unknown) continue;
+                        aspectCombo.Items.Add(new ComboBoxItem
+                        {
+                            Content = UiText.Format($"{WallpaperAspectClassifier.GetBucketLabel(b)} · {cnt} 张"),
+                            Tag = b
+                        });
+                        if (cnt > bestCount) { bestCount = cnt; bestIdx = aspectCombo.Items.Count - 1; }
+                    }
+                    if (aspectCombo.Items.Count > 0) aspectCombo.SelectedIndex = Math.Max(0, bestIdx);
+                    aspectCombo.PlaceholderText = UiText.Get("选择画面比例");
+                    UpdateSummary();
+                });
+            });
+
+        UpdateSummary();
+        var result = await dialog.ShowAsync();
+        bucketCts.Cancel();
+        if (result != ContentDialogResult.Primary) return;
+
+        var request = new WallpaperBatchRequest
+        {
+            Scope = GetScope(),
+            ModuleMask = GetMask(),
+            SourceProperties = new Dictionary<string, JsonNode?>(GetSourceProps(), StringComparer.OrdinalIgnoreCase),
+            TargetAspectBucket = GetBucket(),
+            FilteredWallpapers = filteredList,
+            SelectedWallpapers = selectedList,
+            AllLibraryWallpapers = allLibrary,
+            IncludeCurrentWallpaper = true,
+            MonitorCount = monitorCount
+        };
 
         try
         {
-            SetStatus(UiText.Get("正在写入全库壁纸默认设置…"));
-            string[] fileKeys = await Task.Run(ResolveAllLibraryFileKeys);
-            int monitorCount = Math.Max(1, _monitorService.GetMonitorCount());
-            await _store.SyncToWallpaperEngineAsync(
-                exe, _document.WallpaperFileKey, EffectiveMonitorIndex(), _values,
-                applyToAllFileKeys: fileKeys, applyToAllProperties: selectedProps, monitorCount: monitorCount);
-            SetStatus(UiText.Format($"已将所选设置写入 {fileKeys.Length} 张壁纸并重启 WE"));
+            SetStatus(UiText.Get("正在安全批量写入所选壁纸…"));
+            var applyResult = await _store.ApplyBatchToWallpaperEngineAsync(
+                exe,
+                request,
+                currentWallpaperFileKey: _document.WallpaperFileKey,
+                currentMonitorIndex: EffectiveMonitorIndex(),
+                currentValues: _values);
+            SetStatus(applyResult.Cancelled
+                ? UiText.Get("已取消批量写入")
+                : UiText.Format($"已批量写入 {applyResult.UpdatedWallpapers} 张壁纸（{applyResult.AppliedPropertyKeys.Count} 项参数）并重启 WE"));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or UnauthorizedAccessException or InvalidDataException)
         {
             SetStatus(ex.Message);
         }
-    }
-
-    private string[] ResolveAllLibraryFileKeys()
-    {
-        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var w in _viewModel.AllWallpapersSnapshot)
-        {
-            if (string.IsNullOrWhiteSpace(w.ProjectJsonPath) || !File.Exists(w.ProjectJsonPath)) continue;
-            try
-            {
-                string dir = Path.GetDirectoryName(w.ProjectJsonPath)!;
-                using var stream = File.OpenRead(w.ProjectJsonPath);
-                using var doc = JsonDocument.Parse(stream);
-                string type = doc.RootElement.TryGetProperty("type", out var tp) && tp.ValueKind == JsonValueKind.String
-                    ? tp.GetString()?.Trim().ToLowerInvariant() ?? "scene" : "scene";
-                keys.Add(WallpaperConfigSchema.ResolveWallpaperFileKey(w.ProjectJsonPath, dir, doc.RootElement, type));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
-        }
-        return keys.ToArray();
     }
 
     private void RefreshAllControlsFromValues()
@@ -337,6 +558,7 @@ internal sealed partial class WallpaperConfigPanel
             }
         }
         finally { _suppressEvents = false; }
+        SyncStudioV2AfterFullRefresh();
         ApplyFilterAndConditions(fullPass: true);
     }
 
