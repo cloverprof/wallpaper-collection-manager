@@ -1,0 +1,1396 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Text;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+using Windows.Graphics;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
+using Windows.System;
+using Windows.UI;
+using WinRT.Interop;
+
+namespace WallArchivist.Views;
+
+internal sealed class RandomPickDeckOptions
+{
+    public required IReadOnlyList<WallpaperInfo> Pool { get; init; }
+    public required string ScopeLabel { get; init; }
+    public required bool IsFiltered { get; init; }
+    public required RandomPickDeckService DeckService { get; init; }
+    public required QuickPkSession PkSession { get; init; }
+    public required Action<WallpaperInfo, int> ApplyWallpaper { get; init; }
+    public required Func<WallpaperInfo, bool> ToggleFavorite { get; init; }
+    public required Action<WallpaperInfo> LocateInMainList { get; init; }
+    public required Func<IReadOnlyList<string>> GetGroups { get; init; }
+    public required Action<WallpaperInfo, string> AddToGroup { get; init; }
+    public required Func<IReadOnlyList<MonitorInfo>> GetMonitors { get; init; }
+    public required Func<WallpaperInfo, string?> FormatSizeBadge { get; init; }
+    public bool StartInPkMode { get; init; }
+}
+
+/// <summary>
+/// Interactive Random Pick Deck &amp; Quick 1v1 PK Selector window ("壁纸盲盒 / 随机抽卡精选").
+/// Enforces bounded preview decoding (640px for deck cards, 960px for PK duel cards)
+/// and deterministically clears all Image.Source references on reroll, mode switch, and close.
+/// </summary>
+public sealed partial class RandomPickDeckWindow : Window
+{
+    private const int DeckDecodeWidth = 640;
+    private const int PkDecodeWidth = 960;
+
+    private readonly RandomPickDeckOptions _options;
+    private readonly List<Image> _activeImages = [];
+    private readonly List<(Grid Frame, double Ratio)> _aspectFrames = [];
+    private CancellationTokenSource? _decodeCts;
+    private int _renderGeneration;
+    private bool _isPkMode;
+    private bool _unplayedFirst;
+    private int _batchSize = RandomPickDeckService.DefaultBatchSize;
+    private bool _isClosed;
+    private bool _suppressPkHoverAnimation;
+    private string _appliedFeedbackText = "";
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
+    internal RandomPickDeckWindow(RandomPickDeckOptions options)
+    {
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _isPkMode = options.StartInPkMode;
+
+        InitializeComponent();
+        ConfigureWindowChrome();
+        ApplyLocalizedText();
+        ApplyThemeResources();
+
+        ThemeService.Active.ThemeChanged += OnThemeChanged;
+        Root.KeyDown += Root_KeyDown;
+        Closed += Window_Closed;
+
+        UpdateModeVisuals();
+        UpdateBatchSizeButtons();
+        UpdateScopeBadge();
+
+        if (_options.Pool.Count == 0)
+        {
+            ShowEmptyState();
+        }
+        else if (_isPkMode)
+        {
+            StartNewPk(playSound: false);
+        }
+        else
+        {
+            _options.DeckService.DrawInitial(_options.Pool, _batchSize, _unplayedFirst);
+            RenderDeck();
+        }
+    }
+
+    internal void UpdatePool(IReadOnlyList<WallpaperInfo> pool, string scopeLabel, bool isFiltered, bool? switchToPk = null)
+    {
+        if (_isClosed) return;
+        // Recreate options snapshot via mutable update fields? Just update backing state cleanly.
+        _currentPool = pool;
+        _scopeLabel = scopeLabel;
+        _isFiltered = isFiltered;
+        UpdateScopeBadge();
+
+        if (switchToPk is { } pk && pk != _isPkMode)
+        {
+            _isPkMode = pk;
+            UpdateModeVisuals();
+        }
+
+        if (_currentPool.Count == 0)
+        {
+            ShowEmptyState();
+            return;
+        }
+
+        EmptyStatePanel.Visibility = Visibility.Collapsed;
+        if (_isPkMode)
+        {
+            if (_options.PkSession.IsEmpty || _options.PkSession.IsComplete)
+                StartNewPk(playSound: false);
+            else
+                RenderPk();
+        }
+        else
+        {
+            if (_options.DeckService.Slots.Count == 0)
+                _options.DeckService.DrawInitial(_currentPool, _batchSize, _unplayedFirst);
+            RenderDeck();
+        }
+    }
+
+    private IReadOnlyList<WallpaperInfo> _currentPool = [];
+    private string _scopeLabel = "";
+    private bool _isFiltered;
+
+    private void ConfigureWindowChrome()
+    {
+        Title = UiText.Get("壁纸盲盒 · 随机精选");
+        _currentPool = _options.Pool;
+        _scopeLabel = _options.ScopeLabel;
+        _isFiltered = _options.IsFiltered;
+
+        try { SystemBackdrop = new DesktopAcrylicBackdrop(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            try { SystemBackdrop = new GlassUnderlay(); }
+            catch (Exception fallbackEx) when (fallbackEx is COMException or InvalidOperationException) { }
+        }
+
+        var owner = App.Current.MainWindow;
+        var ownerHwnd = WindowNative.GetWindowHandle(owner);
+        var hwnd = WindowNative.GetWindowHandle(this);
+
+        var presenter = OverlappedPresenter.Create();
+        presenter.IsMinimizable = true;
+        presenter.IsMaximizable = true;
+        presenter.IsResizable = true;
+        AppWindow.SetPresenter(presenter);
+        AppWindow.IsShownInSwitchers = true;
+
+        try { AppWindow.SetIcon(App.AppIconPath); }
+        catch (Exception ex) when (ex is IOException or ArgumentException or COMException) { }
+
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(TitleBarArea);
+        UpdateTitleBarCaptionColors();
+
+        // Keep window owned by main window (non-modal so "Locate in main list" works immediately).
+        _ = SetWindowLongPtr(hwnd, -8, ownerHwnd);
+
+        var display = DisplayArea.GetFromWindowId(owner.AppWindow.Id, DisplayAreaFallback.Nearest);
+        var area = display.WorkArea;
+        double scale = Math.Max(1.0, GetDpiForWindow(ownerHwnd) / 96.0);
+        int width = Math.Clamp((int)Math.Round(1160 * scale), 820, Math.Max(820, area.Width - 64));
+        int height = Math.Clamp((int)Math.Round(760 * scale), 560, Math.Max(560, area.Height - 64));
+        int x = area.X + Math.Max(0, (area.Width - width) / 2);
+        int y = area.Y + Math.Max(0, (area.Height - height) / 2);
+        AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+    }
+
+    private void UpdateTitleBarCaptionColors()
+    {
+        try
+        {
+            var bar = AppWindow.TitleBar;
+            var ink = ThemeService.Brush("TextPrimaryBrush").Color;
+            bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+            bar.ButtonForegroundColor = ink;
+            bar.ButtonHoverBackgroundColor = Color.FromArgb(34, ink.R, ink.G, ink.B);
+            bar.ButtonPressedBackgroundColor = Color.FromArgb(56, ink.R, ink.G, ink.B);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+    }
+
+    private void ApplyLocalizedText()
+    {
+        WindowTitleText.Text = UiText.Get("壁纸盲盒 · 随机精选");
+        DeckModeLabel.Text = UiText.Get("抽一批挑选");
+        PkModeLabel.Text = UiText.Get("二选一 PK");
+        BatchSizeLabel.Text = UiText.Get("每次抽");
+        UnplayedFirstLabel.Text = UiText.Get("冷门优先");
+        ToolTipService.SetToolTip(UnplayedFirstToggle, UiText.Get("优先抽取从未用过或很久没换上的壁纸（捞宝模式）。"));
+        PkSkipPairLabel.Text = UiText.Get("换一对 (S)");
+        PkRestartLabel.Text = UiText.Get("重新开局 (R)");
+        PkPlayAgainLabel.Text = UiText.Get("再来一局");
+        PkBackToDeckLabel.Text = UiText.Get("回到抽一批");
+        PkWinnerHeading.Text = UiText.Get("本局冠军壁纸");
+        EmptyStateTitle.Text = UiText.Get("当前范围没有可抽取的壁纸");
+        EmptyStateSubtitle.Text = UiText.Get("请放宽主界面筛选条件或切换文件夹后再打开壁纸盲盒。");
+        AutomationProperties.SetName(DeckModeButton, DeckModeLabel.Text);
+        AutomationProperties.SetName(PkModeButton, PkModeLabel.Text);
+        AutomationProperties.SetName(UnplayedFirstToggle, UnplayedFirstLabel.Text);
+    }
+
+    private void ApplyThemeResources()
+    {
+        Root.RequestedTheme = ThemeService.Active.Mode;
+        UpdateTitleBarCaptionColors();
+        UpdateToggleStyles();
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        if (_isClosed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed) return;
+            ApplyThemeResources();
+            if (_currentPool.Count == 0) return;
+            if (_isPkMode) RenderPk();
+            else RenderDeck();
+        });
+    }
+
+    private void UpdateScopeBadge()
+    {
+        int uniqueCount = RandomPickDeckService.DeduplicatePool(_currentPool).Count;
+        ScopeBadgeText.Text = _isFiltered
+            ? UiText.Format($"当前筛选 · {uniqueCount:N0} 张")
+            : UiText.Format($"全部壁纸 · {uniqueCount:N0} 张");
+    }
+
+    private void UpdateModeVisuals()
+    {
+        DeckModeButton.IsChecked = !_isPkMode;
+        PkModeButton.IsChecked = _isPkMode;
+        BatchSizePanel.Visibility = _isPkMode ? Visibility.Collapsed : Visibility.Visible;
+        PkHeaderStatus.Visibility = _isPkMode ? Visibility.Visible : Visibility.Collapsed;
+        DeckScrollViewer.Visibility = _isPkMode ? Visibility.Collapsed : Visibility.Visible;
+        PkArenaPanel.Visibility = _isPkMode ? Visibility.Visible : Visibility.Collapsed;
+        UpdateToggleStyles();
+        UpdatePrimaryActionLabel();
+        UpdateFooterText();
+    }
+
+    private void UpdateToggleStyles()
+    {
+        var selectionBrush = ThemeService.Brush("SelectionBrush");
+        var primaryBrush = ThemeService.Brush("PrimaryBrush");
+        var transparent = new SolidColorBrush(Colors.Transparent);
+        var borderBrush = ThemeService.Brush("BorderBrush");
+
+        DeckModeButton.Background = !_isPkMode ? selectionBrush : transparent;
+        DeckModeButton.Foreground = !_isPkMode ? primaryBrush : ThemeService.Brush("TextSecondaryBrush");
+        PkModeButton.Background = _isPkMode ? selectionBrush : transparent;
+        PkModeButton.Foreground = _isPkMode ? primaryBrush : ThemeService.Brush("TextSecondaryBrush");
+
+        UnplayedFirstToggle.IsChecked = _unplayedFirst;
+        UnplayedFirstToggle.Background = _unplayedFirst ? selectionBrush : transparent;
+        UnplayedFirstToggle.BorderBrush = _unplayedFirst ? primaryBrush : borderBrush;
+        UnplayedFirstToggle.Foreground = _unplayedFirst ? primaryBrush : ThemeService.Brush("TextPrimaryBrush");
+
+        foreach (var btn in BatchButtons())
+        {
+            bool active = btn.Tag is string s && int.TryParse(s, out int val) && val == _batchSize;
+            btn.IsChecked = active;
+            btn.Background = active ? selectionBrush : transparent;
+            btn.BorderBrush = active ? primaryBrush : borderBrush;
+            btn.Foreground = active ? primaryBrush : ThemeService.Brush("TextPrimaryBrush");
+        }
+    }
+
+    private ToggleButton[] BatchButtons() => [Batch3Button, Batch6Button, Batch9Button, Batch12Button];
+
+    private void UpdateBatchSizeButtons() => UpdateToggleStyles();
+
+    private void UpdatePrimaryActionLabel()
+    {
+        if (_isPkMode)
+        {
+            PrimaryActionGlyph.Glyph = "\uE72C";
+            PrimaryActionLabel.Text = UiText.Get("重新开局");
+            ToolTipService.SetToolTip(PrimaryActionButton, UiText.Get("重新抽取新一轮二选一 PK 阵容（R / Space）"));
+            return;
+        }
+
+        int pinned = _options.DeckService.PinnedCount;
+        int total = _options.DeckService.Slots.Count;
+        int rerollCount = Math.Max(0, total - pinned);
+        PrimaryActionGlyph.Glyph = "\uE8B1";
+        if (pinned > 0 && total > 0)
+        {
+            PrimaryActionLabel.Text = UiText.Format($"换掉未锁定 ({rerollCount})");
+            ToolTipService.SetToolTip(PrimaryActionButton, UiText.Get("保留已锁定的壁纸，仅替换未锁定的卡片（Space / R）"));
+        }
+        else
+        {
+            PrimaryActionLabel.Text = UiText.Get("换一批");
+            ToolTipService.SetToolTip(PrimaryActionButton, UiText.Get("从当前范围内重新抽取一批不重复壁纸（Space / R）"));
+        }
+    }
+
+    private void UpdateFooterText()
+    {
+        FooterHintText.Text = _isPkMode
+            ? UiText.Get("快捷键：← / → 二选一 · S 换一对 · R 重新开局 · Esc 关闭")
+            : UiText.Get("快捷键：Space / R 换掉未锁定 · 点击图钉锁住喜欢的壁纸 · Esc 关闭");
+
+        if (!string.IsNullOrEmpty(_appliedFeedbackText))
+        {
+            FooterStatsText.Text = _appliedFeedbackText;
+            return;
+        }
+
+        if (_isPkMode)
+        {
+            var pk = _options.PkSession;
+            FooterStatsText.Text = pk.IsEmpty
+                ? ""
+                : UiText.Format($"{pk.BracketSize} 张淘汰赛 · 已完成 {pk.TotalMatchesPlayed}/{pk.TotalMatchesInBracket} 场");
+        }
+        else
+        {
+            int pinned = _options.DeckService.PinnedCount;
+            int seen = _options.DeckService.RecentHistoryCount;
+            FooterStatsText.Text = pinned > 0
+                ? UiText.Format($"已锁定 {pinned} 张 · 本次已避重 {seen} 张")
+                : UiText.Format($"本次已避重 {seen} 张");
+        }
+    }
+
+    private void ShowEmptyState()
+    {
+        ReleaseActiveImages();
+        DeckGridHost.Children.Clear();
+        PkLeftCardHost.Child = null;
+        PkRightCardHost.Child = null;
+        PkWinnerCardHost.Child = null;
+        DeckScrollViewer.Visibility = Visibility.Collapsed;
+        PkArenaPanel.Visibility = Visibility.Collapsed;
+        EmptyStatePanel.Visibility = Visibility.Visible;
+        PrimaryActionButton.IsEnabled = false;
+        UpdateFooterText();
+    }
+
+    #region Image Loading & Memory Cleanup
+
+    private void CancelPendingDecodes()
+    {
+        _renderGeneration++;
+        if (_decodeCts is { } cts)
+        {
+            _decodeCts = null;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void ReleaseActiveImages()
+    {
+        CancelPendingDecodes();
+        foreach (var img in _activeImages)
+        {
+            img.Source = null;
+        }
+        _activeImages.Clear();
+        _aspectFrames.Clear();
+    }
+
+    private CancellationToken BeginDecodeBatch(out int generation)
+    {
+        CancelPendingDecodes();
+        generation = _renderGeneration;
+        _decodeCts = new CancellationTokenSource();
+        return _decodeCts.Token;
+    }
+
+    private void RegisterBoundedImage(Image image, string? previewPath, int decodePixelWidth, int generation, CancellationToken token)
+    {
+        _activeImages.Add(image);
+        if (string.IsNullOrWhiteSpace(previewPath) || !File.Exists(previewPath)) return;
+
+        bool isGif = Path.GetExtension(previewPath).Equals(".gif", StringComparison.OrdinalIgnoreCase);
+        if (!isGif)
+        {
+            try
+            {
+                var bitmap = new BitmapImage
+                {
+                    DecodePixelWidth = decodePixelWidth,
+                    DecodePixelType = DecodePixelType.Physical,
+                    CreateOptions = BitmapCreateOptions.IgnoreImageCache,
+                    AutoPlay = false,
+                    UriSource = new Uri(Path.GetFullPath(previewPath))
+                };
+                image.Source = bitmap;
+            }
+            catch (Exception ex) when (ex is ArgumentException or UriFormatException or IOException
+                or UnauthorizedAccessException or COMException)
+            {
+                image.Source = null;
+            }
+            return;
+        }
+
+        // Decode animated GIFs as a single bounded frame so multi-frame native decoders never leak.
+        _ = LoadGifFirstFrameAsync(image, previewPath, decodePixelWidth, generation, token);
+    }
+
+    private async Task LoadGifFirstFrameAsync(Image target, string path, int maxWidth, int generation, CancellationToken token)
+    {
+        try
+        {
+            var decoded = await Task.Run<(byte[]? Bytes, uint Width, uint Height)>(async () =>
+            {
+                token.ThrowIfCancellationRequested();
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                using var mem = new MemoryStream((int)Math.Min(fs.Length, 16 * 1024 * 1024));
+                await fs.CopyToAsync(mem, token).ConfigureAwait(false);
+                mem.Position = 0;
+
+                using var ras = mem.AsRandomAccessStream();
+                var decoder = await BitmapDecoder.CreateAsync(ras).AsTask(token).ConfigureAwait(false);
+                if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return (null, 0u, 0u);
+
+                uint targetW = Math.Min((uint)maxWidth, decoder.PixelWidth);
+                uint targetH = Math.Max(1u, (uint)Math.Round(decoder.PixelHeight * (targetW / (double)decoder.PixelWidth)));
+                var transform = new BitmapTransform
+                {
+                    ScaledWidth = targetW,
+                    ScaledHeight = targetH,
+                    InterpolationMode = BitmapInterpolationMode.Fant
+                };
+                var pixelData = await decoder.GetPixelDataAsync(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Premultiplied,
+                    transform,
+                    ExifOrientationMode.RespectExifOrientation,
+                    ColorManagementMode.ColorManageToSRgb).AsTask(token).ConfigureAwait(false);
+                return (pixelData.DetachPixelData(), targetW, targetH);
+            }, token);
+
+            if (_isClosed || token.IsCancellationRequested || generation != _renderGeneration) return;
+            if (decoded.Bytes is not { Length: > 0 } bytes || decoded.Width == 0 || decoded.Height == 0) return;
+
+            var wb = new WriteableBitmap((int)decoded.Width, (int)decoded.Height);
+            using (var stream = wb.PixelBuffer.AsStream())
+            {
+                await stream.WriteAsync(bytes, token);
+            }
+            if (_isClosed || token.IsCancellationRequested || generation != _renderGeneration) return;
+            target.Source = wb;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException
+            or COMException or ArgumentException or NotSupportedException or InvalidOperationException)
+        {
+            // Leave placeholder visible on unreadable/corrupt GIF previews.
+        }
+    }
+
+    #endregion
+
+    #region Deck Grid Rendering
+
+    private void RenderDeck()
+    {
+        if (_isClosed) return;
+        ReleaseActiveImages();
+        DeckGridHost.Children.Clear();
+        DeckGridHost.RowDefinitions.Clear();
+        DeckGridHost.ColumnDefinitions.Clear();
+        PrimaryActionButton.IsEnabled = _currentPool.Count > 0;
+
+        var slots = _options.DeckService.Slots;
+        if (slots.Count == 0)
+        {
+            ShowEmptyState();
+            return;
+        }
+
+        int columns = slots.Count switch
+        {
+            <= 3 => slots.Count,
+            4 => 2,
+            <= 9 => 3,
+            _ => 4
+        };
+        columns = Math.Max(1, columns);
+        int rows = (int)Math.Ceiling(slots.Count / (double)columns);
+
+        for (int c = 0; c < columns; c++)
+            DeckGridHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int r = 0; r < rows; r++)
+            DeckGridHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var token = BeginDecodeBatch(out int generation);
+
+        for (int i = 0; i < slots.Count; i++)
+        {
+            var slot = slots[i];
+            var card = BuildDeckCard(slot, generation, token);
+            Grid.SetRow(card, i / columns);
+            Grid.SetColumn(card, i % columns);
+            DeckGridHost.Children.Add(card);
+        }
+
+        UpdatePrimaryActionLabel();
+        UpdateFooterText();
+        DispatcherQueue.TryEnqueue(UpdateAspectFrames);
+    }
+
+    private Border BuildDeckCard(DeckSlot slot, int generation, CancellationToken token)
+    {
+        var wp = slot.Wallpaper;
+        bool isPinned = slot.IsPinned;
+        var radius = ThemeService.Active.Current.Theme.Radius;
+
+        var cardBorder = new Border
+        {
+            CornerRadius = new CornerRadius(Math.Max(10, radius)),
+            Background = ThemeService.Brush("SurfaceBrush"),
+            BorderBrush = ThemeService.Brush(isPinned ? "PrimaryBrush" : "BorderBrush"),
+            BorderThickness = new Thickness(isPinned ? 2 : 1),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        AttachHoverElevation(cardBorder, isPinned);
+
+        var cardStack = new Grid();
+        cardStack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        cardStack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        // 16:9 Preview Container
+        var artHost = new Grid
+        {
+            Background = ThemeService.Brush("SideBrush"),
+            CornerRadius = new CornerRadius(Math.Max(9, radius - 1), Math.Max(9, radius - 1), 0, 0)
+        };
+        _aspectFrames.Add((artHost, 9.0 / 16.0));
+
+        var placeholder = new FontIcon
+        {
+            Glyph = "\uEB9F",
+            FontSize = 28,
+            Opacity = 0.45,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = ThemeService.Brush("TextSecondaryBrush")
+        };
+        artHost.Children.Add(placeholder);
+
+        var image = new Image
+        {
+            Stretch = Stretch.UniformToFill,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        image.ImageOpened += (_, _) => placeholder.Visibility = Visibility.Collapsed;
+        image.ImageFailed += (_, _) => placeholder.Visibility = Visibility.Visible;
+        artHost.Children.Add(image);
+        RegisterBoundedImage(image, wp.PreviewPath, DeckDecodeWidth, generation, token);
+
+        // Subtle bottom gradient scrim for badge readability? Top badges use translucent dark pills.
+        var topLeftBadges = BuildBadgeStrip(wp);
+        topLeftBadges.HorizontalAlignment = HorizontalAlignment.Left;
+        topLeftBadges.VerticalAlignment = VerticalAlignment.Top;
+        topLeftBadges.Margin = new Thickness(8, 8, 8, 0);
+        artHost.Children.Add(topLeftBadges);
+
+        // Pin / Lock Toggle Button (top-right)
+        var pinButton = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 8, 8, 0),
+            Padding = isPinned ? new Thickness(9, 4, 9, 4) : new Thickness(7, 5, 7, 5),
+            CornerRadius = new CornerRadius(14),
+            BorderThickness = new Thickness(1),
+            Background = isPinned
+                ? ThemeService.Brush("SelectionBrush")
+                : new SolidColorBrush(Color.FromArgb(168, 16, 20, 28)),
+            BorderBrush = isPinned
+                ? ThemeService.Brush("PrimaryBrush")
+                : new SolidColorBrush(Color.FromArgb(90, 255, 255, 255))
+        };
+        var pinForeground = isPinned ? ThemeService.Brush("PrimaryBrush") : new SolidColorBrush(Colors.White);
+        var pinContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        pinContent.Children.Add(new FontIcon
+        {
+            Glyph = isPinned ? "\uE718" : "\uE840",
+            FontSize = 11.5,
+            Foreground = pinForeground
+        });
+        if (isPinned)
+        {
+            pinContent.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("已锁定"),
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = pinForeground
+            });
+        }
+        pinButton.Content = pinContent;
+        string pinTip = isPinned ? UiText.Get("取消锁定（下次换一批将被替换）") : UiText.Get("锁住保留（换一批时保留在当前位置）");
+        ToolTipService.SetToolTip(pinButton, pinTip);
+        AutomationProperties.SetName(pinButton, pinTip);
+        int capturedIndex = slot.Index;
+        pinButton.Click += (_, _) =>
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            _options.DeckService.TogglePin(capturedIndex);
+            RenderDeck();
+        };
+        artHost.Children.Add(pinButton);
+
+        Grid.SetRow(artHost, 0);
+        cardStack.Children.Add(artHost);
+
+        // Footer: Title + Action Buttons
+        var footer = new StackPanel { Padding = new Thickness(10, 8, 10, 9), Spacing = 7 };
+
+        var titleText = new TextBlock
+        {
+            Text = wp.DisplayName,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = ThemeService.Brush("TextPrimaryBrush")
+        };
+        ToolTipService.SetToolTip(titleText, BuildWallpaperTooltip(wp));
+        footer.Children.Add(titleText);
+
+        var actions = new Grid { ColumnSpacing = 5 };
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var applyControl = BuildApplyControl(wp, compact: true);
+        Grid.SetColumn(applyControl, 0);
+        actions.Children.Add(applyControl);
+
+        // Favorite toggle
+        var favBtn = new Button
+        {
+            Width = 30,
+            Height = 30,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(7),
+            Background = wp.IsFavorite ? ThemeService.Brush("SelectionBrush") : new SolidColorBrush(Colors.Transparent),
+            BorderBrush = ThemeService.Brush(wp.IsFavorite ? "PrimaryBrush" : "BorderBrush"),
+            BorderThickness = new Thickness(1)
+        };
+        var favGlyph = new FontIcon
+        {
+            Glyph = wp.IsFavorite ? "\uEB52" : "\uEB51",
+            FontSize = 12.5,
+            Foreground = ThemeService.Brush(wp.IsFavorite ? "PrimaryBrush" : "TextSecondaryBrush")
+        };
+        favBtn.Content = favGlyph;
+        ToolTipService.SetToolTip(favBtn, wp.IsFavorite ? UiText.Get("取消本地收藏") : UiText.Get("加入本地收藏"));
+        AutomationProperties.SetName(favBtn, wp.IsFavorite ? UiText.Get("取消本地收藏") : UiText.Get("加入本地收藏"));
+        favBtn.Click += (_, _) =>
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            bool nowFav = _options.ToggleFavorite(wp);
+            favGlyph.Glyph = nowFav ? "\uEB52" : "\uEB51";
+            favGlyph.Foreground = ThemeService.Brush(nowFav ? "PrimaryBrush" : "TextSecondaryBrush");
+            favBtn.Background = nowFav ? ThemeService.Brush("SelectionBrush") : new SolidColorBrush(Colors.Transparent);
+            favBtn.BorderBrush = ThemeService.Brush(nowFav ? "PrimaryBrush" : "BorderBrush");
+            string nextTip = nowFav ? UiText.Get("取消本地收藏") : UiText.Get("加入本地收藏");
+            ToolTipService.SetToolTip(favBtn, nextTip);
+            AutomationProperties.SetName(favBtn, nextTip);
+        };
+        Grid.SetColumn(favBtn, 1);
+        actions.Children.Add(favBtn);
+
+        // Locate in main list
+        var locateBtn = new Button
+        {
+            Width = 30,
+            Height = 30,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(7),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderBrush = ThemeService.Brush("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            Content = new FontIcon
+            {
+                Glyph = "\uE8A7",
+                FontSize = 12,
+                Foreground = ThemeService.Brush("TextSecondaryBrush")
+            }
+        };
+        ToolTipService.SetToolTip(locateBtn, UiText.Get("在主列表中定位此壁纸"));
+        AutomationProperties.SetName(locateBtn, UiText.Get("在主列表中定位此壁纸"));
+        locateBtn.Click += (_, _) =>
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            _options.LocateInMainList(wp);
+        };
+        Grid.SetColumn(locateBtn, 2);
+        actions.Children.Add(locateBtn);
+
+        // Add to group menu
+        var groupBtn = new Button
+        {
+            Width = 30,
+            Height = 30,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(7),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderBrush = ThemeService.Brush("BorderBrush"),
+            BorderThickness = new Thickness(1),
+            Content = new FontIcon
+            {
+                Glyph = "\uE710",
+                FontSize = 12,
+                Foreground = ThemeService.Brush("TextSecondaryBrush")
+            }
+        };
+        ToolTipService.SetToolTip(groupBtn, UiText.Get("加入分组 / 壁纸集"));
+        AutomationProperties.SetName(groupBtn, UiText.Get("加入分组 / 壁纸集"));
+        groupBtn.Click += (_, _) => ShowAddToGroupMenu(groupBtn, wp);
+        Grid.SetColumn(groupBtn, 3);
+        actions.Children.Add(groupBtn);
+
+        footer.Children.Add(actions);
+        Grid.SetRow(footer, 1);
+        cardStack.Children.Add(footer);
+
+        cardBorder.Child = cardStack;
+        return cardBorder;
+    }
+
+    #endregion
+
+    #region Quick 1v1 PK Rendering
+
+    private void StartNewPk(bool playSound)
+    {
+        if (playSound) UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _appliedFeedbackText = "";
+        _options.PkSession.Start(_currentPool, _unplayedFirst);
+        RenderPk();
+    }
+
+    private void RenderPk()
+    {
+        if (_isClosed) return;
+        ReleaseActiveImages();
+        PkLeftCardHost.Child = null;
+        PkRightCardHost.Child = null;
+        PkWinnerCardHost.Child = null;
+
+        var pk = _options.PkSession;
+        PrimaryActionButton.IsEnabled = _currentPool.Count > 0;
+        if (pk.IsEmpty)
+        {
+            ShowEmptyState();
+            return;
+        }
+
+        PkProgressBadgeText.Text = pk.ProgressLabel;
+        PkSubtitleText.Text = pk.IsComplete
+            ? UiText.Get("点击下方按钮一键应用或再来一局")
+            : UiText.Get("点击更喜欢的那一张（或按 ← / →）");
+
+        var token = BeginDecodeBatch(out int generation);
+
+        if (pk.IsComplete && pk.Winner is { } winner)
+        {
+            PkMatchStage.Visibility = Visibility.Collapsed;
+            PkWinnerStage.Visibility = Visibility.Visible;
+            PkWinnerCardHost.Child = BuildPkWinnerCard(winner, generation, token);
+            PkRunnerUpText.Text = pk.RunnerUp is { } runnerUp
+                ? UiText.Format($"亚军：{runnerUp.DisplayName}")
+                : "";
+            PkRunnerUpText.Visibility = pk.RunnerUp is not null ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else if (pk.CurrentLeft is { } left && pk.CurrentRight is { } right)
+        {
+            PkWinnerStage.Visibility = Visibility.Collapsed;
+            PkMatchStage.Visibility = Visibility.Visible;
+            PkLeftCardHost.Child = BuildPkDuelCard(left, isLeft: true, generation, token);
+            PkRightCardHost.Child = BuildPkDuelCard(right, isLeft: false, generation, token);
+            PkSkipPairButton.IsEnabled = RandomPickDeckService.DeduplicatePool(_currentPool).Count > pk.BracketSize;
+        }
+
+        UpdateFooterText();
+        DispatcherQueue.TryEnqueue(UpdateAspectFrames);
+    }
+
+    private Border BuildPkDuelCard(WallpaperInfo wp, bool isLeft, int generation, CancellationToken token)
+    {
+        var radius = Math.Max(12, ThemeService.Active.Current.Theme.Radius + 2);
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(radius),
+            Background = ThemeService.Brush("SurfaceBrush"),
+            BorderBrush = ThemeService.Brush("BorderBrush"),
+            BorderThickness = new Thickness(1.5),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        AttachHoverElevation(card, isPinned: false);
+
+        var stack = new Grid();
+        stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var artHost = new Grid
+        {
+            Background = ThemeService.Brush("SideBrush"),
+            CornerRadius = new CornerRadius(radius - 1, radius - 1, 0, 0)
+        };
+        _aspectFrames.Add((artHost, 9.0 / 16.0));
+
+        var placeholder = new FontIcon
+        {
+            Glyph = "\uEB9F",
+            FontSize = 36,
+            Opacity = 0.4,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = ThemeService.Brush("TextSecondaryBrush")
+        };
+        artHost.Children.Add(placeholder);
+
+        var image = new Image
+        {
+            Stretch = Stretch.UniformToFill,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        image.ImageOpened += (_, _) => placeholder.Visibility = Visibility.Collapsed;
+        image.ImageFailed += (_, _) => placeholder.Visibility = Visibility.Visible;
+        artHost.Children.Add(image);
+        RegisterBoundedImage(image, wp.PreviewPath, PkDecodeWidth, generation, token);
+
+        var badges = BuildBadgeStrip(wp);
+        badges.HorizontalAlignment = HorizontalAlignment.Left;
+        badges.VerticalAlignment = VerticalAlignment.Top;
+        badges.Margin = new Thickness(10, 10, 10, 0);
+        artHost.Children.Add(badges);
+
+        // Key hint pill
+        var keyPill = new Border
+        {
+            HorizontalAlignment = isLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(10),
+            Padding = new Thickness(10, 4, 10, 4),
+            CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(Color.FromArgb(182, 16, 20, 28)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(100, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            Child = new TextBlock
+            {
+                Text = isLeft ? UiText.Get("← 选左边") : UiText.Get("选右边 →"),
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Colors.White)
+            }
+        };
+        artHost.Children.Add(keyPill);
+
+        Grid.SetRow(artHost, 0);
+        stack.Children.Add(artHost);
+
+        var footer = new StackPanel { Padding = new Thickness(14, 10, 14, 12), Spacing = 4 };
+        footer.Children.Add(new TextBlock
+        {
+            Text = wp.DisplayName,
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = ThemeService.Brush("TextPrimaryBrush")
+        });
+        string meta = BuildMetaLine(wp);
+        if (!string.IsNullOrEmpty(meta))
+        {
+            footer.Children.Add(new TextBlock
+            {
+                Text = meta,
+                FontSize = 12,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = ThemeService.Brush("TextSecondaryBrush")
+            });
+        }
+        Grid.SetRow(footer, 1);
+        stack.Children.Add(footer);
+
+        card.Child = stack;
+        ToolTipService.SetToolTip(card, BuildWallpaperTooltip(wp));
+        card.Tapped += (_, _) => ChoosePkSide(isLeft);
+        AutomationProperties.SetName(card, UiText.Format($"选择 {wp.DisplayName}"));
+        return card;
+    }
+
+    private Border BuildPkWinnerCard(WallpaperInfo winner, int generation, CancellationToken token)
+    {
+        var radius = Math.Max(14, ThemeService.Active.Current.Theme.Radius + 4);
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(radius),
+            Background = ThemeService.Brush("SurfaceBrush"),
+            BorderBrush = ThemeService.Brush("PrimaryBrush"),
+            BorderThickness = new Thickness(2),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+
+        var stack = new Grid();
+        stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var artHost = new Grid
+        {
+            Background = ThemeService.Brush("SideBrush"),
+            CornerRadius = new CornerRadius(radius - 2, radius - 2, 0, 0)
+        };
+        _aspectFrames.Add((artHost, 9.0 / 16.0));
+
+        var placeholder = new FontIcon
+        {
+            Glyph = "\uEB9F",
+            FontSize = 42,
+            Opacity = 0.4,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = ThemeService.Brush("TextSecondaryBrush")
+        };
+        artHost.Children.Add(placeholder);
+
+        var image = new Image
+        {
+            Stretch = Stretch.UniformToFill,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        image.ImageOpened += (_, _) => placeholder.Visibility = Visibility.Collapsed;
+        image.ImageFailed += (_, _) => placeholder.Visibility = Visibility.Visible;
+        artHost.Children.Add(image);
+        RegisterBoundedImage(image, winner.PreviewPath, PkDecodeWidth, generation, token);
+
+        var badges = BuildBadgeStrip(winner);
+        badges.HorizontalAlignment = HorizontalAlignment.Left;
+        badges.VerticalAlignment = VerticalAlignment.Top;
+        badges.Margin = new Thickness(12, 12, 12, 0);
+        artHost.Children.Add(badges);
+
+        Grid.SetRow(artHost, 0);
+        stack.Children.Add(artHost);
+
+        var footer = new Grid { Padding = new Thickness(16, 12, 16, 14), ColumnSpacing = 12 };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var infoStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        infoStack.Children.Add(new TextBlock
+        {
+            Text = winner.DisplayName,
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = ThemeService.Brush("TextPrimaryBrush")
+        });
+        string meta = BuildMetaLine(winner);
+        if (!string.IsNullOrEmpty(meta))
+        {
+            infoStack.Children.Add(new TextBlock
+            {
+                Text = meta,
+                FontSize = 12,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = ThemeService.Brush("TextSecondaryBrush")
+            });
+        }
+        Grid.SetColumn(infoStack, 0);
+        footer.Children.Add(infoStack);
+
+        var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        actionRow.Children.Add(BuildApplyControl(winner, compact: false));
+
+        var locateBtn = new Button
+        {
+            Height = 36,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(8),
+            Content = UiText.Get("定位到主列表")
+        };
+        locateBtn.Click += (_, _) =>
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            _options.LocateInMainList(winner);
+        };
+        actionRow.Children.Add(locateBtn);
+
+        Grid.SetColumn(actionRow, 1);
+        footer.Children.Add(actionRow);
+
+        Grid.SetRow(footer, 1);
+        stack.Children.Add(footer);
+        card.Child = stack;
+        return card;
+    }
+
+    private void ChoosePkSide(bool isLeft)
+    {
+        var pk = _options.PkSession;
+        if (pk.IsComplete) return;
+        bool advanced = isLeft ? pk.ChooseLeft() : pk.ChooseRight();
+        if (!advanced) return;
+        UiSoundService.Shared.Play(pk.IsComplete ? UiSoundCue.Confirm : UiSoundCue.Tap);
+        RenderPk();
+    }
+
+    #endregion
+
+    #region Shared UI Helpers
+
+    private FrameworkElement BuildApplyControl(WallpaperInfo wp, bool compact)
+    {
+        var monitors = _options.GetMonitors();
+        if (monitors.Count > 1)
+        {
+            var split = new SplitButton
+            {
+                Height = compact ? 30 : 36,
+                Padding = compact ? new Thickness(8, 0, 6, 0) : new Thickness(14, 0, 10, 0),
+                CornerRadius = new CornerRadius(compact ? 7 : 8),
+                HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Left,
+                Content = new TextBlock
+                {
+                    Text = UiText.Get("设为壁纸"),
+                    FontSize = compact ? 11.5 : 13,
+                    FontWeight = FontWeights.SemiBold
+                }
+            };
+            split.Click += (_, _) => ApplyWithFeedback(wp, -1);
+
+            var menu = new MenuFlyout();
+            var allItem = new MenuFlyoutItem { Text = UiText.Get("应用到所有显示器") };
+            allItem.Click += (_, _) => ApplyWithFeedback(wp, -1);
+            menu.Items.Add(allItem);
+            menu.Items.Add(new MenuFlyoutSeparator());
+            foreach (var monitor in monitors)
+            {
+                int idx = monitor.Index;
+                string label = string.IsNullOrWhiteSpace(monitor.Name)
+                    ? UiText.Format($"应用到显示器 {idx + 1}")
+                    : UiText.Format($"屏幕 {idx + 1} · {monitor.Name}");
+                var item = new MenuFlyoutItem { Text = label };
+                item.Click += (_, _) => ApplyWithFeedback(wp, idx);
+                menu.Items.Add(item);
+            }
+            split.Flyout = menu;
+            return split;
+        }
+
+        var btn = new Button
+        {
+            Height = compact ? 30 : 36,
+            Padding = compact ? new Thickness(10, 0, 10, 0) : new Thickness(16, 0, 16, 0),
+            CornerRadius = new CornerRadius(compact ? 7 : 8),
+            HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Left,
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+            Content = new TextBlock
+            {
+                Text = UiText.Get("设为壁纸"),
+                FontSize = compact ? 11.5 : 13,
+                FontWeight = FontWeights.SemiBold
+            }
+        };
+        btn.Click += (_, _) => ApplyWithFeedback(wp, -1);
+        return btn;
+    }
+
+    private void ApplyWithFeedback(WallpaperInfo wp, int monitorIndex)
+    {
+        _options.ApplyWallpaper(wp, monitorIndex);
+        _appliedFeedbackText = UiText.Format($"已切换：{wp.DisplayName}");
+        UpdateFooterText();
+    }
+
+    private void ShowAddToGroupMenu(FrameworkElement anchor, WallpaperInfo wp)
+    {
+        var groups = _options.GetGroups();
+        var menu = new MenuFlyout();
+        if (groups.Count == 0)
+        {
+            menu.Items.Add(new MenuFlyoutItem
+            {
+                Text = UiText.Get("暂无自定义分组"),
+                IsEnabled = false
+            });
+        }
+        else
+        {
+            foreach (string groupName in groups)
+            {
+                string captured = groupName;
+                var item = new MenuFlyoutItem { Text = groupName };
+                item.Click += (_, _) =>
+                {
+                    UiSoundService.Shared.Play(UiSoundCue.Tap);
+                    _options.AddToGroup(wp, captured);
+                    _appliedFeedbackText = UiText.Format($"已加入「{captured}」");
+                    UpdateFooterText();
+                };
+                menu.Items.Add(item);
+            }
+        }
+        menu.ShowAt(anchor);
+    }
+
+    private StackPanel BuildBadgeStrip(WallpaperInfo wp)
+    {
+        var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+
+        string typeLabel = FormatTypeBadge(wp.WallpaperType);
+        if (!string.IsNullOrEmpty(typeLabel))
+            strip.Children.Add(MakePill(typeLabel, Color.FromArgb(182, 16, 20, 28), Colors.White));
+
+        if (wp.EffectiveRating == WallpaperContentRating.Mature)
+            strip.Children.Add(MakePill("R18", Color.FromArgb(205, 178, 42, 62), Colors.White));
+
+        if (_options.FormatSizeBadge(wp) is { Length: > 0 } sizeBadge)
+            strip.Children.Add(MakePill(sizeBadge, Color.FromArgb(182, 16, 20, 28), Colors.White));
+
+        if (_unplayedFirst && _options.DeckService.IsNeverApplied(wp))
+            strip.Children.Add(MakePill(UiText.Get("未用过"), Color.FromArgb(205, 38, 128, 92), Colors.White));
+
+        return strip;
+    }
+
+    private static Border MakePill(string text, Color bg, Color fg) => new()
+    {
+        Background = new SolidColorBrush(bg),
+        CornerRadius = new CornerRadius(6),
+        Padding = new Thickness(6, 2, 6, 2),
+        Child = new TextBlock
+        {
+            Text = text,
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(fg)
+        }
+    };
+
+    private static string FormatTypeBadge(string? rawType) => rawType?.Trim().ToLowerInvariant() switch
+    {
+        "video" => UiText.Get("视频"),
+        "scene" => UiText.Get("场景"),
+        "web" => UiText.Get("网页"),
+        "application" => UiText.Get("应用"),
+        _ => ""
+    };
+
+    private string BuildMetaLine(WallpaperInfo wp)
+    {
+        var parts = new List<string>(3);
+        string type = FormatTypeBadge(wp.WallpaperType);
+        if (!string.IsNullOrEmpty(type)) parts.Add(type);
+        if (!string.IsNullOrWhiteSpace(wp.ProjectAuthor)) parts.Add(wp.ProjectAuthor);
+        if (_options.FormatSizeBadge(wp) is { Length: > 0 } size) parts.Add(size);
+        return string.Join(" · ", parts);
+    }
+
+    private string BuildWallpaperTooltip(WallpaperInfo wp)
+    {
+        var parts = new List<string> { wp.DisplayName };
+        string meta = BuildMetaLine(wp);
+        if (!string.IsNullOrEmpty(meta)) parts.Add(meta);
+        long lastMs = _options.DeckService.UsageHistory?.GetLastAppliedUnixMs(wp.ProjectJsonPath) ?? 0;
+        if (lastMs > 0)
+        {
+            var local = DateTimeOffset.FromUnixTimeMilliseconds(lastMs).ToLocalTime();
+            parts.Add(UiText.Format($"上次使用：{local:yyyy-MM-dd HH:mm}"));
+        }
+        else
+        {
+            parts.Add(UiText.Get("尚未在盲盒/记录中使用过"));
+        }
+        return string.Join("\n", parts);
+    }
+
+    private void AttachHoverElevation(Border card, bool isPinned)
+    {
+        if (!ThemeService.Active.Animations) return;
+        card.PointerEntered += (_, _) =>
+        {
+            if (_suppressPkHoverAnimation || _isClosed) return;
+            card.BorderBrush = ThemeService.Brush("PrimaryBrush");
+            var visual = ElementCompositionPreview.GetElementVisual(card);
+            var anim = visual.Compositor.CreateVector3KeyFrameAnimation();
+            anim.InsertKeyFrame(1f, new Vector3(0f, -2.5f, 0f));
+            anim.Duration = TimeSpan.FromMilliseconds(120);
+            visual.StartAnimation("Translation", anim);
+        };
+        card.PointerExited += (_, _) =>
+        {
+            if (_isClosed) return;
+            card.BorderBrush = ThemeService.Brush(isPinned ? "PrimaryBrush" : "BorderBrush");
+            var visual = ElementCompositionPreview.GetElementVisual(card);
+            var anim = visual.Compositor.CreateVector3KeyFrameAnimation();
+            anim.InsertKeyFrame(1f, Vector3.Zero);
+            anim.Duration = TimeSpan.FromMilliseconds(140);
+            visual.StartAnimation("Translation", anim);
+        };
+    }
+
+    private void DeckGridHost_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateAspectFrames();
+
+    private void UpdateAspectFrames()
+    {
+        if (_isClosed) return;
+        foreach (var (frame, ratio) in _aspectFrames)
+        {
+            double width = frame.ActualWidth;
+            if (width <= 1) continue;
+            double height = Math.Max(80, Math.Round(width * ratio));
+            if (Math.Abs(frame.Height - height) > 0.5)
+                frame.Height = height;
+        }
+    }
+
+    #endregion
+
+    #region Events & Shortcuts
+
+    private void DeckModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_isPkMode) { DeckModeButton.IsChecked = true; return; }
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _isPkMode = false;
+        _appliedFeedbackText = "";
+        UpdateModeVisuals();
+        if (_currentPool.Count == 0) { ShowEmptyState(); return; }
+        if (_options.DeckService.Slots.Count == 0)
+            _options.DeckService.DrawInitial(_currentPool, _batchSize, _unplayedFirst);
+        RenderDeck();
+    }
+
+    private void PkModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isPkMode) { PkModeButton.IsChecked = true; return; }
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _isPkMode = true;
+        _appliedFeedbackText = "";
+        UpdateModeVisuals();
+        if (_currentPool.Count == 0) { ShowEmptyState(); return; }
+        if (_options.PkSession.IsEmpty)
+            _options.PkSession.Start(_currentPool, _unplayedFirst);
+        RenderPk();
+    }
+
+    private void BatchSizeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton { Tag: string tag } || !int.TryParse(tag, out int nextSize)) return;
+        int normalized = RandomPickDeckService.NormalizeBatchSize(nextSize);
+        if (normalized == _batchSize)
+        {
+            UpdateBatchSizeButtons();
+            return;
+        }
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _batchSize = normalized;
+        _appliedFeedbackText = "";
+        UpdateBatchSizeButtons();
+        if (_currentPool.Count > 0)
+        {
+            _options.DeckService.RerollUnpinned(_currentPool, _batchSize, _unplayedFirst);
+            RenderDeck();
+        }
+    }
+
+    private void UnplayedFirstToggle_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _unplayedFirst = UnplayedFirstToggle.IsChecked == true;
+        UpdateToggleStyles();
+        if (_currentPool.Count == 0) return;
+        if (_isPkMode) RenderPk();
+        else RenderDeck();
+    }
+
+    private void PrimaryActionButton_Click(object sender, RoutedEventArgs e) => TriggerPrimaryAction();
+
+    private void TriggerPrimaryAction()
+    {
+        if (_currentPool.Count == 0) return;
+        _appliedFeedbackText = "";
+        if (_isPkMode)
+        {
+            StartNewPk(playSound: true);
+        }
+        else
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            _options.DeckService.RerollUnpinned(_currentPool, _batchSize, _unplayedFirst);
+            RenderDeck();
+        }
+    }
+
+    private void PkSkipPairButton_Click(object sender, RoutedEventArgs e) => TriggerSkipPkPair();
+
+    private void TriggerSkipPkPair()
+    {
+        if (!_isPkMode || _options.PkSession.IsComplete) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        bool swapped = _options.PkSession.SkipMatch(_currentPool, _unplayedFirst);
+        _appliedFeedbackText = swapped ? "" : UiText.Get("当前范围没有更多可替换的壁纸了");
+        RenderPk();
+    }
+
+    private void PkRestartButton_Click(object sender, RoutedEventArgs e) => StartNewPk(playSound: true);
+
+    private void Root_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (_isClosed) return;
+        if (Content is FrameworkElement fe && fe.XamlRoot is { } root
+            && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not ToolTip))
+        {
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case VirtualKey.Escape:
+                e.Handled = true;
+                Close();
+                break;
+            case VirtualKey.Space or VirtualKey.R:
+                e.Handled = true;
+                TriggerPrimaryAction();
+                break;
+            case VirtualKey.Left when _isPkMode && !_options.PkSession.IsComplete:
+                e.Handled = true;
+                ChoosePkSide(isLeft: true);
+                break;
+            case VirtualKey.Right when _isPkMode && !_options.PkSession.IsComplete:
+                e.Handled = true;
+                ChoosePkSide(isLeft: false);
+                break;
+            case VirtualKey.S when _isPkMode && !_options.PkSession.IsComplete:
+                e.Handled = true;
+                TriggerSkipPkPair();
+                break;
+            case VirtualKey.Enter when _isPkMode && _options.PkSession.IsComplete && _options.PkSession.Winner is { } winner:
+                e.Handled = true;
+                ApplyWithFeedback(winner, -1);
+                break;
+        }
+    }
+
+    private void Window_Closed(object sender, WindowEventArgs args)
+    {
+        _isClosed = true;
+        _suppressPkHoverAnimation = true;
+        ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        Root.KeyDown -= Root_KeyDown;
+        ReleaseActiveImages();
+        DeckGridHost.Children.Clear();
+        PkLeftCardHost.Child = null;
+        PkRightCardHost.Child = null;
+        PkWinnerCardHost.Child = null;
+    }
+
+    #endregion
+}

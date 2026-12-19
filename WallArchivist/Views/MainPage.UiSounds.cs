@@ -45,6 +45,7 @@ public sealed partial class MainPage
         SearchSyntaxButton,
         MicrophoneButton,
         QuickRandomButton,
+        RandomDeckButton,
         GallerySortButton,
         BatchOperationsButton,
         EveryoneRating,

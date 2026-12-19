@@ -460,6 +460,7 @@ namespace WallArchivist
             {
                 page.StopFollowingWallpaper();
                 page.ShutdownWallpaperConfigWindow();
+                page.ShutdownRandomDeckWindow();
             }
             if (_windowMode == WindowMode.Dock) WindowChrome.SetFrameless(window, false);
             _trayIconService?.Dispose();

@@ -464,6 +464,12 @@
                                         ToolTipService.ToolTip="{StaticResource Text_RandomPickOrTemporarySlideshowTip}">
                                     <FontIcon Glyph="&#xE8B1;" FontSize="15" />
                                 </Button>
+                                <Button x:Name="RandomDeckButton" Width="34" Height="34" Padding="0" CornerRadius="8"
+                                        Click="RandomDeckButton_Click"
+                                        AutomationProperties.Name="{StaticResource Text_RandomPickDeck}"
+                                        ToolTipService.ToolTip="{StaticResource Text_RandomPickDeckTip}">
+                                    <FontIcon Glyph="&#xE8A9;" FontSize="15" />
+                                </Button>
                                 <Button x:Name="GallerySortButton" Height="34" Padding="8,0" CornerRadius="8"
                                         Click="GallerySortButton_Click" AutomationProperties.Name="{StaticResource Text_Sort}"
                                         ToolTipService.ToolTip="{StaticResource Text_SortByFolderSizeNameOrSteam}">

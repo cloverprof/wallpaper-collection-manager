@@ -1,0 +1,266 @@
+<Window
+    x:Class="WallArchivist.Views.RandomPickDeckWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Title="">
+
+    <Grid x:Name="Root" Background="{StaticResource BackgroundBrush}">
+        <Grid.Resources>
+            <Style x:Key="SegmentToggleStyle" TargetType="ToggleButton">
+                <Setter Property="Padding" Value="14,6" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+            </Style>
+            <Style x:Key="BatchPillStyle" TargetType="ToggleButton">
+                <Setter Property="MinWidth" Value="36" />
+                <Setter Property="Height" Value="30" />
+                <Setter Property="Padding" Value="10,0" />
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+                <Setter Property="Background" Value="Transparent" />
+            </Style>
+        </Grid.Resources>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom Title Bar (drag region) -->
+        <Grid x:Name="TitleBarArea" Grid.Row="0" Height="44" Padding="20,0,150,0" Background="Transparent">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE8A9;" FontSize="15" Foreground="{StaticResource PrimaryBrush}" />
+                <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
+                           VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
+                <Border x:Name="ScopeBadge" Padding="8,2" CornerRadius="10"
+                        Background="{StaticResource SelectionBrush}"
+                        BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                        VerticalAlignment="Center">
+                    <TextBlock x:Name="ScopeBadgeText" FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{StaticResource PrimaryBrush}" />
+                </Border>
+            </StackPanel>
+        </Grid>
+
+        <!-- Top Control Strip -->
+        <Border Grid.Row="1" Margin="20,0,20,10" Padding="10,8" CornerRadius="12"
+                Background="{StaticResource SurfaceBrush}"
+                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Mode Switch -->
+                <Border Grid.Column="0" Padding="3" CornerRadius="10"
+                        Background="{StaticResource SideBrush}"
+                        BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <ToggleButton x:Name="DeckModeButton" Style="{StaticResource SegmentToggleStyle}"
+                                      Click="DeckModeButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE8A9;" FontSize="13" />
+                                <TextBlock x:Name="DeckModeLabel" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <ToggleButton x:Name="PkModeButton" Style="{StaticResource SegmentToggleStyle}"
+                                      Click="PkModeButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE7EE;" FontSize="13" />
+                                <TextBlock x:Name="PkModeLabel" />
+                            </StackPanel>
+                        </ToggleButton>
+                    </StackPanel>
+                </Border>
+
+                <!-- Batch Size Selector (Deck mode only) -->
+                <StackPanel x:Name="BatchSizePanel" Grid.Column="1" Orientation="Horizontal"
+                            Spacing="4" VerticalAlignment="Center">
+                    <TextBlock x:Name="BatchSizeLabel" FontSize="12" Margin="4,0,4,0"
+                               VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                    <ToggleButton x:Name="Batch3Button" Style="{StaticResource BatchPillStyle}" Content="3" Tag="3" Click="BatchSizeButton_Click" />
+                    <ToggleButton x:Name="Batch6Button" Style="{StaticResource BatchPillStyle}" Content="6" Tag="6" Click="BatchSizeButton_Click" />
+                    <ToggleButton x:Name="Batch9Button" Style="{StaticResource BatchPillStyle}" Content="9" Tag="9" Click="BatchSizeButton_Click" />
+                    <ToggleButton x:Name="Batch12Button" Style="{StaticResource BatchPillStyle}" Content="12" Tag="12" Click="BatchSizeButton_Click" />
+                </StackPanel>
+
+                <!-- PK Progress Summary (PK mode only) -->
+                <StackPanel x:Name="PkHeaderStatus" Grid.Column="1" Orientation="Horizontal"
+                            Spacing="8" VerticalAlignment="Center" Visibility="Collapsed">
+                    <Border Padding="10,4" CornerRadius="8" Background="{StaticResource SelectionBrush}">
+                        <TextBlock x:Name="PkProgressBadgeText" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource PrimaryBrush}" />
+                    </Border>
+                    <TextBlock x:Name="PkSubtitleText" FontSize="12" VerticalAlignment="Center"
+                               Foreground="{StaticResource TextSecondaryBrush}" />
+                </StackPanel>
+
+                <!-- Unplayed-First Toggle -->
+                <ToggleButton x:Name="UnplayedFirstToggle" Grid.Column="3" Height="34" Padding="12,0"
+                              CornerRadius="8" BorderThickness="1"
+                              BorderBrush="{StaticResource BorderBrush}"
+                              Click="UnplayedFirstToggle_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE734;" FontSize="13" />
+                        <TextBlock x:Name="UnplayedFirstLabel" FontSize="12" />
+                    </StackPanel>
+                </ToggleButton>
+
+                <!-- Primary Reroll / Restart Action -->
+                <Button x:Name="PrimaryActionButton" Grid.Column="4" Height="34" Padding="14,0"
+                        CornerRadius="8" Style="{StaticResource AccentButtonStyle}"
+                        Click="PrimaryActionButton_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <FontIcon x:Name="PrimaryActionGlyph" Glyph="&#xE8B1;" FontSize="13.5" />
+                        <TextBlock x:Name="PrimaryActionLabel" FontSize="12.5" FontWeight="SemiBold" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- Main Stage -->
+        <Grid Grid.Row="2" Margin="20,0,20,0">
+            <!-- Empty State -->
+            <StackPanel x:Name="EmptyStatePanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Spacing="10" Visibility="Collapsed">
+                <FontIcon Glyph="&#xEB9F;" FontSize="38" Foreground="{StaticResource TextSecondaryBrush}"
+                          HorizontalAlignment="Center" />
+                <TextBlock x:Name="EmptyStateTitle" FontSize="16" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
+                <TextBlock x:Name="EmptyStateSubtitle" FontSize="12.5"
+                           HorizontalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+            </StackPanel>
+
+            <!-- Deck Grid View -->
+            <ScrollViewer x:Name="DeckScrollViewer" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled" Padding="0,2,2,10">
+                <Grid x:Name="DeckGridHost" ColumnSpacing="14" RowSpacing="14"
+                      SizeChanged="DeckGridHost_SizeChanged" />
+            </ScrollViewer>
+
+            <!-- Quick 1v1 PK Arena -->
+            <Grid x:Name="PkArenaPanel" Visibility="Collapsed" Padding="0,4,0,10">
+                <!-- Active Match Stage -->
+                <Grid x:Name="PkMatchStage" RowSpacing="14">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" ColumnSpacing="0" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border x:Name="PkLeftCardHost" Grid.Column="0" HorizontalAlignment="Stretch"
+                                VerticalAlignment="Center" />
+
+                        <!-- VS Emblem -->
+                        <Grid Grid.Column="1" Width="74" VerticalAlignment="Center">
+                            <Border Width="54" Height="54" CornerRadius="27"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    Background="{StaticResource SurfaceBrush}"
+                                    BorderBrush="{StaticResource PrimaryBrush}" BorderThickness="2">
+                                <TextBlock Text="VS" FontSize="16" FontWeight="Bold"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{StaticResource PrimaryBrush}" />
+                            </Border>
+                        </Grid>
+
+                        <Border x:Name="PkRightCardHost" Grid.Column="2" HorizontalAlignment="Stretch"
+                                VerticalAlignment="Center" />
+                    </Grid>
+
+                    <!-- PK Bottom Bar -->
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10"
+                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Button x:Name="PkSkipPairButton" Height="34" Padding="14,0" CornerRadius="8"
+                                Click="PkSkipPairButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE8AB;" FontSize="13" />
+                                <TextBlock x:Name="PkSkipPairLabel" FontSize="12.5" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="PkRestartButton" Height="34" Padding="14,0" CornerRadius="8"
+                                Click="PkRestartButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE72C;" FontSize="13" />
+                                <TextBlock x:Name="PkRestartLabel" FontSize="12.5" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Champion / Winner Stage -->
+                <Grid x:Name="PkWinnerStage" Visibility="Collapsed" HorizontalAlignment="Center"
+                      VerticalAlignment="Center" MaxWidth="760" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                        <FontIcon Glyph="&#xE735;" FontSize="18" Foreground="{StaticResource PrimaryBrush}" />
+                        <TextBlock x:Name="PkWinnerHeading" FontSize="18" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                    </StackPanel>
+
+                    <Border x:Name="PkWinnerCardHost" Grid.Row="1" HorizontalAlignment="Stretch" />
+
+                    <StackPanel Grid.Row="2" HorizontalAlignment="Center" Spacing="6">
+                        <TextBlock x:Name="PkRunnerUpText" FontSize="12" HorizontalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+                            <Button x:Name="PkPlayAgainButton" Height="36" Padding="16,0" CornerRadius="8"
+                                    Click="PkRestartButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="13" />
+                                    <TextBlock x:Name="PkPlayAgainLabel" FontSize="12.5" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="PkBackToDeckButton" Height="36" Padding="16,0" CornerRadius="8"
+                                    Click="DeckModeButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE8A9;" FontSize="13" />
+                                    <TextBlock x:Name="PkBackToDeckLabel" FontSize="12.5" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- Bottom Shortcut & Status Strip -->
+        <Border Grid.Row="3" Padding="20,7,20,10" Background="Transparent">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="FooterHintText" FontSize="11.5"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="FooterStatsText" Grid.Column="1" FontSize="11.5"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
