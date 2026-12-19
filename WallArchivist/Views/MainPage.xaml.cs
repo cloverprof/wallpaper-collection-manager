@@ -375,6 +375,12 @@ namespace WallArchivist.Views
                     UpdateUI(resetScroll: true);
                 });
             }
+            else if (showEmpty && IsVisualVibeEmptyPromptNeeded())
+            {
+                GalleryEmptyTitle.Text = UiText.Get("尚未扫描视觉色调与氛围");
+                GalleryEmptyHint.Text = UiText.Get("离线扫描壁纸的主色调、明暗度、繁简度、情绪氛围与画风后，即可按视觉维度浏览与检索（不修改你的分类规则）。");
+                SetEmptyRecovery(UiText.Get("扫描视觉色调与氛围…"), () => _ = OpenVisualVibeScanDialogAsync());
+            }
             else if (showEmpty)
             {
                 GalleryEmptyTitle.Text = directory is null || ViewModel.Wallpapers.Count == 0 ? UiText.Get("没有找到壁纸") : UiText.Get("没有匹配的分类");

@@ -19,6 +19,7 @@ public partial class MainViewModel
     private string? _classificationRevision;
     private bool _personalRulesLoaded;
     private ClassificationIndex? _classificationIndex;
+    private readonly VisualStyleIndex _visualStyleIndex = new(LocalDataPaths.ProfileDirectory);
     private ClassificationHistory _history = new();
     private IReadOnlyList<FacetKey> _classificationFilters = [];
     private Dictionary<string, List<string>> _enginePreferences = new(StringComparer.Ordinal);
@@ -80,6 +81,7 @@ public partial class MainViewModel
         LoadGroups();
         LoadCategories();
         _themeOverrideStore.Reload();
+        _visualStyleIndex.Reload();
         FilterWallpapers(forceNotify: true);
     }
 
@@ -587,7 +589,8 @@ public partial class MainViewModel
     {
         var wallpapers = _wallpapers.Where(wallpaper => wallpaper.ProjectJsonPath is not null).ToArray();
         var snapshot = wallpapers.Select(wallpaper => IndexInput(wallpaper, cache)).ToArray();
-        var index = await Task.Run(() => new ClassificationIndex(snapshot, effectiveRules));
+        var visualSnapshot = _visualStyleIndex.Count > 0 ? _visualStyleIndex.Snapshot() : null;
+        var index = await Task.Run(() => new ClassificationIndex(snapshot, effectiveRules, visualSnapshot));
         if (savePersonalRules is not null)
         {
             _classificationRevision = await Task.Run(() => _classificationStore.SaveRules(savePersonalRules));
@@ -639,10 +642,13 @@ public partial class MainViewModel
         var preferences = filters.Where(filter => filter.Kind == FacetKind.Preference).ToArray();
         var work = indexedFilters.Where(filter => filter.Kind == FacetKind.Work).Select(filter => (FacetKey?)filter).FirstOrDefault();
 
-        // Snapshot theme keys at most once per filter pass (zero locks/allocations on ordinary searches).
+        // Snapshot theme keys & visual styles at most once per filter pass (zero locks/allocations on ordinary searches).
         bool needThemeKeys = themeCachedOnly || query.NeedsThemeState;
         HashSet<string>? cachedKeys = needThemeKeys && _themeCacheStore.Count > 0 ? _themeCacheStore.SnapshotKeys() : null;
         HashSet<string>? overrideKeys = query.NeedsThemeState && _themeOverrideStore.Count > 0 ? _themeOverrideStore.SnapshotKeys() : null;
+        IReadOnlyDictionary<string, VisualStyleEntry>? visualStyles = query.UsesVisualStyle && _visualStyleIndex.Count > 0
+            ? _visualStyleIndex.Snapshot()
+            : null;
 
         return wallpapers.Where(wallpaper =>
         {
@@ -659,6 +665,9 @@ public partial class MainViewModel
                 }
             }
             if (themeCachedOnly && !hasCache) return false;
+            VisualStyleEntry? visualEntry = null;
+            if (visualStyles is not null && VisualStyleIndex.KeyOf(wallpaper) is { } visualKey)
+                visualStyles.TryGetValue(visualKey, out visualEntry);
             if (_classificationIndex is { } index && wallpaper.ProjectJsonPath is { } path)
             {
                 if (!index.Matches(path, indexedFilters)) return false;
@@ -679,7 +688,8 @@ public partial class MainViewModel
                         IsApprovedOf(wallpaper),
                         DiskSizeOf(wallpaper),
                         hasCache,
-                        hasOverride);
+                        hasOverride,
+                        visualEntry);
                     if (!query.Matches(ctx)) return false;
                 }
                 return true;
@@ -697,7 +707,8 @@ public partial class MainViewModel
                     IsApprovedOf(wallpaper),
                     DiskSizeOf(wallpaper),
                     hasCache,
-                    hasOverride);
+                    hasOverride,
+                    visualEntry);
                 return query.Matches(ctx);
             }
             return true;

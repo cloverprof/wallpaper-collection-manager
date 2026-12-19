@@ -148,12 +148,27 @@ public sealed partial class MainPage
             ("-web", "排除网页")
         ]);
 
+        AddSection("视觉色调与氛围",
+        [
+            ("色调:蓝", "蓝调 / 青蓝"),
+            ("色调:黑白", "黑白单色"),
+            ("明暗:深色", "深色护眼"),
+            ("繁简:极简", "留白极简"),
+            ("繁简:华丽", "华丽繁复"),
+            ("氛围:忧郁", "忧郁静谧"),
+            ("场面:宏大", "宏大史诗"),
+            ("风格:厚涂", "厚涂华丽")
+        ]);
+
         AddSection("指定字段（点击后继续输入词）",
         [
             ("work:", "作品名"),
             ("char:", "角色名"),
             ("author:", "作者名"),
-            ("tag:", "原始标签")
+            ("tag:", "原始标签"),
+            ("色调:", "主色调"),
+            ("氛围:", "情绪氛围"),
+            ("风格:", "场面与画风")
         ]);
 
         var footer = new Grid { ColumnSpacing = 8, Padding = new Thickness(0, 2, 0, 0) };
@@ -187,7 +202,12 @@ public sealed partial class MainPage
         root.Children.Add(footer);
 
         RefreshChipStyles();
-        flyout.Content = root;
+        flyout.Content = new ScrollViewer
+        {
+            MaxHeight = 520,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = root
+        };
         flyout.ShowAt(anchor);
     }
 

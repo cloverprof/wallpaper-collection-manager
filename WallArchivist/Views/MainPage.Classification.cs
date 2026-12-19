@@ -66,6 +66,11 @@ public sealed partial class MainPage
         FacetKind.Preference => UiText.Get("原有喜好"),
         FacetKind.TitleKeyword => UiText.Get("标题关键词"),
         FacetKind.Custom => UiText.Get("自定义标签"),
+        FacetKind.ColorTone => UiText.Get("视觉色调"),
+        FacetKind.Brightness => UiText.Get("明暗度"),
+        FacetKind.Complexity => UiText.Get("画面繁简"),
+        FacetKind.Mood => UiText.Get("情绪氛围"),
+        FacetKind.StyleScale => UiText.Get("场面与画风"),
         _ => kind.ToString()
     };
 
@@ -257,7 +262,11 @@ public sealed partial class MainPage
             var contents = new ClassificationFolderContents(ViewModel.ClassificationFolderOptions(kind, query, scope, rotation: covers),
                 _folderPath.Depth > 0 ? scope : null, IsInFolder);
             bool searching = !string.IsNullOrWhiteSpace(query);
-            if (contents.Folders.Length > 0 || contents.Singles.Count > 0 || contents.HasFlattenedFolders || searching)
+            if (VisualStyleTaxonomy.IsVisualFacet(kind) && ViewModel.VisualStyleIndexedCount == 0)
+            {
+                directory = new DirectoryView([], 0);
+            }
+            else if (contents.Folders.Length > 0 || contents.Singles.Count > 0 || contents.HasFlattenedFolders || searching)
             {
                 var byPath = scope.ToDictionary(wallpaper => wallpaper.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
                 var folderEntries = contents.Folders.Select(folder => new WallpaperGalleryEntry(

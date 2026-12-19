@@ -18,7 +18,12 @@ internal enum SearchField
     Group,
     WorkshopId,
     State,
-    Size
+    Size,
+    ColorTone,
+    Brightness,
+    Complexity,
+    Mood,
+    StyleScale
 }
 
 internal enum SizeCompareOp
@@ -48,7 +53,8 @@ internal readonly record struct WallpaperSearchContext(
     bool IsApproved,
     long DiskBytes,
     bool HasThemeCache = false,
-    bool HasThemeOverride = false);
+    bool HasThemeOverride = false,
+    VisualStyleEntry? VisualStyle = null);
 
 internal sealed class WallpaperSearchQuery
 {
@@ -67,19 +73,24 @@ internal sealed class WallpaperSearchQuery
     public IReadOnlyList<SearchClause> Clauses { get; }
     public bool IsEmpty => Clauses.Count == 0;
     public bool NeedsThemeState { get; }
+    public bool UsesVisualStyle { get; }
 
     private WallpaperSearchQuery(IReadOnlyList<SearchClause> clauses)
     {
         Clauses = clauses;
         for (int i = 0; i < clauses.Count; i++)
         {
-            if (clauses[i].Field != SearchField.State) continue;
+            var field = clauses[i].Field;
+            if (field is SearchField.ColorTone or SearchField.Brightness or SearchField.Complexity
+                or SearchField.Mood or SearchField.StyleScale)
+            {
+                UsesVisualStyle = true;
+                continue;
+            }
+            if (field != SearchField.State) continue;
             string v = clauses[i].RawValue.Trim().ToLowerInvariant();
             if (v is "cached" or "themecache" or "已缓存" or "主题缓存" or "themed" or "themeoverride" or "已调主题" or "自定义主题")
-            {
                 NeedsThemeState = true;
-                break;
-            }
         }
     }
 
@@ -189,9 +200,26 @@ internal sealed class WallpaperSearchQuery
                     _ => ctx.DiskBytes >= target
                 };
             }
+            case SearchField.ColorTone:
+                return MatchVisualFacet(ctx, FacetKind.ColorTone, clause);
+            case SearchField.Brightness:
+                return MatchVisualFacet(ctx, FacetKind.Brightness, clause);
+            case SearchField.Complexity:
+                return MatchVisualFacet(ctx, FacetKind.Complexity, clause);
+            case SearchField.Mood:
+                return MatchVisualFacet(ctx, FacetKind.Mood, clause);
+            case SearchField.StyleScale:
+                return MatchVisualFacet(ctx, FacetKind.StyleScale, clause);
             default:
                 return false;
         }
+    }
+
+    private static bool MatchVisualFacet(in WallpaperSearchContext ctx, FacetKind kind, SearchClause clause)
+    {
+        if (ctx.VisualStyle is { } style && style.MatchesFacet(kind, clause.RawValue, clause.NormalizedValue))
+            return true;
+        return MatchFacet(ctx.Index, ctx.Wallpaper.ProjectJsonPath, kind, clause);
     }
 
     private static bool MatchFacet(ClassificationIndex? index, string? path, FacetKind kind, SearchClause clause)
@@ -357,6 +385,11 @@ internal sealed class WallpaperSearchQuery
             "id" or "wid" or "工坊" => SearchField.WorkshopId,
             "is" or "has" or "状态" => SearchField.State,
             "size" or "大小" => SearchField.Size,
+            "tone" or "color" or "colortone" or "色调" or "颜色" => SearchField.ColorTone,
+            "brightness" or "luma" or "light" or "明暗" or "亮度" => SearchField.Brightness,
+            "complexity" or "detail" or "繁简" or "复杂度" or "细节" => SearchField.Complexity,
+            "mood" or "vibe" or "氛围" or "情绪" or "感觉" => SearchField.Mood,
+            "style" or "scale" or "stylescale" or "场面" or "风格" or "画风" => SearchField.StyleScale,
             _ => SearchField.Any
         };
         return field != SearchField.Any;
@@ -423,7 +456,7 @@ internal sealed class WallpaperSearchQuery
             ? new List<string>()
             : trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList();
 
-        if (normalizedToken.EndsWith(':'))
+        if (normalizedToken.EndsWith(':') || normalizedToken.EndsWith('：'))
         {
             if (parts.Count > 0 && string.Equals(parts[^1], normalizedToken, StringComparison.OrdinalIgnoreCase))
                 return string.Join(" ", parts);
