@@ -1,0 +1,1488 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.IO;
+using System.Text;
+
+namespace WallArchivist.Services;
+
+public enum PkgEntryCategory
+{
+    Texture,
+    Image,
+    Audio,
+    Video,
+    Other
+}
+
+public enum TexPixelFormat
+{
+    Unknown = -1,
+    Rgba8888 = 0,
+    Dxt5 = 4,
+    Dxt3 = 6,
+    Dxt1 = 7,
+    Rg88 = 8,
+    R8 = 9
+}
+
+public enum TexContainerFormat
+{
+    Raw = -1,
+    Bmp = 0,
+    Jpeg = 2,
+    Png = 13,
+    Gif = 25,
+    Webp = 34,
+    Mp4 = 35
+}
+
+public sealed record TexMetadata(
+    string VersionMagic,
+    int ContainerVersion,
+    TexPixelFormat Format,
+    TexContainerFormat EmbeddedFormat,
+    uint Flags,
+    int TextureWidth,
+    int TextureHeight,
+    int ImageWidth,
+    int ImageHeight,
+    int ImageCount,
+    int MipmapCount,
+    bool IsLz4Compressed,
+    bool IsVideoTexture);
+
+public sealed record PkgEntryInfo(
+    string FullPath,
+    string FileName,
+    string Extension,
+    PkgEntryCategory Category,
+    long AbsoluteOffset,
+    int Length,
+    int? Width,
+    int? Height,
+    TexMetadata? TexInfo);
+
+public sealed record PkgPackageInfo(
+    string PackagePath,
+    string VersionMagic,
+    long FileSizeBytes,
+    IReadOnlyList<PkgEntryInfo> Entries);
+
+public sealed record DecodedTexResult(
+    TexMetadata Metadata,
+    int Width,
+    int Height,
+    byte[]? BgraPixels,
+    byte[]? EmbeddedContainerBytes,
+    string SuggestedExtension);
+
+public sealed record PkgExtractProgress(
+    int CompletedCount,
+    int TotalCount,
+    string CurrentEntryPath);
+
+public sealed record PkgExtractResult(
+    int ExtractedCount,
+    int FailedCount,
+    IReadOnlyList<string> OutputFiles,
+    IReadOnlyList<string> Errors);
+
+/// <summary>
+/// Pure C# Wallpaper Engine .pkg/.mpkg archive reader and .tex texture unpacker.
+/// Format structures follow MIT-documented Wallpaper Engine PKG (PKGV0001..PKGV0022)
+/// and TEX (TEXV/TEXI/TEXB v1..v4) specifications (see docs/Attribution.md).
+/// Zero external executables, zero full-archive RAM copies, strict bounds &amp; path validation.
+/// </summary>
+public static class PkgTexUnpacker
+{
+    public const int MaxEntryCount = 100_000;
+    public const int MaxEntryPathBytes = 4096;
+    public const int MaxTexEntryBytes = 256 * 1024 * 1024;
+    private const int StreamCopyBufferSize = 64 * 1024;
+
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif", ".tga", ".ico"
+    };
+
+    private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".opus", ".wma"
+    };
+
+    private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".webm", ".mkv", ".mov", ".avi", ".wmv", ".m4v"
+    };
+
+    /// <summary>
+    /// Locates the primary .pkg or .mpkg package inside a wallpaper's local directory.
+    /// </summary>
+    public static string? FindPrimaryPackagePath(WallpaperInfo? wallpaper)
+    {
+        if (wallpaper?.ProjectJsonPath is not { Length: > 0 } projectPath)
+            return null;
+        string? dir = Path.GetDirectoryName(projectPath);
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+            return null;
+        return FindPrimaryPackageInDirectory(dir);
+    }
+
+    public static string? FindPrimaryPackageInDirectory(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+            return null;
+
+        string scenePkg = Path.Combine(directory, "scene.pkg");
+        if (File.Exists(scenePkg)) return scenePkg;
+
+        string sceneMpkg = Path.Combine(directory, "scene.mpkg");
+        if (File.Exists(sceneMpkg)) return sceneMpkg;
+
+        string? largestPath = null;
+        long largestLen = -1;
+        try
+        {
+            foreach (string candidate in Directory.EnumerateFiles(directory, "*.*pkg", SearchOption.TopDirectoryOnly))
+            {
+                string ext = Path.GetExtension(candidate);
+                if (!ext.Equals(".pkg", StringComparison.OrdinalIgnoreCase)
+                    && !ext.Equals(".mpkg", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                long len = new FileInfo(candidate).Length;
+                if (len > largestLen)
+                {
+                    largestLen = len;
+                    largestPath = candidate;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        return largestPath;
+    }
+
+    /// <summary>
+    /// Inspects a .pkg / .mpkg archive without loading entry payloads into RAM.
+    /// Rejects corrupt headers, out-of-bounds slices, and path-traversal entry names.
+    /// </summary>
+    public static PkgPackageInfo InspectPackage(string pkgPath)
+    {
+        if (string.IsNullOrWhiteSpace(pkgPath))
+            throw new ArgumentException("Package path cannot be empty.", nameof(pkgPath));
+
+        string fullPath = Path.GetFullPath(pkgPath);
+        using var stream = OpenReadShared(fullPath);
+        return InspectPackageStream(stream, fullPath);
+    }
+
+    internal static PkgPackageInfo InspectPackageStream(Stream stream, string packagePath = "")
+    {
+        if (!stream.CanSeek)
+            throw new ArgumentException("Package stream must be seekable.", nameof(stream));
+
+        stream.Position = 0;
+        long fileLength = stream.Length;
+        if (fileLength < 12)
+            throw new InvalidDataException("PKG file is too small to contain a valid header.");
+
+        using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+
+        int magicLen = reader.ReadInt32();
+        if (magicLen != 8 || stream.Position + magicLen > fileLength)
+            throw new InvalidDataException($"Invalid PKG header length: {magicLen}.");
+
+        byte[] magicBytes = reader.ReadBytes(magicLen);
+        string magic = Encoding.ASCII.GetString(magicBytes);
+        if (!IsValidPkgMagic(magic))
+            throw new InvalidDataException($"Unsupported or corrupt PKG header magic: '{magic}'.");
+
+        if (stream.Position + 4 > fileLength)
+            throw new InvalidDataException("Unexpected end of PKG while reading entry count.");
+
+        int entryCount = reader.ReadInt32();
+        if (entryCount < 0 || entryCount > MaxEntryCount)
+            throw new InvalidDataException($"Invalid PKG entry count: {entryCount}.");
+
+        var rawEntries = new List<(string Path, int RelativeOffset, int Length)>(Math.Min(entryCount, 4096));
+        for (int i = 0; i < entryCount; i++)
+        {
+            if (stream.Position + 4 > fileLength)
+                throw new InvalidDataException($"Unexpected end of PKG entry table at entry {i}.");
+
+            int pathLen = reader.ReadInt32();
+            if (pathLen <= 0 || pathLen > MaxEntryPathBytes || stream.Position + pathLen + 8 > fileLength)
+                throw new InvalidDataException($"Invalid PKG entry path length ({pathLen}) at entry {i}.");
+
+            byte[] pathBytes = reader.ReadBytes(pathLen);
+            string entryPath = Encoding.UTF8.GetString(pathBytes);
+            string normalizedPath = ValidateAndNormalizeEntryPath(entryPath);
+
+            int relOffset = reader.ReadInt32();
+            int entryLen = reader.ReadInt32();
+            if (relOffset < 0 || entryLen < 0)
+                throw new InvalidDataException($"Negative offset/length for PKG entry '{normalizedPath}'.");
+
+            rawEntries.Add((normalizedPath, relOffset, entryLen));
+        }
+
+        long dataStart = stream.Position;
+        var entries = new List<PkgEntryInfo>(rawEntries.Count);
+
+        for (int i = 0; i < rawEntries.Count; i++)
+        {
+            var (normalizedPath, relOffset, entryLen) = rawEntries[i];
+            long absOffset = checked(dataStart + relOffset);
+            long absEnd = checked(absOffset + entryLen);
+            if (absOffset < dataStart || absEnd > fileLength)
+                throw new InvalidDataException($"PKG entry '{normalizedPath}' exceeds archive bounds.");
+
+            string ext = Path.GetExtension(normalizedPath);
+            string fileName = Path.GetFileName(normalizedPath);
+            PkgEntryCategory category = ClassifyExtension(ext);
+
+            int? width = null;
+            int? height = null;
+            TexMetadata? texInfo = null;
+
+            if (category == PkgEntryCategory.Texture && entryLen >= 32)
+            {
+                texInfo = TexImageDecoder.TryPeekHeader(stream, absOffset, entryLen);
+                if (texInfo is not null)
+                {
+                    width = texInfo.ImageWidth > 0 ? texInfo.ImageWidth : texInfo.TextureWidth;
+                    height = texInfo.ImageHeight > 0 ? texInfo.ImageHeight : texInfo.TextureHeight;
+                    if (texInfo.IsVideoTexture || texInfo.EmbeddedFormat == TexContainerFormat.Mp4)
+                        category = PkgEntryCategory.Video;
+                }
+            }
+
+            entries.Add(new PkgEntryInfo(
+                FullPath: normalizedPath,
+                FileName: fileName,
+                Extension: ext,
+                Category: category,
+                AbsoluteOffset: absOffset,
+                Length: entryLen,
+                Width: width,
+                Height: height,
+                TexInfo: texInfo));
+        }
+
+        return new PkgPackageInfo(packagePath, magic, fileLength, entries);
+    }
+
+    /// <summary>
+    /// Reads a single entry's raw bytes on demand using shared read access.
+    /// </summary>
+    public static byte[] ReadEntryBytes(string pkgPath, PkgEntryInfo entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (entry.Length < 0 || entry.Length > MaxTexEntryBytes)
+            throw new InvalidDataException($"Entry '{entry.FullPath}' size ({entry.Length}) is out of allowed bounds.");
+
+        using var stream = OpenReadShared(pkgPath);
+        if (entry.AbsoluteOffset < 0 || entry.AbsoluteOffset + entry.Length > stream.Length)
+            throw new InvalidDataException($"Entry '{entry.FullPath}' exceeds archive bounds.");
+
+        stream.Position = entry.AbsoluteOffset;
+        byte[] result = new byte[entry.Length];
+        stream.ReadExactly(result);
+        return result;
+    }
+
+    /// <summary>
+    /// Decodes a bounded BGRA8 thumbnail for a Texture or Image entry inside a PKG archive.
+    /// Returns null for non-visual entries (Audio, Video, MP4 video textures, Other).
+    /// </summary>
+    public static BgraFrame? DecodeEntryPreviewBgra(string pkgPath, PkgEntryInfo entry, int maxEdge = 320)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (entry.Length <= 0 || entry.Length > MaxTexEntryBytes)
+            return null;
+
+        int boundedEdge = Math.Clamp(maxEdge, 32, 2048);
+
+        try
+        {
+            if (entry.Extension.Equals(".tex", StringComparison.OrdinalIgnoreCase))
+            {
+                using var stream = OpenReadShared(pkgPath);
+                var decoded = TexImageDecoder.DecodeFromStream(stream, entry.AbsoluteOffset, entry.Length, decodeEmbeddedImageToBgra: true);
+                if (decoded.BgraPixels is null || decoded.Width <= 0 || decoded.Height <= 0)
+                    return null;
+                return DownscaleBgraIfNeeded(decoded.BgraPixels, decoded.Width, decoded.Height, boundedEdge);
+            }
+
+            if (entry.Category == PkgEntryCategory.Image)
+            {
+                byte[] rented = ArrayPool<byte>.Shared.Rent(entry.Length);
+                try
+                {
+                    using var stream = OpenReadShared(pkgPath);
+                    if (entry.AbsoluteOffset + entry.Length > stream.Length) return null;
+                    stream.Position = entry.AbsoluteOffset;
+                    stream.ReadExactly(rented, 0, entry.Length);
+
+                    if (WicImageCodec.TryDecodeImageBytesToBgra(rented.AsSpan(0, entry.Length), boundedEdge, out var frame))
+                        return frame;
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Extracts selected entries from a PKG/MPKG archive into <paramref name="outputDir"/>
+    /// with safe unique filenames, atomic writes, and optional .tex-to-PNG/native conversion.
+    /// </summary>
+    public static async Task<PkgExtractResult> ExtractEntriesAsync(
+        string pkgPath,
+        IReadOnlyList<PkgEntryInfo> selectedEntries,
+        string outputDir,
+        bool convertTexToPng = true,
+        IProgress<PkgExtractProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(selectedEntries);
+        if (string.IsNullOrWhiteSpace(pkgPath))
+            throw new ArgumentException("Package path cannot be empty.", nameof(pkgPath));
+        if (string.IsNullOrWhiteSpace(outputDir))
+            throw new ArgumentException("Output directory cannot be empty.", nameof(outputDir));
+
+        string fullPkgPath = Path.GetFullPath(pkgPath);
+        string fullOutDir = Path.GetFullPath(outputDir);
+        Directory.CreateDirectory(fullOutDir);
+
+        return await Task.Run(() =>
+        {
+            var outputFiles = new List<string>(selectedEntries.Count);
+            var errors = new List<string>();
+            var usedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            using var pkgStream = OpenReadShared(fullPkgPath);
+            byte[] copyBuf = ArrayPool<byte>.Shared.Rent(StreamCopyBufferSize);
+            try
+            {
+                for (int i = 0; i < selectedEntries.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var entry = selectedEntries[i];
+                    progress?.Report(new PkgExtractProgress(i, selectedEntries.Count, entry.FullPath));
+
+                    try
+                    {
+                        if (entry.AbsoluteOffset < 0 || entry.Length < 0 || entry.AbsoluteOffset + entry.Length > pkgStream.Length)
+                            throw new InvalidDataException($"Entry '{entry.FullPath}' is outside archive bounds.");
+
+                        bool isTex = entry.Extension.Equals(".tex", StringComparison.OrdinalIgnoreCase);
+                        string baseName = SanitizeOutputBaseName(Path.GetFileNameWithoutExtension(entry.FileName));
+
+                        if (isTex && convertTexToPng)
+                        {
+                            var decoded = TexImageDecoder.DecodeFromStream(
+                                pkgStream, entry.AbsoluteOffset, entry.Length, decodeEmbeddedImageToBgra: false);
+
+                            string ext = decoded.SuggestedExtension;
+                            string targetPath = AllocateUniqueOutputPath(fullOutDir, baseName, ext, usedPaths);
+
+                            if (decoded.EmbeddedContainerBytes is { Length: > 0 } embedded)
+                            {
+                                WriteBytesAtomically(targetPath, embedded);
+                            }
+                            else if (decoded.BgraPixels is { Length: > 0 } bgra && decoded.Width > 0 && decoded.Height > 0)
+                            {
+                                WicImageCodec.EncodeBgraToFileAtomically(
+                                    bgra, decoded.Width, decoded.Height,
+                                    decoded.Width, decoded.Height,
+                                    ExportImageFormat.Png, targetPath, out _);
+                            }
+                            else
+                            {
+                                throw new InvalidDataException($"Decoded TEX '{entry.FullPath}' produced no pixel or container data.");
+                            }
+
+                            outputFiles.Add(targetPath);
+                        }
+                        else
+                        {
+                            string ext = SanitizeExtension(entry.Extension);
+                            string targetPath = AllocateUniqueOutputPath(fullOutDir, baseName, ext, usedPaths);
+                            StreamSliceAtomically(pkgStream, entry.AbsoluteOffset, entry.Length, targetPath, copyBuf, cancellationToken);
+                            outputFiles.Add(targetPath);
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        errors.Add($"{entry.FullPath}: {ex.Message}");
+                    }
+                }
+
+                progress?.Report(new PkgExtractProgress(selectedEntries.Count, selectedEntries.Count, ""));
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(copyBuf);
+            }
+
+            return new PkgExtractResult(outputFiles.Count, errors.Count, outputFiles, errors);
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static bool IsValidPkgMagic(string magic)
+    {
+        if (magic.Length != 8 || !magic.StartsWith("PKGV", StringComparison.Ordinal))
+            return false;
+        if (!int.TryParse(magic.AsSpan(4, 4), out int version))
+            return false;
+        return version >= 1 && version <= 22;
+    }
+
+    internal static string ValidateAndNormalizeEntryPath(string rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+            throw new InvalidDataException("PKG entry path is empty.");
+
+        foreach (char ch in rawPath)
+        {
+            if (ch == '\0' || char.IsControl(ch))
+                throw new InvalidDataException("PKG entry path contains invalid control characters.");
+        }
+
+        if (rawPath.StartsWith('/') || rawPath.StartsWith('\\') || Path.IsPathRooted(rawPath) || rawPath.Contains(':'))
+            throw new InvalidDataException($"PKG entry path must be relative: '{rawPath}'.");
+
+        string normalized = rawPath.Replace('\\', '/');
+        string[] segments = normalized.Split('/');
+        var cleanSegments = new List<string>(segments.Length);
+        foreach (string seg in segments)
+        {
+            if (seg.Length == 0 || seg == ".")
+                continue;
+            if (seg == "..")
+                throw new InvalidDataException($"PKG entry path contains traversal segment '..': '{rawPath}'.");
+            cleanSegments.Add(seg);
+        }
+
+        if (cleanSegments.Count == 0)
+            throw new InvalidDataException($"PKG entry path has no valid segments: '{rawPath}'.");
+
+        return string.Join('/', cleanSegments);
+    }
+
+    internal static PkgEntryCategory ClassifyExtension(string ext)
+    {
+        if (ext.Equals(".tex", StringComparison.OrdinalIgnoreCase)) return PkgEntryCategory.Texture;
+        if (ImageExtensions.Contains(ext)) return PkgEntryCategory.Image;
+        if (AudioExtensions.Contains(ext)) return PkgEntryCategory.Audio;
+        if (VideoExtensions.Contains(ext)) return PkgEntryCategory.Video;
+        return PkgEntryCategory.Other;
+    }
+
+    private static FileStream OpenReadShared(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+    private static BgraFrame DownscaleBgraIfNeeded(byte[] bgra, int width, int height, int maxEdge)
+    {
+        int longest = Math.Max(width, height);
+        if (longest <= maxEdge)
+            return new BgraFrame(width, height, bgra);
+
+        double scale = (double)maxEdge / longest;
+        int outW = Math.Max(1, (int)Math.Round(width * scale));
+        int outH = Math.Max(1, (int)Math.Round(height * scale));
+        byte[] scaled = WicImageCodec.ScaleBgraFant(bgra, width, height, outW, outH);
+        return new BgraFrame(outW, outH, scaled);
+    }
+
+    private static string SanitizeOutputBaseName(string? rawName)
+    {
+        if (string.IsNullOrWhiteSpace(rawName)) return "asset";
+        char[] invalid = Path.GetInvalidFileNameChars();
+        var sb = new StringBuilder(rawName.Length);
+        foreach (char ch in rawName)
+        {
+            if (ch == '\0' || char.IsControl(ch) || IsBidiOverride(ch))
+                continue;
+            if (Array.IndexOf(invalid, ch) >= 0 || ch is '/' or '\\' or ':')
+                sb.Append('_');
+            else
+                sb.Append(ch);
+        }
+        string cleaned = sb.ToString().Trim(' ', '.');
+        if (cleaned.Length == 0 || cleaned is "." or "..")
+            cleaned = "asset";
+        if (cleaned.Length > 120)
+            cleaned = cleaned[..120].TrimEnd(' ', '.');
+        return cleaned.Length == 0 ? "asset" : cleaned;
+    }
+
+    private static string SanitizeExtension(string? rawExt)
+    {
+        if (string.IsNullOrWhiteSpace(rawExt)) return ".bin";
+        var sb = new StringBuilder(rawExt.Length);
+        foreach (char ch in rawExt)
+        {
+            if (char.IsLetterOrDigit(ch) || ch == '.')
+                sb.Append(ch);
+        }
+        string ext = sb.ToString();
+        if (!ext.StartsWith('.')) ext = "." + ext;
+        return ext.Length is >= 2 and <= 16 ? ext.ToLowerInvariant() : ".bin";
+    }
+
+    private static bool IsBidiOverride(char ch) =>
+        ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') or '\u200E' or '\u200F';
+
+    private static string AllocateUniqueOutputPath(
+        string outputDir,
+        string baseName,
+        string extension,
+        HashSet<string> usedPaths)
+    {
+        string normalizedRoot = Path.GetFullPath(outputDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+
+        for (int suffix = 1; suffix < 100_000; suffix++)
+        {
+            string fileName = suffix == 1 ? $"{baseName}{extension}" : $"{baseName}_{suffix}{extension}";
+            string candidate = Path.GetFullPath(Path.Combine(outputDir, fileName));
+            if (!candidate.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Resolved output path escapes output directory: '{fileName}'.");
+            if (!usedPaths.Contains(candidate) && !File.Exists(candidate))
+            {
+                usedPaths.Add(candidate);
+                return candidate;
+            }
+        }
+        throw new IOException($"Could not allocate a unique filename for '{baseName}{extension}'.");
+    }
+
+    internal static void WriteBytesAtomically(string targetPath, ReadOnlySpan<byte> bytes)
+    {
+        string dir = Path.GetDirectoryName(targetPath)!;
+        Directory.CreateDirectory(dir);
+        string tempPath = Path.Combine(dir, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                fs.Write(bytes);
+                fs.Flush(flushToDisk: false);
+            }
+            File.Move(tempPath, targetPath, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteQuietly(tempPath);
+            throw;
+        }
+    }
+
+    private static void StreamSliceAtomically(
+        Stream source,
+        long offset,
+        int length,
+        string targetPath,
+        byte[] buffer,
+        CancellationToken ct)
+    {
+        string dir = Path.GetDirectoryName(targetPath)!;
+        Directory.CreateDirectory(dir);
+        string tempPath = Path.Combine(dir, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            source.Position = offset;
+            using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                int remaining = length;
+                while (remaining > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    int toRead = Math.Min(remaining, buffer.Length);
+                    int read = source.Read(buffer, 0, toRead);
+                    if (read <= 0)
+                        throw new EndOfStreamException("Unexpected end of PKG stream while extracting entry.");
+                    fs.Write(buffer, 0, read);
+                    remaining -= read;
+                }
+                fs.Flush(flushToDisk: false);
+            }
+            File.Move(tempPath, targetPath, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteQuietly(tempPath);
+            throw;
+        }
+    }
+
+    internal static void TryDeleteQuietly(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch
+        {
+            // Best-effort cleanup of temp staging file
+        }
+    }
+}
+
+/// <summary>
+/// Pure C# Wallpaper Engine .tex binary decoder.
+/// Supports TEXV0001..0005, TEXI0001, TEXB0001..0004, LZ4 block decompression,
+/// RGBA8888, RG88, R8, DXT1 (BC1), DXT3 (BC2), DXT5 (BC3), power-of-two image cropping,
+/// and embedded container passthrough (PNG/JPEG/GIF/BMP/WEBP/MP4).
+/// </summary>
+public static class TexImageDecoder
+{
+    private const int MaxDimension = 16384;
+    private const int MaxDecompressedMipBytes = 256 * 1024 * 1024;
+    private const uint FlagIsVideoTexture = 1u << 5;
+
+    private readonly record struct ParsedTexHeader(
+        TexMetadata Metadata,
+        int FirstMipmapOffset,
+        int FirstMipWidth,
+        int FirstMipHeight,
+        bool FirstMipIsLz4,
+        int FirstMipUncompressedSize,
+        int FirstMipDataOffset,
+        int FirstMipByteCount);
+
+    /// <summary>
+    /// Peeks header metadata from a TEX entry inside a stream without reading mipmap payload bytes.
+    /// </summary>
+    public static TexMetadata? TryPeekHeader(Stream stream, long entryOffset, int entryLength)
+    {
+        if (entryLength < 32 || entryOffset < 0 || entryOffset + entryLength > stream.Length)
+            return null;
+
+        int headerPeekLen = Math.Min(entryLength, 512);
+        byte[] buf = ArrayPool<byte>.Shared.Rent(headerPeekLen);
+        try
+        {
+            stream.Position = entryOffset;
+            stream.ReadExactly(buf, 0, headerPeekLen);
+            return TryParseHeader(buf.AsSpan(0, headerPeekLen), entryLength, out var parsed)
+                ? parsed.Metadata
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buf);
+        }
+    }
+
+    public static DecodedTexResult DecodeFromStream(
+        Stream stream,
+        long offset,
+        int length,
+        bool decodeEmbeddedImageToBgra = false)
+    {
+        if (length <= 0 || length > PkgTexUnpacker.MaxTexEntryBytes || offset < 0 || offset + length > stream.Length)
+            throw new InvalidDataException($"TEX slice length ({length}) is out of allowed bounds.");
+
+        byte[] rented = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            stream.Position = offset;
+            stream.ReadExactly(rented, 0, length);
+            return Decode(rented.AsSpan(0, length), decodeEmbeddedImageToBgra);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    public static DecodedTexResult Decode(ReadOnlySpan<byte> texBytes, bool decodeEmbeddedImageToBgra = false)
+    {
+        if (!TryParseHeader(texBytes, texBytes.Length, out var parsed))
+            throw new InvalidDataException("Invalid or unsupported Wallpaper Engine TEX header.");
+
+        if (parsed.FirstMipDataOffset < 0
+            || parsed.FirstMipByteCount <= 0
+            || (long)parsed.FirstMipDataOffset + parsed.FirstMipByteCount > texBytes.Length)
+        {
+            throw new InvalidDataException("TEX primary mipmap payload exceeds entry bounds.");
+        }
+
+        ReadOnlySpan<byte> rawPayload = texBytes.Slice(parsed.FirstMipDataOffset, parsed.FirstMipByteCount);
+        byte[]? rentedDecompressed = null;
+        ReadOnlySpan<byte> payload;
+
+        try
+        {
+            if (parsed.FirstMipIsLz4)
+            {
+                if (parsed.FirstMipUncompressedSize <= 0 || parsed.FirstMipUncompressedSize > MaxDecompressedMipBytes)
+                    throw new InvalidDataException($"Invalid LZ4 uncompressed size: {parsed.FirstMipUncompressedSize}.");
+
+                rentedDecompressed = ArrayPool<byte>.Shared.Rent(parsed.FirstMipUncompressedSize);
+                int written = DecompressLz4Block(rawPayload, rentedDecompressed.AsSpan(0, parsed.FirstMipUncompressedSize));
+                if (written <= 0)
+                    throw new InvalidDataException("LZ4 decompression produced zero bytes.");
+                payload = rentedDecompressed.AsSpan(0, written);
+            }
+            else
+            {
+                payload = rawPayload;
+            }
+
+            // Detect embedded container format via header FreeImageFormat OR payload magic bytes.
+            TexContainerFormat detectedContainer = DetectEmbeddedContainer(parsed.Metadata.EmbeddedFormat, parsed.Metadata.IsVideoTexture, payload);
+            if (detectedContainer != TexContainerFormat.Raw)
+            {
+                byte[] containerBytes = payload.ToArray();
+                string ext = ContainerExtension(detectedContainer);
+                int width = parsed.Metadata.ImageWidth > 0 ? parsed.Metadata.ImageWidth : parsed.FirstMipWidth;
+                int height = parsed.Metadata.ImageHeight > 0 ? parsed.Metadata.ImageHeight : parsed.FirstMipHeight;
+                byte[]? decodedBgra = null;
+
+                if (decodeEmbeddedImageToBgra && detectedContainer != TexContainerFormat.Mp4)
+                {
+                    if (WicImageCodec.TryDecodeImageBytesToBgra(containerBytes, maxEdgeOrNull: null, out var frame))
+                    {
+                        decodedBgra = frame.Pixels;
+                        width = frame.Width;
+                        height = frame.Height;
+                    }
+                }
+
+                var updatedMeta = parsed.Metadata with
+                {
+                    EmbeddedFormat = detectedContainer,
+                    IsVideoTexture = parsed.Metadata.IsVideoTexture || detectedContainer == TexContainerFormat.Mp4
+                };
+                return new DecodedTexResult(updatedMeta, width, height, decodedBgra, containerBytes, ext);
+            }
+
+            int mipW = parsed.FirstMipWidth > 0 ? parsed.FirstMipWidth : parsed.Metadata.TextureWidth;
+            int mipH = parsed.FirstMipHeight > 0 ? parsed.FirstMipHeight : parsed.Metadata.TextureHeight;
+            if (mipW <= 0 || mipH <= 0 || mipW > MaxDimension || mipH > MaxDimension)
+                throw new InvalidDataException($"Invalid TEX mipmap dimensions: {mipW}x{mipH}.");
+
+            // Respect logical ImageWidth/ImageHeight vs power-of-two TextureWidth/TextureHeight.
+            int cropW = parsed.Metadata.ImageWidth > 0 && parsed.Metadata.ImageWidth <= mipW
+                ? parsed.Metadata.ImageWidth
+                : mipW;
+            int cropH = parsed.Metadata.ImageHeight > 0 && parsed.Metadata.ImageHeight <= mipH
+                ? parsed.Metadata.ImageHeight
+                : mipH;
+
+            byte[] bgra = DecodePixelsToBgra(payload, parsed.Metadata.Format, mipW, mipH, cropW, cropH);
+            return new DecodedTexResult(parsed.Metadata, cropW, cropH, bgra, EmbeddedContainerBytes: null, SuggestedExtension: ".png");
+        }
+        finally
+        {
+            if (rentedDecompressed is not null)
+                ArrayPool<byte>.Shared.Return(rentedDecompressed);
+        }
+    }
+
+    /// <summary>
+    /// Minimal, bounds-checked pure C# LZ4 raw block decompressor.
+    /// </summary>
+    public static int DecompressLz4Block(ReadOnlySpan<byte> compressed, Span<byte> destination)
+    {
+        int srcPos = 0;
+        int dstPos = 0;
+        int srcLen = compressed.Length;
+        int dstLen = destination.Length;
+
+        while (srcPos < srcLen)
+        {
+            byte token = compressed[srcPos++];
+
+            // 1. Literals
+            int literalLen = token >> 4;
+            if (literalLen == 15)
+            {
+                byte extra;
+                do
+                {
+                    if (srcPos >= srcLen)
+                        throw new InvalidDataException("Truncated LZ4 literal length.");
+                    extra = compressed[srcPos++];
+                    literalLen = checked(literalLen + extra);
+                } while (extra == 255);
+            }
+
+            if (literalLen > srcLen - srcPos || literalLen > dstLen - dstPos)
+                throw new InvalidDataException("LZ4 literal length exceeds buffer bounds.");
+
+            if (literalLen > 0)
+            {
+                compressed.Slice(srcPos, literalLen).CopyTo(destination.Slice(dstPos, literalLen));
+                srcPos += literalLen;
+                dstPos += literalLen;
+            }
+
+            // End of LZ4 block occurs immediately after the final literal sequence.
+            if (srcPos >= srcLen)
+                break;
+
+            // 2. Match offset (little-endian 16-bit)
+            if (srcPos + 2 > srcLen)
+                throw new InvalidDataException("Truncated LZ4 match offset.");
+
+            int offset = compressed[srcPos] | (compressed[srcPos + 1] << 8);
+            srcPos += 2;
+            if (offset <= 0 || offset > dstPos)
+                throw new InvalidDataException($"Invalid LZ4 match offset: {offset} at output position {dstPos}.");
+
+            // 3. Match length
+            int matchLen = (token & 0x0F) + 4;
+            if ((token & 0x0F) == 15)
+            {
+                byte extra;
+                do
+                {
+                    if (srcPos >= srcLen)
+                        throw new InvalidDataException("Truncated LZ4 match length.");
+                    extra = compressed[srcPos++];
+                    matchLen = checked(matchLen + extra);
+                } while (extra == 255);
+            }
+
+            if (matchLen > dstLen - dstPos)
+                throw new InvalidDataException("LZ4 match length exceeds destination buffer.");
+
+            int matchSrc = dstPos - offset;
+            if (offset >= matchLen)
+            {
+                destination.Slice(matchSrc, matchLen).CopyTo(destination.Slice(dstPos, matchLen));
+                dstPos += matchLen;
+            }
+            else
+            {
+                // Overlapping RLE-style copy must proceed byte-by-byte.
+                for (int i = 0; i < matchLen; i++)
+                    destination[dstPos++] = destination[matchSrc + i];
+            }
+        }
+
+        return dstPos;
+    }
+
+    private static bool TryParseHeader(ReadOnlySpan<byte> data, int totalEntryLength, out ParsedTexHeader result)
+    {
+        result = default;
+        int pos = 0;
+
+        if (!TryReadNullTerminatedAscii(data, ref pos, 16, out string magic1)
+            || !magic1.StartsWith("TEXV", StringComparison.Ordinal)
+            || magic1.Length != 8)
+            return false;
+
+        if (!TryReadNullTerminatedAscii(data, ref pos, 16, out string magic2)
+            || !magic2.StartsWith("TEXI", StringComparison.Ordinal))
+            return false;
+
+        // TexHeader: 7 x int32 = 28 bytes
+        if (pos + 28 > data.Length)
+            return false;
+
+        int rawFormat = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+        uint flags = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+        int texWidth = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+        int texHeight = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+        int imgWidth = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+        int imgHeight = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+        _ = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(pos, 4)); pos += 4; // UnkInt0
+
+        if (texWidth < 0 || texWidth > MaxDimension || texHeight < 0 || texHeight > MaxDimension)
+            return false;
+
+        if (!TryReadNullTerminatedAscii(data, ref pos, 16, out string magicB)
+            || !magicB.StartsWith("TEXB", StringComparison.Ordinal)
+            || magicB.Length != 8
+            || !int.TryParse(magicB.AsSpan(4, 4), out int containerVersion)
+            || containerVersion < 1 || containerVersion > 4)
+            return false;
+
+        if (pos + 4 > data.Length) return false;
+        int imageCount = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+        if (imageCount <= 0 || imageCount > 4096) return false;
+
+        int rawFreeImageFormat = -1;
+        bool isVideoMp4Flag = false;
+
+        if (containerVersion >= 3)
+        {
+            if (pos + 4 > data.Length) return false;
+            rawFreeImageFormat = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+        }
+        if (containerVersion >= 4)
+        {
+            if (pos + 4 > data.Length) return false;
+            isVideoMp4Flag = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)) == 1; pos += 4;
+        }
+
+        if (pos + 4 > data.Length) return false;
+        int mipmapCount = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+        if (mipmapCount <= 0 || mipmapCount > 64) return false;
+
+        int firstMipOffset = pos;
+        int mipW, mipH, uncompressedSize, byteCount;
+        bool isLz4;
+
+        if (containerVersion == 1)
+        {
+            if (pos + 12 > data.Length) return false;
+            mipW = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+            mipH = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+            byteCount = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+            isLz4 = false;
+            uncompressedSize = byteCount;
+        }
+        else if (containerVersion is 2 or 3 || isVideoMp4Flag)
+        {
+            if (!TryReadMipHeaderV2V3(data, totalEntryLength, ref pos, out mipW, out mipH, out isLz4, out uncompressedSize, out byteCount))
+                return false;
+        }
+        else
+        {
+            // TEXB0004 with isVideoMp4 == 0: try standard V3 mip header first; if dimensions/bounds do not match,
+            // fall back to V4 extended mipmap header (param1, param2, conditionJson\0, param3, width, height, ...).
+            int probePos = pos;
+            if (TryReadMipHeaderV2V3(data, totalEntryLength, ref probePos, out mipW, out mipH, out isLz4, out uncompressedSize, out byteCount))
+            {
+                pos = probePos;
+            }
+            else
+            {
+                if (!TryReadMipHeaderV4Extended(data, totalEntryLength, ref pos, out mipW, out mipH, out isLz4, out uncompressedSize, out byteCount))
+                    return false;
+            }
+        }
+
+        TexPixelFormat pixelFormat = rawFormat switch
+        {
+            0 => TexPixelFormat.Rgba8888,
+            4 => TexPixelFormat.Dxt5,
+            6 => TexPixelFormat.Dxt3,
+            7 => TexPixelFormat.Dxt1,
+            8 => TexPixelFormat.Rg88,
+            9 => TexPixelFormat.R8,
+            _ => TexPixelFormat.Unknown
+        };
+
+        TexContainerFormat embeddedFormat = MapFreeImageFormat(rawFreeImageFormat, isVideoMp4Flag);
+        bool isVideo = isVideoMp4Flag || (flags & FlagIsVideoTexture) != 0 || embeddedFormat == TexContainerFormat.Mp4;
+
+        int resolvedImgW = imgWidth > 0 ? imgWidth : (mipW > 0 ? mipW : texWidth);
+        int resolvedImgH = imgHeight > 0 ? imgHeight : (mipH > 0 ? mipH : texHeight);
+
+        var metadata = new TexMetadata(
+            VersionMagic: magic1,
+            ContainerVersion: containerVersion,
+            Format: pixelFormat,
+            EmbeddedFormat: embeddedFormat,
+            Flags: flags,
+            TextureWidth: texWidth > 0 ? texWidth : mipW,
+            TextureHeight: texHeight > 0 ? texHeight : mipH,
+            ImageWidth: resolvedImgW,
+            ImageHeight: resolvedImgH,
+            ImageCount: imageCount,
+            MipmapCount: mipmapCount,
+            IsLz4Compressed: isLz4,
+            IsVideoTexture: isVideo);
+
+        result = new ParsedTexHeader(
+            Metadata: metadata,
+            FirstMipmapOffset: firstMipOffset,
+            FirstMipWidth: mipW,
+            FirstMipHeight: mipH,
+            FirstMipIsLz4: isLz4,
+            FirstMipUncompressedSize: uncompressedSize,
+            FirstMipDataOffset: pos,
+            FirstMipByteCount: byteCount);
+        return true;
+    }
+
+    private static bool TryReadMipHeaderV2V3(
+        ReadOnlySpan<byte> data,
+        int totalEntryLength,
+        ref int pos,
+        out int width,
+        out int height,
+        out bool isLz4,
+        out int uncompressedSize,
+        out int byteCount)
+    {
+        width = height = uncompressedSize = byteCount = 0;
+        isLz4 = false;
+        if (pos + 20 > data.Length) return false;
+
+        int w = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4));
+        int h = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos + 4, 4));
+        int lz4 = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos + 8, 4));
+        int decomp = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos + 12, 4));
+        int len = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos + 16, 4));
+
+        if (w <= 0 || w > MaxDimension || h <= 0 || h > MaxDimension) return false;
+        if (lz4 is not (0 or 1)) return false;
+        if (decomp < 0 || decomp > MaxDecompressedMipBytes) return false;
+        if (len <= 0 || (long)(pos + 20) + len > totalEntryLength) return false;
+
+        pos += 20;
+        width = w;
+        height = h;
+        isLz4 = lz4 == 1;
+        uncompressedSize = decomp;
+        byteCount = len;
+        return true;
+    }
+
+    private static bool TryReadMipHeaderV4Extended(
+        ReadOnlySpan<byte> data,
+        int totalEntryLength,
+        ref int pos,
+        out int width,
+        out int height,
+        out bool isLz4,
+        out int uncompressedSize,
+        out int byteCount)
+    {
+        width = height = uncompressedSize = byteCount = 0;
+        isLz4 = false;
+
+        // param1 (4) + param2 (4) + conditionJson\0 + param3 (4)
+        if (pos + 8 > data.Length) return false;
+        pos += 8;
+        if (!TryReadNullTerminatedAscii(data, ref pos, 256, out _)) return false;
+        if (pos + 4 > data.Length) return false;
+        pos += 4;
+
+        return TryReadMipHeaderV2V3(data, totalEntryLength, ref pos, out width, out height, out isLz4, out uncompressedSize, out byteCount);
+    }
+
+    private static bool TryReadNullTerminatedAscii(ReadOnlySpan<byte> data, ref int pos, int maxLen, out string value)
+    {
+        value = "";
+        int start = pos;
+        int limit = Math.Min(data.Length, start + maxLen);
+        int end = start;
+        while (end < limit && data[end] != 0)
+            end++;
+        if (end >= limit || data[end] != 0)
+            return false;
+
+        value = Encoding.ASCII.GetString(data.Slice(start, end - start));
+        pos = end + 1;
+        return true;
+    }
+
+    private static TexContainerFormat MapFreeImageFormat(int rawFreeImageFormat, bool isVideoMp4Flag)
+    {
+        if (isVideoMp4Flag && rawFreeImageFormat == -1)
+            return TexContainerFormat.Mp4;
+
+        return rawFreeImageFormat switch
+        {
+            0 => TexContainerFormat.Bmp,
+            2 => TexContainerFormat.Jpeg,
+            13 => TexContainerFormat.Png,
+            25 => TexContainerFormat.Gif,
+            34 => TexContainerFormat.Webp,
+            35 => TexContainerFormat.Mp4,
+            _ => TexContainerFormat.Raw
+        };
+    }
+
+    internal static TexContainerFormat DetectEmbeddedContainer(
+        TexContainerFormat headerFormat,
+        bool isVideoFlag,
+        ReadOnlySpan<byte> payload)
+    {
+        // Strong magic-byte detection always wins so containers are never misinterpreted.
+        if (payload.Length >= 8
+            && payload[0] == 0x89 && payload[1] == 0x50 && payload[2] == 0x4E && payload[3] == 0x47
+            && payload[4] == 0x0D && payload[5] == 0x0A && payload[6] == 0x1A && payload[7] == 0x0A)
+            return TexContainerFormat.Png;
+
+        if (payload.Length >= 3
+            && payload[0] == 0xFF && payload[1] == 0xD8 && payload[2] == 0xFF)
+            return TexContainerFormat.Jpeg;
+
+        if (payload.Length >= 6
+            && payload[0] == (byte)'G' && payload[1] == (byte)'I' && payload[2] == (byte)'F'
+            && payload[3] == (byte)'8' && (payload[4] == (byte)'7' || payload[4] == (byte)'9') && payload[5] == (byte)'a')
+            return TexContainerFormat.Gif;
+
+        if (payload.Length >= 12
+            && payload[0] == (byte)'R' && payload[1] == (byte)'I' && payload[2] == (byte)'F' && payload[3] == (byte)'F'
+            && payload[8] == (byte)'W' && payload[9] == (byte)'E' && payload[10] == (byte)'B' && payload[11] == (byte)'P')
+            return TexContainerFormat.Webp;
+
+        if (payload.Length >= 12
+            && payload[4] == (byte)'f' && payload[5] == (byte)'t' && payload[6] == (byte)'y' && payload[7] == (byte)'p')
+            return TexContainerFormat.Mp4;
+
+        if (payload.Length >= 54
+            && payload[0] == (byte)'B' && payload[1] == (byte)'M'
+            && (headerFormat == TexContainerFormat.Bmp
+                || (BinaryPrimitives.ReadUInt32LittleEndian(payload.Slice(2, 4)) == (uint)payload.Length
+                    && BinaryPrimitives.ReadUInt32LittleEndian(payload.Slice(14, 4)) is 40u or 108u or 124u)))
+            return TexContainerFormat.Bmp;
+
+        if (headerFormat != TexContainerFormat.Raw)
+            return headerFormat;
+
+        return isVideoFlag ? TexContainerFormat.Mp4 : TexContainerFormat.Raw;
+    }
+
+    private static string ContainerExtension(TexContainerFormat format) => format switch
+    {
+        TexContainerFormat.Png => ".png",
+        TexContainerFormat.Jpeg => ".jpg",
+        TexContainerFormat.Gif => ".gif",
+        TexContainerFormat.Bmp => ".bmp",
+        TexContainerFormat.Webp => ".webp",
+        TexContainerFormat.Mp4 => ".mp4",
+        _ => ".png"
+    };
+
+    private static byte[] DecodePixelsToBgra(
+        ReadOnlySpan<byte> payload,
+        TexPixelFormat format,
+        int mipWidth,
+        int mipHeight,
+        int cropWidth,
+        int cropHeight)
+    {
+        return format switch
+        {
+            TexPixelFormat.Rgba8888 => DecodeRgba8888(payload, mipWidth, mipHeight, cropWidth, cropHeight),
+            TexPixelFormat.Rg88 => DecodeRg88(payload, mipWidth, mipHeight, cropWidth, cropHeight),
+            TexPixelFormat.R8 => DecodeR8(payload, mipWidth, mipHeight, cropWidth, cropHeight),
+            TexPixelFormat.Dxt1 => DecodeDxt1(payload, mipWidth, mipHeight, cropWidth, cropHeight),
+            TexPixelFormat.Dxt3 => DecodeDxt3(payload, mipWidth, mipHeight, cropWidth, cropHeight),
+            TexPixelFormat.Dxt5 => DecodeDxt5(payload, mipWidth, mipHeight, cropWidth, cropHeight),
+            _ => throw new NotSupportedException($"Unsupported TEX pixel format: {format}.")
+        };
+    }
+
+    private static byte[] DecodeRgba8888(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH)
+    {
+        long required = (long)mipW * mipH * 4;
+        if (src.Length < required)
+            throw new InvalidDataException($"RGBA8888 payload too short ({src.Length} < {required}).");
+
+        byte[] dst = new byte[checked(cropW * cropH * 4)];
+        for (int y = 0; y < cropH; y++)
+        {
+            int srcRow = y * mipW * 4;
+            int dstRow = y * cropW * 4;
+            for (int x = 0; x < cropW; x++)
+            {
+                int s = srcRow + x * 4;
+                int d = dstRow + x * 4;
+                dst[d] = src[s + 2];     // B
+                dst[d + 1] = src[s + 1]; // G
+                dst[d + 2] = src[s];     // R
+                dst[d + 3] = src[s + 3]; // A
+            }
+        }
+        return dst;
+    }
+
+    private static byte[] DecodeRg88(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH)
+    {
+        long required = (long)mipW * mipH * 2;
+        if (src.Length < required)
+            throw new InvalidDataException($"RG88 payload too short ({src.Length} < {required}).");
+
+        // In Wallpaper Engine, RG88 stores grayscale luminance in R and alpha in G.
+        byte[] dst = new byte[checked(cropW * cropH * 4)];
+        for (int y = 0; y < cropH; y++)
+        {
+            int srcRow = y * mipW * 2;
+            int dstRow = y * cropW * 4;
+            for (int x = 0; x < cropW; x++)
+            {
+                int s = srcRow + x * 2;
+                int d = dstRow + x * 4;
+                byte lum = src[s];
+                byte alpha = src[s + 1];
+                dst[d] = lum;
+                dst[d + 1] = lum;
+                dst[d + 2] = lum;
+                dst[d + 3] = alpha;
+            }
+        }
+        return dst;
+    }
+
+    private static byte[] DecodeR8(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH)
+    {
+        long required = (long)mipW * mipH;
+        if (src.Length < required)
+            throw new InvalidDataException($"R8 payload too short ({src.Length} < {required}).");
+
+        byte[] dst = new byte[checked(cropW * cropH * 4)];
+        for (int y = 0; y < cropH; y++)
+        {
+            int srcRow = y * mipW;
+            int dstRow = y * cropW * 4;
+            for (int x = 0; x < cropW; x++)
+            {
+                byte lum = src[srcRow + x];
+                int d = dstRow + x * 4;
+                dst[d] = lum;
+                dst[d + 1] = lum;
+                dst[d + 2] = lum;
+                dst[d + 3] = 255;
+            }
+        }
+        return dst;
+    }
+
+    private static byte[] DecodeDxt1(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH)
+    {
+        int blocksX = (mipW + 3) >> 2;
+        int blocksY = (mipH + 3) >> 2;
+        long required = (long)blocksX * blocksY * 8;
+        if (src.Length < required)
+            throw new InvalidDataException($"DXT1 payload too short ({src.Length} < {required}).");
+
+        byte[] dst = new byte[checked(cropW * cropH * 4)];
+        Span<uint> palette = stackalloc uint[4];
+        int activeBlocksX = Math.Min(blocksX, (cropW + 3) >> 2);
+        int activeBlocksY = Math.Min(blocksY, (cropH + 3) >> 2);
+
+        for (int by = 0; by < activeBlocksY; by++)
+        {
+            int rowBaseBlock = by * blocksX;
+            for (int bx = 0; bx < activeBlocksX; bx++)
+            {
+                int blockOffset = (rowBaseBlock + bx) * 8;
+                ushort c0 = BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(blockOffset, 2));
+                ushort c1 = BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(blockOffset + 2, 2));
+                uint indices = BinaryPrimitives.ReadUInt32LittleEndian(src.Slice(blockOffset + 4, 4));
+
+                BuildDxtColorPalette(c0, c1, allowTransparentMode: true, palette);
+                WriteDxtColorBlock(dst, cropW, cropH, bx << 2, by << 2, palette, indices);
+            }
+        }
+
+        return dst;
+    }
+
+    private static byte[] DecodeDxt3(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH)
+    {
+        int blocksX = (mipW + 3) >> 2;
+        int blocksY = (mipH + 3) >> 2;
+        long required = (long)blocksX * blocksY * 16;
+        if (src.Length < required)
+            throw new InvalidDataException($"DXT3 payload too short ({src.Length} < {required}).");
+
+        byte[] dst = new byte[checked(cropW * cropH * 4)];
+        Span<uint> palette = stackalloc uint[4];
+        int activeBlocksX = Math.Min(blocksX, (cropW + 3) >> 2);
+        int activeBlocksY = Math.Min(blocksY, (cropH + 3) >> 2);
+
+        for (int by = 0; by < activeBlocksY; by++)
+        {
+            int rowBaseBlock = by * blocksX;
+            for (int bx = 0; bx < activeBlocksX; bx++)
+            {
+                int blockOffset = (rowBaseBlock + bx) * 16;
+                ulong alphaBits = BinaryPrimitives.ReadUInt64LittleEndian(src.Slice(blockOffset, 8));
+                ushort c0 = BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(blockOffset + 8, 2));
+                ushort c1 = BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(blockOffset + 10, 2));
+                uint indices = BinaryPrimitives.ReadUInt32LittleEndian(src.Slice(blockOffset + 12, 4));
+
+                BuildDxtColorPalette(c0, c1, allowTransparentMode: false, palette);
+
+                int baseX = bx << 2;
+                int baseY = by << 2;
+                for (int py = 0; py < 4; py++)
+                {
+                    int y = baseY + py;
+                    if (y >= cropH) break;
+                    int dstRow = y * cropW * 4;
+                    for (int px = 0; px < 4; px++)
+                    {
+                        int x = baseX + px;
+                        if (x >= cropW) break;
+                        int pixelIdx = (py << 2) + px;
+                        uint bgra = palette[(int)((indices >> (pixelIdx << 1)) & 3u)];
+                        byte a4 = (byte)((alphaBits >> (pixelIdx << 2)) & 0xFu);
+                        byte a8 = (byte)(a4 | (a4 << 4));
+
+                        int d = dstRow + (x << 2);
+                        dst[d] = (byte)bgra;
+                        dst[d + 1] = (byte)(bgra >> 8);
+                        dst[d + 2] = (byte)(bgra >> 16);
+                        dst[d + 3] = a8;
+                    }
+                }
+            }
+        }
+
+        return dst;
+    }
+
+    private static byte[] DecodeDxt5(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH)
+    {
+        int blocksX = (mipW + 3) >> 2;
+        int blocksY = (mipH + 3) >> 2;
+        long required = (long)blocksX * blocksY * 16;
+        if (src.Length < required)
+            throw new InvalidDataException($"DXT5 payload too short ({src.Length} < {required}).");
+
+        byte[] dst = new byte[checked(cropW * cropH * 4)];
+        Span<uint> palette = stackalloc uint[4];
+        Span<byte> alphaPalette = stackalloc byte[8];
+        int activeBlocksX = Math.Min(blocksX, (cropW + 3) >> 2);
+        int activeBlocksY = Math.Min(blocksY, (cropH + 3) >> 2);
+
+        for (int by = 0; by < activeBlocksY; by++)
+        {
+            int rowBaseBlock = by * blocksX;
+            for (int bx = 0; bx < activeBlocksX; bx++)
+            {
+                int blockOffset = (rowBaseBlock + bx) * 16;
+
+                byte a0 = src[blockOffset];
+                byte a1 = src[blockOffset + 1];
+                alphaPalette[0] = a0;
+                alphaPalette[1] = a1;
+                if (a0 > a1)
+                {
+                    alphaPalette[2] = (byte)((6 * a0 + 1 * a1 + 3) / 7);
+                    alphaPalette[3] = (byte)((5 * a0 + 2 * a1 + 3) / 7);
+                    alphaPalette[4] = (byte)((4 * a0 + 3 * a1 + 3) / 7);
+                    alphaPalette[5] = (byte)((3 * a0 + 4 * a1 + 3) / 7);
+                    alphaPalette[6] = (byte)((2 * a0 + 5 * a1 + 3) / 7);
+                    alphaPalette[7] = (byte)((1 * a0 + 6 * a1 + 3) / 7);
+                }
+                else
+                {
+                    alphaPalette[2] = (byte)((4 * a0 + 1 * a1 + 2) / 5);
+                    alphaPalette[3] = (byte)((3 * a0 + 2 * a1 + 2) / 5);
+                    alphaPalette[4] = (byte)((2 * a0 + 3 * a1 + 2) / 5);
+                    alphaPalette[5] = (byte)((1 * a0 + 4 * a1 + 2) / 5);
+                    alphaPalette[6] = 0;
+                    alphaPalette[7] = 255;
+                }
+
+                ulong alphaIndices =
+                    src[blockOffset + 2]
+                    | ((ulong)src[blockOffset + 3] << 8)
+                    | ((ulong)src[blockOffset + 4] << 16)
+                    | ((ulong)src[blockOffset + 5] << 24)
+                    | ((ulong)src[blockOffset + 6] << 32)
+                    | ((ulong)src[blockOffset + 7] << 40);
+
+                ushort c0 = BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(blockOffset + 8, 2));
+                ushort c1 = BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(blockOffset + 10, 2));
+                uint colorIndices = BinaryPrimitives.ReadUInt32LittleEndian(src.Slice(blockOffset + 12, 4));
+
+                BuildDxtColorPalette(c0, c1, allowTransparentMode: false, palette);
+
+                int baseX = bx << 2;
+                int baseY = by << 2;
+                for (int py = 0; py < 4; py++)
+                {
+                    int y = baseY + py;
+                    if (y >= cropH) break;
+                    int dstRow = y * cropW * 4;
+                    for (int px = 0; px < 4; px++)
+                    {
+                        int x = baseX + px;
+                        if (x >= cropW) break;
+                        int pixelIdx = (py << 2) + px;
+                        uint bgra = palette[(int)((colorIndices >> (pixelIdx << 1)) & 3u)];
+                        byte a8 = alphaPalette[(int)((alphaIndices >> (pixelIdx * 3)) & 7u)];
+
+                        int d = dstRow + (x << 2);
+                        dst[d] = (byte)bgra;
+                        dst[d + 1] = (byte)(bgra >> 8);
+                        dst[d + 2] = (byte)(bgra >> 16);
+                        dst[d + 3] = a8;
+                    }
+                }
+            }
+        }
+
+        return dst;
+    }
+
+    private static void BuildDxtColorPalette(ushort c0, ushort c1, bool allowTransparentMode, Span<uint> palette)
+    {
+        int r0 = (c0 >> 11) & 0x1F; r0 = (r0 << 3) | (r0 >> 2);
+        int g0 = (c0 >> 5) & 0x3F;  g0 = (g0 << 2) | (g0 >> 4);
+        int b0 = c0 & 0x1F;         b0 = (b0 << 3) | (b0 >> 2);
+
+        int r1 = (c1 >> 11) & 0x1F; r1 = (r1 << 3) | (r1 >> 2);
+        int g1 = (c1 >> 5) & 0x3F;  g1 = (g1 << 2) | (g1 >> 4);
+        int b1 = c1 & 0x1F;         b1 = (b1 << 3) | (b1 >> 2);
+
+        palette[0] = PackBgra(b0, g0, r0, 255);
+        palette[1] = PackBgra(b1, g1, r1, 255);
+
+        if (!allowTransparentMode || c0 > c1)
+        {
+            palette[2] = PackBgra((2 * b0 + b1 + 1) / 3, (2 * g0 + g1 + 1) / 3, (2 * r0 + r1 + 1) / 3, 255);
+            palette[3] = PackBgra((b0 + 2 * b1 + 1) / 3, (g0 + 2 * g1 + 1) / 3, (r0 + 2 * r1 + 1) / 3, 255);
+        }
+        else
+        {
+            palette[2] = PackBgra((b0 + b1) >> 1, (g0 + g1) >> 1, (r0 + r1) >> 1, 255);
+            palette[3] = 0u;
+        }
+    }
+
+    private static void WriteDxtColorBlock(
+        byte[] dst,
+        int cropW,
+        int cropH,
+        int baseX,
+        int baseY,
+        ReadOnlySpan<uint> palette,
+        uint indices)
+    {
+        for (int py = 0; py < 4; py++)
+        {
+            int y = baseY + py;
+            if (y >= cropH) break;
+            int dstRow = y * cropW * 4;
+            for (int px = 0; px < 4; px++)
+            {
+                int x = baseX + px;
+                if (x >= cropW) break;
+                int pixelIdx = (py << 2) + px;
+                uint bgra = palette[(int)((indices >> (pixelIdx << 1)) & 3u)];
+                int d = dstRow + (x << 2);
+                dst[d] = (byte)bgra;
+                dst[d + 1] = (byte)(bgra >> 8);
+                dst[d + 2] = (byte)(bgra >> 16);
+                dst[d + 3] = (byte)(bgra >> 24);
+            }
+        }
+    }
+
+    private static uint PackBgra(int b, int g, int r, int a) =>
+        (uint)((byte)b | ((byte)g << 8) | ((byte)r << 16) | ((byte)a << 24));
+}

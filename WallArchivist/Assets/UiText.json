@@ -2719,6 +2719,10 @@
     "（无标签）": "(No tags)",
     "，并已同步到外部云盘目录。": ", and mirrored to your external sync folder.",
     "🏆 {0:N0}": "🏆 {0:N0}",
-    "🏆 精选": "🏆 Approved"
+    "🏆 精选": "🏆 Approved",
+    "未找到 Wallpaper Engine 主程序，无法渲染场景画面。可在“素材解包”中离线提取原始贴图。": "Wallpaper Engine was not found, so scene rendering is unavailable. You can extract source textures offline in Asset Unpack.",
+    "无法启动 Wallpaper Engine 独立渲染窗口。可在“素材解包”中离线提取原始贴图。": "Could not start the Wallpaper Engine render window. You can extract source textures offline in Asset Unpack.",
+    "Wallpaper Engine 渲染窗口打开超时。可在“素材解包”中离线提取原始贴图。": "Timed out waiting for the Wallpaper Engine render window. You can extract source textures offline in Asset Unpack.",
+    "未从 Wallpaper Engine 渲染窗口捕获到有效画面。可增加延迟秒数，或在“素材解包”中离线提取原始贴图。": "No valid frame was captured from the Wallpaper Engine render window. Try increasing the delay or extract source textures offline in Asset Unpack."
   }
 }

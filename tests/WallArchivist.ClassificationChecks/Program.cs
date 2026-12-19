@@ -597,6 +597,7 @@ WallArchivist.ClassificationChecks.RandomPickDeckChecks.Run(Check);
 WallArchivist.ClassificationChecks.UsageStatsAndVaultChecks.Run(Check);
 WallArchivist.ClassificationChecks.InstallerUpdaterChecks.Run(Check);
 WallArchivist.ClassificationChecks.CoverCrossfadeChecks.Run(Check);
+WallArchivist.ClassificationChecks.HdExportChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");
