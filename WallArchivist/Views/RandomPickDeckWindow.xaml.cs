@@ -60,6 +60,11 @@ public sealed partial class RandomPickDeckWindow : Window
     private readonly RandomPickDeckOptions _options;
     private readonly List<Image> _activeImages = [];
     private readonly List<(Grid Frame, double Ratio)> _aspectFrames = [];
+    private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
+    private readonly SolidColorBrush _pillDarkBg = new(Color.FromArgb(182, 16, 20, 28));
+    private readonly SolidColorBrush _pillR18Bg = new(Color.FromArgb(205, 178, 42, 62));
+    private readonly SolidColorBrush _pillUnplayedBg = new(Color.FromArgb(205, 38, 128, 92));
+    private readonly SolidColorBrush _pillWhiteFg = new(Colors.White);
     private CancellationTokenSource? _decodeCts;
     private int _renderGeneration;
     private bool _isPkMode;
@@ -273,7 +278,7 @@ public sealed partial class RandomPickDeckWindow : Window
     {
         var selectionBrush = ThemeService.Brush("SelectionBrush");
         var primaryBrush = ThemeService.Brush("PrimaryBrush");
-        var transparent = new SolidColorBrush(Colors.Transparent);
+        var transparent = _transparentBrush;
         var borderBrush = ThemeService.Brush("BorderBrush");
 
         DeckModeButton.Background = !_isPkMode ? selectionBrush : transparent;
@@ -401,7 +406,7 @@ public sealed partial class RandomPickDeckWindow : Window
         return _decodeCts.Token;
     }
 
-    private void RegisterBoundedImage(Image image, string? previewPath, int decodePixelWidth, int generation, CancellationToken token)
+    private void RegisterBoundedImage(Image image, UIElement placeholder, string? previewPath, int decodePixelWidth, int generation, CancellationToken token)
     {
         _activeImages.Add(image);
         if (string.IsNullOrWhiteSpace(previewPath) || !File.Exists(previewPath)) return;
@@ -430,22 +435,19 @@ public sealed partial class RandomPickDeckWindow : Window
         }
 
         // Decode animated GIFs as a single bounded frame so multi-frame native decoders never leak.
-        _ = LoadGifFirstFrameAsync(image, previewPath, decodePixelWidth, generation, token);
+        _ = LoadGifFirstFrameAsync(image, placeholder, previewPath, decodePixelWidth, generation, token);
     }
 
-    private async Task LoadGifFirstFrameAsync(Image target, string path, int maxWidth, int generation, CancellationToken token)
+    private async Task LoadGifFirstFrameAsync(Image target, UIElement placeholder, string path, int maxWidth, int generation, CancellationToken token)
     {
         try
         {
             var decoded = await Task.Run<(byte[]? Bytes, uint Width, uint Height)>(async () =>
             {
                 token.ThrowIfCancellationRequested();
-                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                using var mem = new MemoryStream((int)Math.Min(fs.Length, 16 * 1024 * 1024));
-                await fs.CopyToAsync(mem, token).ConfigureAwait(false);
-                mem.Position = 0;
-
-                using var ras = mem.AsRandomAccessStream();
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (fs.Length is <= 0 or > 32 * 1024 * 1024) return (null, 0u, 0u);
+                using var ras = fs.AsRandomAccessStream();
                 var decoder = await BitmapDecoder.CreateAsync(ras).AsTask(token).ConfigureAwait(false);
                 if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return (null, 0u, 0u);
 
@@ -474,8 +476,10 @@ public sealed partial class RandomPickDeckWindow : Window
             {
                 await stream.WriteAsync(bytes, token);
             }
+            wb.Invalidate();
             if (_isClosed || token.IsCancellationRequested || generation != _renderGeneration) return;
             target.Source = wb;
+            placeholder.Visibility = Visibility.Collapsed;
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException
             or COMException or ArgumentException or NotSupportedException or InvalidOperationException)
@@ -520,11 +524,12 @@ public sealed partial class RandomPickDeckWindow : Window
             DeckGridHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var token = BeginDecodeBatch(out int generation);
+        var monitors = _options.GetMonitors();
 
         for (int i = 0; i < slots.Count; i++)
         {
             var slot = slots[i];
-            var card = BuildDeckCard(slot, generation, token);
+            var card = BuildDeckCard(slot, monitors, generation, token);
             Grid.SetRow(card, i / columns);
             Grid.SetColumn(card, i % columns);
             DeckGridHost.Children.Add(card);
@@ -535,7 +540,7 @@ public sealed partial class RandomPickDeckWindow : Window
         DispatcherQueue.TryEnqueue(UpdateAspectFrames);
     }
 
-    private Border BuildDeckCard(DeckSlot slot, int generation, CancellationToken token)
+    private Border BuildDeckCard(DeckSlot slot, IReadOnlyList<MonitorInfo> monitors, int generation, CancellationToken token)
     {
         var wp = slot.Wallpaper;
         bool isPinned = slot.IsPinned;
@@ -583,7 +588,7 @@ public sealed partial class RandomPickDeckWindow : Window
         image.ImageOpened += (_, _) => placeholder.Visibility = Visibility.Collapsed;
         image.ImageFailed += (_, _) => placeholder.Visibility = Visibility.Visible;
         artHost.Children.Add(image);
-        RegisterBoundedImage(image, wp.PreviewPath, DeckDecodeWidth, generation, token);
+        RegisterBoundedImage(image, placeholder, wp.PreviewPath, DeckDecodeWidth, generation, token);
 
         // Subtle bottom gradient scrim for badge readability? Top badges use translucent dark pills.
         var topLeftBadges = BuildBadgeStrip(wp);
@@ -662,7 +667,7 @@ public sealed partial class RandomPickDeckWindow : Window
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var applyControl = BuildApplyControl(wp, compact: true);
+        var applyControl = BuildApplyControl(wp, compact: true, monitors);
         Grid.SetColumn(applyControl, 0);
         actions.Children.Add(applyControl);
 
@@ -861,7 +866,7 @@ public sealed partial class RandomPickDeckWindow : Window
         image.ImageOpened += (_, _) => placeholder.Visibility = Visibility.Collapsed;
         image.ImageFailed += (_, _) => placeholder.Visibility = Visibility.Visible;
         artHost.Children.Add(image);
-        RegisterBoundedImage(image, wp.PreviewPath, PkDecodeWidth, generation, token);
+        RegisterBoundedImage(image, placeholder, wp.PreviewPath, PkDecodeWidth, generation, token);
 
         var badges = BuildBadgeStrip(wp);
         badges.HorizontalAlignment = HorizontalAlignment.Left;
@@ -966,7 +971,7 @@ public sealed partial class RandomPickDeckWindow : Window
         image.ImageOpened += (_, _) => placeholder.Visibility = Visibility.Collapsed;
         image.ImageFailed += (_, _) => placeholder.Visibility = Visibility.Visible;
         artHost.Children.Add(image);
-        RegisterBoundedImage(image, winner.PreviewPath, PkDecodeWidth, generation, token);
+        RegisterBoundedImage(image, placeholder, winner.PreviewPath, PkDecodeWidth, generation, token);
 
         var badges = BuildBadgeStrip(winner);
         badges.HorizontalAlignment = HorizontalAlignment.Left;
@@ -1005,7 +1010,7 @@ public sealed partial class RandomPickDeckWindow : Window
         footer.Children.Add(infoStack);
 
         var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        actionRow.Children.Add(BuildApplyControl(winner, compact: false));
+        actionRow.Children.Add(BuildApplyControl(winner, compact: false, _options.GetMonitors()));
 
         var locateBtn = new Button
         {
@@ -1044,9 +1049,8 @@ public sealed partial class RandomPickDeckWindow : Window
 
     #region Shared UI Helpers
 
-    private FrameworkElement BuildApplyControl(WallpaperInfo wp, bool compact)
+    private FrameworkElement BuildApplyControl(WallpaperInfo wp, bool compact, IReadOnlyList<MonitorInfo> monitors)
     {
-        var monitors = _options.GetMonitors();
         if (monitors.Count > 1)
         {
             var split = new SplitButton
@@ -1145,23 +1149,23 @@ public sealed partial class RandomPickDeckWindow : Window
 
         string typeLabel = FormatTypeBadge(wp.WallpaperType);
         if (!string.IsNullOrEmpty(typeLabel))
-            strip.Children.Add(MakePill(typeLabel, Color.FromArgb(182, 16, 20, 28), Colors.White));
+            strip.Children.Add(MakePill(typeLabel, _pillDarkBg, _pillWhiteFg));
 
         if (wp.EffectiveRating == WallpaperContentRating.Mature)
-            strip.Children.Add(MakePill("R18", Color.FromArgb(205, 178, 42, 62), Colors.White));
+            strip.Children.Add(MakePill("R18", _pillR18Bg, _pillWhiteFg));
 
         if (_options.FormatSizeBadge(wp) is { Length: > 0 } sizeBadge)
-            strip.Children.Add(MakePill(sizeBadge, Color.FromArgb(182, 16, 20, 28), Colors.White));
+            strip.Children.Add(MakePill(sizeBadge, _pillDarkBg, _pillWhiteFg));
 
         if (_unplayedFirst && _options.DeckService.IsNeverApplied(wp))
-            strip.Children.Add(MakePill(UiText.Get("未用过"), Color.FromArgb(205, 38, 128, 92), Colors.White));
+            strip.Children.Add(MakePill(UiText.Get("未用过"), _pillUnplayedBg, _pillWhiteFg));
 
         return strip;
     }
 
-    private static Border MakePill(string text, Color bg, Color fg) => new()
+    private static Border MakePill(string text, Brush bg, Brush fg) => new()
     {
-        Background = new SolidColorBrush(bg),
+        Background = bg,
         CornerRadius = new CornerRadius(6),
         Padding = new Thickness(6, 2, 6, 2),
         Child = new TextBlock
@@ -1169,7 +1173,7 @@ public sealed partial class RandomPickDeckWindow : Window
             Text = text,
             FontSize = 10.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(fg)
+            Foreground = fg
         }
     };
 
@@ -1213,6 +1217,7 @@ public sealed partial class RandomPickDeckWindow : Window
     private void AttachHoverElevation(Border card, bool isPinned)
     {
         if (!ThemeService.Active.Animations) return;
+        ElementCompositionPreview.SetIsTranslationEnabled(card, true);
         card.PointerEntered += (_, _) =>
         {
             if (_suppressPkHoverAnimation || _isClosed) return;
