@@ -83,6 +83,7 @@ internal sealed record AppearanceSettings
     public string? Background { get; init; }
     public bool LowMemory { get; init; }
     public bool FollowWallpaper { get; init; } = true;
+    public bool SmartFaceFraming { get; init; } = true;
     public int ThemeCacheLimitMb { get; init; } = 250;
     public bool RotateMature { get; init; }
     public bool RotateUnknown { get; init; }

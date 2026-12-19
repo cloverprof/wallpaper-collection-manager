@@ -75,6 +75,7 @@ namespace WallArchivist.Views
             Unloaded += MainPage_Unloaded;
             BuildUI();
             InitializeWallpaperConfigHooks();
+            InitializeLocalVisionMenu();
             UpdateClassificationNavigation();
         }
 
