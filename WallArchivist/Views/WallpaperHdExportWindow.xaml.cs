@@ -1,0 +1,1161 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.Web.WebView2.Core;
+using WallArchivist.Services;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
+using Windows.UI;
+using WinRT.Interop;
+
+namespace WallArchivist.Views;
+
+internal sealed partial class WallpaperHdExportWindow : Window
+{
+    private readonly WallpaperInfo _wallpaper;
+    private readonly string? _wallpaperEnginePath;
+    private readonly WallpaperExportSource? _source;
+    private readonly CancellationTokenSource _windowCts = new();
+    private readonly List<Image> _filmstripImages = [];
+    private readonly List<Border> _filmstripBorders = [];
+    private readonly List<double> _filmstripTimes = [];
+
+    private CancellationTokenSource? _captureCts;
+    private CancellationTokenSource? _filmstripCts;
+    private WebView2? _activeWebView;
+
+    private ExportResolutionPreset _preset = ExportResolutionPreset.Original;
+    private ExportImageFormat _format = ExportImageFormat.Png;
+    private double _videoTimestampSeconds;
+    private double _videoDurationSeconds;
+    private double _introDelaySeconds = 3.0;
+    private int _nativeWidth;
+    private int _nativeHeight;
+    private bool _suppressInputEvents;
+    private bool _isUnpackTab;
+    private bool _isClosed;
+    private bool _isBusy;
+
+    private BgraFrame? _previewBgra;
+    private byte[]? _previewPngBytes;
+    private string? _lastOutputFolder;
+
+    // Shared backdrop/surface brushes updated on ThemeChanged
+    private SolidColorBrush? _cardBrush;
+    private SolidColorBrush? _cardBorderBrush;
+    private SolidColorBrush? _subtleBrush;
+
+    public WallpaperHdExportWindow(WallpaperInfo wallpaper, string? wallpaperEnginePath = null)
+    {
+        _wallpaper = wallpaper;
+        _wallpaperEnginePath = wallpaperEnginePath;
+        try
+        {
+            _source = WallpaperHdExporter.InspectWallpaperSource(wallpaper);
+            _nativeWidth = _source.NativeWidth ?? 0;
+            _nativeHeight = _source.NativeHeight ?? 0;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _source = null;
+        }
+
+        InitializeComponent();
+        ConfigureWindowChrome();
+        ApplyLocalizedText();
+        ApplyWindowMaterialAndTheme();
+        InitializeControlsFromSource();
+
+        ThemeService.Active.ThemeChanged += OnThemeChanged;
+        Closed += Window_Closed;
+
+        _ = InitializePreviewAsync();
+    }
+
+    private void ConfigureWindowChrome()
+    {
+        Title = UiText.Get("导出图像与素材");
+
+        var owner = App.Current.MainWindow;
+        var ownerHwnd = WindowNative.GetWindowHandle(owner);
+        var hwnd = WindowNative.GetWindowHandle(this);
+
+        var presenter = OverlappedPresenter.Create();
+        presenter.IsMinimizable = true;
+        presenter.IsMaximizable = true;
+        presenter.IsResizable = true;
+        AppWindow.SetPresenter(presenter);
+        AppWindow.IsShownInSwitchers = true;
+
+        try { AppWindow.SetIcon(App.AppIconPath); }
+        catch (Exception ex) when (ex is IOException or ArgumentException or COMException) { }
+
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(TitleBarArea);
+        _ = SetWindowLongPtr(hwnd, -8, ownerHwnd);
+
+        var display = DisplayArea.GetFromWindowId(owner.AppWindow.Id, DisplayAreaFallback.Nearest);
+        var area = display.WorkArea;
+        double scale = Math.Max(1.0, GetDpiForWindow(ownerHwnd) / 96.0);
+        int width = Math.Clamp((int)Math.Round(1080 * scale), 780, Math.Max(780, area.Width - 64));
+        int height = Math.Clamp((int)Math.Round(720 * scale), 560, Math.Max(560, area.Height - 64));
+        int x = area.X + Math.Max(0, (area.Width - width) / 2);
+        int y = area.Y + Math.Max(0, (area.Height - height) / 2);
+        AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+    }
+
+    private void ApplyWindowMaterialAndTheme()
+    {
+        var theme = ThemeService.Active;
+        var settings = theme.Current;
+        bool useGlass = !settings.LowMemory && theme.Translucent;
+
+        Root.RequestedTheme = theme.Mode;
+
+        if (useGlass)
+        {
+            if (SystemBackdrop is null)
+            {
+                try { SystemBackdrop = new DesktopAcrylicBackdrop(); }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException)
+                {
+                    try { SystemBackdrop = new GlassUnderlay(); }
+                    catch (Exception fallbackEx) when (fallbackEx is COMException or InvalidOperationException) { }
+                }
+            }
+
+            var bg = theme.CanvasColor;
+            int body = theme.Finish switch
+            {
+                WindowFinish.Blur => 75,
+                WindowFinish.Glass => 58,
+                _ => 92
+            };
+            int opacity = body + (int)((248 - body) * settings.Surface / 100d);
+            if (theme.Mode == ElementTheme.Light) opacity = Math.Max(134, opacity);
+            Root.Background = new SolidColorBrush(Color.FromArgb((byte)opacity, bg.R, bg.G, bg.B));
+
+            bool isLight = theme.Mode == ElementTheme.Light;
+            _cardBrush = new SolidColorBrush(isLight
+                ? Color.FromArgb(148, 255, 255, 255)
+                : Color.FromArgb(26, 255, 255, 255));
+            _subtleBrush = new SolidColorBrush(isLight
+                ? Color.FromArgb(90, 255, 255, 255)
+                : Color.FromArgb(18, 255, 255, 255));
+            _cardBorderBrush = new SolidColorBrush(isLight
+                ? Color.FromArgb(36, 0, 0, 0)
+                : Color.FromArgb(44, 255, 255, 255));
+        }
+        else
+        {
+            SystemBackdrop = null;
+            Root.Background = ThemeService.Brush("BackgroundBrush");
+            _cardBrush = ThemeService.Brush("SurfaceBrush");
+            _subtleBrush = ThemeService.Brush("SideBrush");
+            _cardBorderBrush = ThemeService.Brush("BorderBrush");
+        }
+
+        Border[] cards =
+        [
+            TopStripCard, ControlsCard, PreviewStageCard, ExportActionBar,
+            UnpackToolbarCard, UnpackListCard, UnpackActionBar
+        ];
+        foreach (var card in cards)
+        {
+            card.Background = _cardBrush;
+            card.BorderBrush = _cardBorderBrush;
+        }
+
+        TabSegmentTrack.Background = _subtleBrush;
+        TabSegmentTrack.BorderBrush = _cardBorderBrush;
+        TypeBadgeBorder.Background = ThemeService.Brush("SelectionBrush");
+        TypeBadgeBorder.BorderBrush = _cardBorderBrush;
+        SourceResBadgeBorder.Background = _subtleBrush;
+        SourceResBadgeBorder.BorderBrush = _cardBorderBrush;
+        UpscaleBadgeBorder.Background = ThemeService.Brush("SelectionBrush");
+        UpscaleBadgeBorder.BorderBrush = _cardBorderBrush;
+        PreviewMetaPill.Background = _cardBrush;
+        PreviewMetaPill.BorderBrush = _cardBorderBrush;
+
+        UpdateTitleBarCaptionColors();
+        UpdateToggleStyles();
+        UpdateUnpackFilterStyles();
+    }
+
+    private void UpdateTitleBarCaptionColors()
+    {
+        try
+        {
+            var bar = AppWindow.TitleBar;
+            var ink = ThemeService.Brush("TextPrimaryBrush").Color;
+            bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+            bar.ButtonForegroundColor = ink;
+            bar.ButtonHoverBackgroundColor = Color.FromArgb(34, ink.R, ink.G, ink.B);
+            bar.ButtonPressedBackgroundColor = Color.FromArgb(56, ink.R, ink.G, ink.B);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        if (_isClosed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed) return;
+            ApplyWindowMaterialAndTheme();
+        });
+    }
+
+    private void ApplyLocalizedText()
+    {
+        WindowTitleText.Text = UiText.Get("导出图像与素材");
+        HeaderWallpaperTitle.Text = _wallpaper.Title;
+        ExportTabLabel.Text = UiText.Get("导出图像");
+        UnpackTabLabel.Text = UiText.Get("素材解包");
+
+        ResolutionHeadingText.Text = UiText.Get("输出分辨率");
+        ResOriginalButton.Content = UiText.Get("原画");
+        ResCustomButton.Content = UiText.Get("自定义");
+        CustomWidthBox.PlaceholderText = UiText.Get("宽");
+        CustomHeightBox.PlaceholderText = UiText.Get("高");
+
+        FormatHeadingText.Text = UiText.Get("输出格式");
+        FormatPngButton.Content = UiText.Get("PNG 无损");
+
+        VideoTimeHeadingText.Text = UiText.Get("截取时间");
+        DelayHeadingText.Text = UiText.Get("延迟秒数");
+        CancelCaptureButton.Content = UiText.Get("取消");
+
+        PreviewCaptureLabel.Text = UiText.Get("预览截取");
+        CopyClipboardLabel.Text = UiText.Get("复制到剪贴板");
+        SaveExportLabel.Text = UiText.Get("导出保存…");
+        UpscaleBadgeText.Text = UiText.Get("大于原画");
+
+        FilterAllButton.Content = UiText.Get("全部");
+        FilterVisualButton.Content = UiText.Get("贴图与图片");
+        FilterAudioButton.Content = UiText.Get("音频");
+        FilterVideoButton.Content = UiText.Get("内嵌视频");
+        SelectHighResButton.Content = UiText.Get("全选高分辨率");
+        SelectVisibleButton.Content = UiText.Get("全选当前");
+        ClearSelectionButton.Content = UiText.Get("清空");
+        ConvertTexCheckBox.Content = UiText.Get("TEX 转为 PNG");
+        OpenOutputFolderLabel.Text = UiText.Get("打开输出文件夹");
+        ExtractSelectedLabel.Text = UiText.Get("导出所选素材…");
+    }
+
+    private void InitializeControlsFromSource()
+    {
+        var kind = _source?.Kind ?? ExportWallpaperKind.Unknown;
+        TypeBadgeText.Text = kind switch
+        {
+            ExportWallpaperKind.Image => UiText.Get("图片"),
+            ExportWallpaperKind.Video => UiText.Get("视频"),
+            ExportWallpaperKind.Scene => UiText.Get("场景"),
+            ExportWallpaperKind.Web => UiText.Get("网页"),
+            _ => UiText.Get("其他")
+        };
+
+        bool hasPkg = !string.IsNullOrEmpty(_source?.ScenePkgPath);
+        PkgAvailabilityText.Text = hasPkg
+            ? Path.GetFileName(_source!.ScenePkgPath!)
+            : UiText.Get("无 PKG 资源包");
+
+        VideoControlsPanel.Visibility = kind == ExportWallpaperKind.Video ? Visibility.Visible : Visibility.Collapsed;
+        DelayControlsPanel.Visibility = kind is ExportWallpaperKind.Scene or ExportWallpaperKind.Web
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        RenderNoteText.Text = kind switch
+        {
+            ExportWallpaperKind.Scene => UiText.Get("将在独立预览窗口中渲染，不更改当前桌面壁纸。"),
+            ExportWallpaperKind.Web => UiText.Get("使用内置网页视图按所选分辨率离线渲染，完成后自动释放。"),
+            _ => string.Empty
+        };
+
+        if (kind is ExportWallpaperKind.Scene or ExportWallpaperKind.Web)
+        {
+            _preset = ExportResolutionPreset.Qhd1440p;
+            _introDelaySeconds = 3.0;
+        }
+        else
+        {
+            _preset = ExportResolutionPreset.Original;
+        }
+
+        _suppressInputEvents = true;
+        DelaySecondsBox.Text = _introDelaySeconds.ToString("0.#", CultureInfo.InvariantCulture);
+        VideoTimestampBox.Text = "0";
+        CustomWidthBox.Text = _nativeWidth > 0 ? _nativeWidth.ToString(CultureInfo.InvariantCulture) : "2560";
+        CustomHeightBox.Text = _nativeHeight > 0 ? _nativeHeight.ToString(CultureInfo.InvariantCulture) : "1440";
+        _suppressInputEvents = false;
+
+        UpdateSourceResolutionBadge();
+        UpdateOutputSizeReadout();
+        UpdateToggleStyles();
+        SwitchTab(toUnpack: false);
+    }
+
+    private void UpdateSourceResolutionBadge()
+    {
+        if (_nativeWidth > 0 && _nativeHeight > 0)
+            SourceResBadgeText.Text = UiText.Format($"原画 {_nativeWidth} × {_nativeHeight}");
+        else if (_source?.Kind is ExportWallpaperKind.Scene or ExportWallpaperKind.Web)
+            SourceResBadgeText.Text = UiText.Get("实时渲染");
+        else
+            SourceResBadgeText.Text = UiText.Get("待探测");
+    }
+
+    private (int CustomW, int CustomH) ParseCustomDimensions()
+    {
+        int.TryParse(CustomWidthBox.Text?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int w);
+        int.TryParse(CustomHeightBox.Text?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int h);
+        return (Math.Clamp(w, 0, WallpaperHdExporter.MaxCustomDimension),
+                Math.Clamp(h, 0, WallpaperHdExporter.MaxCustomDimension));
+    }
+
+    private (int Width, int Height) GetTargetDimensions()
+    {
+        var (cw, ch) = ParseCustomDimensions();
+        var kind = _source?.Kind ?? ExportWallpaperKind.Unknown;
+        if (kind is ExportWallpaperKind.Scene or ExportWallpaperKind.Web)
+            return WallpaperHdExporter.ComputeRenderViewportDimensions(_preset, cw, ch, 2560, 1440);
+        bool allowUpscale = _preset == ExportResolutionPreset.Custom && (cw > _nativeWidth || ch > _nativeHeight);
+        return WallpaperHdExporter.ComputeOutputDimensions(_nativeWidth, _nativeHeight, _preset, cw, ch, allowUpscale);
+    }
+
+    private void UpdateOutputSizeReadout()
+    {
+        var (outW, outH) = GetTargetDimensions();
+        OutputSizeReadout.Text = outW > 0 && outH > 0 ? $"{outW} × {outH}" : "—";
+        bool isUpscale = _nativeWidth > 0 && _nativeHeight > 0
+            && (outW > _nativeWidth || outH > _nativeHeight)
+            && _source?.Kind is ExportWallpaperKind.Image or ExportWallpaperKind.Video;
+        UpscaleBadgeBorder.Visibility = isUpscale ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateToggleStyles()
+    {
+        var selection = ThemeService.Brush("SelectionBrush");
+        var primary = ThemeService.Brush("PrimaryBrush");
+        var textPrimary = ThemeService.Brush("TextPrimaryBrush");
+        var textSecondary = ThemeService.Brush("TextSecondaryBrush");
+        var transparent = new SolidColorBrush(Colors.Transparent);
+        var border = _cardBorderBrush ?? ThemeService.Brush("BorderBrush");
+
+        void StylePill(ToggleButton btn, bool active)
+        {
+            btn.IsChecked = active;
+            btn.Background = active ? selection : transparent;
+            btn.BorderBrush = active ? primary : border;
+            btn.Foreground = active ? primary : textPrimary;
+        }
+
+        ExportTabButton.IsChecked = !_isUnpackTab;
+        ExportTabButton.Background = !_isUnpackTab ? selection : transparent;
+        ExportTabButton.Foreground = !_isUnpackTab ? primary : textSecondary;
+
+        UnpackTabButton.IsChecked = _isUnpackTab;
+        UnpackTabButton.Background = _isUnpackTab ? selection : transparent;
+        UnpackTabButton.Foreground = _isUnpackTab ? primary : textSecondary;
+
+        StylePill(ResOriginalButton, _preset == ExportResolutionPreset.Original);
+        StylePill(Res1080Button, _preset == ExportResolutionPreset.Fhd1080p);
+        StylePill(Res1440Button, _preset == ExportResolutionPreset.Qhd1440p);
+        StylePill(Res4kButton, _preset == ExportResolutionPreset.Uhd4k);
+        StylePill(ResCustomButton, _preset == ExportResolutionPreset.Custom);
+
+        StylePill(FormatPngButton, _format == ExportImageFormat.Png);
+        StylePill(FormatJpegButton, _format == ExportImageFormat.Jpeg);
+        StylePill(FormatWebpButton, _format == ExportImageFormat.Webp);
+
+        StylePill(Delay0Button, Math.Abs(_introDelaySeconds - 0) < 0.05);
+        StylePill(Delay3Button, Math.Abs(_introDelaySeconds - 3) < 0.05);
+        StylePill(Delay5Button, Math.Abs(_introDelaySeconds - 5) < 0.05);
+        StylePill(Delay10Button, Math.Abs(_introDelaySeconds - 10) < 0.05);
+    }
+
+    private void ExportTabButton_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        SwitchTab(toUnpack: false);
+    }
+
+    private void UnpackTabButton_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        SwitchTab(toUnpack: true);
+    }
+
+    private void SwitchTab(bool toUnpack)
+    {
+        if (toUnpack)
+        {
+            CancelCapture();
+            DisposeActiveWebView();
+        }
+        else
+        {
+            CancelThumbnailLoads();
+        }
+
+        _isUnpackTab = toUnpack;
+        ExportTabView.Visibility = toUnpack ? Visibility.Collapsed : Visibility.Visible;
+        UnpackTabView.Visibility = toUnpack ? Visibility.Visible : Visibility.Collapsed;
+        UpdateToggleStyles();
+
+        if (toUnpack)
+            _ = EnsurePackageInspectedAsync();
+    }
+
+    private void ResolutionPresetButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton { Tag: string tag } || !Enum.TryParse<ExportResolutionPreset>(tag, out var preset))
+            return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _preset = preset;
+        UpdateToggleStyles();
+        UpdateOutputSizeReadout();
+    }
+
+    private void CustomDimensionBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressInputEvents) return;
+        _preset = ExportResolutionPreset.Custom;
+        UpdateToggleStyles();
+        UpdateOutputSizeReadout();
+    }
+
+    private void FormatButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton { Tag: string tag } || !Enum.TryParse<ExportImageFormat>(tag, out var format))
+            return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _format = format;
+        UpdateToggleStyles();
+    }
+
+    private void DelayPresetButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton { Tag: string tag }
+            || !double.TryParse(tag, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds))
+            return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _introDelaySeconds = Math.Clamp(seconds, 0, WallpaperHdExporter.MaxIntroDelaySeconds);
+        _suppressInputEvents = true;
+        DelaySecondsBox.Text = _introDelaySeconds.ToString("0.#", CultureInfo.InvariantCulture);
+        _suppressInputEvents = false;
+        UpdateToggleStyles();
+    }
+
+    private void DelaySecondsBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressInputEvents) return;
+        if (double.TryParse(DelaySecondsBox.Text?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
+        {
+            _introDelaySeconds = Math.Clamp(val, 0, WallpaperHdExporter.MaxIntroDelaySeconds);
+            UpdateToggleStyles();
+        }
+    }
+
+    private void VideoTimestampSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_suppressInputEvents) return;
+        _videoTimestampSeconds = Math.Clamp(e.NewValue, 0, Math.Max(0, _videoDurationSeconds));
+        _suppressInputEvents = true;
+        VideoTimestampBox.Text = _videoTimestampSeconds.ToString("0.0", CultureInfo.InvariantCulture);
+        _suppressInputEvents = false;
+        UpdateFilmstripHighlight();
+    }
+
+    private void VideoTimestampBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            CommitVideoTimestampText();
+            _ = CapturePreviewAsync();
+        }
+    }
+
+    private void VideoTimestampBox_LostFocus(object sender, RoutedEventArgs e) => CommitVideoTimestampText();
+
+    private void CommitVideoTimestampText()
+    {
+        if (_suppressInputEvents) return;
+        if (double.TryParse(VideoTimestampBox.Text?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
+        {
+            double max = _videoDurationSeconds > 0 ? _videoDurationSeconds : 86400;
+            _videoTimestampSeconds = Math.Clamp(val, 0, max);
+            _suppressInputEvents = true;
+            VideoTimestampBox.Text = _videoTimestampSeconds.ToString("0.0", CultureInfo.InvariantCulture);
+            if (_videoDurationSeconds > 0)
+                VideoTimestampSlider.Value = _videoTimestampSeconds;
+            _suppressInputEvents = false;
+            UpdateFilmstripHighlight();
+        }
+    }
+
+    private async Task InitializePreviewAsync()
+    {
+        if (_source is null || _source.Kind == ExportWallpaperKind.Unknown)
+        {
+            SetPreviewEmpty(UiText.Get("未找到可导出的壁纸源文件。"));
+            return;
+        }
+
+        try
+        {
+            switch (_source.Kind)
+            {
+                case ExportWallpaperKind.Image when _source.PrimaryFilePath is { Length: > 0 } imgPath:
+                    await LoadImagePreviewAsync(imgPath);
+                    break;
+                case ExportWallpaperKind.Video when _source.PrimaryFilePath is { Length: > 0 } vidPath:
+                    await InitializeVideoAsync(vidPath);
+                    break;
+                case ExportWallpaperKind.Scene:
+                    SetPreviewEmpty(UiText.Get("点击“预览截取”渲染场景画面。"));
+                    break;
+                case ExportWallpaperKind.Web:
+                    SetPreviewEmpty(UiText.Get("点击“预览截取”渲染网页画面。"));
+                    break;
+                default:
+                    SetPreviewEmpty(UiText.Get("未找到可导出的壁纸源文件。"));
+                    break;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!_isClosed)
+                ExportStatusText.Text = ex.Message;
+        }
+    }
+
+    private async Task LoadImagePreviewAsync(string imagePath)
+    {
+        var ct = _windowCts.Token;
+        var frame = await Task.Run(() =>
+        {
+            byte[] bytes = File.ReadAllBytes(imagePath);
+            return WicImageCodec.TryDecodeImageBytesToBgra(bytes, maxEdgeOrNull: 1600, out var decoded)
+                ? decoded
+                : null;
+        }, ct);
+
+        if (_isClosed || frame is null) return;
+        if (_nativeWidth <= 0 || _nativeHeight <= 0)
+        {
+            _nativeWidth = frame.Width;
+            _nativeHeight = frame.Height;
+            UpdateSourceResolutionBadge();
+            UpdateOutputSizeReadout();
+        }
+
+        SetPreviewFrame(new BgraFrame(frame.Width, frame.Height, frame.Pixels), pngBytes: null,
+            displayW: _nativeWidth > 0 ? _nativeWidth : frame.Width,
+            displayH: _nativeHeight > 0 ? _nativeHeight : frame.Height);
+    }
+
+    private async Task InitializeVideoAsync(string videoPath)
+    {
+        SetBusy(true, UiText.Get("正在读取视频信息…"));
+        try
+        {
+            var probe = await WallpaperHdExporter.ProbeVideoAsync(videoPath, _windowCts.Token);
+            if (_isClosed) return;
+
+            _nativeWidth = probe.Width;
+            _nativeHeight = probe.Height;
+            _videoDurationSeconds = Math.Max(0, probe.DurationSeconds);
+
+            _suppressInputEvents = true;
+            VideoTimestampSlider.Maximum = _videoDurationSeconds > 0 ? _videoDurationSeconds : 60;
+            VideoDurationText.Text = _videoDurationSeconds > 0
+                ? UiText.Format($"时长 {_videoDurationSeconds:0.0} 秒")
+                : string.Empty;
+            _suppressInputEvents = false;
+
+            UpdateSourceResolutionBadge();
+            UpdateOutputSizeReadout();
+
+            await CapturePreviewAsync();
+            _ = BuildVideoFilmstripAsync(videoPath, _videoDurationSeconds);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task BuildVideoFilmstripAsync(string videoPath, double duration)
+    {
+        CancelFilmstrip();
+        _filmstripCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        var ct = _filmstripCts.Token;
+
+        FilmstripPanel.Children.Clear();
+        _filmstripImages.Clear();
+        _filmstripBorders.Clear();
+        _filmstripTimes.Clear();
+
+        var candidates = WallpaperHdExporter.ComputeCandidateTimestamps(duration);
+        foreach (double t in candidates)
+        {
+            var img = new Image { Width = 84, Height = 48, Stretch = Stretch.UniformToFill };
+            var overlay = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(140, 0, 0, 0)),
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(3, 0, 3, 0),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 3, 3),
+                Child = new TextBlock
+                {
+                    Text = $"{t:0.#}s",
+                    FontSize = 10,
+                    Foreground = new SolidColorBrush(Colors.White)
+                }
+            };
+
+            var grid = new Grid { Width = 84, Height = 48 };
+            grid.Children.Add(img);
+            grid.Children.Add(overlay);
+
+            var border = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(2),
+                BorderBrush = _cardBorderBrush ?? ThemeService.Brush("BorderBrush"),
+                Background = new SolidColorBrush(Color.FromArgb(30, 0, 0, 0)),
+                Child = grid,
+                Tag = t
+            };
+            double capturedTime = t;
+            border.Tapped += async (_, _) =>
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                _videoTimestampSeconds = capturedTime;
+                _suppressInputEvents = true;
+                VideoTimestampBox.Text = capturedTime.ToString("0.0", CultureInfo.InvariantCulture);
+                if (_videoDurationSeconds > 0)
+                    VideoTimestampSlider.Value = Math.Clamp(capturedTime, 0, _videoDurationSeconds);
+                _suppressInputEvents = false;
+                UpdateFilmstripHighlight();
+                await CapturePreviewAsync();
+            };
+
+            _filmstripImages.Add(img);
+            _filmstripBorders.Add(border);
+            _filmstripTimes.Add(t);
+            FilmstripPanel.Children.Add(border);
+        }
+
+        UpdateFilmstripHighlight();
+
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            if (ct.IsCancellationRequested || _isClosed) return;
+            try
+            {
+                var frame = await WallpaperHdExporter.ExtractVideoFrameAsync(videoPath, candidates[i], maxEdgeOrNull: 200, ct);
+                if (ct.IsCancellationRequested || _isClosed) return;
+                if (i < _filmstripImages.Count)
+                    _filmstripImages[i].Source = CreateWriteableBitmap(frame);
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception)
+            {
+                // Ignore individual thumbnail failure; keep remaining frames.
+            }
+        }
+    }
+
+    private void UpdateFilmstripHighlight()
+    {
+        var primary = ThemeService.Brush("PrimaryBrush");
+        var normal = _cardBorderBrush ?? ThemeService.Brush("BorderBrush");
+        for (int i = 0; i < _filmstripBorders.Count; i++)
+        {
+            bool match = Math.Abs(_filmstripTimes[i] - _videoTimestampSeconds) < 0.25;
+            _filmstripBorders[i].BorderBrush = match ? primary : normal;
+        }
+    }
+
+    private async void PreviewCaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        await CapturePreviewAsync();
+    }
+
+    private async Task<bool> CapturePreviewAsync()
+    {
+        if (_source is null || _isBusy || _isClosed) return false;
+        CancelCapture();
+        _captureCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        var ct = _captureCts.Token;
+
+        ExportStatusText.Text = string.Empty;
+        try
+        {
+            switch (_source.Kind)
+            {
+                case ExportWallpaperKind.Image when _source.PrimaryFilePath is { Length: > 0 } imgPath:
+                    await LoadImagePreviewAsync(imgPath);
+                    return _previewBgra is not null;
+
+                case ExportWallpaperKind.Video when _source.PrimaryFilePath is { Length: > 0 } vidPath:
+                {
+                    CommitVideoTimestampText();
+                    SetBusy(true, UiText.Get("正在截取视频帧…"));
+                    var frame = await WallpaperHdExporter.ExtractVideoFrameAsync(
+                        vidPath, _videoTimestampSeconds, maxEdgeOrNull: null, ct);
+                    if (_isClosed) return false;
+                    _nativeWidth = frame.Width;
+                    _nativeHeight = frame.Height;
+                    UpdateSourceResolutionBadge();
+                    UpdateOutputSizeReadout();
+                    SetPreviewFrame(frame, pngBytes: null, frame.Width, frame.Height);
+                    return true;
+                }
+
+                case ExportWallpaperKind.Scene:
+                {
+                    var (targetW, targetH) = GetTargetDimensions();
+                    SetBusy(true, UiText.Get("正在准备场景预览…"), indeterminate: false);
+                    var progress = new Progress<SceneRenderProgress>(p =>
+                    {
+                        if (_isClosed) return;
+                        double total = Math.Max(0.1, p.TotalDelaySeconds);
+                        double pct = Math.Clamp((total - p.RemainingSeconds) / total * 100.0, 0, 100);
+                        ExportProgressBar.IsIndeterminate = p.RemainingSeconds <= 0 && p.TotalDelaySeconds <= 0;
+                        ExportProgressBar.Value = pct;
+                        ExportProgressText.Text = p.RemainingSeconds > 0
+                            ? UiText.Format($"等待场景加载… 剩余 {p.RemainingSeconds:0.0} 秒")
+                            : UiText.Get("正在截取场景画面…");
+                    });
+
+                    var frame = await WallpaperHdExporter.RenderSceneCompositeAsync(
+                        _wallpaper, targetW, targetH, _introDelaySeconds, _wallpaperEnginePath, progress, ct);
+                    if (_isClosed) return false;
+                    SetPreviewFrame(frame, pngBytes: null, frame.Width, frame.Height);
+                    return true;
+                }
+
+                case ExportWallpaperKind.Web:
+                {
+                    string? uri = _source.WebEntryUri ?? WallpaperHdExporter.ResolveWebEntryUri(_wallpaper);
+                    if (string.IsNullOrWhiteSpace(uri))
+                    {
+                        ExportStatusText.Text = UiText.Get("未找到网页入口文件。");
+                        return false;
+                    }
+                    var (targetW, targetH) = GetTargetDimensions();
+                    SetBusy(true, UiText.Get("正在渲染网页画面…"), indeterminate: false);
+                    byte[] pngBytes = await RenderWebPreviewPngAsync(uri, targetW, targetH, _introDelaySeconds, ct);
+                    if (_isClosed) return false;
+                    bool decoded = WicImageCodec.TryDecodeImageBytesToBgra(pngBytes, maxEdgeOrNull: null, out var frame);
+                    if (!decoded)
+                    {
+                        ExportStatusText.Text = UiText.Get("网页截图解码失败。");
+                        return false;
+                    }
+                    SetPreviewFrame(new BgraFrame(frame.Width, frame.Height, frame.Pixels), pngBytes, frame.Width, frame.Height);
+                    return true;
+                }
+
+                default:
+                    ExportStatusText.Text = UiText.Get("当前壁纸类型不支持画面导出。");
+                    return false;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_isClosed)
+                ExportStatusText.Text = UiText.Get("已取消截取。");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            if (!_isClosed)
+                ExportStatusText.Text = ex.Message;
+            return false;
+        }
+        finally
+        {
+            if (!_isClosed)
+                SetBusy(false);
+        }
+    }
+
+    private async Task<byte[]> RenderWebPreviewPngAsync(
+        string entryUri, int targetWidth, int targetHeight, double delaySeconds, CancellationToken ct)
+    {
+        int w = Math.Clamp(targetWidth, WallpaperHdExporter.MinCustomDimension, 3840);
+        int h = Math.Clamp(targetHeight, WallpaperHdExporter.MinCustomDimension, 2160);
+
+        string udf = Path.Combine(Path.GetTempPath(), "WallArchivist", "WebExportProfile");
+        Directory.CreateDirectory(udf);
+
+        var env = await CoreWebView2Environment.CreateWithOptionsAsync(
+            browserExecutableFolder: null, userDataFolder: udf, options: null);
+        ct.ThrowIfCancellationRequested();
+
+        var webView = new WebView2
+        {
+            Width = w,
+            Height = h,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        Canvas.SetLeft(webView, 0);
+        Canvas.SetTop(webView, 0);
+
+        _activeWebView = webView;
+        OffscreenWebHostCanvas.Children.Add(webView);
+
+        try
+        {
+            var navTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var failedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            await webView.EnsureCoreWebView2Async(env);
+            ct.ThrowIfCancellationRequested();
+
+            var core = webView.CoreWebView2;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.IsMuted = true;
+
+            core.NavigationCompleted += (_, args) =>
+            {
+                if (!args.IsSuccess && args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                    navTcs.TrySetResult(false);
+                else
+                    navTcs.TrySetResult(true);
+            };
+            core.ProcessFailed += (_, _) => failedTcs.TrySetException(new InvalidOperationException(UiText.Get("网页渲染进程异常退出。")));
+
+            core.Navigate(entryUri);
+
+            using var navTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            navTimeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
+            using var navReg = navTimeoutCts.Token.Register(() => navTcs.TrySetCanceled(navTimeoutCts.Token));
+            await Task.WhenAny(navTcs.Task, failedTcs.Task);
+            if (failedTcs.Task.IsFaulted) await failedTcs.Task;
+            ct.ThrowIfCancellationRequested();
+
+            double remaining = Math.Clamp(delaySeconds, 0, WallpaperHdExporter.MaxIntroDelaySeconds);
+            double total = Math.Max(0.1, remaining);
+            while (remaining > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                ExportProgressBar.Value = Math.Clamp((total - remaining) / total * 100.0, 0, 100);
+                ExportProgressText.Text = UiText.Format($"等待网页动画… 剩余 {remaining:0.0} 秒");
+                double step = Math.Min(0.2, remaining);
+                await Task.Delay(TimeSpan.FromSeconds(step), ct);
+                remaining -= step;
+            }
+
+            ExportProgressBar.IsIndeterminate = true;
+            ExportProgressText.Text = UiText.Get("正在截取网页画面…");
+
+            using var stream = new InMemoryRandomAccessStream();
+            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+            ct.ThrowIfCancellationRequested();
+
+            stream.Seek(0);
+            byte[] png = new byte[stream.Size];
+            using var reader = new DataReader(stream);
+            await reader.LoadAsync((uint)png.Length);
+            reader.ReadBytes(png);
+            return png;
+        }
+        finally
+        {
+            DisposeActiveWebView();
+        }
+    }
+
+    private void DisposeActiveWebView()
+    {
+        if (_activeWebView is not { } wv) return;
+        _activeWebView = null;
+        try { OffscreenWebHostCanvas.Children.Remove(wv); } catch { }
+        try { wv.Close(); } catch { }
+    }
+
+    private async void SaveExportButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_source is null || _isBusy || _isClosed) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+
+        var (outW, outH) = GetTargetDimensions();
+        string safeTitle = SanitizeFileName(_wallpaper.Title);
+        string suggested = $"{safeTitle}_{outW}x{outH}";
+
+        var picker = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.PicturesLibrary,
+            SuggestedFileName = suggested
+        };
+        if (_format == ExportImageFormat.Png)
+            picker.FileTypeChoices.Add("PNG", [".png"]);
+        else if (_format == ExportImageFormat.Jpeg)
+            picker.FileTypeChoices.Add("JPEG", [".jpg"]);
+        else
+            picker.FileTypeChoices.Add("WebP", [".webp"]);
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+
+        StorageFile? file = await picker.PickSaveFileAsync();
+        if (file is null || _isClosed) return;
+
+        SetBusy(true, UiText.Get("正在导出图像…"));
+        ExportStatusText.Text = string.Empty;
+        try
+        {
+            var (cw, ch) = ParseCustomDimensions();
+            ExportResult result;
+
+            if (_source.Kind == ExportWallpaperKind.Image && _source.PrimaryFilePath is { Length: > 0 } imgPath)
+            {
+                result = await WallpaperHdExporter.ExportImageWallpaperAsync(
+                    imgPath, _preset, cw, ch, _format, file.Path, _windowCts.Token);
+            }
+            else if (_source.Kind == ExportWallpaperKind.Video && _source.PrimaryFilePath is { Length: > 0 } vidPath)
+            {
+                CommitVideoTimestampText();
+                result = await WallpaperHdExporter.ExportVideoFrameAsync(
+                    vidPath, _videoTimestampSeconds, _preset, cw, ch, _format, file.Path, _windowCts.Token);
+            }
+            else if (_previewPngBytes is { Length: > 0 } cachedPng)
+            {
+                result = await WallpaperHdExporter.SavePngOrConvertAsync(
+                    cachedPng, outW, outH, _format, file.Path, _windowCts.Token);
+            }
+            else if (_previewBgra is { } cachedBgra)
+            {
+                result = await WallpaperHdExporter.SaveBgraAsImageAsync(
+                    cachedBgra.Pixels, cachedBgra.Width, cachedBgra.Height,
+                    outW, outH, _format, file.Path, _windowCts.Token);
+            }
+            else
+            {
+                bool ok = await CapturePreviewAsync();
+                if (!ok || _isClosed) return;
+                SetBusy(true, UiText.Get("正在导出图像…"));
+                if (_previewPngBytes is { Length: > 0 } png)
+                    result = await WallpaperHdExporter.SavePngOrConvertAsync(png, outW, outH, _format, file.Path, _windowCts.Token);
+                else if (_previewBgra is { } bgra)
+                    result = await WallpaperHdExporter.SaveBgraAsImageAsync(bgra.Pixels, bgra.Width, bgra.Height, outW, outH, _format, file.Path, _windowCts.Token);
+                else
+                    return;
+            }
+
+            UiSoundService.Shared.Play(UiSoundCue.Confirm);
+            string sizeStr = FormatFileSize(result.FileSizeBytes);
+            ExportStatusText.Text = result.UsedWebpFallback
+                ? UiText.Format($"系统缺少 WebP 编码器，已保存为 PNG：{Path.GetFileName(result.OutputPath)}（{result.Width} × {result.Height}，{sizeStr}）")
+                : UiText.Format($"已保存：{Path.GetFileName(result.OutputPath)}（{result.Width} × {result.Height}，{sizeStr}）");
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!_isClosed)
+                ExportStatusText.Text = ex.Message;
+        }
+        finally
+        {
+            if (!_isClosed)
+                SetBusy(false);
+        }
+    }
+
+    private async void CopyClipboardButton_Click(object sender, RoutedEventArgs e)
+    {
+        if ((_previewBgra is null && _previewPngBytes is null) || _isBusy || _isClosed) return;
+        try
+        {
+            byte[] pngBytes;
+            if (_source?.Kind == ExportWallpaperKind.Image && _source.PrimaryFilePath is { Length: > 0 } imgPath)
+            {
+                var (cw, ch) = ParseCustomDimensions();
+                string tmp = Path.Combine(Path.GetTempPath(), $"wa-clip-{Guid.NewGuid():N}.png");
+                try
+                {
+                    var res = await WallpaperHdExporter.ExportImageWallpaperAsync(
+                        imgPath, _preset, cw, ch, ExportImageFormat.Png, tmp, _windowCts.Token);
+                    pngBytes = await File.ReadAllBytesAsync(res.OutputPath, _windowCts.Token);
+                }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                }
+            }
+            else if (_previewPngBytes is { Length: > 0 } cached)
+            {
+                pngBytes = cached;
+            }
+            else
+            {
+                var frame = _previewBgra!;
+                var (outW, outH) = GetTargetDimensions();
+                string tmp = Path.Combine(Path.GetTempPath(), $"wa-clip-{Guid.NewGuid():N}.png");
+                try
+                {
+                    var res = await WallpaperHdExporter.SaveBgraAsImageAsync(
+                        frame.Pixels, frame.Width, frame.Height, outW, outH, ExportImageFormat.Png, tmp, _windowCts.Token);
+                    pngBytes = await File.ReadAllBytesAsync(res.OutputPath, _windowCts.Token);
+                }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                }
+            }
+
+            var ras = new InMemoryRandomAccessStream();
+            await ras.WriteAsync(pngBytes.AsBuffer());
+            ras.Seek(0);
+
+            var pkg = new DataPackage();
+            pkg.SetBitmap(RandomAccessStreamReference.CreateFromStream(ras));
+            Clipboard.SetContent(pkg);
+            Clipboard.Flush();
+
+            UiSoundService.Shared.Play(UiSoundCue.Confirm);
+            ExportStatusText.Text = UiText.Get("已复制到剪贴板。");
+        }
+        catch (Exception ex)
+        {
+            if (!_isClosed)
+                ExportStatusText.Text = ex.Message;
+        }
+    }
+
+    private void CancelCaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+        CancelCapture();
+        DisposeActiveWebView();
+    }
+
+    private void SetPreviewFrame(BgraFrame frame, byte[]? pngBytes, int displayW, int displayH)
+    {
+        _previewBgra = frame;
+        _previewPngBytes = pngBytes;
+        PreviewImage.Source = CreateWriteableBitmap(frame);
+        PreviewEmptyPanel.Visibility = Visibility.Collapsed;
+        PreviewMetaPill.Visibility = Visibility.Visible;
+        PreviewMetaText.Text = $"{displayW} × {displayH}";
+        CopyClipboardButton.IsEnabled = true;
+    }
+
+    private void SetPreviewEmpty(string message)
+    {
+        PreviewImage.Source = null;
+        _previewBgra = null;
+        _previewPngBytes = null;
+        PreviewEmptyText.Text = message;
+        PreviewEmptyPanel.Visibility = Visibility.Visible;
+        PreviewMetaPill.Visibility = Visibility.Collapsed;
+        CopyClipboardButton.IsEnabled = false;
+    }
+
+    private void SetBusy(bool busy, string? text = null, bool indeterminate = true)
+    {
+        _isBusy = busy;
+        ExportProgressPanel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        ExportProgressBar.IsIndeterminate = indeterminate;
+        if (text is not null) ExportProgressText.Text = text;
+        PreviewCaptureButton.IsEnabled = !busy;
+        SaveExportButton.IsEnabled = !busy;
+        CopyClipboardButton.IsEnabled = !busy && (_previewBgra is not null || _previewPngBytes is not null);
+    }
+
+    private static WriteableBitmap CreateWriteableBitmap(BgraFrame frame)
+    {
+        var wb = new WriteableBitmap(frame.Width, frame.Height);
+        using var stream = wb.PixelBuffer.AsStream();
+        stream.Write(frame.Pixels, 0, frame.Width * frame.Height * 4);
+        wb.Invalidate();
+        return wb;
+    }
+
+    private void CancelCapture()
+    {
+        try { _captureCts?.Cancel(); } catch { }
+        try { _captureCts?.Dispose(); } catch { }
+        _captureCts = null;
+    }
+
+    private void CancelFilmstrip()
+    {
+        try { _filmstripCts?.Cancel(); } catch { }
+        try { _filmstripCts?.Dispose(); } catch { }
+        _filmstripCts = null;
+    }
+
+    private void Window_Closed(object sender, WindowEventArgs args)
+    {
+        _isClosed = true;
+        ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        CancelCapture();
+        CancelFilmstrip();
+        CancelThumbnailLoads();
+        DisposeActiveWebView();
+
+        try { _windowCts.Cancel(); } catch { }
+        try { _windowCts.Dispose(); } catch { }
+
+        PreviewImage.Source = null;
+        foreach (var img in _filmstripImages) img.Source = null;
+        _filmstripImages.Clear();
+        _filmstripBorders.Clear();
+        _filmstripTimes.Clear();
+        FilmstripPanel.Children.Clear();
+        _previewBgra = null;
+        _previewPngBytes = null;
+        ClearUnpackResources();
+    }
+
+    private static string FormatFileSize(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024.0:0.0} KB",
+        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024.0):0.0} MB",
+        _ => $"{bytes / (1024.0 * 1024.0 * 1024.0):0.00} GB"
+    };
+
+    private static string SanitizeFileName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "wallpaper";
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = name.Trim().Select(c => Array.IndexOf(invalid, c) >= 0 ? '_' : c).ToArray();
+        string result = new string(chars).Trim().Trim('.');
+        return string.IsNullOrWhiteSpace(result) ? "wallpaper" : (result.Length > 64 ? result[..64] : result);
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtr(nint hWnd, int nIndex, nint dwNewLong);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+}

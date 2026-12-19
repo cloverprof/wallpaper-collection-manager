@@ -93,6 +93,7 @@ namespace WallArchivist.Views
             ReleaseUiSoundHooks();
             ReleaseRandomDeckHooks();
             ShutdownStatsAndVaultWindow();
+            ShutdownHdExportWindow();
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
             App.Current.WindowModeChanging -= RememberGalleryPosition;
             App.Current.WindowModeChanged -= UpdateAfterWindowModeChange;
