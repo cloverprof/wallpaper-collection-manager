@@ -6,6 +6,8 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
+    private readonly List<WallpaperItem> _rotatingCoverCards = [];
+
     private void ConfigureCoverTimer()
     {
         WallpaperList.ContainerContentChanging += PrepareCard;
@@ -79,8 +81,8 @@ public sealed partial class MainPage
             _coverTimer.Stop();
             return;
         }
-        // Stagger in up to four batches. A wall of simultaneous transitions obscures recognition.
-        var interval = TimeSpan.FromSeconds(ThemeService.Active.Current.IntervalSeconds / 4d);
+        var plan = CoverRotationScheduler.ComputeTickPlan(ThemeService.Active.Current.IntervalSeconds, visibleRotatingCount: 0);
+        var interval = TimeSpan.FromMilliseconds(plan.IntervalMs);
         if (_coverTimer.Interval != interval) _coverTimer.Interval = interval;
         if (!_coverTimer.IsEnabled) _coverTimer.Start();
     }
@@ -92,11 +94,59 @@ public sealed partial class MainPage
             XamlRoot is null || VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(p => p.Child is not ToolTip) ||
             WallpaperList.ItemsPanelRoot is not ItemsWrapGrid grid || grid.FirstVisibleIndex < 0) return;
 
-        _coverIndex = (_coverIndex + 1) % 4;
+        _rotatingCoverCards.Clear();
         for (int index = grid.FirstVisibleIndex; index <= grid.LastVisibleIndex && index < WallpaperList.Items.Count; index++)
         {
-            if (index % 4 == _coverIndex && WallpaperList.ContainerFromIndex(index) is GridViewItem { ContentTemplateRoot: WallpaperItem item })
-                item.AdvanceCover();
+            if (WallpaperList.ContainerFromIndex(index) is GridViewItem { ContentTemplateRoot: WallpaperItem item }
+                && item.Entry?.Covers is { Count: > 1 })
+            {
+                _rotatingCoverCards.Add(item);
+            }
+        }
+
+        int count = _rotatingCoverCards.Count;
+        var plan = CoverRotationScheduler.ComputeTickPlan(ThemeService.Active.Current.IntervalSeconds, count);
+        var desiredInterval = TimeSpan.FromMilliseconds(plan.IntervalMs);
+        if (_coverTimer.Interval != desiredInterval) _coverTimer.Interval = desiredInterval;
+        if (count == 0) return;
+
+        int slot = CoverRotationScheduler.PermuteSlot(_coverIndex, plan.BatchCount);
+        _coverIndex = (_coverIndex + 1) % plan.BatchCount;
+
+        try
+        {
+            int fired = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (i % plan.BatchCount != slot) continue;
+                var card = _rotatingCoverCards[i];
+                int delayMs = CoverRotationScheduler.ComputeMicroStaggerMs(fired, plan.CardsPerTick);
+                fired++;
+                if (delayMs <= 0)
+                {
+                    card.AdvanceCover();
+                }
+                else
+                {
+                    var captured = card;
+                    var timer = DispatcherQueue.CreateTimer();
+                    timer.IsRepeating = false;
+                    timer.Interval = TimeSpan.FromMilliseconds(delayMs);
+                    Windows.Foundation.TypedEventHandler<Microsoft.UI.Dispatching.DispatcherQueueTimer, object>? onTick = null;
+                    onTick = (sender, _) =>
+                    {
+                        sender.Tick -= onTick;
+                        sender.Stop();
+                        if (CanRunCovers() && captured.IsLoaded) captured.AdvanceCover();
+                    };
+                    timer.Tick += onTick;
+                    timer.Start();
+                }
+            }
+        }
+        finally
+        {
+            _rotatingCoverCards.Clear();
         }
     }
 }

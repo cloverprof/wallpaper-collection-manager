@@ -1,10 +1,17 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Foundation;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 using WallArchivist.ViewModels;
@@ -17,11 +24,26 @@ public sealed partial class WallpaperItem : UserControl
         nameof(Entry), typeof(WallpaperGalleryEntry), typeof(WallpaperItem),
         new PropertyMetadata(null, (item, _) => ((WallpaperItem)item).UpdateEntry()));
 
+    private static readonly ConditionalWeakTable<Compositor, CompositionEasingFunction> CrossfadeEasings = new();
+
     private readonly IImageCacheService? _imageCache;
+    private readonly CoverCrossfadeStateMachine _crossfade = new();
     private bool _hovered;
     private int _coverIndex;
     private int _previewGeneration;
     private CancellationTokenSource? _previewCts;
+
+    private Image? _watchedStandby;
+    private int _watchedStandbyGeneration;
+    private WallpaperInfo? _pendingCoverInfo;
+    private WallpaperGalleryEntry? _pendingEntry;
+
+    private Image? _watchedActive;
+    private int _watchedActiveGeneration;
+
+    private CompositionScopedBatch? _activeBatch;
+    private TypedEventHandler<object, CompositionBatchCompletedEventArgs>? _activeBatchHandler;
+
     internal WallpaperInfo? Cover { get; private set; }
 
     public WallpaperGalleryEntry? Entry
@@ -34,12 +56,111 @@ public sealed partial class WallpaperItem : UserControl
     {
         InitializeComponent();
         _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
+        ElementCompositionPreview.GetElementVisual(StandbyImage).Opacity = 0f;
 
         Unloaded += (_, _) =>
         {
             CancelPendingPreview();
             ClearHover();
         };
+    }
+
+    private Image LayerElement(CoverLayerSlot slot) => slot == CoverLayerSlot.Primary ? PreviewImage : StandbyImage;
+
+    private static string? BuildItemIdentity(WallpaperGalleryEntry? entry)
+    {
+        if (entry is null) return null;
+        if (entry.Folder is { } folder) return $"folder:{(int)folder.Key.Kind}:{folder.Key.Id}";
+        if (entry.Wallpaper?.ProjectJsonPath is { Length: > 0 } path) return $"wall:{path}";
+        return $"name:{entry.Name}";
+    }
+
+    private static bool IsSourceDecoded(ImageSource source) => source switch
+    {
+        WriteableBitmap wb => wb.PixelWidth > 0 && wb.PixelHeight > 0,
+        BitmapImage bmp => bmp.PixelWidth > 0 && bmp.PixelHeight > 0,
+        _ => true
+    };
+
+    private static CompositionEasingFunction GetCrossfadeEasing(Compositor compositor) =>
+        CrossfadeEasings.GetValue(compositor, static c => c.CreateCubicBezierEasingFunction(
+            new Vector2(CoverCrossfadeStateMachine.EaseOutX1, CoverCrossfadeStateMachine.EaseOutY1),
+            new Vector2(CoverCrossfadeStateMachine.EaseOutX2, CoverCrossfadeStateMachine.EaseOutY2)));
+
+    private void ClearLayer(Image layer, int zIndex)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(layer);
+        visual.StopAnimation("Opacity");
+        visual.Opacity = 0f;
+        layer.Visibility = Visibility.Collapsed;
+        layer.Source = null;
+        Canvas.SetZIndex(layer, zIndex);
+    }
+
+    private void ShowLayerImmediate(Image layer, ImageSource? source, int zIndex)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(layer);
+        visual.StopAnimation("Opacity");
+        layer.Source = source;
+        visual.Opacity = source is not null ? 1f : 0f;
+        layer.Visibility = source is not null ? Visibility.Visible : Visibility.Collapsed;
+        Canvas.SetZIndex(layer, zIndex);
+    }
+
+    private void WatchStandbyImage(Image image, int generation)
+    {
+        DetachStandbyWatchers();
+        _watchedStandby = image;
+        _watchedStandbyGeneration = generation;
+        image.ImageOpened += StandbyImage_Opened;
+        image.ImageFailed += StandbyImage_Failed;
+    }
+
+    private void DetachStandbyWatchers()
+    {
+        if (_watchedStandby is { } image)
+        {
+            image.ImageOpened -= StandbyImage_Opened;
+            image.ImageFailed -= StandbyImage_Failed;
+            _watchedStandby = null;
+            _watchedStandbyGeneration = 0;
+        }
+    }
+
+    private void WatchActiveImage(Image image, int generation)
+    {
+        DetachActiveWatchers();
+        _watchedActive = image;
+        _watchedActiveGeneration = generation;
+        image.ImageOpened += ActiveImage_Opened;
+        image.ImageFailed += ActiveImage_Failed;
+    }
+
+    private void DetachActiveWatchers()
+    {
+        if (_watchedActive is { } image)
+        {
+            image.ImageOpened -= ActiveImage_Opened;
+            image.ImageFailed -= ActiveImage_Failed;
+            _watchedActive = null;
+            _watchedActiveGeneration = 0;
+        }
+    }
+
+    private void CancelActiveAnimation()
+    {
+        if (_activeBatch is { } batch)
+        {
+            _activeBatch = null;
+            if (_activeBatchHandler is { } handler)
+            {
+                batch.Completed -= handler;
+                _activeBatchHandler = null;
+            }
+            batch.Dispose();
+        }
+        ElementCompositionPreview.GetElementVisual(PreviewImage).StopAnimation("Opacity");
+        ElementCompositionPreview.GetElementVisual(StandbyImage).StopAnimation("Opacity");
     }
 
     internal void CancelPendingPreview()
@@ -50,6 +171,13 @@ public sealed partial class WallpaperItem : UserControl
             _previewCts = null;
             try { cts.Cancel(); } catch (ObjectDisposedException) { }
         }
+        DetachStandbyWatchers();
+        DetachActiveWatchers();
+        CancelActiveAnimation();
+        _pendingCoverInfo = null;
+        _pendingEntry = null;
+        if (_crossfade.CancelPending() is { } standbySlot)
+            ClearLayer(LayerElement(standbySlot), zIndex: 1);
     }
 
     private void CancelPreviewLoad() => CancelPendingPreview();
@@ -93,9 +221,12 @@ public sealed partial class WallpaperItem : UserControl
         int radius = prefs.Theme.Radius;
         Tile.CornerRadius = new CornerRadius(radius);
         Art.CornerRadius = new CornerRadius(radius - 1, radius - 1, 0, 0);
-        PreviewImage.Stretch = prefs.FillPreviews ? Microsoft.UI.Xaml.Media.Stretch.UniformToFill : Microsoft.UI.Xaml.Media.Stretch.Uniform;
+        var stretch = prefs.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
+        PreviewImage.Stretch = stretch;
+        StandbyImage.Stretch = stretch;
         if (!prefs.CanRotate || !ThemeService.Active.Animations)
         {
+            CancelPendingPreview();
             Cover = Entry?.Wallpaper;
             R18Badge.Visibility = Cover?.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
             _coverIndex = 0;
@@ -105,20 +236,28 @@ public sealed partial class WallpaperItem : UserControl
 
     internal async void AdvanceCover()
     {
-        if (_hovered || Entry?.Covers is not { Count: > 1 } covers || _imageCache is null || _imageCache.IsPaused) return;
+        if (_hovered || _crossfade.IsAnimating || _crossfade.PendingGeneration != 0
+            || Entry?.Covers is not { Count: > 1 } covers || _imageCache is null || _imageCache.IsPaused)
+            return;
+
         try
         {
             var entry = Entry;
+            string? identity = BuildItemIdentity(entry);
+            if (identity is null) return;
+
+            bool animationsEnabled = ThemeService.Active.Current.CanRotate && ThemeService.Active.Animations;
+
             for (int i = 0; i < covers.Count; i++)
             {
                 _coverIndex = (_coverIndex + 1) % covers.Count;
                 var next = covers[_coverIndex];
                 if (next == Cover || string.IsNullOrWhiteSpace(next.PreviewPath)) continue;
+
                 var source = _imageCache.GetThumbnail(next.PreviewPath);
                 if (source is null)
                 {
-                    CancelPreviewLoad();
-                    int generation = _previewGeneration;
+                    int generation = ++_previewGeneration;
                     using var cts = new CancellationTokenSource();
                     _previewCts = cts;
                     try
@@ -129,19 +268,68 @@ public sealed partial class WallpaperItem : UserControl
                     {
                         if (ReferenceEquals(_previewCts, cts)) _previewCts = null;
                     }
-                    if (generation != _previewGeneration || _hovered || !ReferenceEquals(Entry, entry)) return;
+                    if (!IsLoaded || generation != _previewGeneration || _hovered
+                        || _crossfade.IsAnimating || _crossfade.PendingGeneration != 0
+                        || _imageCache.IsPaused || !ReferenceEquals(Entry, entry))
+                        return;
                 }
                 if (source is null) continue;
-                Cover = next;
-                R18Badge.Visibility = next.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
-                PreviewPlaceholder.Visibility = Visibility.Collapsed;
-                PreviewImage.Source = source;
-                var fade = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PreviewImage).Compositor.CreateScalarKeyFrameAnimation();
-                fade.InsertKeyFrame(0, .7f);
-                fade.InsertKeyFrame(1, 1f);
-                fade.Duration = TimeSpan.FromMilliseconds(260);
-                Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PreviewImage).StartAnimation("Opacity", fade);
-                return;
+
+                bool alreadyDecoded = IsSourceDecoded(source);
+                var decision = _crossfade.RequestRotation(identity, next.PreviewPath, animationsEnabled, alreadyDecoded);
+                if (decision.Kind == CoverTransitionKind.None) return;
+
+                if (decision.Kind == CoverTransitionKind.InstantSwap)
+                {
+                    DetachStandbyWatchers();
+                    CancelActiveAnimation();
+                    var target = LayerElement(decision.TargetLayer);
+                    ShowLayerImmediate(target, source, zIndex: 0);
+                    if (decision.ClearLayer is { } clearSlot)
+                        ClearLayer(LayerElement(clearSlot), zIndex: 1);
+                    Cover = next;
+                    R18Badge.Visibility = next.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
+                    if (alreadyDecoded)
+                    {
+                        DetachActiveWatchers();
+                        PreviewPlaceholder.Visibility = Visibility.Collapsed;
+                    }
+                    else
+                    {
+                        WatchActiveImage(target, decision.Generation);
+                    }
+                    return;
+                }
+
+                // Double-buffered crossfade: stage incoming image on the standby layer at Opacity = 0
+                // while keeping the currently visible cover completely untouched at Opacity = 1.
+                var standby = LayerElement(decision.TargetLayer);
+                var standbyVisual = ElementCompositionPreview.GetElementVisual(standby);
+                standbyVisual.StopAnimation("Opacity");
+                standbyVisual.Opacity = 0f;
+                Canvas.SetZIndex(standby, 1);
+                standby.Visibility = Visibility.Visible;
+                _pendingCoverInfo = next;
+                _pendingEntry = entry;
+
+                if (decision.Kind == CoverTransitionKind.StagePending)
+                {
+                    WatchStandbyImage(standby, decision.Generation);
+                    standby.Source = source;
+                    return;
+                }
+
+                if (decision.Kind == CoverTransitionKind.StartCrossfade)
+                {
+                    standby.Source = source;
+                    int pendingGen = decision.Generation;
+                    var capturedEntry = entry;
+                    // Give the compositor one tick to commit the already-decoded texture at Opacity = 0
+                    // before ramping opacity up so there is never a single-frame flash.
+                    if (!DispatcherQueue.TryEnqueue(() => BeginScheduledCrossfade(standby, pendingGen, capturedEntry)))
+                        BeginScheduledCrossfade(standby, pendingGen, capturedEntry);
+                    return;
+                }
             }
         }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -150,35 +338,196 @@ public sealed partial class WallpaperItem : UserControl
         }
     }
 
+    private void BeginScheduledCrossfade(Image standby, int generation, WallpaperGalleryEntry? boundEntry)
+    {
+        if (!IsLoaded || generation != _crossfade.PendingGeneration || !ReferenceEquals(Entry, boundEntry))
+            return;
+
+        ApplyIncomingMetadata();
+        StartCrossfadeAnimation(standby, generation, boundEntry);
+    }
+
+    private void ApplyIncomingMetadata()
+    {
+        if (_pendingCoverInfo is { } next)
+        {
+            Cover = next;
+            R18Badge.Visibility = next.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
+        }
+        PreviewPlaceholder.Visibility = Visibility.Collapsed;
+    }
+
+    private void StandbyImage_Opened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(sender, _watchedStandby)) return;
+        int generation = _watchedStandbyGeneration;
+        var standby = _watchedStandby;
+        var boundEntry = _pendingEntry;
+        DetachStandbyWatchers();
+
+        if (!IsLoaded || standby is null || !ReferenceEquals(Entry, boundEntry))
+        {
+            if (standby is not null) ClearLayer(standby, zIndex: 1);
+            _crossfade.CancelPending();
+            _pendingCoverInfo = null;
+            _pendingEntry = null;
+            return;
+        }
+
+        var decision = _crossfade.NotifyStandbyOpened(generation);
+        if (decision.Kind != CoverTransitionKind.StartCrossfade) return;
+
+        ApplyIncomingMetadata();
+        StartCrossfadeAnimation(standby, decision.Generation, boundEntry);
+    }
+
+    private void StandbyImage_Failed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!ReferenceEquals(sender, _watchedStandby)) return;
+        int generation = _watchedStandbyGeneration;
+        var standby = _watchedStandby;
+        DetachStandbyWatchers();
+
+        var decision = _crossfade.NotifyStandbyFailed(generation);
+        _pendingCoverInfo = null;
+        _pendingEntry = null;
+
+        if (decision.ClearLayer is { } clearSlot)
+            ClearLayer(LayerElement(clearSlot), zIndex: 1);
+        else if (standby is not null)
+            ClearLayer(standby, zIndex: 1);
+        // Existing active cover remains untouched at Opacity = 1 (zero black flash).
+    }
+
+    private void StartCrossfadeAnimation(Image standby, int generation, WallpaperGalleryEntry? boundEntry)
+    {
+        CancelActiveAnimation();
+
+        var visual = ElementCompositionPreview.GetElementVisual(standby);
+        var compositor = visual.Compositor;
+        visual.Opacity = 0f;
+
+        var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(0f, 0f);
+        fade.InsertKeyFrame(1f, 1f, GetCrossfadeEasing(compositor));
+        fade.Duration = TimeSpan.FromMilliseconds(CoverCrossfadeStateMachine.CrossfadeDurationMs);
+
+        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        TypedEventHandler<object, CompositionBatchCompletedEventArgs>? completed = null;
+        completed = (_, _) =>
+        {
+            batch.Completed -= completed;
+            if (ReferenceEquals(_activeBatch, batch))
+            {
+                _activeBatch = null;
+                _activeBatchHandler = null;
+            }
+            batch.Dispose();
+
+            if (!IsLoaded || generation != _crossfade.PendingGeneration || !ReferenceEquals(Entry, boundEntry))
+                return;
+
+            var done = _crossfade.NotifyCrossfadeCompleted(generation);
+            _pendingCoverInfo = null;
+            _pendingEntry = null;
+            if (done.Kind != CoverTransitionKind.CompleteCrossfade) return;
+
+            var active = LayerElement(done.TargetLayer);
+            var activeVisual = ElementCompositionPreview.GetElementVisual(active);
+            activeVisual.Opacity = 1f;
+            activeVisual.StopAnimation("Opacity");
+            Canvas.SetZIndex(active, 0);
+
+            if (done.ClearLayer is { } oldSlot)
+                ClearLayer(LayerElement(oldSlot), zIndex: 1);
+        };
+
+        _activeBatch = batch;
+        _activeBatchHandler = completed;
+        batch.Completed += completed;
+        visual.StartAnimation("Opacity", fade);
+        batch.End();
+    }
+
+    private void ActiveImage_Opened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(sender, _watchedActive)) return;
+        int generation = _watchedActiveGeneration;
+        DetachActiveWatchers();
+        if (generation == _crossfade.Generation)
+            PreviewPlaceholder.Visibility = Visibility.Collapsed;
+    }
+
+    private void ActiveImage_Failed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (!ReferenceEquals(sender, _watchedActive)) return;
+        int generation = _watchedActiveGeneration;
+        DetachActiveWatchers();
+        if (generation == _crossfade.Generation)
+            PreviewPlaceholder.Visibility = Visibility.Visible;
+    }
+
     internal void RefreshPreview()
     {
-        CancelPreviewLoad();
+        string? identity = BuildItemIdentity(Entry);
         string? path = Cover?.PreviewPath;
         if (_imageCache is null || _imageCache.IsPaused || string.IsNullOrWhiteSpace(path))
         {
-            PreviewImage.Source = null;
+            CancelPendingPreview();
+            _crossfade.BindItem(identity, null, hasSource: false);
+            ClearLayer(PreviewImage, zIndex: 0);
+            ClearLayer(StandbyImage, zIndex: 1);
             PreviewPlaceholder.Visibility = Visibility.Visible;
             return;
         }
+
         var thumbnail = _imageCache.GetThumbnail(path);
         if (thumbnail is not null)
         {
-            PreviewPlaceholder.Visibility = Visibility.Collapsed;
-            PreviewImage.Source = thumbnail;
+            if (_crossfade.IsSameDisplayed(identity, path))
+            {
+                // Same item & cover already displayed — keep live frame with zero flicker.
+                if (IsSourceDecoded(thumbnail))
+                    PreviewPlaceholder.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            CancelPendingPreview();
+            var decision = _crossfade.BindItem(identity, path, hasSource: true);
+            var active = LayerElement(decision.TargetLayer);
+            ShowLayerImmediate(active, thumbnail, zIndex: 0);
+            if (decision.ClearLayer is { } standbySlot)
+                ClearLayer(LayerElement(standbySlot), zIndex: 1);
+
+            if (IsSourceDecoded(thumbnail))
+            {
+                DetachActiveWatchers();
+                PreviewPlaceholder.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                PreviewPlaceholder.Visibility = Visibility.Visible;
+                WatchActiveImage(active, decision.Generation);
+            }
             return;
         }
-        PreviewImage.Source = null;
+
+        CancelPendingPreview();
+        _crossfade.BindItem(identity, null, hasSource: false);
+        ClearLayer(PreviewImage, zIndex: 0);
+        ClearLayer(StandbyImage, zIndex: 1);
         PreviewPlaceholder.Visibility = Visibility.Visible;
+
         if (Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
         {
             int generation = _previewGeneration;
             var cts = new CancellationTokenSource();
             _previewCts = cts;
-            _ = LoadAsyncPreviewAsync(path, generation, cts);
+            _ = LoadAsyncPreviewAsync(identity, path, generation, cts);
         }
     }
 
-    private async Task LoadAsyncPreviewAsync(string path, int generation, CancellationTokenSource cts)
+    private async Task LoadAsyncPreviewAsync(string? identity, string path, int generation, CancellationTokenSource cts)
     {
         try
         {
@@ -187,7 +536,11 @@ public sealed partial class WallpaperItem : UserControl
             if (!IsLoaded || generation != _previewGeneration || cts.IsCancellationRequested || _imageCache.IsPaused) return;
             if (thumbnail is not null)
             {
-                PreviewImage.Source = thumbnail;
+                var decision = _crossfade.BindItem(identity, path, hasSource: true);
+                var active = LayerElement(decision.TargetLayer);
+                ShowLayerImmediate(active, thumbnail, zIndex: 0);
+                if (decision.ClearLayer is { } standbySlot)
+                    ClearLayer(LayerElement(standbySlot), zIndex: 1);
                 PreviewPlaceholder.Visibility = Visibility.Collapsed;
             }
         }
@@ -198,9 +551,6 @@ public sealed partial class WallpaperItem : UserControl
             try { cts.Dispose(); } catch (ObjectDisposedException) { }
         }
     }
-
-    private void PreviewImage_Failed(object sender, ExceptionRoutedEventArgs e) => PreviewPlaceholder.Visibility = Visibility.Visible;
-    private void PreviewImage_Opened(object sender, RoutedEventArgs e) => PreviewPlaceholder.Visibility = Visibility.Collapsed;
 
     internal MenuFlyout CreateWallpaperMenu(WallpaperInfo wallpaper, MenuFlyoutItemBase? classificationAction,
         MenuFlyoutItem? coverAction, MenuFlyoutItem? unsubscribeAction, MenuFlyoutItem namingAction,
