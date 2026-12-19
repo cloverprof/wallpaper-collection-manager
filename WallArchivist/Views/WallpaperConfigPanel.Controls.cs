@@ -20,6 +20,7 @@ internal sealed partial class WallpaperConfigPanel
 {
     private void BuildPropertyControls()
     {
+        ResetStudioV2References();
         _sectionsHost.Children.Clear();
         _bindings.Clear();
         _conditionalBindings.Clear();
@@ -39,16 +40,18 @@ internal sealed partial class WallpaperConfigPanel
         if (playbackProps.Count > 0)
             _sectionsHost.Children.Add(BuildSectionCard(UiText.Get("播放与交互"), playbackProps));
         if (alignmentProps.Count > 0)
-            _sectionsHost.Children.Add(BuildSectionCard(UiText.Get("对齐与位置"), alignmentProps));
+            _sectionsHost.Children.Add(BuildSectionCard(UiText.Get("对齐与位置"), alignmentProps, BuildFramingStudioWidget()));
         if (colorProps.Count > 0)
-            _sectionsHost.Children.Add(BuildSectionCard(UiText.Get("主题色、调色与滤镜"), colorProps));
+            _sectionsHost.Children.Add(BuildSectionCard(UiText.Get("主题色、调色与滤镜"), colorProps, BuildColorFilterStudioWidget()));
         if (customProps.Count > 0)
             _sectionsHost.Children.Add(BuildSectionCard(UiText.Format($"壁纸自定义属性 ({customProps.Count})"), customProps));
     }
 
-    private Expander BuildSectionCard(string header, List<WallpaperPropertyDefinition> defs)
+    private Expander BuildSectionCard(string header, List<WallpaperPropertyDefinition> defs, FrameworkElement? studioHeader = null)
     {
         var panel = new StackPanel { Spacing = 8 };
+        if (studioHeader is not null)
+            panel.Children.Add(studioHeader);
         foreach (var def in defs)
         {
             var binding = CreatePropertyControl(def);
@@ -85,7 +88,8 @@ internal sealed partial class WallpaperConfigPanel
             "bool" => CreateBoolControl(def, currentVal),
             "slider" or "int" => CreateSliderControl(def, currentVal),
             "color" => CreateColorControl(def, currentVal),
-            "combo" or "combolutfilters" => CreateComboControl(def, currentVal),
+            "combo" => CreateComboControl(def, currentVal),
+            "combolutfilters" => CreateRichLutPickerControl(def, currentVal),
             "textinput" => CreateTextInputControl(def, currentVal),
             "file" or "scenetexture" => CreatePathPickerControl(def, currentVal, isDirectory: false),
             "directory" => CreatePathPickerControl(def, currentVal, isDirectory: true),
