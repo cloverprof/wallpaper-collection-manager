@@ -590,6 +590,7 @@ WallArchivist.ClassificationChecks.WallpaperThemeCacheChecks.Run(Check);
 WallArchivist.ClassificationChecks.ThemeCropperChecks.Run(Check);
 WallArchivist.ClassificationChecks.HeaderCollapseChecks.Run(Check);
 WallArchivist.ClassificationChecks.LocalVisionChecks.Run(Check);
+WallArchivist.ClassificationChecks.UiSoundChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");

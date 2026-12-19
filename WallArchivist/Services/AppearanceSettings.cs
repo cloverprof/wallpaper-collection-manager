@@ -92,10 +92,27 @@ internal sealed record AppearanceSettings
     public int Texture { get; init; } = 70;
     public bool CompactHeader { get; init; }
     public bool FillPreviews { get; init; } = true;
+    public bool UiSoundsEnabled { get; init; }
+    public string UiSoundPack { get; init; } = UiSoundPackIds.SoftGlass;
+    public double UiSoundVolume { get; init; } = 0.55;
+    public string UiSoundCustomFolder { get; init; } = "";
     internal SceneTheme Theme => SceneTheme.Find(Scene);
     internal int CacheCapacity => LowMemory ? 36 : 128;
     internal int DecodeHeight => LowMemory ? 128 : 200;
     internal bool CanRotate => RotateCovers && !LowMemory;
+    internal bool CanPlayUiSounds => UiSoundsEnabled && !LowMemory && UiSoundVolume > 0.001;
+
+    private static string NormalizeCustomSoundFolder(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        string trimmed = value.Trim();
+        if (trimmed.Length > 512) return "";
+        foreach (char c in trimmed)
+        {
+            if (char.IsControl(c)) return "";
+        }
+        return trimmed.IndexOfAny(Path.GetInvalidPathChars()) >= 0 ? "" : trimmed;
+    }
 
     internal static string? Hex(string? value)
     {
@@ -119,7 +136,10 @@ internal sealed record AppearanceSettings
         Shade = Math.Clamp(Shade, 0, 80), Pattern = Math.Clamp(Pattern, 0, 3),
         Mode = Enum.IsDefined(Mode) ? Mode : ThemePreference.FollowSystem,
         Texture = Math.Clamp(Texture, 0, 100), Accent = Hex(Accent), Background = Hex(Background), IntervalSeconds = Math.Clamp(IntervalSeconds, 5, 120),
-        ThemeCacheLimitMb = ThemeCacheLimitMb <= 0 ? 0 : Math.Clamp(ThemeCacheLimitMb, 50, 4096)
+        ThemeCacheLimitMb = ThemeCacheLimitMb <= 0 ? 0 : Math.Clamp(ThemeCacheLimitMb, 50, 4096),
+        UiSoundPack = UiSoundPackIds.Normalize(UiSoundPack),
+        UiSoundVolume = double.IsFinite(UiSoundVolume) ? Math.Clamp(Math.Round(UiSoundVolume, 3), 0d, 1d) : 0.55,
+        UiSoundCustomFolder = NormalizeCustomSoundFolder(UiSoundCustomFolder)
     };
 
     private const int MaxAppearanceBytes = 1 * 1024 * 1024;

@@ -88,6 +88,7 @@ namespace WallArchivist
                         _ = Task.Run(() =>
                         {
                             LocalVisionModels.UnloadAllSharedSessions();
+                            UiSoundService.Shared.ReleaseResourcesImmediate();
                             ReclaimMemory(compactLoh: true, trimWorkingSet: true);
                         });
                 };
@@ -470,6 +471,7 @@ namespace WallArchivist
             var themeCache = Services.GetService<WallpaperThemeCacheStore>();
             themeCache?.Dispose();
             LocalVisionModels.UnloadAllSharedSessions();
+            UiSoundService.Shared.Dispose();
         }
 
         [DllImport("kernel32.dll")]

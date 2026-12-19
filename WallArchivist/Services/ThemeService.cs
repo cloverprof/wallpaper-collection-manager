@@ -126,6 +126,7 @@ public sealed class ThemeService : IThemeService
     public ThemeService()
     {
         Persisted = Current = AppearanceSettings.Read(LocalDataPaths.ProfileDirectory);
+        UiSoundService.Shared.Configure(Current);
         Glass.Changed += GlassChanged;
         _ui.ColorValuesChanged += ColorsChanged;
         _ui.AdvancedEffectsEnabledChanged += EffectsChanged;
@@ -182,6 +183,7 @@ public sealed class ThemeService : IThemeService
     internal void Apply(AppearanceSettings settings)
     {
         Current = settings.Normalize();
+        UiSoundService.Shared.Configure(Current);
         var theme = Current.Theme;
         bool highContrast = _accessibility.HighContrast;
         Color system = _ui.GetColorValue(UIColorType.Background);

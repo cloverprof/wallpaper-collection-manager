@@ -234,11 +234,13 @@ public sealed partial class MainPage
         try
         {
             if (!ViewModel.UndoManager.TryUndo(out string description)) return;
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
             UpdateUI();
             ShowToastNotification(UiText.Get("已撤销"), description);
         }
         catch (Exception error) when (IsBatchError(error))
         {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
             ShowToastNotification(UiText.Get("撤销失败"), error.Message);
         }
     }

@@ -47,12 +47,14 @@ public sealed partial class MainPage
                         int confirmed = ViewModel.ConfirmPendingReviewsBatch(selected);
                         if (confirmed > 0)
                         {
+                            UiSoundService.Shared.Play(UiSoundCue.Confirm);
                             UpdateUI();
                             ShowToastNotification(UiText.Get("已确认待确认标签"), UiText.Format($"已按当前结果确认 {confirmed:N0} 张壁纸。"));
                         }
                     }
                     catch (Exception error) when (IsClassificationError(error) || error is InvalidOperationException)
                     {
+                        UiSoundService.Shared.Play(UiSoundCue.SoftBack);
                         ShowToastNotification(UiText.Get("确认批量通过"), error.Message);
                     }
                 };
@@ -132,6 +134,7 @@ public sealed partial class MainPage
             await editor.ShowAsync();
             if (editor.AddedToCount > 0)
             {
+                UiSoundService.Shared.Play(UiSoundCue.Confirm);
                 UpdateUI();
                 ShowToastNotification(UiText.Get("已补标签"), UiText.Format($"已为 {editor.AddedToCount:N0} 张壁纸添加标签（Ctrl+Z 可撤销）。"));
             }
@@ -145,6 +148,7 @@ public sealed partial class MainPage
         var present = ViewModel.EditableTagsInSelection(selected);
         if (present.Length == 0)
         {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
             ShowToastNotification(UiText.Get("批量移除标签"), UiText.Get("所选壁纸目前没有可移除的标签。"));
             return;
         }
@@ -188,12 +192,14 @@ public sealed partial class MainPage
             int updated = ViewModel.RemoveWallpaperTags(selected, keys);
             if (updated > 0)
             {
+                UiSoundService.Shared.Play(UiSoundCue.Confirm);
                 UpdateUI();
                 ShowToastNotification(UiText.Get("已移除标签"), UiText.Format($"已更新 {updated:N0} 张壁纸（Ctrl+Z 可撤销）。"));
             }
         }
         catch (Exception error) when (IsBatchError(error))
         {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
             ShowToastNotification(UiText.Get("批量移除标签失败"), error.Message);
         }
         finally { _batchOperationRunning = false; }
@@ -206,12 +212,14 @@ public sealed partial class MainPage
             int cleared = ViewModel.ClearWallpaperTagOverrides(selected);
             if (cleared > 0)
             {
+                UiSoundService.Shared.Play(UiSoundCue.Confirm);
                 UpdateUI();
                 ShowToastNotification(UiText.Get("已恢复自动标签"), UiText.Format($"已清除 {cleared:N0} 张壁纸的手动标签覆盖（Ctrl+Z 可撤销）。"));
             }
         }
         catch (Exception error) when (IsBatchError(error))
         {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
             ShowToastNotification(UiText.Get("清除失败"), error.Message);
         }
     }
@@ -223,6 +231,7 @@ public sealed partial class MainPage
             int updated = ViewModel.SetWallpapersR18(selected, isR18);
             if (updated > 0)
             {
+                UiSoundService.Shared.Play(UiSoundCue.Confirm);
                 UpdateUI();
                 ShowToastNotification(UiText.Get("分级已更新"),
                     isR18 ? UiText.Format($"已将 {updated:N0} 张壁纸标记为 R18（Ctrl+Z 可撤销）。")
@@ -231,6 +240,7 @@ public sealed partial class MainPage
         }
         catch (Exception error) when (IsBatchError(error))
         {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
             ShowToastNotification(UiText.Get("错误"), error.Message);
         }
     }
