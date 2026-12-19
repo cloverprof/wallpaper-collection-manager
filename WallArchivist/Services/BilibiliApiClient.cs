@@ -449,7 +449,7 @@ internal static class BilibiliWbiSigner
 
 /// <summary>
 /// Gentle, official-QR-only Bilibili Web API client with Windows DPAPI session storage,
-/// 350 ms request pacing, WBI signing, bounded cover downloads, and explicit-confirm cleanup endpoints.
+/// 200 ms request pacing, WBI signing, bounded cover downloads, and explicit-confirm cleanup endpoints.
 /// </summary>
 internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
 {
@@ -478,7 +478,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
     {
         _sessionStore = new BilibiliSessionStore(profileDirectory);
         _session = _sessionStore.Load();
-        _minRequestInterval = minRequestInterval ?? TimeSpan.FromMilliseconds(350);
+        _minRequestInterval = minRequestInterval ?? TimeSpan.FromMilliseconds(200);
 
         if (messageHandler is not null)
         {

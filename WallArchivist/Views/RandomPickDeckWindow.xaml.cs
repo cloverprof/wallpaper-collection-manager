@@ -84,9 +84,6 @@ public sealed partial class RandomPickDeckWindow : Window
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
 
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(nint hwnd);
-
     internal RandomPickDeckWindow(RandomPickDeckOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
@@ -205,14 +202,10 @@ public sealed partial class RandomPickDeckWindow : Window
         // Keep window owned by main window (non-modal so "Locate in main list" works immediately).
         _ = SetWindowLongPtr(hwnd, -8, ownerHwnd);
 
-        var display = DisplayArea.GetFromWindowId(owner.AppWindow.Id, DisplayAreaFallback.Nearest);
-        var area = display.WorkArea;
-        double scale = Math.Max(1.0, GetDpiForWindow(ownerHwnd) / 96.0);
-        int width = Math.Clamp((int)Math.Round(1160 * scale), 820, Math.Max(820, area.Width - 64));
-        int height = Math.Clamp((int)Math.Round(760 * scale), 560, Math.Max(560, area.Height - 64));
-        int x = area.X + Math.Max(0, (area.Width - width) / 2);
-        int y = area.Y + Math.Max(0, (area.Height - height) / 2);
-        AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+        WindowMaterialHelper.PositionSecondaryWindow(
+            this, owner,
+            preferredWidthDip: 1120, preferredHeightDip: 740,
+            minWidthDip: 820, minHeightDip: 560);
     }
 
     private void UpdateTitleBarCaptionColors() =>

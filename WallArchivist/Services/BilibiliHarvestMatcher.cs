@@ -572,6 +572,22 @@ internal static class BilibiliHarvestMatcher
         return queries.ToArray();
     }
 
+    public static bool IsVisualHighConfidence(IReadOnlyList<RankedCandidateResult> rankedCandidates)
+    {
+        if (rankedCandidates.Count == 0) return false;
+        var top1 = rankedCandidates[0];
+        var top2 = rankedCandidates.Count > 1 ? rankedCandidates[1] : null;
+        float bestVisual = top1.VisualScore ?? 0f;
+
+        bool passedVisualHigh = bestVisual >= HighConfidenceVisualThreshold || top1.PassedSimilarMatcher;
+        bool clearWinner = top2 is null
+            || (top1.CombinedScore - top2.CombinedScore) >= 0.06f
+            || (bestVisual - (top2.VisualScore ?? 0f)) >= 0.08f
+            || (top1.PassedSimilarMatcher && !top2.PassedSimilarMatcher);
+
+        return passedVisualHigh && clearWinner && !top1.HasTitleConflict;
+    }
+
     /// <summary>
     /// Assigns the final harvest bucket for a video given its source classification, direct IDs,
     /// fake/cloud-share assessment, top visual-ranked candidates, and local ownership check.
@@ -597,23 +613,13 @@ internal static class BilibiliHarvestMatcher
         }
 
         var top1 = rankedCandidates.Count > 0 ? rankedCandidates[0] : null;
-        var top2 = rankedCandidates.Count > 1 ? rankedCandidates[1] : null;
         float bestVisual = top1?.VisualScore ?? 0f;
 
-        if (top1 is not null)
+        if (top1 is not null && IsVisualHighConfidence(rankedCandidates))
         {
-            bool passedVisualHigh = bestVisual >= HighConfidenceVisualThreshold || top1.PassedSimilarMatcher;
-            bool clearWinner = top2 is null
-                || (top1.CombinedScore - top2.CombinedScore) >= 0.06f
-                || (bestVisual - (top2.VisualScore ?? 0f)) >= 0.08f
-                || (top1.PassedSimilarMatcher && !top2.PassedSimilarMatcher);
-
-            if (passedVisualHigh && clearWinner && !top1.HasTitleConflict)
-            {
-                return isAlreadyOwned(top1.Item)
-                    ? BilibiliHarvestBucket.AlreadyOwned
-                    : BilibiliHarvestBucket.HighConfidence;
-            }
+            return isAlreadyOwned(top1.Item)
+                ? BilibiliHarvestBucket.AlreadyOwned
+                : BilibiliHarvestBucket.HighConfidence;
         }
 
         // Fake / Cloud-only share detector: no explicit Workshop ID + cloud bait + visual score < 0.65

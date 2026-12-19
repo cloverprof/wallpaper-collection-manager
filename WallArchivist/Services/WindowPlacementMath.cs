@@ -38,4 +38,95 @@ internal static class WindowPlacementMath
         var global = new Bounds(relX + outerBounds.X, relY + outerBounds.Y, width, height);
         return (relative, global);
     }
+
+    internal static Bounds SecondaryWindow(
+        Bounds workArea,
+        Bounds? ownerBounds,
+        int preferredWidth,
+        int preferredHeight,
+        int minWidth,
+        int minHeight,
+        int cascadeX = 44,
+        int cascadeY = 36)
+    {
+        int safeWorkW = Math.Max(1, workArea.Width);
+        int safeWorkH = Math.Max(1, workArea.Height);
+        int safeMinW = Math.Clamp(minWidth, 1, safeWorkW);
+        int safeMinH = Math.Clamp(minHeight, 1, safeWorkH);
+        int maxWorkW = Math.Max(safeMinW, safeWorkW - 48);
+        int maxWorkH = Math.Max(safeMinH, safeWorkH - 48);
+
+        int width = Math.Clamp(preferredWidth, safeMinW, maxWorkW);
+        int height = Math.Clamp(preferredHeight, safeMinH, maxWorkH);
+
+        int x;
+        int y;
+        if (ownerBounds is { Width: > 0, Height: > 0 } owner)
+        {
+            // When owner is normal or maximized (not a narrow side-dock strip), cap secondary window size
+            // to ~86% of owner while keeping usable minimums so it is immediately distinguishable from MainWindow.
+            bool ownerIsDockedNarrow = owner.Width < safeMinW;
+            if (!ownerIsDockedNarrow)
+            {
+                int cappedW = Math.Max(safeMinW, (int)Math.Round(owner.Width * 0.86));
+                width = Math.Min(width, cappedW);
+            }
+            if (owner.Height >= safeMinH)
+            {
+                int cappedH = Math.Max(safeMinH, (int)Math.Round(owner.Height * 0.86));
+                height = Math.Min(height, cappedH);
+            }
+
+            if (ownerIsDockedNarrow)
+            {
+                int ownerMidX = owner.X + owner.Width / 2;
+                int workMidX = workArea.X + safeWorkW / 2;
+                int freeLeft = owner.X - workArea.X;
+                int freeRight = (workArea.X + safeWorkW) - (owner.X + owner.Width);
+                if (ownerMidX >= workMidX && freeLeft >= width + 24)
+                    x = workArea.X + (freeLeft - width) / 2;
+                else if (ownerMidX < workMidX && freeRight >= width + 24)
+                    x = owner.X + owner.Width + (freeRight - width) / 2;
+                else
+                    x = workArea.X + (safeWorkW - width) / 2;
+                y = workArea.Y + (safeWorkH - height) / 2;
+            }
+            else
+            {
+                int safeCascadeX = Math.Max(24, cascadeX);
+                int safeCascadeY = Math.Max(24, cascadeY);
+                int centerX = owner.X + (owner.Width - width) / 2;
+                int centerY = owner.Y + (owner.Height - height) / 2;
+
+                // Keep centered inside a much larger owner when >= cascade inset already peeks on top & left;
+                // otherwise cascade cleanly down-right so the owner's title bar and edges remain visible behind it.
+                x = (centerX - owner.X >= safeCascadeX) ? centerX : owner.X + safeCascadeX;
+                y = (centerY - owner.Y >= safeCascadeY) ? centerY : owner.Y + safeCascadeY;
+            }
+
+            int maxX = workArea.X + Math.Max(0, safeWorkW - width);
+            int maxY = workArea.Y + Math.Max(0, safeWorkH - height);
+            x = Math.Clamp(x, workArea.X, maxX);
+            y = Math.Clamp(y, workArea.Y, maxY);
+
+            // If workArea clamping pushed secondary back onto owner's exact origin, offset up-left instead.
+            if (x == owner.X && y == owner.Y)
+            {
+                int altX = Math.Clamp(owner.X - Math.Max(24, cascadeX), workArea.X, maxX);
+                int altY = Math.Clamp(owner.Y - Math.Max(24, cascadeY), workArea.Y, maxY);
+                if (altX != owner.X || altY != owner.Y)
+                {
+                    x = altX;
+                    y = altY;
+                }
+            }
+        }
+        else
+        {
+            x = workArea.X + Math.Max(0, (safeWorkW - width) / 2);
+            y = workArea.Y + Math.Max(0, (safeWorkH - height) / 2);
+        }
+
+        return new Bounds(x, y, width, height);
+    }
 }

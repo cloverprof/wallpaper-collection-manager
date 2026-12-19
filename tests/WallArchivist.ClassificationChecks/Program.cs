@@ -748,6 +748,45 @@ static void CheckNativePlaylists(DirectoryInfo tempProfile)
         Check(winLeftRel == new WindowPlacementMath.Bounds(120, 48, 1000, 700)
             && winLeftGlobal == new WindowPlacementMath.Bounds(-1800, -52, 1000, 700),
             "Negative-origin secondary monitor with top taskbar clamps relative to outer bounds");
+
+        // Secondary tool window placement: distinct size & offset relative to MainWindow, strictly clamped to workArea
+        var mainWork = new WindowPlacementMath.Bounds(0, 0, 1920, 1040);
+        var normalOwner = new WindowPlacementMath.Bounds(330, 100, 1260, 840);
+        var secNormal = WindowPlacementMath.SecondaryWindow(mainWork, normalOwner, 1180, 780, 920, 620);
+        Check(secNormal != normalOwner
+            && secNormal.Width <= (int)Math.Round(normalOwner.Width * 0.86) + 1
+            && secNormal.Height <= (int)Math.Round(normalOwner.Height * 0.86) + 1
+            && secNormal.X > normalOwner.X && secNormal.Y > normalOwner.Y
+            && secNormal.X + secNormal.Width <= mainWork.X + mainWork.Width
+            && secNormal.Y + secNormal.Height <= mainWork.Y + mainWork.Height,
+            "Secondary window over normal MainWindow is more compact and clearly inset so owner edges peek behind");
+
+        var smallOwner = new WindowPlacementMath.Bounds(200, 150, 940, 640);
+        var secCascade = WindowPlacementMath.SecondaryWindow(mainWork, smallOwner, 1180, 780, 920, 620);
+        Check(secCascade.X == smallOwner.X + 44 && secCascade.Y == smallOwner.Y + 36
+            && secCascade.Width == 920 && secCascade.Height == 620,
+            "Secondary window over compact MainWindow cascades (+44, +36) while keeping usable minimum dimensions");
+
+        var cornerOwner = new WindowPlacementMath.Bounds(1000, 420, 920, 620);
+        var secCorner = WindowPlacementMath.SecondaryWindow(mainWork, cornerOwner, 1180, 780, 920, 620);
+        Check(secCorner != cornerOwner
+            && secCorner.X >= mainWork.X && secCorner.Y >= mainWork.Y
+            && secCorner.X + secCorner.Width <= mainWork.X + mainWork.Width
+            && secCorner.Y + secCorner.Height <= mainWork.Y + mainWork.Height,
+            "Corner-pinned MainWindow shifts secondary window opposite direction without clipping off-screen");
+
+        var dockedOwner = new WindowPlacementMath.Bounds(1560, 0, 360, 1040);
+        var secDocked = WindowPlacementMath.SecondaryWindow(mainWork, dockedOwner, 1180, 780, 920, 620);
+        Check(secDocked.Width == 1180 && secDocked.Height == 780 && secDocked.X + secDocked.Width <= dockedOwner.X,
+            "Side-docked MainWindow places secondary tool window cleanly in the free work area beside the dock");
+
+        var negOwner = new WindowPlacementMath.Bounds(-1600, 40, 1200, 800);
+        var secNeg = WindowPlacementMath.SecondaryWindow(leftWork, negOwner, 1180, 780, 920, 620);
+        Check(secNeg != negOwner
+            && secNeg.X >= leftWork.X && secNeg.Y >= leftWork.Y
+            && secNeg.X + secNeg.Width <= leftWork.X + leftWork.Width
+            && secNeg.Y + secNeg.Height <= leftWork.Y + leftWork.Height,
+            "Negative-origin secondary monitor clamps secondary window cleanly within monitor work area");
         Check(System.Text.Json.Nodes.JsonNode.DeepEquals(config, System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(configPath + ".previous"))),
             "One-click setup preserves the pre-change Engine configuration");
         general["user"]!["overridewallpaper"] = true;
