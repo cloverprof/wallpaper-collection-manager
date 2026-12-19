@@ -111,8 +111,12 @@ internal sealed partial class WallpaperConfigPanel
 
     private void ResetStudioV2References()
     {
-        _framingCanvas?.Dispose();
-        _framingCanvas = null;
+        if (_framingCanvas is not null)
+        {
+            _framingCanvas.FramingChanged -= OnCanvasFramingChanged;
+            _framingCanvas.Dispose();
+            _framingCanvas = null;
+        }
         _framingMonitorBadgeText = null;
         _framingWallpaperBadgeText = null;
         _framingReadoutText = null;
@@ -460,8 +464,10 @@ internal sealed partial class WallpaperConfigPanel
 
         if (mode == SmartFitMode.FaceCenter)
         {
+            string expectedKey = _document.WallpaperFileKey;
             var face = await EnsureDetectedFaceAsync();
-            if (_disposed) return;
+            if (_disposed || _document is null || !string.Equals(_document.WallpaperFileKey, expectedKey, StringComparison.OrdinalIgnoreCase))
+                return;
             if (face is { } detected)
             {
                 var fit = WallpaperFramingMath.ComputeSmartFit(
@@ -513,7 +519,8 @@ internal sealed partial class WallpaperConfigPanel
         {
             var detected = await Task.Run(async () =>
             {
-                using var stream = File.OpenRead(previewPath);
+                using var stream = new FileStream(previewPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (stream.Length == 0 || stream.Length > 32 * 1024 * 1024) return (DetectedFace?)null;
                 using var ras = stream.AsRandomAccessStream();
                 var decoder = await BitmapDecoder.CreateAsync(ras);
                 uint ow = decoder.OrientedPixelWidth;
@@ -1092,7 +1099,7 @@ internal sealed partial class WallpaperConfigPanel
 
     private void PopulateLutList()
     {
-        if (_lutListHost is null) return;
+        if (_lutListHost is null || _lutBrowserDrawer?.Visibility != Visibility.Visible) return;
         _lutListHost.Children.Clear();
 
         string query = _lutSearchBox?.Text ?? "";

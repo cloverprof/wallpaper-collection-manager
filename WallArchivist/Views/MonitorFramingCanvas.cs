@@ -85,6 +85,7 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
     private double _monY;
     private double _monW = 240;
     private double _monH = 150;
+    private (double W, double H, TaskbarEdge Edge, double T, double B, double L, double R) _lastTaskbarKey;
 
     // Direct-manipulation drag state
     private bool _isDragging;
@@ -528,6 +529,11 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
     private void UpdateTaskbarOverlay(double innerW, double innerH)
     {
         var edge = _monitor.TaskbarEdge;
+        var key = (innerW, innerH, edge, _monitor.TaskbarTopFraction, _monitor.TaskbarBottomFraction,
+            _monitor.TaskbarLeftFraction, _monitor.TaskbarRightFraction);
+        if (_lastTaskbarKey == key) return;
+        _lastTaskbarKey = key;
+
         if (edge == TaskbarEdge.None)
         {
             _taskbarStrip.Visibility = Visibility.Collapsed;
