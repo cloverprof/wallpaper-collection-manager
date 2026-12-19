@@ -27,21 +27,20 @@ namespace WallArchivist
         private WallpaperUsageTracker? _usageTracker;
         private PersonalDataVaultService? _dataVault;
         private WallpaperThemeOverrideStore? _themeOverrideStore;
+        private SessionStateStore? _sessionStateStore;
         private DispatcherQueueTimer? _dockMemoryReleaseTimer;
 
         private AppInstance? _instance;
-        private WindowMode? _windowMode;
+        private SessionWindowMode? _windowMode;
         private RectInt32? _normalWindowBounds;
         private bool _windowedMaximized;
         private bool _switchingWindowMode;
         private bool _cleanedUp;
 
-        private enum WindowMode { Dock, Windowed, Fullscreen }
-
         internal event EventHandler? WindowModeChanging;
         internal event EventHandler? WindowModeChanged;
-        internal void OpenWindowedMode() => SetWindowMode(WindowMode.Windowed);
-        internal void OpenDockMode() => SetWindowMode(WindowMode.Dock);
+        internal void OpenWindowedMode() => SetWindowMode(SessionWindowMode.Windowed);
+        internal void OpenDockMode() => SetWindowMode(SessionWindowMode.Dock);
         internal bool IsDockEnabled => IsDockMode && _autoHideService?.IsRunning == true;
 
         internal void CloseDockMode()
@@ -100,7 +99,7 @@ namespace WallArchivist
             _dockMemoryReleaseTimer.Start();
         }
 
-        public void ToggleWindowMode() => SetWindowMode(IsDockMode ? WindowMode.Fullscreen : WindowMode.Dock);
+        public void ToggleWindowMode() => SetWindowMode(IsDockMode ? SessionWindowMode.Fullscreen : SessionWindowMode.Dock);
 
         /// <summary>
         /// Gets the current <see cref="App"/> instance in use
@@ -116,7 +115,7 @@ namespace WallArchivist
         /// Gets the main window instance
         /// </summary>
         public Window MainWindow => window;
-        internal bool IsDockMode => _windowMode is null or WindowMode.Dock;
+        internal bool IsDockMode => _windowMode is null or SessionWindowMode.Dock;
         internal static string DefaultIcon(string extension) =>
             Path.Combine(AppContext.BaseDirectory, "Assets", "Icons", "WallArchivist" + extension);
         internal static string AppIconPath { get; private set; } = DefaultIcon(".ico");
@@ -184,6 +183,7 @@ namespace WallArchivist
             services.AddSingleton<WallpaperThemeCacheStore>();
             services.AddSingleton<WallpaperUsageTracker>();
             services.AddSingleton<PersonalDataVaultService>();
+            services.AddSingleton<SessionStateStore>();
             services.AddSingleton<IThemeService, ThemeService>();
             services.AddSingleton<IFavoritesService, FavoritesService>();
             services.AddSingleton<ITrayIconService, TrayIconService>();
@@ -224,11 +224,18 @@ namespace WallArchivist
 
             _autoHideService = Services.GetRequiredService<IAutoHideService>();
             _trayIconService = Services.GetRequiredService<ITrayIconService>();
+            _sessionStateStore = Services.GetRequiredService<SessionStateStore>();
             _trayIconService.Initialize(window);
             InitializeUsageAndVaultHooks();
-            bool windowed = args.Contains("--windowed", StringComparer.OrdinalIgnoreCase);
-            bool fullscreen = args.Contains("--fullscreen", StringComparer.OrdinalIgnoreCase);
-            SetWindowMode(fullscreen ? WindowMode.Fullscreen : windowed ? WindowMode.Windowed : WindowMode.Dock, activate: false);
+
+            var savedSession = _sessionStateStore.Load();
+            if (savedSession?.WindowBounds is { IsValid: true } savedBounds)
+                _normalWindowBounds = new RectInt32(savedBounds.X, savedBounds.Y, savedBounds.Width, savedBounds.Height);
+            _windowedMaximized = savedSession?.IsMaximized == true;
+            var launchMode = SessionStateStore.ResolveLaunchWindowMode(args, savedSession);
+            SetWindowMode(launchMode, activate: false, persistChange: false);
+            if (savedSession is null)
+                _sessionStateStore.SeedInitialWindowState(launchMode, CurrentNormalBounds(), _windowedMaximized);
 
             _trayIconService.Show();
 
@@ -253,6 +260,7 @@ namespace WallArchivist
         internal void ChangeLanguage(bool english)
         {
             if (UiText.IsEnglish == english) return;
+            FlushSessionState();
             UiText.SavePreference(english);
             try
             {
@@ -260,8 +268,8 @@ namespace WallArchivist
                 if (profile.EndsWith('\\')) profile += "\\";
                 string mode = _windowMode switch
                 {
-                    WindowMode.Windowed => " --windowed",
-                    WindowMode.Fullscreen => " --fullscreen",
+                    SessionWindowMode.Windowed => " --windowed",
+                    SessionWindowMode.Fullscreen => " --fullscreen",
                     _ => ""
                 };
                 var failure = AppInstance.Restart($"--profile \"{profile}\"{mode}");
@@ -277,6 +285,7 @@ namespace WallArchivist
         private void MainWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
         {
             if (_cleanedUp) return;
+            FlushSessionState();
             args.Cancel = true;
             if (IsDockMode) ParkDock();
             else
@@ -289,43 +298,48 @@ namespace WallArchivist
         private void RedirectedActivation(object? sender, AppActivationArguments activation)
         {
             if (activation.Data is not Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs launch) return;
-            bool windowed = launch.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                .Any(arg => arg.Trim('"').Equals("--windowed", StringComparison.OrdinalIgnoreCase));
-            window.DispatcherQueue.TryEnqueue(() => SetWindowMode(windowed ? WindowMode.Windowed : WindowMode.Dock));
+            string[] redirectArgs = SessionStateStore.SplitCommandLineArgs(launch.Arguments);
+            window.DispatcherQueue.TryEnqueue(() =>
+            {
+                var targetMode = SessionStateStore.ResolveRedirectedWindowMode(
+                    redirectArgs,
+                    _windowMode ?? SessionWindowMode.Dock);
+                SetWindowMode(targetMode);
+            });
         }
 
-        private void SetWindowMode(WindowMode mode, bool activate = true)
+        private void SetWindowMode(SessionWindowMode mode, bool activate = true, bool persistChange = true)
         {
             bool changed = _windowMode != mode;
-            if (changed || mode == WindowMode.Dock)
+            if (changed || mode == SessionWindowMode.Dock)
             {
-                RememberWindowPlacement();
+                RememberWindowPlacement(scheduleSave: false);
                 if (changed) WindowModeChanging?.Invoke(this, EventArgs.Empty);
                 _switchingWindowMode = true;
                 try
                 {
                     _autoHideService?.Stop();
-                    if (_windowMode == WindowMode.Windowed && mode != WindowMode.Windowed && window.ExtendsContentIntoTitleBar)
+                    if (_windowMode == SessionWindowMode.Windowed && mode != SessionWindowMode.Windowed && window.ExtendsContentIntoTitleBar)
                     {
                         window.SetTitleBar(null);
                         window.ExtendsContentIntoTitleBar = false;
                         window.AppWindow.TitleBar.ResetToDefault();
                     }
-                    if (_windowMode == WindowMode.Dock && mode != WindowMode.Dock) WindowChrome.SetFrameless(window, false);
-                    if (mode != WindowMode.Dock && _windowMode == WindowMode.Dock
+                    if (_windowMode == SessionWindowMode.Dock && mode != SessionWindowMode.Dock) WindowChrome.SetFrameless(window, false);
+                    if (mode != SessionWindowMode.Dock && _windowMode == SessionWindowMode.Dock
                         && window.AppWindow.Presenter is OverlappedPresenter dockPresenter)
                         dockPresenter.IsAlwaysOnTop = false;
                     switch (mode)
                     {
-                        case WindowMode.Dock:
+                        case SessionWindowMode.Dock:
                             ConfigureWindowAsDock();
                             _autoHideService?.Initialize(window, SetDockPreviewsPaused);
                             _autoHideService?.Start();
                             break;
-                        case WindowMode.Windowed:
+                        case SessionWindowMode.Windowed:
                             ConfigureWindowAsWindowed();
                             break;
-                        case WindowMode.Fullscreen:
+                        case SessionWindowMode.Fullscreen:
                             window.AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
                             window.AppWindow.IsShownInSwitchers = false;
                             window.Title = UiText.Format($"{AppIdentity.Name} · 全屏模式");
@@ -334,7 +348,12 @@ namespace WallArchivist
                     _windowMode = mode;
                 }
                 finally { _switchingWindowMode = false; }
-                if (changed) WindowModeChanged?.Invoke(this, EventArgs.Empty);
+                if (changed)
+                {
+                    if (persistChange)
+                        _sessionStateStore?.UpdateWindowState(mode, CurrentNormalBounds(), _windowedMaximized, immediate: true);
+                    WindowModeChanged?.Invoke(this, EventArgs.Empty);
+                }
             }
             if (!activate) return;
             SetDockPreviewsPaused(false);
@@ -361,20 +380,52 @@ namespace WallArchivist
                     SetDockPreviewsPaused(inactive);
             }
             if (!_switchingWindowMode && (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange))
-                RememberWindowPlacement();
+                RememberWindowPlacement(scheduleSave: true);
         }
 
-        private void RememberWindowPlacement()
+        private SessionWindowBounds? CurrentNormalBounds() =>
+            _normalWindowBounds is { } b ? new SessionWindowBounds(b.X, b.Y, b.Width, b.Height) : null;
+
+        private void RememberWindowPlacement(bool scheduleSave = false)
         {
-            var appWindow = window.AppWindow;
-            if (_windowMode != WindowMode.Windowed || appWindow.Presenter is not OverlappedPresenter presenter
+            if (_cleanedUp) return;
+            AppWindow? appWindow;
+            try { appWindow = window?.AppWindow; }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException) { return; }
+            if (appWindow is null || _windowMode != SessionWindowMode.Windowed
+                || appWindow.Presenter is not OverlappedPresenter presenter
                 || presenter.State == OverlappedPresenterState.Minimized)
                 return;
-            _windowedMaximized = presenter.State == OverlappedPresenterState.Maximized;
-            if (_windowedMaximized) return;
-            var position = appWindow.Position;
-            var size = appWindow.Size;
-            _normalWindowBounds = new RectInt32(position.X, position.Y, size.Width, size.Height);
+            bool nextMaximized = presenter.State == OverlappedPresenterState.Maximized;
+            _windowedMaximized = nextMaximized;
+            if (!nextMaximized)
+            {
+                var position = appWindow.Position;
+                var size = appWindow.Size;
+                var candidate = new SessionWindowBounds(position.X, position.Y, size.Width, size.Height);
+                if (candidate.IsValid)
+                    _normalWindowBounds = new RectInt32(position.X, position.Y, size.Width, size.Height);
+            }
+            if (scheduleSave)
+                _sessionStateStore?.UpdateWindowState(SessionWindowMode.Windowed, CurrentNormalBounds(), _windowedMaximized, immediate: false);
+        }
+
+        internal void FlushSessionState()
+        {
+            if (_sessionStateStore is null) return;
+            try
+            {
+                RememberWindowPlacement(scheduleSave: false);
+                if (window?.Content is Frame { Content: MainPage page })
+                    page.CaptureSessionStateImmediate();
+                if (_windowMode is { } mode)
+                    _sessionStateStore.UpdateWindowState(mode, CurrentNormalBounds(), _windowedMaximized, immediate: false);
+                _sessionStateStore.Flush();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"FlushSessionState skipped: {ex.Message}");
+            }
         }
 
         private double WindowScale()
@@ -413,10 +464,10 @@ namespace WallArchivist
             var screen = area.WorkArea;
             var origin = area.OuterBounds;
             double scale = WindowScale();
-            var (relative, global) = WindowPlacementMath.Windowed(
+            var (relative, global) = SessionStateStore.ClampWindowBounds(
+                CurrentNormalBounds(),
                 new(screen.X, screen.Y, screen.Width, screen.Height),
                 new(origin.X, origin.Y, origin.Width, origin.Height),
-                _normalWindowBounds is { } b ? new WindowPlacementMath.Bounds(b.X, b.Y, b.Width, b.Height) : null,
                 (int)Math.Round(1176 * scale),
                 (int)Math.Round(816 * scale));
             window.AppWindow.SetPresenter(AppWindowPresenterKind.Default);
@@ -451,7 +502,9 @@ namespace WallArchivist
         public void Cleanup()
         {
             if (_cleanedUp) return;
+            FlushSessionState();
             _cleanedUp = true;
+            _sessionStateStore?.Dispose();
             window.AppWindow.Changed -= AppWindowChanged;
             if (_instance is { IsCurrent: true })
             {
@@ -469,7 +522,7 @@ namespace WallArchivist
                 page.ShutdownWallpaperConfigWindow();
                 page.ShutdownRandomDeckWindow();
             }
-            if (_windowMode == WindowMode.Dock) WindowChrome.SetFrameless(window, false);
+            if (_windowMode == SessionWindowMode.Dock) WindowChrome.SetFrameless(window, false);
             _trayIconService?.Dispose();
 
             // 修复：ThemeService 实现了 IDisposable（订阅了 UISettings.ColorValuesChanged），

@@ -127,6 +127,7 @@ public sealed class PersonalDataVaultService : IDisposable
         "classification.community.meta.json",
         WallpaperThemeOverrideStore.FileName,    // wallpaper-theme-overrides.json
         AppearanceSettings.FileName,             // appearance.json
+        SessionStateStore.FileName,              // session-state.json
         WallpaperSetStore.FileName,              // wallpaper-sets.json
         "saved-views.json",
         "wallpaper-config.json",
@@ -832,6 +833,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 "metadata.json" or "categories.json" or "classification.history.json" or "classification.workshop.json" =>
                     MergeJsonObjectUnion(localBytes, importedBytes),
                 "appearance.json" => MergeAppearanceJson(localBytes, importedBytes),
+                "session-state.json" => MergeSessionStateJson(localBytes, importedBytes),
                 _ => localBytes.Length > 0 ? localBytes : importedBytes
             };
         }
@@ -1195,6 +1197,17 @@ public sealed class PersonalDataVaultService : IDisposable
             UiSoundCustomFolder = string.IsNullOrWhiteSpace(local.UiSoundCustomFolder) ? imported.UiSoundCustomFolder : local.UiSoundCustomFolder
         };
         return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged.Normalize(), ClassificationRules.JsonOptions));
+    }
+
+    private static byte[] MergeSessionStateJson(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonSerializer.Deserialize<SessionState>(localBytes, SessionStateStore.JsonOptions);
+        if (local is { SchemaVersion: SessionState.CurrentSchemaVersion })
+            return localBytes;
+        var imported = JsonSerializer.Deserialize<SessionState>(importedBytes, SessionStateStore.JsonOptions);
+        if (imported is { SchemaVersion: SessionState.CurrentSchemaVersion })
+            return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(imported.Normalize(), SessionStateStore.JsonOptions));
+        return localBytes.Length > 0 ? localBytes : importedBytes;
     }
 
     private static DateTimeOffset TryReadTimestamp(JsonNode? node)
