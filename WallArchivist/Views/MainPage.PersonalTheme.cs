@@ -421,7 +421,7 @@ public sealed partial class MainPage
                         picker.FileTypeFilter.Add(ext);
                     InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
                     if (await picker.PickSingleFileAsync() is not { } file) return;
-                    imported = await ThemeArtwork.ImportAsync(file.Path);
+                    imported = await ThemeArtwork.ImportAsync(file.Path, Current.SmartFaceFraming);
                 }
                 else
                 {
@@ -455,7 +455,7 @@ public sealed partial class MainPage
                         _notice.Foreground = ThemeService.Brush("PrimaryBrush");
                         _notice.Visibility = Visibility.Visible;
                         var service = (IWallpaperService?)App.Current.Services.GetService(typeof(IWallpaperService));
-                        imported = await WallpaperFrameSource.ReadAsync(item, percent, service?.GetWallpaperEnginePath());
+                        imported = await WallpaperFrameSource.ReadAsync(item, percent, service?.GetWallpaperEnginePath(), Current.SmartFaceFraming);
                         _notice.Visibility = Visibility.Collapsed;
                     }
                 }

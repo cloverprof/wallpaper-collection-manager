@@ -16,7 +16,7 @@ internal static class WallpaperFrameSource
     private const string PopoutClass = "WPEOverlappedWallpaper";
 
     // Never pass the catalog thumbnail to the decoder, even if a project is offline.
-    internal static async Task<ThemeArtwork> ReadAsync(WallpaperInfo item, int percent, string? engine)
+    internal static async Task<ThemeArtwork> ReadAsync(WallpaperInfo item, int percent, string? engine, bool smartFaceFraming = true)
     {
         string project = Path.GetFullPath(item.ProjectJsonPath ?? throw new InvalidDataException());
         string folder = Path.GetDirectoryName(project)!;
@@ -33,7 +33,7 @@ internal static class WallpaperFrameSource
 
         string ext = Path.GetExtension(source).ToLowerInvariant();
         if (type == "image" && ext is ".bmp" or ".png" or ".jpg" or ".jpeg" or ".webp")
-            return await ThemeArtwork.ImportAsync(source);
+            return await ThemeArtwork.ImportAsync(source, smartFaceFraming);
         if (type == "video" && ext is ".mp4" or ".webm" or ".mkv" or ".avi" or ".mov" or ".wmv")
         {
             try
@@ -47,7 +47,7 @@ internal static class WallpaperFrameSource
                 int width = (int)Math.Round(properties.Width * scale), height = (int)Math.Round(properties.Height * scale);
                 if (width < 1 || height < 1) throw new InvalidDataException();
                 using var stream = await movie.GetThumbnailAsync(at, width, height, VideoFramePrecision.NearestFrame);
-                return await ThemeArtwork.DecodeAsync(stream);
+                return await ThemeArtwork.DecodeAsync(stream, smartFaceFraming);
             }
             catch (Exception e) when (engine is not null && e is COMException or NotSupportedException or InvalidOperationException)
             {
@@ -58,7 +58,7 @@ internal static class WallpaperFrameSource
             throw new NotSupportedException();
         if (string.IsNullOrWhiteSpace(engine) || !File.Exists(engine)) throw new FileNotFoundException();
         var frame = await Task.Run(() => RenderPopoutAsync(engine, type == "scene" && ext == ".pkg" ? source : project));
-        return (await ThemeArtwork.EncodeAsync(frame)) with { FromEngine = true };
+        return (await ThemeArtwork.EncodeAsync(frame, smartFaceFraming)) with { FromEngine = true };
     }
 
     // The engine renders the actual scene (including its foreground layers) into a named

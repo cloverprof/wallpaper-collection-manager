@@ -1,0 +1,733 @@
+using System.Globalization;
+using System.Numerics;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+using Windows.UI;
+
+namespace WallArchivist.Views;
+
+public sealed partial class MainPage
+{
+    [Flags]
+    private enum HeaderFocusRegion
+    {
+        None = 0,
+        CategoryBar = 1,
+        Context = 2,
+        Filter = 4
+    }
+
+    /// <summary>What the collapsed active-context pill opens when clicked.</summary>
+    private enum CompactContextTarget
+    {
+        Search,
+        FolderSearch,
+        Filters,
+        Sort
+    }
+
+    // Scene bars stay dark (matching the white native caption buttons) even on light bases.
+    private static readonly Color SceneCollapsedSurfaceColor = Color.FromArgb(0xD9, 0x14, 0x18, 0x22);
+    private static readonly Color SceneCollapsedHairlineColor = Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF);
+    private static readonly Color SceneCollapsedCaptionColor = Color.FromArgb(0xFF, 0xD2, 0xD7, 0xE1);
+    private const byte CompactAccentFillAlpha = 36; // ~14 %
+
+    private readonly HeaderCollapseController _headerCollapse = new();
+    private ScrollViewer? _attachedWallpaperScrollViewer;
+    private DispatcherTimer? _headerCollapseLockoutTimer;
+    private double _lastExpandedCategoryBarHeight = 48;
+    private double _lastExpandedContextChromeHeight = 48;
+    private double _lastExpandedFilterChromeHeight = 32;
+    private double _lastObservedScrollOffset;
+    private double _lastObservedScrollableHeight;
+    private bool _headerCollapseWired;
+    private bool _ageRatingFlyoutOpen;
+    private int _openHeaderFlyouts;
+    private bool _headerReconcileQueued;
+
+    private FontFamily? _functionalHeaderFont;
+    private FontFamily? _heroHeadingFont, _heroCaptionFont;
+    private Brush? _heroHeadingBrush, _heroCaptionBrush;
+    private SolidColorBrush? _sceneSurfaceBrush, _sceneHairlineBrush, _sceneForegroundBrush, _sceneCaptionBrush;
+    private SolidColorBrush? _translucentSurfaceBrush;
+    private Brush? _collapsedSurfaceBrush, _collapsedHairlineBrush, _collapsedForegroundBrush, _collapsedCaptionBrush;
+    private SolidColorBrush? _compactAccentFillBrush;
+    private Style? _sceneButtonStyle, _compactHeaderButtonStyle;
+    private CompactContextTarget _compactContextTarget;
+    private CompositionEasingFunction? _headerMotionEasing;
+    private bool _headerMotionTouched;
+
+    private FontFamily FunctionalHeaderFont =>
+        _functionalHeaderFont ??= new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI");
+
+    private void InitializeHeaderCollapse()
+    {
+        if (_headerCollapseWired) return;
+        _headerCollapseWired = true;
+        MastheadLeadingActions.SizeChanged += MastheadLeadingActions_SizeChanged;
+        // LostFocus bubbles, so container-level hooks also catch focus hopping TextBox -> sibling button -> out.
+        CategoryBar.LostFocus += HeaderChrome_LostFocus;
+        LibraryContextChrome.LostFocus += HeaderChrome_LostFocus;
+        LibraryFilterChrome.LostFocus += HeaderChrome_LostFocus;
+        AgeRatingFlyout.Opened += AgeRatingFlyout_Opened;
+        AgeRatingFlyout.Closed += AgeRatingFlyout_Closed;
+        ClassificationKind.DropDownOpened += ClassificationKind_DropDownChanged;
+        ClassificationKind.DropDownClosed += ClassificationKind_DropDownChanged;
+    }
+
+    private void ReleaseHeaderCollapse()
+    {
+        if (_headerCollapseLockoutTimer is not null)
+        {
+            _headerCollapseLockoutTimer.Stop();
+            _headerCollapseLockoutTimer.Tick -= HeaderCollapseLockoutTimer_Tick;
+            _headerCollapseLockoutTimer = null;
+        }
+        AttachWallpaperScrollViewer(null);
+        if (_wallpaperSetsView is not null)
+        {
+            _wallpaperSetsView.ScrollOffsetChanged -= WallpaperSetsView_ScrollOffsetChanged;
+            _wallpaperSetsView.ScrollResetRequested -= WallpaperSetsView_ScrollResetRequested;
+        }
+        _headerMotionEasing?.Dispose();
+        _headerMotionEasing = null;
+        _openHeaderFlyouts = 0;
+        _ageRatingFlyoutOpen = false;
+        _headerReconcileQueued = false;
+        if (!_headerCollapseWired) return;
+        _headerCollapseWired = false;
+        MastheadLeadingActions.SizeChanged -= MastheadLeadingActions_SizeChanged;
+        CategoryBar.LostFocus -= HeaderChrome_LostFocus;
+        LibraryContextChrome.LostFocus -= HeaderChrome_LostFocus;
+        LibraryFilterChrome.LostFocus -= HeaderChrome_LostFocus;
+        AgeRatingFlyout.Opened -= AgeRatingFlyout_Opened;
+        AgeRatingFlyout.Closed -= AgeRatingFlyout_Closed;
+        ClassificationKind.DropDownOpened -= ClassificationKind_DropDownChanged;
+        ClassificationKind.DropDownClosed -= ClassificationKind_DropDownChanged;
+    }
+
+    private void AttachWallpaperScrollViewer(ScrollViewer? scrollViewer)
+    {
+        if (ReferenceEquals(_attachedWallpaperScrollViewer, scrollViewer)) return;
+        if (_attachedWallpaperScrollViewer is not null)
+            _attachedWallpaperScrollViewer.ViewChanged -= WallpaperScrollViewer_ViewChanged;
+        _attachedWallpaperScrollViewer = scrollViewer;
+        if (_attachedWallpaperScrollViewer is not null)
+            _attachedWallpaperScrollViewer.ViewChanged += WallpaperScrollViewer_ViewChanged;
+    }
+
+    private void MastheadLeadingActions_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.PreviousSize.Width == e.NewSize.Width) return;
+        UpdateCaptionLayout();
+    }
+
+    private void AgeRatingFlyout_Opened(object? sender, object e) => _ageRatingFlyoutOpen = true;
+
+    private void AgeRatingFlyout_Closed(object? sender, object e)
+    {
+        _ageRatingFlyoutOpen = false;
+        ReconcileCollapsedChromeAfterInteraction();
+    }
+
+    private void ClassificationKind_DropDownChanged(object? sender, object e) =>
+        ReconcileCollapsedChromeAfterInteraction();
+
+    /// <summary>
+    /// Guards dynamically created flyouts anchored to header controls (e.g. the sort editor) so a
+    /// scroll-driven collapse can never hide their anchor while they are open.
+    /// </summary>
+    private void TrackHeaderAnchoredFlyout(FlyoutBase flyout)
+    {
+        flyout.Opened += HeaderAnchoredFlyout_Opened;
+        flyout.Closed += HeaderAnchoredFlyout_Closed;
+    }
+
+    private void HeaderAnchoredFlyout_Opened(object? sender, object e) => _openHeaderFlyouts++;
+
+    private void HeaderAnchoredFlyout_Closed(object? sender, object e)
+    {
+        if (sender is FlyoutBase flyout)
+        {
+            flyout.Opened -= HeaderAnchoredFlyout_Opened;
+            flyout.Closed -= HeaderAnchoredFlyout_Closed;
+        }
+        _openHeaderFlyouts = Math.Max(0, _openHeaderFlyouts - 1);
+        ReconcileCollapsedChromeAfterInteraction();
+    }
+
+    private void HeaderChrome_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (!_headerCollapse.IsCollapsed || _headerReconcileQueued) return;
+        // Defer one tick so focus moving to an adjacent button or flyout inside the same bar completes first.
+        _headerReconcileQueued = DispatcherQueue.TryEnqueue(ReconcileCollapsedChromeAfterInteraction);
+    }
+
+    /// <summary>Single visual-tree walk that reports which collapsible header region holds focus.</summary>
+    private HeaderFocusRegion GetHeaderFocusRegion()
+    {
+        if (XamlRoot is not { } root) return HeaderFocusRegion.None;
+        if (Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) is not DependencyObject focused)
+            return HeaderFocusRegion.None;
+        for (DependencyObject? current = focused; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (ReferenceEquals(current, CategoryBar)) return HeaderFocusRegion.CategoryBar;
+            if (ReferenceEquals(current, LibraryContextChrome)) return HeaderFocusRegion.Context;
+            if (ReferenceEquals(current, LibraryFilterChrome)) return HeaderFocusRegion.Filter;
+            // Gallery focus is the common case while scrolling; stop before walking to the root.
+            if (ReferenceEquals(current, WallpaperList) || ReferenceEquals(current, Workspace)) break;
+        }
+        return HeaderFocusRegion.None;
+    }
+
+    private bool KeepCategoryBarVisibleWhileCollapsed(HeaderFocusRegion region) =>
+        (region & HeaderFocusRegion.CategoryBar) != 0 || _isListening || _ageRatingFlyoutOpen || _openHeaderFlyouts > 0;
+
+    private bool KeepContextChromeVisibleWhileCollapsed(HeaderFocusRegion region) =>
+        (region & HeaderFocusRegion.Context) != 0 || ClassificationKind.IsDropDownOpen;
+
+    private static bool KeepFilterChromeVisibleWhileCollapsed(HeaderFocusRegion region) =>
+        (region & HeaderFocusRegion.Filter) != 0;
+
+    private bool HasBlockingHeaderInteraction() =>
+        _isListening || _ageRatingFlyoutOpen || _openHeaderFlyouts > 0 || ClassificationKind.IsDropDownOpen
+        || _editingAppearance || _editingSceneryShortcut;
+
+    private void ReconcileCollapsedChromeAfterInteraction()
+    {
+        _headerReconcileQueued = false;
+        if (!_headerCollapse.IsCollapsed || ViewModel is null) return;
+        var region = GetHeaderFocusRegion();
+        bool wantCategoryHidden = WallpaperSetsToggle.IsChecked == true || !KeepCategoryBarVisibleWhileCollapsed(region);
+        bool wantContextHidden = !KeepContextChromeVisibleWhileCollapsed(region);
+        bool wantFilterHidden = !KeepFilterChromeVisibleWhileCollapsed(region);
+        bool categoryWillHide = CategoryBar.Visibility == Visibility.Visible && wantCategoryHidden;
+        bool contextWillHide = LibraryContextChrome.Visibility == Visibility.Visible && wantContextHidden;
+        bool filterWillHide = LibraryFilterChrome.Visibility == Visibility.Visible && wantFilterHidden;
+        if (!categoryWillHide && !contextWillHide && !filterWillHide) return;
+
+        // Avoid folding a previously held-open bar if doing so would eliminate remaining scroll overflow.
+        double extraDelta = (categoryWillHide ? _lastExpandedCategoryBarHeight : 0)
+            + (contextWillHide ? _lastExpandedContextChromeHeight : 0)
+            + (filterWillHide && ActiveFilterStrip.Visibility == Visibility.Visible ? _lastExpandedFilterChromeHeight : 0);
+        if (_attachedWallpaperScrollViewer is { } sv
+            && sv.ScrollableHeight < extraDelta + HeaderCollapseController.DefaultExpandThreshold + 32)
+        {
+            ResetHeaderCollapse(refreshLayout: true);
+            return;
+        }
+        UpdateToolbarLayout(headerTransitionOnly: true);
+    }
+
+    private void CacheExpandedHeaderHeights()
+    {
+        if (_headerCollapse.IsCollapsed) return;
+        if (CategoryBar.Visibility == Visibility.Visible && CategoryBar.ActualHeight > 0)
+            _lastExpandedCategoryBarHeight = CategoryBar.ActualHeight;
+        if (LibraryContextChrome.Visibility == Visibility.Visible && LibraryContextChrome.ActualHeight > 0)
+            _lastExpandedContextChromeHeight = LibraryContextChrome.ActualHeight;
+        if (LibraryFilterChrome.Visibility == Visibility.Visible && ActiveFilterStrip.Visibility == Visibility.Visible && LibraryFilterChrome.ActualHeight > 0)
+            _lastExpandedFilterChromeHeight = LibraryFilterChrome.ActualHeight;
+    }
+
+    private double EstimateCollapsibleHeaderDelta()
+    {
+        double width = Workspace.ActualWidth;
+        bool dock = App.Current.IsDockMode;
+        bool small = dock || width is > 0 and < 530;
+        var themes = ThemeService.Active;
+        var prefs = themes.Current;
+        bool scene = themes.ShowScene;
+        double expandedMasthead = ComputeExpandedMastheadHeight(width, small, scene, prefs);
+        double collapsedMasthead = ComputeCollapsedMastheadHeight(small);
+        double delta = Math.Max(0, expandedMasthead - collapsedMasthead);
+
+        bool sets = WallpaperSetsToggle.IsChecked == true;
+        if (sets) return delta;
+
+        var region = GetHeaderFocusRegion();
+        if (!KeepCategoryBarVisibleWhileCollapsed(region))
+            delta += CategoryBar.Visibility == Visibility.Visible && CategoryBar.ActualHeight > 0
+                ? CategoryBar.ActualHeight : _lastExpandedCategoryBarHeight;
+
+        bool hasContextPanel = ClassificationPanel.Visibility == Visibility.Visible
+            || PendingReviewPanel.Visibility == Visibility.Visible
+            || SceneryModePanel.Visibility == Visibility.Visible;
+        if (hasContextPanel && !KeepContextChromeVisibleWhileCollapsed(region))
+            delta += LibraryContextChrome.Visibility == Visibility.Visible && LibraryContextChrome.ActualHeight > 0
+                ? LibraryContextChrome.ActualHeight : _lastExpandedContextChromeHeight;
+
+        if (ActiveFilterStrip.Visibility == Visibility.Visible && !KeepFilterChromeVisibleWhileCollapsed(region))
+            delta += LibraryFilterChrome.Visibility == Visibility.Visible && LibraryFilterChrome.ActualHeight > 0
+                ? LibraryFilterChrome.ActualHeight : _lastExpandedFilterChromeHeight;
+
+        return delta;
+    }
+
+    private static double ComputeExpandedMastheadHeight(double width, bool small, bool scene, AppearanceSettings prefs) =>
+        !scene || prefs.CompactHeader ? (small ? 62 : 78)
+        : small ? 94 : Math.Clamp(width * (prefs.Theme.Atlas == "Seasons" ? .138 : .16), 112, 196);
+
+    private static double ComputeCollapsedMastheadHeight(bool small) => small ? 42 : 48;
+
+    // ---- Collapsed presentation: surface, typography, button chrome ------------------------------
+
+    /// <summary>Resolves collapsed-bar brushes once per theme change (never on the scroll path).</summary>
+    private void RefreshCollapsedChromeBrushes()
+    {
+        var themes = ThemeService.Active;
+        if (themes.ShowScene)
+        {
+            _collapsedSurfaceBrush = _sceneSurfaceBrush ??= new SolidColorBrush(SceneCollapsedSurfaceColor);
+            _collapsedHairlineBrush = _sceneHairlineBrush ??= new SolidColorBrush(SceneCollapsedHairlineColor);
+            _collapsedForegroundBrush = _sceneForegroundBrush ??= new SolidColorBrush(Microsoft.UI.Colors.White);
+            _collapsedCaptionBrush = _sceneCaptionBrush ??= new SolidColorBrush(SceneCollapsedCaptionColor);
+        }
+        else
+        {
+            var canvas = themes.CanvasColor;
+            byte alpha = themes.Mode == ElementTheme.Light ? (byte)245 : (byte)235; // ~96 % / ~92 %
+            if (themes.Translucent)
+            {
+                _translucentSurfaceBrush ??= new SolidColorBrush();
+                _translucentSurfaceBrush.Color = Color.FromArgb(alpha, canvas.R, canvas.G, canvas.B);
+                _collapsedSurfaceBrush = _translucentSurfaceBrush;
+            }
+            else
+            {
+                _collapsedSurfaceBrush = ThemeService.Brush("BackgroundBrush");
+            }
+            _collapsedHairlineBrush = ThemeService.Brush("BorderBrush");
+            _collapsedForegroundBrush = ThemeService.Brush("TextPrimaryBrush");
+            _collapsedCaptionBrush = ThemeService.Brush("TextSecondaryBrush");
+        }
+        var accent = themes.AccentColor;
+        _compactAccentFillBrush ??= new SolidColorBrush();
+        _compactAccentFillBrush.Color = Color.FromArgb(CompactAccentFillAlpha, accent.R, accent.G, accent.B);
+    }
+
+    private void ApplyCollapsedSurface(bool collapsed, double height)
+    {
+        if (!collapsed)
+        {
+            CollapsedSurface.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (_collapsedSurfaceBrush is null) RefreshCollapsedChromeBrushes();
+        CollapsedSurface.Height = height;
+        CollapsedSurface.Background = _collapsedSurfaceBrush;
+        CollapsedSurface.BorderBrush = _collapsedHairlineBrush;
+        CollapsedSurface.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Collapsed bars use the functional UI font; the expanded hero keeps the theme's fonts.</summary>
+    private void ApplyHeaderTypography(bool collapsed)
+    {
+        if (collapsed)
+        {
+            if (_collapsedForegroundBrush is null) RefreshCollapsedChromeBrushes();
+            LibraryHeading.FontFamily = FunctionalHeaderFont;
+            LibraryCaption.FontFamily = FunctionalHeaderFont;
+            LibraryHeading.Foreground = _collapsedForegroundBrush;
+            LibraryCaption.Foreground = _collapsedCaptionBrush;
+            return;
+        }
+        if (_heroHeadingFont is not null) LibraryHeading.FontFamily = _heroHeadingFont;
+        if (_heroCaptionFont is not null) LibraryCaption.FontFamily = _heroCaptionFont;
+        if (_heroHeadingBrush is not null) LibraryHeading.Foreground = _heroHeadingBrush;
+        if (_heroCaptionBrush is not null) LibraryCaption.Foreground = _heroCaptionBrush;
+    }
+
+    /// <summary>
+    /// Expanded header buttons keep the dark glass SceneButton over artwork; collapsed bars switch to
+    /// quiet ghost buttons whose foreground follows the collapsed surface (dark scene or theme solid).
+    /// </summary>
+    private void ApplyHeaderButtonChrome(bool collapsed, bool small)
+    {
+        _sceneButtonStyle ??= (Style)Resources["SceneButton"];
+        _compactHeaderButtonStyle ??= (Style)Resources["CompactHeaderButton"];
+        if (collapsed && _collapsedForegroundBrush is null) RefreshCollapsedChromeBrushes();
+        ApplySwitchableHeaderButton(MenuButton, collapsed, small);
+        ApplySwitchableHeaderButton(AppearanceButton, collapsed, small);
+        ApplySwitchableHeaderButton(WindowModeButton, collapsed, small);
+        ApplySwitchableHeaderButton(CloseSidebarButton, collapsed, small);
+        if (!collapsed) return;
+        ApplyCompactOnlyHeaderButton(CompactBackButton, small ? 32 : 34);
+        ApplyCompactOnlyHeaderButton(CompactExpandButton, small ? 32 : 34);
+        ApplyCompactOnlyHeaderButton(CompactSearchButton, small ? 30 : 32);
+        CompactActionsDivider.Background = _collapsedHairlineBrush;
+    }
+
+    private void ApplySwitchableHeaderButton(Button button, bool collapsed, bool small)
+    {
+        var style = collapsed ? _compactHeaderButtonStyle : _sceneButtonStyle;
+        if (!ReferenceEquals(button.Style, style)) button.Style = style;
+        if (collapsed)
+        {
+            button.Foreground = _collapsedForegroundBrush;
+            if (small) button.Height = 32;
+            else button.ClearValue(FrameworkElement.HeightProperty);
+        }
+        else
+        {
+            button.ClearValue(Control.ForegroundProperty);
+            button.ClearValue(FrameworkElement.HeightProperty);
+        }
+    }
+
+    private void ApplyCompactOnlyHeaderButton(Button button, double height)
+    {
+        button.Foreground = _collapsedForegroundBrush;
+        button.Height = height;
+        button.MinWidth = height;
+    }
+
+    // ---- Active-context pill & compact back --------------------------------------------------------
+
+    /// <summary>
+    /// Keeps the collapsed bar answering "where am I / what am I viewing / how do I refine it":
+    /// one actionable pill summarising search, folder search, filter count or custom sort.
+    /// Counts come from business state, never from the chip panel.
+    /// </summary>
+    private void UpdateCompactHeaderContext()
+    {
+        if (CompactBackButton.Visibility == Visibility.Visible)
+        {
+            CompactBackButton.IsEnabled = ClassificationUp.IsEnabled;
+            string back = UiText.Get("返回上一级 · Alt+↑");
+            string path = _folderPath.Depth >= 2 ? string.Join(" › ", _folderPath.Folders.Select(folder => folder.Name)) : "";
+            ToolTipService.SetToolTip(CompactBackButton, path.Length > 0 ? back + "\n" + path : back);
+            AutomationProperties.SetName(CompactBackButton, path.Length > 0 ? back + " · " + path : back);
+        }
+        if (CompactSearchButton.Visibility != Visibility.Visible || ViewModel is null) return;
+
+        double width = Workspace.ActualWidth;
+        bool small = App.Current.IsDockMode || width is > 0 and < 530;
+        bool scenery = ViewModel.GeneralSceneryOnly;
+        string search = ViewModel.SearchText?.Trim() ?? "";
+        string folderQuery = IsShowingClassificationFolders && !_showingPendingReviews && !scenery
+            ? ClassificationFolderSearch.Text?.Trim() ?? "" : "";
+        int filters = scenery ? 0
+            : (ViewModel.AgeRatings != WallpaperRatingFilter.All ? 1 : 0)
+            + (ViewModel.MissingCharacterOnly ? 1 : 0)
+            + (ViewModel.UnclassifiedOnly ? 1 : 0)
+            + (ViewModel.WorkshopFavoriteFilter is not null ? 1 : 0)
+            + (ViewModel.ThemeCachedOnly ? 1 : 0);
+        var sortRules = ViewModel.GallerySortRules;
+        string sortText = sortRules.Count > 0 ? FormatSortSummary(sortRules) : "";
+
+        string glyph = "\uE721";
+        string text = "";
+        string extraSearch = "";
+        string filterCount = filters > 0 ? filters.ToString(CultureInfo.CurrentCulture) : "";
+        if (search.Length > 0 || folderQuery.Length > 0)
+        {
+            _compactContextTarget = search.Length > 0 ? CompactContextTarget.Search : CompactContextTarget.FolderSearch;
+            text = search.Length > 0 ? search : UiText.Format($"本层 · {folderQuery}");
+            if (search.Length > 0 && folderQuery.Length > 0) extraSearch = "+1";
+        }
+        else if (filters > 0)
+        {
+            _compactContextTarget = CompactContextTarget.Filters;
+            glyph = "\uE71C";
+            text = UiText.Get("筛选");
+        }
+        else if (sortText.Length > 0)
+        {
+            _compactContextTarget = CompactContextTarget.Sort;
+            glyph = "\uE8CB";
+            text = sortText;
+        }
+        else
+        {
+            _compactContextTarget = CompactContextTarget.Search;
+        }
+
+        bool active = search.Length > 0 || folderQuery.Length > 0 || filters > 0 || sortText.Length > 0;
+        bool showText = !small && text.Length > 0;
+        bool searchLed = _compactContextTarget is CompactContextTarget.Search or CompactContextTarget.FolderSearch;
+        // With a visible query, filters read as "· N"; icon-only (narrow) pills keep just the numbers.
+        string count = searchLed
+            ? JoinNonEmpty(extraSearch, filterCount.Length > 0 ? (showText ? "· " + filterCount : filterCount) : "")
+            : filterCount;
+
+        CompactContextIcon.Glyph = glyph;
+        CompactContextText.Text = showText ? text : "";
+        CompactContextText.Visibility = showText ? Visibility.Visible : Visibility.Collapsed;
+        CompactContextCount.Text = count;
+        CompactContextCount.Visibility = count.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        CompactSearchButton.MaxWidth = width >= 760 ? 184 : width >= 640 ? 152 : 120;
+        CompactSearchButton.Padding = showText || count.Length > 0 ? new Thickness(10, 0, 10, 0) : new Thickness(0);
+        if (active)
+        {
+            if (_compactAccentFillBrush is null) RefreshCollapsedChromeBrushes();
+            CompactSearchButton.Background = _compactAccentFillBrush;
+        }
+        else
+        {
+            CompactSearchButton.ClearValue(Control.BackgroundProperty);
+        }
+
+        string description;
+        if (!active)
+        {
+            description = UiText.Get("搜索壁纸 · Ctrl+F / Ctrl+K");
+            ToolTipService.SetToolTip(CompactSearchButton, description);
+            AutomationProperties.SetName(CompactSearchButton, description);
+            return;
+        }
+        var parts = new List<string>(4);
+        if (search.Length > 0) parts.Add(UiText.Format($"搜索：{search}"));
+        if (folderQuery.Length > 0) parts.Add(UiText.Format($"本层搜索：{folderQuery}"));
+        if (filters > 0) parts.Add(UiText.Format($"筛选 {filters} 项"));
+        if (sortText.Length > 0) parts.Add(UiText.Format($"排序：{sortText}"));
+        ToolTipService.SetToolTip(CompactSearchButton, string.Join("\n", parts));
+        AutomationProperties.SetName(CompactSearchButton, string.Join(" · ", parts));
+    }
+
+    private static string JoinNonEmpty(string first, string second) =>
+        first.Length == 0 ? second : second.Length == 0 ? first : first + " " + second;
+
+    // ---- Scroll handling (anti-jitter state machine lives in HeaderCollapseController) -----------
+
+    private void WallpaperScrollViewer_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer sv || ViewModel is null || ViewModel.IsLoading) return;
+        if (WallpaperSetsHost.Visibility == Visibility.Visible) return;
+        HandleActiveScrollChanged(sv.VerticalOffset, sv.ScrollableHeight);
+    }
+
+    private void WallpaperSetsView_ScrollOffsetChanged(double verticalOffset, double scrollableHeight)
+    {
+        if (ViewModel is null || WallpaperSetsHost.Visibility != Visibility.Visible) return;
+        HandleActiveScrollChanged(verticalOffset, scrollableHeight);
+    }
+
+    private void WallpaperSetsView_ScrollResetRequested()
+    {
+        if (WallpaperSetsHost.Visibility == Visibility.Visible)
+            ResetHeaderCollapse(refreshLayout: true);
+    }
+
+    private void HandleActiveScrollChanged(double verticalOffset, double scrollableHeight)
+    {
+        _lastObservedScrollOffset = verticalOffset;
+        _lastObservedScrollableHeight = scrollableHeight;
+        long now = Environment.TickCount64;
+
+        // Avoid VisualTree focus walks and ~15 WinRT property reads on every ViewChanged tick
+        // when the controller cannot collapse (already collapsed or still below collapse threshold).
+        bool canCollapseNow = !_headerCollapse.IsCollapsed && verticalOffset >= _headerCollapse.CollapseThreshold;
+        bool blockCollapse = canCollapseNow && HasBlockingHeaderInteraction();
+        double collapsibleDelta = canCollapseNow && !blockCollapse ? EstimateCollapsibleHeaderDelta() : 0;
+
+        var result = _headerCollapse.Evaluate(
+            verticalOffset,
+            scrollableHeight,
+            collapsibleDelta,
+            now,
+            blockCollapse);
+
+        if (result.Changed)
+        {
+            StopHeaderCollapseLockoutTimer();
+            ApplyHeaderCollapseTransition(result.IsCollapsed);
+            return;
+        }
+
+        if (result.DeferredByLockout)
+            ScheduleHeaderCollapseLockoutRecheck(_headerCollapse.LockoutRemainingMs(now));
+    }
+
+    private void ScheduleHeaderCollapseLockoutRecheck(long remainingMs)
+    {
+        if (_headerCollapseLockoutTimer is null)
+        {
+            _headerCollapseLockoutTimer = new DispatcherTimer();
+            _headerCollapseLockoutTimer.Tick += HeaderCollapseLockoutTimer_Tick;
+        }
+        _headerCollapseLockoutTimer.Stop();
+        _headerCollapseLockoutTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(16, remainingMs + 12));
+        _headerCollapseLockoutTimer.Start();
+    }
+
+    private void StopHeaderCollapseLockoutTimer()
+    {
+        if (_headerCollapseLockoutTimer is null) return;
+        _headerCollapseLockoutTimer.Stop();
+    }
+
+    private void HeaderCollapseLockoutTimer_Tick(object? sender, object e)
+    {
+        StopHeaderCollapseLockoutTimer();
+        if (ViewModel is null || ViewModel.IsLoading) return;
+        if (WallpaperSetsHost.Visibility == Visibility.Visible)
+        {
+            HandleActiveScrollChanged(_lastObservedScrollOffset, _lastObservedScrollableHeight);
+        }
+        else if (_attachedWallpaperScrollViewer is { } sv)
+        {
+            HandleActiveScrollChanged(sv.VerticalOffset, sv.ScrollableHeight);
+        }
+    }
+
+    private void ApplyHeaderCollapseTransition(bool collapsed)
+    {
+        // Single-shot layout swap; Masthead.Height is never frame-animated and the ScrollViewer is never
+        // ChangeView()-compensated, so inertia, lockout and short-content guards stay authoritative.
+        UpdateToolbarLayout(headerTransitionOnly: true);
+        if (!collapsed && ClassificationPanel.Visibility == Visibility.Visible)
+        {
+            double folderWidth = ClassificationToolbar.ActualWidth > 0 ? ClassificationToolbar.ActualWidth : Workspace.ActualWidth;
+            if (folderWidth > 0) UpdateFolderLayout(folderWidth);
+        }
+        PlayHeaderCollapseMicroMotion(collapsed);
+    }
+
+    // ---- Motion -------------------------------------------------------------------------------------
+
+    private void PlayHeaderCollapseMicroMotion(bool collapsed)
+    {
+        if (!ThemeService.Active.Animations) return;
+        _headerMotionTouched = true;
+        if (collapsed)
+        {
+            AnimateHeaderElement(MastheadTitleGrid, fromOffsetY: 3f, fromOpacity: 0.90f, durationMs: 125);
+            if (CollapsedSurface.Visibility == Visibility.Visible)
+                AnimateHeaderElement(CollapsedSurface, 0f, 0.82f, 130, translate: false);
+            if (CompactBackButton.Visibility == Visibility.Visible)
+                AnimateHeaderElement(CompactBackButton, 0f, 0.65f, 110, translate: false);
+            if (CompactSearchButton.Visibility == Visibility.Visible)
+                AnimateHeaderElement(CompactSearchButton, 0f, 0.65f, 110, translate: false);
+            AnimateHeaderElement(CompactExpandButton, 0f, 0.65f, 110, translate: false);
+            return;
+        }
+        AnimateHeaderElement(MastheadTitleGrid, fromOffsetY: -3f, fromOpacity: 0.90f, durationMs: 150);
+        if (CategoryBar.Visibility == Visibility.Visible)
+            AnimateHeaderElement(CategoryBar, -5f, 0.75f, 155);
+        if (LibraryContextChrome.Visibility == Visibility.Visible)
+            AnimateHeaderElement(LibraryContextChrome, -4f, 0.80f, 165);
+        if (LibraryFilterChrome.Visibility == Visibility.Visible && ActiveFilterStrip.Visibility == Visibility.Visible)
+            AnimateHeaderElement(LibraryFilterChrome, -3f, 0.85f, 165);
+    }
+
+    private void AnimateHeaderElement(UIElement target, float fromOffsetY, float fromOpacity, int durationMs, bool translate = true)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(target);
+        var compositor = visual.Compositor;
+        var easing = _headerMotionEasing ??= compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0f), new Vector2(0f, 1f));
+        var duration = TimeSpan.FromMilliseconds(durationMs);
+
+        var opacity = compositor.CreateScalarKeyFrameAnimation();
+        opacity.InsertKeyFrame(0f, fromOpacity);
+        opacity.InsertKeyFrame(1f, 1f, easing);
+        opacity.Duration = duration;
+        visual.StartAnimation("Opacity", opacity);
+
+        if (!translate) return;
+        ElementCompositionPreview.SetIsTranslationEnabled(target, true);
+        var offset = compositor.CreateScalarKeyFrameAnimation();
+        offset.InsertKeyFrame(0f, fromOffsetY);
+        offset.InsertKeyFrame(1f, 0f, easing);
+        offset.Duration = duration;
+        visual.StartAnimation("Translation.Y", offset);
+    }
+
+    /// <summary>
+    /// Stops any in-flight header motion and snaps visuals to their final state, e.g. when low-resource
+    /// mode, high contrast or system "animation effects off" flips mid-transition.
+    /// </summary>
+    private void StopHeaderMotion()
+    {
+        if (!_headerMotionTouched) return;
+        _headerMotionTouched = false;
+        ResetHeaderVisual(MastheadTitleGrid, translated: true);
+        ResetHeaderVisual(CategoryBar, translated: true);
+        ResetHeaderVisual(LibraryContextChrome, translated: true);
+        ResetHeaderVisual(LibraryFilterChrome, translated: true);
+        ResetHeaderVisual(CollapsedSurface, translated: false);
+        ResetHeaderVisual(CompactBackButton, translated: false);
+        ResetHeaderVisual(CompactSearchButton, translated: false);
+        ResetHeaderVisual(CompactExpandButton, translated: false);
+    }
+
+    private static void ResetHeaderVisual(UIElement target, bool translated)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(target);
+        visual.StopAnimation("Opacity");
+        visual.Opacity = 1f;
+        if (!translated) return;
+        ElementCompositionPreview.SetIsTranslationEnabled(target, true);
+        visual.StopAnimation("Translation.Y");
+        visual.Properties.InsertVector3("Translation", Vector3.Zero);
+    }
+
+    // ---- Manual expand / reset / clicks ------------------------------------------------------------
+
+    private void ExpandHeaderManually()
+    {
+        StopHeaderCollapseLockoutTimer();
+        double currentOffset = WallpaperSetsHost.Visibility == Visibility.Visible
+            ? _lastObservedScrollOffset
+            : _attachedWallpaperScrollViewer?.VerticalOffset ?? 0;
+        if (_headerCollapse.ExpandManually(currentOffset, Environment.TickCount64))
+            ApplyHeaderCollapseTransition(collapsed: false);
+    }
+
+    private void ResetHeaderCollapse(bool refreshLayout = true)
+    {
+        StopHeaderCollapseLockoutTimer();
+        _lastObservedScrollOffset = 0;
+        _lastObservedScrollableHeight = 0;
+        if (_headerCollapse.Reset() && refreshLayout)
+            UpdateToolbarLayout();
+    }
+
+    private void CompactExpandButton_Click(object sender, RoutedEventArgs e) => ExpandHeaderManually();
+
+    private void CompactSearchButton_Click(object sender, RoutedEventArgs e)
+    {
+        var target = _compactContextTarget;
+        ExpandHeaderManually();
+        switch (target)
+        {
+            case CompactContextTarget.FolderSearch:
+                FocusAfterHeaderExpand(ClassificationFolderSearch, FocusState.Programmatic);
+                break;
+            case CompactContextTarget.Filters:
+                // Keyboard focus draws the focus rect so the eye lands on the filter entry.
+                FocusAfterHeaderExpand(AgeRatingButton, FocusState.Keyboard);
+                break;
+            case CompactContextTarget.Sort:
+                // Low priority lets the freshly shown CategoryBar complete layout before anchoring the flyout.
+                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                {
+                    if (CategoryBar.Visibility == Visibility.Visible && GallerySortButton.Visibility == Visibility.Visible)
+                        GallerySortButton_Click(GallerySortButton, new RoutedEventArgs());
+                });
+                break;
+            default:
+                FocusAfterHeaderExpand(SearchBox, FocusState.Programmatic);
+                break;
+        }
+    }
+
+    private void FocusAfterHeaderExpand(Control control, FocusState state)
+    {
+        if (TryFocus()) return;
+        DispatcherQueue.TryEnqueue(() => TryFocus());
+
+        bool TryFocus()
+        {
+            if (!control.Focus(state)) return false;
+            if (control is TextBox box) box.SelectAll();
+            return true;
+        }
+    }
+}

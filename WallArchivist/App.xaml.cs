@@ -85,7 +85,11 @@ namespace WallArchivist
                 _dockMemoryReleaseTimer.Tick += (_, _) =>
                 {
                     if (_previewsPaused && !_cleanedUp)
-                        _ = Task.Run(() => ReclaimMemory(compactLoh: true, trimWorkingSet: true));
+                        _ = Task.Run(() =>
+                        {
+                            LocalVisionModels.UnloadAllSharedSessions();
+                            ReclaimMemory(compactLoh: true, trimWorkingSet: true);
+                        });
                 };
             }
             _dockMemoryReleaseTimer.Start();
@@ -465,6 +469,7 @@ namespace WallArchivist
             themeService?.Dispose();
             var themeCache = Services.GetService<WallpaperThemeCacheStore>();
             themeCache?.Dispose();
+            LocalVisionModels.UnloadAllSharedSessions();
         }
 
         [DllImport("kernel32.dll")]
