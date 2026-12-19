@@ -876,7 +876,17 @@ namespace WallArchivist.Views
                 VoiceIcon.ClearValue(IconElement.ForegroundProperty);
         }
 
-        private void CategoryBar_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateToolbarLayout();
+        private void CategoryBar_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            // Height-only changes (e.g. the bar re-appearing after a header expand) need no relayout;
+            // avoids a second full toolbar pass feeding back from every collapse transition.
+            if (e.PreviousSize.Width == e.NewSize.Width)
+            {
+                CacheExpandedHeaderHeights();
+                return;
+            }
+            UpdateToolbarLayout();
+        }
 
         private string SearchPlaceholder() => CategoryBar.ActualWidth is > 0 and < 480
             ? UiText.Get("搜索壁纸") : UiText.Get("搜索壁纸名称或标签");

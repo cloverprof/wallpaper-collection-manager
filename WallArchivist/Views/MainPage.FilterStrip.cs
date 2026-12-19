@@ -270,11 +270,8 @@ public sealed partial class MainPage
 
     private Border BuildSortChip(IReadOnlyList<GallerySortRule> rules)
     {
-        var primary = rules[0];
-        bool isRandom = primary.Field == GallerySortField.Random;
-        string arrow = isRandom ? "" : (primary.Descending ? " ↓" : " ↑");
-        string extra = rules.Count > 1 ? $" +{rules.Count - 1}" : "";
-        string sortText = $"{ShortSortFieldName(primary.Field)}{arrow}{extra}";
+        bool isRandom = rules[0].Field == GallerySortField.Random;
+        string sortText = FormatSortSummary(rules);
         string chipLabel = UiText.Format($"排序：{sortText}");
 
         var border = new Border
@@ -371,6 +368,15 @@ public sealed partial class MainPage
         row.Children.Add(close);
         border.Child = row;
         return border;
+    }
+
+    /// <summary>Short sort label shared by the expanded chip and the collapsed context pill, e.g. "大小 ↓ +1".</summary>
+    private static string FormatSortSummary(IReadOnlyList<GallerySortRule> rules)
+    {
+        var primary = rules[0];
+        string arrow = primary.Field == GallerySortField.Random ? "" : (primary.Descending ? " ↓" : " ↑");
+        string extra = rules.Count > 1 ? $" +{rules.Count - 1}" : "";
+        return $"{ShortSortFieldName(primary.Field)}{arrow}{extra}";
     }
 
     private static string FormatCompactRatings(WallpaperRatingFilter ratings)

@@ -53,6 +53,56 @@
             <Setter Property="Padding" Value="0" />
             <Setter Property="CornerRadius" Value="9" />
         </Style>
+        <!-- Quiet chrome for the collapsed sticky header: transparent at rest, a foreground-tinted
+             overlay on hover/press so the same style reads on dark scene bars and light solid bars. -->
+        <Style x:Key="CompactHeaderButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="MinWidth" Value="34" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="FocusVisualMargin" Value="-2" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="RootGrid" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="StateOverlay.Opacity" Value="0.09" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="StateOverlay.Opacity" Value="0.15" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenter.Opacity" Value="0.4" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border x:Name="StateOverlay" Background="{TemplateBinding Foreground}" Opacity="0"
+                                    CornerRadius="{TemplateBinding CornerRadius}" />
+                            <ContentPresenter x:Name="ContentPresenter" Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Padding="{TemplateBinding Padding}" Foreground="{TemplateBinding Foreground}"
+                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              AutomationProperties.AccessibilityView="Raw" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Page.Resources>
     <Page.Content>
         <Grid x:Name="MainGrid" Background="{StaticResource BackgroundBrush}" SizeChanged="Shell_SizeChanged">
@@ -253,7 +303,11 @@
                                 </RadialGradientBrush>
                             </Border.Background>
                         </Border>
-                        <Grid x:Name="Masthead" ColumnSpacing="10" Padding="22,12" Height="132">
+                        <!-- Stable backdrop for the collapsed sticky header: keeps title/caption contrast
+                             predictable over bright artwork and carries the 1 DIP separation hairline. -->
+                        <Border x:Name="CollapsedSurface" VerticalAlignment="Top" IsHitTestVisible="False"
+                                BorderThickness="0,0,0,1" Visibility="Collapsed" />
+                        <Grid x:Name="Masthead" ColumnSpacing="0" Padding="22,12" Height="132">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -265,7 +319,7 @@
                                         AutomationProperties.Name="{StaticResource Text_Navigation}" ToolTipService.ToolTip="{StaticResource Text_Navigation}">
                                     <FontIcon Glyph="&#xE700;" FontSize="16" />
                                 </Button>
-                                <Button x:Name="CompactBackButton" Style="{StaticResource SceneButton}" Visibility="Collapsed" Click="ClassificationUp_Click"
+                                <Button x:Name="CompactBackButton" Style="{StaticResource CompactHeaderButton}" Visibility="Collapsed" Click="ClassificationUp_Click"
                                         AutomationProperties.Name="{StaticResource Text_UpOneLevel}" ToolTipService.ToolTip="{StaticResource Text_GoToTheParentCategory}">
                                     <FontIcon Glyph="&#xE72B;" FontSize="15" />
                                 </Button>
@@ -284,14 +338,29 @@
                             </Grid>
                             <StackPanel x:Name="WindowActions" Grid.Column="2" VerticalAlignment="Top" Orientation="Horizontal" Spacing="6"
                                         DoubleTapped="ClassificationNavigation_DoubleTapped">
-                                <Button x:Name="CompactSearchButton" Style="{StaticResource SceneButton}" Visibility="Collapsed" Click="CompactSearchButton_Click"
+                                <!-- Active-context pill: search query / folder search / filter count / custom sort. -->
+                                <Button x:Name="CompactSearchButton" Style="{StaticResource CompactHeaderButton}" Visibility="Collapsed" Click="CompactSearchButton_Click"
+                                        Height="32" MinWidth="32" MaxWidth="184" CornerRadius="8"
                                         AutomationProperties.Name="{StaticResource Text_CompactSearch}" ToolTipService.ToolTip="{StaticResource Text_CompactSearch}">
-                                    <FontIcon Glyph="&#xE721;" FontSize="14" />
+                                    <Grid ColumnSpacing="6" VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon x:Name="CompactContextIcon" Glyph="&#xE721;" FontSize="14" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="CompactContextText" Grid.Column="1" FontSize="12" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1" Visibility="Collapsed" />
+                                        <TextBlock x:Name="CompactContextCount" Grid.Column="2" FontSize="12" FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" TextWrapping="NoWrap" Visibility="Collapsed" />
+                                    </Grid>
                                 </Button>
-                                <Button x:Name="CompactExpandButton" Style="{StaticResource SceneButton}" Visibility="Collapsed" Click="CompactExpandButton_Click"
-                                        AutomationProperties.Name="{StaticResource Text_ExpandHeader}" ToolTipService.ToolTip="{StaticResource Text_ExpandHeader}">
-                                    <FontIcon Glyph="&#xE70D;" FontSize="13" />
+                                <Button x:Name="CompactExpandButton" Style="{StaticResource CompactHeaderButton}" Visibility="Collapsed" Click="CompactExpandButton_Click"
+                                        AutomationProperties.Name="{StaticResource Text_ExpandHeader}" ToolTipService.ToolTip="{StaticResource Text_ExpandSearchFiltersAndCategories}">
+                                    <FontIcon Glyph="&#xE70D;" FontSize="15" />
                                 </Button>
+                                <Border x:Name="CompactActionsDivider" Width="1" Height="16" Margin="2,0" VerticalAlignment="Center"
+                                        IsHitTestVisible="False" Visibility="Collapsed" />
                                 <Button x:Name="AppearanceButton" Style="{StaticResource SceneButton}" Click="AppearanceButton_Click"
                                         AutomationProperties.Name="{StaticResource Text_Appearance}" ToolTipService.ToolTip="{StaticResource Text_Appearance}">
                                     <StackPanel Orientation="Horizontal" Spacing="7">
@@ -302,7 +371,7 @@
                                 <Button x:Name="WindowModeButton" Style="{StaticResource SceneButton}" Click="WindowModeButton_Click">
                                     <Grid>
                                         <FontIcon x:Name="WindowModeIcon" Glyph="&#xE8A7;" FontSize="16" />
-                                        <Path x:Name="DockGlyph" Data="M 1,1 H 17 V 15 H 1 Z M 11,1 V 15" Stroke="White" StrokeThickness="1.4" StrokeLineJoin="Round" />
+                                        <Path x:Name="DockGlyph" Data="M 1,1 H 17 V 15 H 1 Z M 11,1 V 15" Stroke="{Binding Foreground, ElementName=WindowModeButton}" StrokeThickness="1.4" StrokeLineJoin="Round" />
                                     </Grid>
                                 </Button>
                                 <Button x:Name="CloseSidebarButton" Style="{StaticResource SceneButton}" Click="CloseSidebar_Click" Visibility="Collapsed"

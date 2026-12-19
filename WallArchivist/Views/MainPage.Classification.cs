@@ -296,6 +296,9 @@ public sealed partial class MainPage
             : UiText.Format($"本层 {ViewModel.Wallpapers.Count:N0} 张壁纸") + sizeSuffix;
         _compactSummary = ViewModel.IsLoading ? UiText.Get("正在读取…")
             : UiText.Format($"{ViewModel.Wallpapers.Count:N0} 张") + sizeSuffix;
+        // Collapsed sticky header: count only; folder totals and disk size stay in the tooltip.
+        _collapsedSummary = ViewModel.IsLoading ? UiText.Get("正在读取…")
+            : UiText.Format($"{ViewModel.Wallpapers.Count:N0} 张");
         ToolTipService.SetToolTip(LibraryCaption, _folderSummary);
         if (ClassificationNoticeText.Visibility == Visibility.Collapsed && ViewModel.ClassificationNotice is { } notice)
             ShowClassificationNotice(notice);

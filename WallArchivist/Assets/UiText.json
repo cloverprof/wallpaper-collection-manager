@@ -201,7 +201,8 @@
     "Text_WallpaperConfig": "壁纸配置",
     "Text_ConfigureWallpaperSettingsDirectlyInWallArchivist": "在 WallArchivist 内直接实时配置壁纸属性、滤镜与预设",
     "Text_ExpandHeader": "展开顶部栏",
-    "Text_CompactSearch": "搜索与筛选"
+    "Text_CompactSearch": "搜索与筛选",
+    "Text_ExpandSearchFiltersAndCategories": "展开搜索、筛选与分类工具"
   },
   "English": {
     "\n\n将跳过 {0:N0} 张本地壁纸。": "\n\nLocal wallpapers to skip: {0:N0}.",
@@ -2115,6 +2116,13 @@
     "鼠标移出时自动缩成透明小块": "Auto-collapse to translucent mini-pill when pointer leaves",
     "鼠标视差": "Mouse parallax",
     "展开顶部栏": "Expand top bar",
-    "搜索与筛选": "Search and filters"
+    "搜索与筛选": "Search and filters",
+    "展开搜索、筛选与分类工具": "Expand search, filters and category tools",
+    "外观与性能 · {0}": "Appearance & performance · {0}",
+    "返回上一级 · Alt+↑": "Up one level · Alt+↑",
+    "本层 · {0}": "This level · {0}",
+    "本层搜索：{0}": "Folder search: {0}",
+    "筛选 {0} 项": "{0} active filters",
+    "搜索壁纸 · Ctrl+F / Ctrl+K": "Search wallpapers · Ctrl+F / Ctrl+K"
   }
 }
