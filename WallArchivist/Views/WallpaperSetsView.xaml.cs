@@ -59,6 +59,11 @@ public sealed partial class WallpaperSetsView : UserControl
     private bool _updatingPicker;
     private bool _syncingRatingChecks;
     private bool _busy;
+    private bool _restoringSessionState;
+    private double? _pendingRestoredScrollOffset;
+    private int _pendingScrollRestoreAttempts;
+    private bool _pendingScrollRestoreWired;
+    private bool _applyingRestoredScroll;
     private ScrollViewer? _directoryScrollViewer;
     private ScrollViewer? _pickerScrollViewer;
     private ScrollViewer? _sourceScrollViewer;
@@ -66,6 +71,12 @@ public sealed partial class WallpaperSetsView : UserControl
 
     internal event Action<double, double>? ScrollOffsetChanged;
     internal event Action? ScrollResetRequested;
+    internal event Action? SessionStateChanged;
+
+    internal Guid? CurrentFolderId => _folderId;
+    internal string CurrentSearchText => SetDirectorySearch?.Text ?? "";
+    internal int CurrentSortIndex => SetSortMode is { SelectedIndex: >= 0 } combo ? Math.Clamp(combo.SelectedIndex, 0, 3) : 0;
+    internal double CurrentScrollOffset => _directoryScrollViewer?.VerticalOffset ?? 0;
 
     internal WallpaperSetsView(MainViewModel model, Action<WallpaperInfo, FrameworkElement> applyWallpaper,
         Action<IList<MenuFlyoutItemBase>, PlaylistSelection> populatePlaylistTargets,
@@ -105,6 +116,7 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private void WallpaperSetsView_Unloaded(object sender, RoutedEventArgs e)
     {
+        CancelPendingSessionScrollRestore();
         DetachAllScrollViewers();
     }
 
@@ -152,6 +164,11 @@ public sealed partial class WallpaperSetsView : UserControl
     {
         if (sender is not ScrollViewer sv || Visibility != Visibility.Visible) return;
         if (!IsScrollViewerOnActivePage(sv)) return;
+        if (!_applyingRestoredScroll && _pendingRestoredScrollOffset is { } target && ReferenceEquals(sv, _directoryScrollViewer))
+        {
+            if (sv.VerticalOffset > 0 && Math.Abs(sv.VerticalOffset - target) > 2.0)
+                CancelPendingSessionScrollRestore();
+        }
         ScrollOffsetChanged?.Invoke(sv.VerticalOffset, sv.ScrollableHeight);
     }
 
@@ -221,6 +238,96 @@ public sealed partial class WallpaperSetsView : UserControl
         SetWallpaperPicker.ItemsSource = null;
         _library.Clear();
         _library.TrimExcess();
+    }
+
+    internal void TryRestoreSessionState(Guid? folderId, string? searchText, int sortIndex, double scrollOffset)
+    {
+        _restoringSessionState = true;
+        try
+        {
+            CancelPendingSessionScrollRestore();
+            if (!_loaded)
+            {
+                try
+                {
+                    _store.Load();
+                    _loaded = true;
+                    SetStatus(null);
+                }
+                catch (Exception error) when (IsSetError(error))
+                {
+                    SetStatus(UiText.Format($"无法读取壁纸集。{error.Message}"));
+                }
+            }
+
+            _folderId = folderId is { } id && _store.AllFolders.Any(f => f.Id == id) ? id : null;
+            _page = Page.Directory;
+            DirectoryPanel.Visibility = Visibility.Visible;
+            PickerPanel.Visibility = Visibility.Collapsed;
+            ImportSourcePanel.Visibility = Visibility.Collapsed;
+            ImportRulesPanel.Visibility = Visibility.Collapsed;
+            SetDirectorySearch.Text = searchText ?? "";
+            int maxSort = Math.Max(0, SetSortMode.Items.Count - 1);
+            SetSortMode.SelectedIndex = Math.Clamp(sortIndex, 0, maxSort);
+            RefreshNavigation();
+            RefreshLibrary();
+            EnsureScrollViewersAttached();
+            if (scrollOffset > 0)
+                BeginOneShotDirectoryScrollRestore(scrollOffset);
+        }
+        finally
+        {
+            _restoringSessionState = false;
+        }
+    }
+
+    private void BeginOneShotDirectoryScrollRestore(double offset)
+    {
+        _pendingRestoredScrollOffset = offset;
+        _pendingScrollRestoreAttempts = 0;
+        if (!_pendingScrollRestoreWired)
+        {
+            _pendingScrollRestoreWired = true;
+            SetDirectoryList.LayoutUpdated += DirectoryList_LayoutUpdatedForSessionScroll;
+        }
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, TryApplyPendingDirectoryScroll);
+    }
+
+    private void DirectoryList_LayoutUpdatedForSessionScroll(object? sender, object e) =>
+        TryApplyPendingDirectoryScroll();
+
+    private void TryApplyPendingDirectoryScroll()
+    {
+        if (_pendingRestoredScrollOffset is not { } target) return;
+        if (Visibility != Visibility.Visible || _page != Page.Directory)
+        {
+            CancelPendingSessionScrollRestore();
+            return;
+        }
+        EnsureScrollViewersAttached();
+        if (_directoryScrollViewer is not { } sv) return;
+        _pendingScrollRestoreAttempts++;
+        if (sv.ScrollableHeight <= 0 && _pendingScrollRestoreAttempts < 4)
+            return;
+
+        double clamped = SessionStateStore.ClampScrollOffset(target, sv.ScrollableHeight);
+        CancelPendingSessionScrollRestore();
+        if (clamped <= 0) return;
+
+        _applyingRestoredScroll = true;
+        try { sv.ChangeView(null, clamped, null, disableAnimation: true); }
+        finally { _applyingRestoredScroll = false; }
+    }
+
+    private void CancelPendingSessionScrollRestore()
+    {
+        _pendingRestoredScrollOffset = null;
+        _pendingScrollRestoreAttempts = 0;
+        if (_pendingScrollRestoreWired)
+        {
+            _pendingScrollRestoreWired = false;
+            SetDirectoryList.LayoutUpdated -= DirectoryList_LayoutUpdatedForSessionScroll;
+        }
     }
 
     internal void Open()
@@ -307,12 +414,18 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private void SetDirectorySearch_TextChanged(object sender, TextChangedEventArgs e)
     {
+        if (_restoringSessionState) return;
+        CancelPendingSessionScrollRestore();
         if (_page == Page.Directory) RefreshDirectory();
+        SessionStateChanged?.Invoke();
     }
 
     private void SetSortMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_restoringSessionState) return;
+        CancelPendingSessionScrollRestore();
         if (_page == Page.Directory && _loaded) RefreshDirectory();
+        SessionStateChanged?.Invoke();
     }
 
     private WallpaperInfo[] ResolvePlayableWallpapersForScope(Guid? folderId, string? query)
@@ -402,7 +515,10 @@ public sealed partial class WallpaperSetsView : UserControl
         RefreshNavigation();
         if (page == Page.Directory) RefreshDirectory();
         EnsureScrollViewersAttached();
+        CancelPendingSessionScrollRestore();
         ResetActivePageScroll();
+        if (!_restoringSessionState)
+            SessionStateChanged?.Invoke();
     }
 
     private void RefreshNavigation()

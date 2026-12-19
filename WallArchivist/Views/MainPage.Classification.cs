@@ -199,6 +199,31 @@ public sealed partial class MainPage
         ApplyClassificationFolder();
     }
 
+    internal SavedGalleryFolder[] ResolveRestorableClassificationFolders(IEnumerable<SavedGalleryFolder>? savedFolders)
+    {
+        var hidden = ViewModel.HiddenClassificationFolders.Select(h => h.Key).ToHashSet();
+        var validated = SessionStateStore.ResolveValidFolderBreadcrumbs(
+            savedFolders,
+            path => ViewModel.AllLibraryWallpapersInFolder(path).Length > 0,
+            hidden);
+
+        if (validated.Length == 0 || ViewModel.CurrentClassificationIndex is not { } index)
+            return validated;
+
+        // Refresh breadcrumb display names in case a work or character was renamed since last session.
+        var refreshed = new SavedGalleryFolder[validated.Length];
+        var tagNames = index.EditableTags().ToDictionary(tag => tag.Key, tag => tag.NameInWork ?? tag.Name);
+        for (int i = 0; i < validated.Length; i++)
+        {
+            var folder = validated[i];
+            string displayName = tagNames.TryGetValue(folder.Key, out var liveName) && !string.IsNullOrWhiteSpace(liveName)
+                ? liveName
+                : folder.Name;
+            refreshed[i] = new SavedGalleryFolder(folder.Key, displayName);
+        }
+        return refreshed;
+    }
+
     private void ApplyClassificationFolder()
     {
         _showFolderWallpapers = false;

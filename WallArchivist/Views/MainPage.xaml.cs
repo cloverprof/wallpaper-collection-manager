@@ -79,11 +79,14 @@ namespace WallArchivist.Views
             InitializeUiSoundHooks();
             InitializeRandomDeckHooks();
             InitializeRailHints();
+            InitializeSessionPersistence();
             UpdateClassificationNavigation();
         }
 
         private void MainPage_Unloaded(object sender, RoutedEventArgs e)
         {
+            CaptureSessionStateImmediate();
+            ReleaseSessionPersistence();
             StopInertia();
             StopSilenceTimer();
             _searchDebounceTimer?.Stop();
@@ -149,6 +152,7 @@ namespace WallArchivist.Views
             {
                 _wallpaperScrollViewer = FindScrollViewer(WallpaperList);
                 AttachWallpaperScrollViewer(_wallpaperScrollViewer);
+                AttachSessionScrollViewer(_wallpaperScrollViewer);
                 RecalculateGalleryColumns(WallpaperList.ActualWidth);
             };
             _wallpaperList.PointerCanceled += GridView_PointerCanceled;
@@ -172,8 +176,7 @@ namespace WallArchivist.Views
                 StartFollowingWallpaper();
 
                 await ViewModel.LoadWallpapersAsync();
-                _folderPath.RestoreGroupings(ViewModel.ClassificationFolderGroupings);
-                SetClassificationPanelOpen(true);
+                RestoreSessionAfterLibraryLoad();
                 RefreshPinnedSavedViews(force: true);
 
                 // Show non-blocking welcome banner immediately without waiting for network checks.
@@ -268,6 +271,7 @@ namespace WallArchivist.Views
             if (WallpaperList.ItemsPanelRoot is not ItemsWrapGrid panel || width <= 0) return;
             _wallpaperScrollViewer ??= FindScrollViewer(WallpaperList);
             AttachWallpaperScrollViewer(_wallpaperScrollViewer);
+            AttachSessionScrollViewer(_wallpaperScrollViewer);
             double available = width - WallpaperList.Padding.Left - WallpaperList.Padding.Right - GalleryScrollbarWidth;
             if (available <= 0) return;
             bool compact = width < 465;
@@ -415,6 +419,7 @@ namespace WallArchivist.Views
 
             if (resetScroll)
             {
+                CancelPendingSessionScrollRestore();
                 StopInertia();
                 if (_wallpaperScrollViewer is { VerticalOffset: > 0 } sv)
                     sv.ChangeView(null, 0, null, disableAnimation: true);
@@ -425,6 +430,7 @@ namespace WallArchivist.Views
                 ResetHeaderCollapse(refreshLayout: true);
             }
             if (WallpaperSetsHost.Visibility == Visibility.Visible) _wallpaperSetsView?.RefreshLibrary();
+            if (!ViewModel.IsLoading) ScheduleSessionWorkspaceSave();
         }
 
         private async void WallpaperList_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
@@ -526,6 +532,7 @@ namespace WallArchivist.Views
         {
             try
             {
+                CancelPendingSessionScrollRestore();
                 // 停止惯性（如果正在运行）
                 StopInertia();
 
@@ -967,6 +974,8 @@ namespace WallArchivist.Views
                         onStartSetSlideshow: StartTemporarySlideshowFromWallpaperSet);
                     _wallpaperSetsView.ScrollOffsetChanged += WallpaperSetsView_ScrollOffsetChanged;
                     _wallpaperSetsView.ScrollResetRequested += WallpaperSetsView_ScrollResetRequested;
+                    _wallpaperSetsView.SessionStateChanged += OnWallpaperSetsSessionChanged;
+                    _wallpaperSetsView.ScrollOffsetChanged += OnWallpaperSetsScrollChanged;
                 }
                 WallpaperSetsHost.Child ??= _wallpaperSetsView;
                 _wallpaperSetsView.Open();
@@ -977,6 +986,7 @@ namespace WallArchivist.Views
             }
             ResetHeaderCollapse(refreshLayout: false);
             UpdateToolbarLayout();
+            ScheduleSessionWorkspaceSave();
         }
 
         private void CloseSidebar_Click(object sender, RoutedEventArgs e) => App.Current.CloseDockMode();
