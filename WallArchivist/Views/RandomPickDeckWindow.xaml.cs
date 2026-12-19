@@ -124,8 +124,11 @@ public sealed partial class RandomPickDeckWindow : Window
     {
         if (_isClosed) return;
         _mainFilterPool = mainFilterPool;
+        _mainIsFiltered = isFiltered;
         _scopeLabel = scopeLabel;
-        _isFiltered = isFiltered;
+        _isFiltered = _poolFilter.BaseMode == DeckPoolBaseMode.CurrentMainFilter
+            ? _mainIsFiltered
+            : _poolFilter.BaseMode == DeckPoolBaseMode.CustomPool && _poolFilter.HasAnyCustomSelection;
         RebuildPoolCatalog();
         _currentPool = ResolveActivePool();
         UpdateScopeBadge();
@@ -165,6 +168,7 @@ public sealed partial class RandomPickDeckWindow : Window
     private IReadOnlyList<WallpaperInfo> _mainFilterPool = [];
     private IReadOnlyList<WallpaperInfo> _currentPool = [];
     private string _scopeLabel = "";
+    private bool _mainIsFiltered;
     private bool _isFiltered;
 
     private void ConfigureWindowChrome()
@@ -173,6 +177,7 @@ public sealed partial class RandomPickDeckWindow : Window
         _mainFilterPool = _options.MainFilterPool;
         _currentPool = _options.MainFilterPool;
         _scopeLabel = _options.ScopeLabel;
+        _mainIsFiltered = _options.IsFiltered;
         _isFiltered = _options.IsFiltered;
 
         try { SystemBackdrop = new DesktopAcrylicBackdrop(); }
@@ -271,7 +276,7 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private void UpdateScopeBadge()
     {
-        int uniqueCount = RandomPickDeckService.DeduplicatePool(_currentPool).Count;
+        int uniqueCount = _currentPool.Count;
         ScopeBadgeText.Text = _poolFilter.BaseMode == DeckPoolBaseMode.CustomPool && _poolFilter.HasAnyCustomSelection
             ? UiText.Format($"自定义卡池 ({_poolFilter.TotalSelectedCount}) · {uniqueCount:N0} 张")
             : _isFiltered

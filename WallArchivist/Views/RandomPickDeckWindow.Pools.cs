@@ -142,7 +142,7 @@ public sealed partial class RandomPickDeckWindow
 
     private List<WallpaperInfo> ResolveActivePool()
     {
-        var mainPool = _options.MainFilterPool;
+        var mainPool = _mainFilterPool;
         if (_poolFilter.BaseMode == DeckPoolBaseMode.CurrentMainFilter)
             return RandomPickDeckService.DeduplicatePool(mainPool);
 
@@ -382,7 +382,7 @@ public sealed partial class RandomPickDeckWindow
         var nextPool = ResolveActivePool();
         _currentPool = nextPool;
         _isFiltered = _poolFilter.BaseMode == DeckPoolBaseMode.CurrentMainFilter
-            ? _options.IsFiltered
+            ? _mainIsFiltered
             : _poolFilter.BaseMode == DeckPoolBaseMode.CustomPool && _poolFilter.HasAnyCustomSelection;
 
         UpdateScopeBadge();
@@ -457,8 +457,7 @@ public sealed partial class RandomPickDeckWindow
 
         if (_poolMatchCountText is not null)
         {
-            int count = RandomPickDeckService.DeduplicatePool(_currentPool).Count;
-            _poolMatchCountText.Text = UiText.Format($"命中 {count:N0} 张壁纸");
+            _poolMatchCountText.Text = UiText.Format($"命中 {_currentPool.Count:N0} 张壁纸");
         }
 
         if (_poolClearButton is not null)

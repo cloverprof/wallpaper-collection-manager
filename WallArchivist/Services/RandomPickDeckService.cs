@@ -1053,7 +1053,8 @@ internal sealed class RandomPickDeckPoolFilter
             {
                 for (int g = 0; g < groups.Count; g++)
                 {
-                    if (!string.IsNullOrWhiteSpace(groups[g]) && SelectedGroups.Contains(groups[g]))
+                    string name = groups[g]?.Trim() ?? "";
+                    if (name.Length > 0 && SelectedGroups.Contains(name))
                     {
                         hit = true;
                         break;
@@ -1135,17 +1136,22 @@ internal sealed class RandomPickDeckPoolFilter
         var libraryIdentities = wallpaperSets is { Count: > 0 }
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             : null;
+        var seenWork = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenChar = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool needIdentity = libraryIdentities is not null || visualStyles is { Count: > 0 };
 
         for (int i = 0; i < library.Count; i++)
         {
             var wp = library[i];
-            if (libraryIdentities is not null && ClassificationFolderCover.IdentityOf(wp) is { Length: > 0 } idKey)
-                libraryIdentities.Add(idKey);
+            string? identity = needIdentity ? ClassificationFolderCover.IdentityOf(wp) : null;
+            if (libraryIdentities is not null && identity is { Length: > 0 })
+                libraryIdentities.Add(identity);
 
             if (classificationIndex is not null && wp.ProjectJsonPath is { Length: > 0 } path)
             {
-                var seenWork = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var seenChar = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                seenWork.Clear();
+                seenChar.Clear();
                 foreach (var tag in classificationIndex.GetTags(path))
                 {
                     if (tag.Key.Kind == FacetKind.Work && tag.Key.Id.Length > 0 && seenWork.Add(tag.Key.Id))
@@ -1165,7 +1171,7 @@ internal sealed class RandomPickDeckPoolFilter
 
             if (wp.Groups is { Count: > 0 } groups)
             {
-                var seenGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                seenGroups.Clear();
                 for (int g = 0; g < groups.Count; g++)
                 {
                     string name = groups[g]?.Trim() ?? "";
@@ -1175,8 +1181,8 @@ internal sealed class RandomPickDeckPoolFilter
             }
 
             if (visualStyles is { Count: > 0 }
-                && ClassificationFolderCover.IdentityOf(wp) is { Length: > 0 } visualKey
-                && visualStyles.TryGetValue(visualKey, out var entry))
+                && identity is { Length: > 0 }
+                && visualStyles.TryGetValue(identity, out var entry))
             {
                 visualMatched++;
                 IncrementAll(toneCounts, entry.ColorTones);
