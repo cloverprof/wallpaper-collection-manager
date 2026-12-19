@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO;
+using System.Numerics;
 using System.Text.Json;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
@@ -553,9 +554,19 @@ internal sealed class LocalVisualClassifier : IDisposable
 
     private static float Dot(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {
-        float sum = 0f;
         int len = Math.Min(a.Length, b.Length);
-        for (int i = 0; i < len; i++)
+        int i = 0;
+        float sum = 0f;
+        int simdWidth = Vector<float>.Count;
+        if (Vector.IsHardwareAccelerated && len >= simdWidth)
+        {
+            var acc = Vector<float>.Zero;
+            int limit = len - simdWidth;
+            for (; i <= limit; i += simdWidth)
+                acc += new Vector<float>(a.Slice(i, simdWidth)) * new Vector<float>(b.Slice(i, simdWidth));
+            sum = Vector.Sum(acc);
+        }
+        for (; i < len; i++)
             sum += a[i] * b[i];
         return sum;
     }

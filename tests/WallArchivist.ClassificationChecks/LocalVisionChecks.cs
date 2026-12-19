@@ -173,6 +173,11 @@ internal static class LocalVisionChecks
         check(!lazy.IsLoaded && lazy.UnloadCount == 2,
             "LazyOnnxSession auto-unloads after idle timeout");
 
+        // Post-dispose UnloadNow (e.g., queued idle timer callback or shutdown) must never throw ObjectDisposedException.
+        lazy.Dispose();
+        lazy.UnloadNow();
+        check(!lazy.TryExecute(_ => true, out _), "Disposed LazyOnnxSession ignores UnloadNow and rejects TryExecute cleanly");
+
         // Real CPU inference smoke test for both face detector & visual classifier + immediate unload.
         byte[] synthetic = CreateSyntheticLandscapeBgra(256, 144);
         using var faceDetector = new LocalFaceDetector(modelsDir, TimeSpan.FromMilliseconds(200));

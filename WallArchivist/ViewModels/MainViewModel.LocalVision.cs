@@ -148,10 +148,10 @@ public partial class MainViewModel
             _classificationRules,
             _personalRules,
             _classificationIndex,
-            _wallpaperTagOverrides)).ConfigureAwait(false);
+            _wallpaperTagOverrides));
 
         if (decision.IncludedCount > 0)
-            await MergeClassificationRulesAsync(decision.PatchJson).ConfigureAwait(false);
+            await MergeClassificationRulesAsync(decision.PatchJson);
 
         return decision;
     }
@@ -216,8 +216,13 @@ public partial class MainViewModel
         double scale = (double)target / Math.Max(1u, minRaw);
         uint sw = Math.Max(target, (uint)Math.Round(frame.PixelWidth * scale));
         uint sh = Math.Max(target, (uint)Math.Round(frame.PixelHeight * scale));
-        uint ox = sw > target ? (sw - target) / 2 : 0;
-        uint oy = sh > target ? (sh - target) / 2 : 0;
+        // BitmapTransform.Bounds operates in post-EXIF-orientation coordinates, while ScaledWidth/Height
+        // operate in unrotated pixel coordinates.
+        bool rotated = frame.OrientedPixelWidth != frame.PixelWidth;
+        uint orientedSw = rotated ? sh : sw;
+        uint orientedSh = rotated ? sw : sh;
+        uint ox = orientedSw > target ? (orientedSw - target) / 2 : 0;
+        uint oy = orientedSh > target ? (orientedSh - target) / 2 : 0;
 
         var transform = new BitmapTransform
         {

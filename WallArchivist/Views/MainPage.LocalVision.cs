@@ -184,6 +184,12 @@ public sealed partial class MainPage
         FitBatchDialog(dialog);
 
         bool closedByWork = false;
+        bool dialogOpened = false;
+        dialog.Opened += (_, _) =>
+        {
+            dialogOpened = true;
+            if (closedByWork) dialog.Hide();
+        };
         dialog.CloseButtonClick += (_, _) =>
         {
             if (!closedByWork) cts.Cancel();
@@ -198,11 +204,14 @@ public sealed partial class MainPage
 
         LocalVisualScanReport? report = null;
         Exception? failure = null;
-        var scanTask = Task.Run(async () =>
+
+        // Start on UI thread so CollectLocalVisualCandidates snapshots UI-owned collections safely
+        // before ScanLocalVisualSceneryAsync hops to Task.Run for WIC decode + ONNX inference.
+        async Task RunScanAsync()
         {
             try
             {
-                report = await ViewModel.ScanLocalVisualSceneryAsync(scope, progress, cts.Token).ConfigureAwait(false);
+                report = await ViewModel.ScanLocalVisualSceneryAsync(scope, progress, cts.Token);
             }
             catch (Exception ex)
             {
@@ -211,9 +220,11 @@ public sealed partial class MainPage
             finally
             {
                 closedByWork = true;
-                DispatcherQueue.TryEnqueue(() => dialog.Hide());
+                if (dialogOpened) dialog.Hide();
             }
-        });
+        }
+
+        var scanTask = RunScanAsync();
 
         await dialog.ShowAsync();
         await scanTask;

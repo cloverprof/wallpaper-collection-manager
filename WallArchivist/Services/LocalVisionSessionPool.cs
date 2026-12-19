@@ -78,6 +78,7 @@ internal sealed class LazyOnnxSession : IDisposable
         InferenceSession? toDispose = null;
         lock (_gate)
         {
+            if (_disposed) return;
             _idleTimer.Change(Timeout.Infinite, Timeout.Infinite);
             if (_session is null) return;
             if (_inFlight > 0)
