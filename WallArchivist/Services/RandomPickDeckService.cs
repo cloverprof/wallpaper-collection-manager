@@ -462,6 +462,30 @@ public sealed class RandomPickDeckService
         }
     }
 
+    /// <summary>
+    /// Drops pins (and clears unpinned slots) whose wallpapers are no longer inside <paramref name="pool"/>.
+    /// Returns the number of pinned cards that were removed because they fell outside the new pool.
+    /// </summary>
+    public int PruneSlotsOutsidePool(IReadOnlyList<WallpaperInfo> pool)
+    {
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var wp in pool)
+        {
+            string key = WallpaperUsageHistoryStore.NormalizeKey(wp?.ProjectJsonPath);
+            if (key.Length > 0) allowed.Add(key);
+        }
+
+        int prunedPins = 0;
+        for (int i = _slots.Count - 1; i >= 0; i--)
+        {
+            string key = WallpaperUsageHistoryStore.NormalizeKey(_slots[i].Wallpaper.ProjectJsonPath);
+            if (allowed.Contains(key)) continue;
+            if (_slots[i].IsPinned) prunedPins++;
+            _slots.RemoveAt(i);
+        }
+        return prunedPins;
+    }
+
     public void ClearHistory()
     {
         _recentRing.Clear();
@@ -809,4 +833,438 @@ public sealed class QuickPkSession
         Func<double>? nextDouble = null,
         DateTimeOffset? now = null) =>
         Start(pool, unplayedFirst, nextDouble, now);
+}
+
+/// <summary>
+/// Base scope mode for the Random Pick Deck pool builder.
+/// </summary>
+public enum DeckPoolBaseMode
+{
+    CurrentMainFilter = 0,
+    EntireLibrary = 1,
+    CustomPool = 2
+}
+
+/// <summary>
+/// Selectable facet chip descriptor inside the custom pool builder catalog.
+/// </summary>
+public sealed record DeckPoolFacetItem(string Id, string Label, int Count);
+
+/// <summary>
+/// Precomputed catalog of multi-select pool options and counts across all supported dimensions.
+/// </summary>
+public sealed record DeckPoolCatalog(
+    IReadOnlyList<DeckPoolFacetItem> Works,
+    IReadOnlyList<DeckPoolFacetItem> Characters,
+    IReadOnlyList<DeckPoolFacetItem> Sets,
+    IReadOnlyList<DeckPoolFacetItem> Groups,
+    IReadOnlyList<DeckPoolFacetItem> Tones,
+    IReadOnlyList<DeckPoolFacetItem> Brightness,
+    IReadOnlyList<DeckPoolFacetItem> Complexity,
+    IReadOnlyList<DeckPoolFacetItem> Moods,
+    IReadOnlyList<DeckPoolFacetItem> Styles,
+    bool HasVisualStyleData,
+    int VisualStyleIndexedCount);
+
+/// <summary>
+/// Multi-scope custom pool filter for the Random Pick Deck &amp; Quick PK selector.
+/// Default semantics: OR within each dimension, AND across non-empty dimensions.
+/// When <see cref="UnionAllDimensions"/> is true: OR across all selected dimensions.
+/// </summary>
+internal sealed class RandomPickDeckPoolFilter
+{
+    public DeckPoolBaseMode BaseMode { get; set; } = DeckPoolBaseMode.CurrentMainFilter;
+    public bool UnionAllDimensions { get; set; }
+
+    public HashSet<string> SelectedWorks { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> SelectedCharacters { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> SelectedSets { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> SelectedGroups { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> SelectedTones { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> SelectedBrightness { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> SelectedComplexity { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> SelectedMoods { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> SelectedStyles { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public int TotalSelectedCount =>
+        SelectedWorks.Count + SelectedCharacters.Count + SelectedSets.Count + SelectedGroups.Count
+        + SelectedTones.Count + SelectedBrightness.Count + SelectedComplexity.Count
+        + SelectedMoods.Count + SelectedStyles.Count;
+
+    public bool HasAnyCustomSelection => TotalSelectedCount > 0;
+
+    public int VisualSelectedCount =>
+        SelectedTones.Count + SelectedBrightness.Count + SelectedComplexity.Count
+        + SelectedMoods.Count + SelectedStyles.Count;
+
+    public int SetsAndGroupsSelectedCount => SelectedSets.Count + SelectedGroups.Count;
+
+    public void ClearSelections()
+    {
+        SelectedWorks.Clear();
+        SelectedCharacters.Clear();
+        SelectedSets.Clear();
+        SelectedGroups.Clear();
+        SelectedTones.Clear();
+        SelectedBrightness.Clear();
+        SelectedComplexity.Clear();
+        SelectedMoods.Clear();
+        SelectedStyles.Clear();
+    }
+
+    public static bool ToggleSetValue(HashSet<string> set, string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return false;
+        if (set.Remove(id)) return false;
+        set.Add(id);
+        return true;
+    }
+
+    /// <summary>
+    /// Resolves the active candidate pool given the main filter snapshot, entire library snapshot,
+    /// and optional classification/visual-style/wallpaper-set indices.
+    /// </summary>
+    public List<WallpaperInfo> Evaluate(
+        IReadOnlyList<WallpaperInfo> mainFilterPool,
+        IReadOnlyList<WallpaperInfo> entireLibrary,
+        ClassificationIndex? classificationIndex,
+        IReadOnlyDictionary<string, VisualStyleEntry>? visualStyles,
+        IReadOnlyDictionary<string, HashSet<string>>? setMembersById)
+    {
+        if (BaseMode == DeckPoolBaseMode.CurrentMainFilter)
+            return RandomPickDeckService.DeduplicatePool(mainFilterPool);
+
+        var library = RandomPickDeckService.DeduplicatePool(entireLibrary);
+        if (BaseMode == DeckPoolBaseMode.EntireLibrary || !HasAnyCustomSelection)
+            return library;
+
+        // Precompute union of selected wallpaper sets once for O(1) membership checks.
+        HashSet<string>? allowedSetMembers = null;
+        if (SelectedSets.Count > 0)
+        {
+            allowedSetMembers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (setMembersById is not null)
+            {
+                foreach (string setId in SelectedSets)
+                {
+                    if (setMembersById.TryGetValue(setId, out var members))
+                        allowedSetMembers.UnionWith(members);
+                }
+            }
+        }
+
+        bool useWorks = SelectedWorks.Count > 0;
+        bool useChars = SelectedCharacters.Count > 0;
+        bool useSets = SelectedSets.Count > 0;
+        bool useGroups = SelectedGroups.Count > 0;
+        bool useTones = SelectedTones.Count > 0;
+        bool useBright = SelectedBrightness.Count > 0;
+        bool useComplex = SelectedComplexity.Count > 0;
+        bool useMoods = SelectedMoods.Count > 0;
+        bool useStyles = SelectedStyles.Count > 0;
+        bool unionAll = UnionAllDimensions;
+
+        var result = new List<WallpaperInfo>();
+        for (int i = 0; i < library.Count; i++)
+        {
+            var wp = library[i];
+            string? path = wp.ProjectJsonPath;
+            string? identity = (useSets || useTones || useBright || useComplex || useMoods || useStyles)
+                ? ClassificationFolderCover.IdentityOf(wp)
+                : null;
+
+            VisualStyleEntry? styleEntry = null;
+            if ((useTones || useBright || useComplex || useMoods || useStyles)
+                && visualStyles is not null && identity is not null)
+            {
+                visualStyles.TryGetValue(identity, out styleEntry);
+            }
+
+            bool matched = EvaluateSingle(
+                wp, path, identity, styleEntry,
+                classificationIndex, allowedSetMembers,
+                useWorks, useChars, useSets, useGroups,
+                useTones, useBright, useComplex, useMoods, useStyles,
+                unionAll);
+
+            if (matched) result.Add(wp);
+        }
+
+        return result;
+    }
+
+    private bool EvaluateSingle(
+        WallpaperInfo wp,
+        string? path,
+        string? identity,
+        VisualStyleEntry? styleEntry,
+        ClassificationIndex? classificationIndex,
+        HashSet<string>? allowedSetMembers,
+        bool useWorks, bool useChars, bool useSets, bool useGroups,
+        bool useTones, bool useBright, bool useComplex, bool useMoods, bool useStyles,
+        bool unionAll)
+    {
+        bool anyHit = false;
+
+        if (useWorks || useChars)
+        {
+            bool workHit = false;
+            bool charHit = false;
+            if (classificationIndex is not null && !string.IsNullOrEmpty(path))
+            {
+                foreach (var tag in classificationIndex.GetTags(path))
+                {
+                    if (useWorks && !workHit && tag.Key.Kind == FacetKind.Work && tag.Key.Id.Length > 0
+                        && SelectedWorks.Contains(tag.Key.Id))
+                    {
+                        workHit = true;
+                    }
+                    else if (useChars && !charHit && tag.Key.Kind == FacetKind.Character && tag.Key.Id.Length > 0
+                        && SelectedCharacters.Contains(tag.Key.Id))
+                    {
+                        charHit = true;
+                    }
+                    if ((!useWorks || workHit) && (!useChars || charHit)) break;
+                }
+            }
+            if (useWorks)
+            {
+                if (!unionAll && !workHit) return false;
+                if (workHit) anyHit = true;
+            }
+            if (useChars)
+            {
+                if (!unionAll && !charHit) return false;
+                if (charHit) anyHit = true;
+            }
+        }
+
+        if (useSets)
+        {
+            bool hit = allowedSetMembers is not null && identity is not null && allowedSetMembers.Contains(identity);
+            if (!unionAll && !hit) return false;
+            if (hit) anyHit = true;
+        }
+
+        if (useGroups)
+        {
+            bool hit = false;
+            if (wp.Groups is { Count: > 0 } groups)
+            {
+                for (int g = 0; g < groups.Count; g++)
+                {
+                    string name = groups[g]?.Trim() ?? "";
+                    if (name.Length > 0 && SelectedGroups.Contains(name))
+                    {
+                        hit = true;
+                        break;
+                    }
+                }
+            }
+            if (!unionAll && !hit) return false;
+            if (hit) anyHit = true;
+        }
+
+        if (useTones)
+        {
+            bool hit = styleEntry is not null && ContainsAny(styleEntry.ColorTones, SelectedTones);
+            if (!unionAll && !hit) return false;
+            if (hit) anyHit = true;
+        }
+
+        if (useBright)
+        {
+            bool hit = styleEntry is not null && SelectedBrightness.Contains(styleEntry.Brightness);
+            if (!unionAll && !hit) return false;
+            if (hit) anyHit = true;
+        }
+
+        if (useComplex)
+        {
+            bool hit = styleEntry is not null && SelectedComplexity.Contains(styleEntry.Complexity);
+            if (!unionAll && !hit) return false;
+            if (hit) anyHit = true;
+        }
+
+        if (useMoods)
+        {
+            bool hit = styleEntry is not null && ContainsAny(styleEntry.Moods, SelectedMoods);
+            if (!unionAll && !hit) return false;
+            if (hit) anyHit = true;
+        }
+
+        if (useStyles)
+        {
+            bool hit = styleEntry is not null && ContainsAny(styleEntry.StyleScales, SelectedStyles);
+            if (!unionAll && !hit) return false;
+            if (hit) anyHit = true;
+        }
+
+        return unionAll ? anyHit : true;
+    }
+
+    private static bool ContainsAny(string[]? values, HashSet<string> selected)
+    {
+        if (values is null || values.Length == 0) return false;
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (selected.Contains(values[i])) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Builds a fast, sorted facet catalog with exact match counts from the current library snapshot.
+    /// </summary>
+    public static DeckPoolCatalog BuildCatalog(
+        IReadOnlyList<WallpaperInfo> entireLibrary,
+        ClassificationIndex? classificationIndex,
+        IReadOnlyDictionary<string, VisualStyleEntry>? visualStyles,
+        IReadOnlyList<(string Id, string Name, HashSet<string> MemberKeys)>? wallpaperSets)
+    {
+        var library = RandomPickDeckService.DeduplicatePool(entireLibrary);
+        var workCounts = new Dictionary<string, (string Name, int Count)>(StringComparer.OrdinalIgnoreCase);
+        var charCounts = new Dictionary<string, (string Name, int Count)>(StringComparer.OrdinalIgnoreCase);
+        var groupCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var toneCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var brightCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var complexCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var moodCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var styleCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        int visualMatched = 0;
+        var libraryIdentities = wallpaperSets is { Count: > 0 }
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : null;
+        var seenWork = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenChar = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool needIdentity = libraryIdentities is not null || visualStyles is { Count: > 0 };
+
+        for (int i = 0; i < library.Count; i++)
+        {
+            var wp = library[i];
+            string? identity = needIdentity ? ClassificationFolderCover.IdentityOf(wp) : null;
+            if (libraryIdentities is not null && identity is { Length: > 0 })
+                libraryIdentities.Add(identity);
+
+            if (classificationIndex is not null && wp.ProjectJsonPath is { Length: > 0 } path)
+            {
+                seenWork.Clear();
+                seenChar.Clear();
+                foreach (var tag in classificationIndex.GetTags(path))
+                {
+                    if (tag.Key.Kind == FacetKind.Work && tag.Key.Id.Length > 0 && seenWork.Add(tag.Key.Id))
+                    {
+                        workCounts[tag.Key.Id] = workCounts.TryGetValue(tag.Key.Id, out var prev)
+                            ? (prev.Name, prev.Count + 1)
+                            : (tag.Name, 1);
+                    }
+                    else if (tag.Key.Kind == FacetKind.Character && tag.Key.Id.Length > 0 && seenChar.Add(tag.Key.Id))
+                    {
+                        charCounts[tag.Key.Id] = charCounts.TryGetValue(tag.Key.Id, out var prev)
+                            ? (prev.Name, prev.Count + 1)
+                            : (tag.Name, 1);
+                    }
+                }
+            }
+
+            if (wp.Groups is { Count: > 0 } groups)
+            {
+                seenGroups.Clear();
+                for (int g = 0; g < groups.Count; g++)
+                {
+                    string name = groups[g]?.Trim() ?? "";
+                    if (name.Length > 0 && seenGroups.Add(name))
+                        groupCounts[name] = groupCounts.TryGetValue(name, out int prev) ? prev + 1 : 1;
+                }
+            }
+
+            if (visualStyles is { Count: > 0 }
+                && identity is { Length: > 0 }
+                && visualStyles.TryGetValue(identity, out var entry))
+            {
+                visualMatched++;
+                IncrementAll(toneCounts, entry.ColorTones);
+                IncrementSingle(brightCounts, entry.Brightness);
+                IncrementSingle(complexCounts, entry.Complexity);
+                IncrementAll(moodCounts, entry.Moods);
+                IncrementAll(styleCounts, entry.StyleScales);
+            }
+        }
+
+        var works = workCounts
+            .Select(p => new DeckPoolFacetItem(p.Key, p.Value.Name, p.Value.Count))
+            .OrderByDescending(x => x.Count).ThenBy(x => x.Label, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+
+        var chars = charCounts
+            .Select(p => new DeckPoolFacetItem(p.Key, p.Value.Name, p.Value.Count))
+            .OrderByDescending(x => x.Count).ThenBy(x => x.Label, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+
+        var sets = new List<DeckPoolFacetItem>();
+        if (wallpaperSets is { Count: > 0 } && libraryIdentities is not null)
+        {
+            foreach (var (id, name, members) in wallpaperSets)
+            {
+                int count = 0;
+                foreach (string m in members)
+                    if (libraryIdentities.Contains(m)) count++;
+                if (count > 0) sets.Add(new DeckPoolFacetItem(id, name, count));
+            }
+            sets.Sort((a, b) =>
+            {
+                int cmp = b.Count.CompareTo(a.Count);
+                return cmp != 0 ? cmp : StringComparer.CurrentCultureIgnoreCase.Compare(a.Label, b.Label);
+            });
+        }
+
+        var groupsList = groupCounts
+            .Select(p => new DeckPoolFacetItem(p.Key, p.Key, p.Value))
+            .OrderByDescending(x => x.Count).ThenBy(x => x.Label, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+
+        return new DeckPoolCatalog(
+            Works: works,
+            Characters: chars,
+            Sets: sets,
+            Groups: groupsList,
+            Tones: BuildVisualItems(VisualStyleTaxonomy.ColorTones, toneCounts),
+            Brightness: BuildVisualItems(VisualStyleTaxonomy.BrightnessLevels, brightCounts),
+            Complexity: BuildVisualItems(VisualStyleTaxonomy.ComplexityLevels, complexCounts),
+            Moods: BuildVisualItems(VisualStyleTaxonomy.Moods, moodCounts),
+            Styles: BuildVisualItems(VisualStyleTaxonomy.StyleScales, styleCounts),
+            HasVisualStyleData: visualMatched > 0,
+            VisualStyleIndexedCount: visualMatched);
+    }
+
+    private static DeckPoolFacetItem[] BuildVisualItems(VisualCategoryDef[] defs, Dictionary<string, int> counts)
+    {
+        var items = new DeckPoolFacetItem[defs.Length];
+        for (int i = 0; i < defs.Length; i++)
+        {
+            var def = defs[i];
+            int count = counts.TryGetValue(def.Id, out int c) ? c : 0;
+            items[i] = new DeckPoolFacetItem(def.Id, UiText.Get(def.Name), count);
+        }
+        return items;
+    }
+
+    private static void IncrementSingle(Dictionary<string, int> counts, string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        counts[id] = counts.TryGetValue(id, out int prev) ? prev + 1 : 1;
+    }
+
+    private static void IncrementAll(Dictionary<string, int> counts, string[]? ids)
+    {
+        if (ids is null || ids.Length == 0) return;
+        for (int i = 0; i < ids.Length; i++)
+        {
+            string id = ids[i];
+            if (string.IsNullOrWhiteSpace(id)) continue;
+            counts[id] = counts.TryGetValue(id, out int prev) ? prev + 1 : 1;
+        }
+    }
 }

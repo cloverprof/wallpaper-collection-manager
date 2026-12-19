@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using WallArchivist.Classification;
 using WallArchivist.Services;
 
 namespace WallArchivist.Views;
@@ -77,7 +80,11 @@ public sealed partial class MainPage
 
         var options = new RandomPickDeckOptions
         {
-            Pool = scope,
+            MainFilterPool = scope,
+            GetEntireLibrary = () => ViewModel.AllWallpapersSnapshot,
+            GetClassificationIndex = () => ViewModel.CurrentClassificationIndex,
+            GetVisualStyles = () => ViewModel.HasVisualStyleIndex ? ViewModel.VisualStyleSnapshot() : null,
+            GetWallpaperSets = LoadWallpaperSetMembersForDeck,
             ScopeLabel = scopeLabel,
             IsFiltered = isFiltered,
             DeckService = RandomDeckService,
@@ -163,5 +170,35 @@ public sealed partial class MainPage
         }
 
         ShowToastNotification(UiText.Get("未在当前视图找到"), target.DisplayName);
+    }
+
+    private static IReadOnlyList<(string Id, string Name, HashSet<string> MemberKeys)> LoadWallpaperSetMembersForDeck()
+    {
+        try
+        {
+            var store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
+            store.Load();
+            if (store.AllFolders.Count == 0) return [];
+
+            var result = new List<(string Id, string Name, HashSet<string> MemberKeys)>(store.AllFolders.Count);
+            foreach (var folder in store.AllFolders.OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
+            {
+                var members = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in store.WallpapersIn([folder.Id]))
+                {
+                    if (!string.IsNullOrWhiteSpace(item.Key))
+                        members.Add(item.Key);
+                }
+                if (members.Count > 0)
+                    result.Add((folder.Id.ToString("D"), folder.Name, members));
+            }
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not load wallpaper sets for deck pool: {ex.Message}");
+            return [];
+        }
     }
 }
