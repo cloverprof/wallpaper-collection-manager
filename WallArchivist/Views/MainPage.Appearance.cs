@@ -244,7 +244,7 @@ public sealed partial class MainPage
         private readonly List<SceneBackdrop> _swatchPreviews = [];
         private readonly Border _accent = new(), _background = new();
         private readonly ToggleSwitch _limited = new(), _rotate = new(), _fill = new(), _compact = new();
-        private readonly ToggleSwitch _mature = new(), _unknown = new(), _showRail = new();
+        private readonly ToggleSwitch _mature = new(), _unknown = new(), _showRail = new(), _smartFaceFraming = new();
         private readonly ComboBox _mode = new(), _interval = new(), _cacheLimit = new();
         private readonly Slider _ink = new() { Minimum = 0, Maximum = 100, StepFrequency = 5 };
         private readonly TextBlock _modeHint = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
@@ -341,6 +341,12 @@ public sealed partial class MainPage
             AddSwitch(_fill, UiText.Get("缩略图铺满卡片"), value => Current with { FillPreviews = value });
             AddSwitch(_showRail, UiText.Get("显示左栏配图"), value => Current with { RailVisible = value });
             AddSwitch(_compact, UiText.Get("紧凑页眉"), value => Current with { CompactHeader = value });
+            AddSwitch(_smartFaceFraming, UiText.Get("智能人脸取景（横幅与左栏）"), value => Current with { SmartFaceFraming = value });
+            _performance.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("首次生成主题缓存时用内置离线视觉模型定位动漫或真人面部，避免横幅与左栏切头；空闲自动释放内存。"),
+                TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = ThemeService.Brush("TextSecondaryBrush")
+            });
 
             _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
             _performance.Children.Add(new TextBlock
@@ -433,6 +439,8 @@ public sealed partial class MainPage
                 _showRail.IsEnabled = themes.ShowScene;
                 _compact.IsOn = Current.CompactHeader;
                 _compact.IsEnabled = themes.ShowScene;
+                _smartFaceFraming.IsOn = Current.SmartFaceFraming;
+                _smartFaceFraming.IsEnabled = !Current.LowMemory;
                 _ink.IsEnabled = themes.ShowScene && Current.Ink != "none";
                 _ink.Value = Current.Texture;
             }

@@ -28,6 +28,7 @@ internal sealed record ThemeArtwork(
     private const uint MaxDisplayHeight = 1440;
     private const int SampleWidth = 128;
     private const int SampleHeight = 72;
+    private const int FaceAnalysisMaxEdge = 480;
     private static readonly int[] RetryDelaysMs = [90, 160, 260, 420, 650];
 
     // Stored strictly in a private non-record field so TakeRailBytes() releases the ONLY reference
@@ -43,7 +44,7 @@ internal sealed record ThemeArtwork(
         return this;
     }
 
-    internal static async Task<ThemeArtwork> ImportAsync(string path)
+    internal static async Task<ThemeArtwork> ImportAsync(string path, bool smartFaceFraming = true)
     {
         string fullPath = Path.GetFullPath(path);
         for (int attempt = 0; ; attempt++)
@@ -52,7 +53,7 @@ internal sealed record ThemeArtwork(
             {
                 byte[] bytes = await ReadFileBytesOnceAsync(fullPath).ConfigureAwait(false);
                 using var input = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
-                return await DecodeAsync(input);
+                return await DecodeAsync(input, smartFaceFraming);
             }
             catch (Exception ex) when (attempt < 2 &&
                 (ex is IOException or UnauthorizedAccessException or COMException or InvalidDataException))
@@ -64,8 +65,8 @@ internal sealed record ThemeArtwork(
 
     // Automatic WE desktop-follow stays in memory only unless explicitly saved in Appearance.
     // Reads the file atomically once (single retry loop against WE mid-write locks), computes
-    // perceptual palette & saliency framing, and decodes directly to a display-capped BitmapImage.
-    internal static async Task<ThemeArtwork> ImportTransientAsync(string path, int monitorCount = 1)
+    // perceptual palette & face-aware/saliency framing, and decodes directly to a display-capped BitmapImage.
+    internal static async Task<ThemeArtwork> ImportTransientAsync(string path, int monitorCount = 1, bool smartFaceFraming = true)
     {
         string fullPath = Path.GetFullPath(path);
         for (int attempt = 0; ; attempt++)
@@ -73,7 +74,7 @@ internal sealed record ThemeArtwork(
             try
             {
                 byte[] bytes = await ReadFileBytesOnceAsync(fullPath);
-                return await DecodeTransientFromBytesAsync(bytes, fullPath, monitorCount);
+                return await DecodeTransientFromBytesAsync(bytes, fullPath, monitorCount, smartFaceFraming);
             }
             catch (Exception ex) when (attempt < RetryDelaysMs.Length &&
                 (ex is IOException or UnauthorizedAccessException or COMException or InvalidDataException))
@@ -129,7 +130,8 @@ internal sealed record ThemeArtwork(
 
     // Fast direct video frame extraction for video wallpapers so desktop-follow does not wait
     // for Wallpaper Engine's lazy override JPEG flush.
-    internal static async Task<(ThemeArtwork Artwork, byte[] EncodedFrameBytes)> ImportVideoFrameWithBytesAsync(string videoPath, int percent = 15)
+    internal static async Task<(ThemeArtwork Artwork, byte[] EncodedFrameBytes)> ImportVideoFrameWithBytesAsync(
+        string videoPath, int percent = 15, bool smartFaceFraming = true)
     {
         string fullPath = Path.GetFullPath(videoPath);
         var file = await StorageFile.GetFileFromPathAsync(fullPath);
@@ -148,12 +150,12 @@ internal sealed record ThemeArtwork(
         var bytes = new byte[size];
         await reader.LoadAsync(size);
         reader.ReadBytes(bytes);
-        var artwork = await DecodeTransientFromBytesAsync(bytes, sourcePath: null, monitorCount: 1);
+        var artwork = await DecodeTransientFromBytesAsync(bytes, sourcePath: null, monitorCount: 1, smartFaceFraming: smartFaceFraming);
         return (artwork, bytes);
     }
 
-    internal static async Task<ThemeArtwork> ImportVideoFrameTransientAsync(string videoPath, int percent = 15) =>
-        (await ImportVideoFrameWithBytesAsync(videoPath, percent)).Artwork;
+    internal static async Task<ThemeArtwork> ImportVideoFrameTransientAsync(string videoPath, int percent = 15, bool smartFaceFraming = true) =>
+        (await ImportVideoFrameWithBytesAsync(videoPath, percent, smartFaceFraming)).Artwork;
 
     /// <summary>
     /// Encodes an uncropped full frame (preserving original aspect ratio, capped at 2560x1440,
@@ -220,7 +222,7 @@ internal sealed record ThemeArtwork(
         }
     }
 
-    internal static async Task<ThemeArtwork> DecodeAsync(IRandomAccessStream input)
+    internal static async Task<ThemeArtwork> DecodeAsync(IRandomAccessStream input, bool smartFaceFraming = true)
     {
         var decoder = await BitmapDecoder.CreateAsync(input);
         var (frame, _) = await SelectBestFrameAsync(decoder);
@@ -233,14 +235,14 @@ internal sealed record ThemeArtwork(
             new BitmapTransform { ScaledWidth = w, ScaledHeight = h, InterpolationMode = BitmapInterpolationMode.Fant },
             ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
         if (frame.OrientedPixelWidth != frame.PixelWidth) (w, h) = (h, w);
-        return await EncodeAsync(new WallpaperFrame((int)w, (int)h, data.DetachPixelData()));
+        return await EncodeAsync(new WallpaperFrame((int)w, (int)h, data.DetachPixelData()), smartFaceFraming);
     }
 
-    internal static async Task<ThemeArtwork> EncodeAsync(WallpaperFrame frame)
+    internal static async Task<ThemeArtwork> EncodeAsync(WallpaperFrame frame, bool smartFaceFraming = true)
     {
         var pixels = frame.Pixels;
         uint w = (uint)frame.Width, h = (uint)frame.Height;
-        var analysis = AnalyzeFullFrame(pixels, frame.Width, frame.Height);
+        var analysis = await Task.Run(() => AnalyzeFullFrame(pixels, frame.Width, frame.Height, smartFaceFraming));
 
         using var stream = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
@@ -280,7 +282,8 @@ internal sealed record ThemeArtwork(
         return buffer;
     }
 
-    private static async Task<ThemeArtwork> DecodeTransientFromBytesAsync(byte[] bytes, string? sourcePath, int monitorCount)
+    private static async Task<ThemeArtwork> DecodeTransientFromBytesAsync(
+        byte[] bytes, string? sourcePath, int monitorCount, bool smartFaceFraming = true)
     {
         using var input = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
         var decoder = await BitmapDecoder.CreateAsync(input);
@@ -289,8 +292,12 @@ internal sealed record ThemeArtwork(
         if (ow == 0 || oh == 0) throw new InvalidDataException();
 
         double aspect = (double)ow / oh;
-        var (sw, sh, samplePixels) = await ReadSamplePixelsAsync(frame);
-        var analysis = ThemeVisualAnalyzer.Analyze(samplePixels, sw, sh, aspect, monitorCount);
+        bool useFaces = smartFaceFraming && LocalFaceDetector.Shared.HasAnyModel;
+        var (sw, sh, samplePixels) = useFaces
+            ? await ReadSamplePixelsAsync(frame, FaceAnalysisMaxEdge, FaceAnalysisMaxEdge)
+            : await ReadSamplePixelsAsync(frame, SampleWidth, SampleHeight);
+        var analysis = await Task.Run(() =>
+            ThemeVisualAnalyzer.AnalyzeWithFaces(samplePixels, sw, sh, aspect, monitorCount, enableFaceDetection: useFaces));
 
         byte[] displayBytes = bytes;
         // Only re-encode when a multi-frame GIF skipped a blank frame 0.
@@ -346,10 +353,11 @@ internal sealed record ThemeArtwork(
         return (frame, chosen);
     }
 
-    private static async Task<(int Width, int Height, byte[] Pixels)> ReadSamplePixelsAsync(BitmapFrame frame)
+    private static async Task<(int Width, int Height, byte[] Pixels)> ReadSamplePixelsAsync(
+        BitmapFrame frame, int maxW = SampleWidth, int maxH = SampleHeight)
     {
         uint ow = frame.OrientedPixelWidth, oh = frame.OrientedPixelHeight;
-        double scale = Math.Min(1d, Math.Min((double)SampleWidth / Math.Max(1u, ow), (double)SampleHeight / Math.Max(1u, oh)));
+        double scale = Math.Min(1d, Math.Min((double)maxW / Math.Max(1u, ow), (double)maxH / Math.Max(1u, oh)));
         uint sw = Math.Max(1u, (uint)Math.Round(frame.PixelWidth * scale));
         uint sh = Math.Max(1u, (uint)Math.Round(frame.PixelHeight * scale));
         var sample = await frame.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
@@ -360,12 +368,15 @@ internal sealed record ThemeArtwork(
         return (outW, outH, sample.DetachPixelData());
     }
 
-    private static ThemeVisualAnalysis AnalyzeFullFrame(byte[] bgra, int width, int height)
+    private static ThemeVisualAnalysis AnalyzeFullFrame(byte[] bgra, int width, int height, bool smartFaceFraming = true)
     {
-        if (width <= SampleWidth && height <= SampleHeight)
-            return ThemeVisualAnalyzer.Analyze(bgra, width, height, (double)width / Math.Max(1, height));
+        bool useFaces = smartFaceFraming && LocalFaceDetector.Shared.HasAnyModel;
+        int targetW = useFaces ? FaceAnalysisMaxEdge : SampleWidth;
+        int targetH = useFaces ? FaceAnalysisMaxEdge : SampleHeight;
+        if (width <= targetW && height <= targetH)
+            return ThemeVisualAnalyzer.AnalyzeWithFaces(bgra, width, height, (double)width / Math.Max(1, height), enableFaceDetection: useFaces);
 
-        double scale = Math.Min((double)SampleWidth / width, (double)SampleHeight / height);
+        double scale = Math.Min((double)targetW / width, (double)targetH / height);
         int sw = Math.Max(1, (int)Math.Round(width * scale));
         int sh = Math.Max(1, (int)Math.Round(height * scale));
         int byteCount = sw * sh * 4;
@@ -388,7 +399,8 @@ internal sealed record ThemeArtwork(
                     small[dst + 3] = bgra[src + 3];
                 }
             }
-            return ThemeVisualAnalyzer.Analyze(small.AsSpan(0, byteCount), sw, sh, (double)width / Math.Max(1, height));
+            return ThemeVisualAnalyzer.AnalyzeWithFaces(small.AsSpan(0, byteCount), sw, sh,
+                (double)width / Math.Max(1, height), enableFaceDetection: useFaces);
         }
         finally
         {

@@ -36,6 +36,7 @@
         <Content Include="Assets\Icons\WallArchivist.png" CopyToOutputDirectory="PreserveNewest" />
         <Content Include="Assets\Themes\*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="Assets\ClassificationRules.json" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="Assets\Models\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <EmbeddedResource Include="Assets\UiText.json" LogicalName="WallArchivist.UiText.json" />
         <Content Include="..\docs\screenshots\v05-*.png" Link="screenshots\%(Filename)%(Extension)"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -83,6 +84,7 @@
         <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
         <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+        <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.22.0" />
 
         <Manifest Include="$(ApplicationManifest)" />
     </ItemGroup>
@@ -100,9 +102,7 @@
             <_UnusedSymbolReader Include="@(ResolvedFileToPublish)"
                                  Condition="'$(DebugSymbols)' == 'false' and '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'Microsoft.DiaSymReader.Native.amd64.dll'" />
             <_UnusedWinAppSdkMlAi Include="@(ResolvedFileToPublish)"
-                                  Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'onnxruntime.dll'
-                                             or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'onnxruntime_providers_shared.dll'
-                                             or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'DirectML.dll'
+                                  Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'DirectML.dll'
                                              or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'NPUDetect.dll'
                                              or $([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('Microsoft.Windows.AI.', System.StringComparison.OrdinalIgnoreCase))
                                              or $([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('Microsoft.Windows.Widgets', System.StringComparison.OrdinalIgnoreCase))" />

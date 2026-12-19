@@ -458,6 +458,7 @@ public sealed partial class MainPage
             int videoPercent = manualOverride?.VideoFramePercent ?? 15;
             var themes = ThemeService.Active;
             bool low = themes.Current.LowMemory;
+            bool smartFaces = themes.Current.SmartFaceFraming;
             int cacheLimitMb = themes.Current.ThemeCacheLimitMb;
             string? displayTitle = ResolveWallpaperDisplayTitle(wallpaperKey);
 
@@ -528,20 +529,20 @@ public sealed partial class MainPage
                 if (useOverride)
                 {
                     if (low) palette = await ThemeArtwork.ReadPaletteAsync(latestOverride.Path, state.MonitorCount);
-                    else artwork = await ThemeArtwork.ImportTransientAsync(latestOverride.Path, state.MonitorCount);
+                    else artwork = await ThemeArtwork.ImportTransientAsync(latestOverride.Path, state.MonitorCount, smartFaces);
                 }
                 else
                 {
                     if (source?.DirectImagePath is { } directImage)
                     {
                         if (low) palette = await ThemeArtwork.ReadPaletteAsync(directImage, monitorCount: 1);
-                        else artwork = await ThemeArtwork.ImportTransientAsync(directImage, monitorCount: 1);
+                        else artwork = await ThemeArtwork.ImportTransientAsync(directImage, monitorCount: 1, smartFaceFraming: smartFaces);
                     }
                     else if (source?.VideoPath is { } videoPath)
                     {
                         try
                         {
-                            var (vidArt, vidBytes) = await ThemeArtwork.ImportVideoFrameWithBytesAsync(videoPath, percent: videoPercent);
+                            var (vidArt, vidBytes) = await ThemeArtwork.ImportVideoFrameWithBytesAsync(videoPath, percent: videoPercent, smartFaceFraming: smartFaces);
                             videoBytesForCache = vidBytes;
                             if (low)
                             {
@@ -562,7 +563,7 @@ public sealed partial class MainPage
                     if (artwork is null && palette is null && source?.PreviewPath is { } previewPath)
                     {
                         if (low) palette = await ThemeArtwork.ReadPaletteAsync(previewPath, monitorCount: 1);
-                        else artwork = await ThemeArtwork.ImportTransientAsync(previewPath, monitorCount: 1);
+                        else artwork = await ThemeArtwork.ImportTransientAsync(previewPath, monitorCount: 1, smartFaceFraming: smartFaces);
                         // Scene/web previews (especially 192px GIFs) upgrade seamlessly once WE exports full-res JPEG.
                         needsUpgrade = true;
                     }
@@ -578,7 +579,7 @@ public sealed partial class MainPage
                     {
                         useOverride = true;
                         if (low) palette = await ThemeArtwork.ReadPaletteAsync(latestOverride.Path, state.MonitorCount);
-                        else artwork = await ThemeArtwork.ImportTransientAsync(latestOverride.Path, state.MonitorCount);
+                        else artwork = await ThemeArtwork.ImportTransientAsync(latestOverride.Path, state.MonitorCount, smartFaces);
                     }
                 }
             }

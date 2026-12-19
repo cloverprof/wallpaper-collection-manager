@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.22.0" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="..\..\WallArchivist\Classification\*.cs" Link="Classification\%(Filename)%(Extension)" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperEngineService.cs" Link="WallpaperEngineService.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperConfigSchema.cs" Link="WallpaperConfigSchema.cs" />
@@ -20,6 +23,9 @@
     <Compile Include="..\..\WallArchivist\Services\AppIdentity.cs" Link="AppIdentity.cs" />
     <Compile Include="..\..\WallArchivist\Services\AppearanceSettings.cs" Link="AppearanceSettings.cs" />
     <Compile Include="..\..\WallArchivist\Services\ThemeVisualAnalyzer.cs" Link="ThemeVisualAnalyzer.cs" />
+    <Compile Include="..\..\WallArchivist\Services\LocalVisionSessionPool.cs" Link="LocalVisionSessionPool.cs" />
+    <Compile Include="..\..\WallArchivist\Services\LocalFaceDetector.cs" Link="LocalFaceDetector.cs" />
+    <Compile Include="..\..\WallArchivist\Services\LocalVisualClassifier.cs" Link="LocalVisualClassifier.cs" />
     <Compile Include="..\..\WallArchivist\Services\DesktopWallpaperResolver.cs" Link="DesktopWallpaperResolver.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperThemeOverrides.cs" Link="WallpaperThemeOverrides.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperThemeCacheStore.cs" Link="WallpaperThemeCacheStore.cs" />
