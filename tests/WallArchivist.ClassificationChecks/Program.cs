@@ -591,6 +591,7 @@ WallArchivist.ClassificationChecks.ThemeCropperChecks.Run(Check);
 WallArchivist.ClassificationChecks.HeaderCollapseChecks.Run(Check);
 WallArchivist.ClassificationChecks.LocalVisionChecks.Run(Check);
 WallArchivist.ClassificationChecks.UiSoundChecks.Run(Check);
+WallArchivist.ClassificationChecks.UsageStatsAndVaultChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");

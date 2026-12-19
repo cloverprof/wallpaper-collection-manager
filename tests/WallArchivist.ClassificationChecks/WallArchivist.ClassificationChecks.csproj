@@ -33,6 +33,8 @@
     <Compile Include="..\..\WallArchivist\Services\WallpaperThemeOverrides.cs" Link="WallpaperThemeOverrides.cs" />
     <Compile Include="..\..\WallArchivist\Services\ThemeCropMath.cs" Link="ThemeCropMath.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperThemeCacheStore.cs" Link="WallpaperThemeCacheStore.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperUsageTracker.cs" Link="WallpaperUsageTracker.cs" />
+    <Compile Include="..\..\WallArchivist\Services\PersonalDataVaultService.cs" Link="PersonalDataVaultService.cs" />
     <Compile Include="..\..\WallArchivist\Services\LibraryBackupStore.cs" Link="LibraryBackupStore.cs" />
     <Compile Include="..\..\WallArchivist\Services\UiText.cs" Link="UiText.cs" />
     <EmbeddedResource Include="..\..\WallArchivist\Assets\UiText.json" LogicalName="WallArchivist.UiText.json" />
