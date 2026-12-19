@@ -305,9 +305,17 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" Spacing="5">
-                        <TextBlock x:Name="ProgressStatusText" FontSize="12" TextTrimming="CharacterEllipsis"
-                                   Foreground="{StaticResource TextPrimaryBrush}" />
-                        <ProgressBar x:Name="ScanProgressBar" IsIndeterminate="True" Height="4" />
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="ProgressStatusText" Grid.Column="0" FontSize="12" TextTrimming="CharacterEllipsis"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock x:Name="ProgressKpiText" Grid.Column="1" FontSize="11.5" Visibility="Collapsed"
+                                       VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                        </Grid>
+                        <ProgressBar x:Name="ScanProgressBar" IsIndeterminate="True" Minimum="0" Maximum="100" Value="0" Height="4" />
                     </StackPanel>
                     <Button x:Name="CancelScanButton" Grid.Column="1" Height="30" Padding="12,0" CornerRadius="7"
                             VerticalAlignment="Center" Click="CancelScanButton_Click">

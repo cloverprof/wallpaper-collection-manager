@@ -1364,6 +1364,7 @@
     "已恢复自动标签": "Automatic tags restored",
     "已恢复默认属性并应用": "Restored defaults and applied",
     "已扫描 {0:N0} 张工坊壁纸，脱敏体检通过：": "Scanned {0:N0} Workshop wallpapers. Sanitization check passed:",
+    "已扫描 {0}/{1} · 壁纸 {2} · 已匹配 {3} · 非工坊 {4} · 已忽略 {5}": "Scanned {0}/{1} · Wallpapers {2} · Matched {3} · Non-Workshop {4} · Ignored {5}",
     "已扫码，请在手机端确认登录…": "QR scanned. Confirm sign-in in the Bilibili app…",
     "已批量写入 {0} 张壁纸（{1} 项参数）并重启 WE": "Batch-applied {1} settings to {0} wallpapers and restarted WE",
     "已找到 {0:N0} 张壁纸，其中 {1:N0} 张匹配到社区库的工坊 ID。": "Found {0:N0} wallpapers. {1:N0} Workshop IDs match the community catalog.",

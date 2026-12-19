@@ -60,7 +60,8 @@ internal sealed record WorkshopRemoteItem(
     string? Resolution,
     string? SourceHint,
     bool IsSubscribedOnSteam,
-    bool IsInstalledOnSteam)
+    bool IsInstalledOnSteam,
+    uint ConsumerAppId = 431960u)
 {
     public int ApprovalPercent
     {
@@ -710,8 +711,8 @@ internal static partial class WorkshopSubscriptions
                     var page = SearchWorkshop(term, sort, requiredTypeTag, ratingFilter, page: 1, cancellation);
                     results[term] = page.Items.Take(limit).ToArray();
                 }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) when (ex is TimeoutException or InvalidOperationException)
+                catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+                catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or OperationCanceledException)
                 {
                     // Single term failure must not abort the rest of the batch
                     results[term] = [];
@@ -843,6 +844,7 @@ internal static partial class WorkshopSubscriptions
                             if (entryResult != ResultOk) continue;
 
                             ulong id = (ulong)Marshal.ReadInt64(detailsBuf, 0);
+                            uint consumerApp = (uint)Marshal.ReadInt32(detailsBuf, 20);
                             string title = ReadUtf8Z(detailsBuf + 24, 129);
                             string descRaw = ReadUtf8Z(detailsBuf + 153, 8000);
                             ulong owner = (ulong)Marshal.ReadInt64(detailsBuf, 8160);
@@ -906,7 +908,8 @@ internal static partial class WorkshopSubscriptions
                                 res,
                                 SourceHint: null,
                                 IsSubscribedOnSteam: (itemState & ItemStateSubscribed) != 0,
-                                IsInstalledOnSteam: (itemState & ItemStateInstalled) != 0);
+                                IsInstalledOnSteam: (itemState & ItemStateInstalled) != 0,
+                                ConsumerAppId: consumerApp);
 
                             onEntry(index, detailsBuf, item);
                         }

@@ -898,8 +898,8 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
 
             return ExtractPinnedCommentMessage(data);
         }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
         {
             Debug.WriteLine($"Best-effort pinned comment fetch degraded cleanly for aid={aid}: {ex.GetType().Name}");
             return null;
@@ -942,8 +942,8 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             }
             return ms.Length > 0 ? ms.ToArray() : null;
         }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
         {
             Debug.WriteLine($"Bilibili cover download failed: {ex.GetType().Name}");
             return null;
@@ -1080,7 +1080,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
 
             return _wbiMixinKey;
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
         {
             return _wbiMixinKey;

@@ -16,6 +16,7 @@ internal static class BilibiliHarvestChecks
         RunCoordinatorPipelineAndDryRunChecks(check).GetAwaiter().GetResult();
         RunAiBridgeAndHistoryChecks(check).GetAwaiter().GetResult();
         RunUnlimitedScanLimitChecks(check).GetAwaiter().GetResult();
+        RunTask14TimeoutAndRealDataRegressionChecks(check).GetAwaiter().GetResult();
         Console.WriteLine("Bilibili harvest checks passed.");
     }
 
@@ -968,5 +969,284 @@ internal static class BilibiliHarvestChecks
 
         public bool IsLocallyInstalled(ulong workshopId) => installedIds.Contains(workshopId);
         public string? GetCachedAuthorName(ulong ownerSteamId) => $"Author-{ownerSteamId}";
+    }
+
+    private static async Task RunTask14TimeoutAndRealDataRegressionChecks(Action<bool, string> check)
+    {
+        // 1. Simulated TaskCanceledException (HttpClient.Timeout where caller ct.IsCancellationRequested == false)
+        // on video #2 out of 10 MUST NOT abort videos #3..#10!
+        var tenVideos = Enumerable.Range(1, 10)
+            .Select(i => MakeVideo(
+                aid: 5000 + i,
+                bvid: $"BV1TMOUT{i:D4}",
+                title: $"【4K动态壁纸】壁纸测试 #{i}",
+                cover: $"mock://t/{i}",
+                desc: i == 2 ? "Wallpaper Engine 慢请求测试" : $"Wallpaper Engine 工坊ID：{3200000000UL + (ulong)i}"))
+            .ToArray();
+
+        var timeoutBili = new FaultInjectingBilibiliClient(
+            tenVideos,
+            timeoutOnDetailBvid: "BV1TMOUT0002",
+            timeoutOnPinnedAid: 5002,
+            timeoutOnCoverUrl: "mock://t/2");
+
+        var idMap = Enumerable.Range(1, 10)
+            .ToDictionary(i => 3200000000UL + (ulong)i, i => MakeWorkshopItem(3200000000UL + (ulong)i, $"WS #{i}", ""));
+        var timeoutGateway = new FaultInjectingWorkshopGateway(idMap, timeoutOnSearchQuery: "壁纸测试 #2");
+        var timeoutCoord = new BilibiliHarvestCoordinator(timeoutBili, timeoutGateway);
+
+        var progressUpdates = new List<(int Completed, int Total)>();
+        var timeoutSummary = await timeoutCoord.ScanWatchLaterAsync(
+            new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: true, EnableCoverOcrFallback: false),
+            progress: null,
+            onItemUpdated: _ => progressUpdates.Add((timeoutCoord.CurrentScanCompleted, timeoutCoord.CurrentScanTotal)),
+            CancellationToken.None);
+
+        check(timeoutSummary.TotalScanned == 10
+            && timeoutCoord.Items.Count == 10
+            && timeoutSummary.HighConfidenceTotalCount == 9
+            && progressUpdates.Count == 10
+            && progressUpdates[^1] == (10, 10),
+            $"HTTP timeout (TaskCanceledException with non-canceled caller CT) on video #2 never aborts videos #3..#10 (scanned={timeoutSummary.TotalScanned}, high={timeoutSummary.HighConfidenceTotalCount})");
+
+        // Verify bounded per-step linked timeout CTS cuts off a hung call cleanly without aborting remaining videos
+        var hungVideos = new[]
+        {
+            MakeVideo(5101, "BV1HUNG0001", "【4K动态壁纸】慢接口视频", desc: "Wallpaper Engine"),
+            MakeVideo(5102, "BV1HUNG0002", "【4K动态壁纸】正常视频", desc: "Wallpaper Engine 工坊ID：3200000001")
+        };
+        var hungBili = new FaultInjectingBilibiliClient(hungVideos, hangOnDetailBvid: "BV1HUNG0001");
+        var hungCoord = new BilibiliHarvestCoordinator(hungBili, timeoutGateway)
+        {
+            NetworkStepTimeout = TimeSpan.FromMilliseconds(100)
+        };
+        var hungSummary = await hungCoord.ScanWatchLaterAsync(
+            new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: true, EnableCoverOcrFallback: false),
+            progress: null,
+            onItemUpdated: null,
+            CancellationToken.None);
+        check(hungSummary.TotalScanned == 2
+            && hungSummary.HighConfidenceTotalCount == 1
+            && hungCoord.Items[0].StatusNote.Contains("超时", StringComparison.Ordinal),
+            $"Bounded linked per-step timeout cuts off hung detail call, records timeout note, and finishes remaining videos (scanned={hungSummary.TotalScanned}, note='{hungCoord.Items[0].StatusNote}')");
+
+        // Also verify BilibiliApiClient degrades TaskCanceledException (HttpClient.Timeout) cleanly to null when caller ct is not canceled
+        var tempDir = Directory.CreateTempSubdirectory("wallarchivist-bili-timeout-");
+        try
+        {
+            using var timeoutHandler = new FakeHttpHandler(_ => throw new TaskCanceledException("Simulated HttpClient.Timeout"));
+            using var apiClient = new BilibiliApiClient(tempDir.FullName, timeoutHandler, minRequestInterval: TimeSpan.Zero);
+            string? pinnedTimeout = await apiClient.GetPinnedCommentTextAsync(5002, CancellationToken.None);
+            byte[]? coverTimeout = await apiClient.DownloadCoverBytesAsync("https://i0.hdslb.com/bfs/archive/slow.jpg", CancellationToken.None);
+            check(pinnedTimeout is null && coverTimeout is null,
+                "BilibiliApiClient treats HttpClient.Timeout TaskCanceledException as graceful null degradation when caller CT is not canceled");
+        }
+        finally
+        {
+            if (tempDir.Exists) tempDir.Delete(recursive: true);
+        }
+
+        // 2. Real caller ct.Cancel() DOES stop cleanly!
+        using var cancelCts = new CancellationTokenSource();
+        var cancelCoord = new BilibiliHarvestCoordinator(timeoutBili, timeoutGateway);
+        bool cancelledCleanly = false;
+        try
+        {
+            await cancelCoord.ScanWatchLaterAsync(
+                new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: false, EnableCoverOcrFallback: false),
+                progress: null,
+                onItemUpdated: _ =>
+                {
+                    if (cancelCoord.CurrentScanCompleted >= 3)
+                        cancelCts.Cancel();
+                },
+                cancelCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            cancelledCleanly = cancelCts.IsCancellationRequested;
+        }
+        check(cancelledCleanly && cancelCoord.Items.Count == 3,
+            $"Real caller ct.Cancel() stops scan cleanly at video #3 (cancelled={cancelledCleanly}, count={cancelCoord.Items.Count})");
+
+        // 3. pan.xunlei.com & 夸夸 detected cleanly as cloud-only
+        var xunleiVideo = MakeVideo(6001, "BV1ooyZzsEQG", "【4K动态壁纸】绝美云海壁纸",
+            desc: "迅雷云盘自取：https://pan.xunlei.com/s/VON9test123456?pwd=abcd#");
+        var xunleiFake = BilibiliHarvestMatcher.DetectFakeOrCloudShare(xunleiVideo);
+        var xunleiBucket = BilibiliHarvestMatcher.ClassifyHarvestBucket(
+            BilibiliHarvestMatcher.ClassifyVideoSource(xunleiVideo),
+            directResolvedItems: [],
+            xunleiFake,
+            rankedCandidates: [],
+            isAlreadyOwned: _ => false);
+        check(xunleiFake.HasCloudBait
+            && xunleiFake.CloudLinks.Any(l => l.Contains("pan.xunlei.com/s/VON9test123456", StringComparison.OrdinalIgnoreCase))
+            && xunleiBucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly,
+            "pan.xunlei.com (迅雷云盘) is detected cleanly as SuspectedFakeCloudOnly");
+
+        var kuakuaVideo = MakeVideo(6002, "BV1kuakua0001", "【4K动态壁纸】星穹少女",
+            desc: "动态壁纸分享，夸夸自取见置顶",
+            pinned: "夸夸：见简介无提取码");
+        var kuakuaFake = BilibiliHarvestMatcher.DetectFakeOrCloudShare(kuakuaVideo);
+        var kuakuaBucket = BilibiliHarvestMatcher.ClassifyHarvestBucket(
+            BilibiliHarvestMatcher.ClassifyVideoSource(kuakuaVideo),
+            directResolvedItems: [],
+            kuakuaFake,
+            rankedCandidates: [],
+            isAlreadyOwned: _ => false);
+        check(kuakuaFake.HasCloudBait
+            && kuakuaFake.MatchedKeywords.Any(k => k.Contains("夸夸", StringComparison.Ordinal))
+            && kuakuaBucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly,
+            "Bilibili UP-evasion alias '夸夸' is detected cleanly as SuspectedFakeCloudOnly");
+
+        // 4. Pixiv IDs (原画p站坐标：作品id：148521465, pid, pixiv, 画师, 插画id) are strictly excluded from Workshop IDs
+        var pixivVideo = MakeVideo(6003, "BV17wySzcEEt", "【4K动态壁纸】夕阳海岸",
+            desc: "动态壁纸分享\n原画p站坐标：作品id：148521465\n画师id：987654321\npid: 148521466\n插画id：148521467\nhttps://www.pixiv.net/artworks/148521468");
+        var pixivIds = BilibiliHarvestMatcher.ExtractDirectWorkshopIds(pixivVideo);
+        check(!pixivIds.HasExplicitId && pixivIds.AllIds.Length == 0,
+            $"Pixiv artwork/artist IDs (原画p站坐标：作品id：148521465) are NEVER extracted as Steam Workshop IDs (got: {string.Join(",", pixivIds.AllIds)})");
+
+        var pixivPlusWorkshop = MakeVideo(6004, "BV17wySzcEE2", "【4K动态壁纸】夕阳海岸",
+            desc: "原画p站坐标：作品id：148521465\n工坊ID：3262683806");
+        var mixedIds = BilibiliHarvestMatcher.ExtractDirectWorkshopIds(pixivPlusWorkshop);
+        check(mixedIds.HasExplicitId && mixedIds.ExplicitIds.SequenceEqual([3262683806UL]),
+            $"Pixiv exclusion preserves genuine Steam Workshop ID on next line (got: {string.Join(",", mixedIds.ExplicitIds)})");
+
+        // 5. Non-WE Steam mod (僵毁模组 + non-431960 consumer_app_id = 108600) is rejected / ignored cleanly
+        var zomboidModVideo = MakeVideo(6005, "BV1A4sY6cEUe", "僵毁模组推荐：超实用生存背包 Mod",
+            desc: "Steam创意工坊订阅：https://steamcommunity.com/sharedfiles/filedetails/?id=3842318650");
+        check(BilibiliHarvestMatcher.ClassifyVideoSource(zomboidModVideo) == BilibiliVideoClassification.IgnoredNonWallpaper,
+            "Project Zomboid mod video (僵毁模组 + Steam Workshop URL without wallpaper keywords) classifies as IgnoredNonWallpaper");
+
+        // Even without mod keywords in title, a Steam Workshop URL whose item has consumer_app_id != 431960 (108600) must be rejected & ignored!
+        var stealthModVideo = MakeVideo(6006, "BV1A4sY6cEU2", "生存背包分享",
+            desc: "链接：https://steamcommunity.com/sharedfiles/filedetails/?id=3842318650");
+        var zomboidRemoteItem = MakeWorkshopItem(3842318650UL, "Survival Backpack", "") with { ConsumerAppId = 108600u };
+        var modGateway = new FaultInjectingWorkshopGateway(new Dictionary<ulong, WorkshopRemoteItem> { [3842318650UL] = zomboidRemoteItem });
+        var modBili = new FaultInjectingBilibiliClient([stealthModVideo]);
+        var modCoord = new BilibiliHarvestCoordinator(modBili, modGateway);
+        var modSummary = await modCoord.ScanWatchLaterAsync(
+            new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: false, EnableCoverOcrFallback: false),
+            progress: null,
+            onItemUpdated: null,
+            CancellationToken.None);
+        var modResult = modCoord.Items.Single();
+        check(modSummary.IgnoredNonWallpaperCount == 1
+            && modResult.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper
+            && !modResult.ShouldSubscribe
+            && modResult.Candidates.Count == 0,
+            $"Non-431960 Steam Workshop item (consumer_app_id=108600) is rejected and ignored cleanly (bucket={modResult.Bucket})");
+
+        // 6. Real Watch Later AI-wallpaper title cleaning tests
+        var t1 = BilibiliTitleCleaner.Clean("[4k 120帧 动态壁纸] 天气越来越冷了呢 -- 安和昂");
+        check(t1.CleanedQuery.Contains("天气越来越冷了呢")
+            && t1.CleanedQuery.Contains("安和昂")
+            && !t1.CleanedQuery.Contains("120帧")
+            && !t1.CleanedQuery.Contains("动态壁纸"),
+            $"Title clean 1 strips '[4k 120帧 动态壁纸]' and keeps artwork+character (got '{t1.CleanedQuery}')");
+
+        var t2 = BilibiliTitleCleaner.Clean("群星龙王·双生|ChatGPT动态壁纸(Codex+WallpaperEngine)【4K / 192kHz Hi-Res】");
+        check(t2.CleanedQuery == "群星龙王·双生",
+            $"Title clean 2 strips ChatGPT/(Codex+WallpaperEngine)/192kHz Hi-Res and keeps '群星龙王·双生' (got '{t2.CleanedQuery}')");
+
+        var t3 = BilibiliTitleCleaner.Clean("【Krea2】洁尔佩塔-触摸夕阳 动态壁纸");
+        check(t3.CleanedQuery == "洁尔佩塔-触摸夕阳",
+            $"Title clean 3 strips '【Krea2】' and '动态壁纸' and keeps '洁尔佩塔-触摸夕阳' (got '{t3.CleanedQuery}')");
+
+        var t4 = BilibiliTitleCleaner.Clean("[krea2_动态壁纸]WHITEFIELD ASCENT");
+        check(t4.CleanedQuery == "WHITEFIELD ASCENT",
+            $"Title clean 4 strips '[krea2_动态壁纸]' and keeps 'WHITEFIELD ASCENT' (got '{t4.CleanedQuery}')");
+    }
+
+    private sealed class FaultInjectingBilibiliClient(
+        IReadOnlyList<BilibiliVideoItem> watchLater,
+        string? timeoutOnDetailBvid = null,
+        long? timeoutOnPinnedAid = null,
+        string? timeoutOnCoverUrl = null,
+        string? hangOnDetailBvid = null) : IBilibiliApiClient
+    {
+        public bool HasSavedSession => true;
+        public bool IsLoggedIn => true;
+        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) => throw new NotSupportedException();
+        public void Logout() { }
+        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) =>
+            Task.FromResult(new BilibiliAccountInfo(1, "Mock", "", true));
+        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) =>
+            Task.FromResult(watchLater);
+        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<BilibiliFavoriteFolder>>([]);
+        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) =>
+            Task.FromResult(new BilibiliFavoritePage([], false, 0));
+
+        public async Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct)
+        {
+            if (bvid == hangOnDetailBvid)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), ct);
+                return null;
+            }
+            if (bvid == timeoutOnDetailBvid)
+                throw new TaskCanceledException("Simulated HttpClient.Timeout on video detail");
+            var v = watchLater.FirstOrDefault(x => x.Bvid == bvid);
+            return v is null
+                ? null
+                : new BilibiliVideoDetail(v.Aid, v.Bvid, v.Title, v.Description, v.CoverUrl, v.CategoryName, v.OwnerName, v.OwnerMid, v.DurationSeconds, v.Tags);
+        }
+
+        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct)
+        {
+            if (aid == timeoutOnPinnedAid)
+                throw new TaskCanceledException("Simulated HttpClient.Timeout on pinned comment");
+            return Task.FromResult<string?>(null);
+        }
+
+        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct)
+        {
+            if (coverUrl == timeoutOnCoverUrl)
+                throw new TaskCanceledException("Simulated HttpClient.Timeout on cover download");
+            return Task.FromResult<byte[]?>(null);
+        }
+
+        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct) =>
+            Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
+        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) =>
+            Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
+    }
+
+    private sealed class FaultInjectingWorkshopGateway(
+        Dictionary<ulong, WorkshopRemoteItem> idResponses,
+        string? timeoutOnSearchQuery = null) : IWorkshopSearchGateway
+    {
+        public Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag,
+            WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
+        {
+            if (timeoutOnSearchQuery is not null && query.Contains(timeoutOnSearchQuery, StringComparison.OrdinalIgnoreCase))
+                throw new TaskCanceledException("Simulated HttpClient.Timeout on Steam search");
+            return Task.FromResult(new WorkshopSearchPage([], 0, page));
+        }
+
+        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections,
+            IProgress<string>? progress, CancellationToken ct)
+        {
+            var found = new List<WorkshopRemoteItem>();
+            var missing = new List<ulong>();
+            foreach (ulong id in ids.Distinct())
+            {
+                if (idResponses.TryGetValue(id, out var item)) found.Add(item);
+                else missing.Add(id);
+            }
+            return Task.FromResult(new WorkshopDetailsLookupResult(found, missing.ToArray(), 0));
+        }
+
+        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) =>
+            Task.FromResult<byte[]?>(null);
+        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) =>
+            Task.FromResult<DecodedImageBuffer?>(null);
+        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections,
+            bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
+            Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
+        public bool IsLocallyInstalled(ulong workshopId) => false;
+        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
     }
 }

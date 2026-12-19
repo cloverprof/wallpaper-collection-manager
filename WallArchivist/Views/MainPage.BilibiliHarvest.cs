@@ -48,7 +48,7 @@ public sealed partial class MainPage
                 {
                     await ViewModel.CheckNewSubscriptionsAsync();
                 }
-                catch (OperationCanceledException) { throw; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
                     System.Diagnostics.Debug.WriteLine($"Post-Bilibili-harvest refresh skipped: {ex.Message}");
@@ -166,8 +166,8 @@ public sealed partial class MainPage
                     if (ms.Length > 0)
                         return ms.ToArray();
                 }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.IO.IOException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.IO.IOException)
                 {
                     System.Diagnostics.Debug.WriteLine($"Workshop preview fetch skipped ({uri.Host}): {ex.GetType().Name}");
                 }
