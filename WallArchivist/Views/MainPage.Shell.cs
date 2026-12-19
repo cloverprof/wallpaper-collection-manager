@@ -17,6 +17,17 @@ public sealed partial class MainPage
     private int _coverIndex;
     private string? _lastScene;
     private bool _lastFill;
+    private bool _readabilityHooked;
+    private bool _railLoadedHooked;
+    private TextShadowHelper? _bannerShadow;
+    private TextShadowHelper? _railShadow;
+    private SolidColorBrush? _heroAdaptiveHeadingBrush, _heroAdaptiveCaptionBrush;
+    private SolidColorBrush? _railAdaptivePrimaryBrush, _railAdaptiveSecondaryBrush;
+    private List<TextBlock>? _railFixedLabels;
+    private List<TextBlock>? _railScrolledLabels;
+    private List<(TextBlock Element, bool Secondary)>? _railInkTargets;
+    private List<(FontIcon Element, bool Secondary)>? _railIconTargets;
+    private bool _railInkOverridden;
 
     private void Shell_SizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -734,8 +745,231 @@ public sealed partial class MainPage
 
     private void AppearanceChanged(object? sender, EventArgs e) => ApplyThemeResources();
 
+    private void ReadabilityChanged(object? sender, EventArgs e)
+    {
+        var themes = ThemeService.Active;
+        var prefs = themes.Current;
+        bool scene = themes.ShowScene;
+        var art = scene ? prefs.Scene switch
+        {
+            "city" => "Grate", "camp" => "Fabric", "prism" => "Flare", "gilt" => "Gold", _ => null
+        } : null;
+        (_railArt ??= new RailBackdrop(RailArt)).Show(prefs, art, themes.Draft ?? themes.Followed, scene, themes.Translucent);
+        ApplyTextReadability();
+    }
+
+    private void EnsureReadabilityHooked()
+    {
+        if (_readabilityHooked) return;
+        _readabilityHooked = true;
+        ThemeService.Active.ReadabilityChanged += ReadabilityChanged;
+    }
+
+    private void ReleaseTextReadability()
+    {
+        if (_readabilityHooked)
+        {
+            _readabilityHooked = false;
+            ThemeService.Active.ReadabilityChanged -= ReadabilityChanged;
+        }
+        if (_railLoadedHooked)
+        {
+            _railLoadedHooked = false;
+            RailRoot.Loaded -= OnRailRootLoadedForReadability;
+        }
+        _bannerShadow?.Dispose();
+        _bannerShadow = null;
+        _railShadow?.Dispose();
+        _railShadow = null;
+    }
+
+    private void OnRailRootLoadedForReadability(object sender, RoutedEventArgs e)
+    {
+        if (_railLoadedHooked)
+        {
+            _railLoadedHooked = false;
+            RailRoot.Loaded -= OnRailRootLoadedForReadability;
+        }
+        ApplyTextReadability();
+    }
+
+    private static Color ToWinColor(ArgbColor c) => Color.FromArgb(c.A, c.R, c.G, c.B);
+
+    private void ApplyTextReadability()
+    {
+        var themes = ThemeService.Active;
+        bool scene = themes.ShowScene;
+        var titleDecision = themes.BannerTitleReadability;
+        var captionDecision = themes.BannerCaptionReadability;
+
+        if (scene)
+        {
+            _heroAdaptiveHeadingBrush ??= new SolidColorBrush();
+            _heroAdaptiveCaptionBrush ??= new SolidColorBrush();
+            _heroAdaptiveHeadingBrush.Color = ToWinColor(titleDecision.UseDarkInk
+                ? TextReadabilityMath.DarkInkHeading
+                : TextReadabilityMath.LightInkHeading);
+            _heroAdaptiveCaptionBrush.Color = ToWinColor(titleDecision.UseDarkInk
+                ? TextReadabilityMath.DarkInkCaption
+                : TextReadabilityMath.LightInkCaption);
+            _heroHeadingBrush = _heroAdaptiveHeadingBrush;
+            _heroCaptionBrush = _heroAdaptiveCaptionBrush;
+
+            // Suppress dark wash overlays whenever dark charcoal ink is active so bright white
+            // wallpapers render crisp charcoal text without muddy gray shading.
+            SkyShade.Opacity = titleDecision.UseDarkInk ? 0d : (titleDecision.UseShadow ? 0.55 : 1d);
+            CaptionShade.Opacity = captionDecision.UseDarkInk ? 0d : 1d;
+        }
+        else
+        {
+            _heroHeadingBrush = ThemeService.Brush("TextPrimaryBrush");
+            _heroCaptionBrush = ThemeService.Brush("TextSecondaryBrush");
+            SkyShade.Opacity = 0d;
+            CaptionShade.Opacity = 0d;
+        }
+
+        RefreshCollapsedChromeBrushes();
+        bool collapsed = _headerCollapse.IsCollapsed;
+        ApplyHeaderTypography(collapsed);
+        if (collapsed)
+        {
+            CollapsedSurface.Background = _collapsedSurfaceBrush;
+            CollapsedSurface.BorderBrush = _collapsedHairlineBrush;
+            ApplyHeaderButtonChrome(collapsed: true, App.Current.IsDockMode || Workspace.ActualWidth is > 0 and < 530);
+        }
+        ApplyRailReadability(themes);
+    }
+
+    private void ApplyBannerTextShadow(bool collapsed)
+    {
+        if (collapsed)
+        {
+            _bannerShadow?.Clear();
+            return;
+        }
+
+        var decision = ThemeService.Active.BannerTitleReadability;
+        if (!decision.UseShadow)
+        {
+            _bannerShadow?.Clear();
+            return;
+        }
+
+        if (_bannerShadow is null)
+        {
+            var host = TextShadowHelper.EnsureBehindHost(MastheadTitleGrid, "MastheadTextShadowHost", insertIndex: 0);
+            _bannerShadow = new TextShadowHelper(host);
+        }
+        _bannerShadow.Apply(decision, [LibraryHeading, LibraryCaption]);
+    }
+
+    private void CollectRailTargets()
+    {
+        if (_railFixedLabels is not null && _railScrolledLabels is not null && _railInkTargets is not null && _railIconTargets is not null)
+            return;
+
+        _railFixedLabels = [];
+        _railScrolledLabels = [];
+        _railInkTargets = [];
+        _railIconTargets = [];
+
+        void Walk(DependencyObject node, bool inScrollViewer)
+        {
+            if (ReferenceEquals(node, RailArt) || ReferenceEquals(node, PinnedSavedViewsPanel)) return;
+            if (node is Canvas { Name: "RailTextShadowHost" }) return;
+
+            bool childInScroll = inScrollViewer || ReferenceEquals(node, RailScrollViewer);
+            if (node is TextBlock tb)
+            {
+                if (childInScroll) _railScrolledLabels.Add(tb);
+                else _railFixedLabels.Add(tb);
+
+                bool isSecondary = ReferenceEquals(tb, PlaybackStatusText)
+                    || (tb.Style is Style s && ReferenceEquals(s, Resources["RailSection"]));
+                _railInkTargets.Add((tb, isSecondary));
+                return;
+            }
+            if (node is FontIcon icon)
+            {
+                bool isSecondary = icon.Style is Style s && ReferenceEquals(s, Resources["RailTrailingIcon"]);
+                _railIconTargets.Add((icon, isSecondary));
+                return;
+            }
+
+            int count = VisualTreeHelper.GetChildrenCount(node);
+            for (int i = 0; i < count; i++)
+                Walk(VisualTreeHelper.GetChild(node, i), childInScroll);
+        }
+
+        Walk(RailRoot, inScrollViewer: false);
+    }
+
+    private void ApplyRailReadability(ThemeService themes)
+    {
+        var decision = themes.RailReadability;
+        bool themeLight = themes.Mode == ElementTheme.Light;
+        bool shouldOverrideInk = themes.ShowScene && themes.Current.Personal && decision.UseDarkInk != themeLight;
+
+        if (!shouldOverrideInk && !_railInkOverridden && !decision.UseShadow && _railShadow is null)
+            return;
+
+        if (!RailRoot.IsLoaded)
+        {
+            if (!_railLoadedHooked)
+            {
+                _railLoadedHooked = true;
+                RailRoot.Loaded += OnRailRootLoadedForReadability;
+            }
+            return;
+        }
+        CollectRailTargets();
+
+        if (shouldOverrideInk)
+        {
+            _railAdaptivePrimaryBrush ??= new SolidColorBrush();
+            _railAdaptiveSecondaryBrush ??= new SolidColorBrush();
+            _railAdaptivePrimaryBrush.Color = ToWinColor(decision.UseDarkInk
+                ? TextReadabilityMath.DarkInkHeading
+                : TextReadabilityMath.LightInkHeading);
+            _railAdaptiveSecondaryBrush.Color = ToWinColor(decision.UseDarkInk
+                ? TextReadabilityMath.DarkInkCaption
+                : TextReadabilityMath.LightInkCaption);
+
+            foreach (var (tb, secondary) in _railInkTargets!)
+                tb.Foreground = secondary ? _railAdaptiveSecondaryBrush : _railAdaptivePrimaryBrush;
+            foreach (var (icon, secondary) in _railIconTargets!)
+                icon.Foreground = secondary ? _railAdaptiveSecondaryBrush : _railAdaptivePrimaryBrush;
+            _railInkOverridden = true;
+        }
+        else if (_railInkOverridden)
+        {
+            var primary = ThemeService.Brush("TextPrimaryBrush");
+            var secondary = ThemeService.Brush("TextSecondaryBrush");
+            foreach (var (tb, isSecondary) in _railInkTargets!)
+                tb.Foreground = isSecondary ? secondary : primary;
+            foreach (var (icon, isSecondary) in _railIconTargets!)
+                icon.Foreground = isSecondary ? secondary : primary;
+            _railInkOverridden = false;
+        }
+
+        if (!decision.UseShadow)
+        {
+            _railShadow?.Clear();
+            return;
+        }
+
+        if (_railShadow is null)
+        {
+            // Insert immediately after RailArt (index 0) and before Brand / RailScrollViewer / Bottom bar.
+            var host = TextShadowHelper.EnsureBehindHost(RailRoot, "RailTextShadowHost", insertIndex: 1, margin: new Thickness(-12, 0, -12, 0));
+            _railShadow = new TextShadowHelper(host, RailScrollViewer);
+        }
+        _railShadow.Apply(decision, _railFixedLabels!, _railScrolledLabels);
+    }
+
     private void ApplyThemeResources()
     {
+        EnsureReadabilityHooked();
         var themes = ThemeService.Active;
         var prefs = themes.Current;
         bool scene = themes.ShowScene;
@@ -757,9 +991,7 @@ public sealed partial class MainPage
         // functional UI font and resolved brushes while the sticky header is collapsed.
         _heroHeadingFont = new FontFamily(prefs.Scene is "sakura" or "gilt" or "gothic" ? "Georgia, SimSun" : "Segoe UI Variable Display, Microsoft YaHei UI");
         _heroCaptionFont = prefs.Scene == "city" ? new FontFamily("Cascadia Mono, Microsoft YaHei UI") : FunctionalHeaderFont;
-        _heroHeadingBrush = scene ? new SolidColorBrush(Microsoft.UI.Colors.White) : ThemeService.Brush("TextPrimaryBrush");
-        _heroCaptionBrush = scene ? new SolidColorBrush(Color.FromArgb(239, 240, 249, 255)) : ThemeService.Brush("TextSecondaryBrush");
-        RefreshCollapsedChromeBrushes();
+        ApplyTextReadability();
         if (!themes.Animations) StopHeaderMotion();
         var cache = (IImageCacheService)App.Current.Services.GetService(typeof(IImageCacheService))!;
         bool resized = cache.SetLowMemory(prefs.LowMemory);

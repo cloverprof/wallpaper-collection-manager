@@ -1,6 +1,10 @@
+using System.IO;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml.Media;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
 using Windows.UI;
 using Windows.UI.ViewManagement;
 
@@ -22,8 +26,10 @@ public sealed class ThemeService : IThemeService
     internal AppearanceSettings Current { get; private set; }
     internal static ThemeService Active => (ThemeService)App.Current.Services.GetService(typeof(IThemeService))!;
     internal event EventHandler? ThemeChanged;
+    internal event EventHandler? ReadabilityChanged;
     internal bool Animations => !Current.LowMemory && _ui.AnimationsEnabled && !_accessibility.HighContrast;
     internal bool ShowScene => !Current.LowMemory && !_accessibility.HighContrast && Current.Theme.Atlas is not null;
+    internal bool IsHighContrast => _accessibility.HighContrast;
     internal ElementTheme Mode { get; private set; }
     internal Color CanvasColor { get; private set; }
     internal Color AccentColor { get; private set; }
@@ -31,6 +37,32 @@ public sealed class ThemeService : IThemeService
     internal bool Translucent => Finish != WindowFinish.Solid;
     internal bool RailBackdropActive { get; private set; }
     internal bool RailTranslucent => RailTransparencyMath.IsRailTranslucent(Translucent || RailBackdropActive, Finish, Current);
+    internal ArtworkReadabilityStats CurrentReadabilityStats { get; private set; } = ArtworkReadabilityStats.DarkCalm;
+    internal TextReadabilityDecision BannerTitleReadability { get; private set; } = new(false, false, TextReadabilityMath.DarkShadowColor, 0f, 0f);
+    internal TextReadabilityDecision BannerCaptionReadability { get; private set; } = new(false, false, TextReadabilityMath.DarkShadowColor, 0f, 0f);
+    internal TextReadabilityDecision RailReadability { get; private set; } = new(false, false, TextReadabilityMath.DarkShadowColor, 0f, 0f);
+    internal bool HeaderCollapsedForCaption { get; private set; }
+
+    private readonly record struct ReadabilityCacheKey(
+        string AssetKey,
+        int FocusX,
+        int FocusY,
+        int Zoom,
+        int RailX,
+        int RailY,
+        int RailZoom);
+
+    private readonly record struct SampleBuffer(int Width, int Height, byte[] Bgra);
+
+    private const int MaxStatsCacheEntries = 24;
+    private const int MaxSampleCacheEntries = 10;
+    private const int ReadabilitySampleWidth = 96;
+    private readonly object _statsLock = new();
+    private readonly Dictionary<ReadabilityCacheKey, ArtworkReadabilityStats> _statsCache = new();
+    private readonly Queue<ReadabilityCacheKey> _statsOrder = new();
+    private readonly Dictionary<string, SampleBuffer> _sampleCache = new(StringComparer.Ordinal);
+    private readonly Queue<string> _sampleOrder = new();
+    private int _statsGeneration;
     private SystemBackdrop? _backdrop;
     internal DesktopGlass Glass { get; } = new();
     private bool _hidden;
@@ -130,6 +162,349 @@ public sealed class ThemeService : IThemeService
     {
         _art = null;
         _loadedId = null;
+        lock (_statsLock)
+        {
+            _statsCache.Clear();
+            _statsOrder.Clear();
+            _sampleCache.Clear();
+            _sampleOrder.Clear();
+        }
+    }
+
+    internal void SetHeaderCollapsed(bool collapsed)
+    {
+        if (HeaderCollapsedForCaption == collapsed) return;
+        HeaderCollapsedForCaption = collapsed;
+        if (ShowScene) UpdateCaption();
+    }
+
+    internal bool CaptionUseDarkInk() =>
+        ShowScene && (HeaderCollapsedForCaption ? BannerTitleReadability.UseDarkInk : BannerCaptionReadability.UseDarkInk);
+
+    private string? ActiveReadabilityAssetKey(AppearanceSettings prefs) =>
+        !ShowScene ? null
+        : prefs.Personal ? prefs.ArtworkId
+        : prefs.Theme.Atlas is not null ? "scene:" + prefs.Scene
+        : null;
+
+    private ReadabilityCacheKey BuildReadabilityKey(AppearanceSettings prefs, string assetKey) =>
+        prefs.Personal
+            ? new ReadabilityCacheKey(assetKey, prefs.FocusX, prefs.FocusY, prefs.Zoom, prefs.RailX, prefs.RailY, prefs.RailZoom)
+            : new ReadabilityCacheKey(assetKey, 50, 50, 100, 50, 50, 100);
+
+    private ArtworkReadabilityStats EstimateStatsFromTint(AppearanceSettings prefs)
+    {
+        if (!ShowScene || !prefs.Personal)
+            return Mode == ElementTheme.Light ? ArtworkReadabilityStats.LightCalm : ArtworkReadabilityStats.DarkCalm;
+
+        double linear = RailTransparencyMath.ArtworkLuma(prefs.ArtworkTint);
+        double perceptual = TextReadabilityMath.LinearToPerceptualLuma(linear);
+        var est = new RegionVisualStats(perceptual, 0.12);
+        return new ArtworkReadabilityStats(est, est, est, est);
+    }
+
+    private void UpdateReadabilityState(bool highContrast, bool allowAsyncSample)
+    {
+        var prefs = Current;
+        string? assetKey = ActiveReadabilityAssetKey(prefs);
+        bool cacheHit = false;
+        ArtworkReadabilityStats stats;
+
+        if (assetKey is null || highContrast || prefs.LowMemory)
+        {
+            stats = Mode == ElementTheme.Light ? ArtworkReadabilityStats.LightCalm : ArtworkReadabilityStats.DarkCalm;
+            cacheHit = true;
+        }
+        else
+        {
+            var key = BuildReadabilityKey(prefs, assetKey);
+            lock (_statsLock)
+            {
+                if (_statsCache.TryGetValue(key, out stats))
+                {
+                    cacheHit = true;
+                }
+                else if (_sampleCache.TryGetValue(assetKey, out var sample))
+                {
+                    stats = ComputeStatsFromSample(sample, prefs);
+                    StoreStatsLocked(key, stats);
+                    cacheHit = true;
+                }
+                else
+                {
+                    stats = EstimateStatsFromTint(prefs);
+                }
+            }
+        }
+
+        CurrentReadabilityStats = stats;
+        RecomputeReadabilityDecisions(highContrast);
+
+        if (allowAsyncSample && !cacheHit && assetKey is not null && !highContrast && !prefs.LowMemory)
+            ScheduleRegionSampling(prefs, assetKey);
+    }
+
+    private void RecomputeReadabilityDecisions(bool highContrast)
+    {
+        var prefs = Current;
+        bool light = Mode == ElementTheme.Light;
+        bool showScene = ShowScene && !highContrast;
+        double shadeAlpha = showScene && prefs.Personal ? Math.Clamp(prefs.Shade / 100d, 0d, 0.80) : 0d;
+        bool bannerLowOpacity = TextReadabilityMath.IsBannerLowOpacityTranslucent(showScene, Translucent, Finish, prefs.Surface);
+
+        if (showScene)
+        {
+            var titleStats = shadeAlpha > 0
+                ? TextReadabilityMath.CompositeOver(CurrentReadabilityStats.BannerTitle, 0d, shadeAlpha)
+                : CurrentReadabilityStats.BannerTitle;
+            var captionStats = shadeAlpha > 0
+                ? TextReadabilityMath.CompositeOver(CurrentReadabilityStats.BannerCaption, 0d, shadeAlpha)
+                : CurrentReadabilityStats.BannerCaption;
+
+            BannerTitleReadability = TextReadabilityMath.Evaluate(
+                prefs.TextReadability,
+                titleStats,
+                defaultUseDarkInk: false,
+                isLowOpacityTranslucent: bannerLowOpacity,
+                highContrast: highContrast,
+                lowMemory: prefs.LowMemory);
+
+            BannerCaptionReadability = TextReadabilityMath.Evaluate(
+                prefs.TextReadability,
+                captionStats,
+                defaultUseDarkInk: false,
+                isLowOpacityTranslucent: bannerLowOpacity,
+                highContrast: highContrast,
+                lowMemory: prefs.LowMemory);
+        }
+        else
+        {
+            var sideStats = new RegionVisualStats(TextReadabilityMath.LinearToPerceptualLuma(Luminance(CanvasColor)), 0.04);
+            var bannerDecision = TextReadabilityMath.Evaluate(
+                prefs.TextReadability,
+                sideStats,
+                defaultUseDarkInk: light,
+                isLowOpacityTranslucent: bannerLowOpacity,
+                highContrast: highContrast,
+                lowMemory: prefs.LowMemory);
+            BannerTitleReadability = bannerDecision;
+            BannerCaptionReadability = bannerDecision;
+        }
+
+        // Sidebar rail decision: combine rail artwork crop stats with rail scrim & transparency.
+        var rail = RailTransparencyMath.Compute(Translucent || RailBackdropActive, Finish, prefs);
+        double sidePerceptual = TextReadabilityMath.LinearToPerceptualLuma(Luminance(Brush("SideBrush").Color));
+        double estMidScrim = RailTransparencyMath.ScrimProfile(light, RailTransparencyMath.ArtworkLuma(prefs.ArtworkTint), rail.IsTranslucent, rail.ScrimScale)[2].Alpha;
+        bool railLowOpacity = TextReadabilityMath.IsRailLowOpacityTranslucent(rail, estMidScrim);
+
+        RegionVisualStats railStats;
+        if (showScene && prefs.Personal)
+        {
+            // When artwork is very translucent inside the rail, blend its crop stats with the pane glaze
+            // only if the pane dominates; otherwise let the artwork drive dark/light ink choice so a
+            // pure-white wallpaper in dark mode isn't artificially dragged down into muddy gray.
+            railStats = rail.IsTranslucent && rail.ArtOpacity < 0.20f
+                ? TextReadabilityMath.CompositeOver(CurrentReadabilityStats.Rail, sidePerceptual, 0.72)
+                : CurrentReadabilityStats.Rail;
+        }
+        else
+        {
+            railStats = new RegionVisualStats(sidePerceptual, 0.04);
+        }
+
+        RailReadability = TextReadabilityMath.Evaluate(
+            prefs.TextReadability,
+            railStats,
+            defaultUseDarkInk: light,
+            isLowOpacityTranslucent: railLowOpacity,
+            highContrast: highContrast,
+            lowMemory: prefs.LowMemory);
+    }
+
+    private static ArtworkReadabilityStats ComputeStatsFromSample(SampleBuffer sample, AppearanceSettings prefs)
+    {
+        if (prefs.Personal)
+        {
+            return ThemeVisualAnalyzer.AnalyzeReadability(
+                sample.Bgra, sample.Width, sample.Height,
+                prefs.ArtworkAspect,
+                prefs.FocusX, prefs.FocusY, prefs.Zoom,
+                prefs.RailX, prefs.RailY, prefs.RailZoom);
+        }
+
+        int rows = prefs.Theme.Atlas == "Seasons" ? 4 : 1;
+        return ThemeVisualAnalyzer.AnalyzeAtlasRow(sample.Bgra, sample.Width, sample.Height, prefs.Theme.Row, rows);
+    }
+
+    private void StoreStatsLocked(ReadabilityCacheKey key, ArtworkReadabilityStats stats)
+    {
+        if (_statsCache.ContainsKey(key))
+        {
+            _statsCache[key] = stats;
+            return;
+        }
+        while (_statsOrder.Count >= MaxStatsCacheEntries)
+        {
+            var oldest = _statsOrder.Dequeue();
+            _statsCache.Remove(oldest);
+        }
+        _statsCache[key] = stats;
+        _statsOrder.Enqueue(key);
+    }
+
+    private void StoreSampleLocked(string assetKey, SampleBuffer sample)
+    {
+        if (_sampleCache.ContainsKey(assetKey))
+        {
+            _sampleCache[assetKey] = sample;
+            return;
+        }
+        while (_sampleOrder.Count >= MaxSampleCacheEntries)
+        {
+            var oldest = _sampleOrder.Dequeue();
+            _sampleCache.Remove(oldest);
+        }
+        _sampleCache[assetKey] = sample;
+        _sampleOrder.Enqueue(assetKey);
+    }
+
+    private void ScheduleRegionSampling(AppearanceSettings prefs, string assetKey)
+    {
+        int generation = Interlocked.Increment(ref _statsGeneration);
+        var key = BuildReadabilityKey(prefs, assetKey);
+        string? filePath = null;
+        byte[]? inlineBytes = null;
+
+        if (prefs.Personal && prefs.ArtworkId is { } id)
+        {
+            if (Draft?.Id == id)
+            {
+                if (Draft.Png is { Length: > 0 } draftPng) inlineBytes = draftPng;
+                else if (Draft.SourcePath is { } draftPath) filePath = draftPath;
+            }
+            else if (Followed?.Id == id && Followed.SourcePath is { } followedPath)
+            {
+                filePath = followedPath;
+            }
+
+            if (inlineBytes is null && filePath is null)
+                filePath = AppearanceSettings.ArtworkPath(LocalDataPaths.ProfileDirectory, id);
+        }
+        else if (!prefs.Personal)
+        {
+            string? atlasName = prefs.Scene switch
+            {
+                "city" => "Tokyo",
+                "camp" => "Moor",
+                "prism" => "Prism",
+                "gilt" => "Orbit",
+                _ => prefs.Theme.Atlas
+            };
+            if (atlasName is not null)
+                filePath = Path.Combine(AppContext.BaseDirectory, "Assets", "Themes", atlasName + ".png");
+        }
+
+        if (inlineBytes is null && (filePath is null || !File.Exists(filePath))) return;
+
+        var dispatcher = _root?.DispatcherQueue;
+        _ = Task.Run(async () =>
+        {
+            var sample = await DecodeTinySampleAsync(filePath, inlineBytes).ConfigureAwait(false);
+            if (sample is null) return;
+
+            var computed = ComputeStatsFromSample(sample.Value, prefs);
+            lock (_statsLock)
+            {
+                StoreSampleLocked(assetKey, sample.Value);
+                StoreStatsLocked(key, computed);
+            }
+
+            if (Volatile.Read(ref _statsGeneration) != generation || dispatcher is null) return;
+            dispatcher.TryEnqueue(() =>
+            {
+                if (Volatile.Read(ref _statsGeneration) != generation) return;
+                var livePrefs = Current;
+                if (ActiveReadabilityAssetKey(livePrefs) != assetKey) return;
+
+                var liveKey = BuildReadabilityKey(livePrefs, assetKey);
+                var finalStats = liveKey == key ? computed : ComputeStatsFromSample(sample.Value, livePrefs);
+                if (liveKey != key)
+                {
+                    lock (_statsLock) StoreStatsLocked(liveKey, finalStats);
+                }
+                if (CurrentReadabilityStats == finalStats) return;
+
+                var prevTitle = BannerTitleReadability;
+                var prevCaption = BannerCaptionReadability;
+                var prevRail = RailReadability;
+                CurrentReadabilityStats = finalStats;
+                RecomputeReadabilityDecisions(_accessibility.HighContrast);
+                if (prevTitle != BannerTitleReadability || prevCaption != BannerCaptionReadability || prevRail != RailReadability)
+                {
+                    UpdateCaption();
+                    ReadabilityChanged?.Invoke(this, EventArgs.Empty);
+                }
+            });
+        });
+    }
+
+    private static async Task<SampleBuffer?> DecodeTinySampleAsync(string? filePath, byte[]? inlineBytes)
+    {
+        try
+        {
+            IRandomAccessStream stream;
+            IDisposable? owner = null;
+            if (inlineBytes is not null)
+            {
+                var ms = new MemoryStream(inlineBytes, writable: false);
+                stream = ms.AsRandomAccessStream();
+                owner = ms;
+            }
+            else if (filePath is not null)
+            {
+                var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (fs.Length == 0 || fs.Length > 64 * 1024 * 1024)
+                {
+                    fs.Dispose();
+                    return null;
+                }
+                stream = fs.AsRandomAccessStream();
+                owner = fs;
+            }
+            else return null;
+
+            using (owner)
+            using (stream)
+            {
+                var decoder = await BitmapDecoder.CreateAsync(stream).AsTask().ConfigureAwait(false);
+                var frame = await decoder.GetFrameAsync(0).AsTask().ConfigureAwait(false);
+                uint ow = frame.OrientedPixelWidth, oh = frame.OrientedPixelHeight;
+                if (ow == 0 || oh == 0) return null;
+
+                double scale = Math.Min(1d, (double)ReadabilitySampleWidth / ow);
+                uint sw = Math.Max(4u, (uint)Math.Round(frame.PixelWidth * scale));
+                uint sh = Math.Max(4u, (uint)Math.Round(frame.PixelHeight * scale));
+                var data = await frame.GetPixelDataAsync(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Straight,
+                    new BitmapTransform
+                    {
+                        ScaledWidth = sw,
+                        ScaledHeight = sh,
+                        InterpolationMode = BitmapInterpolationMode.Linear
+                    },
+                    ExifOrientationMode.RespectExifOrientation,
+                    ColorManagementMode.ColorManageToSRgb).AsTask().ConfigureAwait(false);
+                int outW = frame.OrientedPixelWidth != frame.PixelWidth ? (int)sh : (int)sw;
+                int outH = frame.OrientedPixelWidth != frame.PixelWidth ? (int)sw : (int)sh;
+                return new SampleBuffer(outW, outH, data.DetachPixelData());
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or InvalidDataException or NotSupportedException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Region readability sample skipped: {ex.Message}");
+            return null;
+        }
     }
 
     internal void RecordPersisted(AppearanceSettings settings) => Persisted = settings.Normalize();
@@ -274,6 +649,7 @@ public sealed class ThemeService : IThemeService
         Paint(Mix(AccentColor, accentInk == Microsoft.UI.Colors.Black ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black, .17), "AccentFillColorTertiaryBrush");
         Paint(accentInk, "TextOnAccentFillColorPrimaryBrush", "TextOnAccentFillColorSecondaryBrush");
         Paint(Readable(Parse(day ? "B12235" : "FF9C93"), surface, ink, 4.5), "ErrorBrush");
+        UpdateReadabilityState(highContrast, allowAsyncSample: true);
         UpdateCaption();
         ThemeChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -285,13 +661,19 @@ public sealed class ThemeService : IThemeService
         var title = App.Current.MainWindow.AppWindow.TitleBar;
         // Let the same glass and wallpaper reach the native hover and snap buttons.
         bool extended = App.Current.MainWindow.ExtendsContentIntoTitleBar;
+        bool darkCaptionInk = extended && CaptionUseDarkInk();
         var bg = extended ? Microsoft.UI.Colors.Transparent : Brush("SideBrush").Color;
-        var fg = extended && ShowScene ? Microsoft.UI.Colors.White : Brush("TextPrimaryBrush").Color;
+        var fg = extended && ShowScene
+            ? (darkCaptionInk
+                ? Color.FromArgb(TextReadabilityMath.DarkInkHeading.A, TextReadabilityMath.DarkInkHeading.R,
+                    TextReadabilityMath.DarkInkHeading.G, TextReadabilityMath.DarkInkHeading.B)
+                : Microsoft.UI.Colors.White)
+            : Brush("TextPrimaryBrush").Color;
         title.BackgroundColor = title.ButtonBackgroundColor = title.InactiveBackgroundColor = title.ButtonInactiveBackgroundColor = bg;
         title.ForegroundColor = title.ButtonForegroundColor = title.ButtonHoverForegroundColor = title.ButtonPressedForegroundColor = fg;
         title.InactiveForegroundColor = title.ButtonInactiveForegroundColor = Color.FromArgb(196, fg.R, fg.G, fg.B);
-        title.ButtonHoverBackgroundColor = Color.FromArgb(40, fg.R, fg.G, fg.B);
-        title.ButtonPressedBackgroundColor = Color.FromArgb(66, fg.R, fg.G, fg.B);
+        title.ButtonHoverBackgroundColor = darkCaptionInk ? Color.FromArgb(28, 0, 0, 0) : Color.FromArgb(40, fg.R, fg.G, fg.B);
+        title.ButtonPressedBackgroundColor = darkCaptionInk ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(66, fg.R, fg.G, fg.B);
     }
 
     public void Dispose()

@@ -228,6 +228,8 @@ public sealed partial class MainPage
         private Slider _railSurfaceSlider = null!, _railArtSlider = null!;
         private NumberBox _railSurfaceBox = null!, _railArtBox = null!;
         private readonly TextBlock _railHint = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        private ToggleButton _readabilityAutoBtn = null!, _readabilityShadowBtn = null!, _readabilityOffBtn = null!;
+        private readonly TextBlock _readabilityHint = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
 
         private void BuildMaterials()
         {
@@ -408,6 +410,52 @@ public sealed partial class MainPage
 
             _railHint.Foreground = ThemeService.Brush("TextSecondaryBrush");
             _materials.Children.Add(_railHint);
+            BuildTextReadability();
+        }
+
+        private void BuildTextReadability()
+        {
+            _materials.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush"), Margin = new Thickness(0, 6, 0, 2) });
+            _materials.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("文字可读性保护"),
+                FontSize = 13,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            });
+
+            var modeRow = new Grid { ColumnSpacing = 7 };
+            modeRow.ColumnDefinitions.Add(new ColumnDefinition());
+            modeRow.ColumnDefinitions.Add(new ColumnDefinition());
+            modeRow.ColumnDefinitions.Add(new ColumnDefinition());
+
+            ToggleButton MakeReadabilityOption(string label, TextReadabilityMode mode, int col)
+            {
+                var btn = new ToggleButton
+                {
+                    Content = label,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    MinWidth = 0,
+                    FontSize = narrow ? 12 : 13,
+                    Padding = new Thickness(6, 5, 6, 5)
+                };
+                AutomationProperties.SetName(btn, $"{UiText.Get("文字可读性保护")} · {label}");
+                btn.Click += (_, _) =>
+                {
+                    UiSoundService.Shared.Play(UiSoundCue.Tap);
+                    Preview(Current with { TextReadability = mode });
+                };
+                Grid.SetColumn(btn, col);
+                modeRow.Children.Add(btn);
+                return btn;
+            }
+
+            _readabilityAutoBtn = MakeReadabilityOption(UiText.Get("自动"), TextReadabilityMode.Auto, 0);
+            _readabilityShadowBtn = MakeReadabilityOption(UiText.Get("始终加阴影"), TextReadabilityMode.AlwaysShadow, 1);
+            _readabilityOffBtn = MakeReadabilityOption(UiText.IsEnglish ? "Off" : UiText.Get("关闭"), TextReadabilityMode.Off, 2);
+            _materials.Children.Add(modeRow);
+
+            _readabilityHint.Foreground = ThemeService.Brush("TextSecondaryBrush");
+            _materials.Children.Add(_readabilityHint);
         }
 
         private void SyncGlassMessage()
@@ -488,6 +536,27 @@ public sealed partial class MainPage
                             : "可独立调整侧栏底板透光与配图不透明度。"
                     : "侧栏底板使用纯色，配图不透明度仍可调整。";
             _railHint.Text = UiText.Get(hint);
+            SyncTextReadability();
+        }
+
+        private void SyncTextReadability()
+        {
+            var mode = Current.TextReadability;
+            _readabilityAutoBtn.IsChecked = mode == TextReadabilityMode.Auto;
+            _readabilityShadowBtn.IsChecked = mode == TextReadabilityMode.AlwaysShadow;
+            _readabilityOffBtn.IsChecked = mode == TextReadabilityMode.Off;
+
+            string hint = themes.IsHighContrast
+                ? "高对比度模式下不创建文字阴影，保持系统对比字色。"
+                : Current.LowMemory
+                    ? "低占用模式下不创建文字阴影，仅保留高对比字色。"
+                    : mode switch
+                    {
+                        TextReadabilityMode.AlwaysShadow => "始终为横幅与侧栏文字添加柔和阴影，并自动选择高对比字色。",
+                        TextReadabilityMode.Off => "不添加文字阴影，保持当前主题默认字色。",
+                        _ => "按局部背景明暗自动切换字色，仅在灰阶或复杂区域加柔和阴影。"
+                    };
+            _readabilityHint.Text = UiText.Get(hint);
         }
     }
 }

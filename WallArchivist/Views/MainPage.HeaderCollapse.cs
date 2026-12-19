@@ -32,10 +32,14 @@ public sealed partial class MainPage
         Sort
     }
 
-    // Scene bars stay dark (matching the white native caption buttons) even on light bases.
+    // Scene bars stay dark (matching the white native caption buttons) unless the banner resolved to dark ink.
     private static readonly Color SceneCollapsedSurfaceColor = Color.FromArgb(0xD9, 0x14, 0x18, 0x22);
     private static readonly Color SceneCollapsedHairlineColor = Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF);
     private static readonly Color SceneCollapsedCaptionColor = Color.FromArgb(0xFF, 0xD2, 0xD7, 0xE1);
+    private static readonly Color SceneCollapsedLightSurfaceColor = Color.FromArgb(0xE8, 0xF4, 0xF6, 0xFA);
+    private static readonly Color SceneCollapsedLightHairlineColor = Color.FromArgb(0x20, 0x00, 0x00, 0x00);
+    private static readonly Color SceneCollapsedLightForegroundColor = Color.FromArgb(0xFF, 0x14, 0x18, 0x1F);
+    private static readonly Color SceneCollapsedLightCaptionColor = Color.FromArgb(0xD9, 0x1F, 0x27, 0x33);
     private const byte CompactAccentFillAlpha = 36; // ~14 %
 
     private readonly HeaderCollapseController _headerCollapse = new();
@@ -100,6 +104,7 @@ public sealed partial class MainPage
         _openHeaderFlyouts = 0;
         _ageRatingFlyoutOpen = false;
         _headerReconcileQueued = false;
+        ReleaseTextReadability();
         if (!_headerCollapseWired) return;
         _headerCollapseWired = false;
         MastheadLeadingActions.SizeChanged -= MastheadLeadingActions_SizeChanged;
@@ -284,10 +289,19 @@ public sealed partial class MainPage
         var themes = ThemeService.Active;
         if (themes.ShowScene)
         {
-            _collapsedSurfaceBrush = _sceneSurfaceBrush ??= new SolidColorBrush(SceneCollapsedSurfaceColor);
-            _collapsedHairlineBrush = _sceneHairlineBrush ??= new SolidColorBrush(SceneCollapsedHairlineColor);
-            _collapsedForegroundBrush = _sceneForegroundBrush ??= new SolidColorBrush(Microsoft.UI.Colors.White);
-            _collapsedCaptionBrush = _sceneCaptionBrush ??= new SolidColorBrush(SceneCollapsedCaptionColor);
+            bool useLightBar = themes.BannerTitleReadability.UseDarkInk;
+            _sceneSurfaceBrush ??= new SolidColorBrush();
+            _sceneHairlineBrush ??= new SolidColorBrush();
+            _sceneForegroundBrush ??= new SolidColorBrush();
+            _sceneCaptionBrush ??= new SolidColorBrush();
+            _sceneSurfaceBrush.Color = useLightBar ? SceneCollapsedLightSurfaceColor : SceneCollapsedSurfaceColor;
+            _sceneHairlineBrush.Color = useLightBar ? SceneCollapsedLightHairlineColor : SceneCollapsedHairlineColor;
+            _sceneForegroundBrush.Color = useLightBar ? SceneCollapsedLightForegroundColor : Microsoft.UI.Colors.White;
+            _sceneCaptionBrush.Color = useLightBar ? SceneCollapsedLightCaptionColor : SceneCollapsedCaptionColor;
+            _collapsedSurfaceBrush = _sceneSurfaceBrush;
+            _collapsedHairlineBrush = _sceneHairlineBrush;
+            _collapsedForegroundBrush = _sceneForegroundBrush;
+            _collapsedCaptionBrush = _sceneCaptionBrush;
         }
         else
         {
@@ -336,12 +350,14 @@ public sealed partial class MainPage
             LibraryCaption.FontFamily = FunctionalHeaderFont;
             LibraryHeading.Foreground = _collapsedForegroundBrush;
             LibraryCaption.Foreground = _collapsedCaptionBrush;
+            ApplyBannerTextShadow(collapsed: true);
             return;
         }
         if (_heroHeadingFont is not null) LibraryHeading.FontFamily = _heroHeadingFont;
         if (_heroCaptionFont is not null) LibraryCaption.FontFamily = _heroCaptionFont;
         if (_heroHeadingBrush is not null) LibraryHeading.Foreground = _heroHeadingBrush;
         if (_heroCaptionBrush is not null) LibraryCaption.Foreground = _heroCaptionBrush;
+        ApplyBannerTextShadow(collapsed: false);
     }
 
     /// <summary>
@@ -581,6 +597,7 @@ public sealed partial class MainPage
     {
         // Single-shot layout swap; Masthead.Height is never frame-animated and the ScrollViewer is never
         // ChangeView()-compensated, so inertia, lockout and short-content guards stay authoritative.
+        ThemeService.Active.SetHeaderCollapsed(collapsed);
         UpdateToolbarLayout(headerTransitionOnly: true);
         if (!collapsed && ClassificationPanel.Visibility == Visibility.Visible)
         {

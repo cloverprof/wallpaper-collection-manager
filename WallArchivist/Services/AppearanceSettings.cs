@@ -6,6 +6,7 @@ using WallArchivist.Classification;
 namespace WallArchivist.Services;
 
 public enum ThemePreference { FollowSystem, Light, Dark }
+public enum TextReadabilityMode { Auto, AlwaysShadow, Off }
 internal enum WindowFinish { Solid, Acrylic, Blur, Glass, Mica }
 
 internal sealed record SceneTheme(string Id, string Name, string? Atlas, int Row, string Night, string Day,
@@ -67,6 +68,7 @@ internal sealed record AppearanceSettings
     public bool RailTranslucent { get; init; } = true;
     public int RailSurface { get; init; } = 35;
     public int RailArtworkOpacity { get; init; } = 45;
+    public TextReadabilityMode TextReadability { get; init; } = TextReadabilityMode.Auto;
     public WindowFinish Finish { get; init; }
     public int Surface { get; init; } = 38;
     public int Tint { get; init; } = 45;
@@ -137,6 +139,7 @@ internal sealed record AppearanceSettings
         FocusX = Math.Clamp(FocusX, 0, 100), FocusY = Math.Clamp(FocusY, 0, 100), Zoom = Math.Clamp(Zoom, 100, 250),
         RailX = Math.Clamp(RailX, 0, 100), RailY = Math.Clamp(RailY, 0, 100), RailZoom = Math.Clamp(RailZoom, 100, 250),
         RailSurface = Math.Clamp(RailSurface, 0, 100), RailArtworkOpacity = Math.Clamp(RailArtworkOpacity, 0, 100),
+        TextReadability = Enum.IsDefined(TextReadability) ? TextReadability : TextReadabilityMode.Auto,
         Finish = Enum.IsDefined(Finish) ? Finish : WindowFinish.Solid,
         Surface = Math.Clamp(Surface, 0, 100), Tint = Math.Clamp(Tint, 0, 100),
         Saturation = Math.Clamp(Saturation, 0, 100),
@@ -332,5 +335,144 @@ internal static class RailTransparencyMath
         for (int i = 0; i < source.Length; i++)
             result[i] = (byte)Math.Clamp((int)Math.Round(source[i] * f), 0, 255);
         return result;
+    }
+}
+
+internal readonly record struct ArgbColor(byte A, byte R, byte G, byte B);
+
+internal readonly record struct RegionVisualStats(double MeanLuma, double LumaStdDev)
+{
+    internal static readonly RegionVisualStats DarkCalm = new(0.14, 0.08);
+    internal static readonly RegionVisualStats LightCalm = new(0.92, 0.05);
+    internal static readonly RegionVisualStats MidGray = new(0.50, 0.08);
+}
+
+internal readonly record struct ArtworkReadabilityStats(
+    RegionVisualStats BannerTitle,
+    RegionVisualStats BannerCaption,
+    RegionVisualStats BannerOverall,
+    RegionVisualStats Rail)
+{
+    internal static readonly ArtworkReadabilityStats DarkCalm = new(
+        RegionVisualStats.DarkCalm, RegionVisualStats.DarkCalm, RegionVisualStats.DarkCalm, RegionVisualStats.DarkCalm);
+    internal static readonly ArtworkReadabilityStats LightCalm = new(
+        RegionVisualStats.LightCalm, RegionVisualStats.LightCalm, RegionVisualStats.LightCalm, RegionVisualStats.LightCalm);
+}
+
+internal readonly record struct TextReadabilityDecision(
+    bool UseDarkInk,
+    bool UseShadow,
+    ArgbColor ShadowColor,
+    float ShadowBlurRadius,
+    float ShadowOpacity);
+
+/// <summary>
+/// Pure, deterministic 3-zone adaptive text readability policy shared across the top banner,
+/// native caption buttons, sidebar rail labels, and unit checks.
+/// Uses perceptual sRGB luma (0..1) so mid-gray (#808080) lands at ~0.50.
+/// </summary>
+internal static class TextReadabilityMath
+{
+    internal const double DarkZoneMaxLuma = 0.42;
+    internal const double BrightZoneMinLuma = 0.62;
+    internal const double InkFlipThreshold = 0.56;
+    internal const double CalmMaxStdDev = 0.22;
+    internal const float SoftShadowBlurRadius = 5f;
+    internal const float SoftShadowOpacity = 0.52f;
+    internal const float AlwaysShadowDarkOpacity = 0.60f;
+    internal const float AlwaysShadowLightOpacity = 0.65f;
+
+    internal static readonly ArgbColor DarkShadowColor = new(0x99, 0x00, 0x00, 0x00);
+    internal static readonly ArgbColor LightShadowColor = new(0xA6, 0xFF, 0xFF, 0xFF);
+    internal static readonly ArgbColor DarkInkHeading = new(0xFF, 0x14, 0x18, 0x1F);
+    internal static readonly ArgbColor DarkInkCaption = new(0xD9, 0x1F, 0x27, 0x33);
+    internal static readonly ArgbColor LightInkHeading = new(0xFF, 0xFF, 0xFF, 0xFF);
+    internal static readonly ArgbColor LightInkCaption = new(0xEF, 0xF0, 0xF9, 0xFF);
+
+    internal static double PerceptualLuma(byte r, byte g, byte b) =>
+        (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255d;
+
+    internal static double LinearToPerceptualLuma(double linearLuma)
+    {
+        double l = double.IsFinite(linearLuma) ? Math.Clamp(linearLuma, 0d, 1d) : 0.35;
+        return l <= 0.0031308 ? l * 12.92 : 1.055 * Math.Pow(l, 1d / 2.4) - 0.055;
+    }
+
+    internal static RegionVisualStats CompositeOver(RegionVisualStats background, double overlayLuma, double overlayAlpha)
+    {
+        double alpha = double.IsFinite(overlayAlpha) ? Math.Clamp(overlayAlpha, 0d, 1d) : 0d;
+        double luma = double.IsFinite(overlayLuma) ? Math.Clamp(overlayLuma, 0d, 1d) : 0d;
+        double mean = double.IsFinite(background.MeanLuma) ? Math.Clamp(background.MeanLuma, 0d, 1d) : 0.35;
+        double stddev = double.IsFinite(background.LumaStdDev) ? Math.Clamp(background.LumaStdDev, 0d, 1d) : 0d;
+        double inv = 1d - alpha;
+        return new RegionVisualStats(mean * inv + luma * alpha, stddev * inv);
+    }
+
+    internal static bool IsBannerLowOpacityTranslucent(bool showScene, bool translucent, WindowFinish finish, int surface)
+    {
+        if (!translucent) return false;
+        if (!showScene) return surface < 35;
+        return finish is WindowFinish.Glass or WindowFinish.Blur ? surface < 30 : surface < 20;
+    }
+
+    internal static bool IsRailLowOpacityTranslucent(RailTransparencyResult rail, double midScrimAlpha) =>
+        rail.IsTranslucent && rail.CombinedOpacity(midScrimAlpha) < 0.65;
+
+    internal static TextReadabilityDecision Evaluate(
+        TextReadabilityMode mode,
+        RegionVisualStats stats,
+        bool defaultUseDarkInk = false,
+        bool isLowOpacityTranslucent = false,
+        bool highContrast = false,
+        bool lowMemory = false,
+        bool preferWhiteOnDarkGlass = false)
+    {
+        var normalizedMode = Enum.IsDefined(mode) ? mode : TextReadabilityMode.Auto;
+        double mean = double.IsFinite(stats.MeanLuma)
+            ? Math.Clamp(stats.MeanLuma, 0d, 1d)
+            : (defaultUseDarkInk ? 0.90 : 0.15);
+        double stddev = double.IsFinite(stats.LumaStdDev)
+            ? Math.Clamp(stats.LumaStdDev, 0d, 1d)
+            : 0d;
+
+        // High contrast always honors system ink and never creates Composition shadows.
+        if (highContrast)
+            return new TextReadabilityDecision(defaultUseDarkInk, false, DarkShadowColor, 0f, 0f);
+
+        if (normalizedMode == TextReadabilityMode.Off)
+            return new TextReadabilityDecision(defaultUseDarkInk, false, DarkShadowColor, 0f, 0f);
+
+        bool allowShadow = !lowMemory;
+
+        if (normalizedMode == TextReadabilityMode.AlwaysShadow)
+        {
+            bool useDarkInk = !preferWhiteOnDarkGlass && mean > InkFlipThreshold;
+            ArgbColor shadowColor = useDarkInk ? LightShadowColor : DarkShadowColor;
+            float shadowOpacity = allowShadow ? (useDarkInk ? AlwaysShadowLightOpacity : AlwaysShadowDarkOpacity) : 0f;
+            return new TextReadabilityDecision(
+                useDarkInk,
+                allowShadow,
+                shadowColor,
+                allowShadow ? SoftShadowBlurRadius : 0f,
+                shadowOpacity);
+        }
+
+        // Zone 1: Dark & calm -> white ink, zero shadow.
+        if (mean < DarkZoneMaxLuma && stddev < CalmMaxStdDev && !isLowOpacityTranslucent)
+            return new TextReadabilityDecision(false, false, DarkShadowColor, 0f, 0f);
+
+        // Zone 2: Uniform bright / white -> dark charcoal ink, zero shadow.
+        if (mean > BrightZoneMinLuma && stddev < CalmMaxStdDev && !isLowOpacityTranslucent)
+            return new TextReadabilityDecision(true, false, LightShadowColor, 0f, 0f);
+
+        // Zone 3: Mid-gray dead zone, high-contrast busy art, or low-opacity translucent glass.
+        bool zone3DarkInk = mean > InkFlipThreshold && !preferWhiteOnDarkGlass;
+        ArgbColor zone3Shadow = zone3DarkInk ? LightShadowColor : DarkShadowColor;
+        return new TextReadabilityDecision(
+            zone3DarkInk,
+            allowShadow,
+            zone3Shadow,
+            allowShadow ? SoftShadowBlurRadius : 0f,
+            allowShadow ? SoftShadowOpacity : 0f);
     }
 }

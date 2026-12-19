@@ -1,0 +1,230 @@
+using WallArchivist.Services;
+
+namespace WallArchivist.ClassificationChecks;
+
+internal static class TextReadabilityChecks
+{
+    public static void Run(Action<bool, string> check)
+    {
+        // 1. Defaults
+        var defaults = new AppearanceSettings();
+        check(defaults.TextReadability == TextReadabilityMode.Auto,
+            "TextReadability defaults to Auto");
+
+        // 2. Zone 1: Dark & calm -> white ink, zero shadow
+        var darkCalm = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.15, 0.08));
+        check(!darkCalm.UseDarkInk && !darkCalm.UseShadow,
+            "Zone 1 (dark & calm) uses white ink with zero shadow");
+
+        var boundaryDark = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.419, 0.219));
+        check(!boundaryDark.UseDarkInk && !boundaryDark.UseShadow,
+            "Zone 1 upper boundary (luma=0.419, std=0.219) stays white ink with zero shadow");
+
+        // 3. Zone 2: Uniform bright / white -> dark charcoal ink, zero shadow
+        var brightCalm = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.95, 0.02));
+        check(brightCalm.UseDarkInk && !brightCalm.UseShadow,
+            "Zone 2 (uniform white) switches to dark charcoal ink with zero shadow");
+
+        var boundaryBright = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.621, 0.219));
+        check(boundaryBright.UseDarkInk && !boundaryBright.UseShadow,
+            "Zone 2 lower boundary (luma=0.621, std=0.219) uses dark ink with zero shadow");
+
+        // 4. Zone 3: Mid-gray dead zone (0.42..0.62) -> higher-contrast ink + subtle GPU soft shadow
+        var midGrayLow = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.45, 0.05));
+        check(!midGrayLow.UseDarkInk && midGrayLow.UseShadow
+              && midGrayLow.ShadowColor == TextReadabilityMath.DarkShadowColor
+              && midGrayLow.ShadowBlurRadius == 5f && midGrayLow.ShadowOpacity == 0.52f,
+            "Zone 3 (mid-gray 0.45) keeps white ink with subtle dark soft shadow");
+
+        var midGrayHigh = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.58, 0.05));
+        check(midGrayHigh.UseDarkInk && midGrayHigh.UseShadow
+              && midGrayHigh.ShadowColor == TextReadabilityMath.LightShadowColor
+              && midGrayHigh.ShadowBlurRadius == 5f && midGrayHigh.ShadowOpacity == 0.52f,
+            "Zone 3 (mid-gray 0.58) flips to dark ink with subtle light soft shadow");
+
+        // 5. Zone 3: High local variance / busy art -> shadow even when mean luma is dark or bright
+        var busyDark = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.25, 0.30));
+        check(!busyDark.UseDarkInk && busyDark.UseShadow && busyDark.ShadowColor == TextReadabilityMath.DarkShadowColor,
+            "Zone 3 (busy dark art, stddev >= 0.22) enables dark soft shadow");
+
+        var busyBright = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.78, 0.28));
+        check(busyBright.UseDarkInk && busyBright.UseShadow && busyBright.ShadowColor == TextReadabilityMath.LightShadowColor,
+            "Zone 3 (busy bright art, stddev >= 0.22) enables light soft shadow");
+
+        // 6. Zone 3: Low-opacity translucent glass -> shadow even on calm dark or calm bright surface
+        var glassDark = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.10, 0.02), isLowOpacityTranslucent: true);
+        check(!glassDark.UseDarkInk && glassDark.UseShadow,
+            "Zone 3 (low-opacity translucent dark glass) enables soft shadow for uncertain desktop backdrop");
+
+        var glassBright = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.95, 0.02), isLowOpacityTranslucent: true);
+        check(glassBright.UseDarkInk && glassBright.UseShadow,
+            "Zone 3 (low-opacity translucent bright glass) enables soft shadow for uncertain desktop backdrop");
+
+        var preferWhite = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.60, 0.05), preferWhiteOnDarkGlass: true);
+        check(!preferWhite.UseDarkInk && preferWhite.UseShadow,
+            "preferWhiteOnDarkGlass keeps white ink with dark shadow above 0.56");
+
+        // 7. AlwaysShadow mode
+        var alwaysDark = TextReadabilityMath.Evaluate(TextReadabilityMode.AlwaysShadow, new RegionVisualStats(0.10, 0.02));
+        check(!alwaysDark.UseDarkInk && alwaysDark.UseShadow
+              && alwaysDark.ShadowColor == TextReadabilityMath.DarkShadowColor
+              && alwaysDark.ShadowBlurRadius == 5f,
+            "AlwaysShadow on dark calm background applies #99000000 shadow behind white text");
+
+        var alwaysBright = TextReadabilityMath.Evaluate(TextReadabilityMode.AlwaysShadow, new RegionVisualStats(0.92, 0.02));
+        check(alwaysBright.UseDarkInk && alwaysBright.UseShadow
+              && alwaysBright.ShadowColor == TextReadabilityMath.LightShadowColor
+              && alwaysBright.ShadowBlurRadius == 5f,
+            "AlwaysShadow on bright calm background applies #A6FFFFFF shadow behind dark text");
+
+        // 8. Off mode
+        var offDarkDefault = TextReadabilityMath.Evaluate(TextReadabilityMode.Off, new RegionVisualStats(0.95, 0.40), defaultUseDarkInk: false);
+        check(!offDarkDefault.UseDarkInk && !offDarkDefault.UseShadow,
+            "Off mode suppresses shadow and keeps scene default white ink");
+
+        var offLightDefault = TextReadabilityMath.Evaluate(TextReadabilityMode.Off, new RegionVisualStats(0.10, 0.40), defaultUseDarkInk: true);
+        check(offLightDefault.UseDarkInk && !offLightDefault.UseShadow,
+            "Off mode suppresses shadow and keeps light-theme dark ink");
+
+        // 9. HighContrast & LowMemory fallbacks (never create shadows)
+        var hcAlways = TextReadabilityMath.Evaluate(TextReadabilityMode.AlwaysShadow, new RegionVisualStats(0.50, 0.40),
+            defaultUseDarkInk: true, highContrast: true);
+        check(hcAlways.UseDarkInk && !hcAlways.UseShadow,
+            "HighContrast disables shadows even in AlwaysShadow mode and keeps system ink");
+
+        var lowMemAlways = TextReadabilityMath.Evaluate(TextReadabilityMode.AlwaysShadow, new RegionVisualStats(0.92, 0.02),
+            lowMemory: true);
+        check(lowMemAlways.UseDarkInk && !lowMemAlways.UseShadow,
+            "LowMemory disables shadows in AlwaysShadow mode while keeping high-contrast ink");
+
+        var lowMemZone3 = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.50, 0.35),
+            isLowOpacityTranslucent: true, lowMemory: true);
+        check(!lowMemZone3.UseShadow,
+            "LowMemory disables shadows in Auto Zone 3");
+
+        // 10. Perceptual luma & overlay compositing math
+        check(Math.Abs(TextReadabilityMath.PerceptualLuma(128, 128, 128) - 0.502) < 0.01,
+            "PerceptualLuma maps mid-gray #808080 near 0.50");
+        var composited = TextReadabilityMath.CompositeOver(new RegionVisualStats(0.80, 0.40), 0.0, 0.5);
+        check(Math.Abs(composited.MeanLuma - 0.40) < 0.001 && Math.Abs(composited.LumaStdDev - 0.20) < 0.001,
+            "CompositeOver scales mean and stddev linearly under dark shade");
+
+        var lowGlassRail = RailTransparencyMath.Compute(true, WindowFinish.Glass, defaults with { Surface = 0 });
+        var highGlassRail = RailTransparencyMath.Compute(true, WindowFinish.Glass, defaults with { Surface = 85 });
+        check(TextReadabilityMath.IsRailLowOpacityTranslucent(lowGlassRail, 0.12)
+              && !TextReadabilityMath.IsRailLowOpacityTranslucent(highGlassRail, 0.55),
+            "IsRailLowOpacityTranslucent flags airy glass and clears near-opaque rails");
+        check(TextReadabilityMath.IsBannerLowOpacityTranslucent(true, true, WindowFinish.Glass, 10)
+              && !TextReadabilityMath.IsBannerLowOpacityTranslucent(true, true, WindowFinish.Glass, 60)
+              && !TextReadabilityMath.IsBannerLowOpacityTranslucent(true, false, WindowFinish.Solid, 0),
+            "IsBannerLowOpacityTranslucent responds to transparency finish and surface");
+
+        // 11. Regional pixel sampling (ThemeVisualAnalyzer)
+        const int w = 96, h = 54;
+        var whiteImg = SolidBgra(w, h, 250, 250, 250);
+        var whiteStats = ThemeVisualAnalyzer.AnalyzeReadability(whiteImg, w, h, 16d / 9, 50, 50, 100, 50, 50, 100);
+        var whiteDecision = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, whiteStats.BannerTitle);
+        check(whiteStats.BannerTitle.MeanLuma > 0.95 && whiteStats.BannerTitle.LumaStdDev < 0.01
+              && whiteDecision.UseDarkInk && !whiteDecision.UseShadow,
+            "Uniform white wallpaper samples as Zone 2 (dark ink, zero shadow)");
+
+        var midImg = SolidBgra(w, h, 128, 128, 128);
+        var midStats = ThemeVisualAnalyzer.AnalyzeReadability(midImg, w, h, 16d / 9, 50, 50, 100, 50, 50, 100);
+        var midDecision = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, midStats.BannerTitle);
+        check(Math.Abs(midStats.BannerTitle.MeanLuma - 0.502) < 0.01 && midDecision.UseShadow,
+            "Uniform mid-gray wallpaper samples as Zone 3 (soft shadow)");
+
+        var busyImg = CheckerBgra(w, h, 20, 235);
+        var busyStats = ThemeVisualAnalyzer.AnalyzeReadability(busyImg, w, h, 16d / 9, 50, 50, 100, 50, 50, 100);
+        check(busyStats.BannerTitle.LumaStdDev > 0.35
+              && TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, busyStats.BannerTitle).UseShadow,
+            "High-contrast busy checkerboard wallpaper triggers Zone 3 soft shadow");
+
+        // Split image: dark left half (title zone), pure white right half (caption button zone)
+        var splitImg = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                byte v = x < w / 2 ? (byte)20 : (byte)250;
+                int i = (y * w + x) * 4;
+                splitImg[i] = v; splitImg[i + 1] = v; splitImg[i + 2] = v; splitImg[i + 3] = 255;
+            }
+        var splitStats = ThemeVisualAnalyzer.AnalyzeReadability(splitImg, w, h, 16d / 9, 50, 50, 100, 10, 50, 100);
+        var splitLeftRail = ThemeVisualAnalyzer.AnalyzeReadability(splitImg, w, h, 16d / 9, 50, 50, 100, 90, 50, 100);
+        check(!TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, splitStats.BannerTitle).UseDarkInk
+              && TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, splitStats.BannerCaption).UseDarkInk
+              && !TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, splitStats.Rail).UseDarkInk
+              && TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, splitLeftRail.Rail).UseDarkInk,
+            "Split wallpaper picks independent ink for title, caption buttons, and shifted RailX crop");
+
+        // 4-row atlas test (row 0 dark, row 1 white, row 2 mid-gray, row 3 dark)
+        const int aw = 64, ah = 64;
+        var atlas = new byte[aw * ah * 4];
+        for (int y = 0; y < ah; y++)
+        {
+            int row = y / 16;
+            byte v = row switch { 1 => 245, 2 => 128, _ => 24 };
+            for (int x = 0; x < aw; x++)
+            {
+                int i = (y * aw + x) * 4;
+                atlas[i] = v; atlas[i + 1] = v; atlas[i + 2] = v; atlas[i + 3] = 255;
+            }
+        }
+        var row0 = ThemeVisualAnalyzer.AnalyzeAtlasRow(atlas, aw, ah, row: 0, rows: 4);
+        var row1 = ThemeVisualAnalyzer.AnalyzeAtlasRow(atlas, aw, ah, row: 1, rows: 4);
+        var row2 = ThemeVisualAnalyzer.AnalyzeAtlasRow(atlas, aw, ah, row: 2, rows: 4);
+        check(row0.BannerTitle.MeanLuma < 0.20 && row1.BannerTitle.MeanLuma > 0.90
+              && Math.Abs(row2.BannerTitle.MeanLuma - 0.50) < 0.02,
+            "AnalyzeAtlasRow isolates individual built-in theme strip rows accurately");
+
+        // 12. appearance.json round-trip & backward compatibility
+        string dir = Path.Combine(Path.GetTempPath(), "wallarchivist-readability-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string file = Path.Combine(dir, AppearanceSettings.FileName);
+            File.WriteAllText(file, """{"scene":"city","finish":0}""");
+            check(AppearanceSettings.Read(dir).TextReadability == TextReadabilityMode.Auto,
+                "Legacy appearance.json without textReadability defaults to Auto");
+
+            foreach (var mode in new[] { TextReadabilityMode.Auto, TextReadabilityMode.AlwaysShadow, TextReadabilityMode.Off })
+            {
+                var saved = defaults with { TextReadability = mode };
+                saved.Save(dir);
+                check(AppearanceSettings.Read(dir).TextReadability == mode,
+                    $"appearance.json round-trips TextReadability={mode}");
+            }
+
+            File.WriteAllText(file, """{"scene":"city","textReadability":99}""");
+            check(AppearanceSettings.Read(dir).TextReadability == TextReadabilityMode.Auto,
+                "Invalid TextReadability enum value normalizes safely to Auto");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static byte[] SolidBgra(int w, int h, byte r, byte g, byte b)
+    {
+        var buf = new byte[w * h * 4];
+        for (int i = 0; i < buf.Length; i += 4)
+        {
+            buf[i] = b; buf[i + 1] = g; buf[i + 2] = r; buf[i + 3] = 255;
+        }
+        return buf;
+    }
+
+    private static byte[] CheckerBgra(int w, int h, byte dark, byte light)
+    {
+        var buf = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                byte v = ((x + y) & 1) == 0 ? dark : light;
+                int i = (y * w + x) * 4;
+                buf[i] = v; buf[i + 1] = v; buf[i + 2] = v; buf[i + 3] = 255;
+            }
+        return buf;
+    }
+}

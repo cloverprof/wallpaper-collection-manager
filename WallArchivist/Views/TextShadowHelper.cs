@@ -1,0 +1,427 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Xaml.Hosting;
+using WallArchivist.Services;
+using Windows.Foundation;
+using Windows.UI;
+
+namespace WallArchivist.Views;
+
+/// <summary>
+/// Manages subtle, hardware-accelerated Composition <see cref="DropShadow"/> visuals positioned
+/// strictly behind <see cref="TextBlock"/> glyphs via a behind-sibling host element.
+/// Guarantees zero GPU visual or alpha-mask leaks on disable, High Contrast, LowMemory, or Unload.
+/// </summary>
+internal sealed class TextShadowHelper : IDisposable
+{
+    private readonly FrameworkElement _host;
+    private readonly ScrollViewer? _scrollViewer;
+    private readonly List<ShadowEntry> _entries = [];
+    private ContainerVisual? _root;
+    private ContainerVisual? _fixedRoot;
+    private ContainerVisual? _scrollClipRoot;
+    private ContainerVisual? _scrollContentRoot;
+    private InsetClip? _scrollClip;
+    private TextReadabilityDecision _decision;
+    private bool _active;
+    private bool _scrollHooked;
+    private bool _hostSizeHooked;
+    private bool _disposed;
+
+    private sealed class ShadowEntry
+    {
+        public required TextBlock Target { get; init; }
+        public required bool InScrollViewer { get; init; }
+        public required SpriteVisual Visual { get; init; }
+        public required DropShadow Shadow { get; init; }
+        public CompositionBrush? Mask { get; set; }
+        public long VisibilityToken { get; set; }
+        public long TextToken { get; set; }
+        public long FontSizeToken { get; set; }
+        public bool EventsHooked { get; set; }
+        public SizeChangedEventHandler? SizeHandler { get; set; }
+        public RoutedEventHandler? LoadedHandler { get; set; }
+    }
+
+    internal TextShadowHelper(FrameworkElement host, ScrollViewer? scrollViewer = null)
+    {
+        _host = host;
+        _scrollViewer = scrollViewer;
+    }
+
+    internal bool IsActive => _active;
+
+    /// <summary>
+    /// Creates or retrieves a non-hit-testable shadow host inserted strictly behind the target
+    /// children inside a <see cref="Grid"/> without altering layout sizing.
+    /// </summary>
+    internal static Canvas EnsureBehindHost(Grid parent, string name, int insertIndex = 0, Thickness? margin = null)
+    {
+        int safeIndex = Math.Clamp(insertIndex, 0, parent.Children.Count);
+        foreach (var child in parent.Children)
+        {
+            if (child is Canvas existing && existing.Name == name)
+                return existing;
+        }
+
+        var host = new Canvas
+        {
+            Name = name,
+            IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Margin = margin ?? new Thickness(0)
+        };
+        int rowSpan = Math.Max(1, parent.RowDefinitions.Count);
+        int colSpan = Math.Max(1, parent.ColumnDefinitions.Count);
+        Grid.SetRow(host, 0);
+        Grid.SetColumn(host, 0);
+        Grid.SetRowSpan(host, rowSpan);
+        Grid.SetColumnSpan(host, colSpan);
+        parent.Children.Insert(safeIndex, host);
+        return host;
+    }
+
+    internal void Apply(TextReadabilityDecision decision, IReadOnlyList<TextBlock> targets, IReadOnlyList<TextBlock>? scrolledTargets = null)
+    {
+        if (_disposed) return;
+
+        bool shouldActivate = decision.UseShadow
+            && decision.ShadowOpacity > 0.001f
+            && decision.ShadowBlurRadius > 0.1f
+            && _host.XamlRoot is not null
+            && (targets.Count > 0 || scrolledTargets is { Count: > 0 });
+
+        if (!shouldActivate)
+        {
+            Clear();
+            return;
+        }
+
+        _decision = decision;
+
+        if (!_active || !MatchesTargets(targets, scrolledTargets))
+        {
+            Clear();
+            Build(targets, scrolledTargets);
+            return;
+        }
+
+        // Fast path: reuse existing GPU visuals and only update color/blur/opacity + geometry.
+        var shadowColor = ToOpaqueColor(decision.ShadowColor);
+        foreach (var entry in _entries)
+        {
+            entry.Shadow.Color = shadowColor;
+            entry.Shadow.BlurRadius = decision.ShadowBlurRadius;
+            entry.Shadow.Opacity = decision.ShadowOpacity;
+            entry.Shadow.Offset = new Vector3(0f, 1f, 0f);
+            SyncEntry(entry, refreshMask: false);
+        }
+        UpdateScrollClip();
+    }
+
+    private bool MatchesTargets(IReadOnlyList<TextBlock> fixedTargets, IReadOnlyList<TextBlock>? scrolledTargets)
+    {
+        int expectedCount = fixedTargets.Count + (scrolledTargets?.Count ?? 0);
+        if (_entries.Count != expectedCount) return false;
+
+        int idx = 0;
+        for (int i = 0; i < fixedTargets.Count; i++, idx++)
+        {
+            if (_entries[idx].InScrollViewer || !ReferenceEquals(_entries[idx].Target, fixedTargets[i]))
+                return false;
+        }
+        if (scrolledTargets is not null)
+        {
+            for (int i = 0; i < scrolledTargets.Count; i++, idx++)
+            {
+                if (!_entries[idx].InScrollViewer || !ReferenceEquals(_entries[idx].Target, scrolledTargets[i]))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    private void Build(IReadOnlyList<TextBlock> fixedTargets, IReadOnlyList<TextBlock>? scrolledTargets)
+    {
+        try
+        {
+            var hostVisual = ElementCompositionPreview.GetElementVisual(_host);
+            var compositor = hostVisual.Compositor;
+            _root = compositor.CreateContainerVisual();
+            _fixedRoot = compositor.CreateContainerVisual();
+            _root.Children.InsertAtTop(_fixedRoot);
+
+            if (scrolledTargets is { Count: > 0 } && _scrollViewer is not null)
+            {
+                _scrollClipRoot = compositor.CreateContainerVisual();
+                _scrollContentRoot = compositor.CreateContainerVisual();
+                _scrollClip = compositor.CreateInsetClip();
+                _scrollClipRoot.Clip = _scrollClip;
+                _scrollClipRoot.Children.InsertAtTop(_scrollContentRoot);
+                _root.Children.InsertAtTop(_scrollClipRoot);
+
+                if (!_scrollHooked)
+                {
+                    _scrollViewer.ViewChanged += ScrollViewer_ViewChanged;
+                    _scrollViewer.SizeChanged += ScrollViewer_SizeChanged;
+                    _scrollHooked = true;
+                }
+            }
+
+            if (!_hostSizeHooked)
+            {
+                _host.SizeChanged += Host_SizeChanged;
+                _hostSizeHooked = true;
+            }
+
+            var shadowColor = ToOpaqueColor(_decision.ShadowColor);
+            foreach (var tb in fixedTargets)
+                AddEntry(compositor, _fixedRoot, tb, inScrollViewer: false, shadowColor);
+
+            if (scrolledTargets is not null && _scrollContentRoot is not null)
+            {
+                foreach (var tb in scrolledTargets)
+                    AddEntry(compositor, _scrollContentRoot, tb, inScrollViewer: true, shadowColor);
+            }
+
+            ElementCompositionPreview.SetElementChildVisual(_host, _root);
+            _active = true;
+            UpdateHostSize();
+            UpdateScrollClip();
+            foreach (var entry in _entries)
+                SyncEntry(entry, refreshMask: true);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"TextShadowHelper build skipped: {ex.Message}");
+            Clear();
+        }
+    }
+
+    private void AddEntry(Compositor compositor, ContainerVisual parent, TextBlock target, bool inScrollViewer, Color shadowColor)
+    {
+        var shadow = compositor.CreateDropShadow();
+        shadow.Color = shadowColor;
+        shadow.BlurRadius = _decision.ShadowBlurRadius;
+        shadow.Opacity = _decision.ShadowOpacity;
+        shadow.Offset = new Vector3(0f, 1f, 0f);
+
+        var visual = compositor.CreateSpriteVisual();
+        visual.Shadow = shadow;
+        visual.IsVisible = false;
+
+        var entry = new ShadowEntry
+        {
+            Target = target,
+            InScrollViewer = inScrollViewer,
+            Visual = visual,
+            Shadow = shadow
+        };
+
+        entry.SizeHandler = (_, _) => SyncEntry(entry, refreshMask: true);
+        entry.LoadedHandler = (_, _) => SyncEntry(entry, refreshMask: true);
+        target.SizeChanged += entry.SizeHandler;
+        target.Loaded += entry.LoadedHandler;
+        entry.VisibilityToken = target.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncEntry(entry, refreshMask: false));
+        entry.TextToken = target.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => SyncEntry(entry, refreshMask: true));
+        entry.FontSizeToken = target.RegisterPropertyChangedCallback(TextBlock.FontSizeProperty, (_, _) => SyncEntry(entry, refreshMask: true));
+        entry.EventsHooked = true;
+
+        parent.Children.InsertAtTop(visual);
+        _entries.Add(entry);
+    }
+
+    private void SyncEntry(ShadowEntry entry, bool refreshMask)
+    {
+        if (_disposed || !_active) return;
+
+        var target = entry.Target;
+        if (!target.IsLoaded
+            || target.XamlRoot is null
+            || target.Visibility != Visibility.Visible
+            || target.ActualWidth <= 0.5
+            || target.ActualHeight <= 0.5
+            || string.IsNullOrEmpty(target.Text))
+        {
+            entry.Visual.IsVisible = false;
+            return;
+        }
+
+        // Guard against collapsed/hidden ancestor chains (e.g. CollapsedSurface, hidden panels).
+        if (!IsVisuallyAncestorVisible(target))
+        {
+            entry.Visual.IsVisible = false;
+            return;
+        }
+
+        try
+        {
+            UIElement coordRoot = entry.InScrollViewer && _scrollViewer?.Content is UIElement content
+                ? content
+                : _host;
+
+            var origin = target.TransformToVisual(coordRoot).TransformPoint(new Point(0, 0));
+            if (!double.IsFinite(origin.X) || !double.IsFinite(origin.Y))
+            {
+                entry.Visual.IsVisible = false;
+                return;
+            }
+
+            if (refreshMask || entry.Mask is null)
+            {
+                var nextMask = target.GetAlphaMask();
+                entry.Shadow.Mask = nextMask;
+                entry.Mask?.Dispose();
+                entry.Mask = nextMask;
+            }
+
+            entry.Visual.Offset = new Vector3((float)origin.X, (float)origin.Y, 0f);
+            entry.Visual.Size = new Vector2((float)target.ActualWidth, (float)target.ActualHeight);
+            entry.Visual.IsVisible = true;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException)
+        {
+            entry.Visual.IsVisible = false;
+        }
+    }
+
+    private bool IsVisuallyAncestorVisible(DependencyObject node)
+    {
+        DependencyObject? current = node;
+        while (current is not null)
+        {
+            if (current is UIElement el && el.Visibility != Visibility.Visible)
+                return false;
+            if (ReferenceEquals(current, _host.Parent))
+                break;
+            current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current);
+        }
+        return true;
+    }
+
+    private void Host_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_active || _disposed) return;
+        UpdateHostSize();
+        foreach (var entry in _entries)
+            SyncEntry(entry, refreshMask: false);
+        UpdateScrollClip();
+    }
+
+    private void ScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_active || _disposed) return;
+        UpdateScrollClip();
+    }
+
+    private void ScrollViewer_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (!_active || _disposed || _scrollContentRoot is null || _scrollViewer is null) return;
+        _scrollContentRoot.Offset = new Vector3(0f, -(float)_scrollViewer.VerticalOffset, 0f);
+    }
+
+    private void UpdateHostSize()
+    {
+        if (_root is null) return;
+        float w = (float)Math.Max(0, _host.ActualWidth);
+        float h = (float)Math.Max(0, _host.ActualHeight);
+        _root.Size = new Vector2(w, h);
+        if (_fixedRoot is not null) _fixedRoot.Size = new Vector2(w, h);
+    }
+
+    private void UpdateScrollClip()
+    {
+        if (_scrollClipRoot is null || _scrollClip is null || _scrollContentRoot is null || _scrollViewer is null)
+            return;
+
+        if (!_scrollViewer.IsLoaded || _scrollViewer.ActualWidth <= 0 || _scrollViewer.ActualHeight <= 0)
+            return;
+
+        try
+        {
+            var topLeft = _scrollViewer.TransformToVisual(_host).TransformPoint(new Point(0, 0));
+            float svW = (float)_scrollViewer.ActualWidth;
+            float svH = (float)_scrollViewer.ActualHeight;
+            _scrollClipRoot.Offset = new Vector3((float)topLeft.X, (float)topLeft.Y, 0f);
+            _scrollClipRoot.Size = new Vector2(svW, svH);
+            _scrollClip.LeftInset = 0f;
+            _scrollClip.TopInset = 0f;
+            _scrollClip.RightInset = 0f;
+            _scrollClip.BottomInset = 0f;
+            _scrollContentRoot.Offset = new Vector3(0f, -(float)_scrollViewer.VerticalOffset, 0f);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException)
+        {
+            // Ignore transient transform failures during teardown or pre-layout.
+        }
+    }
+
+    internal void Clear()
+    {
+        _active = false;
+
+        if (_scrollHooked && _scrollViewer is not null)
+        {
+            _scrollViewer.ViewChanged -= ScrollViewer_ViewChanged;
+            _scrollViewer.SizeChanged -= ScrollViewer_SizeChanged;
+            _scrollHooked = false;
+        }
+
+        if (_hostSizeHooked)
+        {
+            _host.SizeChanged -= Host_SizeChanged;
+            _hostSizeHooked = false;
+        }
+
+        foreach (var entry in _entries)
+        {
+            if (entry.EventsHooked)
+            {
+                if (entry.SizeHandler is not null) entry.Target.SizeChanged -= entry.SizeHandler;
+                if (entry.LoadedHandler is not null) entry.Target.Loaded -= entry.LoadedHandler;
+                entry.Target.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, entry.VisibilityToken);
+                entry.Target.UnregisterPropertyChangedCallback(TextBlock.TextProperty, entry.TextToken);
+                entry.Target.UnregisterPropertyChangedCallback(TextBlock.FontSizeProperty, entry.FontSizeToken);
+                entry.EventsHooked = false;
+            }
+            entry.Shadow.Mask = null;
+            entry.Mask?.Dispose();
+            entry.Mask = null;
+            entry.Visual.Shadow = null;
+            entry.Shadow.Dispose();
+            entry.Visual.Dispose();
+        }
+        _entries.Clear();
+
+        _fixedRoot?.Children.RemoveAll();
+        _scrollContentRoot?.Children.RemoveAll();
+        _scrollClipRoot?.Children.RemoveAll();
+        _root?.Children.RemoveAll();
+
+        try { ElementCompositionPreview.SetElementChildVisual(_host, null); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+
+        if (_scrollClipRoot is not null) _scrollClipRoot.Clip = null;
+        _scrollClip?.Dispose();
+        _scrollClip = null;
+        _scrollContentRoot?.Dispose();
+        _scrollContentRoot = null;
+        _scrollClipRoot?.Dispose();
+        _scrollClipRoot = null;
+        _fixedRoot?.Dispose();
+        _fixedRoot = null;
+        _root?.Dispose();
+        _root = null;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Clear();
+    }
+
+    private static Color ToOpaqueColor(ArgbColor color) => Color.FromArgb(255, color.R, color.G, color.B);
+}
