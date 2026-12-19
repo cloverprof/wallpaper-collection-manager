@@ -469,9 +469,9 @@ internal sealed class UiSoundService : IDisposable
                 uint mm = NativeMethods.waveOutOpen(out nint hWaveOut, WaveMapper, in format, 0, 0, CallbackNull);
                 if (mm != 0 || hWaveOut == 0) return false;
 
+                _handle = hWaveOut;
                 _hdrPtr = Marshal.AllocHGlobal(WaveHdrSize);
                 ZeroHeader(_hdrPtr);
-                _handle = hWaveOut;
                 _prepared = false;
                 _hasSubmitted = false;
                 return true;
@@ -589,7 +589,14 @@ internal sealed class UiSoundService : IDisposable
             if (!_prepared || _handle == 0 || _hdrPtr == 0) return;
             uint flags = (uint)Marshal.ReadInt32(_hdrPtr, FlagsOffset);
             if ((flags & WhdrPrepared) != 0)
-                _ = NativeMethods.waveOutUnprepareHeader(_handle, _hdrPtr, (uint)WaveHdrSize);
+            {
+                uint err = NativeMethods.waveOutUnprepareHeader(_handle, _hdrPtr, (uint)WaveHdrSize);
+                if (err != 0)
+                {
+                    _ = NativeMethods.waveOutReset(_handle);
+                    _ = NativeMethods.waveOutUnprepareHeader(_handle, _hdrPtr, (uint)WaveHdrSize);
+                }
+            }
             _prepared = false;
         }
 
