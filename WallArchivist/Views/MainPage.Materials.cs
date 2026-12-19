@@ -2,6 +2,7 @@ using System.Numerics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 using WallArchivist.Services;
@@ -70,11 +71,18 @@ public sealed partial class MainPage
         int opacity = body + (int)((248 - body) * settings.Surface / 100d);
         if (theme.Mode == ElementTheme.Light) opacity = Math.Max(134, opacity);
         if (theme.Glass.Attached) opacity = (int)Math.Round(settings.Surface * 2.55);
-        MainGrid.Background = !theme.Translucent ? ThemeService.Brush("BackgroundBrush") :
-            new SolidColorBrush(Color.FromArgb((byte)opacity, bg.R, bg.G, bg.B));
-        Shell.PaneBackground = !theme.Translucent || Shell.DisplayMode == SplitViewDisplayMode.Overlay
+        MainGrid.Background = theme.Translucent
+            ? new SolidColorBrush(Color.FromArgb((byte)opacity, bg.R, bg.G, bg.B))
+            : null;
+        bool inline = Shell.DisplayMode != SplitViewDisplayMode.Overlay;
+        var rail = RailTransparencyMath.Compute(theme.Translucent || theme.RailBackdropActive, theme.Finish, settings);
+        bool railOnlyGlass = !theme.Translucent && theme.RailBackdropActive && rail.IsTranslucent && inline;
+        if (!theme.Translucent && !railOnlyGlass) MainGrid.Background = ThemeService.Brush("BackgroundBrush");
+        if (Shell.Content is Panel contentPanel)
+            contentPanel.Background = railOnlyGlass ? ThemeService.Brush("BackgroundBrush") : null;
+        Shell.PaneBackground = !inline || !rail.IsTranslucent
             ? ThemeService.Brush("SideBrush")
-            : Glaze(side, true, (0, glass ? 91 : 136), (.52, glass ? 48 : 114), (1, glass ? 104 : 139));
+            : Glaze(side, true, (0, rail.PaneAlphaTop), (.52, rail.PaneAlphaMid), (1, rail.PaneAlphaBottom));
         _bend = glass && !theme.Glass.Attached && theme.ShowScene ? settings.Refraction : 0;
         int sheen = 24 + settings.Refraction;
         GlassTrim.Visibility = glass && !App.Current.IsDockMode ? Visibility.Visible : Visibility.Collapsed;
@@ -212,6 +220,14 @@ public sealed partial class MainPage
         private readonly ToggleSwitch _freeze = new() { OffContent = "", OnContent = "", MinWidth = 0, Width = 54 };
         private Grid _liveRow = null!, _freezeRow = null!;
         private readonly TextBlock _finishHint = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        private Button _resetMaterials = null!;
+        private ToggleButton _railFollowBtn = null!, _railCustomBtn = null!;
+        private StackPanel _railCustomPanel = null!;
+        private readonly ToggleSwitch _railTranslucent = new() { OffContent = "", OnContent = "", MinWidth = 0, Width = 54 };
+        private FrameworkElement _railSurfaceRow = null!;
+        private Slider _railSurfaceSlider = null!, _railArtSlider = null!;
+        private NumberBox _railSurfaceBox = null!, _railArtBox = null!;
+        private readonly TextBlock _railHint = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
 
         private void BuildMaterials()
         {
@@ -291,9 +307,107 @@ public sealed partial class MainPage
             AutomationProperties.SetName(_freeze, UiText.Get("后台冻结玻璃"));
             _freeze.Toggled += (_, _) => Preview(Current with { FreezeBehind = _freeze.IsOn });
             _materials.Children.Add(_freezeRow = Row(new TextBlock { Text = UiText.Get("后台冻结玻璃"), TextWrapping = TextWrapping.Wrap }, _freeze));
-            var reset = new Button { Content = UiText.Get("恢复材质参数"), HorizontalAlignment = HorizontalAlignment.Stretch };
-            reset.Click += (_, _) => Preview(Current with { Surface = 38, Tint = 45, Frost = 31, Refraction = 69, Saturation = 62 });
-            _materials.Children.Add(reset);
+            _resetMaterials = new Button { Content = UiText.Get("恢复材质参数"), HorizontalAlignment = HorizontalAlignment.Stretch };
+            _resetMaterials.Click += (_, _) => Preview(Current with { Surface = 38, Tint = 45, Frost = 31, Refraction = 69, Saturation = 62 });
+            _materials.Children.Add(_resetMaterials);
+            BuildRailMaterials();
+        }
+
+        private void BuildRailMaterials()
+        {
+            _materials.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush"), Margin = new Thickness(0, 6, 0, 2) });
+            _materials.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("侧栏透明与配图"),
+                FontSize = 13,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            });
+            var modeRow = new Grid { ColumnSpacing = 7 };
+            modeRow.ColumnDefinitions.Add(new ColumnDefinition());
+            modeRow.ColumnDefinitions.Add(new ColumnDefinition());
+            _railFollowBtn = new ToggleButton
+            {
+                Content = UiText.Get("跟随整体窗口"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                MinWidth = 0,
+                FontSize = narrow ? 12 : 13,
+                Padding = new Thickness(6, 5, 6, 5)
+            };
+            _railCustomBtn = new ToggleButton
+            {
+                Content = UiText.Get("单独调整侧栏"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                MinWidth = 0,
+                FontSize = narrow ? 12 : 13,
+                Padding = new Thickness(6, 5, 6, 5)
+            };
+            _railFollowBtn.Click += (_, _) =>
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                Preview(Current with { RailFollowWindowMaterial = true });
+            };
+            _railCustomBtn.Click += (_, _) =>
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                Preview(Current with { RailFollowWindowMaterial = false });
+            };
+            Grid.SetColumn(_railCustomBtn, 1);
+            modeRow.Children.Add(_railFollowBtn);
+            modeRow.Children.Add(_railCustomBtn);
+            _materials.Children.Add(modeRow);
+
+            _railCustomPanel = new StackPanel { Spacing = 7 };
+            AutomationProperties.SetName(_railTranslucent, UiText.Get("侧栏透明效果"));
+            _railTranslucent.Toggled += (_, _) =>
+            {
+                if (!_syncing) UiSoundService.Shared.Play(UiSoundCue.Tap);
+                Preview(Current with { RailTranslucent = _railTranslucent.IsOn });
+            };
+            _railCustomPanel.Children.Add(Row(new TextBlock { Text = UiText.Get("侧栏透明效果"), TextWrapping = TextWrapping.Wrap }, _railTranslucent));
+
+            (FrameworkElement row, Slider slider, NumberBox box) RailMixer(string label, Func<int, AppearanceSettings> apply)
+            {
+                var slider = new Slider { Minimum = 0, Maximum = 100, StepFrequency = 1, HorizontalAlignment = HorizontalAlignment.Stretch };
+                AutomationProperties.SetName(slider, UiText.Get(label));
+                var value = new NumberBox
+                {
+                    Minimum = 0, Maximum = 100, Value = 0, MinWidth = 0, Width = narrow ? 54 : 62,
+                    SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden
+                };
+                AutomationProperties.SetName(value, UiText.Get(label));
+                var row = new Grid { ColumnSpacing = narrow ? 4 : 10 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(narrow ? 79 : 112) });
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(new TextBlock { Text = UiText.Get(label), VerticalAlignment = VerticalAlignment.Center,
+                    FontSize = narrow ? 12 : 14, TextWrapping = TextWrapping.Wrap });
+                slider.ValueChanged += (_, _) =>
+                {
+                    int n = (int)Math.Round(slider.Value);
+                    value.Value = n;
+                    Preview(apply(n));
+                };
+                value.ValueChanged += (_, args) =>
+                {
+                    int n = double.IsFinite(args.NewValue) ? (int)Math.Round(args.NewValue) : (int)slider.Value;
+                    slider.Value = n;
+                    if (value.Value != n) value.Value = n;
+                };
+                Grid.SetColumn(slider, 1);
+                Grid.SetColumn(value, 2);
+                row.Children.Add(slider);
+                row.Children.Add(value);
+                return (row, slider, value);
+            }
+
+            (_railSurfaceRow, _railSurfaceSlider, _railSurfaceBox) = RailMixer("侧栏底板不透明度", v => Current with { RailSurface = v });
+            (var artRow, _railArtSlider, _railArtBox) = RailMixer("侧栏图片不透明度", v => Current with { RailArtworkOpacity = v });
+            _railCustomPanel.Children.Add(_railSurfaceRow);
+            _railCustomPanel.Children.Add(artRow);
+            _materials.Children.Add(_railCustomPanel);
+
+            _railHint.Foreground = ThemeService.Brush("TextSecondaryBrush");
+            _materials.Children.Add(_railHint);
         }
 
         private void SyncGlassMessage()
@@ -343,7 +457,37 @@ public sealed partial class MainPage
                     || (i >= 3 && Current.Finish != WindowFinish.Glass) || (i == 4 && (!Current.RealtimeGlass || !DesktopGlass.Available)) ? Visibility.Collapsed : Visibility.Visible;
                 slider.Value = get(Current);
             }
-            _materials.Children.Last().Visibility = Current.Finish == WindowFinish.Solid ? Visibility.Collapsed : Visibility.Visible;
+            _resetMaterials.Visibility = Current.Finish == WindowFinish.Solid ? Visibility.Collapsed : Visibility.Visible;
+            SyncRailMaterials();
+        }
+
+        private void SyncRailMaterials()
+        {
+            bool follow = Current.RailFollowWindowMaterial;
+            _railFollowBtn.IsChecked = follow;
+            _railCustomBtn.IsChecked = !follow;
+            _railCustomPanel.Visibility = follow ? Visibility.Collapsed : Visibility.Visible;
+            _railTranslucent.IsOn = Current.RailTranslucent;
+            _railSurfaceSlider.Value = Current.RailSurface;
+            _railSurfaceBox.Value = Current.RailSurface;
+            _railSurfaceRow.Opacity = Current.RailTranslucent ? 1.0 : 0.45;
+            _railSurfaceSlider.IsEnabled = _railSurfaceBox.IsEnabled = Current.RailTranslucent;
+            _railArtSlider.Value = Current.RailArtworkOpacity;
+            _railArtBox.Value = Current.RailArtworkOpacity;
+            string hint = follow
+                ? themes.Translucent
+                    ? "侧栏透明效果跟随当前窗口设置。"
+                    : Current.Finish == WindowFinish.Solid && !Current.LowMemory
+                        ? "当前窗口为纯色，侧栏保持不透明。可切换为“单独调整侧栏”单独开启。"
+                        : "低占用模式或系统设置已禁用透明效果，侧栏保持不透明。"
+                : Current.RailTranslucent
+                    ? !themes.RailTranslucent
+                        ? "低占用模式或系统设置已禁用透明效果，侧栏保持不透明。"
+                        : themes.RailBackdropActive
+                            ? "仅侧栏启用模糊透明，主内容区保持纯色。"
+                            : "可独立调整侧栏底板透光与配图不透明度。"
+                    : "侧栏底板使用纯色，配图不透明度仍可调整。";
+            _railHint.Text = UiText.Get(hint);
         }
     }
 }

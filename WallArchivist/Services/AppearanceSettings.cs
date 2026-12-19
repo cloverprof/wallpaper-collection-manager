@@ -63,6 +63,10 @@ internal sealed record AppearanceSettings
     public int RailY { get; init; } = 50;
     public int RailZoom { get; init; } = 100;
     public bool RailVisible { get; init; } = true;
+    public bool RailFollowWindowMaterial { get; init; } = true;
+    public bool RailTranslucent { get; init; } = true;
+    public int RailSurface { get; init; } = 35;
+    public int RailArtworkOpacity { get; init; } = 45;
     public WindowFinish Finish { get; init; }
     public int Surface { get; init; } = 38;
     public int Tint { get; init; } = 45;
@@ -132,6 +136,7 @@ internal sealed record AppearanceSettings
         ArtworkAspect = double.IsFinite(ArtworkAspect) ? Math.Clamp(ArtworkAspect, .01, 100) : 16d / 9,
         FocusX = Math.Clamp(FocusX, 0, 100), FocusY = Math.Clamp(FocusY, 0, 100), Zoom = Math.Clamp(Zoom, 100, 250),
         RailX = Math.Clamp(RailX, 0, 100), RailY = Math.Clamp(RailY, 0, 100), RailZoom = Math.Clamp(RailZoom, 100, 250),
+        RailSurface = Math.Clamp(RailSurface, 0, 100), RailArtworkOpacity = Math.Clamp(RailArtworkOpacity, 0, 100),
         Finish = Enum.IsDefined(Finish) ? Finish : WindowFinish.Solid,
         Surface = Math.Clamp(Surface, 0, 100), Tint = Math.Clamp(Tint, 0, 100),
         Saturation = Math.Clamp(Saturation, 0, 100),
@@ -174,4 +179,158 @@ internal sealed record AppearanceSettings
 
     internal void Save(string directory) => ClassificationStore.WriteAtomic(Path.Combine(directory, FileName),
         JsonSerializer.Serialize(Normalize(), ClassificationRules.JsonOptions));
+}
+
+internal readonly record struct RailTransparencyResult(
+    bool IsTranslucent,
+    int PaneAlphaTop,
+    int PaneAlphaMid,
+    int PaneAlphaBottom,
+    float ArtOpacity,
+    double ScrimScale,
+    byte[] StripAlphas)
+{
+    internal double PaneMidOpacity => PaneAlphaMid / 255d;
+
+    /// <summary>Effective opacity through pane glaze, artwork, and readability scrim.</summary>
+    internal double CombinedOpacity(double scrimProfileAlpha)
+    {
+        double pane = Math.Clamp(PaneMidOpacity, 0d, 1d);
+        double art = Math.Clamp(ArtOpacity, 0d, 1d);
+        double scrim = Math.Clamp(scrimProfileAlpha, 0d, 1d);
+        return 1d - (1d - pane) * (1d - art) * (1d - scrim);
+    }
+}
+
+/// <summary>
+/// Pure transparency math shared by <c>MainPage.Materials</c>, <c>RailBackdrop</c>, and unit checks.
+/// Scales pane glaze, full-height artwork opacity, and scrim alpha together so glass/acrylic finishes
+/// stay genuinely translucent instead of stacking near-opaque layers.
+/// </summary>
+internal static class RailTransparencyMath
+{
+    private static readonly (float Offset, double Weight)[] ScrimShape =
+        [(0f, 1.16), (.16f, 1.02), (.42f, .86), (.64f, .88), (.84f, 1.04), (1f, 1.2)];
+
+    internal static readonly float[] StripStops = [0f, .12f, .30f, .54f, .74f, .90f, 1f];
+    private static readonly byte[] OpaqueStripAlphas = [0, 6, 32, 42, 24, 12, 6];
+    private static readonly byte[] TranslucentStripAlphas = [0, 4, 22, 28, 16, 8, 4];
+
+    internal static bool IsRailTranslucent(bool backdropAvailable, WindowFinish windowFinish, AppearanceSettings prefs)
+    {
+        if (!backdropAvailable) return false;
+        return prefs.RailFollowWindowMaterial ? windowFinish != WindowFinish.Solid : prefs.RailTranslucent;
+    }
+
+    internal static RailTransparencyResult Compute(
+        bool backdropAvailable,
+        WindowFinish windowFinish,
+        AppearanceSettings prefs)
+    {
+        var normalized = prefs.Normalize();
+        bool translucent = IsRailTranslucent(backdropAvailable, windowFinish, normalized);
+        if (!translucent)
+        {
+            float artOpacity = normalized.RailFollowWindowMaterial ? 1f : normalized.RailArtworkOpacity / 100f;
+            return new RailTransparencyResult(
+                IsTranslucent: false,
+                PaneAlphaTop: 255,
+                PaneAlphaMid: 255,
+                PaneAlphaBottom: 255,
+                ArtOpacity: artOpacity,
+                ScrimScale: 1.0,
+                StripAlphas: ScaleStrip(OpaqueStripAlphas, artOpacity));
+        }
+
+        if (normalized.RailFollowWindowMaterial)
+        {
+            double s = normalized.Surface / 100d;
+            double curve = 0.60 * s + 0.40 * s * s;
+            bool airy = windowFinish is WindowFinish.Glass or WindowFinish.Blur;
+            int top = windowFinish switch
+            {
+                WindowFinish.Glass => LerpByte(24, 242, curve),
+                WindowFinish.Blur => LerpByte(28, 244, curve),
+                _ => LerpByte(44, 246, curve)
+            };
+            int mid = windowFinish switch
+            {
+                WindowFinish.Glass => LerpByte(12, 234, curve),
+                WindowFinish.Blur => LerpByte(16, 236, curve),
+                _ => LerpByte(30, 240, curve)
+            };
+            int bottom = windowFinish switch
+            {
+                WindowFinish.Glass => LerpByte(28, 244, curve),
+                WindowFinish.Blur => LerpByte(32, 246, curve),
+                _ => LerpByte(48, 248, curve)
+            };
+            float artOpacity = (float)(airy ? 0.22 + 0.56 * s : 0.24 + 0.58 * s);
+            double scrimScale = airy ? 0.24 + 0.62 * s : 0.28 + 0.62 * s;
+            double stripFactor = 0.55 + 0.45 * s;
+            return new RailTransparencyResult(
+                IsTranslucent: true,
+                PaneAlphaTop: top,
+                PaneAlphaMid: mid,
+                PaneAlphaBottom: bottom,
+                ArtOpacity: Math.Clamp(artOpacity, 0f, 1f),
+                ScrimScale: Math.Clamp(scrimScale, 0d, 1d),
+                StripAlphas: ScaleStrip(TranslucentStripAlphas, stripFactor));
+        }
+
+        double rs = normalized.RailSurface / 100d;
+        float customArt = normalized.RailArtworkOpacity / 100f;
+        int customTop = (int)Math.Round(Math.Clamp(rs * 1.06, 0d, 1d) * 255d);
+        int customMid = (int)Math.Round(rs * 255d);
+        int customBottom = (int)Math.Round(Math.Clamp(rs * 1.08, 0d, 1d) * 255d);
+        double customScrimScale = Math.Clamp(rs * customArt, 0d, 1d);
+        return new RailTransparencyResult(
+            IsTranslucent: true,
+            PaneAlphaTop: customTop,
+            PaneAlphaMid: customMid,
+            PaneAlphaBottom: customBottom,
+            ArtOpacity: customArt,
+            ScrimScale: customScrimScale,
+            StripAlphas: ScaleStrip(OpaqueStripAlphas, customArt));
+    }
+
+    /// <summary>Relative luminance (0..1) of the artwork's dominant tint; mid-grey when unknown.</summary>
+    internal static double ArtworkLuma(string? hex)
+    {
+        if (AppearanceSettings.Hex(hex) is not { } valid ||
+            !int.TryParse(valid, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int rgb)) return .35;
+        static double Channel(int value)
+        {
+            double c = value / 255d;
+            return c <= .03928 ? c / 12.92 : Math.Pow((c + .055) / 1.055, 2.4);
+        }
+        return .2126 * Channel(rgb >> 16 & 255) + .7152 * Channel(rgb >> 8 & 255) + .0722 * Channel(rgb & 255);
+    }
+
+    internal static (float Offset, double Alpha)[] ScrimProfile(bool light, double artworkLuma, bool translucent, double scrimScale = 1.0)
+    {
+        double luma = double.IsFinite(artworkLuma) ? Math.Clamp(artworkLuma, 0, 1) : .35;
+        double scale = double.IsFinite(scrimScale) ? Math.Clamp(scrimScale, 0, 1) : 1.0;
+        double clash = light ? 1 - Math.Sqrt(luma) : Math.Sqrt(luma);
+        double baseAlpha = (light ? .56 : .46) + clash * (light ? .26 : .34);
+        var result = new (float Offset, double Alpha)[ScrimShape.Length];
+        for (int i = 0; i < ScrimShape.Length; i++)
+        {
+            double raw = Math.Clamp(baseAlpha * ScrimShape[i].Weight, .32, .94);
+            result[i] = (ScrimShape[i].Offset, translucent ? Math.Clamp(raw * scale, 0d, .94) : raw);
+        }
+        return result;
+    }
+
+    private static int LerpByte(int from, int to, double t) =>
+        Math.Clamp((int)Math.Round(from + (to - from) * Math.Clamp(t, 0d, 1d)), 0, 255);
+
+    private static byte[] ScaleStrip(byte[] source, double factor)
+    {
+        double f = Math.Clamp(factor, 0d, 1d);
+        var result = new byte[source.Length];
+        for (int i = 0; i < source.Length; i++)
+            result[i] = (byte)Math.Clamp((int)Math.Round(source[i] * f), 0, 255);
+        return result;
+    }
 }

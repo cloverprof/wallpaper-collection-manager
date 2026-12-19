@@ -29,6 +29,8 @@ public sealed class ThemeService : IThemeService
     internal Color AccentColor { get; private set; }
     internal WindowFinish Finish { get; private set; }
     internal bool Translucent => Finish != WindowFinish.Solid;
+    internal bool RailBackdropActive { get; private set; }
+    internal bool RailTranslucent => RailTransparencyMath.IsRailTranslucent(Translucent || RailBackdropActive, Finish, Current);
     private SystemBackdrop? _backdrop;
     internal DesktopGlass Glass { get; } = new();
     private bool _hidden;
@@ -37,7 +39,8 @@ public sealed class ThemeService : IThemeService
     internal void StartBackdrop()
     {
         _ready = true;
-        if (Current.Finish != WindowFinish.Solid) Apply(Current);
+        if (Current.Finish != WindowFinish.Solid || (!Current.RailFollowWindowMaterial && Current.RailTranslucent))
+            Apply(Current);
     }
 
     internal void PauseGlass(bool pause)
@@ -58,6 +61,7 @@ public sealed class ThemeService : IThemeService
         if (_root is null || !_ready) return;
         var window = App.Current.MainWindow;
         var finish = highContrast || Current.LowMemory || !_ui.AdvancedEffectsEnabled ? WindowFinish.Solid : Current.Finish;
+        bool railOnlyBackdrop = false;
         try
         {
             if (finish == WindowFinish.Mica && !MicaController.IsSupported()) finish = WindowFinish.Solid;
@@ -71,8 +75,13 @@ public sealed class ThemeService : IThemeService
             }
             if (!live && (finish is WindowFinish.Acrylic or WindowFinish.Glass or WindowFinish.Blur) &&
                 !DesktopAcrylicController.IsSupported()) finish = WindowFinish.Solid;
+            railOnlyBackdrop = finish == WindowFinish.Solid
+                && !highContrast && !Current.LowMemory && _ui.AdvancedEffectsEnabled
+                && !Current.RailFollowWindowMaterial && Current.RailTranslucent
+                && DesktopAcrylicController.IsSupported();
             SystemBackdrop? next = finish switch
             {
+                WindowFinish.Solid when railOnlyBackdrop => _backdrop as FrostedBackdrop ?? new FrostedBackdrop(),
                 WindowFinish.Solid => null,
                 WindowFinish.Glass when live => _backdrop as GlassUnderlay ?? new GlassUnderlay(),
                 WindowFinish.Mica => _backdrop as MicaBackdrop ?? new MicaBackdrop(),
@@ -82,12 +91,14 @@ public sealed class ThemeService : IThemeService
             if (!ReferenceEquals(_backdrop, next)) window.SystemBackdrop = next;
             _backdrop = next;
             Finish = finish;
+            RailBackdropActive = railOnlyBackdrop;
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             System.Diagnostics.Debug.WriteLine(e);
             Glass.Stop(true);
             Finish = WindowFinish.Solid;
+            RailBackdropActive = false;
             _backdrop = window.SystemBackdrop = null;
         }
     }

@@ -27,7 +27,9 @@ internal sealed class RailBackdrop
     private SpriteVisual? _scrim;
     private string? _key;
     private bool _full;
-    private (bool Translucent, bool Light, Color Tint, double Luma)? _look;
+    private (bool Translucent, bool Light, Color Tint, double Luma,
+        WindowFinish Finish, int Surface,
+        bool FollowWindow, bool RailTranslucent, int RailSurface, int RailArtOpacity)? _look;
     private float _x, _y;
 
     internal RailBackdrop(FrameworkElement host)
@@ -195,19 +197,23 @@ internal sealed class RailBackdrop
     private void ApplyLook(AppearanceSettings prefs, bool translucent)
     {
         var themes = ThemeService.Active;
+        bool backdropAvailable = translucent || themes.RailBackdropActive;
         bool light = themes.Mode == ElementTheme.Light;
         var tint = themes.CanvasColor;
         double luma = ArtworkLuma(prefs.ArtworkTint);
-        var look = (translucent, light, tint, luma);
+        var normalized = prefs.Normalize();
+        var look = (backdropAvailable, light, tint, luma, themes.Finish, normalized.Surface,
+            normalized.RailFollowWindowMaterial, normalized.RailTranslucent, normalized.RailSurface, normalized.RailArtworkOpacity);
         if (_look == look) return;
         _look = look;
+        var rail = RailTransparencyMath.Compute(backdropAvailable, themes.Finish, normalized);
         var compositor = ElementCompositionPreview.GetElementVisual(_host).Compositor;
         if (_full)
         {
-            if (_art is not null) _art.Opacity = ArtOpacity(translucent);
+            if (_art is not null) _art.Opacity = rail.ArtOpacity;
             if (_scrimBrush is null) return;
             _scrimBrush.ColorStops.Clear();
-            foreach (var (pos, alpha) in ScrimProfile(light, luma, translucent))
+            foreach (var (pos, alpha) in RailTransparencyMath.ScrimProfile(light, luma, rail.IsTranslucent, rail.ScrimScale))
                 _scrimBrush.ColorStops.Add(compositor.CreateColorGradientStop(pos,
                     Color.FromArgb((byte)Math.Round(alpha * 255), tint.R, tint.G, tint.B)));
             return;
@@ -216,28 +222,17 @@ internal sealed class RailBackdrop
         _ramp.ColorStops.Clear();
         // Peak softly in the upper-middle visual window (above the bottom nav buttons) and ease off
         // behind "Wallpaper Engine" & "Settings" so labels stay crisp without muddy overlap.
-        (float Pos, byte Alpha)[] stops = translucent
-            ? [(0f, 0), (.12f, 4), (.30f, 22), (.54f, 28), (.74f, 16), (.90f, 8), (1f, 4)]
-            : [(0f, 0), (.12f, 6), (.30f, 32), (.54f, 42), (.74f, 24), (.90f, 12), (1f, 6)];
-        foreach (var (pos, alpha) in stops)
-            _ramp.ColorStops.Add(compositor.CreateColorGradientStop(pos, Color.FromArgb(alpha, 255, 255, 255)));
+        var stops = RailTransparencyMath.StripStops;
+        for (int i = 0; i < stops.Length; i++)
+            _ramp.ColorStops.Add(compositor.CreateColorGradientStop(stops[i], Color.FromArgb(rail.StripAlphas[i], 255, 255, 255)));
     }
 
-    /// <summary>Artwork opacity under the scrim; glass finishes let a little more desktop through.</summary>
-    internal static float ArtOpacity(bool translucent) => translucent ? .82f : 1f;
+    /// <summary>Artwork opacity under the scrim; glass finishes let more desktop through.</summary>
+    internal static float ArtOpacity(bool translucent) =>
+        RailTransparencyMath.Compute(translucent, translucent ? WindowFinish.Acrylic : WindowFinish.Solid, new AppearanceSettings()).ArtOpacity;
 
     /// <summary>Relative luminance (0..1) of the artwork's dominant tint; mid-grey when unknown.</summary>
-    internal static double ArtworkLuma(string? hex)
-    {
-        if (AppearanceSettings.Hex(hex) is not { } valid ||
-            !int.TryParse(valid, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int rgb)) return .35;
-        static double Channel(int value)
-        {
-            double c = value / 255d;
-            return c <= .03928 ? c / 12.92 : Math.Pow((c + .055) / 1.055, 2.4);
-        }
-        return .2126 * Channel(rgb >> 16 & 255) + .7152 * Channel(rgb >> 8 & 255) + .0722 * Channel(rgb & 255);
-    }
+    internal static double ArtworkLuma(string? hex) => RailTransparencyMath.ArtworkLuma(hex);
 
     /// <summary>
     /// Pane-tinted scrim alpha along the sidebar height. Denser behind the brand row at the top and the
@@ -245,18 +240,10 @@ internal sealed class RailBackdrop
     /// Bright artwork under white (dark-mode) labels, or dark artwork under dark (light-mode) labels,
     /// pushes the scrim up so text keeps its contrast in both themes.
     /// </summary>
-    private static readonly (float Offset, double Weight)[] ScrimShape =
-        [(0f, 1.16), (.16f, 1.02), (.42f, .86), (.64f, .88), (.84f, 1.04), (1f, 1.2)];
-
     internal static (float Offset, double Alpha)[] ScrimProfile(bool light, double artworkLuma, bool translucent)
     {
-        double luma = double.IsFinite(artworkLuma) ? Math.Clamp(artworkLuma, 0, 1) : .35;
-        double clash = light ? 1 - Math.Sqrt(luma) : Math.Sqrt(luma);
-        double baseAlpha = (light ? .56 : .46) + clash * (light ? .26 : .34) - (translucent ? .04 : 0);
-        var result = new (float Offset, double Alpha)[ScrimShape.Length];
-        for (int i = 0; i < ScrimShape.Length; i++)
-            result[i] = (ScrimShape[i].Offset, Math.Clamp(baseAlpha * ScrimShape[i].Weight, .32, .94));
-        return result;
+        var rail = RailTransparencyMath.Compute(translucent, translucent ? WindowFinish.Acrylic : WindowFinish.Solid, new AppearanceSettings());
+        return RailTransparencyMath.ScrimProfile(light, artworkLuma, rail.IsTranslucent, rail.ScrimScale);
     }
 
     private void Layout()
