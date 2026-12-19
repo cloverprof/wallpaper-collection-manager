@@ -103,6 +103,8 @@ public sealed partial class BilibiliHarvestWindow : Window
     private SolidColorBrush _cardBrush = new(Color.FromArgb(30, 255, 255, 255));
     private SolidColorBrush _cardSubtleBrush = new(Color.FromArgb(18, 255, 255, 255));
     private int _visibleHistoryLimit = 200;
+    private long _lastLiveProgressTickMs;
+    private int _liveProgressQueued;
     private bool _isScanning;
     private bool _isExecuting;
     private bool _isClosed;
@@ -522,8 +524,8 @@ public sealed partial class BilibiliHarvestWindow : Window
                     return;
                 }
             }
-            catch (OperationCanceledException) { return; }
-            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or ObjectDisposedException)
+            catch (OperationCanceledException) when (_windowCts.IsCancellationRequested || _isClosed) { return; }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidOperationException or ObjectDisposedException)
             {
                 System.Diagnostics.Debug.WriteLine($"Bilibili saved session validation skipped: {ex.GetType().Name}");
             }
@@ -561,7 +563,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             SetQrStatus(UiText.Get("等待扫码：请打开 B 站 App 扫一扫上方二维码"));
             StartQrPolling(result.QrcodeKey);
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed) { }
         catch (Exception ex)
         {
             if (!_isClosed)
@@ -629,9 +631,10 @@ public sealed partial class BilibiliHarvestWindow : Window
         string key = _activeQrKey;
         if (_qrPollTimer is not null) _qrPollTimer.Stop();
 
+        var pollCt = _qrCts?.Token ?? CancellationToken.None;
         try
         {
-            var poll = await _apiClient.PollQrCodeAsync(key, _qrCts?.Token ?? CancellationToken.None);
+            var poll = await _apiClient.PollQrCodeAsync(key, pollCt);
             if (_isClosed || _activeQrKey != key) return;
 
             switch (poll.State)
@@ -662,7 +665,7 @@ public sealed partial class BilibiliHarvestWindow : Window
                     break;
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (pollCt.IsCancellationRequested || _windowCts.IsCancellationRequested || _isClosed) { }
         catch (Exception ex)
         {
             if (!_isClosed)
@@ -732,7 +735,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             BuildSourceChecklist();
             SourceSelectionHint.Text = UiText.Get("选择要扫描的来源，扫描不会修改收藏内容。");
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (_windowCts.IsCancellationRequested || _isClosed) { }
         catch (Exception ex)
         {
             if (!_isClosed)
@@ -830,6 +833,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             if (!_isClosed) ProgressStatusText.Text = msg;
         });
 
+        var scanToken = _scanCts!.Token;
         try
         {
             var summary = await _coordinator.ScanSelectedSourcesAsync(
@@ -837,8 +841,10 @@ public sealed partial class BilibiliHarvestWindow : Window
                 selectedFolders,
                 BuildHarvestOptions(isDryRun: true),
                 progress,
-                onItemUpdated: null,
-                _scanCts!.Token);
+                onItemUpdated: _ => ScheduleLiveScanProgressUpdate(
+                    force: _coordinator.CurrentScanTotal > 0
+                        && _coordinator.CurrentScanCompleted >= _coordinator.CurrentScanTotal),
+                scanToken);
 
             if (_isClosed) return;
             _lastSummary = summary;
@@ -849,7 +855,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             RenderActiveTab();
             UpdateFooterSummary();
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (scanToken.IsCancellationRequested || _isClosed)
         {
             if (!_isClosed)
             {
@@ -888,9 +894,16 @@ public sealed partial class BilibiliHarvestWindow : Window
         CancelScan();
         _scanCts = new CancellationTokenSource();
         _isScanning = true;
+        Volatile.Write(ref _lastLiveProgressTickMs, 0);
+        Interlocked.Exchange(ref _liveProgressQueued, 0);
         ProgressBanner.Visibility = Visibility.Visible;
         ProgressStatusText.Text = UiText.Get("正在准备扫描…");
+        ProgressKpiText.Text = "";
+        ProgressKpiText.Visibility = Visibility.Collapsed;
         ScanProgressBar.IsIndeterminate = true;
+        ScanProgressBar.Minimum = 0;
+        ScanProgressBar.Maximum = 100;
+        ScanProgressBar.Value = 0;
         StartScanButton.IsEnabled = false;
         ImportAiClipboardButton.IsEnabled = false;
         ImportAiFileButton.IsEnabled = false;
@@ -898,11 +911,53 @@ public sealed partial class BilibiliHarvestWindow : Window
         ExportReportButton.IsEnabled = false;
     }
 
+    private void ScheduleLiveScanProgressUpdate(bool force = false)
+    {
+        if (_isClosed || !_isScanning) return;
+        long now = Environment.TickCount64;
+        if (!force && now - Volatile.Read(ref _lastLiveProgressTickMs) < 300)
+            return;
+        if (Interlocked.Exchange(ref _liveProgressQueued, 1) != 0 && !force)
+            return;
+
+        Volatile.Write(ref _lastLiveProgressTickMs, now);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            Interlocked.Exchange(ref _liveProgressQueued, 0);
+            if (_isClosed || !_isScanning) return;
+            ApplyLiveScanProgressUi();
+        });
+    }
+
+    private void ApplyLiveScanProgressUi()
+    {
+        int total = _coordinator.CurrentScanTotal;
+        int completed = _coordinator.CurrentScanCompleted;
+        if (total > 0)
+        {
+            ScanProgressBar.IsIndeterminate = false;
+            ScanProgressBar.Maximum = total;
+            ScanProgressBar.Value = Math.Clamp(completed, 0, total);
+        }
+
+        var live = _coordinator.BuildSummary(isDryRunOverride: true);
+        if (total > 0)
+        {
+            ProgressKpiText.Text = UiText.Format(
+                $"已扫描 {completed}/{total} · 壁纸 {live.WallpaperVideosFound} · 已匹配 {live.HighConfidenceTotalCount} · 非工坊 {live.SuspectedFakeCloudOnlyCount} · 已忽略 {live.IgnoredNonWallpaperCount}");
+            ProgressKpiText.Visibility = Visibility.Visible;
+        }
+        if (live.TotalScanned > 0)
+            RebuildKpiChips(live);
+    }
+
     private void EndScanUi()
     {
         _isScanning = false;
         if (_isClosed) return;
         ProgressBanner.Visibility = Visibility.Collapsed;
+        ProgressKpiText.Visibility = Visibility.Collapsed;
+        ScanProgressBar.IsIndeterminate = false;
         StartScanButton.IsEnabled = true;
         ImportAiClipboardButton.IsEnabled = true;
         ImportAiFileButton.IsEnabled = true;
@@ -1012,14 +1067,17 @@ public sealed partial class BilibiliHarvestWindow : Window
             if (!_isClosed) ProgressStatusText.Text = msg;
         });
 
+        var scanToken = _scanCts!.Token;
         try
         {
             var (importInfo, summary) = await _coordinator.ImportAiHarvestJsonAsync(
                 rawJson,
                 BuildHarvestOptions(isDryRun: true),
                 progress,
-                onItemUpdated: null,
-                _scanCts!.Token);
+                onItemUpdated: _ => ScheduleLiveScanProgressUpdate(
+                    force: _coordinator.CurrentScanTotal > 0
+                        && _coordinator.CurrentScanCompleted >= _coordinator.CurrentScanTotal),
+                scanToken);
 
             if (_isClosed) return;
             _lastSummary = summary;
@@ -1033,7 +1091,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             if (importInfo.Warnings.Length > 0)
                 _options.ShowToast(UiText.Get("AI 结果已核验导入"), string.Join("；", importInfo.Warnings.Take(2)));
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (scanToken.IsCancellationRequested || _isClosed) { }
         catch (Exception ex)
         {
             if (!_isClosed)
@@ -1116,6 +1174,8 @@ public sealed partial class BilibiliHarvestWindow : Window
         _isExecuting = true;
         ProgressBanner.Visibility = Visibility.Visible;
         ProgressStatusText.Text = UiText.Get("正在订阅并清理所选视频…");
+        ProgressKpiText.Visibility = Visibility.Collapsed;
+        ScanProgressBar.IsIndeterminate = true;
         ExecuteActionsButton.IsEnabled = false;
         ExportReportButton.IsEnabled = false;
         CancelScanButton.IsEnabled = false;

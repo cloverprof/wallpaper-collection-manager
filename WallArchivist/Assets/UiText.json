@@ -2848,6 +2848,7 @@
     "非工坊来源 {0}": "Non-Workshop {0}",
     "多图合集 {0}": "Compilation {0}",
     "已忽略 {0}": "Ignored {0}",
+    "已扫描 {0}/{1} · 壁纸 {2} · 已匹配 {3} · 非工坊 {4} · 已忽略 {5}": "Scanned {0}/{1} · Wallpapers {2} · Matched {3} · Non-Workshop {4} · Ignored {5}",
     "已匹配 ({0})": "Matched ({0})",
     "已在本地 ({0})": "Installed ({0})",
     "待确认 ({0})": "Review ({0})",

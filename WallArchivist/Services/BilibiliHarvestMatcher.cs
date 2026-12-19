@@ -63,7 +63,7 @@ internal static class BilibiliTitleCleaner
         RegexOptions.Compiled);
 
     private static readonly Regex BiliNoisePhrasePattern = new(
-        @"(?:Wallpaper\s*Engine|Wallpaper|小红车|壁纸引擎|动态壁纸分享|动态壁纸推荐|静态壁纸分享|动态壁纸|静态壁纸|AI\s*壁纸|AI\s*绘制|AI\s*生成|电脑壁纸|桌面壁纸|超清壁纸|高清壁纸|护眼壁纸|神仙壁纸|绝美壁纸|壁纸分享|壁纸推荐|壁纸自取|壁纸|创意工坊|工坊同名|工坊自取|置顶自取|评论区自取|简介自取|免费自取|免费分享|免费白嫖|可白嫖|白嫖|免费|自制分享|自制|搬运|必看|强烈推荐|求三连|一键三连|无水印|原画质|原画|无损|极清|超清|高清|蓝光|丝滑|音频响应|可交互|互动壁纸|纯代码音乐律动?|纯代码渲染|代码渲染|[248]K|1080[Pp]|1440[Pp]|2160[Pp]|UHD|HDR|ULTRA\s*HD|\d{2,3}\s*(?:fps|帧|Hz)|Live\s*Wallpaper|Animated\s*Wallpaper|Desktop\s*Wallpaper)",
+        @"(?:Wallpaper\s*Engine|Wallpaper|小红车|壁纸引擎|AI\s*动态壁纸|AI\s*静态壁纸|动态壁纸分享|动态壁纸推荐|静态壁纸分享|动态壁纸|静态壁纸|AI\s*壁纸|AI\s*绘制|AI\s*生成|AI\s*重绘|AI\s*制作|AI\s*修复|AI\s*补帧|AI\s*超分|电脑壁纸|桌面壁纸|超清壁纸|高清壁纸|护眼壁纸|神仙壁纸|绝美壁纸|壁纸分享|壁纸推荐|壁纸自取|壁纸|创意工坊|工坊同名|工坊自取|置顶自取|评论区自取|简介自取|免费自取|免费分享|免费白嫖|可白嫖|白嫖|免费|自制分享|自制|搬运|必看|强烈推荐|求三连|一键三连|无水印|原画质|原画|无损|极清|超高清|超清|高清|蓝光|丝滑|音频响应|可交互|互动壁纸|纯代码音乐律动?|纯代码渲染|代码渲染|[248]K|1080[Pp]|1440[Pp]|2160[Pp]|UHD|HDR|ULTRA\s*HD|Hi-?Res|\d{2,3}\s*kHz|FLAC|\d{2,3}\s*(?:fps|帧|Hz)|Live\s*Wallpaper|Animated\s*Wallpaper|Desktop\s*Wallpaper|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|ChatGPT|Codex|Sora\s*\d*|Midjourney|ComfyUI|Runway|Kling|Vidu|PixVerse)(?![A-Za-z])|即梦\s*AI|可灵\s*AI|海螺\s*AI)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex BracketSegmentPattern = new(
@@ -71,11 +71,11 @@ internal static class BilibiliTitleCleaner
         RegexOptions.Compiled);
 
     private static readonly Regex LeadingTrailingNoisePattern = new(
-        @"^(?:[\s!！。，,·•\-—~～|｜丨/\\:：]*(?:免费|自制|搬运|必看|小红车|壁纸引擎|AI壁纸|超清|高清|无水印|4K|2K|8K|60帧|120帧|HDR|Wallpaper\s*Engine|Wallpaper)[\s!！。，,·•\-—~～|｜丨/\\:：]+)+",
+        @"^(?:[\s_!！。，,·•\-—~～|｜丨/\\:：]*(?:免费|自制|搬运|必看|小红车|壁纸引擎|AI\s*壁纸|超高清|超清|高清|无水印|4K|2K|8K|60帧|120帧|144帧|240帧|HDR|Hi-?Res|\d{2,3}\s*kHz|Wallpaper\s*Engine|Wallpaper|动态壁纸|静态壁纸|(?<![A-Za-z])(?:Krea\s*\d*|ChatGPT|Codex)(?![A-Za-z]))[\s_!！。，,·•\-—~～|｜丨/\\:：]+)+",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex TrailingNoisePattern = new(
-        @"(?:[\s!！。，,·•\-—~～|｜丨/\\:：]+(?:免费|自制|搬运|必看|小红车|壁纸引擎|AI壁纸|超清|高清|无水印|求三连|一键三连|置顶自取|评论区自取|简介自取|工坊自取|工坊同名|免费分享|壁纸分享|壁纸推荐|动态壁纸|静态壁纸|壁纸|4K|2K|8K|60帧|120帧|HDR|Wallpaper\s*Engine|Wallpaper))+$",
+        @"(?:[\s_!！。，,·•\-—~～|｜丨/\\:：]+(?:免费|自制|搬运|必看|小红车|壁纸引擎|AI\s*壁纸|超高清|超清|高清|无水印|求三连|一键三连|置顶自取|评论区自取|简介自取|工坊自取|工坊同名|免费分享|壁纸分享|壁纸推荐|动态壁纸|静态壁纸|壁纸|4K|2K|8K|60帧|120帧|144帧|240帧|HDR|Hi-?Res|\d{2,3}\s*kHz|Wallpaper\s*Engine|Wallpaper|(?<![A-Za-z])(?:Krea\s*\d*|ChatGPT|Codex)(?![A-Za-z])))+$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static BilibiliCleanedTitle Clean(string? rawTitle)
@@ -178,13 +178,18 @@ internal static class BilibiliHarvestMatcher
     private const ulong MinWorkshopId = 100_000_000UL;
     private const ulong MaxWorkshopId = 99_999_999_999UL;
 
-    // Positive wallpaper-share indicators
+    // Positive wallpaper-share indicators (wallpaper-specific; excludes generic Steam game-mod Workshop links)
     private static readonly Regex StrongWallpaperIndicatorPattern = new(
-        @"(?:Wallpaper\s*Engine|小红车|壁纸引擎|动态壁纸|静态壁纸|壁纸分享|壁纸推荐|壁纸合集|电脑壁纸|桌面壁纸|超清壁纸|高清壁纸|护眼壁纸|AI\s*壁纸|创意工坊|工坊\s*ID|工坊编号|工坊同名|steamcommunity\.com/(?:sharedfiles|workshop)/filedetails|steam://url/CommunityFilePage|Live\s*Wallpaper|Animated\s*Wallpaper|Desktop\s*Wallpaper|Steam\s*壁纸|4K\s*壁纸|2K\s*壁纸)",
+        @"(?:Wallpaper\s*Engine|小红车|壁纸引擎|动态壁纸|静态壁纸|壁纸分享|壁纸推荐|壁纸合集|电脑壁纸|桌面壁纸|超清壁纸|高清壁纸|护眼壁纸|AI\s*壁纸|壁纸\s*ID|壁纸编号|WE\s*ID|Live\s*Wallpaper|Animated\s*Wallpaper|Desktop\s*Wallpaper|Steam\s*壁纸|4K\s*壁纸|2K\s*壁纸)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    private static readonly Regex SecondaryWallpaperIndicatorPattern = new(
-        @"(?:壁纸|Wallpaper|工坊)",
+    private static readonly Regex WallpaperKeywordPattern = new(
+        @"(?:壁纸|Wallpaper|小红车)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    // Non-Wallpaper-Engine Steam game mod indicators (e.g. Project Zomboid 僵毁模组, RimWorld, L4D2, etc.)
+    private static readonly Regex NonWallpaperGameModPattern = new(
+        @"(?:模组|(?<![A-Za-z])mods?(?![A-Za-z])|僵毁|僵尸毁灭工程|Project\s*Zomboid|环世界|RimWorld|饥荒|Don'?t\s*Starve|求生之路|Left\s*4\s*Dead|L4D2|都市天际线|Cities\s*Skylines|钢铁雄心|HOI4|文明6|欧陆风云|十字军之王|Garry'?s\s*Mod|GMod|泰拉瑞亚|Terraria|我的世界|Minecraft|上古卷轴|辐射4|博德之门|整合包|汉化补丁|材质包|插件推荐)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     // Non-wallpaper noise videos (never classify as wallpaper unless StrongWallpaperIndicatorPattern matched)
@@ -202,8 +207,22 @@ internal static class BilibiliHarvestMatcher
         @"https?://(?:www\.|m\.|space\.|live\.|t\.)?(?:bilibili\.com|b23\.tv)/\S*",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private static readonly Regex PixivNoiseUrlPattern = new(
+        @"https?://(?:www\.|touch\.)?pixiv\.net/\S*",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private static readonly Regex NoiseIdPrefixPattern = new(
         @"(?<![A-Za-z0-9])(?:BV[0-9A-Za-z]{8,12}|av\d{5,12}|(?:UID|uid|QQ群?|企鹅群|交流群|粉丝群|群号|微信|VX|手机|电话|商务|合作)\s*[:：#是为]?\s*\d{5,15})(?![A-Za-z0-9])",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    // Excludes Pixiv / artwork / artist IDs (e.g. "原画p站坐标：作品id：148521465", "pid: 148521465", "画师id: ...")
+    // Uses [ \t] instead of \s so it never crosses line boundaries into a Workshop ID on the next line.
+    private static readonly Regex PixivNoiseIdPattern = new(
+        @"(?:pixiv|p站|(?<![A-Za-z])pid|画师|原画|作品[ \t]*id|插画[ \t]*id|图源)(?:[ \t]*(?:p站|pixiv|坐标|主页|作品|插画|画师|作者|链接|号|uid|pid|id))*[ \t]*[:：#是为=]?[ \t]*(?:(?:p站|pixiv|坐标|主页|作品|插画|画师|作者|uid|pid|id)[ \t]*[:：#是为=]?[ \t]*)*\d{5,15}(?:[ \t,，、/|+&]+\d{5,15})*",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex PixivContextIndicatorPattern = new(
+        @"(?:p站|pixiv|(?<![A-Za-z])pid(?![A-Za-z])|画师|原画|作品\s*id|插画\s*id)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex ExplicitWorkshopUrlPattern = new(
@@ -212,7 +231,7 @@ internal static class BilibiliHarvestMatcher
 
     // Captures one or more 8-11 digit IDs after an explicit Workshop ID label (e.g. "工坊ID：3262683806、3262683807")
     private static readonly Regex ExplicitLabeledIdBlockPattern = new(
-        @"(?:工坊\s*ID|创意工坊\s*ID|壁纸\s*ID|WE\s*ID|Workshop\s*ID|Steam\s*ID|工坊编号|壁纸编号|工坊号|搜\s*ID|搜索\s*ID|Steam\s*搜|小红车搜|(?<![A-Za-z])ID)\s*[:：#是为]?\s*((?:\d{8,11})(?:[\s,，、/|+&]+\d{8,11})*)",
+        @"(?:工坊\s*ID|创意工坊\s*ID|壁纸\s*ID|WE\s*ID|Workshop\s*ID|Steam\s*ID|小红车\s*ID|工坊编号|壁纸编号|工坊号|搜\s*ID|搜索\s*ID|Steam\s*搜|小红车搜|(?<![A-Za-z0-9]|作品|插画|原画|画师|作者|用户|账号|房间|直播|群|P站|p站|图源)ID)\s*[:：#是为]?\s*((?:\d{8,11})(?:[\s,，、/|+&]+\d{8,11})*)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex Bare9To10DigitPattern = new(
@@ -233,12 +252,25 @@ internal static class BilibiliHarvestMatcher
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex CloudBaitKeywordPattern = new(
-        @"(?:夸克网盘|夸克自取|夸克分享|夸克链接|百度网盘|百度云|度盘|阿里云盘|蓝奏云|123网盘|123云盘|迅雷网盘|私信领|私信获取|私信自取|私信发|私信踢|公众号领|公众号自取|公众号回复|关注公众号|搜公众号|VX公众号|微信公众号|群文件|进群领|加群领|粉丝群领|Q群自取|QQ群领|网盘自取|网盘领取|网盘链接|提取码|夸克搜|关注后私信|爱发电自取)",
+        @"(?:夸克网盘|夸克自取|夸克分享|夸克链接|夸夸|百度网盘|百度云|度盘|阿里云盘|蓝奏云|123网盘|123云盘|迅雷云盘|迅雷网盘|迅雷分享|迅雷自取|私信领|私信获取|私信自取|私信发|私信踢|公众号领|公众号自取|公众号回复|关注公众号|搜公众号|VX公众号|微信公众号|群文件|进群领|加群领|粉丝群领|Q群自取|QQ群领|网盘自取|网盘领取|网盘链接|提取码|夸克搜|关注后私信|爱发电自取)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex LeadingThePattern = new(
         @"^the\s+",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    public static bool HasWallpaperKeywordContext(BilibiliVideoItem video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        string title = video.Title ?? "";
+        string desc = video.Description ?? "";
+        string pinned = video.PinnedComment ?? "";
+        string tagsJoined = video.Tags is { Length: > 0 } ? string.Join(" ", video.Tags) : "";
+        string owner = video.OwnerName ?? "";
+        string combinedAll = $"{title}\n{desc}\n{pinned}\n{tagsJoined}\n{owner}";
+        return StrongWallpaperIndicatorPattern.IsMatch(combinedAll)
+            || WallpaperKeywordPattern.IsMatch(combinedAll);
+    }
 
     /// <summary>
     /// Classifies whether a Bilibili video is a genuine single wallpaper share, a multi-wallpaper compilation,
@@ -256,21 +288,21 @@ internal static class BilibiliHarvestMatcher
         string owner = video.OwnerName ?? "";
         string combinedAll = $"{title}\n{desc}\n{pinned}\n{tagsJoined}\n{owner}";
 
-        bool hasStrongSignal = idExtraction.HasExplicitId
-            || StrongWallpaperIndicatorPattern.IsMatch(combinedAll);
+        bool hasStrongWallpaper = StrongWallpaperIndicatorPattern.IsMatch(combinedAll);
+        bool hasWallpaperKeyword = hasStrongWallpaper || WallpaperKeywordPattern.IsMatch(combinedAll);
 
-        bool hasSecondarySignal = !hasStrongSignal
-            && (SecondaryWallpaperIndicatorPattern.IsMatch(title)
-                || SecondaryWallpaperIndicatorPattern.IsMatch(tagsJoined)
-                || SecondaryWallpaperIndicatorPattern.IsMatch(owner));
+        // Guard 1: Non-Wallpaper-Engine Steam game mods (e.g. Project Zomboid 僵毁模组) without wallpaper keywords
+        // must be ignored even if they contain a steamcommunity.com/sharedfiles URL or "创意工坊".
+        if (!hasWallpaperKeyword && NonWallpaperGameModPattern.IsMatch(combinedAll))
+            return BilibiliVideoClassification.IgnoredNonWallpaper;
 
-        // Guard: non-wallpaper content (ASMR, tutorials, vlogs, etc.) with no strong wallpaper indicator -> IgnoredNonWallpaper
-        if (!hasStrongSignal)
+        // Guard 2: Non-wallpaper content (ASMR, tutorials, vlogs, etc.) with no strong wallpaper indicator -> IgnoredNonWallpaper
+        if (!hasStrongWallpaper)
         {
-            if (!hasSecondarySignal)
+            if (NonWallpaperNegativePattern.IsMatch(title))
                 return BilibiliVideoClassification.IgnoredNonWallpaper;
 
-            if (NonWallpaperNegativePattern.IsMatch(title))
+            if (!hasWallpaperKeyword && !idExtraction.HasExplicitId)
                 return BilibiliVideoClassification.IgnoredNonWallpaper;
         }
 
@@ -312,9 +344,11 @@ internal static class BilibiliHarvestMatcher
                     explicitIds.Add(id);
             }
 
-            // Strip Bilibili URLs, BV/av, UID, QQ groups, and dates before labeled/contextual extraction
+            // Strip Bilibili/Pixiv URLs, BV/av, UID, QQ groups, Pixiv/artwork IDs, and dates before labeled/contextual extraction
             string sanitized = BilibiliNoiseUrlPattern.Replace(raw, " ");
+            sanitized = PixivNoiseUrlPattern.Replace(sanitized, " ");
             sanitized = NoiseIdPrefixPattern.Replace(sanitized, " ");
+            sanitized = PixivNoiseIdPattern.Replace(sanitized, " ");
             sanitized = DateLikePattern.Replace(sanitized, " ");
 
             // 2. Explicitly labeled IDs (supports single and multi-ID lists after one label)
@@ -334,6 +368,12 @@ internal static class BilibiliHarvestMatcher
                 if (!WorkshopContextLinePattern.IsMatch(line)) continue;
                 foreach (Match m in Bare9To10DigitPattern.Matches(line))
                 {
+                    // Skip bare IDs near Pixiv / artwork / artist markers on the same line
+                    int winStart = Math.Max(0, m.Index - 32);
+                    string prefixWindow = line[winStart..m.Index];
+                    if (PixivContextIndicatorPattern.IsMatch(prefixWindow))
+                        continue;
+
                     if (TryParseValidWorkshopId(m.Groups[1].Value, out ulong id)
                         && !explicitSeen.Contains(id)
                         && contextualSeen.Add(id))

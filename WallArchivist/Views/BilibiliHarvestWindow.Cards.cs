@@ -748,7 +748,7 @@ public sealed partial class BilibiliHarvestWindow
                     RenderActiveTab();
                     UpdateSummaryAndFooter();
                 }
-                catch (OperationCanceledException) { }
+                catch (OperationCanceledException) when (_windowCts.IsCancellationRequested || _isClosed) { }
                 catch (Exception ex)
                 {
                     if (!_isClosed)
@@ -944,7 +944,7 @@ public sealed partial class BilibiliHarvestWindow
             if (!_isClosed && !ct.IsCancellationRequested)
                 target.Source = bmp;
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             System.Diagnostics.Debug.WriteLine($"Harvest card image decode skipped: {ex.GetType().Name}");
