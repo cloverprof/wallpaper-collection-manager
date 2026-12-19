@@ -1,169 +1,242 @@
 <div align="center">
 
-[![WallArchivist · Wallpaper Engine 壁纸管理器，点击封面在 B 站观看演示](docs/screenshots/bilibili-BV1K8C1zaEb5.jpg)](https://www.bilibili.com/video/BV1K8C1zaEb5/)
-
-**[下载 Windows x64 便携版](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest)　·　[夸克镜像](https://pan.quark.cn/s/12e0425b6c56)**<br>[▶ B 站演示](https://www.bilibili.com/video/BV1K8C1zaEb5/)　·　[使用指南](docs/User-Guide.md)　·　[English](docs/README.en.md)
-
-</div>
+<img src="WallArchivist/Assets/Icons/WallArchivist.png" alt="WallArchivist Logo" width="92" />
 
 # WallArchivist
 
-有的壁纸，想换的时候死活记不起名字。有的倒是记得，一搜，**26 张都叫这个名字。**
+**面向 Windows 的开源 Wallpaper Engine 壁纸库管理、视觉检索、参数配置与高清导出工作台**
 
-不过，真的有神人能在 Wallpaper Engine 里下 **2,267 张壁纸**吗？咦？是我？
+[![Latest Release](https://img.shields.io/github/v/release/cloverprof/wallpaper-collection-manager?display_name=tag&label=Release&color=2563eb)](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-16a34a.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0284c7.svg)](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md)
+[![Stack](https://img.shields.io/badge/.NET%2010%20%7C%20WinUI%203-512bd4.svg)](WallArchivist/WallArchivist.csproj)
+[![Offline & Local](https://img.shields.io/badge/Privacy-Offline%20%26%20Open%20Source-475569.svg)](docs/Attribution.md)
 
-于是我做了 **WallArchivist**，一个免费开源的 Wallpaper Engine 壁纸管理器。记得角色名，就按角色找。手里只有推荐视频的截图，也能拿去搜创意工坊。
+[下载最新版本 (GitHub)](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest) · [夸克网盘镜像](https://pan.quark.cn/s/12e0425b6c56) · [使用指南](docs/User-Guide.md) · [更新日志](CHANGELOG.md) · [English](docs/README.en.md) · [功能演示视频 (Bilibili)](https://www.bilibili.com/video/BV1K8C1zaEb5/)
 
-**第一次用**　在 Steam 装好 Wallpaper Engine，下载文件名以 `-win-x64.zip` 结尾的便携包。完整解压后运行 `WallArchivist.exe`，点侧栏右上角的窗口按钮就能展开。[升级与迁移](docs/User-Guide.md#安装或升级) · [更新记录](CHANGELOG.md)
+<br />
 
-## [▶ 00:12](https://www.bilibili.com/video/BV1K8C1zaEb5/?t=12)　我只记得她叫佩丽卡
+![WallArchivist 分类目录实机界面：按作品与角色自动组织壁纸库](docs/screenshots/v07-folders.jpg)
 
-下图第二个文件夹的封面在工坊里叫 [《终末地（冬至）》](https://steamcommunity.com/sharedfiles/filedetails/?id=3388636604)。打开 **分类目录 → 明日方舟：终末地 → 佩丽卡**，就能从这部作品的 28 张壁纸里挑出她的 7 张。
+</div>
 
-![v0.7.0 实机，明日方舟：终末地按角色分组，佩丽卡文件夹里有 7 张壁纸](docs/screenshots/v07-folders.jpg)
+---
 
-这些目录按标签生成。换个分法也行，比如先选“夜景”，再按作品找《鸣潮》。一张壁纸能出现在好几个目录里，不用在硬盘上多存几份。
+## 简介
 
-## [▶ 00:20](https://www.bilibili.com/video/BV1K8C1zaEb5/?t=20)　今晚就让这 5 张轮播
+当 Steam 创意工坊里的 Wallpaper Engine 订阅增长到数百乃至数千张时，仅靠标题搜索和平铺列表很难再高效管理。**WallArchivist** 是一款完全本地运行、免费开源的 Windows 桌面管理工具，在不移动或改动任何原始工坊文件的前提下，为大型壁纸库提供结构化分类、42 维离线视觉检索、B 站与截图找图、原生 WE 参数工作台、全类型高清合成导出及三层个人数据备份。
 
-在我这儿，勾选大众级后，《战双帕弥什》有 123 张，其中 10 张是丽芙。只看视频，再把体积限制在 16 MB 以下，就剩 5 张。
+---
 
-按 `Ctrl+F`，把这行粘进搜索框就能试。结果取决于你自己的订阅和标签。
+## 快速下载与安装
 
-```text
-作品:战双帕弥什 角色:丽芙 类型:视频 大小:<16m
-```
+> **运行前提**：Windows 10 (1809+) 或 Windows 11 x64，并已通过 Steam 安装 Wallpaper Engine。发布包已自包含 `.NET 10` 与 `Windows App SDK 1.8` 运行时，无需额外配置环境。
 
-![v0.7.0 实录，依次筛出 123 张战双壁纸、10 张丽芙、5 张小体积视频，右键打开临时轮播](docs/screenshots/v07-filter.webp)
+| 分发形式 | 文件名 | 适用场景与特点 |
+| --- | --- | --- |
+| **标准安装版（推荐）** | `WallArchivist-Setup-<版本>-win-x64.exe` | 基于 Inno Setup 6 构建，默认安装至当前用户目录（`%LOCALAPPDATA%\Programs\WallArchivist`），**无需 UAC 管理员权限**；自动创建快捷方式，覆盖升级或卸载均不删除个人资料库。 |
+| **便携免安装版** | `WallArchivist-<版本>-win-x64.zip` | 完整解压至任意可写目录后运行 `WallArchivist.exe` 即可使用；支持 `--windowed` 直接以主窗口启动，以及 `--profile "目录"` 指定独立资料库位置。 |
 
-右键顶栏的 **随机按钮**，选 **将当前筛选播成临时轮播**，原来的播放列表不动。想留到明天，用 **保存的视图** 记住搜索词、目录、分级和排序。
+- **GitHub Releases（官方主站）**：[下载最新版本](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest)
+- **夸克网盘（国内高速镜像，无需提取码）**：[https://pan.quark.cn/s/12e0425b6c56](https://pan.quark.cn/s/12e0425b6c56)
+- **应用内无损在线更新**：应用内置版本检测器，自动识别安装版与便携版，下载前校验 `.sha256` 摘要并保留 `%LOCALAPPDATA%\WallArchivist` 中的全部个人标签、统计与主题设置。
 
-## [▶ 00:34](https://www.bilibili.com/video/BV1K8C1zaEb5/?t=34)　那 26 张，真的叫同一个名字
+首次启动默认以屏幕侧栏运行（鼠标移至屏幕右缘可随时唤回，点击右上角按钮可展开为标准窗口）。在 **设置 → 语言** 中可随时切换简体中文与 English。
 
-打开 **批量改名与前缀 → 智能按层级**，把角色名放在标题前面。现在一眼就能分出丽芙、比安卡和露西亚。进了角色文件夹，重复的前缀又会自动收起来。
+---
 
-![v0.7.0 实机，同名搜索返回 26 张壁纸，每张卡片的标题前都有对应的角色名](docs/screenshots/v07-prefixes.jpg)
+## 为什么选择 WallArchivist
 
-只改本地显示名，工坊原标题和文件名都保留。
+| 能力维度 | 原生 Wallpaper Engine | WallArchivist |
+| --- | --- | --- |
+| **壁纸库组织与检索** | 依赖原始工坊标题与手动文件夹，同名壁纸难以区分 | 9 种动态分组维度逐层叠加、内置社区分类库（1,638 条已归类 ID）、智能层级前缀与结构化查询语法 |
+| **视觉色调与氛围筛选** | 无离线视觉特征维度 | 内置轻量 TinyCLIP 离线分析，支持 `色调:` / `明暗:` / `繁简:` / `氛围:` / `场面:` 共 42 个视觉维度与视图保存 |
+| **屏幕构图与滤镜调校** | 逐张手动拖动数字滑块，缺乏比例预览与批量复用 | 交互式 16:10 / 多比例显示器取景画布（磁吸对齐、避让任务栏、人脸居中）、25 款中英注释 LUT 与按比例/筛选范围的模块化批量预设 |
+| **外部发现与批量订阅** | 需手工复制链接逐条打开 Steam 订阅 | 支持 B 站稍后再看 / 收藏夹扫码或 JSON 导入（4 级匹配 + 非工坊链接识别），以及 `Ctrl+V` 截图离线 OCR 与封面比对批量订阅 |
+| **高清静态导出与解包** | 无内置高清合成导出，解包场景资源需第三方 RePKG CLI | 支持 Image / Video / Scene / Web 四类壁纸最高 4K/自定义分辨率导出，内置零外部依赖的纯 C# PKG/TEX 解包器 |
+| **使用统计与跨机迁移** | 缺乏精细时长统计与个人数据增量同步方案 | 双时钟统计（屏幕亮屏有效时长 + 日历跨度，按工坊 ID 持久化）与三层防丢备份（本地滚动快照 + 校验归档 + 云盘镜像） |
+| **内存占用与隐私** | — | 常驻内存约 190–220 MB（低占用模式进一步压缩缓存）；ONNX 模型空闲 18 秒后自动释放（静置 0 MB）；全部数据 100% 留存本机 |
 
-## [▶ 01:04](https://www.bilibili.com/video/BV1K8C1zaEb5/?t=64)　收藏了推荐视频，没存链接
+---
 
-打开 **创意工坊 → 搜索与订阅 → 从截图找壁纸**，按 `Ctrl+V` 粘贴带封面和标题的截图。一张图里有好几张壁纸也行。
+## 核心功能详解
 
-WallArchivist 在本机拆分卡片，用 Windows OCR 读标题和工坊 ID。核对搜词后点 **批量搜索**，它才会联网查 Steam，逐张比对封面。原截图留在本机。
+### 1. 智能分类、社区分类库与 42 维离线视觉检索
 
-![v0.7.0 实机，左边是截图里的莫宁，右边的 91 MB 版本显示已入库，115 MB 版本超过上限](docs/screenshots/v07-cover-match.jpg)
+- **分层分类体系与社区分类库**：支持按**作品、角色、工坊作者、壁纸类型、景色主题、工坊原标签、原有喜好、标题关键词、自定义标签** 9 种维度任意组合逐层下钻，同一张壁纸可同时出现在多个逻辑目录而不占用额外磁盘空间。随包内置 [社区分类库](community/manifest.json)，无需配置任何 AI 即可开箱使用：
 
-同一张[拉小提琴的莫宁](https://steamcommunity.com/sharedfiles/filedetails/?id=3782183942)，搜到了两个版本。上限设为 100 MB，115 MB 的标红了。再一看，**91 MB 的那张我早就下过了。**
+  | 作品 | 角色 | 景色主题 | 已归类工坊 ID |
+  | :---: | :---: | :---: | :---: |
+  | **178** | **980** | **21** | **1,638** |
 
-<details>
-<summary>展开看完整的工坊搜索窗口、批量订阅和未匹配结果</summary>
+  标签遵循严格的优先级覆盖：**手动编辑 > 个人规则 > 社区分类库**，在线更新社区库不会覆盖个人修改。针对未归类壁纸，支持导出编号拼图交由自有视觉模型识别，并在差异预览后增量合入（详见 [AI 分类上手教程](docs/AI-Classification-Tutorial.md)）。
+- **42 维离线视觉氛围分类**：借助随包提供的量化版 TinyCLIP-ViT-8M 模型与像素统计引擎，在本地完成 5 大视觉维度的自动标注与检索：
+  - **色调（10 类）**：`色调:蓝调`、青蓝、红调、粉调、暖橙、金黄、绿调、紫调、黑白、素白
+  - **明暗（3 类）**：`明暗:深色`、均衡、明亮
+  - **繁简（3 类）**：`繁简:极简`、适中、华丽
+  - **氛围（12 类）**：`氛围:忧郁静谧`、治愈温暖、暗黑压抑、梦幻唯美、热血张力、赛博迷幻、清爽通透、神秘奇幻、浪漫温柔、孤独空灵、复古怀旧、元气俏皮
+  - **场面与画风（14 类）**：`场面:宏大史诗`、人物特写、双人群像、厚涂华丽、日系清新、科幻机甲、古风水墨、奇幻异界、写实摄影、极简抽象、像素复古、暗黑哥特、都市街景、自然生态
+- **结构化检索、保存的视图与层级前缀**：支持 11 种条件最多三级组合排序、可置顶侧栏的**保存的视图**（`Ctrl+1..9` 一键切换）、**智能按层级显示名前缀**（全库自动补全角色名，进入角色目录后自动隐藏重复前缀，不改动原始工坊标题与文件），以及 20 步 `Ctrl+Z` 撤销栈。
 
-![v0.7.0 从截图找壁纸，完整窗口显示类型、体积上限、分级、封面比对和待核对提示](docs/screenshots/v07-screenshot-search.jpg)
+![结构化筛选与临时轮播演示](docs/screenshots/v07-filter.webp)
 
-- 能放大对照，也能按壁纸类型、分级和体积筛选。勾选后点**订阅并下载所选**，同一工坊 ID 会合并，已经订阅或入库的会跳过。
-- 没找到的卡片可以导出带编号的拼图和搜词清单，再自己改词或交给看图 AI。
-- 手头有链接时，切到**批量链接 / 合集订阅**，直接粘贴工坊链接、合集、ID 或整段聊天记录。只有名字也能逐行搜索。
-
-</details>
-
-## [▶ 01:20](https://www.bilibili.com/video/BV1K8C1zaEb5/?t=80)　两千多张，要自己一张张分吗？
-
-《冬至》能搜到佩丽卡，是因为已经有人替它标好了角色。**不用接 AI 也能直接用社区分类库。** [v0.7.0 随包版本](community/manifest.json) 收录了这些分类。
-
-| 作品 | 角色 | 景色主题 | 已归类的工坊 ID |
-| :--: | :--: | :--: | :--: |
-| **178** | **980** | **21** | **1,638** |
-
-在 **规则与数据 → 检查更新社区分类库** 获取新分类。手动标签优先，其次是个人规则，最后才是社区库。别人更新了，你改过的标签还在。
-
-- **补自己的库**　少量漏标，右键壁纸编辑标签。想批量整理，可以[导出拼图交给自己的 AI](docs/AI-Classification-Tutorial.md)，预览差异后增量导入。[AI 执行说明](docs/AI-Classification.md)
-- **把分类分享给大家**　在 **规则与数据 → 分享与贡献** 导出社区分类贡献包，检查工坊 ID、分级、昵称和备注。可以[提交分类 Issue](https://github.com/cloverprof/wallpaper-collection-manager/issues/new?template=community-classification.yml)、发到 [wallarchivist@163.com](mailto:wallarchivist@163.com)，或按[共建指南](docs/Community-Classification.md) 提交 PR。请别上传整个个人资料库。
-
-## 外观、分类与资料库
-
-<details>
-<summary><strong>外观与性能</strong>　跟随桌面、液态玻璃、单独取景和低占用模式</summary>
-
-[▶ 00:44 看外观演示](https://www.bilibili.com/video/BV1K8C1zaEb5/?t=44) · [外观设置指南](docs/User-Guide.md#换应用外观)
-
-便携包自带 .NET 10 和 Windows App SDK 运行时。[Windows 版本兼容性](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md)
-
-默认以侧栏启动，收起后把鼠标移到屏幕右侧就能唤回。想直接打开大窗口，可以用 `WallArchivist.exe --windowed`。在 **设置 → 语言** 切换简体中文和 English。
-
-点右上角调色板，可以选九种内置主题，也可以在图库里右键**用作应用主题**。视频能选帧，横幅和左栏可以各取一块画面。点左上角头像能换应用图标。
-
-- **跟随桌面**默认开启，需要 Wallpaper Engine 的**覆盖壁纸图像**提供静态图。切换壁纸后，横幅、左栏和颜色会一起更新。
-- **液态玻璃**默认只折射应用横幅。实时折射默认关闭，打开后会在本机采集屏幕，不保存或上传画面。录屏时看不到窗口，可以关掉实时折射。
-- **低占用模式**保留配色，停用背景图、材质、实时采集和封面轮播。
-
-</details>
+![智能按层级显示名前缀，区分 26 张同名壁纸](docs/screenshots/v07-prefixes.jpg)
 
 <details>
-<summary><strong>分类与搜索</strong>　九种分组方式、组合排序和快捷键</summary>
+<summary>展开查看常用检索语法与快捷键一览</summary>
 
-同一路径里，每种分组方式可以用一次。点上方路径返回任意一层，点**全部壁纸**平铺当前目录和子目录。右键作品、角色或景色文件夹可以改名或合并。
-
-| 分组 | 标签从哪来 |
+| 检索示例 / 快捷键 | 说明 |
 | --- | --- |
-| 作品 | 游戏、动画或系列名，支持多语言别名和工坊 ID 指定 |
-| 角色 | 所属作品中的人物，重名时可要求先匹配作品 |
-| 工坊作者 | Steam 上传者，可从**规则与数据**补全 |
-| 壁纸类型 | 项目文件标注的场景、视频、网页、应用、预设或图片 |
-| 景色主题 | 夜景、雪景、海岸等画面标签 |
-| 工坊原标签 | 工坊和本机项目记录的原始标签 |
-| 原有喜好 | 本地收藏、手动分组和 Wallpaper Engine 的收藏、喜欢与不喜欢 |
-| 标题关键词 | 标题或显示名的高频词，也能在本层输入低频词 |
-| 自定义标签 | 自己加的标签，例如“双屏”或“低亮度” |
+| `Ctrl+F` / `Ctrl+K` | 聚焦搜索框，支持直贴工坊 URL/ID、点击 `?` 插入语法条件 |
+| `作品:战双帕弥什 角色:丽芙 类型:视频 大小:<16m` | 组合作品、角色、类型与体积上限（亦支持英文字段 `work:` / `char:` / `type:` / `size:`） |
+| `色调:蓝调 明暗:深色 氛围:忧郁静谧 -r18` | 组合 42 维视觉特征与 `-` 排除条件（英文前缀 `tone:` / `brightness:` / `complexity:` / `mood:` / `style:`） |
+| `is:unclassified` / `is:fav` | 快速筛出未归类作品或已收藏壁纸 |
+| `Ctrl+Shift+R` | 从当前筛选结果中无重复随机切换壁纸；右键随机按钮可启动纯内存临时轮播 |
+| `Alt+↑` / `Backspace` / `Alt+←` `Alt+→` | 返回上级目录与目录历史前进/后退 |
+| `Ctrl+Z` / `F1` (`Ctrl+/`) / `Esc` | 撤销最近标签/分组/R-18/隐藏编辑；查看快捷键一览；逐层退出当前浮层或模式 |
 
-**排序**支持 11 种条件，最多叠加三级。按体积、日期或工坊热度排时，卡片右上角会显示对应的值。
-
-| 操作 | 快捷键或搜词 |
-| --- | --- |
-| 聚焦搜索框，支持工坊链接和 ID | `Ctrl+F` 或 `Ctrl+K` |
-| 只看大众级夜景视频 | `分级:G 景色:夜景 类型:视频` |
-| 查缺少作品标签的壁纸 | `is:unclassified` |
-| 从当前结果里随机换一张 | `Ctrl+Shift+R` |
-| 返回上级 | `Alt+↑` 或 `Backspace` |
-| 撤销标签、分组、分级标记或隐藏操作 | `Ctrl+Z`，不包括 Steam 退订 |
-
-[进阶检索语法](docs/library-classification.md#进阶检索语法) · [分类与标签说明](docs/library-classification.md)
+更多规则见 [分类与进阶检索语法](docs/library-classification.md#进阶检索语法)。
 
 </details>
 
-<details>
-<summary><strong>整理与分享</strong>　相似壁纸、健康巡检、播放列表、分享包和备份</summary>
+---
 
-- **相似壁纸对比**会把疑似重复的预览图并排显示，可以比较体积、裁切和收藏状态，再决定是否退订。**壁纸库健康巡检**能找出损坏的目录、缺失的预览图、孤立配置和占空间最多的壁纸。
-- **壁纸集**只保存引用。多选壁纸或整个文件夹，可以加入 WallArchivist 或 Wallpaper Engine 的本机播放列表。写入后者前按提示从托盘退出 Wallpaper Engine，云同步列表可以另存本机副本。
-- **壁纸分享包**适合发给朋友，带上工坊 ID、分类和可选的目录结构。对方选好分级和作品后，由 Steam 下载缺少的壁纸。给社区投稿请用另一项**社区分类贡献包**。
-- **检查新订阅 → 待确认标签**可以核对新壁纸。已经导入的 AI 分类按工坊 ID 留存，重新订阅时能补回缺失标签。
-- **规则与数据 → 备份与还原**可以导出配置或回滚历史快照。迁移主题图片和自定义图标时，请备份整个资料库。默认目录在 `%LOCALAPPDATA%\WallArchivist`，可用 `--profile "目录"` 指定。
+### 2. B 站稍后再看 / 收藏夹导入与截图批量找壁纸
 
-</details>
+- **B 站壁纸推荐批量导入（双模式）**：
+  - **官方扫码登录**：使用纯 C# 生成登录二维码，直接读取个人「稍后再看」与指定「收藏夹」；登录凭据通过 Windows DPAPI（`CurrentUser` 作用域）加密保存于本机，不留存明文 Cookie。
+  - **外部 JSON / AI 桥接导入**：不登录账号亦可导入结构化视频清单或借助外部 AI 补全候选线索。
+  - **四级精准匹配引擎**：依次执行 `Tier 1 工坊 ID 直提` → `Tier 2 清洗标题检索` → `Tier 3 作品/角色别名召回` → `Tier 4 封面视觉与 OCR 复核`，并在匹配阶段自动识别仅留网盘链接（夸克/百度/123/阿里/蓝奏等）而非真实创意工坊的假分享视频。
+  - **可控清理与历史留痕**：支持多选壁纸类型与体积上限（50–500 MB、自定义或无限制），仅在用户确认订阅后才按勾选移除已处理的稍后再看或收藏夹条目，并持久化记录清理历史。
+- **从截图批量找壁纸与链接订阅**：
+  - 在 **创意工坊 → 搜索与订阅 → 从截图找壁纸** 中按 `Ctrl+V` 粘贴单张或多图壁纸推荐截图。应用在本地离线拆分卡片并调用 Windows OCR 读取标题与工坊 ID，核对后再联网查询 Steam 进行封面视觉打分，原始截图不离开本机。
+  - 全程支持 GIF 动态封面预播、已入库/已订阅自动去重标记、超限体积标红排除，以及将未匹配卡片一键导出为带编号的高清拼图与搜词清单。亦提供**批量链接 / 合集订阅**模式，直接粘贴工坊链接、合集或整段聊天记录批量解析。
 
-**人的贪欲永无止境，所以，下个痛快。**
+![从截图找壁纸：完整窗口与筛选、封面比对界面](docs/screenshots/v07-screenshot-search.jpg)
 
-想加什么功能，来[提个 Issue](https://github.com/cloverprof/wallpaper-collection-manager/issues) 吧。如果你自己搓好了新功能，或者修了个 Bug，务必[发个 PR](https://github.com/cloverprof/wallpaper-collection-manager/pulls)，让我也能耍上。
+![同题不同版本封面比对与体积上限、已入库检测](docs/screenshots/v07-cover-match.jpg)
 
-## 从源码构建
+---
 
-<details>
-<summary>Windows 构建、分类回归和社区包校验</summary>
+### 3. 原生 Wallpaper Engine 参数配置工作台
 
-安装 .NET 10 SDK、Windows SDK 和 Python。需要实时桌面折射时，先按 [WallGlass 构建说明](native/WallGlass/README.md) 运行 `./native/WallGlass/Build.ps1`。跳过可选模块也可以使用系统材质和横幅折射。
+- **双形态工作区**：支持**悬浮自动折叠浮窗**（贴近桌面实时微调）与**侧栏停靠模式**，无需离开 WallArchivist 即可调整壁纸播放、音量、位置、缩放与色彩属性。
+- **交互式多比例显示器取景画布**：准确映射 16:10、16:9、带鱼屏及多显示器工作区几何尺寸，提供**磁吸参考线**、**任务栏自动避让**及基于本地 ONNX 人脸检测的**一键人脸居中对齐**。
+- **25 款完整注释 LUT 与自定义滤镜配方**：内置 Wallpaper Engine 全部 25 款 LUT 滤镜的中英双语名称、色系分类与效果说明；提供自定义滤镜工作室（亮度、对比度、饱和度、色相偏移、直觉化暗部影调 `ShadowMood` 曲线、基底 LUT 与混合强度），配方支持持久化保存及 JSON/Base64 分享。
+- **按范围隔离的模块化批量预设**：可将构图、色彩或音频参数组合成模块化预设，按**当前筛选结果**或**壁纸宽高比分类**批量应用，仅向 Wallpaper Engine `config.json` 安全写入差异覆盖项。
+
+---
+
+### 4. 全类型高清合成导出与内置纯 C# PKG/TEX 解包器
+
+- **全类型高清壁纸导出**：支持 **Image（图片）**、**Video（视频）**、**Scene（场景）**、**Web（网页）** 四种 Wallpaper Engine 壁纸，输出原始分辨率、`1080p`、`1440p`、`4K` 或最高 `16384 px` 自定义尺寸（PNG / JPEG / WebP）：
+  - **视频壁纸**：结合 `ffmpeg` 快速定位与 Windows `MediaComposition` 备用通道，提供胶片帧条预览选帧。
+  - **场景壁纸**：拉起独立隔离的 Wallpaper Engine 渲染窗口并通过 `PrintWindow` 捕获完整特效合成画面，绝不改动当前桌面壁纸或 WE `config.json`。
+  - **网页壁纸**：本地入口解析并通过 WebView2 直接渲染最高 4K 静态帧。
+- **内置纯 C# 离线 PKG/TEX 资源解包器**：零外部 `RePKG.exe` 依赖，支持流式解析与按类筛选提取 Wallpaper Engine `.pkg`/`.mpkg`（`PKGV0001`–`PKGV0022`）与 `.tex`（`TEXV`/`TEXI`/`TEXB` v1–v4，涵盖 `DXT1`/`DXT3`/`DXT5`、`RGBA8888`/`RG88`/`R8`、LZ4 压缩块及内嵌 BMP/JPEG/PNG/GIF/WebP/MP4 容器），具备严格边界检查与路径穿越防护，不在内存中加载整包副本。
+
+---
+
+### 5. 视觉定制、智能取景与交互打磨
+
+- **九套内置主题与跟随桌面即时同步**：支持九套内置主题及任意壁纸右键「用作应用主题」；开启**跟随桌面壁纸**（配合 WE「覆盖壁纸图像」）后，横幅、全高侧栏背景与配色自动随当前壁纸同步更新，并支持**单壁纸持久化主题覆盖**与可管理上限的 LRU 主题缓存（默认 250 MB）。
+- **大尺寸交互式框选裁剪与全高侧栏**：顶部横幅与全高左侧栏（带自适应可读性遮罩）支持大画布自由框选拖拽、滚轮缩放与独立取景；同时支持自定义导入与裁切应用图标。
+- **内置离线 ONNX 智能人脸取景**：集成轻量二次元人脸模型（`anime_face_v1.4_n.onnx`）与写实人脸关键点模型（`yunet_2023mar.onnx`），自动避免横幅与侧栏裁切人物头部，模型按需加载并于空闲 18 秒后自动释放。
+- **窗口材质、流畅动效与可选程序化音效**：
+  - 提供纯色、云母、亚克力、柔焦模糊与液态玻璃 5 种窗口材质；x64 包附带可选原生实时桌面折射模块（`wall_glass.dll`，默认关闭，开启后仅在本地 GPU 采样渲染，不保存或上传画面）。
+  - 配备带防抖滞回的**滚动自动折叠吸顶顶栏**与**双缓冲零闪烁文件夹封面淡入淡出**。
+  - 可选**程序化 UI 交互音效**（内置 5 套合成音效包：柔光玻璃、轻触按键、水滴、柔木、低音合成器，及自定义 WAV 目录），基于共享模式 Win32 `waveOut` 引擎，空闲 12 秒或关闭时自动释放全部音频句柄。
+
+![九套内置主题、自定义配色与背景取景面板](docs/screenshots/v05-themes.png)
+
+---
+
+### 6. 随机选图卡组、双时钟使用统计与三层数据保险箱
+
+- **随机选图卡组（Random Pick Deck）**：支持多维度自定义抽选池（按作品、角色、标签、42 维视觉色调与氛围组合）、3 / 6 / 9 / 12 张发牌数量、**锁定（Pin）与重摇**、**未播优先加权**以及**两两 1v1 快速 PK**，配合顶栏 `Ctrl+Shift+R` 与纯内存临时轮播。
+- **双时钟使用统计仪表盘**：独立记录每张壁纸的**屏幕亮屏有效时长**（感知显示器息屏/变暗状态）与**日历停留跨度**，按 Steam 工坊 ID 持久化键名（迁移或重装 Steam 库不丢失统计），支持按综合热度、有效时长、停留跨度与切换次数多维排行。
+- **三层个人数据防丢保险箱与跨机迁移**：
+  - **第一层（本地滚动自动备份）**：在 `%LOCALAPPDATA%\WallArchivist\AutoBackup\` 自动维护最新备份与近 7 天每日快照。
+  - **第二层（单文件校验归档）**：一键导出 `.wallarchivist-backup.zip`（含清单与逐文件 SHA-256 校验，排除大体积缓存），跨机导入时具备 ZipSlip 防护、导入前自动生成回滚快照，并支持语义级**合并**或**覆盖**两种模式。
+  - **第三层（外部云盘镜像）**：可指定任意本机同步目录（OneDrive / 夸克 / 坚果云 / iCloud Drive）自动镜像备份。
+- **日常库维护套件**：包含高召回率**相似壁纸并排对比**（亮度 Z-NCC + 空间色度 + 多尺度裁切检测、集合/播放列表引用提醒与持久化忽略）、**壁纸库健康巡检器**（只读定位损坏目录、缺失预览、孤立配置与大体积 Top 20）、**壁纸集与多屏播放列表**，以及面向好友的**壁纸分享包**与面向社区的**分类贡献包**。
+
+---
+
+## 工程与隐私保障
+
+- **默认完全离线**：浏览、分类、42 维视觉分析、人脸取景、截图拆卡/OCR 与 PKG/TEX 解包全部在本机完成；仅在用户主动触发检查更新、查询 Steam 创意工坊或扫码登录 B 站时发起对应网络请求。
+- **凭据安全存储**：B 站会话凭据通过 Windows DPAPI（`CurrentUser` 作用域）加密落盘，绝不以明文形式存储或写入任何备份包与诊断日志。
+- **安全写入与零破坏保证**：修改个人规则、标签与 WE `config.json` 均采用原子写入并保留 `.previous` 变更前快照；常规浏览与整理绝不移动或删除原始工坊媒体文件。
+- **轻量内存与按需回收**：日常运行内存约 190–220 MB；ONNX 推理会话空闲 18 秒后自动卸载，音效句柄空闲 12 秒后自动释放；最小化或隐藏至托盘时自动回收原生位图与压缩大对象堆，低占用模式将缩略图缓存上限由 128 降至 36。
+- **脱敏诊断导出**：内置诊断报告导出工具自动脱敏本机用户名与用户目录路径，便于安全提交 Issue 排查问题。
+- **严格构建质量**：Release 配置零警告编译，配套完整的 C# 核心回归测试、社区包校验与 Python 单元测试。
+
+---
+
+## 从源码构建与验证
+
+构建环境需要 **Windows 10/11 x64**、**.NET 10 SDK**、**Windows SDK** 与 **Python 3**（可选：构建标准安装程序需 **Inno Setup 6**；构建实时桌面折射需 **Rust 工具链**）。
+
+### 1. 运行自动化测试与社区包校验
 
 ```powershell
+# 运行 C# 核心分类、视觉检索、导出解包与文档示例回归测试
 dotnet run --project tests/WallArchivist.ClassificationChecks -c Release
+
+# 校验社区分类库结构、工坊 ID 与清单摘要
 dotnet run --project tests/WallArchivist.ClassificationChecks -c Release -- --validate-community community
+
+# 运行 Python 脚本单元测试
 python -m unittest discover -s tests -p "test_*.py"
-dotnet publish WallArchivist/WallArchivist.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:PublishProfile= -p:WindowsAppSDKSelfContained=true -p:DebugType=none -p:DebugSymbols=false -o publish/win-x64
 ```
 
-</details>
+### 2. （可选）编译原生桌面折射模块 `wall_glass.dll`
 
-## 关于和许可
+跳过此步骤不影响主程序构建，仍可正常使用云母、亚克力、柔焦模糊与横幅液态玻璃：
 
-WallArchivist 是用 AI 辅助开发的独立第三方项目，基于 SpacervalLam 的 [WallpaperDock](https://github.com/SpacervalLam/wallpaperdock)，保留原版权声明和 [MIT 许可](LICENSE)。实时折射使用 RustyFiles 的 [rf-glass](https://github.com/gelenmedya/rustyfiles/tree/b8cf0b581fc3df214bc77757a590cfe22c87eea3/crates/rf-glass)，详见 [WallGlass 声明](native/WallGlass/NOTICES.txt) 和[素材与第三方声明](docs/Attribution.md)。
+```powershell
+# 详见 native/WallGlass/README.md
+./native/WallGlass/Build.ps1
+```
 
-封面来自[项目宣传片](https://www.bilibili.com/video/BV1K8C1zaEb5/)，正文为 v0.7.0 实机画面。视频部分操作用了动画演示。感谢各位壁纸作者！Steam、Wallpaper Engine 和工坊作品的权利归各自权利人。
+### 3. 构建发布包与标准安装程序
+
+```powershell
+# 一键编译自包含 Release x64、生成标准安装程序 WallArchivist-Setup-*-win-x64.exe 及便携 ZIP
+powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -BuildPortableZip
+
+# 或仅手动发布便携目录
+dotnet publish WallArchivist/WallArchivist.csproj -c Release -r win-x64 --self-contained true `
+  -p:Platform=x64 -p:PublishProfile= -p:WindowsAppSDKSelfContained=true `
+  -p:DebugType=none -p:DebugSymbols=false -o publish/win-x64
+```
+
+---
+
+## 文档与参与贡献
+
+- **文档导航**：[使用指南](docs/User-Guide.md) · [分类与检索语法](docs/library-classification.md) · [AI 辅助补标签教程](docs/AI-Classification-Tutorial.md) · [AI 执行协议](docs/AI-Classification.md) · [社区分类共建指南](docs/Community-Classification.md) · [更新日志](CHANGELOG.md)
+- **反馈与代码贡献**：欢迎提交 [GitHub Issue](https://github.com/cloverprof/wallpaper-collection-manager/issues) 反馈缺陷或功能建议，或直接发起 [Pull Request](https://github.com/cloverprof/wallpaper-collection-manager/pulls)。
+- **贡献社区分类标签**：在应用内通过 **规则与数据 → 分享与贡献 → 导出社区分类贡献包** 生成仅含工坊 ID 与标签的精简包，经由 [分类投稿 Issue](https://github.com/cloverprof/wallpaper-collection-manager/issues/new?template=community-classification.yml)、邮件 [wallarchivist@163.com](mailto:wallarchivist@163.com) 或 PR 提交（请勿上传整个个人资料库）。
+
+---
+
+## 致谢与第三方开源许可
+
+WallArchivist 以 [MIT 协议](LICENSE)开源，基于 SpacervalLam 的 [WallpaperDock](https://github.com/SpacervalLam/wallpaperdock) 持续演进。衷心感谢以下开源项目、模型作者与社区贡献者（完整版本号、SHA-256 校验值、19 个 Rust 依赖及内置视觉素材归属详见 **[docs/Attribution.md](docs/Attribution.md)**）：
+
+| 项目 / 组件 | 作用说明 | 许可协议 |
+| --- | --- | --- |
+| [SpacervalLam/wallpaperdock](https://github.com/SpacervalLam/wallpaperdock) | 原始上游基础项目 | MIT |
+| [gelenmedya/rustyfiles (`rf-glass`)](https://github.com/gelenmedya/rustyfiles/tree/b8cf0b581fc3df214bc77757a590cfe22c87eea3/crates/rf-glass) | 可选原生实时桌面折射模块 `wall_glass.dll`（详见 [WallGlass 声明](native/WallGlass/NOTICES.txt)） | MIT |
+| [deepghs/anime_face_detection](https://huggingface.co/deepghs/anime_face_detection) | 内置离线二次元人脸取景模型（`anime_face_v1.4_n.onnx`） | MIT |
+| [opencv/face_detection_yunet](https://huggingface.co/opencv/face_detection_yunet) | 内置离线写实人像与眼部关键点模型（`yunet_2023mar.onnx`） | MIT |
+| [wkcn/TinyCLIP](https://github.com/wkcn/TinyCLIP) / [onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX](https://huggingface.co/onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX) | 内置离线视觉特征提取模型（`tinyclip_vit8m_uint8.onnx`）及景色/氛围预计算文本向量库 | MIT |
+| [notscuffed/repkg](https://github.com/notscuffed/repkg) & [masterLazy/RePKG.Neo](https://github.com/masterLazy/RePKG.Neo) | Wallpaper Engine `.pkg`/`.mpkg` 与 `.tex` 二进制格式规范参考（本项目采用独立纯 C# 实现） | MIT |
+| [Microsoft.ML.OnnxRuntime](https://github.com/microsoft/onnxruntime) | CPU 离线推理运行时 | MIT |
+| [.NET 10](https://github.com/dotnet/runtime) & [Windows App SDK / WinUI 3](https://github.com/microsoft/WindowsAppSDK) | 应用运行时与原生 Windows 桌面 UI 框架 | MIT / Microsoft License |
+| [Microsoft.Web.WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) | 网页壁纸高清渲染导出与 WinUI 传递依赖 | Microsoft WebView2 SDK License |
+| [Inno Setup 6](https://github.com/jrsoftware/issrc) | Windows 标准安装程序打包工具 | Inno Setup License |
+
+感谢为社区分类库添砖加瓦的每一位贡献者，以及所有创作精彩作品的 Wallpaper Engine 创意工坊作者。内置主题画面与头像的版权归属说明请参阅 [docs/Attribution.md](docs/Attribution.md)。Steam、Wallpaper Engine 及创意工坊内容的所有权利均归各自权利人所有。
