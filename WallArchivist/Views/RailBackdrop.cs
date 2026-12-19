@@ -245,13 +245,18 @@ internal sealed class RailBackdrop
     /// Bright artwork under white (dark-mode) labels, or dark artwork under dark (light-mode) labels,
     /// pushes the scrim up so text keeps its contrast in both themes.
     /// </summary>
+    private static readonly (float Offset, double Weight)[] ScrimShape =
+        [(0f, 1.16), (.16f, 1.02), (.42f, .86), (.64f, .88), (.84f, 1.04), (1f, 1.2)];
+
     internal static (float Offset, double Alpha)[] ScrimProfile(bool light, double artworkLuma, bool translucent)
     {
         double luma = double.IsFinite(artworkLuma) ? Math.Clamp(artworkLuma, 0, 1) : .35;
         double clash = light ? 1 - Math.Sqrt(luma) : Math.Sqrt(luma);
         double baseAlpha = (light ? .56 : .46) + clash * (light ? .26 : .34) - (translucent ? .04 : 0);
-        (float Offset, double Weight)[] shape = [(0f, 1.16), (.16f, 1.02), (.42f, .86), (.64f, .88), (.84f, 1.04), (1f, 1.2)];
-        return shape.Select(s => (s.Offset, Math.Clamp(baseAlpha * s.Weight, .32, .94))).ToArray();
+        var result = new (float Offset, double Alpha)[ScrimShape.Length];
+        for (int i = 0; i < ScrimShape.Length; i++)
+            result[i] = (ScrimShape[i].Offset, Math.Clamp(baseAlpha * ScrimShape[i].Weight, .32, .94));
+        return result;
     }
 
     private void Layout()

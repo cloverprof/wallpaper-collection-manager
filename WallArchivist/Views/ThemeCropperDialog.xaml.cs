@@ -40,7 +40,17 @@ public sealed partial class CropStageGrid : Grid
     {
         if (_shape == shape) return;
         _shape = shape;
+        var previous = ProtectedCursor;
         ProtectedCursor = InputSystemCursor.Create(shape);
+        previous?.Dispose();
+    }
+
+    internal void ReleaseCursor()
+    {
+        var previous = ProtectedCursor;
+        ProtectedCursor = null;
+        _shape = null;
+        previous?.Dispose();
     }
 }
 
@@ -154,6 +164,7 @@ public sealed partial class ThemeCropperDialog : Window
         {
             _result.TrySetResult(null);
             RestoreOwner();
+            Stage.ReleaseCursor();
             FullImage.Source = RailImage.Source = BannerImage.Source = null;
         };
         SelectTarget(request.StartWithRail ? RailIndex : BannerIndex);
@@ -202,7 +213,15 @@ public sealed partial class ThemeCropperDialog : Window
         AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X + (area.Width - width) / 2,
             area.Y + (area.Height - height) / 2, width, height), display);
         EnableWindow(_owner, false);
-        Activate();
+        try
+        {
+            Activate();
+        }
+        catch
+        {
+            RestoreOwner();
+            throw;
+        }
         return _result.Task;
     }
 
@@ -296,7 +315,7 @@ public sealed partial class ThemeCropperDialog : Window
     private Point ToNorm(Point p) => _image.Width < 1 || _image.Height < 1 ? new Point(.5, .5)
         : new Point((p.X - _image.X) / _image.Width, (p.Y - _image.Y) / _image.Height);
 
-    private void RenderCrop()
+    private void RenderCrop(bool updateBothMocks = true)
     {
         var r = _rects[_target];
         if (_image.Width >= 1)
@@ -322,8 +341,8 @@ public sealed partial class ThemeCropperDialog : Window
         AutoChipText.Text = _isAuto[_target] ? UiText.Get("自动取景") : UiText.Get("手动取景");
         AutoChipGlyph.Glyph = _isAuto[_target] ? "\uE945" : "\uE7A8";
         ResetButton.IsEnabled = !_isAuto[_target];
-        Place(RailImage, _rects[RailIndex], RailSize);
-        Place(BannerImage, _rects[BannerIndex], BannerSize);
+        if (updateBothMocks || _target == RailIndex) Place(RailImage, _rects[RailIndex], RailSize);
+        if (updateBothMocks || _target == BannerIndex) Place(BannerImage, _rects[BannerIndex], BannerSize);
     }
 
     // The mock surface shows exactly the crop: the full image scaled so the crop fills the surface.
@@ -341,7 +360,7 @@ public sealed partial class ThemeCropperDialog : Window
         _rects[_target] = next;
         _touched[_target] = true;
         _isAuto[_target] = false;
-        RenderCrop();
+        RenderCrop(updateBothMocks: false);
     }
 
     private void ResetTarget()
@@ -350,7 +369,7 @@ public sealed partial class ThemeCropperDialog : Window
         _touched[_target] = true;
         _isAuto[_target] = true;
         _fallback[_target] = _auto[_target];
-        RenderCrop();
+        RenderCrop(updateBothMocks: false);
         Stage.Focus(FocusState.Programmatic);
     }
 
@@ -358,22 +377,22 @@ public sealed partial class ThemeCropperDialog : Window
     {
         if (_image.Width < 1) return (Gesture.None, Corner.TopLeft);
         var box = ToStage(_rects[_target]);
-        (Corner Corner, double X, double Y)[] corners =
-        [
-            (Corner.TopLeft, box.Left, box.Top), (Corner.TopRight, box.Right, box.Top),
-            (Corner.BottomLeft, box.Left, box.Bottom), (Corner.BottomRight, box.Right, box.Bottom)
-        ];
         double best = double.MaxValue;
         Corner hit = Corner.TopLeft;
-        foreach (var (corner, x, y) in corners)
-        {
-            double dx = Math.Abs(p.X - x), dy = Math.Abs(p.Y - y);
-            if (dx > GripRadius || dy > GripRadius || dx + dy >= best) continue;
-            best = dx + dy;
-            hit = corner;
-        }
+        CheckCorner(Corner.TopLeft, box.Left, box.Top, p, ref best, ref hit);
+        CheckCorner(Corner.TopRight, box.Right, box.Top, p, ref best, ref hit);
+        CheckCorner(Corner.BottomLeft, box.Left, box.Bottom, p, ref best, ref hit);
+        CheckCorner(Corner.BottomRight, box.Right, box.Bottom, p, ref best, ref hit);
         if (best < double.MaxValue) return (Gesture.Resize, hit);
         return box.Contains(p) ? (Gesture.Move, Corner.TopLeft) : (Gesture.Draw, Corner.TopLeft);
+    }
+
+    private static void CheckCorner(Corner corner, double x, double y, Point p, ref double best, ref Corner hit)
+    {
+        double dx = Math.Abs(p.X - x), dy = Math.Abs(p.Y - y);
+        if (dx > GripRadius || dy > GripRadius || dx + dy >= best) return;
+        best = dx + dy;
+        hit = corner;
     }
 
     private static InputSystemCursorShape CursorFor(Gesture gesture, Corner corner) => gesture switch

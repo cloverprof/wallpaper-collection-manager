@@ -234,7 +234,8 @@ internal static class ThemeVisualAnalyzer
         //    Solve x_left + 0.5 * f_h = targetX => RailX = (targetX - 0.5 * f_h) / (1 - f_h).
         //    Vertical: place face in the upper-middle sweet spot (~36% down the rail) where the
         //    gradient mask peaks and cleanly avoids both the top brand mark and bottom settings links.
-        const double typicalRailAspect = 0.38;
+        // Full-height sidebar rail is ~187-221 x 860 DIP (aspect ~0.24).
+        const double typicalRailAspect = 0.24;
         int railZoom = hasLetterbox ? 110 : 100;
         // On wide landscape images with face sitting very low (>0.55) or very high (<0.15), add a
         // gentle zoom so UniformToFill gains vertical slack to position the face in the sweet spot.
