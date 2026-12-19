@@ -29,7 +29,8 @@ internal sealed class RailBackdrop
     private bool _full;
     private (bool Translucent, bool Light, Color Tint, double Luma,
         WindowFinish Finish, int Surface,
-        bool FollowWindow, bool RailTranslucent, int RailSurface, int RailArtOpacity)? _look;
+        bool FollowWindow, bool RailTranslucent, int RailSurface, int RailArtOpacity,
+        bool DarkInk, bool UseShadow)? _look;
     private float _x, _y;
 
     internal RailBackdrop(FrameworkElement host)
@@ -199,11 +200,25 @@ internal sealed class RailBackdrop
         var themes = ThemeService.Active;
         bool backdropAvailable = translucent || themes.RailBackdropActive;
         bool light = themes.Mode == ElementTheme.Light;
+        var railReadability = themes.RailReadability;
+        bool darkInk = railReadability.UseDarkInk;
         var tint = themes.CanvasColor;
         double luma = ArtworkLuma(prefs.ArtworkTint);
+        if (_full && themes.ShowScene && prefs.Personal)
+        {
+            // Match scrim direction to the chosen adaptive ink instead of slapping a muddy dark gray
+            // overlay across bright white artwork (or washing out white text with a white scrim).
+            double regionPerceptual = Math.Clamp(themes.CurrentReadabilityStats.Rail.MeanLuma, 0d, 1d);
+            luma = regionPerceptual <= 0.04045 ? regionPerceptual / 12.92 : Math.Pow((regionPerceptual + 0.055) / 1.055, 2.4);
+            if (darkInk && !light)
+                tint = Color.FromArgb(255, 244, 246, 250);
+            else if (!darkInk && light)
+                tint = Color.FromArgb(255, 18, 22, 30);
+        }
         var normalized = prefs.Normalize();
         var look = (backdropAvailable, light, tint, luma, themes.Finish, normalized.Surface,
-            normalized.RailFollowWindowMaterial, normalized.RailTranslucent, normalized.RailSurface, normalized.RailArtworkOpacity);
+            normalized.RailFollowWindowMaterial, normalized.RailTranslucent, normalized.RailSurface, normalized.RailArtworkOpacity,
+            darkInk, railReadability.UseShadow);
         if (_look == look) return;
         _look = look;
         var rail = RailTransparencyMath.Compute(backdropAvailable, themes.Finish, normalized);
@@ -213,7 +228,12 @@ internal sealed class RailBackdrop
             if (_art is not null) _art.Opacity = rail.ArtOpacity;
             if (_scrimBrush is null) return;
             _scrimBrush.ColorStops.Clear();
-            foreach (var (pos, alpha) in RailTransparencyMath.ScrimProfile(light, luma, rail.IsTranslucent, rail.ScrimScale))
+            // When Zone 2 chose dark charcoal ink on calm bright white artwork (zero shadow), keep
+            // the scrim ultra-gentle so the white wallpaper stays crisp and unmuddied.
+            bool calmBrightDarkInk = darkInk && !railReadability.UseShadow && themes.CurrentReadabilityStats.Rail.MeanLuma > TextReadabilityMath.BrightZoneMinLuma;
+            double scrimScale = calmBrightDarkInk ? Math.Min(rail.ScrimScale, 0.22) : rail.ScrimScale;
+            bool scrimLight = _full && themes.ShowScene && prefs.Personal ? darkInk : light;
+            foreach (var (pos, alpha) in RailTransparencyMath.ScrimProfile(scrimLight, luma, rail.IsTranslucent, scrimScale))
                 _scrimBrush.ColorStops.Add(compositor.CreateColorGradientStop(pos,
                     Color.FromArgb((byte)Math.Round(alpha * 255), tint.R, tint.G, tint.B)));
             return;

@@ -832,4 +832,187 @@ internal static class ThemeVisualAnalyzer
         byte b = (byte)Math.Clamp((int)Math.Round(Channel(p, q, hk - 1d / 3d) * 255d), 0, 255);
         return new(r, g, b);
     }
+
+    internal readonly record struct NormalizedCropRect(double X0, double Y0, double X1, double Y1)
+    {
+        internal static readonly NormalizedCropRect Full = new(0d, 0d, 1d, 1d);
+        internal double Width => Math.Max(0d, X1 - X0);
+        internal double Height => Math.Max(0d, Y1 - Y0);
+
+        internal NormalizedCropRect SubRect(double relX0, double relY0, double relX1, double relY1) =>
+            new(
+                Math.Clamp(X0 + Width * Math.Clamp(relX0, 0d, 1d), 0d, 1d),
+                Math.Clamp(Y0 + Height * Math.Clamp(relY0, 0d, 1d), 0d, 1d),
+                Math.Clamp(X0 + Width * Math.Clamp(relX1, 0d, 1d), 0d, 1d),
+                Math.Clamp(Y0 + Height * Math.Clamp(relY1, 0d, 1d), 0d, 1d));
+    }
+
+    /// <summary>
+    /// Computes the exact normalized crop rectangle visible in <c>SceneBackdrop</c> for custom/followed artwork.
+    /// </summary>
+    internal static NormalizedCropRect ComputeBannerCropRect(
+        double artworkAspect, int focusX, int focusY, int zoom, double targetAspect = 4.8)
+    {
+        double artAspect = double.IsFinite(artworkAspect) && artworkAspect > 0.05 ? artworkAspect : 16d / 9;
+        double viewAspect = double.IsFinite(targetAspect) && targetAspect > 0.1 ? targetAspect : 4.8;
+        double zoomScale = Math.Clamp(zoom / 100d, 1d, 2.5);
+        double fx = Math.Clamp(focusX / 100d, 0d, 1d);
+        double fy = Math.Clamp(focusY / 100d, 0d, 1d);
+
+        double w = viewAspect;
+        double h = 1d;
+        double artW = Math.Max(w, h * artAspect) * zoomScale;
+        double artH = artW / artAspect;
+        double left = (w - artW) * fx;
+        double top = (h - artH) * fy;
+
+        double x0 = Math.Clamp(-left / artW, 0d, 1d);
+        double x1 = Math.Clamp((w - left) / artW, x0, 1d);
+        double y0 = Math.Clamp(-top / artH, 0d, 1d);
+        double y1 = Math.Clamp((h - top) / artH, y0, 1d);
+        return new(x0, y0, x1, y1);
+    }
+
+    /// <summary>
+    /// Computes the exact normalized crop rectangle visible in <c>RailBackdrop</c> (UniformToFill).
+    /// </summary>
+    internal static NormalizedCropRect ComputeRailCropRect(
+        double artworkAspect, int railX, int railY, int railZoom, double targetAspect = 0.24)
+    {
+        double artAspect = double.IsFinite(artworkAspect) && artworkAspect > 0.05 ? artworkAspect : 16d / 9;
+        double viewAspect = double.IsFinite(targetAspect) && targetAspect > 0.05 ? targetAspect : 0.24;
+        double zoomScale = Math.Clamp(railZoom / 100d, 1d, 2.5);
+        double rx = Math.Clamp(railX / 100d, 0d, 1d);
+        double ry = Math.Clamp(railY / 100d, 0d, 1d);
+
+        double visW = artAspect >= viewAspect
+            ? Math.Clamp(viewAspect / (artAspect * zoomScale), 0.04, 1d)
+            : Math.Clamp(1d / zoomScale, 0.04, 1d);
+        double visH = artAspect >= viewAspect
+            ? Math.Clamp(1d / zoomScale, 0.04, 1d)
+            : Math.Clamp(artAspect / (viewAspect * zoomScale), 0.04, 1d);
+
+        double x0 = Math.Clamp((1d - visW) * rx, 0d, 1d);
+        double y0 = Math.Clamp((1d - visH) * ry, 0d, 1d);
+        return new(x0, y0, Math.Clamp(x0 + visW, x0, 1d), Math.Clamp(y0 + visH, y0, 1d));
+    }
+
+    /// <summary>
+    /// Zero-allocation perceptual sRGB luminance mean &amp; standard deviation over a normalized crop region.
+    /// When <paramref name="weightTextZones"/> is true, gives slightly higher weight to the top-left
+    /// title zone and top-right caption button zone.
+    /// </summary>
+    internal static RegionVisualStats ComputeRegionStats(
+        ReadOnlySpan<byte> bgra,
+        int width,
+        int height,
+        NormalizedCropRect crop,
+        bool weightTextZones = false)
+    {
+        if (width <= 0 || height <= 0 || bgra.Length < width * height * 4)
+            return RegionVisualStats.DarkCalm;
+
+        int x0 = Math.Clamp((int)Math.Floor(crop.X0 * width), 0, width - 1);
+        int x1 = Math.Clamp((int)Math.Ceiling(crop.X1 * width), x0 + 1, width);
+        int y0 = Math.Clamp((int)Math.Floor(crop.Y0 * height), 0, height - 1);
+        int y1 = Math.Clamp((int)Math.Ceiling(crop.Y1 * height), y0 + 1, height);
+
+        double spanW = Math.Max(1, x1 - x0);
+        double spanH = Math.Max(1, y1 - y0);
+        double sumW = 0d;
+        double sumWL = 0d;
+        double sumWL2 = 0d;
+
+        for (int y = y0; y < y1; y++)
+        {
+            double relY = (y - y0 + 0.5) / spanH;
+            int rowBase = y * width;
+            for (int x = x0; x < x1; x++)
+            {
+                int idx = (rowBase + x) * 4;
+                if (bgra[idx + 3] < 16) continue;
+
+                double w = 1d;
+                if (weightTextZones)
+                {
+                    double relX = (x - x0 + 0.5) / spanW;
+                    if (relX < 0.52 && relY >= 0.10 && relY <= 0.88) w = 1.6;
+                    else if (relX > 0.72 && relY < 0.45) w = 1.4;
+                }
+
+                double luma = TextReadabilityMath.PerceptualLuma(bgra[idx + 2], bgra[idx + 1], bgra[idx]);
+                sumW += w;
+                sumWL += w * luma;
+                sumWL2 += w * luma * luma;
+            }
+        }
+
+        if (sumW <= 0d) return RegionVisualStats.DarkCalm;
+        double mean = Math.Clamp(sumWL / sumW, 0d, 1d);
+        double variance = Math.Max(0d, sumWL2 / sumW - mean * mean);
+        return new RegionVisualStats(mean, Math.Clamp(Math.Sqrt(variance), 0d, 1d));
+    }
+
+    internal static ArtworkReadabilityStats AnalyzeReadability(
+        ReadOnlySpan<byte> bgra,
+        int width,
+        int height,
+        double artworkAspect,
+        int focusX,
+        int focusY,
+        int zoom,
+        int railX,
+        int railY,
+        int railZoom)
+    {
+        if (width <= 0 || height <= 0 || bgra.Length < width * height * 4)
+            return ArtworkReadabilityStats.DarkCalm;
+
+        var bannerCrop = ComputeBannerCropRect(artworkAspect, focusX, focusY, zoom);
+        var titleCrop = bannerCrop.SubRect(0.0, 0.12, 0.56, 0.88);
+        var captionCrop = bannerCrop.SubRect(0.70, 0.0, 1.0, 0.42);
+        var railCrop = ComputeRailCropRect(artworkAspect, railX, railY, railZoom);
+
+        return new ArtworkReadabilityStats(
+            BannerTitle: ComputeRegionStats(bgra, width, height, titleCrop),
+            BannerCaption: ComputeRegionStats(bgra, width, height, captionCrop),
+            BannerOverall: ComputeRegionStats(bgra, width, height, bannerCrop, weightTextZones: true),
+            Rail: ComputeRegionStats(bgra, width, height, railCrop));
+    }
+
+    /// <summary>
+    /// Computes readability statistics for a built-in scene atlas row (e.g. Seasons.png) or single-row theme image.
+    /// </summary>
+    internal static ArtworkReadabilityStats AnalyzeAtlasRow(
+        ReadOnlySpan<byte> bgra,
+        int width,
+        int height,
+        int row = 0,
+        int rows = 1,
+        double alignX = 0.69,
+        double alignY = 0.52)
+    {
+        if (width <= 0 || height <= 0 || bgra.Length < width * height * 4)
+            return ArtworkReadabilityStats.DarkCalm;
+
+        int safeRows = Math.Max(1, rows);
+        int safeRow = Math.Clamp(row, 0, safeRows - 1);
+        double rowH = 1d / safeRows;
+        double v0 = safeRow * rowH;
+        double rowAspect = (double)width / (height * rowH);
+        const double viewAspect = 4.8;
+        double visW = Math.Clamp(viewAspect / Math.Max(0.1, rowAspect), 0.1, 1d);
+        double visH = Math.Clamp(rowAspect / viewAspect, 0.1, 1d);
+        double x0 = Math.Clamp((1d - visW) * alignX, 0d, 1d);
+        double y0 = Math.Clamp(v0 + (rowH - rowH * visH) * alignY, v0, v0 + rowH);
+        var bannerCrop = new NormalizedCropRect(x0, y0, Math.Clamp(x0 + visW, x0, 1d), Math.Clamp(y0 + rowH * visH, y0, 1d));
+
+        var titleCrop = bannerCrop.SubRect(0.0, 0.12, 0.56, 0.88);
+        var captionCrop = bannerCrop.SubRect(0.70, 0.0, 1.0, 0.42);
+        return new ArtworkReadabilityStats(
+            BannerTitle: ComputeRegionStats(bgra, width, height, titleCrop),
+            BannerCaption: ComputeRegionStats(bgra, width, height, captionCrop),
+            BannerOverall: ComputeRegionStats(bgra, width, height, bannerCrop, weightTextZones: true),
+            Rail: RegionVisualStats.DarkCalm);
+    }
 }
