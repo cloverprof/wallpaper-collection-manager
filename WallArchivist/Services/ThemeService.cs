@@ -423,13 +423,21 @@ public sealed class ThemeService : IThemeService
             dispatcher.TryEnqueue(() =>
             {
                 if (Volatile.Read(ref _statsGeneration) != generation) return;
-                if (ActiveReadabilityAssetKey(Current) != assetKey) return;
-                if (CurrentReadabilityStats == computed) return;
+                var livePrefs = Current;
+                if (ActiveReadabilityAssetKey(livePrefs) != assetKey) return;
+
+                var liveKey = BuildReadabilityKey(livePrefs, assetKey);
+                var finalStats = liveKey == key ? computed : ComputeStatsFromSample(sample.Value, livePrefs);
+                if (liveKey != key)
+                {
+                    lock (_statsLock) StoreStatsLocked(liveKey, finalStats);
+                }
+                if (CurrentReadabilityStats == finalStats) return;
 
                 var prevTitle = BannerTitleReadability;
                 var prevCaption = BannerCaptionReadability;
                 var prevRail = RailReadability;
-                CurrentReadabilityStats = computed;
+                CurrentReadabilityStats = finalStats;
                 RecomputeReadabilityDecisions(_accessibility.HighContrast);
                 if (prevTitle != BannerTitleReadability || prevCaption != BannerCaptionReadability || prevRail != RailReadability)
                 {

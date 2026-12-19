@@ -18,6 +18,7 @@ public sealed partial class MainPage
     private string? _lastScene;
     private bool _lastFill;
     private bool _readabilityHooked;
+    private bool _railLoadedHooked;
     private TextShadowHelper? _bannerShadow;
     private TextShadowHelper? _railShadow;
     private SolidColorBrush? _heroAdaptiveHeadingBrush, _heroAdaptiveCaptionBrush;
@@ -771,10 +772,25 @@ public sealed partial class MainPage
             _readabilityHooked = false;
             ThemeService.Active.ReadabilityChanged -= ReadabilityChanged;
         }
+        if (_railLoadedHooked)
+        {
+            _railLoadedHooked = false;
+            RailRoot.Loaded -= OnRailRootLoadedForReadability;
+        }
         _bannerShadow?.Dispose();
         _bannerShadow = null;
         _railShadow?.Dispose();
         _railShadow = null;
+    }
+
+    private void OnRailRootLoadedForReadability(object sender, RoutedEventArgs e)
+    {
+        if (_railLoadedHooked)
+        {
+            _railLoadedHooked = false;
+            RailRoot.Loaded -= OnRailRootLoadedForReadability;
+        }
+        ApplyTextReadability();
     }
 
     private static Color ToWinColor(ArgbColor c) => Color.FromArgb(c.A, c.R, c.G, c.B);
@@ -897,7 +913,15 @@ public sealed partial class MainPage
         if (!shouldOverrideInk && !_railInkOverridden && !decision.UseShadow && _railShadow is null)
             return;
 
-        if (!RailRoot.IsLoaded) return;
+        if (!RailRoot.IsLoaded)
+        {
+            if (!_railLoadedHooked)
+            {
+                _railLoadedHooked = true;
+                RailRoot.Loaded += OnRailRootLoadedForReadability;
+            }
+            return;
+        }
         CollectRailTargets();
 
         if (shouldOverrideInk)

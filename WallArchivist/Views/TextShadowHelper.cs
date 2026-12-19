@@ -190,6 +190,8 @@ internal sealed class TextShadowHelper : IDisposable
             _active = true;
             UpdateHostSize();
             UpdateScrollClip();
+            foreach (var entry in _entries)
+                SyncEntry(entry, refreshMask: true);
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
@@ -229,7 +231,6 @@ internal sealed class TextShadowHelper : IDisposable
 
         parent.Children.InsertAtTop(visual);
         _entries.Add(entry);
-        SyncEntry(entry, refreshMask: true);
     }
 
     private void SyncEntry(ShadowEntry entry, bool refreshMask)
