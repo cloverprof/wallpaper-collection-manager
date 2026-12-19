@@ -6,47 +6,13 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
-    private bool _localVisionMenuAdded;
     private bool _runningLocalVision;
 
-    private void InitializeLocalVisionMenu()
-    {
-        if (_localVisionMenuAdded || ClassificationDataButton.Flyout is not MenuFlyout flyout)
-            return;
-        _localVisionMenuAdded = true;
+    private async void LocalSceneryPreClassifyMenu_Click(object sender, RoutedEventArgs e) =>
+        await OpenLocalVisualPreClassifyDialogAsync();
 
-        var item = new MenuFlyoutItem
-        {
-            Text = UiText.Get("本地视觉初筛…"),
-            Icon = new FontIcon { Glyph = "\uE7B3" }
-        };
-        ToolTipService.SetToolTip(item, UiText.Get("使用内置离线视觉模型为缺少景色标签的壁纸补充景色建议，不覆盖手动和已有词典分类。"));
-        item.Click += async (_, _) => await OpenLocalVisualPreClassifyDialogAsync();
-
-        var vibeItem = new MenuFlyoutItem
-        {
-            Text = UiText.Get("扫描视觉色调与氛围…"),
-            Icon = new FontIcon { Glyph = "\uE790" }
-        };
-        ToolTipService.SetToolTip(vibeItem, UiText.Get("离线分析全库壁纸的主色调、明暗度、画面繁简、情绪氛围与场面画风（增量跳过已扫描项，不修改分类规则）。"));
-        vibeItem.Click += async (_, _) => await OpenVisualVibeScanDialogAsync();
-
-        // Insert right inside the AI & Rules submenu (or at top of the flyout if not found).
-        MenuFlyoutSubItem? aiSubmenu = flyout.Items
-            .OfType<MenuFlyoutSubItem>()
-            .FirstOrDefault(s => string.Equals(s.Text, UiText.Get("AI 分类与规则"), StringComparison.Ordinal));
-        if (aiSubmenu is not null)
-        {
-            aiSubmenu.Items.Insert(0, vibeItem);
-            aiSubmenu.Items.Insert(1, item);
-            aiSubmenu.Items.Insert(2, new MenuFlyoutSeparator());
-        }
-        else
-        {
-            flyout.Items.Insert(Math.Min(4, flyout.Items.Count), vibeItem);
-            flyout.Items.Insert(Math.Min(5, flyout.Items.Count), item);
-        }
-    }
+    private async void ScanVisualVibeMenu_Click(object sender, RoutedEventArgs e) =>
+        await OpenVisualVibeScanDialogAsync();
 
     private async Task OpenLocalVisualPreClassifyDialogAsync()
     {
@@ -353,7 +319,7 @@ public sealed partial class MainPage
 
         var decision = await ViewModel.ApplyLocalVisualSuggestionsAsync(filtered);
         UpdateUI();
-        ShowClassificationNotice(UiText.Format($"已为 {decision.IncludedCount:N0} 张壁纸补充离线视觉景色标签（保留已有与手动标签；可在「规则与数据 → 备份 → 回滚快照」一键撤销）。"));
+        ShowClassificationNotice(UiText.Format($"已为 {decision.IncludedCount:N0} 张壁纸补充离线视觉景色标签（保留已有与手动标签；可在「设置 → 配置备份与还原 → 回滚历史快照…」撤销）。"));
     }
 
     private bool IsVisualVibeEmptyPromptNeeded()

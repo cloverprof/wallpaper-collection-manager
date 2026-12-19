@@ -3,6 +3,13 @@ using System.Text.Json;
 
 namespace WallArchivist.Classification;
 
+internal enum FirstRunWelcomeKind
+{
+    None,
+    WelcomeWithLibrary,
+    EmptyLibrary
+}
+
 internal sealed record OnboardingRecord(int Version, bool Dismissed, DateTimeOffset SeenAt);
 
 internal static class OnboardingState
@@ -40,4 +47,32 @@ internal static class OnboardingState
 
     public static bool HasSeen(string profileDirectory) =>
         !string.IsNullOrWhiteSpace(profileDirectory) && File.Exists(Path.Combine(profileDirectory, FileName));
+
+    /// <summary>
+    /// Decides what non-blocking first-launch surface should appear after the initial library scan completes.
+    /// Never pushes the gallery down if the user already started browsing, searching, or switching views.
+    /// </summary>
+    public static FirstRunWelcomeKind DecideFirstRunSurface(
+        bool isFirstRunClaimed,
+        bool isLoaded,
+        int libraryCount,
+        bool hasUserInteracted)
+    {
+        if (!isFirstRunClaimed || !isLoaded)
+            return FirstRunWelcomeKind.None;
+
+        if (libraryCount <= 0)
+            return FirstRunWelcomeKind.EmptyLibrary;
+
+        return hasUserInteracted
+            ? FirstRunWelcomeKind.None
+            : FirstRunWelcomeKind.WelcomeWithLibrary;
+    }
+
+    /// <summary>
+    /// Ordinary community catalog update notices yield while the first-run welcome banner is visible,
+    /// so new users never see stacked notification banners on their first screen.
+    /// </summary>
+    public static bool ShouldShowCommunityUpdateBanner(bool firstRunBannerVisible) =>
+        !firstRunBannerVisible;
 }

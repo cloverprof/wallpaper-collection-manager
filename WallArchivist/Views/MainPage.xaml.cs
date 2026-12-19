@@ -65,6 +65,7 @@ namespace WallArchivist.Views
         private Grid? _batchToolbar;
         private TextBlock? _batchSelectionCount;
         private Action? _emptyRecoveryAction;
+        private Action? _emptySecondaryRecoveryAction;
 
         public MainPage()
         {
@@ -77,8 +78,7 @@ namespace WallArchivist.Views
             InitializeWallpaperConfigHooks();
             InitializeUiSoundHooks();
             InitializeRandomDeckHooks();
-            InitializeLocalVisionMenu();
-            InitializeStatsAndVaultMenu();
+            InitializeRailHints();
             UpdateClassificationNavigation();
         }
 
@@ -92,6 +92,7 @@ namespace WallArchivist.Views
             ReleaseWallpaperConfigHooks();
             ReleaseUiSoundHooks();
             ReleaseRandomDeckHooks();
+            ReleaseRailHints();
             ShutdownStatsAndVaultWindow();
             ShutdownBilibiliHarvestWindow();
             ShutdownHdExportWindow();
@@ -106,7 +107,6 @@ namespace WallArchivist.Views
 
         private void BuildUI()
         {
-            ToolTipService.SetToolTip(EditIconButton, UiText.Get("更换应用图标"));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(EditIconButton, UiText.Get("更换应用图标"));
             BrandMark.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
             {
@@ -176,13 +176,13 @@ namespace WallArchivist.Views
                 SetClassificationPanelOpen(true);
                 RefreshPinnedSavedViews(force: true);
 
-                // 更新播放状态显示
+                // Show non-blocking welcome banner immediately without waiting for network checks.
+                _ = TryShowFirstRunWelcomeAsync();
                 UpdatePlaybackStatusDisplay();
                 await RefreshSortSubscriptionTimesAsync();
                 _ = CheckCommunityUpdateBannerOnStartupAsync();
                 _ = CheckRecoverableVaultBackupOnStartupAsync();
                 _ = CheckAppUpdateOnStartupAsync();
-                await TryShowFirstRunOnboardingAsync();
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                     _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
             }
@@ -202,6 +202,7 @@ namespace WallArchivist.Views
                 UpdateUI(resetScroll: true);
                 return;
             }
+            MarkFirstRunUserInteracted();
             if (_searchDebounceTimer is null)
             {
                 _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
@@ -339,7 +340,9 @@ namespace WallArchivist.Views
             bool showEmpty = !ViewModel.IsLoading && entries.Length == 0;
             EmptyText.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
             _emptyRecoveryAction = null;
+            _emptySecondaryRecoveryAction = null;
             EmptyActionButton.Visibility = Visibility.Collapsed;
+            EmptySecondaryActionButton.Visibility = Visibility.Collapsed;
             if (showEmpty && sceneryOnly)
             {
                 GalleryEmptyTitle.Text = UiText.Get("没有找到大众级风景壁纸");
@@ -389,6 +392,13 @@ namespace WallArchivist.Views
                 GalleryEmptyTitle.Text = UiText.Get("尚未扫描视觉色调与氛围");
                 GalleryEmptyHint.Text = UiText.Get("离线扫描壁纸的主色调、明暗度、繁简度、情绪氛围与画风后，即可按视觉维度浏览与检索（不修改你的分类规则）。");
                 SetEmptyRecovery(UiText.Get("扫描视觉色调与氛围…"), () => _ = OpenVisualVibeScanDialogAsync());
+            }
+            else if (showEmpty && ViewModel.LibraryCount == 0 && !HasAnyActiveFilter())
+            {
+                GalleryEmptyTitle.Text = UiText.Get("还没有找到壁纸");
+                GalleryEmptyHint.Text = UiText.Get("在创意工坊订阅壁纸。Steam 下载完成后，点“检查新订阅”。");
+                SetEmptyRecovery(UiText.Get("搜索与订阅…"), () => SubscribeWorkshopButton_Click(this, new RoutedEventArgs()));
+                SetEmptySecondaryRecovery(UiText.Get("检查新订阅"), () => CheckWorkshopButton_Click(this, new RoutedEventArgs()));
             }
             else if (showEmpty)
             {
@@ -936,8 +946,9 @@ namespace WallArchivist.Views
             StopInertia();
             LibrarySurface.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
             WallpaperSetsHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            ToolTipService.SetToolTip(WallpaperSetsToggle, open ? UiText.Get("关闭壁纸集，返回壁纸库。")
-                : UiText.Get("打开你创建的壁纸集。可新建文件夹、挑选壁纸或导入分类。"));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(WallpaperSetsToggle, open
+                ? UiText.Get("关闭壁纸集，返回壁纸库。")
+                : UiText.Get("新建收藏文件夹，手动整理壁纸。"));
             if (open)
             {
                 if (_wallpaperSetsView is null)
@@ -1075,8 +1086,8 @@ namespace WallArchivist.Views
                         _playbackStatusText.Text = UiText.Get("未播放");
                         _playbackStatusText.Visibility = Visibility.Collapsed;
                     }
-                    ToolTipService.SetToolTip(_playbackStatusText, UiText.Format($"壁纸播放状态 · {_playbackStatusText.Text}"));
-                    ToolTipService.SetToolTip(SchedulePlayButton, UiText.Format($"播放列表 · {_playbackStatusText.Text}"));
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(_playbackStatusText, UiText.Format($"壁纸播放状态 · {_playbackStatusText.Text}"));
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(SchedulePlayButton, UiText.Format($"播放列表 · {_playbackStatusText.Text}"));
                 }
             }
             catch (Exception ex)
@@ -1330,7 +1341,16 @@ namespace WallArchivist.Views
             EmptyActionButton.Visibility = Visibility.Visible;
         }
 
+        private void SetEmptySecondaryRecovery(string label, Action action)
+        {
+            _emptySecondaryRecoveryAction = action;
+            EmptySecondaryActionButton.Content = label;
+            EmptySecondaryActionButton.Visibility = Visibility.Visible;
+        }
+
         private void EmptyActionButton_Click(object sender, RoutedEventArgs e) => _emptyRecoveryAction?.Invoke();
+
+        private void EmptySecondaryActionButton_Click(object sender, RoutedEventArgs e) => _emptySecondaryRecoveryAction?.Invoke();
 
         private Button AddBatchToolbarButton(Grid parent, int column, string text, string description,
             RoutedEventHandler clickHandler)

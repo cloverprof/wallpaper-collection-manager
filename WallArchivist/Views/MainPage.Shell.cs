@@ -381,6 +381,7 @@ public sealed partial class MainPage
     private void ShowPlaybackQuickMenu(FrameworkElement anchor)
     {
         if (!ViewModel.IsPlaying) return;
+        DismissRailHintImmediate();
         var menu = new MenuFlyout();
         var next = new MenuFlyoutItem { Text = UiText.Get("切到下一张"), Icon = new SymbolIcon(Symbol.Next) };
         next.Click += (_, _) => ViewModel.PlayNextWallpaper();
@@ -772,6 +773,7 @@ public sealed partial class MainPage
         _lastScene = prefs.Scene;
         _lastFill = prefs.FillPreviews;
         UpdateToolbarLayout();
+        UpdateWallpaperConfigRailState();
         UpdateSidebarGlassBrush();
         UpdateSidebarCaptionPadding();
     }

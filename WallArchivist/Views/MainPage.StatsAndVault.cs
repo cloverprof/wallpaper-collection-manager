@@ -10,49 +10,12 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
-    private bool _statsAndVaultMenuAdded;
     private bool _vaultRecoveryBannerChecked;
     private UsageStatsWindow? _usageStatsWindow;
     private InfoBar? _vaultRecoveryBanner;
 
-    private void InitializeStatsAndVaultMenu()
-    {
-        if (_statsAndVaultMenuAdded || ClassificationDataButton.Flyout is not MenuFlyout flyout)
-            return;
-        _statsAndVaultMenuAdded = true;
-
-        var statsItem = new MenuFlyoutItem
-        {
-            Text = UiText.Get("使用统计与最爱看板…"),
-            Icon = new FontIcon { Glyph = "\uE9D9" }
-        };
-        ToolTipService.SetToolTip(statsItem, UiText.Get("查看使用时长、排行、作品与角色统计。"));
-        statsItem.Click += (_, _) => OpenUsageStatsWindow(UsageStatsTab.Overview);
-
-        flyout.Items.Insert(0, statsItem);
-        flyout.Items.Insert(1, new MenuFlyoutSeparator());
-
-        var vaultItem = new MenuFlyoutItem
-        {
-            Text = UiText.Get("数据备份与迁移…"),
-            Icon = new FontIcon { Glyph = "\uE72E" }
-        };
-        ToolTipService.SetToolTip(vaultItem, UiText.Get("管理自动备份、导入导出备份包与外部同步目录。"));
-        vaultItem.Click += (_, _) => OpenUsageStatsWindow(UsageStatsTab.Vault);
-
-        MenuFlyoutSubItem? backupSubmenu = flyout.Items
-            .OfType<MenuFlyoutSubItem>()
-            .FirstOrDefault(s => string.Equals(s.Text, UiText.Get("备份与还原"), StringComparison.Ordinal));
-        if (backupSubmenu is not null)
-        {
-            backupSubmenu.Items.Insert(0, vaultItem);
-            backupSubmenu.Items.Insert(1, new MenuFlyoutSeparator());
-        }
-        else
-        {
-            flyout.Items.Insert(2, vaultItem);
-        }
-    }
+    private void UsageStatsMenu_Click(object sender, RoutedEventArgs e) =>
+        OpenUsageStatsWindow(UsageStatsTab.Overview);
 
     internal void OpenUsageStatsWindow(UsageStatsTab initialTab = UsageStatsTab.Overview)
     {

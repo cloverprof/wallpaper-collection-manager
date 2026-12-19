@@ -146,6 +146,8 @@ public sealed partial class MainPage
 
         panel.Children.Add(save);
         RebuildFlyoutList();
+        DismissRailHintImmediate();
+        flyout.Placement = FlyoutPlacementMode.RightEdgeAlignedTop;
         flyout.ShowAt(GalleryViewsButton);
     }
 
@@ -249,6 +251,7 @@ public sealed partial class MainPage
             if (_lastPinnedViewsSignature.Length > 0)
             {
                 _lastPinnedViewsSignature = "";
+                DetachPinnedRailHints();
                 PinnedSavedViewsPanel.Children.Clear();
             }
             return;
@@ -260,6 +263,7 @@ public sealed partial class MainPage
         if (!force && sig == _lastPinnedViewsSignature) return;
         _lastPinnedViewsSignature = sig;
 
+        DetachPinnedRailHints();
         PinnedSavedViewsPanel.Children.Clear();
         for (int i = 0; i < pinned.Length; i++)
         {
@@ -313,7 +317,7 @@ public sealed partial class MainPage
                 BorderThickness = new Thickness(0),
                 CornerRadius = new CornerRadius(6)
             };
-            ToolTipService.SetToolTip(btn, BuildSavedViewTooltip(saved, slot));
+            RegisterPinnedRailHint(btn, saved.Name, BuildSavedViewTooltip(saved, slot));
             AutomationProperties.SetName(btn, saved.Name);
             btn.Click += async (_, _) =>
             {
