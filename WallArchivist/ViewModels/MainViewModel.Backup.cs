@@ -25,6 +25,26 @@ public partial class MainViewModel
         return rollback;
     }
 
+    internal async Task ReloadAfterVaultImportAsync()
+    {
+        UndoManager.Clear();
+        StopPlaylistPlayback(save: false);
+        _playlists = [];
+        _playlistContents = [];
+        LoadPlaylists();
+        LoadPlaylistContents();
+        LoadPlaybackConfig();
+        LoadGroups();
+        LoadCategories();
+        _directorySettings = _classificationStore.ReadDirectorySettings();
+        _themeOverrideStore.Reload();
+        _usageTracker?.Reload();
+        var diskAppearance = AppearanceSettings.Read(LocalDataPaths.ProfileDirectory);
+        ThemeService.Active.RecordPersisted(diskAppearance);
+        ThemeService.Active.Apply(diskAppearance);
+        await LoadWallpapersAsync();
+    }
+
     private void ReattachPlaylistWallpapers()
     {
         if (_playlistContents.Count == 0) return;

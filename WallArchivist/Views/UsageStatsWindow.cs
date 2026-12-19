@@ -1,0 +1,853 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI;
+using Microsoft.UI.Text;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Shapes;
+using WallArchivist.Services;
+using Windows.Graphics;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
+using Windows.UI;
+using WinRT.Interop;
+
+namespace WallArchivist.Views;
+
+internal enum UsageStatsTab
+{
+    Overview = 0,
+    Facets = 1,
+    Timeline = 2,
+    Unused = 3,
+    Vault = 4
+}
+
+internal sealed record UsageStatsWindowOptions(
+    Func<UsageRankBy, WallpaperUsageInsights?> BuildInsights,
+    Func<IReadOnlyList<MonitorInfo>> GetMonitors,
+    Action<WallpaperInfo, int> ApplyWallpaper,
+    Action<WallpaperInfo> LocateWallpaper,
+    Func<Task> ReloadAfterVaultImportAsync,
+    WallpaperUsageTracker? UsageTracker,
+    PersonalDataVaultService? DataVault,
+    Window? OwnerWindow,
+    Action<string, string>? NotifyToast = null);
+
+internal sealed partial class UsageStatsWindow : Window
+{
+    private const int ThumbnailDecodeWidth = 220;
+    private const long MaxGifBytes = 32L * 1024 * 1024;
+    private const int DefaultWidthDip = 940;
+    private const int DefaultHeightDip = 680;
+    private const int MinWidthDip = 700;
+    private const int MinHeightDip = 520;
+
+    private readonly UsageStatsWindowOptions _options;
+    private readonly nint _hwnd;
+    private readonly OverlappedPresenter _presenter;
+    private readonly Grid _root;
+    private readonly Grid _titleDragRegion;
+    private readonly TextBlock _titleText;
+    private readonly Border _livePill;
+    private readonly Ellipse _liveDot;
+    private readonly TextBlock _livePillText;
+    private readonly Button _refreshButton;
+    private readonly StackPanel _tabStrip;
+    private readonly ScrollViewer _contentScroll;
+    private readonly StackPanel _contentHost;
+    private readonly Border _statusBar;
+    private readonly TextBlock _statusText;
+    private readonly Dictionary<UsageStatsTab, Button> _tabButtons = new();
+    private readonly List<Image> _trackedImages = new();
+    private readonly DispatcherTimer _liveRefreshTimer;
+    private readonly Random _random = new();
+
+    private CancellationTokenSource? _decodeCts;
+    private int _renderGeneration;
+    private bool _isClosed;
+    private bool _isLight;
+    private bool _isVaultBusy;
+
+    private UsageStatsTab _activeTab = UsageStatsTab.Overview;
+    private UsageRankBy _rankBy = UsageRankBy.Composite;
+    private WallpaperUsageInsights? _insights;
+    private IReadOnlyList<MonitorInfo> _monitors = [];
+
+    // Pending import preview state (Layer 2 Vault)
+    private VaultInspectionResult? _pendingImport;
+    private VaultImportMode _pendingImportMode = VaultImportMode.Merge;
+    private string? _vaultMessage;
+    private bool _vaultMessageIsError;
+
+    // Theme-reactive instance brushes (zero leaks, zero resource dictionary errors)
+    private SolidColorBrush _bgTintBrush = new(Color.FromArgb(196, 15, 19, 28));
+    private SolidColorBrush _cardBrush = new(Color.FromArgb(156, 25, 31, 46));
+    private SolidColorBrush _cardSubtleBrush = new(Color.FromArgb(118, 30, 37, 54));
+    private SolidColorBrush _cardHoverBrush = new(Color.FromArgb(182, 36, 44, 64));
+    private SolidColorBrush _borderBrush = new(Color.FromArgb(52, 255, 255, 255));
+    private SolidColorBrush _borderStrongBrush = new(Color.FromArgb(110, 122, 162, 247));
+    private SolidColorBrush _textPrimaryBrush = new(Color.FromArgb(255, 240, 244, 255));
+    private SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(190, 196, 208, 232));
+    private SolidColorBrush _accentBrush = new(Color.FromArgb(255, 122, 162, 247));
+    private SolidColorBrush _accentSoftBrush = new(Color.FromArgb(52, 122, 162, 247));
+    private SolidColorBrush _successBrush = new(Color.FromArgb(255, 74, 222, 128));
+    private SolidColorBrush _successSoftBrush = new(Color.FromArgb(44, 74, 222, 128));
+    private SolidColorBrush _warningBrush = new(Color.FromArgb(255, 251, 191, 36));
+    private SolidColorBrush _warningSoftBrush = new(Color.FromArgb(44, 251, 191, 36));
+    private SolidColorBrush _dangerBrush = new(Color.FromArgb(255, 248, 113, 113));
+    private SolidColorBrush _dangerSoftBrush = new(Color.FromArgb(44, 248, 113, 113));
+    private SolidColorBrush _trackBrush = new(Color.FromArgb(46, 255, 255, 255));
+    private SolidColorBrush _transparentBrush = new(Colors.Transparent);
+    private SolidColorBrush _goldBrush = new(Color.FromArgb(255, 250, 204, 21));
+    private SolidColorBrush _goldSoftBrush = new(Color.FromArgb(46, 250, 204, 21));
+    private SolidColorBrush _goldBorderBrush = new(Color.FromArgb(120, 250, 204, 21));
+    private SolidColorBrush _silverBrush = new(Color.FromArgb(255, 203, 213, 225));
+    private SolidColorBrush _silverSoftBrush = new(Color.FromArgb(46, 203, 213, 225));
+    private SolidColorBrush _bronzeBrush = new(Color.FromArgb(255, 217, 119, 6));
+    private SolidColorBrush _bronzeSoftBrush = new(Color.FromArgb(46, 217, 119, 6));
+    private SolidColorBrush _pillDarkBgBrush = new(Color.FromArgb(184, 14, 18, 28));
+    private SolidColorBrush _pillWhiteFgBrush = new(Colors.White);
+
+    internal UsageStatsWindow(UsageStatsWindowOptions options, UsageStatsTab initialTab = UsageStatsTab.Overview)
+    {
+        _options = options;
+        _activeTab = initialTab;
+        Title = UiText.Get("WallArchivist · 使用统计与数据保险箱");
+
+        try { SystemBackdrop = new DesktopAcrylicBackdrop(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            SystemBackdrop = new GlassUnderlay();
+        }
+
+        _hwnd = WindowNative.GetWindowHandle(this);
+        _presenter = OverlappedPresenter.Create();
+        _presenter.IsResizable = true;
+        _presenter.IsMinimizable = true;
+        _presenter.IsMaximizable = true;
+        _presenter.PreferredMinimumWidth = MinWidthDip;
+        _presenter.PreferredMinimumHeight = MinHeightDip;
+        AppWindow.SetPresenter(_presenter);
+
+        try { AppWindow.SetIcon(App.AppIconPath); }
+        catch (Exception ex) when (ex is IOException or ArgumentException or COMException) { }
+
+        ExtendsContentIntoTitleBar = true;
+
+        _root = new Grid();
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Title bar
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Tabs
+        _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Body
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Footer
+
+        // Custom title bar drag region
+        _titleDragRegion = new Grid
+        {
+            Height = 46,
+            Padding = new Thickness(18, 0, 146, 0),
+            ColumnSpacing = 10
+        };
+        _titleDragRegion.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _titleDragRegion.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _titleDragRegion.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _titleDragRegion.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _titleDragRegion.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var headerIcon = new FontIcon
+        {
+            Glyph = "\uE9D9",
+            FontSize = 16,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _titleDragRegion.Children.Add(headerIcon);
+
+        _titleText = new TextBlock
+        {
+            Text = UiText.Get("使用统计与数据保险箱"),
+            FontSize = 14.5,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(_titleText, 1);
+        _titleDragRegion.Children.Add(_titleText);
+
+        _liveDot = new Ellipse
+        {
+            Width = 7,
+            Height = 7,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _livePillText = new TextBlock
+        {
+            FontSize = 11.5,
+            FontWeight = FontWeights.Medium,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var liveStack = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Children = { _liveDot, _livePillText }
+        };
+        _livePill = new Border
+        {
+            CornerRadius = new CornerRadius(999),
+            Padding = new Thickness(10, 4, 10, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = liveStack,
+            Visibility = Visibility.Collapsed
+        };
+        Grid.SetColumn(_livePill, 3);
+        _titleDragRegion.Children.Add(_livePill);
+
+        _refreshButton = new Button
+        {
+            Padding = new Thickness(10, 5, 10, 5),
+            CornerRadius = new CornerRadius(8),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE72C", FontSize = 12 },
+                    new TextBlock { Text = UiText.Get("刷新"), FontSize = 12 }
+                }
+            }
+        };
+        AutomationProperties.SetName(_refreshButton, UiText.Get("刷新统计与备份状态"));
+        _refreshButton.Click += (_, _) =>
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            RefreshAndRender();
+        };
+        Grid.SetColumn(_refreshButton, 4);
+        _titleDragRegion.Children.Add(_refreshButton);
+
+        _root.Children.Add(_titleDragRegion);
+
+        // Navigation Tab Strip
+        _tabStrip = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Margin = new Thickness(18, 2, 18, 10)
+        };
+        AddTabButton(UsageStatsTab.Overview, "\uE9D9", UiText.Get("总览与排行"));
+        AddTabButton(UsageStatsTab.Facets, "\uE8EC", UiText.Get("作品与角色"));
+        AddTabButton(UsageStatsTab.Timeline, "\uE81C", UiText.Get("最近切换"));
+        AddTabButton(UsageStatsTab.Unused, "\uE734", UiText.Get("冷门宝藏"));
+        AddTabButton(UsageStatsTab.Vault, "\uE72E", UiText.Get("数据保险箱"));
+
+        var tabBar = new Border
+        {
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = _tabStrip
+        };
+        Grid.SetRow(tabBar, 1);
+        _root.Children.Add(tabBar);
+
+        // Scrollable body
+        _contentHost = new StackPanel
+        {
+            Spacing = 14,
+            Padding = new Thickness(18, 14, 18, 20)
+        };
+        _contentScroll = new ScrollViewer
+        {
+            Content = _contentHost,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        Grid.SetRow(_contentScroll, 2);
+        _root.Children.Add(_contentScroll);
+
+        // Footer status bar
+        _statusText = new TextBlock
+        {
+            FontSize = 11.5,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _statusBar = new Border
+        {
+            Padding = new Thickness(18, 8, 18, 8),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Child = _statusText
+        };
+        Grid.SetRow(_statusBar, 3);
+        _root.Children.Add(_statusBar);
+
+        Content = _root;
+
+        try { SetTitleBar(_titleDragRegion); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+
+        _tabBarBorder = tabBar;
+        _headerIcon = headerIcon;
+
+        ApplyTheme(ThemeService.Active);
+        ThemeService.Active.ThemeChanged += OnThemeChanged;
+        Closed += OnWindowClosed;
+
+        if (_options.UsageTracker is not null)
+            _options.UsageTracker.Changed += OnTrackerChanged;
+
+        SizeAndCenterWindow();
+
+        // Only runs while this dashboard window is open
+        _liveRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        _liveRefreshTimer.Tick += (_, _) =>
+        {
+            if (_isClosed || _activeTab == UsageStatsTab.Vault) return;
+            RefreshAndRender(keepScroll: true);
+        };
+        _liveRefreshTimer.Start();
+
+        RefreshAndRender();
+    }
+
+    private readonly Border _tabBarBorder;
+    private readonly FontIcon _headerIcon;
+
+    internal void SelectTab(UsageStatsTab tab)
+    {
+        if (_isClosed) return;
+        if (_activeTab != tab)
+        {
+            _activeTab = tab;
+            UpdateTabStyles();
+            RenderActiveTab(keepScroll: false);
+        }
+        Activate();
+    }
+
+    private void AddTabButton(UsageStatsTab tab, string glyph, string label)
+    {
+        var btn = new Button
+        {
+            CornerRadius = new CornerRadius(999),
+            Padding = new Thickness(12, 6, 12, 6),
+            BorderThickness = new Thickness(1),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children =
+                {
+                    new FontIcon { Glyph = glyph, FontSize = 12.5 },
+                    new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeights.Medium }
+                }
+            }
+        };
+        btn.Click += (_, _) =>
+        {
+            if (_activeTab == tab) return;
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            _activeTab = tab;
+            UpdateTabStyles();
+            RenderActiveTab(keepScroll: false);
+        };
+        _tabButtons[tab] = btn;
+        _tabStrip.Children.Add(btn);
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        if (_isClosed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed) return;
+            ApplyTheme(ThemeService.Active);
+            RenderActiveTab(keepScroll: true);
+        });
+    }
+
+    private void OnTrackerChanged(object? sender, EventArgs e)
+    {
+        if (_isClosed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed || _activeTab == UsageStatsTab.Vault) return;
+            RefreshAndRender(keepScroll: true);
+        });
+    }
+
+    private void ApplyTheme(ThemeService themes)
+    {
+        _isLight = themes.Mode == ElementTheme.Light
+            || (themes.Mode == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
+
+        _root.RequestedTheme = _isLight ? ElementTheme.Light : ElementTheme.Dark;
+        Color accent = GetThemeAccentColor(themes);
+
+        if (_isLight)
+        {
+            _bgTintBrush.Color = Color.FromArgb(228, 246, 248, 252);
+            _cardBrush.Color = Color.FromArgb(220, 255, 255, 255);
+            _cardSubtleBrush.Color = Color.FromArgb(190, 240, 244, 252);
+            _cardHoverBrush.Color = Color.FromArgb(245, 248, 250, 255);
+            _borderBrush.Color = Color.FromArgb(34, 15, 23, 42);
+            _borderStrongBrush.Color = Color.FromArgb(135, accent.R, accent.G, accent.B);
+            _textPrimaryBrush.Color = Color.FromArgb(255, 22, 28, 42);
+            _textSecondaryBrush.Color = Color.FromArgb(182, 64, 76, 98);
+            _accentBrush.Color = Color.FromArgb(255, accent.R, accent.G, accent.B);
+            _accentSoftBrush.Color = Color.FromArgb(34, accent.R, accent.G, accent.B);
+            _successBrush.Color = Color.FromArgb(255, 21, 128, 61);
+            _successSoftBrush.Color = Color.FromArgb(30, 34, 197, 94);
+            _warningBrush.Color = Color.FromArgb(255, 180, 83, 9);
+            _warningSoftBrush.Color = Color.FromArgb(30, 245, 158, 11);
+            _dangerBrush.Color = Color.FromArgb(255, 185, 28, 28);
+            _dangerSoftBrush.Color = Color.FromArgb(28, 239, 68, 68);
+            _trackBrush.Color = Color.FromArgb(26, 15, 23, 42);
+        }
+        else
+        {
+            _bgTintBrush.Color = Color.FromArgb(210, 14, 18, 27);
+            _cardBrush.Color = Color.FromArgb(164, 24, 30, 44);
+            _cardSubtleBrush.Color = Color.FromArgb(124, 30, 38, 56);
+            _cardHoverBrush.Color = Color.FromArgb(196, 36, 45, 66);
+            _borderBrush.Color = Color.FromArgb(46, 255, 255, 255);
+            _borderStrongBrush.Color = Color.FromArgb(140, accent.R, accent.G, accent.B);
+            _textPrimaryBrush.Color = Color.FromArgb(255, 241, 245, 255);
+            _textSecondaryBrush.Color = Color.FromArgb(190, 184, 196, 222);
+            _accentBrush.Color = Color.FromArgb(255, accent.R, accent.G, accent.B);
+            _accentSoftBrush.Color = Color.FromArgb(48, accent.R, accent.G, accent.B);
+            _successBrush.Color = Color.FromArgb(255, 74, 222, 128);
+            _successSoftBrush.Color = Color.FromArgb(38, 74, 222, 128);
+            _warningBrush.Color = Color.FromArgb(255, 251, 191, 36);
+            _warningSoftBrush.Color = Color.FromArgb(38, 251, 191, 36);
+            _dangerBrush.Color = Color.FromArgb(255, 248, 113, 113);
+            _dangerSoftBrush.Color = Color.FromArgb(38, 248, 113, 113);
+            _trackBrush.Color = Color.FromArgb(42, 255, 255, 255);
+        }
+
+        _root.Background = _bgTintBrush;
+        _headerIcon.Foreground = _accentBrush;
+        _titleText.Foreground = _textPrimaryBrush;
+        _tabBarBorder.BorderBrush = _borderBrush;
+        _statusBar.Background = _cardSubtleBrush;
+        _statusBar.BorderBrush = _borderBrush;
+        _statusText.Foreground = _textSecondaryBrush;
+        _refreshButton.Background = _cardSubtleBrush;
+        _refreshButton.BorderBrush = _borderBrush;
+        _refreshButton.Foreground = _textPrimaryBrush;
+
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            var tb = AppWindow.TitleBar;
+            tb.ButtonBackgroundColor = Colors.Transparent;
+            tb.ButtonInactiveBackgroundColor = Colors.Transparent;
+            tb.ButtonForegroundColor = _textPrimaryBrush.Color;
+            tb.ButtonHoverForegroundColor = _textPrimaryBrush.Color;
+            tb.ButtonHoverBackgroundColor = _isLight
+                ? Color.FromArgb(22, 0, 0, 0)
+                : Color.FromArgb(28, 255, 255, 255);
+        }
+
+        UpdateTabStyles();
+    }
+
+    private static Color GetThemeAccentColor(ThemeService themes)
+    {
+        try
+        {
+            if (ThemeService.Brush("PrimaryBrush") is SolidColorBrush sb)
+                return sb.Color;
+        }
+        catch { }
+        return Color.FromArgb(255, 122, 162, 247);
+    }
+
+    private void UpdateTabStyles()
+    {
+        foreach (var (tab, btn) in _tabButtons)
+        {
+            bool active = tab == _activeTab;
+            btn.Background = active ? _accentSoftBrush : _transparentBrush;
+            btn.BorderBrush = active ? _borderStrongBrush : _transparentBrush;
+            btn.Foreground = active ? _textPrimaryBrush : _textSecondaryBrush;
+        }
+    }
+
+    private void RefreshAndRender(bool keepScroll = false)
+    {
+        if (_isClosed) return;
+        _monitors = _options.GetMonitors();
+        _insights = _options.BuildInsights(_rankBy);
+        UpdateLiveHeaderPill();
+        RenderActiveTab(keepScroll);
+    }
+
+    private void UpdateLiveHeaderPill()
+    {
+        if (_insights is null || string.IsNullOrWhiteSpace(_insights.CurrentActiveWallpaperKey))
+        {
+            _livePill.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _livePill.Visibility = Visibility.Visible;
+        if (_insights.IsCurrentlyViewing)
+        {
+            _livePill.Background = _successSoftBrush;
+            _liveDot.Fill = _successBrush;
+            _livePillText.Foreground = _successBrush;
+            _livePillText.Text = UiText.Get("亮屏计时中");
+        }
+        else
+        {
+            _livePill.Background = _warningSoftBrush;
+            _liveDot.Fill = _warningBrush;
+            _livePillText.Foreground = _warningBrush;
+            _livePillText.Text = UiText.Get("计时已暂停（锁屏/息屏）");
+        }
+    }
+
+    private void RenderActiveTab(bool keepScroll)
+    {
+        if (_isClosed) return;
+        double savedOffset = keepScroll ? _contentScroll.VerticalOffset : 0;
+
+        CancelDecodes();
+        ClearTrackedImages();
+        _contentHost.Children.Clear();
+
+        switch (_activeTab)
+        {
+            case UsageStatsTab.Overview:
+                RenderOverviewTab();
+                break;
+            case UsageStatsTab.Facets:
+                RenderFacetsTab();
+                break;
+            case UsageStatsTab.Timeline:
+                RenderTimelineTab();
+                break;
+            case UsageStatsTab.Unused:
+                RenderUnusedTab();
+                break;
+            case UsageStatsTab.Vault:
+                RenderVaultTab();
+                break;
+        }
+
+        UpdateFooterStatus();
+
+        if (!keepScroll)
+            _contentScroll.ChangeView(null, 0, null, disableAnimation: true);
+        else if (savedOffset > 0)
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_isClosed)
+                    _contentScroll.ChangeView(null, savedOffset, null, disableAnimation: true);
+            });
+    }
+
+    private void UpdateFooterStatus()
+    {
+        if (_activeTab == UsageStatsTab.Vault && _options.DataVault is { } vault)
+        {
+            var last = vault.LastAutoBackupUtc;
+            _statusText.Text = last is not null
+                ? UiText.Format($"自动保护目录：{vault.AutoBackupDirectory} · 上次快照：{last.Value.ToLocalTime():yyyy-MM-dd HH:mm}")
+                : UiText.Format($"自动保护目录：{vault.AutoBackupDirectory}");
+            return;
+        }
+
+        if (_insights is { } ins)
+        {
+            string hookState = _options.UsageTracker?.GetStatus().SystemHooksRegistered == true
+                ? UiText.Get("系统息屏/锁屏感知已开启")
+                : UiText.Get("基础计时模式");
+            _statusText.Text = UiText.Format($"更新于 {ins.GeneratedAtUtc.ToLocalTime():HH:mm:ss} · {hookState} · 每 30 秒自动刷新");
+        }
+        else
+        {
+            _statusText.Text = UiText.Get("统计引擎尚未初始化。");
+        }
+    }
+
+    private Border CreateCard(UIElement child, Thickness? padding = null, bool subtle = false, SolidColorBrush? borderOverride = null) => new()
+    {
+        CornerRadius = new CornerRadius(12),
+        Background = subtle ? _cardSubtleBrush : _cardBrush,
+        BorderBrush = borderOverride ?? _borderBrush,
+        BorderThickness = new Thickness(1),
+        Padding = padding ?? new Thickness(14, 12, 14, 12),
+        Child = child
+    };
+
+    private FrameworkElement BuildThumbnailBox(WallpaperInfo? wallpaper, double width, double height, int generation, CancellationToken token)
+    {
+        var placeholder = new FontIcon
+        {
+            Glyph = "\uE91B",
+            FontSize = Math.Max(14, height * 0.34),
+            Foreground = _textSecondaryBrush,
+            Opacity = 0.55,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var image = new Image
+        {
+            Stretch = Stretch.UniformToFill,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        _trackedImages.Add(image);
+
+        var grid = new Grid
+        {
+            Width = width,
+            Height = height,
+            Background = _cardSubtleBrush,
+            Children = { placeholder, image }
+        };
+
+        string? path = wallpaper?.PreviewPath;
+        if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            _ = LoadBoundedThumbnailAsync(image, placeholder, path, generation, token);
+
+        return new Border
+        {
+            Width = width,
+            Height = height,
+            CornerRadius = new CornerRadius(8),
+            BorderBrush = _borderBrush,
+            BorderThickness = new Thickness(1),
+            Child = grid
+        };
+    }
+
+    private async Task LoadBoundedThumbnailAsync(Image image, FontIcon placeholder, string path, int generation, CancellationToken token)
+    {
+        try
+        {
+            if (token.IsCancellationRequested || _isClosed || generation != _renderGeneration) return;
+
+            if (path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
+            {
+                var wb = await DecodeGifFirstFrameAsync(path, ThumbnailDecodeWidth, token);
+                if (wb is null || token.IsCancellationRequested || _isClosed || generation != _renderGeneration) return;
+                image.Source = wb;
+                placeholder.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            var bmp = new BitmapImage
+            {
+                DecodePixelWidth = ThumbnailDecodeWidth,
+                DecodePixelType = DecodePixelType.Physical,
+                CreateOptions = BitmapCreateOptions.IgnoreImageCache
+            };
+            bmp.ImageOpened += (_, _) =>
+            {
+                if (generation == _renderGeneration && !_isClosed)
+                    placeholder.Visibility = Visibility.Collapsed;
+            };
+            bmp.UriSource = new Uri(path);
+            if (!token.IsCancellationRequested && !_isClosed && generation == _renderGeneration)
+                image.Source = bmp;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or ArgumentException or NotSupportedException)
+        {
+            // Keep placeholder gracefully on missing/corrupt preview
+        }
+    }
+
+    private static async Task<WriteableBitmap?> DecodeGifFirstFrameAsync(string path, int targetWidth, CancellationToken token)
+    {
+        var fi = new FileInfo(path);
+        if (!fi.Exists || fi.Length == 0 || fi.Length > MaxGifBytes) return null;
+
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true);
+        using var ras = fs.AsRandomAccessStream();
+        var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras).AsTask(token);
+        if (decoder.FrameCount == 0 || decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return null;
+
+        uint scaledW = (uint)Math.Clamp(targetWidth, 64, (int)decoder.PixelWidth);
+        uint scaledH = Math.Max(1u, (uint)Math.Round(decoder.PixelHeight * ((double)scaledW / decoder.PixelWidth)));
+        var transform = new BitmapTransform
+        {
+            ScaledWidth = scaledW,
+            ScaledHeight = scaledH,
+            InterpolationMode = BitmapInterpolationMode.Fant
+        };
+        var frame = await decoder.GetFrameAsync(0).AsTask(token);
+        var pixels = await frame.GetPixelDataAsync(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Premultiplied,
+            transform,
+            ExifOrientationMode.IgnoreExifOrientation,
+            ColorManagementMode.DoNotColorManage).AsTask(token);
+
+        byte[] bgra = pixels.DetachPixelData();
+        if (token.IsCancellationRequested) return null;
+
+        var wb = new WriteableBitmap((int)scaledW, (int)scaledH);
+        using (var pixelStream = wb.PixelBuffer.AsStream())
+        {
+            await pixelStream.WriteAsync(bgra, 0, bgra.Length, token);
+        }
+        wb.Invalidate();
+        return wb;
+    }
+
+    private FrameworkElement BuildApplyActionButton(WallpaperInfo wallpaper, bool compact = true)
+    {
+        var padding = compact ? new Thickness(10, 4, 10, 4) : new Thickness(12, 6, 12, 6);
+        if (_monitors.Count > 1)
+        {
+            var split = new SplitButton
+            {
+                Content = UiText.Get("设为壁纸"),
+                Padding = padding,
+                FontSize = 12
+            };
+            split.Click += (_, _) =>
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Confirm);
+                _options.ApplyWallpaper(wallpaper, -1);
+            };
+            var menu = new MenuFlyout();
+            var allItem = new MenuFlyoutItem { Text = UiText.Get("应用到所有显示器") };
+            allItem.Click += (_, _) =>
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Confirm);
+                _options.ApplyWallpaper(wallpaper, -1);
+            };
+            menu.Items.Add(allItem);
+            menu.Items.Add(new MenuFlyoutSeparator());
+            for (int i = 0; i < _monitors.Count; i++)
+            {
+                int monitorIdx = _monitors[i].Index;
+                var mItem = new MenuFlyoutItem { Text = UiText.Format($"应用到显示器 {i + 1}") };
+                mItem.Click += (_, _) =>
+                {
+                    UiSoundService.Shared.Play(UiSoundCue.Confirm);
+                    _options.ApplyWallpaper(wallpaper, monitorIdx);
+                };
+                menu.Items.Add(mItem);
+            }
+            split.Flyout = menu;
+            return split;
+        }
+
+        var btn = new Button
+        {
+            Content = UiText.Get("设为壁纸"),
+            Padding = padding,
+            FontSize = 12,
+            CornerRadius = new CornerRadius(6)
+        };
+        btn.Click += (_, _) =>
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Confirm);
+            _options.ApplyWallpaper(wallpaper, -1);
+        };
+        return btn;
+    }
+
+    private Button BuildLocateButton(WallpaperInfo wallpaper, bool compact = true)
+    {
+        var btn = new Button
+        {
+            Content = UiText.Get("定位"),
+            Padding = compact ? new Thickness(10, 4, 10, 4) : new Thickness(12, 6, 12, 6),
+            FontSize = 12,
+            CornerRadius = new CornerRadius(6),
+            Background = _cardSubtleBrush,
+            BorderBrush = _borderBrush,
+            Foreground = _textPrimaryBrush
+        };
+        ToolTipService.SetToolTip(btn, UiText.Get("在主图库中定位并选中此壁纸"));
+        btn.Click += (_, _) =>
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            _options.LocateWallpaper(wallpaper);
+        };
+        return btn;
+    }
+
+    private void CancelDecodes()
+    {
+        _renderGeneration++;
+        try { _decodeCts?.Cancel(); } catch { }
+        try { _decodeCts?.Dispose(); } catch { }
+        _decodeCts = null;
+    }
+
+    private CancellationToken BeginDecodeScope(out int generation)
+    {
+        CancelDecodes();
+        generation = _renderGeneration;
+        _decodeCts = new CancellationTokenSource();
+        return _decodeCts.Token;
+    }
+
+    private void ClearTrackedImages()
+    {
+        foreach (var img in _trackedImages)
+        {
+            try { img.Source = null; } catch { }
+        }
+        _trackedImages.Clear();
+    }
+
+    private void SizeAndCenterWindow()
+    {
+        try
+        {
+            var area = _options.OwnerWindow is { } owner
+                ? DisplayArea.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(WindowNative.GetWindowHandle(owner)), DisplayAreaFallback.Primary)
+                : DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+
+            uint dpi = GetDpiForWindow(_hwnd);
+            double scale = dpi > 0 ? dpi / 96.0 : 1.0;
+
+            int workW = area.WorkArea.Width;
+            int workH = area.WorkArea.Height;
+            int w = Math.Min((int)(DefaultWidthDip * scale), Math.Max(480, workW - 48));
+            int h = Math.Min((int)(DefaultHeightDip * scale), Math.Max(400, workH - 48));
+            int x = area.WorkArea.X + (workW - w) / 2;
+            int y = area.WorkArea.Y + (workH - h) / 2;
+
+            AppWindow.MoveAndResize(new RectInt32(x, y, w, h));
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            AppWindow.Resize(new SizeInt32(DefaultWidthDip, DefaultHeightDip));
+        }
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args)
+    {
+        if (_isClosed) return;
+        _isClosed = true;
+        _liveRefreshTimer.Stop();
+        ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        if (_options.UsageTracker is not null)
+            _options.UsageTracker.Changed -= OnTrackerChanged;
+        CancelDecodes();
+        ClearTrackedImages();
+        _contentHost.Children.Clear();
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+}
