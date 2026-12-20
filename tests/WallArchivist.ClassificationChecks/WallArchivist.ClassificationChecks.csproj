@@ -54,6 +54,7 @@
     <Compile Include="..\..\WallArchivist\Services\WallpaperEnginePlaylists.cs" Link="WallpaperEnginePlaylists.cs" />
     <Compile Include="..\..\WallArchivist\Services\EngineDesktopSetup.cs" Link="EngineDesktopSetup.cs" />
     <Compile Include="..\..\WallArchivist\Services\WindowPlacementMath.cs" Link="WindowPlacementMath.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WindowMaterialState.cs" Link="WindowMaterialState.cs" />
     <Compile Include="..\..\WallArchivist\Services\HeaderCollapseController.cs" Link="HeaderCollapseController.cs" />
     <Compile Include="..\..\WallArchivist\Services\RailHintStateMachine.cs" Link="RailHintStateMachine.cs" />
     <Compile Include="..\..\WallArchivist\Services\CoverCrossfadeStateMachine.cs" Link="CoverCrossfadeStateMachine.cs" />

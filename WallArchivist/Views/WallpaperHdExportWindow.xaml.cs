@@ -60,6 +60,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
     // Shared backdrop/surface brushes updated on ThemeChanged
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
     private SystemBackdrop? _backdrop;
+    private SecondaryThemeSignature? _lastThemeSignature;
     private SolidColorBrush? _cardBrush;
     private SolidColorBrush? _cardBorderBrush;
     private SolidColorBrush? _subtleBrush;
@@ -123,6 +124,11 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private void ApplyWindowMaterialAndTheme()
     {
         var theme = ThemeService.Active;
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme);
+        if (_lastThemeSignature == signature)
+            return;
+
+        _lastThemeSignature = signature;
         WindowMaterialHelper.Sync(this, Root, ref _backdrop);
         bool translucent = theme.Translucent && theme.Finish != WindowFinish.Solid;
         bool isLight = theme.Mode == ElementTheme.Light;

@@ -9,22 +9,56 @@ namespace WallArchivist.Services;
 internal sealed class FrostedBackdrop : SystemBackdrop
 {
     private DesktopAcrylicController? _controller;
+    private SystemBackdropConfiguration? _configuration;
     private AppearanceSettings _prefs = new();
     private Color _base;
     private bool _light;
+    private BackdropPaintState? _lastPaintState;
 
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot xamlRoot)
     {
         base.OnTargetConnected(target, xamlRoot);
-        var config = GetDefaultSystemBackdropConfiguration(target, xamlRoot);
+        var defaultConfig = GetDefaultSystemBackdropConfiguration(target, xamlRoot);
+        _configuration = new SystemBackdropConfiguration
+        {
+            // Keep IsInputActive permanently true while connected so transient focus changes
+            // (opening ComboBox/MenuFlyout/ContentDialog/Toast or activating a sibling window)
+            // never snap DesktopAcrylicController to opaque dark FallbackColor (black flash).
+            IsInputActive = true,
+            IsHighContrast = defaultConfig.IsHighContrast,
+            HighContrastBackgroundColor = defaultConfig.HighContrastBackgroundColor,
+            Theme = defaultConfig.Theme
+        };
         _controller = new DesktopAcrylicController();
-        _controller.SetSystemBackdropConfiguration(config);
+        _controller.SetSystemBackdropConfiguration(_configuration);
         _controller.AddSystemBackdropTarget(target);
+        _lastPaintState = null;
         Paint();
+    }
+
+    protected override void OnDefaultSystemBackdropConfigurationChanged(
+        ICompositionSupportsSystemBackdrop target,
+        XamlRoot xamlRoot)
+    {
+        base.OnDefaultSystemBackdropConfigurationChanged(target, xamlRoot);
+        if (_configuration is not { } config || target is null || xamlRoot is null)
+            return;
+
+        var defaultConfig = GetDefaultSystemBackdropConfiguration(target, xamlRoot);
+        if (config.IsHighContrast != defaultConfig.IsHighContrast)
+            config.IsHighContrast = defaultConfig.IsHighContrast;
+        if (config.HighContrastBackgroundColor != defaultConfig.HighContrastBackgroundColor)
+            config.HighContrastBackgroundColor = defaultConfig.HighContrastBackgroundColor;
+        if (config.Theme != defaultConfig.Theme)
+            config.Theme = defaultConfig.Theme;
+        if (!config.IsInputActive)
+            config.IsInputActive = true;
     }
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
     {
+        _lastPaintState = null;
+        _configuration = null;
         if (_controller is { } previous)
         {
             _controller = null;
@@ -45,14 +79,27 @@ internal sealed class FrostedBackdrop : SystemBackdrop
     private void Paint()
     {
         if (_controller is not { } surface) return;
-        float frost = _prefs.Frost / 100f;
-        float tint = _prefs.Tint / 100f;
-        bool clear = _prefs.Finish == WindowFinish.Blur;
-        bool glass = _prefs.Finish == WindowFinish.Glass;
-        surface.FallbackColor = _base;
-        surface.TintColor = clear ? (_light ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black) : _base;
-        // Windows chooses the actual kernel. Adjust the wash and luminosity of the frosting.
-        surface.TintOpacity = clear ? tint * .18f : glass ? tint * .46f : .19f + tint * .67f;
-        surface.LuminosityOpacity = clear ? .04f + frost * .48f : glass ? .08f + frost * .72f : .31f + frost * .65f;
+        var next = BackdropPaintState.Compute(
+            _prefs.Finish,
+            _prefs.Frost,
+            _prefs.Tint,
+            new ArgbColor(_base.A, _base.R, _base.G, _base.B),
+            _light);
+
+        if (_lastPaintState == next)
+            return;
+
+        if (_lastPaintState is not { } prev || prev.FallbackColor != next.FallbackColor)
+            surface.FallbackColor = ToWinUiColor(next.FallbackColor);
+        if (_lastPaintState is not { } prevTint || prevTint.TintColor != next.TintColor)
+            surface.TintColor = ToWinUiColor(next.TintColor);
+        if (_lastPaintState is not { } prevTintOp || prevTintOp.TintOpacity != next.TintOpacity)
+            surface.TintOpacity = next.TintOpacity;
+        if (_lastPaintState is not { } prevLum || prevLum.LuminosityOpacity != next.LuminosityOpacity)
+            surface.LuminosityOpacity = next.LuminosityOpacity;
+
+        _lastPaintState = next;
     }
+
+    private static Color ToWinUiColor(ArgbColor color) => Color.FromArgb(color.A, color.R, color.G, color.B);
 }

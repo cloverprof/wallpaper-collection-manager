@@ -92,22 +92,25 @@ public sealed partial class BilibiliHarvestWindow : Window
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
     private readonly SolidColorBrush _whiteBrush = new(Colors.White);
     private SystemBackdrop? _backdrop;
+    private SecondaryThemeSignature? _lastThemeSignature;
+    private bool _themeBindingsInitialized;
 
-    // Theme-resolved shared brushes (Astra Section 2.6)
-    private SolidColorBrush _panelBrush = new(Color.FromArgb(204, 20, 27, 38));
-    private SolidColorBrush _panelSubtleBrush = new(Color.FromArgb(18, 255, 255, 255));
-    private SolidColorBrush _cardBrush = new(Color.FromArgb(204, 20, 27, 38));
-    private SolidColorBrush _specStripBrush = new(Color.FromArgb(230, 36, 48, 64));
-    private SolidColorBrush _coverFallbackBrush = new(Color.FromArgb(255, 22, 28, 36));
-    private SolidColorBrush _badgeOverlayBrush = new(Color.FromArgb(176, 0, 0, 0));
-    private SolidColorBrush _textPrimaryBrush = new(Color.FromArgb(255, 245, 247, 251));
-    private SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(255, 212, 220, 231));
-    private SolidColorBrush _borderHairlineBrush = new(Color.FromArgb(38, 255, 255, 255));
-    private SolidColorBrush _tabActiveBgBrush = new(Color.FromArgb(28, 255, 255, 255));
-    private SolidColorBrush _tabAccentLineBrush = new(Color.FromArgb(255, 96, 165, 250));
-    private SolidColorBrush _dotExactBrush = new(Color.FromArgb(255, 101, 215, 164));
-    private SolidColorBrush _dotPendingBrush = new(Color.FromArgb(255, 255, 198, 107));
-    private SolidColorBrush _dotConflictBrush = new(Color.FromArgb(255, 255, 137, 137));
+    // Theme-resolved owned brushes (Astra Section 2.6) — mutated in-place on genuine theme changes
+    // so realized rows and XAML chrome never trigger brush detachment or allocation churn.
+    private readonly SolidColorBrush _panelBrush = new(Color.FromArgb(204, 20, 27, 38));
+    private readonly SolidColorBrush _panelSubtleBrush = new(Color.FromArgb(18, 255, 255, 255));
+    private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(204, 20, 27, 38));
+    private readonly SolidColorBrush _specStripBrush = new(Color.FromArgb(230, 36, 48, 64));
+    private readonly SolidColorBrush _coverFallbackBrush = new(Color.FromArgb(255, 22, 28, 36));
+    private readonly SolidColorBrush _badgeOverlayBrush = new(Color.FromArgb(176, 0, 0, 0));
+    private readonly SolidColorBrush _textPrimaryBrush = new(Color.FromArgb(255, 245, 247, 251));
+    private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(255, 212, 220, 231));
+    private readonly SolidColorBrush _borderHairlineBrush = new(Color.FromArgb(38, 255, 255, 255));
+    private readonly SolidColorBrush _tabActiveBgBrush = new(Color.FromArgb(28, 255, 255, 255));
+    private readonly SolidColorBrush _tabAccentLineBrush = new(Color.FromArgb(255, 96, 165, 250));
+    private readonly SolidColorBrush _dotExactBrush = new(Color.FromArgb(255, 101, 215, 164));
+    private readonly SolidColorBrush _dotPendingBrush = new(Color.FromArgb(255, 255, 198, 107));
+    private readonly SolidColorBrush _dotConflictBrush = new(Color.FromArgb(255, 255, 137, 137));
 
     private BilibiliCoverSize _currentCoverSize = new(160, 90);
     private long _lastLiveProgressTickMs;
@@ -157,12 +160,13 @@ public sealed partial class BilibiliHarvestWindow : Window
     private void ConfigureWindowChrome()
     {
         Title = UiText.Get("B 站收藏导入");
-        WindowMaterialHelper.Sync(this, Root, ref _backdrop);
 
         var owner = App.Current.MainWindow;
         var ownerHwnd = WindowNative.GetWindowHandle(owner);
         var hwnd = WindowNative.GetWindowHandle(this);
 
+        // Complete presenter, icon, titlebar, owner HWND, and placement BEFORE attaching SystemBackdrop
+        // (done once in ApplyThemeResources) so DWM creates the acrylic surface once with zero black frames.
         var presenter = OverlappedPresenter.Create();
         presenter.IsMinimizable = true;
         presenter.IsMaximizable = true;
@@ -175,7 +179,6 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarArea);
-        UpdateTitleBarCaptionColors();
 
         _ = SetWindowLongPtr(hwnd, -8, ownerHwnd);
 
@@ -307,100 +310,114 @@ public sealed partial class BilibiliHarvestWindow : Window
         AutomationProperties.SetName(BatchActionsButton, BatchActionsLabel.Text);
     }
 
+    private static void SetBrushColor(SolidColorBrush brush, Color color)
+    {
+        if (brush.Color != color)
+            brush.Color = color;
+    }
+
     private void ApplyThemeResources()
     {
         var theme = ThemeService.Active;
-        bool light = theme.Mode == ElementTheme.Light;
-        bool translucent = theme.Translucent && theme.Finish != WindowFinish.Solid;
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme);
+        if (_lastThemeSignature == signature)
+            return;
+
+        _lastThemeSignature = signature;
+        bool light = signature.Material.IsLight;
+        bool translucent = signature.Material.Translucent && signature.Material.Finish != WindowFinish.Solid;
         WindowMaterialHelper.Sync(this, Root, ref _backdrop);
 
         if (!translucent)
         {
-            _panelBrush = ThemeService.Brush("SurfaceBrush");
-            _panelSubtleBrush = ThemeService.Brush("SideBrush");
-            _cardBrush = ThemeService.Brush("SurfaceBrush");
-            _specStripBrush = ThemeService.Brush("SideBrush");
-            _coverFallbackBrush = ThemeService.Brush("SideBrush");
-            _textPrimaryBrush = ThemeService.Brush("TextPrimaryBrush");
-            _textSecondaryBrush = ThemeService.Brush("TextSecondaryBrush");
-            _borderHairlineBrush = ThemeService.Brush("BorderBrush");
-            _tabActiveBgBrush = ThemeService.Brush("SelectionBrush");
+            SetBrushColor(_panelBrush, WindowMaterialHelper.ToWinUiColor(signature.SurfaceColor));
+            SetBrushColor(_panelSubtleBrush, WindowMaterialHelper.ToWinUiColor(signature.SideColor));
+            SetBrushColor(_cardBrush, WindowMaterialHelper.ToWinUiColor(signature.SurfaceColor));
+            SetBrushColor(_specStripBrush, WindowMaterialHelper.ToWinUiColor(signature.SideColor));
+            SetBrushColor(_coverFallbackBrush, WindowMaterialHelper.ToWinUiColor(signature.SideColor));
+            SetBrushColor(_textPrimaryBrush, WindowMaterialHelper.ToWinUiColor(signature.TextPrimaryColor));
+            SetBrushColor(_textSecondaryBrush, WindowMaterialHelper.ToWinUiColor(signature.TextSecondaryColor));
+            SetBrushColor(_borderHairlineBrush, WindowMaterialHelper.ToWinUiColor(signature.BorderColor));
+            SetBrushColor(_tabActiveBgBrush, WindowMaterialHelper.ToWinUiColor(signature.SelectionColor));
         }
         else if (light)
         {
-            _panelBrush = new SolidColorBrush(Color.FromArgb(230, 247, 249, 252));
-            _panelSubtleBrush = new SolidColorBrush(Color.FromArgb(196, 236, 241, 247));
-            _cardBrush = new SolidColorBrush(Color.FromArgb(235, 247, 249, 252));
-            _specStripBrush = new SolidColorBrush(Color.FromArgb(242, 230, 236, 244));
-            _coverFallbackBrush = new SolidColorBrush(Color.FromArgb(255, 224, 230, 238));
-            _textPrimaryBrush = new SolidColorBrush(Color.FromArgb(255, 20, 27, 38));
-            _textSecondaryBrush = new SolidColorBrush(Color.FromArgb(255, 59, 72, 90));
-            _borderHairlineBrush = new SolidColorBrush(Color.FromArgb(36, 20, 27, 38));
-            _tabActiveBgBrush = new SolidColorBrush(Color.FromArgb(30, 20, 27, 38));
+            SetBrushColor(_panelBrush, Color.FromArgb(230, 247, 249, 252));
+            SetBrushColor(_panelSubtleBrush, Color.FromArgb(196, 236, 241, 247));
+            SetBrushColor(_cardBrush, Color.FromArgb(235, 247, 249, 252));
+            SetBrushColor(_specStripBrush, Color.FromArgb(242, 230, 236, 244));
+            SetBrushColor(_coverFallbackBrush, Color.FromArgb(255, 224, 230, 238));
+            SetBrushColor(_textPrimaryBrush, Color.FromArgb(255, 20, 27, 38));
+            SetBrushColor(_textSecondaryBrush, Color.FromArgb(255, 59, 72, 90));
+            SetBrushColor(_borderHairlineBrush, Color.FromArgb(36, 20, 27, 38));
+            SetBrushColor(_tabActiveBgBrush, Color.FromArgb(30, 20, 27, 38));
         }
         else
         {
             // Dark glass values from Astra Section 2.6
-            _panelBrush = new SolidColorBrush(Color.FromArgb(204, 20, 27, 38));
-            _panelSubtleBrush = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255));
-            _cardBrush = new SolidColorBrush(Color.FromArgb(204, 20, 27, 38));
-            _specStripBrush = new SolidColorBrush(Color.FromArgb(230, 36, 48, 64));
-            _coverFallbackBrush = new SolidColorBrush(Color.FromArgb(255, 22, 28, 36));
-            _textPrimaryBrush = new SolidColorBrush(Color.FromArgb(255, 245, 247, 251));
-            _textSecondaryBrush = new SolidColorBrush(Color.FromArgb(255, 212, 220, 231));
-            _borderHairlineBrush = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255));
-            _tabActiveBgBrush = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255));
+            SetBrushColor(_panelBrush, Color.FromArgb(204, 20, 27, 38));
+            SetBrushColor(_panelSubtleBrush, Color.FromArgb(18, 255, 255, 255));
+            SetBrushColor(_cardBrush, Color.FromArgb(204, 20, 27, 38));
+            SetBrushColor(_specStripBrush, Color.FromArgb(230, 36, 48, 64));
+            SetBrushColor(_coverFallbackBrush, Color.FromArgb(255, 22, 28, 36));
+            SetBrushColor(_textPrimaryBrush, Color.FromArgb(255, 245, 247, 251));
+            SetBrushColor(_textSecondaryBrush, Color.FromArgb(255, 212, 220, 231));
+            SetBrushColor(_borderHairlineBrush, Color.FromArgb(38, 255, 255, 255));
+            SetBrushColor(_tabActiveBgBrush, Color.FromArgb(28, 255, 255, 255));
         }
 
-        _tabAccentLineBrush = ThemeService.Brush("PrimaryBrush");
-        _dotExactBrush = new SolidColorBrush(light ? Color.FromArgb(255, 22, 163, 74) : Color.FromArgb(255, 101, 215, 164));
-        _dotPendingBrush = new SolidColorBrush(light ? Color.FromArgb(255, 217, 119, 6) : Color.FromArgb(255, 255, 198, 107));
-        _dotConflictBrush = new SolidColorBrush(light ? Color.FromArgb(255, 220, 38, 38) : Color.FromArgb(255, 255, 137, 137));
+        SetBrushColor(_tabAccentLineBrush, WindowMaterialHelper.ToWinUiColor(signature.PrimaryColor));
+        SetBrushColor(_dotExactBrush, light ? Color.FromArgb(255, 22, 163, 74) : Color.FromArgb(255, 101, 215, 164));
+        SetBrushColor(_dotPendingBrush, light ? Color.FromArgb(255, 217, 119, 6) : Color.FromArgb(255, 255, 198, 107));
+        SetBrushColor(_dotConflictBrush, light ? Color.FromArgb(255, 220, 38, 38) : Color.FromArgb(255, 255, 137, 137));
 
-        WindowTitleText.Foreground = _textPrimaryBrush;
-        TopPanelCard.Background = _panelBrush;
-        TopPanelCard.BorderBrush = _borderHairlineBrush;
-        SourceDetailPanel.BorderBrush = _borderHairlineBrush;
-        ModeSwitchContainer.Background = _panelSubtleBrush;
-        ModeSwitchContainer.BorderBrush = _borderHairlineBrush;
-        QrLoginCard.Background = _panelSubtleBrush;
-        QrLoginCard.BorderBrush = _borderHairlineBrush;
-        AiStep1Card.Background = _panelSubtleBrush;
-        AiStep1Card.BorderBrush = _borderHairlineBrush;
-        AiStep2Card.Background = _panelSubtleBrush;
-        AiStep2Card.BorderBrush = _borderHairlineBrush;
-        AiStep3Card.Background = _panelSubtleBrush;
-        AiStep3Card.BorderBrush = _borderHairlineBrush;
-        TabBarBorder.BorderBrush = _borderHairlineBrush;
-        FooterCard.Background = _panelBrush;
-        FooterCard.BorderBrush = _borderHairlineBrush;
+        if (!_themeBindingsInitialized)
+        {
+            _themeBindingsInitialized = true;
+            WindowTitleText.Foreground = _textPrimaryBrush;
+            TopPanelCard.Background = _panelBrush;
+            TopPanelCard.BorderBrush = _borderHairlineBrush;
+            SourceDetailPanel.BorderBrush = _borderHairlineBrush;
+            ModeSwitchContainer.Background = _panelSubtleBrush;
+            ModeSwitchContainer.BorderBrush = _borderHairlineBrush;
+            QrLoginCard.Background = _panelSubtleBrush;
+            QrLoginCard.BorderBrush = _borderHairlineBrush;
+            AiStep1Card.Background = _panelSubtleBrush;
+            AiStep1Card.BorderBrush = _borderHairlineBrush;
+            AiStep2Card.Background = _panelSubtleBrush;
+            AiStep2Card.BorderBrush = _borderHairlineBrush;
+            AiStep3Card.Background = _panelSubtleBrush;
+            AiStep3Card.BorderBrush = _borderHairlineBrush;
+            TabBarBorder.BorderBrush = _borderHairlineBrush;
+            FooterCard.Background = _panelBrush;
+            FooterCard.BorderBrush = _borderHairlineBrush;
 
-        SourceSummaryText.Foreground = _textPrimaryBrush;
-        ToggleSourceChevron.Foreground = _textSecondaryBrush;
-        ProgressStatusText.Foreground = _textSecondaryBrush;
-        FilterTypeLabel.Foreground = _textSecondaryBrush;
-        FilterSizeLabel.Foreground = _textSecondaryBrush;
-        MaxScanLabel.Foreground = _textSecondaryBrush;
-        QrLoginHeading.Foreground = _textPrimaryBrush;
-        QrPrivacyHint.Foreground = _textSecondaryBrush;
-        AccountNicknameText.Foreground = _textPrimaryBrush;
-        AccountUidText.Foreground = _textSecondaryBrush;
-        SourceSelectionHint.Foreground = _textSecondaryBrush;
-        AiStep1Title.Foreground = _textPrimaryBrush;
-        AiStep1Desc.Foreground = _textSecondaryBrush;
-        AiStep2Title.Foreground = _textPrimaryBrush;
-        AiStep2Desc.Foreground = _textSecondaryBrush;
-        AiStep3Title.Foreground = _textPrimaryBrush;
-        AiStep3Desc.Foreground = _textSecondaryBrush;
-        EmptyStateTitle.Foreground = _textPrimaryBrush;
-        EmptyStateSubtitle.Foreground = _textSecondaryBrush;
-        FooterSummaryText.Foreground = _textPrimaryBrush;
-        SourceStatusDot.Fill = _account is { IsLoggedIn: true } ? _dotExactBrush : _dotPendingBrush;
+            SourceSummaryText.Foreground = _textPrimaryBrush;
+            ToggleSourceChevron.Foreground = _textSecondaryBrush;
+            ProgressStatusText.Foreground = _textSecondaryBrush;
+            FilterTypeLabel.Foreground = _textSecondaryBrush;
+            FilterSizeLabel.Foreground = _textSecondaryBrush;
+            MaxScanLabel.Foreground = _textSecondaryBrush;
+            QrLoginHeading.Foreground = _textPrimaryBrush;
+            QrPrivacyHint.Foreground = _textSecondaryBrush;
+            AccountNicknameText.Foreground = _textPrimaryBrush;
+            AccountUidText.Foreground = _textSecondaryBrush;
+            SourceSelectionHint.Foreground = _textSecondaryBrush;
+            AiStep1Title.Foreground = _textPrimaryBrush;
+            AiStep1Desc.Foreground = _textSecondaryBrush;
+            AiStep2Title.Foreground = _textPrimaryBrush;
+            AiStep2Desc.Foreground = _textSecondaryBrush;
+            AiStep3Title.Foreground = _textPrimaryBrush;
+            AiStep3Desc.Foreground = _textSecondaryBrush;
+            EmptyStateTitle.Foreground = _textPrimaryBrush;
+            EmptyStateSubtitle.Foreground = _textSecondaryBrush;
+            FooterSummaryText.Foreground = _textPrimaryBrush;
+            SourceStatusDot.Fill = _account is { IsLoggedIn: true } ? _dotExactBrush : _dotPendingBrush;
+        }
 
         UpdateTitleBarCaptionColors();
         UpdateModeVisuals();
         UpdateTabVisuals();
-        RefreshRealizedRowBrushes();
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -1101,6 +1118,8 @@ public sealed partial class BilibiliHarvestWindow : Window
         _expandedSourceCandidates.Clear();
         _expandedSearchBars.Clear();
         ClearDisplayedRows();
+        EmptyStateTitle.Text = UiText.Get("正在扫描…");
+        EmptyStateSubtitle.Text = UiText.Get("该分类下暂未发现条目，扫描结果会实时追加到这里。");
 
         // Auto-collapse source details when scan starts so 5-6 cards are visible immediately
         _sourcePanelExpanded = false;
@@ -1472,7 +1491,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             var updated = _coordinator.BuildSummary(isDryRunOverride: true);
             _lastSummary = updated;
             UpdateTabCounts(updated);
-            RenderActiveTab();
+            RenderActiveTab(rebindRealized: true);
             UpdateFooterSummary(updated);
             ProgressStatusText.Text = resultMsg;
 

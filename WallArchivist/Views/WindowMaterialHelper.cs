@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Composition.SystemBackdrops;
@@ -15,11 +16,56 @@ namespace WallArchivist.Views;
 /// </summary>
 internal static class WindowMaterialHelper
 {
+    private sealed class WindowMaterialCache
+    {
+        public WindowMaterialSignature? LastSignature;
+        public SolidColorBrush? OwnedRootBrush;
+        public Color? LastTitleBarForeground;
+    }
+
+    private static readonly ConditionalWeakTable<Window, WindowMaterialCache> WindowCaches = new();
+
+    internal static ArgbColor ToArgb(Color color) => new(color.A, color.R, color.G, color.B);
+
+    internal static Color ToWinUiColor(ArgbColor color) => Color.FromArgb(color.A, color.R, color.G, color.B);
+
+    internal static WindowMaterialSignature CaptureMaterialSignature(ThemeService theme) => new(
+        IsLight: theme.Mode == ElementTheme.Light,
+        Finish: theme.Finish,
+        Translucent: theme.Translucent,
+        CanvasColor: ToArgb(theme.CanvasColor),
+        Surface: theme.Current.Surface,
+        Frost: theme.Current.Frost,
+        Tint: theme.Current.Tint);
+
+    internal static SecondaryThemeSignature CaptureSecondaryThemeSignature(ThemeService theme) => new(
+        Material: CaptureMaterialSignature(theme),
+        PrimaryColor: ToArgb(ThemeService.Brush("PrimaryBrush").Color),
+        SurfaceColor: ToArgb(ThemeService.Brush("SurfaceBrush").Color),
+        SideColor: ToArgb(ThemeService.Brush("SideBrush").Color),
+        TextPrimaryColor: ToArgb(ThemeService.Brush("TextPrimaryBrush").Color),
+        TextSecondaryColor: ToArgb(ThemeService.Brush("TextSecondaryBrush").Color),
+        BorderColor: ToArgb(ThemeService.Brush("BorderBrush").Color),
+        SelectionColor: ToArgb(ThemeService.Brush("SelectionBrush").Color));
+
     internal static void Sync(Window window, Panel root, ref SystemBackdrop? backdrop)
     {
         var theme = ThemeService.Active;
-        bool light = theme.Mode == ElementTheme.Light;
-        root.RequestedTheme = theme.Mode;
+        var signature = CaptureMaterialSignature(theme);
+        var cache = WindowCaches.GetOrCreateValue(window);
+
+        if (cache.LastSignature == signature
+            && ReferenceEquals(window.SystemBackdrop, backdrop)
+            && root.RequestedTheme == theme.Mode
+            && cache.OwnedRootBrush is not null
+            && ReferenceEquals(root.Background, cache.OwnedRootBrush))
+        {
+            return;
+        }
+
+        bool light = signature.IsLight;
+        if (root.RequestedTheme != theme.Mode)
+            root.RequestedTheme = theme.Mode;
 
         // Secondary windows use FrostedBackdrop for Acrylic/Blur/Glass because wall_glass.dll DComp
         // capture targets the single main window. Solid / Low-Memory / High-Contrast stays opaque.
@@ -58,7 +104,7 @@ internal static class WindowMaterialHelper
             }
         }
 
-        if (!ReferenceEquals(backdrop, next))
+        if (!ReferenceEquals(backdrop, next) || !ReferenceEquals(window.SystemBackdrop, next))
         {
             try { window.SystemBackdrop = next; }
             catch (Exception ex) when (ex is COMException or InvalidOperationException)
@@ -69,23 +115,20 @@ internal static class WindowMaterialHelper
             backdrop = next;
         }
 
-        bool translucent = finish != WindowFinish.Solid && theme.Translucent;
-        var bg = theme.CanvasColor;
-        if (!translucent)
+        var targetColor = ToWinUiColor(signature.ComputeRootBackgroundColor(finish));
+        if (cache.OwnedRootBrush is { } owned && ReferenceEquals(root.Background, owned))
         {
-            root.Background = new SolidColorBrush(bg);
-            return;
+            if (owned.Color != targetColor)
+                owned.Color = targetColor;
+        }
+        else
+        {
+            var brush = new SolidColorBrush(targetColor);
+            cache.OwnedRootBrush = brush;
+            root.Background = brush;
         }
 
-        int body = finish switch
-        {
-            WindowFinish.Blur => 75,
-            WindowFinish.Glass => 58,
-            _ => 92
-        };
-        int opacity = body + (int)((248 - body) * theme.Current.Surface / 100d);
-        if (light) opacity = Math.Max(134, opacity);
-        root.Background = new SolidColorBrush(Color.FromArgb((byte)opacity, bg.R, bg.G, bg.B));
+        cache.LastSignature = signature;
     }
 
     internal static SolidColorBrush CreateCardBrush(ThemeService theme, bool subtle = false)
@@ -112,6 +155,9 @@ internal static class WindowMaterialHelper
         try
         {
             if (!AppWindowTitleBar.IsCustomizationSupported()) return;
+            var cache = WindowCaches.GetOrCreateValue(window);
+            if (cache.LastTitleBarForeground == foreground) return;
+
             var bar = window.AppWindow.TitleBar;
             bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
             bar.ButtonForegroundColor = foreground;
@@ -119,6 +165,7 @@ internal static class WindowMaterialHelper
             bar.ButtonPressedForegroundColor = foreground;
             bar.ButtonHoverBackgroundColor = Color.FromArgb(34, foreground.R, foreground.G, foreground.B);
             bar.ButtonPressedBackgroundColor = Color.FromArgb(56, foreground.R, foreground.G, foreground.B);
+            cache.LastTitleBarForeground = foreground;
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
     }

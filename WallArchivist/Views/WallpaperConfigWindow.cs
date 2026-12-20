@@ -43,6 +43,7 @@ internal sealed class WallpaperConfigWindow : Window
     private readonly DispatcherTimer _hoverTimer;
     private DispatcherTimer? _opacitySaveTimer;
     private SystemBackdrop? _backdrop;
+    private SecondaryThemeSignature? _lastThemeSignature;
 
     private WallpaperConfigPanel? _attachedPanel;
     private double _opacity = 0.78;
@@ -142,9 +143,6 @@ internal sealed class WallpaperConfigWindow : Window
         _root.Children.Add(_collapsedPill);
         Content = _root;
 
-        ApplyThemeSurface();
-        ThemeService.Active.ThemeChanged += OnThemeChanged;
-
         var prefs = _store.GetPreferences();
         _opacity = Math.Clamp(prefs.Opacity, 0.25, 1.0);
         _autoCollapse = prefs.AutoCollapse;
@@ -152,6 +150,9 @@ internal sealed class WallpaperConfigWindow : Window
         _presenter.IsAlwaysOnTop = _alwaysOnTop;
         RestoreInitialBounds(prefs);
         ApplyWindowAlpha(_opacity);
+
+        ApplyThemeSurface();
+        ThemeService.Active.ThemeChanged += OnThemeChanged;
 
         AppWindow.Changed += AppWindow_Changed;
         AppWindow.Closing += AppWindow_Closing;
@@ -261,8 +262,13 @@ internal sealed class WallpaperConfigWindow : Window
 
     private void ApplyThemeSurface()
     {
-        WindowMaterialHelper.Sync(this, _root, ref _backdrop);
         var theme = ThemeService.Active;
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme);
+        if (_lastThemeSignature == signature)
+            return;
+
+        _lastThemeSignature = signature;
+        WindowMaterialHelper.Sync(this, _root, ref _backdrop);
         bool light = theme.Mode == ElementTheme.Light;
         bool translucent = theme.Finish != WindowFinish.Solid && theme.Translucent;
         var canvas = theme.CanvasColor;

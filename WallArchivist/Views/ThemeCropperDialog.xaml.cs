@@ -87,7 +87,9 @@ public sealed partial class ThemeCropperDialog : Window
     private bool _drawArmed;
     private nint _owner;
     private bool _finished;
+    private bool _chromeReady;
     private SystemBackdrop? _backdrop;
+    private SecondaryThemeSignature? _lastThemeSignature;
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
@@ -101,7 +103,6 @@ public sealed partial class ThemeCropperDialog : Window
         _request = request;
         InitializeComponent();
         var themes = ThemeService.Active;
-        ApplyWindowMaterial(themes);
         themes.ThemeChanged += OnThemeChanged;
         Title = UiText.Get("调整主题取景");
         TitleText.Text = Title;
@@ -199,18 +200,15 @@ public sealed partial class ThemeCropperDialog : Window
         catch (Exception ex) when (ex is System.IO.IOException or ArgumentException or COMException) { }
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarArea);
-        var bar = AppWindow.TitleBar;
-        var ink = ThemeService.Brush("TextPrimaryBrush").Color;
-        bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
-        bar.ButtonForegroundColor = ink;
-        bar.ButtonHoverBackgroundColor = Color.FromArgb(34, ink.R, ink.G, ink.B);
-        bar.ButtonPressedBackgroundColor = Color.FromArgb(56, ink.R, ink.G, ink.B);
         // Owned by the main window so it stays above it; the owner is disabled while the cropper is open.
         _ = SetWindowLongPtr(WindowNative.GetWindowHandle(this), -8, _owner);
         WindowMaterialHelper.PositionSecondaryWindow(
             this, owner,
             preferredWidthDip: 1280, preferredHeightDip: 820,
             minWidthDip: 960, minHeightDip: 640);
+        // Attach SystemBackdrop only AFTER presenter, titlebar, owner HWND, and placement are finalized.
+        _chromeReady = true;
+        ApplyWindowMaterial(ThemeService.Active);
         EnableWindow(_owner, false);
         try
         {
@@ -251,22 +249,28 @@ public sealed partial class ThemeCropperDialog : Window
 
     private void OnThemeChanged(object? sender, EventArgs e)
     {
-        if (_finished) return;
+        if (_finished || !_chromeReady) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_finished) return;
+            if (_finished || !_chromeReady) return;
             var themes = ThemeService.Active;
-            ApplyWindowMaterial(themes);
+            if (!ApplyWindowMaterial(themes)) return;
             PaintMocks(themes);
         });
     }
 
-    private void ApplyWindowMaterial(ThemeService themes)
+    private bool ApplyWindowMaterial(ThemeService themes)
     {
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(themes);
+        if (_lastThemeSignature == signature)
+            return false;
+
+        _lastThemeSignature = signature;
         WindowMaterialHelper.Sync(this, Root, ref _backdrop);
         TargetSwitchCard.Background = WindowMaterialHelper.CreateCardBrush(themes, subtle: true);
         AutoChip.Background = WindowMaterialHelper.CreateCardBrush(themes, subtle: true);
         WindowMaterialHelper.ApplyTitleBarColors(this, ThemeService.Brush("TextPrimaryBrush").Color);
+        return true;
     }
 
     private void PaintMocks(ThemeService themes)

@@ -80,6 +80,7 @@ internal sealed partial class UsageStatsWindow : Window
     private bool _isLight;
     private bool _isVaultBusy;
     private SystemBackdrop? _backdrop;
+    private SecondaryThemeSignature? _lastThemeSignature;
 
     private UsageStatsTab _activeTab = UsageStatsTab.Overview;
     private UsageRankBy _rankBy = UsageRankBy.Composite;
@@ -293,6 +294,7 @@ internal sealed partial class UsageStatsWindow : Window
         _tabBarBorder = tabBar;
         _headerIcon = headerIcon;
 
+        SizeAndCenterWindow();
         ApplyTheme(ThemeService.Active);
         _root.SizeChanged += OnRootSizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
@@ -300,8 +302,6 @@ internal sealed partial class UsageStatsWindow : Window
 
         if (_options.UsageTracker is not null)
             _options.UsageTracker.Changed += OnTrackerChanged;
-
-        SizeAndCenterWindow();
 
         // Only runs while this dashboard window is open
         _liveRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
@@ -367,7 +367,7 @@ internal sealed partial class UsageStatsWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_isClosed) return;
-            ApplyTheme(ThemeService.Active);
+            if (!ApplyTheme(ThemeService.Active)) return;
             RenderActiveTab(keepScroll: true);
         });
     }
@@ -382,8 +382,13 @@ internal sealed partial class UsageStatsWindow : Window
         });
     }
 
-    private void ApplyTheme(ThemeService themes)
+    private bool ApplyTheme(ThemeService themes)
     {
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(themes);
+        if (_lastThemeSignature == signature)
+            return false;
+
+        _lastThemeSignature = signature;
         WindowMaterialHelper.Sync(this, _root, ref _backdrop);
         _isLight = themes.Mode == ElementTheme.Light;
         Color accent = GetThemeAccentColor(themes);
@@ -441,6 +446,7 @@ internal sealed partial class UsageStatsWindow : Window
         WindowMaterialHelper.ApplyTitleBarColors(this, _textPrimaryBrush.Color);
 
         UpdateTabStyles();
+        return true;
     }
 
     private static Color GetThemeAccentColor(ThemeService themes)

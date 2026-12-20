@@ -70,6 +70,7 @@ public sealed partial class RandomPickDeckWindow : Window
     private readonly SolidColorBrush _pillUnplayedBg = new(Color.FromArgb(205, 38, 128, 92));
     private readonly SolidColorBrush _pillWhiteFg = new(Colors.White);
     private SystemBackdrop? _backdrop;
+    private SecondaryThemeSignature? _lastThemeSignature;
     private SolidColorBrush _cardBrush = new(Color.FromArgb(30, 255, 255, 255));
     private SolidColorBrush _cardSubtleBrush = new(Color.FromArgb(18, 255, 255, 255));
     private CancellationTokenSource? _decodeCts;
@@ -180,12 +181,13 @@ public sealed partial class RandomPickDeckWindow : Window
         _scopeLabel = _options.ScopeLabel;
         _mainIsFiltered = _options.IsFiltered;
         _isFiltered = _options.IsFiltered;
-        WindowMaterialHelper.Sync(this, Root, ref _backdrop);
 
         var owner = App.Current.MainWindow;
         var ownerHwnd = WindowNative.GetWindowHandle(owner);
         var hwnd = WindowNative.GetWindowHandle(this);
 
+        // Finish presenter, icon, titlebar, owner HWND, and placement BEFORE attaching SystemBackdrop
+        // (done once in ApplyThemeResources) so DWM creates the acrylic surface once with zero black frames.
         var presenter = OverlappedPresenter.Create();
         presenter.IsMinimizable = true;
         presenter.IsMaximizable = true;
@@ -198,7 +200,6 @@ public sealed partial class RandomPickDeckWindow : Window
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarArea);
-        UpdateTitleBarCaptionColors();
 
         // Keep window owned by main window (non-modal so "Locate in main list" works immediately).
         _ = SetWindowLongPtr(hwnd, -8, ownerHwnd);
@@ -233,9 +234,14 @@ public sealed partial class RandomPickDeckWindow : Window
         AutomationProperties.SetName(UnplayedFirstToggle, UnplayedFirstLabel.Text);
     }
 
-    private void ApplyThemeResources()
+    private bool ApplyThemeResources()
     {
         var theme = ThemeService.Active;
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme);
+        if (_lastThemeSignature == signature)
+            return false;
+
+        _lastThemeSignature = signature;
         WindowMaterialHelper.Sync(this, Root, ref _backdrop);
         _cardBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: false);
         _cardSubtleBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: true);
@@ -246,6 +252,7 @@ public sealed partial class RandomPickDeckWindow : Window
         UpdateToggleStyles();
         UpdateScopeButtonVisual();
         if (_isPoolDrawerOpen) RefreshPoolDrawerContent();
+        return true;
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -254,7 +261,7 @@ public sealed partial class RandomPickDeckWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_isClosed) return;
-            ApplyThemeResources();
+            if (!ApplyThemeResources()) return;
             if (_currentPool.Count == 0) return;
             if (_isPkMode) RenderPk();
             else RenderDeck();

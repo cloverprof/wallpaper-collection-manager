@@ -180,18 +180,7 @@ public sealed partial class BilibiliHarvestWindow
 
         public UIElement GetElement(ElementFactoryGetArgs args)
         {
-            string templateId = args.Data switch
-            {
-                BilibiliCleanupHistoryEntry => "History",
-                BilibiliHarvestItem item => BilibiliCompareViewModel.ResolveCardTemplate(item) switch
-                {
-                    BilibiliCardTemplateKind.Ignored => "Ignored",
-                    BilibiliCardTemplateKind.Compilation => "Compilation",
-                    BilibiliCardTemplateKind.SourceOnly => "SourceOnly",
-                    _ => "Comparison"
-                },
-                _ => "Ignored"
-            };
+            string templateId = ResolveTemplateId(args.Data);
 
             if (!_pools.TryGetValue(templateId, out var pool))
             {
@@ -200,11 +189,9 @@ public sealed partial class BilibiliHarvestWindow
             }
 
             UIElement element;
-            bool reused = false;
             if (pool.Count > 0)
             {
                 element = pool.Pop();
-                reused = true;
             }
             else
             {
@@ -222,8 +209,6 @@ public sealed partial class BilibiliHarvestWindow
 
             var ctrl = (RowController)((FrameworkElement)element).Tag;
             _owner._realizedControllers.Add(ctrl);
-            if (reused)
-                _owner.ApplyBrushesToRow(ctrl);
 
             if (args.Data is BilibiliCleanupHistoryEntry historyEntry)
                 _owner.BindHistoryRow(ctrl, historyEntry);
@@ -276,12 +261,42 @@ public sealed partial class BilibiliHarvestWindow
         _rowFactory?.ClearPools();
     }
 
+    private static string ResolveTemplateId(object? data) => data switch
+    {
+        BilibiliCleanupHistoryEntry => "History",
+        BilibiliHarvestItem item => BilibiliCompareViewModel.ResolveCardTemplate(item) switch
+        {
+            BilibiliCardTemplateKind.Ignored => "Ignored",
+            BilibiliCardTemplateKind.Compilation => "Compilation",
+            BilibiliCardTemplateKind.SourceOnly => "SourceOnly",
+            _ => "Comparison"
+        },
+        _ => "Ignored"
+    };
+
+    private static string ResolveRowSyncKey(object? row) => row switch
+    {
+        BilibiliHarvestItem item => "item:" + item.Key,
+        BilibiliCleanupHistoryEntry entry => $"hist:{entry.Bvid}:{entry.TimestampUtc.Ticks}",
+        _ => ""
+    };
+
+    private void SetListVisibility(bool hasItems)
+    {
+        var emptyVis = hasItems ? Visibility.Collapsed : Visibility.Visible;
+        var listVis = hasItems ? Visibility.Visible : Visibility.Collapsed;
+        if (EmptyStatePanel.Visibility != emptyVis)
+            EmptyStatePanel.Visibility = emptyVis;
+        if (CardsScrollViewer.Visibility != listVis)
+            CardsScrollViewer.Visibility = listVis;
+    }
+
     private void ClearDisplayedRows()
     {
-        _activeRows.Clear();
+        if (_activeRows.Count > 0)
+            _activeRows.Clear();
         _displayedRowKeys.Clear();
-        EmptyStatePanel.Visibility = Visibility.Visible;
-        CardsScrollViewer.Visibility = Visibility.Collapsed;
+        SetListVisibility(hasItems: false);
     }
 
     // ─── Unified 8-Tab Bar (created once, updated incrementally) ─────────────
@@ -623,27 +638,23 @@ public sealed partial class BilibiliHarvestWindow
 
     // ─── Tab Rendering & Incremental Live Append ─────────────────────────────
 
-    private void RenderActiveTab()
+    private void RenderActiveTab(bool rebindRealized = false)
     {
-        _activeRows.Clear();
-        _displayedRowKeys.Clear();
-
         if (_activeTab == BilibiliTabKey.History)
         {
             var entries = _coordinator.HistoryStore.LoadEntries();
             _cachedHistoryCount = entries.Count;
             if (entries.Count == 0)
             {
-                CardsScrollViewer.Visibility = Visibility.Collapsed;
-                EmptyStatePanel.Visibility = Visibility.Visible;
+                if (_activeRows.Count > 0) _activeRows.Clear();
+                _displayedRowKeys.Clear();
+                SetListVisibility(hasItems: false);
                 EmptyStateTitle.Text = UiText.Get("暂无移出历史");
                 EmptyStateSubtitle.Text = UiText.Get("被移出「稍后再看」或收藏夹的视频会记录在这里，方便点击找回。");
                 return;
             }
-            EmptyStatePanel.Visibility = Visibility.Collapsed;
-            CardsScrollViewer.Visibility = Visibility.Visible;
-            foreach (var entry in entries)
-                _activeRows.Add(entry);
+
+            ReconcileActiveRows(entries, rebindRealized: false);
             return;
         }
 
@@ -651,8 +662,9 @@ public sealed partial class BilibiliHarvestWindow
         var items = _coordinator.Items.Where(i => i.Bucket == bucket).ToArray();
         if (items.Length == 0)
         {
-            CardsScrollViewer.Visibility = Visibility.Collapsed;
-            EmptyStatePanel.Visibility = Visibility.Visible;
+            if (_activeRows.Count > 0) _activeRows.Clear();
+            _displayedRowKeys.Clear();
+            SetListVisibility(hasItems: false);
             if (_isScanning)
             {
                 EmptyStateTitle.Text = UiText.Get("正在扫描…");
@@ -671,12 +683,98 @@ public sealed partial class BilibiliHarvestWindow
             return;
         }
 
-        EmptyStatePanel.Visibility = Visibility.Collapsed;
-        CardsScrollViewer.Visibility = Visibility.Visible;
-        foreach (var item in items)
+        ReconcileActiveRows(items, rebindRealized);
+    }
+
+    private void ReconcileActiveRows<T>(IReadOnlyList<T> targetItems, bool rebindRealized) where T : class
+    {
+        var currentKeys = new string[_activeRows.Count];
+        for (int i = 0; i < _activeRows.Count; i++)
+            currentKeys[i] = ResolveRowSyncKey(_activeRows[i]);
+
+        var targetKeys = new string[targetItems.Count];
+        for (int i = 0; i < targetItems.Count; i++)
+            targetKeys[i] = ResolveRowSyncKey(targetItems[i]);
+
+        var plan = RowListSyncPlanner.Plan(currentKeys, targetKeys, StringComparer.Ordinal);
+        SetListVisibility(hasItems: true);
+
+        switch (plan.Kind)
         {
-            if (_displayedRowKeys.Add(item.Key))
-                _activeRows.Add(item);
+            case RowListSyncKind.NoOp:
+                break;
+
+            case RowListSyncKind.AppendTail:
+                for (int i = plan.Index; i < targetItems.Count; i++)
+                {
+                    var row = targetItems[i];
+                    if (row is BilibiliHarvestItem item)
+                    {
+                        if (_displayedRowKeys.Add(item.Key))
+                            _activeRows.Add(item);
+                    }
+                    else
+                    {
+                        _activeRows.Add(row);
+                    }
+                }
+                break;
+
+            case RowListSyncKind.RemoveAt:
+                if (plan.Index >= 0 && plan.Index < _activeRows.Count)
+                {
+                    if (_activeRows[plan.Index] is BilibiliHarvestItem removed)
+                        _displayedRowKeys.Remove(removed.Key);
+                    _activeRows.RemoveAt(plan.Index);
+                }
+                break;
+
+            default:
+                _activeRows.Clear();
+                _displayedRowKeys.Clear();
+                foreach (var row in targetItems)
+                {
+                    if (row is BilibiliHarvestItem item)
+                    {
+                        if (_displayedRowKeys.Add(item.Key))
+                            _activeRows.Add(item);
+                    }
+                    else
+                    {
+                        _activeRows.Add(row);
+                    }
+                }
+                return;
+        }
+
+        if (rebindRealized)
+            RebindRealizedHarvestRows();
+    }
+
+    private void RebindRealizedHarvestRows()
+    {
+        List<int>? templateChangedIndices = null;
+        foreach (var ctrl in _realizedControllers.ToArray())
+        {
+            if (ctrl.BoundItem is not { } item) continue;
+            string expectedTemplate = ResolveTemplateId(item);
+            if (!string.Equals(ctrl.TemplateId, expectedTemplate, StringComparison.Ordinal))
+            {
+                int idx = _activeRows.IndexOf(item);
+                if (idx >= 0)
+                    (templateChangedIndices ??= []).Add(idx);
+                continue;
+            }
+            BindItemRow(ctrl, item);
+        }
+
+        if (templateChangedIndices is null) return;
+        foreach (int idx in templateChangedIndices)
+        {
+            if (idx < 0 || idx >= _activeRows.Count) continue;
+            var item = _activeRows[idx];
+            _activeRows.RemoveAt(idx);
+            _activeRows.Insert(idx, item);
         }
     }
 
@@ -694,11 +792,8 @@ public sealed partial class BilibiliHarvestWindow
             }
         }
 
-        if (appended > 0 && EmptyStatePanel.Visibility == Visibility.Visible)
-        {
-            EmptyStatePanel.Visibility = Visibility.Collapsed;
-            CardsScrollViewer.Visibility = Visibility.Visible;
-        }
+        if (appended > 0)
+            SetListVisibility(hasItems: true);
     }
 
     // ─── In-place Realized Row Updaters (zero full-list rebuild!) ─────────────
@@ -721,48 +816,6 @@ public sealed partial class BilibiliHarvestWindow
                 }
             }
         }
-    }
-
-    private void RefreshRealizedRowBrushes()
-    {
-        foreach (var ctrl in _realizedControllers)
-            ApplyBrushesToRow(ctrl);
-    }
-
-    private void ApplyBrushesToRow(RowController ctrl)
-    {
-        ctrl.RootBorder.Background = _cardBrush;
-        ctrl.RootBorder.BorderBrush = _borderHairlineBrush;
-        if (ctrl.BiliCover is not null)
-        {
-            ctrl.BiliCover.Frame.Background = _coverFallbackBrush;
-            if (ctrl.BiliCover.Placeholder is not null) ctrl.BiliCover.Placeholder.Foreground = _textSecondaryBrush;
-        }
-        if (ctrl.WsCover is not null)
-        {
-            ctrl.WsCover.Frame.Background = _coverFallbackBrush;
-            if (ctrl.WsCover.Placeholder is not null) ctrl.WsCover.Placeholder.Foreground = _textSecondaryBrush;
-        }
-        if (ctrl.SpecStripBorder is not null) ctrl.SpecStripBorder.Background = _specStripBrush;
-        if (ctrl.BiliSourceTag is not null) ctrl.BiliSourceTag.Foreground = _textSecondaryBrush;
-        if (ctrl.WsSourceTag is not null) ctrl.WsSourceTag.Foreground = _textSecondaryBrush;
-        if (ctrl.BiliTitleText is not null) ctrl.BiliTitleText.Foreground = _textPrimaryBrush;
-        if (ctrl.WsTitleText is not null) ctrl.WsTitleText.Foreground = _textPrimaryBrush;
-        if (ctrl.SpecTypeText is not null) ctrl.SpecTypeText.Foreground = _textPrimaryBrush;
-        if (ctrl.SpecSizeText is not null) ctrl.SpecSizeText.Foreground = _textPrimaryBrush;
-        if (ctrl.SpecResText is not null) ctrl.SpecResText.Foreground = _textPrimaryBrush;
-        if (ctrl.SpecRatingText is not null) ctrl.SpecRatingText.Foreground = _textPrimaryBrush;
-        if (ctrl.SpecBasisText is not null) ctrl.SpecBasisText.Foreground = _textPrimaryBrush;
-        if (ctrl.CandCounterText is not null) ctrl.CandCounterText.Foreground = _textSecondaryBrush;
-        if (ctrl.SelectionStatusHint is not null) ctrl.SelectionStatusHint.Foreground = _textPrimaryBrush;
-        if (ctrl.StatusLineText is not null) ctrl.StatusLineText.Foreground = _textSecondaryBrush;
-        if (ctrl.IgnoredBadgeText is not null) ctrl.IgnoredBadgeText.Foreground = _textSecondaryBrush;
-        if (ctrl.HistoryTimeText is not null) ctrl.HistoryTimeText.Foreground = _textSecondaryBrush;
-        if (ctrl.HistorySourceText is not null) ctrl.HistorySourceText.Foreground = _textSecondaryBrush;
-        if (ctrl.HistoryActionText is not null) ctrl.HistoryActionText.Foreground = _textPrimaryBrush;
-        if (ctrl.HistoryIdsText is not null) ctrl.HistoryIdsText.Foreground = _textSecondaryBrush;
-        if (ctrl.BoundItem is not null && ctrl.SpecBasisDot is not null)
-            UpdateSpecStripVisuals(ctrl, ctrl.BoundItem, GetActiveCandidateIndex(ctrl.BoundItem));
     }
 
     private void RefreshRealizedRowSelections()
@@ -2341,7 +2394,7 @@ public sealed partial class BilibiliHarvestWindow
             var summary = _coordinator.BuildSummary(isDryRunOverride: true);
             _lastSummary = summary;
             UpdateTabCounts(summary);
-            RenderActiveTab();
+            RenderActiveTab(rebindRealized: true);
             UpdateFooterSummary(summary);
         }
         catch (OperationCanceledException) when (_windowCts.IsCancellationRequested || _isClosed) { }
