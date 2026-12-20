@@ -119,9 +119,6 @@ namespace WallArchivist
             {
                 _desktopFxPaused = false;
                 _fxCoordinator.Start();
-                // Trigger immediate re-publish for all active monitors (Stop cleared _lastPublishedByMonitor).
-                _fxCoordinator.SetLivePreview(0, WallpaperFxProfile.CreateDefault());
-                _fxCoordinator.ClearLivePreview(0);
             }
             else
             {
@@ -492,6 +489,20 @@ namespace WallArchivist
                 return;
             }
 
+            var hostPage = (window?.Content as Frame)?.Content as MainPage;
+            bool hasOpenDialog = (hostPage?.IsContentDialogOpen == true)
+                || Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot)
+                    .Any(p => p.IsOpen && p.Child is ContentDialog);
+            if (hasOpenDialog)
+            {
+                try { window?.Activate(); }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+                hostPage?.ShowToastNotification(
+                    UiText.Get("关闭窗口时"),
+                    UiText.Get("请先关闭当前弹窗，再关闭主窗口。"));
+                return;
+            }
+
             _closePromptOpen = true;
             try
             {
@@ -560,8 +571,10 @@ namespace WallArchivist
                     dialog.Resources["ContentDialogPadding"] = new Thickness(12);
                 }
 
-                var result = await dialog.ShowAsync();
-                if (_cleanedUp || _exiting) return;
+                ContentDialogResult? result = hostPage is not null
+                    ? await hostPage.TryShowContentDialogAsync(dialog)
+                    : await dialog.ShowAsync();
+                if (_cleanedUp || _exiting || result is null) return;
 
                 if (result == ContentDialogResult.Primary)
                 {
@@ -853,6 +866,9 @@ namespace WallArchivist
                     page.StopFollowingWallpaper();
                     page.ShutdownWallpaperConfigWindow();
                     page.ShutdownRandomDeckWindow();
+                    page.ShutdownBilibiliHarvestWindow();
+                    page.ShutdownHdExportWindow();
+                    page.ShutdownStatsAndVaultWindow();
                 }
             });
             SafeTeardown("WindowChrome.Reset", () =>

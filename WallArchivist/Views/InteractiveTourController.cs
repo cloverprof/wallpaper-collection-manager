@@ -1114,7 +1114,10 @@ internal sealed class InteractiveTourController : IDisposable
         TourPlacementSide calloutSide,
         double arrowCenter)
     {
-        double r = Math.Clamp(radius, 0, Math.Min(w, h) * 0.5);
+        double safeW = double.IsFinite(w) && w > 0 ? w : 1;
+        double safeH = double.IsFinite(h) && h > 0 ? h : 1;
+        double maxR = Math.Max(0, Math.Min(safeW, safeH) * 0.5);
+        double r = double.IsFinite(radius) ? Math.Clamp(radius, 0, maxR) : 0;
         double halfBase = TourSpotlightMath.ArrowBaseWidth * 0.5; // 9 DIP
         double arrowH = TourSpotlightMath.ArrowHeight;             // 9 DIP
         const double tipOffset = 1.6;                              // ~2 DIP smooth tip radius
@@ -1127,10 +1130,15 @@ internal sealed class InteractiveTourController : IDisposable
             IsFilled = true
         };
 
+        double minAx = r + halfBase + 2;
+        double maxAx = safeW - r - halfBase - 2;
+        double minAy = r + halfBase + 2;
+        double maxAy = safeH - r - halfBase - 2;
+
         // Top edge (arrow points UP when card is BELOW target)
-        if (hasArrow && calloutSide == TourPlacementSide.Bottom)
+        if (hasArrow && calloutSide == TourPlacementSide.Bottom && maxAx >= minAx)
         {
-            double ax = Math.Clamp(arrowCenter, r + halfBase + 2, w - r - halfBase - 2);
+            double ax = double.IsFinite(arrowCenter) ? Math.Clamp(arrowCenter, minAx, maxAx) : (minAx + maxAx) * 0.5;
             figure.Segments.Add(new LineSegment { Point = new Point(ax - halfBase, 0) });
             figure.Segments.Add(new LineSegment { Point = new Point(ax - tipOffset, -arrowH + tipOffset) });
             figure.Segments.Add(new QuadraticBezierSegment
@@ -1140,45 +1148,45 @@ internal sealed class InteractiveTourController : IDisposable
             });
             figure.Segments.Add(new LineSegment { Point = new Point(ax + halfBase, 0) });
         }
-        figure.Segments.Add(new LineSegment { Point = new Point(w - r, 0) });
-        figure.Segments.Add(new ArcSegment { Point = new Point(w, r), Size = arcSize, SweepDirection = SweepDirection.Clockwise });
+        figure.Segments.Add(new LineSegment { Point = new Point(safeW - r, 0) });
+        figure.Segments.Add(new ArcSegment { Point = new Point(safeW, r), Size = arcSize, SweepDirection = SweepDirection.Clockwise });
 
         // Right edge (arrow points RIGHT when card is LEFT of target)
-        if (hasArrow && calloutSide == TourPlacementSide.Left)
+        if (hasArrow && calloutSide == TourPlacementSide.Left && maxAy >= minAy)
         {
-            double ay = Math.Clamp(arrowCenter, r + halfBase + 2, h - r - halfBase - 2);
-            figure.Segments.Add(new LineSegment { Point = new Point(w, ay - halfBase) });
-            figure.Segments.Add(new LineSegment { Point = new Point(w + arrowH - tipOffset, ay - tipOffset) });
+            double ay = double.IsFinite(arrowCenter) ? Math.Clamp(arrowCenter, minAy, maxAy) : (minAy + maxAy) * 0.5;
+            figure.Segments.Add(new LineSegment { Point = new Point(safeW, ay - halfBase) });
+            figure.Segments.Add(new LineSegment { Point = new Point(safeW + arrowH - tipOffset, ay - tipOffset) });
             figure.Segments.Add(new QuadraticBezierSegment
             {
-                Point1 = new Point(w + arrowH, ay),
-                Point2 = new Point(w + arrowH - tipOffset, ay + tipOffset)
+                Point1 = new Point(safeW + arrowH, ay),
+                Point2 = new Point(safeW + arrowH - tipOffset, ay + tipOffset)
             });
-            figure.Segments.Add(new LineSegment { Point = new Point(w, ay + halfBase) });
+            figure.Segments.Add(new LineSegment { Point = new Point(safeW, ay + halfBase) });
         }
-        figure.Segments.Add(new LineSegment { Point = new Point(w, h - r) });
-        figure.Segments.Add(new ArcSegment { Point = new Point(w - r, h), Size = arcSize, SweepDirection = SweepDirection.Clockwise });
+        figure.Segments.Add(new LineSegment { Point = new Point(safeW, safeH - r) });
+        figure.Segments.Add(new ArcSegment { Point = new Point(safeW - r, safeH), Size = arcSize, SweepDirection = SweepDirection.Clockwise });
 
         // Bottom edge (arrow points DOWN when card is ABOVE target)
-        if (hasArrow && calloutSide == TourPlacementSide.Top)
+        if (hasArrow && calloutSide == TourPlacementSide.Top && maxAx >= minAx)
         {
-            double ax = Math.Clamp(arrowCenter, r + halfBase + 2, w - r - halfBase - 2);
-            figure.Segments.Add(new LineSegment { Point = new Point(ax + halfBase, h) });
-            figure.Segments.Add(new LineSegment { Point = new Point(ax + tipOffset, h + arrowH - tipOffset) });
+            double ax = double.IsFinite(arrowCenter) ? Math.Clamp(arrowCenter, minAx, maxAx) : (minAx + maxAx) * 0.5;
+            figure.Segments.Add(new LineSegment { Point = new Point(ax + halfBase, safeH) });
+            figure.Segments.Add(new LineSegment { Point = new Point(ax + tipOffset, safeH + arrowH - tipOffset) });
             figure.Segments.Add(new QuadraticBezierSegment
             {
-                Point1 = new Point(ax, h + arrowH),
-                Point2 = new Point(ax - tipOffset, h + arrowH - tipOffset)
+                Point1 = new Point(ax, safeH + arrowH),
+                Point2 = new Point(ax - tipOffset, safeH + arrowH - tipOffset)
             });
-            figure.Segments.Add(new LineSegment { Point = new Point(ax - halfBase, h) });
+            figure.Segments.Add(new LineSegment { Point = new Point(ax - halfBase, safeH) });
         }
-        figure.Segments.Add(new LineSegment { Point = new Point(r, h) });
-        figure.Segments.Add(new ArcSegment { Point = new Point(0, h - r), Size = arcSize, SweepDirection = SweepDirection.Clockwise });
+        figure.Segments.Add(new LineSegment { Point = new Point(r, safeH) });
+        figure.Segments.Add(new ArcSegment { Point = new Point(0, safeH - r), Size = arcSize, SweepDirection = SweepDirection.Clockwise });
 
         // Left edge (arrow points LEFT when card is RIGHT of target)
-        if (hasArrow && calloutSide == TourPlacementSide.Right)
+        if (hasArrow && calloutSide == TourPlacementSide.Right && maxAy >= minAy)
         {
-            double ay = Math.Clamp(arrowCenter, r + halfBase + 2, h - r - halfBase - 2);
+            double ay = double.IsFinite(arrowCenter) ? Math.Clamp(arrowCenter, minAy, maxAy) : (minAy + maxAy) * 0.5;
             figure.Segments.Add(new LineSegment { Point = new Point(0, ay + halfBase) });
             figure.Segments.Add(new LineSegment { Point = new Point(-arrowH + tipOffset, ay + tipOffset) });
             figure.Segments.Add(new QuadraticBezierSegment
@@ -1198,7 +1206,8 @@ internal sealed class InteractiveTourController : IDisposable
 
     private static PathGeometry CreateRoundedRectGeometry(double x, double y, double width, double height, double radius)
     {
-        double r = Math.Clamp(radius, 0, Math.Min(width, height) * 0.5);
+        double maxR = Math.Max(0, Math.Min(width, height) * 0.5);
+        double r = double.IsFinite(radius) ? Math.Clamp(radius, 0, maxR) : 0;
         var figure = new PathFigure
         {
             StartPoint = new Point(x + r, y),

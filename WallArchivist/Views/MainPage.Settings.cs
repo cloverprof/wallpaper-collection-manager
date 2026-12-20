@@ -73,7 +73,7 @@ public sealed partial class MainPage
 
         var helpSub = new MenuFlyoutSubItem { Text = UiText.Get("帮助与指南"), Icon = new FontIcon { Glyph = "\uE897" } };
         var guideItem = new MenuFlyoutItem { Text = UiText.Get("新手引导与功能指南…"), Icon = new FontIcon { Glyph = "\uE734" } };
-        ToolTipService.SetToolTip(guideItem, UiText.Get("随时打开分模块功能指南，可自由选章节查看或跳过。"));
+        ToolTipService.SetToolTip(guideItem, UiText.Get("重新运行主界面 5 步交互式功能导览，可随时跳过。"));
         guideItem.Click += OnboardingGuide_Click;
         helpSub.Items.Add(guideItem);
 
@@ -156,7 +156,7 @@ public sealed partial class MainPage
 
     private async Task ShowAboutDialogAsync()
     {
-        if (_showingAboutDialog || XamlRoot is null) return;
+        if (_showingAboutDialog || IsContentDialogOpen || XamlRoot is null) return;
         _showingAboutDialog = true;
         bool openUpdaterAfterClose = false;
         bool autoCheckUpdates = false;
@@ -236,7 +236,7 @@ public sealed partial class MainPage
             infoStack.Children.Add(titleRow);
             infoStack.Children.Add(new TextBlock
             {
-                Text = UiText.Get("Wallpaper Engine 智能壁纸整理与桌面视觉工具。"),
+                Text = UiText.Get("Wallpaper Engine 壁纸整理与桌面视觉工具。"),
                 FontSize = 13,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = ThemeService.Brush("TextPrimaryBrush")
@@ -359,7 +359,7 @@ public sealed partial class MainPage
                 }
             };
 
-            await dialog.ShowAsync();
+            await TryShowContentDialogAsync(dialog);
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {

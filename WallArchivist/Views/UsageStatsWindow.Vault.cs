@@ -134,7 +134,7 @@ internal sealed partial class UsageStatsWindow
 
         string latestInfo = latest is not null
             ? UiText.Format($"最新快照：{latest.LastWriteUtc.ToLocalTime():yyyy-MM-dd HH:mm} · {UsageStatsFormatters.FormatBytes(latest.SizeBytes)} · 保留 {snapshots.Count} 份快照")
-            : UiText.Get("尚未生成自动快照，点击「立即备份」即可马上创建。");
+            : UiText.Get("尚未生成自动快照，点击「立即备份」即可创建。");
         body.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(8),
@@ -153,7 +153,7 @@ internal sealed partial class UsageStatsWindow
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var backupNowBtn = CreateActionButton("\uE74E", UiText.Get("立即备份"), primary: true, enabled: !_isVaultBusy);
-        backupNowBtn.Click += async (_, _) => await RunAutoBackupNowAsync(vault, prefs);
+        backupNowBtn.Click += (_, _) => RunVaultAsync(() => RunAutoBackupNowAsync(vault, prefs));
         actions.Children.Add(backupNowBtn);
 
         var openDirBtn = CreateActionButton("\uE8B7", UiText.Get("打开备份目录"), primary: false, enabled: true);
@@ -163,7 +163,7 @@ internal sealed partial class UsageStatsWindow
         if (latest is not null)
         {
             var restoreLatestBtn = CreateActionButton("\uE777", UiText.Get("预览恢复最新快照"), primary: false, enabled: !_isVaultBusy);
-            restoreLatestBtn.Click += async (_, _) => await InspectPackageForPreviewAsync(vault, latest.FilePath);
+            restoreLatestBtn.Click += (_, _) => RunVaultAsync(() => InspectPackageForPreviewAsync(vault, latest.FilePath));
             actions.Children.Add(restoreLatestBtn);
         }
 
@@ -201,11 +201,11 @@ internal sealed partial class UsageStatsWindow
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var exportBtn = CreateActionButton("\uEDE1", UiText.Get("导出备份包…"), primary: true, enabled: !_isVaultBusy);
-        exportBtn.Click += async (_, _) => await ExportMigrationPackageAsync(vault);
+        exportBtn.Click += (_, _) => RunVaultAsync(() => ExportMigrationPackageAsync(vault));
         actions.Children.Add(exportBtn);
 
         var importBtn = CreateActionButton("\uE8B5", UiText.Get("导入 / 迁移包…"), primary: false, enabled: !_isVaultBusy);
-        importBtn.Click += async (_, _) => await PickAndInspectImportPackageAsync(vault);
+        importBtn.Click += (_, _) => RunVaultAsync(() => PickAndInspectImportPackageAsync(vault));
         actions.Children.Add(importBtn);
 
         body.Children.Add(actions);
@@ -296,7 +296,7 @@ internal sealed partial class UsageStatsWindow
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var confirmBtn = CreateActionButton("\uE73E", UiText.Get("确认导入并刷新"), primary: true, enabled: !_isVaultBusy);
-        confirmBtn.Click += async (_, _) => await ConfirmImportPackageAsync(vault, inspection, _pendingImportMode);
+        confirmBtn.Click += (_, _) => RunVaultAsync(() => ConfirmImportPackageAsync(vault, inspection, _pendingImportMode));
         actions.Children.Add(confirmBtn);
 
         var cancelBtn = CreateActionButton("\uE711", UiText.Get("取消"), primary: false, enabled: !_isVaultBusy);
@@ -357,13 +357,13 @@ internal sealed partial class UsageStatsWindow
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var pickBtn = CreateActionButton("\uE8DA", UiText.Get("选择同步目录…"), primary: !hasFolder, enabled: !_isVaultBusy);
-        pickBtn.Click += async (_, _) => await PickExternalSyncFolderAsync(vault);
+        pickBtn.Click += (_, _) => RunVaultAsync(() => PickExternalSyncFolderAsync(vault));
         actions.Children.Add(pickBtn);
 
         if (hasFolder)
         {
             var syncBtn = CreateActionButton("\uE895", UiText.Get("立即同步"), primary: true, enabled: !_isVaultBusy);
-            syncBtn.Click += async (_, _) => await SyncExternalFolderNowAsync(vault, prefs.ExtraBackupFolder);
+            syncBtn.Click += (_, _) => RunVaultAsync(() => SyncExternalFolderNowAsync(vault, prefs.ExtraBackupFolder));
             actions.Children.Add(syncBtn);
 
             var openBtn = CreateActionButton("\uE8B7", UiText.Get("打开目录"), primary: false, enabled: true);
@@ -413,13 +413,30 @@ internal sealed partial class UsageStatsWindow
             });
             var previewBtn = CreateActionButton("\uE777", UiText.Get("预览恢复"), primary: false, enabled: !_isVaultBusy);
             var path = snap.FilePath;
-            previewBtn.Click += async (_, _) => await InspectPackageForPreviewAsync(vault, path);
+            previewBtn.Click += (_, _) => RunVaultAsync(() => InspectPackageForPreviewAsync(vault, path));
             Grid.SetColumn(previewBtn, 1);
             row.Children.Add(previewBtn);
             body.Children.Add(row);
         }
 
         return CreateCard(body, subtle: true);
+    }
+
+    private async void RunVaultAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Debug.WriteLine($"UsageStatsWindow Vault action failed: {ex.Message}");
+            if (!_isClosed)
+            {
+                SetVaultStatus(ex.Message, isError: true);
+                RenderActiveTab(keepScroll: true);
+            }
+        }
     }
 
     private Button CreateActionButton(string glyph, string label, bool primary, bool enabled) => new()

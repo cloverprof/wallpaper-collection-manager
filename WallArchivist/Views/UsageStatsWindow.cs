@@ -337,11 +337,7 @@ internal sealed partial class UsageStatsWindow : Window
 
         // Only runs while this dashboard window is open
         _liveRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        _liveRefreshTimer.Tick += (_, _) =>
-        {
-            if (_isClosed || _activeTab == UsageStatsTab.Vault) return;
-            RefreshAndRender(keepScroll: true);
-        };
+        _liveRefreshTimer.Tick += OnLiveRefreshTimerTick;
         _liveRefreshTimer.Start();
 
         RefreshAndRender();
@@ -899,11 +895,18 @@ internal sealed partial class UsageStatsWindow : Window
             preferredWidthDip: DefaultWidthDip, preferredHeightDip: DefaultHeightDip,
             minWidthDip: MinWidthDip, minHeightDip: MinHeightDip);
 
+    private void OnLiveRefreshTimerTick(object? sender, object e)
+    {
+        if (_isClosed || _activeTab == UsageStatsTab.Vault) return;
+        RefreshAndRender(keepScroll: true);
+    }
+
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         if (_isClosed) return;
         _isClosed = true;
         _liveRefreshTimer.Stop();
+        _liveRefreshTimer.Tick -= OnLiveRefreshTimerTick;
         _root.Loaded -= OnRootLoaded;
         _root.SizeChanged -= OnRootSizeChanged;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
@@ -917,5 +920,8 @@ internal sealed partial class UsageStatsWindow : Window
         _kpiCards = null;
         _kpiTwoByTwo = null;
         _contentHost.Children.Clear();
+        try { SystemBackdrop = null; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        _backdrop = null;
     }
 }

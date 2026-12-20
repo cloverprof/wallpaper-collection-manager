@@ -10,7 +10,14 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
-    private async void EditIcon_Click(object sender, RoutedEventArgs e) => await EditAppearanceAsync(showIcon: true);
+    private async void EditIcon_Click(object sender, RoutedEventArgs e)
+    {
+        try { await EditAppearanceAsync(showIcon: true); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"EditIcon_Click error: {ex.Message}");
+        }
+    }
 
     private sealed partial class AppearanceEditor
     {
@@ -75,11 +82,20 @@ public sealed partial class MainPage
 
         private async void OpenIconPage()
         {
-            if (_iconPage.Children.Count > 0) return;
-            var pick = new Button { Content = UiText.Get("导入图标…"), HorizontalAlignment = HorizontalAlignment.Stretch };
-            var restore = new Button { Content = UiText.Get("恢复默认图标"), HorizontalAlignment = HorizontalAlignment.Stretch };
-            _iconPage.Children.Add(Row(pick, restore));
-            pick.Click += async (_, _) => await ImportIconAsync(null);
+            try
+            {
+                if (_iconPage.Children.Count > 0) return;
+                var pick = new Button { Content = UiText.Get("导入图标…"), HorizontalAlignment = HorizontalAlignment.Stretch };
+                var restore = new Button { Content = UiText.Get("恢复默认图标"), HorizontalAlignment = HorizontalAlignment.Stretch };
+                _iconPage.Children.Add(Row(pick, restore));
+                pick.Click += async (_, _) =>
+                {
+                    try { await ImportIconAsync(null); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"ImportIconAsync click failed: {ex.Message}");
+                    }
+                };
             restore.Click += (_, _) =>
             {
                 _image = null;
@@ -151,8 +167,13 @@ public sealed partial class MainPage
             _iconPage.Children.Add(samples);
             _iconPage.Children.Add(new TextBlock { Text = UiText.Get("支持 PNG、JPG、WebP 和 ICO。保存后更新左上角、运行中的任务栏和系统托盘。"),
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = ThemeService.Brush("TextSecondaryBrush") });
-            ShowIcon(new BitmapImage(new Uri(App.BrandImagePath)), null, false);
-            if (Current.Icon is { } current) await ImportIconAsync(current);
+                ShowIcon(new BitmapImage(new Uri(App.BrandImagePath)), null, false);
+                if (Current.Icon is { } current) await ImportIconAsync(current);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"OpenIconPage failed: {ex.Message}");
+            }
         }
 
         private async Task ImportIconAsync(IconCrop? saved)

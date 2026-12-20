@@ -41,16 +41,7 @@ public sealed partial class MainPage
                     wallpaperService?.SwitchWallpaper(path, monitorIndex);
             },
             LocateWallpaper: LocateWallpaperInGallery,
-            ReloadAfterVaultImportAsync: async () =>
-            {
-                await ViewModel.ReloadAfterVaultImportAsync();
-                _wallpaperSetsView?.ReloadFromDisk();
-                _folderPath.RestoreGroupings(ViewModel.ClassificationFolderGroupings);
-                GoToClassificationFolder(0);
-                RefreshPinnedSavedViews(force: true);
-                ApplyThemeResources();
-                UpdateUI();
-            },
+            ReloadAfterVaultImportAsync: ApplyReloadAfterVaultImportAsync,
             UsageTracker: usageTracker,
             DataVault: dataVault,
             OwnerWindow: App.Current.MainWindow,
@@ -66,7 +57,7 @@ public sealed partial class MainPage
         window.Activate();
     }
 
-    private void ShutdownStatsAndVaultWindow()
+    internal void ShutdownStatsAndVaultWindow()
     {
         var window = _usageStatsWindow;
         _usageStatsWindow = null;
@@ -74,6 +65,29 @@ public sealed partial class MainPage
         {
             try { window.Close(); } catch { }
         }
+    }
+
+    private async Task ApplyReloadAfterVaultImportAsync()
+    {
+        await ViewModel.ReloadAfterVaultImportAsync();
+        _wallpaperSetsView?.ReloadFromDisk();
+        var restoredSession = _sessionStateStore?.Load();
+        if (restoredSession is not null)
+        {
+            if (WallpaperSetsToggle.IsChecked == true && restoredSession.ActiveSection != SessionWorkspaceSection.WallpaperSets)
+                SetWallpaperSetsOpen(false);
+            RestoreSessionAfterLibraryLoad();
+        }
+        else
+        {
+            _folderPath.RestoreGroupings(ViewModel.ClassificationFolderGroupings);
+            GoToClassificationFolder(0);
+            UpdateUI();
+        }
+        RefreshPinnedSavedViews(force: true);
+        ApplyThemeResources();
+        if (_wallpaperConfigOpen && _wallpaperConfigPanel is { CurrentWallpaper: { } activeWp })
+            _ = _wallpaperConfigPanel.LoadWallpaperAsync(activeWp);
     }
 
     private void LocateWallpaperInGallery(WallpaperInfo wallpaper)
@@ -158,7 +172,14 @@ public sealed partial class MainPage
         {
             Content = UiText.Get("恢复数据")
         };
-        restoreBtn.Click += async (_, _) => await ConfirmAndRestoreRecoverableBackupAsync(vault, recoverable);
+        restoreBtn.Click += async (_, _) =>
+        {
+            try { await ConfirmAndRestoreRecoverableBackupAsync(vault, recoverable); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Vault recovery click failed: {ex.Message}");
+            }
+        };
 
         var infoBar = new InfoBar
         {
@@ -184,7 +205,7 @@ public sealed partial class MainPage
 
     private async Task ConfirmAndRestoreRecoverableBackupAsync(PersonalDataVaultService vault, RecoverableBackupInfo recoverable)
     {
-        if (XamlRoot is null || _editingClassification || _batchOperationRunning) return;
+        if (XamlRoot is null || _editingClassification || _batchOperationRunning || IsContentDialogOpen) return;
         _editingClassification = true;
         try
         {
@@ -202,31 +223,17 @@ public sealed partial class MainPage
                 DefaultButton = ContentDialogButton.Primary
             };
             FitBatchDialog(dialog);
-            ContentDialogResult choice;
-            try
-            {
-                choice = await dialog.ShowAsync();
-            }
-            catch (COMException ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Could not open vault recovery dialog: {ex.Message}");
-                return;
-            }
+            var choice = await TryShowContentDialogAsync(dialog);
             if (choice != ContentDialogResult.Primary)
                 return;
 
             var usageTracker = App.Current.Services.GetService(typeof(WallpaperUsageTracker)) as WallpaperUsageTracker;
             usageTracker?.Flush();
+            _sessionStateStore?.Flush();
             await Task.Run(() => vault.ImportBackupPackage(
                 recoverable.BackupPath, LocalDataPaths.ProfileDirectory, VaultImportMode.Replace));
 
-            await ViewModel.ReloadAfterVaultImportAsync();
-            _wallpaperSetsView?.ReloadFromDisk();
-            _folderPath.RestoreGroupings(ViewModel.ClassificationFolderGroupings);
-            GoToClassificationFolder(0);
-            RefreshPinnedSavedViews(force: true);
-            ApplyThemeResources();
-            UpdateUI();
+            await ApplyReloadAfterVaultImportAsync();
 
             if (_vaultRecoveryBanner is { } bar)
             {

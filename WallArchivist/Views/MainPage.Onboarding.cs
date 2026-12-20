@@ -14,6 +14,26 @@ public sealed partial class MainPage
     private string _firstRunFullText = "";
     private string _firstRunShortText = "";
 
+    internal void DismissActiveTour()
+    {
+        if (_mainTourController?.IsActive == true)
+            _mainTourController.Skip();
+    }
+
+    private void DisposeMainTourOnUnload()
+    {
+        if (_mainTourController is not null)
+        {
+            try { _mainTourController.Dispose(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Main tour dispose skipped: {ex.Message}");
+            }
+            _mainTourController = null;
+        }
+        _onboardingDialogOpen = false;
+    }
+
     private bool IsFirstRunWelcomeBannerVisible() =>
         _firstRunBannerActive && FirstRunWelcomeBanner is { Visibility: Visibility.Visible };
 
@@ -294,7 +314,7 @@ public sealed partial class MainPage
             new(
                 Id: "appearance-config",
                 Title: UiText.Get("主题外观与壁纸配置"),
-                Body: UiText.Get("右上角切换壁纸主题、玻璃透明与文字可读性；左侧“壁纸配置”可直接微调 16:10 构图与滤镜。"),
+                Body: UiText.Get("右上角切换壁纸主题、玻璃透明与文字可读性；左侧“壁纸配置”可直接微调构图与滤镜。"),
                 ResolveTarget: () => FirstVisibleElement(AppearanceButton, WallpaperConfigButton),
                 PreferredPlacement: TourPlacementSide.Bottom,
                 OnBeforeEnter: EnsureWorkspaceClear,
