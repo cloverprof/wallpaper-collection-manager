@@ -1633,13 +1633,14 @@ public sealed partial class BilibiliHarvestWindow : Window
         }
         finally
         {
-            if (ReferenceEquals(_compilationQueueCts, localCts))
+            bool isCurrent = ReferenceEquals(_compilationQueueCts, localCts);
+            if (isCurrent)
             {
                 _compilationQueueCts = null;
+                _isCompilationQueueRunning = false;
                 try { localCts.Dispose(); } catch (ObjectDisposedException) { }
             }
-            _isCompilationQueueRunning = false;
-            if (!_isClosed && !ct.IsCancellationRequested && epoch == _scanEpoch)
+            if (isCurrent && !_isClosed && !ct.IsCancellationRequested && epoch == _scanEpoch)
             {
                 RefreshRealizedCompilationRows();
                 if (_compilationQueue.PendingCount > 0)
