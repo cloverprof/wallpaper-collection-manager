@@ -302,7 +302,7 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
         PointerWheelChanged += OnCanvasPointerWheelChanged;
         DoubleTapped += OnCanvasDoubleTapped;
 
-        ToolTipService.SetToolTip(this, UiText.Get("拖拽调整壁纸位置 · 滚轮缩放 · 双击满屏居中 · 按住 Alt 暂时关闭磁吸"));
+        ToolTipService.SetToolTip(this, UiText.Get("拖拽调整壁纸位置 · Ctrl + 滚轮缩放 · 双击满屏居中 · 按住 Alt 暂时关闭磁吸"));
 
         ApplyThemeBrushes();
         ThemeService.Active.ThemeChanged += OnThemeChanged;
@@ -747,13 +747,16 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
 
     private void OnCanvasPointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
+        // Require Ctrl for wheel zoom so plain mouse wheel scrolls the outer ScrollViewer cleanly.
+        bool ctrl = e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control);
+        if (!ctrl) return;
+
         var pt = e.GetCurrentPoint(_stageCanvas);
         int delta = pt.Properties.MouseWheelDelta;
         if (delta == 0) return;
 
         bool shift = e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift);
-        bool ctrl = e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control);
-        double step = ctrl ? 5.0 : shift ? 0.5 : 2.0;
+        double step = shift ? 0.5 : 2.5;
         double dz = (delta / 120.0) * step;
 
         _state = WallpaperFramingMath.NudgeZoom(_monitor, _wallpaperAspect, _state, dz);

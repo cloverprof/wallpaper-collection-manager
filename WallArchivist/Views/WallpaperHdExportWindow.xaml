@@ -270,13 +270,23 @@
                     <Grid>
                         <Image x:Name="PreviewImage" Stretch="Uniform"
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <StackPanel x:Name="PreviewEmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                    Spacing="8">
-                            <FontIcon Glyph="&#xEB9F;" FontSize="32" HorizontalAlignment="Center"
-                                      Foreground="{StaticResource TextSecondaryBrush}" Opacity="0.6" />
-                            <TextBlock x:Name="PreviewEmptyText" FontSize="12.5" HorizontalAlignment="Center"
-                                       TextAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                        </StackPanel>
+                        <Button x:Name="PreviewEmptyCaptureButton"
+                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                Background="Transparent" BorderThickness="0" CornerRadius="8"
+                                Click="PreviewEmptyCaptureButton_Click">
+                            <StackPanel x:Name="PreviewEmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Spacing="8">
+                                <FontIcon Glyph="&#xEB9F;" FontSize="32" HorizontalAlignment="Center"
+                                          Foreground="{StaticResource TextSecondaryBrush}" Opacity="0.6" />
+                                <TextBlock x:Name="PreviewEmptyText" FontSize="12.5" HorizontalAlignment="Center"
+                                           TextAlignment="Center" TextWrapping="Wrap" MaxWidth="320"
+                                           Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="PreviewEmptyHintText" FontSize="12" HorizontalAlignment="Center"
+                                           TextAlignment="Center" Visibility="Collapsed"
+                                           Foreground="{StaticResource PrimaryBrush}" />
+                            </StackPanel>
+                        </Button>
                         <Border x:Name="PreviewMetaPill" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                 Padding="8,3" CornerRadius="6" BorderThickness="1" Visibility="Collapsed">
                             <TextBlock x:Name="PreviewMetaText" FontSize="12"
@@ -285,7 +295,8 @@
                     </Grid>
                 </Border>
 
-                <Border x:Name="ExportActionBar" Grid.Row="1" CornerRadius="11" BorderThickness="1" Padding="12,9">
+                <Border x:Name="ExportActionBar" Grid.Row="1" CornerRadius="11" BorderThickness="1" Padding="12,9"
+                        SizeChanged="ExportActionBar_SizeChanged">
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />

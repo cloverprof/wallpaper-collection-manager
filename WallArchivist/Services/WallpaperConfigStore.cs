@@ -22,8 +22,8 @@ internal enum WallpaperConfigDisplayMode
 internal sealed class WallpaperConfigWindowPreferences
 {
     public WallpaperConfigDisplayMode DisplayMode { get; set; } = WallpaperConfigDisplayMode.Floating;
-    public double Opacity { get; set; } = 0.78;
-    public bool AutoCollapse { get; set; } = true;
+    public double Opacity { get; set; } = 1.0;
+    public bool AutoCollapse { get; set; } = false;
     public bool AlwaysOnTop { get; set; } = true;
     public bool FollowSelection { get; set; } = true;
     public int WindowX { get; set; } = int.MinValue;

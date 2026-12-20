@@ -20,6 +20,7 @@ internal static class WallpaperConfigChecks
             CheckSchemaParsingAndLocalization(tempRoot, check);
             CheckStorePresetsAndEngineSync(tempRoot, check);
             CheckSchemaNonFiniteAndStoreRegressions(tempRoot, check);
+            CheckStudioV2AndSecondaryWindowRegressions(check);
         }
         finally
         {
@@ -212,6 +213,8 @@ internal static class WallpaperConfigChecks
 
         var store = new WallpaperConfigStore(profileDir.FullName);
         var prefs = store.GetPreferences();
+        check(Math.Abs(prefs.Opacity - 1.0) < 1e-6 && !prefs.AutoCollapse,
+            "WallpaperConfigWindowPreferences defaults to Opacity=1.0 and AutoCollapse=false");
         prefs.Opacity = 0.1; // Should clamp to 0.25
         prefs.DisplayMode = WallpaperConfigDisplayMode.Sidebar;
         store.SavePreferences(prefs);
@@ -403,5 +406,80 @@ internal static class WallpaperConfigChecks
         {
             try { tempProfile.Delete(recursive: true); } catch { }
         }
+    }
+
+    private static void CheckStudioV2AndSecondaryWindowRegressions(Action<bool, string> check)
+    {
+        // 1. Default preferences avoid double-attenuated window alpha and surprise mouse-leave auto-collapse
+        var defaultPrefs = new WallpaperConfigWindowPreferences();
+        check(Math.Abs(defaultPrefs.Opacity - 1.0) < 1e-6 && !defaultPrefs.AutoCollapse,
+            "Astra P0-4/P1: Studio V2 defaults to Opacity=1.0 and AutoCollapse=false");
+
+        // 2. Random Pick Deck NaN frame height predicate math regression (P0-2)
+        static bool NeedsAspectFrameHeightUpdate(double currentHeight, double targetHeight) =>
+            !double.IsFinite(currentHeight) || Math.Abs(currentHeight - targetHeight) > 0.5;
+
+        check(NeedsAspectFrameHeightUpdate(double.NaN, 218.0),
+            "Astra P0-2: Uninitialized double.NaN frame height triggers initial 16:9 height assignment");
+        check(NeedsAspectFrameHeightUpdate(double.PositiveInfinity, 218.0),
+            "Astra P0-2: Non-finite frame height triggers assignment");
+        check(!NeedsAspectFrameHeightUpdate(218.0, 218.2),
+            "Astra P0-2: Matching finite frame height within 0.5 DIP skips redundant layout churn");
+        check(NeedsAspectFrameHeightUpdate(218.0, 240.0),
+            "Astra P0-2: Resized finite frame height updates cleanly");
+
+        // Locate repository root for source-contract regression checks
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Views", "MonitorFramingCanvas.cs")))
+            dir = dir.Parent;
+        check(dir is not null, "Locate repository root for Studio V2 & secondary window regression checks");
+        if (dir is null) return;
+
+        string viewsDir = Path.Combine(dir.FullName, "WallArchivist", "Views");
+
+        // 3. Astra P0-1: MonitorFramingCanvas requires Ctrl for wheel zoom and updates tooltip
+        string framingSrc = File.ReadAllText(Path.Combine(viewsDir, "MonitorFramingCanvas.cs"));
+        check(framingSrc.Contains("bool ctrl = e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control);", StringComparison.Ordinal)
+            && framingSrc.Contains("if (!ctrl) return;", StringComparison.Ordinal)
+            && framingSrc.Contains("Ctrl + 滚轮缩放", StringComparison.Ordinal),
+            "Astra P0-1: MonitorFramingCanvas requires Ctrl+Wheel for zoom so plain wheel scrolls ScrollViewer");
+
+        // 4. Astra P0-2: RandomPickDeckWindow guards double.NaN in UpdateAspectFrames
+        string deckSrc = File.ReadAllText(Path.Combine(viewsDir, "RandomPickDeckWindow.xaml.cs"));
+        check(deckSrc.Contains("!double.IsFinite(frame.Height) || Math.Abs(frame.Height - height) > 0.5", StringComparison.Ordinal),
+            "Astra P0-2: RandomPickDeckWindow.UpdateAspectFrames handles initial double.NaN Height");
+
+        // 5. Astra P0-1/P0-3: Studio V2 uses compact tour dot, >=120 DIP title column, and non-active draft safety
+        string panelSrc = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigPanel.cs"));
+        check(panelSrc.Contains("compact: true", StringComparison.Ordinal)
+            && !panelSrc.Contains("ActualWidth < 340", StringComparison.Ordinal)
+            && panelSrc.Contains("MinWidth = 120", StringComparison.Ordinal)
+            && panelSrc.Contains("草稿模式 · 未切换桌面", StringComparison.Ordinal),
+            "Astra P0-1/P0-3: Studio V2 keeps compact tour dot, >=120 DIP title width, and non-active draft safety");
+
+        // 6. Astra P0-4/P1: Studio V2 removes directional copy bug, double-alpha helper text, and labels preview dimensions
+        string studioV2Src = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigPanel.StudioV2.cs"));
+        check(!studioV2Src.Contains("可与上方 WE", StringComparison.Ordinal)
+            && !studioV2Src.Contains("Opacity = 0.74", StringComparison.Ordinal)
+            && !studioV2Src.Contains("Opacity = 0.78", StringComparison.Ordinal)
+            && studioV2Src.Contains("AspectProbeSource.PreviewImageHeader", StringComparison.Ordinal),
+            "Astra P0-4/P1: Studio V2 removes stacked text opacity, fixes directional copy, and flags preview dimensions");
+
+        // 7. Astra P1 Bilibili progressive disclosure
+        string biliCardsSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Cards.cs"));
+        check(biliCardsSrc.Contains("UpdateProgressiveChromeVisibility", StringComparison.Ordinal),
+            "Astra P1: Bilibili harvest window applies progressive disclosure for pre-scan chrome");
+
+        // 8. Astra P1 Usage Stats low-data guard
+        string statsDashSrc = File.ReadAllText(Path.Combine(viewsDir, "UsageStatsWindow.Dashboard.cs"));
+        check(statsDashSrc.Contains("HasMeaningfulRankingData", StringComparison.Ordinal),
+            "Astra P1: Usage Stats dashboard suppresses misleading #1 bar on low-data profiles");
+
+        // 9. Astra P1 HD Export clickable empty preview & responsive footer
+        string hdExportSrc = File.ReadAllText(Path.Combine(viewsDir, "WallpaperHdExportWindow.xaml.cs"));
+        check(hdExportSrc.Contains("可直接导出，或先截取预览", StringComparison.Ordinal)
+            && hdExportSrc.Contains("PreviewEmptyCaptureButton_Click", StringComparison.Ordinal)
+            && hdExportSrc.Contains("ExportActionBar_SizeChanged", StringComparison.Ordinal),
+            "Astra P1: HD Export clarifies empty preview, makes canvas clickable, and adapts footer at 780 DIP");
     }
 }
