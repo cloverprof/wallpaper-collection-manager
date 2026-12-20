@@ -23,6 +23,39 @@ namespace WallArchivist.Views;
 
 internal sealed partial class WallpaperConfigPanel
 {
+    // Cached static JSON options and preset profiles to avoid repeated allocations on 60fps slider/color drags
+    private static readonly System.Text.Json.JsonSerializerOptions CompactJsonOptions = new()
+    {
+        WriteIndented = false,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static readonly System.Text.Json.JsonSerializerOptions IndentedJsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static readonly System.Text.Json.JsonSerializerOptions CamelCaseJsonOptions = new()
+    {
+        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
+    };
+
+    private static readonly System.Text.Json.JsonSerializerOptions CaseInsensitiveJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private static readonly Dictionary<string, WallpaperFxProfile> BuiltInPresetProfiles = CreateBuiltInPresetProfileCache();
+
+    private static Dictionary<string, WallpaperFxProfile> CreateBuiltInPresetProfileCache()
+    {
+        var map = new Dictionary<string, WallpaperFxProfile>(WallpaperFxPresets.All.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var preset in WallpaperFxPresets.All)
+            map[preset.Id] = preset.CreateProfile();
+        return map;
+    }
+
     private static readonly LutToneCategory?[] LutCategoryOrder =
     [
         null,
@@ -2266,6 +2299,7 @@ internal sealed partial class WallpaperConfigPanel
         });
 
         Color currentColor = ParseHexColor(getter(_fxProfile));
+        var swatchBrush = new SolidColorBrush(currentColor);
         var swatchRect = new Border
         {
             Width = 22,
@@ -2273,7 +2307,7 @@ internal sealed partial class WallpaperConfigPanel
             CornerRadius = new CornerRadius(4),
             BorderThickness = new Thickness(1),
             BorderBrush = SwatchBorderBrush,
-            Background = new SolidColorBrush(currentColor)
+            Background = swatchBrush
         };
         var hexLabel = new TextBlock
         {
@@ -2291,7 +2325,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             currentColor = c;
             string hex = WallpaperColorMath.ToHex(c.R, c.G, c.B);
-            swatchRect.Background = new SolidColorBrush(c);
+            swatchBrush.Color = c;
             hexLabel.Text = hex;
             setter(_fxProfile, hex);
             OnFxProfileEdited(immediate: immediate, autoEnable: true);
@@ -2378,7 +2412,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             string hex = string.IsNullOrWhiteSpace(getter(p)) ? defaultHex : getter(p);
             currentColor = ParseHexColor(hex);
-            swatchRect.Background = new SolidColorBrush(currentColor);
+            swatchBrush.Color = currentColor;
             hexLabel.Text = WallpaperColorMath.ToHex(currentColor.R, currentColor.G, currentColor.B);
             if (lazyPicker is not null) lazyPicker.Color = currentColor;
         });
@@ -2645,11 +2679,13 @@ internal sealed partial class WallpaperConfigPanel
         if (_fxAtmosHeaderText is not null)
             _fxAtmosHeaderText.Text = atmosCount > 0 ? UiText.Format($"静态雾、流动雾与微尘 ({atmosCount})") : UiText.Get("静态雾、流动雾与微尘");
 
-        // Highlight matching curated preset chip
+        // Highlight matching curated preset chip (zero allocations via static profile cache)
         foreach (var preset in WallpaperFxPresets.All)
         {
             if (!_fxPresetButtons.TryGetValue(preset.Id, out var btn)) continue;
-            bool match = _fxProfile.IsActive && _fxProfile.Equals(preset.CreateProfile());
+            bool match = _fxProfile.IsActive
+                && BuiltInPresetProfiles.TryGetValue(preset.Id, out var presetProfile)
+                && _fxProfile.Equals(presetProfile);
             btn.Background = match ? _studioAccentTintBrush : _studioChipBgBrush;
             btn.BorderBrush = match ? _studioAccentBorderBrush : _studioCardBorderBrush;
         }
@@ -2670,23 +2706,15 @@ internal sealed partial class WallpaperConfigPanel
         if (paired is null || !paired.FxProfile.IsActive)
         {
             if (indented) return baseJson;
-            return JsonNode.Parse(baseJson)?.ToJsonString(new System.Text.Json.JsonSerializerOptions
-            {
-                WriteIndented = false,
-                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-            }) ?? baseJson;
+            return JsonNode.Parse(baseJson)?.ToJsonString(CompactJsonOptions) ?? baseJson;
         }
 
         if (JsonNode.Parse(baseJson) is JsonObject obj)
         {
             obj["fxProfile"] = System.Text.Json.JsonSerializer.SerializeToNode(
                 paired.FxProfile.CloneNormalized(),
-                new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
-            return obj.ToJsonString(new System.Text.Json.JsonSerializerOptions
-            {
-                WriteIndented = indented,
-                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-            });
+                CamelCaseJsonOptions);
+            return obj.ToJsonString(indented ? IndentedJsonOptions : CompactJsonOptions);
         }
         return baseJson;
     }
@@ -2707,7 +2735,7 @@ internal sealed partial class WallpaperConfigPanel
             {
                 return System.Text.Json.JsonSerializer.Deserialize<WallpaperFxProfile>(
                     fxObj.ToJsonString(),
-                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })?.CloneNormalized();
+                    CaseInsensitiveJsonOptions)?.CloneNormalized();
             }
         }
         catch (System.Text.Json.JsonException) { }

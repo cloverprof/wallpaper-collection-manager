@@ -454,7 +454,16 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
     private void OnPanelThemeChanged(object? sender, EventArgs e)
     {
-        if (!_disposed) ApplyStudioV2ThemeBrushes();
+        if (_disposed) return;
+        if (DispatcherQueue is { } dq && !dq.HasThreadAccess)
+        {
+            dq.TryEnqueue(() =>
+            {
+                if (!_disposed) ApplyStudioV2ThemeBrushes();
+            });
+            return;
+        }
+        ApplyStudioV2ThemeBrushes();
     }
 
     public void SetFloatingCollapsed(bool collapsed)
