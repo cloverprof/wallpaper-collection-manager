@@ -83,6 +83,9 @@ public sealed partial class MainPage
         private string? _followedWallpaperKey;
         private int _percent = 15;
         private bool _inResetOverride;
+        private Microsoft.UI.Xaml.Media.Imaging.BitmapImage? _watchedSourceImage;
+        private RoutedEventHandler? _sourceOpenedHandler;
+        private ExceptionRoutedEventHandler? _sourceFailedHandler;
         internal WallpaperInfo? ChosenWallpaper => _chosen;
         internal AppearanceSettings OverrideBaseline { get; private set; } = new();
         internal WallpaperThemeOverride? ExistingOverride { get; private set; }
@@ -259,7 +262,20 @@ public sealed partial class MainPage
             };
             _personal.Children.Add(_resetWallpaperOverride);
             dialog.Closing += (_, args) => args.Cancel = _busy;
+            dialog.Closed += (_, _) => DetachSourceImageWatch();
             Target(false);
+        }
+
+        private void DetachSourceImageWatch()
+        {
+            if (_watchedSourceImage is { } image)
+            {
+                if (_sourceOpenedHandler is not null) image.ImageOpened -= _sourceOpenedHandler;
+                if (_sourceFailedHandler is not null) image.ImageFailed -= _sourceFailedHandler;
+                _watchedSourceImage = null;
+                _sourceOpenedHandler = null;
+                _sourceFailedHandler = null;
+            }
         }
 
         private void EnableFraming(Grid preview)
@@ -352,12 +368,16 @@ public sealed partial class MainPage
                     if (source.PixelWidth > 0) Label();
                     else
                     {
-                        void Loaded(object sender, RoutedEventArgs args)
+                        DetachSourceImageWatch();
+                        _watchedSourceImage = source;
+                        _sourceOpenedHandler = (_, _) =>
                         {
-                            source.ImageOpened -= Loaded;
+                            DetachSourceImageWatch();
                             Label();
-                        }
-                        source.ImageOpened += Loaded;
+                        };
+                        _sourceFailedHandler = (_, _) => DetachSourceImageWatch();
+                        source.ImageOpened += _sourceOpenedHandler;
+                        source.ImageFailed += _sourceFailedHandler;
                     }
                 }
                 foreach (var (input, read) in _controls) input.Value = read(Frame);
@@ -391,6 +411,7 @@ public sealed partial class MainPage
             }
             else
             {
+                DetachSourceImageWatch();
                 _sample.Show(null);
                 _resetWallpaperOverride.Visibility = Visibility.Collapsed;
                 _overrideStatus.Visibility = Visibility.Collapsed;

@@ -8,26 +8,47 @@ public sealed partial class MainPage
 {
     private bool _runningLocalVision;
 
-    private async void LocalSceneryPreClassifyMenu_Click(object sender, RoutedEventArgs e) =>
-        await OpenLocalVisualPreClassifyDialogAsync();
+    private static bool IsLocalVisionError(Exception ex) =>
+        IsClassificationError(ex)
+        || ex is InvalidOperationException
+        || LazyOnnxSession.IsRecoverableSessionException(ex);
 
-    private async void ScanVisualVibeMenu_Click(object sender, RoutedEventArgs e) =>
-        await OpenVisualVibeScanDialogAsync();
+    private static string FormatLocalVisionErrorDetail(Exception ex) =>
+        ex is TypeInitializationException tie && tie.InnerException is { Message.Length: > 0 } inner
+            ? inner.Message
+            : ex.Message;
+
+    private async void LocalSceneryPreClassifyMenu_Click(object sender, RoutedEventArgs e)
+    {
+        try { await OpenLocalVisualPreClassifyDialogAsync(); }
+        catch (Exception ex) when (IsLocalVisionError(ex))
+        {
+            ShowClassificationNotice(UiText.Format($"本地视觉初筛失败。{FormatLocalVisionErrorDetail(ex)}"));
+        }
+    }
+
+    private async void ScanVisualVibeMenu_Click(object sender, RoutedEventArgs e)
+    {
+        try { await OpenVisualVibeScanDialogAsync(); }
+        catch (Exception ex) when (IsLocalVisionError(ex))
+        {
+            ShowClassificationNotice(UiText.Format($"色调与氛围扫描失败。{FormatLocalVisionErrorDetail(ex)}"));
+        }
+    }
 
     private async Task OpenLocalVisualPreClassifyDialogAsync()
     {
         if (_runningLocalVision || _editingClassification || _workshopLookup is not null || ViewModel.IsLoading || XamlRoot is null)
             return;
 
-        if (!LocalVisualClassifier.Shared.IsAvailable)
-        {
-            ShowClassificationNotice(UiText.Get("未找到内置视觉模型文件（Assets/Models），无法执行本地视觉初筛。"));
-            return;
-        }
-
         _runningLocalVision = true;
         try
         {
+            if (!LocalVisualClassifier.Shared.IsAvailable)
+            {
+                ShowClassificationNotice(UiText.Get("未找到内置视觉模型文件（Assets/Models），无法执行本地视觉初筛。"));
+                return;
+            }
             var counts = ViewModel.CountLocalVisualCandidates();
             var scopeOptions = new List<(LocalVisualScanScope Scope, string Label, int Count)>
             {
@@ -124,9 +145,9 @@ public sealed partial class MainPage
         {
             ShowClassificationNotice(UiText.Get("已取消本地视觉初筛。"));
         }
-        catch (Exception ex) when (IsClassificationError(ex) || ex is InvalidOperationException)
+        catch (Exception ex) when (IsLocalVisionError(ex))
         {
-            ShowClassificationNotice(UiText.Format($"本地视觉初筛失败。{ex.Message}"));
+            ShowClassificationNotice(UiText.Format($"本地视觉初筛失败。{FormatLocalVisionErrorDetail(ex)}"));
         }
         finally
         {
@@ -161,14 +182,22 @@ public sealed partial class MainPage
 
         bool closedByWork = false;
         bool dialogOpened = false;
+        void CancelIfRunning()
+        {
+            if (closedByWork) return;
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
         dialog.Opened += (_, _) =>
         {
             dialogOpened = true;
             if (closedByWork) dialog.Hide();
         };
-        dialog.CloseButtonClick += (_, _) =>
+        dialog.CloseButtonClick += (_, _) => CancelIfRunning();
+        dialog.Closed += (_, _) =>
         {
-            if (!closedByWork) cts.Cancel();
+            dialogOpened = false;
+            CancelIfRunning();
         };
 
         var progress = new Progress<LocalVisualScanProgress>(p =>
@@ -202,10 +231,19 @@ public sealed partial class MainPage
 
         var scanTask = RunScanAsync();
 
-        await dialog.ShowAsync();
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            CancelIfRunning();
+            await scanTask;
+            throw;
+        }
         await scanTask;
 
-        if (failure is OperationCanceledException) return null;
+        if (failure is OperationCanceledException || cts.IsCancellationRequested) return null;
         if (failure is not null) throw failure;
         return report;
     }
@@ -407,9 +445,9 @@ public sealed partial class MainPage
                 ShowClassificationNotice(UiText.Format($"视觉扫描完成：新分析 {report.ScannedCount:N0} 张、跳过最新 {report.SkippedUpToDateCount:N0} 张（耗时 {report.ElapsedMilliseconds / 1000.0:F1}s），累计已索引 {report.IndexedTotalCount:N0} 张。"));
             }
         }
-        catch (Exception ex) when (IsClassificationError(ex) || ex is InvalidOperationException)
+        catch (Exception ex) when (IsLocalVisionError(ex))
         {
-            ShowClassificationNotice(UiText.Format($"色调与氛围扫描失败。{ex.Message}"));
+            ShowClassificationNotice(UiText.Format($"色调与氛围扫描失败。{FormatLocalVisionErrorDetail(ex)}"));
         }
         finally
         {
@@ -444,14 +482,22 @@ public sealed partial class MainPage
 
         bool closedByWork = false;
         bool dialogOpened = false;
+        void CancelIfRunning()
+        {
+            if (closedByWork) return;
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
         dialog.Opened += (_, _) =>
         {
             dialogOpened = true;
             if (closedByWork) dialog.Hide();
         };
-        dialog.CloseButtonClick += (_, _) =>
+        dialog.CloseButtonClick += (_, _) => CancelIfRunning();
+        dialog.Closed += (_, _) =>
         {
-            if (!closedByWork) cts.Cancel();
+            dialogOpened = false;
+            CancelIfRunning();
         };
 
         var progress = new Progress<VisualVibeScanProgress>(p =>
@@ -482,7 +528,16 @@ public sealed partial class MainPage
         }
 
         var scanTask = RunScanAsync();
-        await dialog.ShowAsync();
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            CancelIfRunning();
+            await scanTask;
+            throw;
+        }
         await scanTask;
 
         if (failure is OperationCanceledException) return report;

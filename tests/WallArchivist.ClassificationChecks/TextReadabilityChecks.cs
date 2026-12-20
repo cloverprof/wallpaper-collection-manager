@@ -248,6 +248,14 @@ internal static class TextReadabilityChecks
               && TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, busyStats.BannerTitle).UseShadow,
             "High-contrast busy checkerboard wallpaper triggers Zone 3 soft shadow");
 
+        // Wave B5 P1-9 regression: inline 96px BGRA video readability sample differentiates bright vs busy frames cleanly.
+        var brightVideoSample = SolidBgra(96, 54, 244, 244, 244);
+        var brightVideoStats = ThemeVisualAnalyzer.AnalyzeReadability(brightVideoSample, 96, 54, 16d / 9, 50, 50, 100, 50, 50, 100);
+        var brightVideoBanner = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, brightVideoStats.BannerTitle, darkMode: true);
+        check(brightVideoStats.BannerTitle.MeanLuma > 0.90 && brightVideoStats.BannerTitle.LumaStdDev < 0.02
+              && brightVideoBanner.UseDarkInk && !brightVideoBanner.UseShadow,
+            "Inline 96px bright video sample selects dark ink accurately without falling back to fixed tint stddev");
+
         // Split image: dark left half (title zone), pure white right half (caption button zone)
         var splitImg = new byte[w * h * 4];
         for (int y = 0; y < h; y++)

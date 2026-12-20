@@ -17,6 +17,7 @@ internal sealed class LazyOnnxSession : IDisposable
     private InferenceSession? _session;
     private int _inFlight;
     private bool _disposed;
+    private bool _loadFailed;
     private bool _unloadRequested;
     private int _loadCount;
     private int _unloadCount;
@@ -41,6 +42,18 @@ internal sealed class LazyOnnxSession : IDisposable
     {
         get { lock (_gate) return _session is not null; }
     }
+
+    internal bool LoadFailed
+    {
+        get { lock (_gate) return _loadFailed; }
+    }
+
+    internal static bool IsNativeLoadException(Exception ex) =>
+        ex is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException or TypeInitializationException;
+
+    internal static bool IsRecoverableSessionException(Exception ex) =>
+        ex is OnnxRuntimeException or IOException or UnauthorizedAccessException or InvalidDataException
+        || IsNativeLoadException(ex);
 
     internal int LoadCount
     {
@@ -121,7 +134,7 @@ internal sealed class LazyOnnxSession : IDisposable
     {
         lock (_gate)
         {
-            if (_disposed) return null;
+            if (_disposed || _loadFailed) return null;
             _idleTimer.Change(Timeout.Infinite, Timeout.Infinite);
             _unloadRequested = false;
 
@@ -134,8 +147,10 @@ internal sealed class LazyOnnxSession : IDisposable
                     _session = new InferenceSession(_modelPath, options);
                     _loadCount++;
                 }
-                catch (Exception ex) when (ex is OnnxRuntimeException or IOException or UnauthorizedAccessException or InvalidDataException)
+                catch (Exception ex) when (IsRecoverableSessionException(ex))
                 {
+                    if (IsNativeLoadException(ex))
+                        _loadFailed = true;
                     System.Diagnostics.Debug.WriteLine($"ONNX session load failed ({_modelPath}): {ex.Message}");
                     return null;
                 }

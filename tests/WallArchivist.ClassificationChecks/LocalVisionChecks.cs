@@ -178,6 +178,34 @@ internal static class LocalVisionChecks
         lazy.UnloadNow();
         check(!lazy.TryExecute(_ => true, out _), "Disposed LazyOnnxSession ignores UnloadNow and rejects TryExecute cleanly");
 
+        // Wave B5 P0-2 regression: native ONNX loader failures & corrupt model files are classified and handled without crashing.
+        check(LazyOnnxSession.IsNativeLoadException(new DllNotFoundException("onnxruntime.dll"))
+            && LazyOnnxSession.IsNativeLoadException(new BadImageFormatException("onnxruntime.dll"))
+            && LazyOnnxSession.IsNativeLoadException(new EntryPointNotFoundException("OrtGetApiBase"))
+            && LazyOnnxSession.IsNativeLoadException(new TypeInitializationException("Microsoft.ML.OnnxRuntime.NativeMethods", new DllNotFoundException()))
+            && !LazyOnnxSession.IsNativeLoadException(new IOException("disk"))
+            && !LazyOnnxSession.IsNativeLoadException(new InvalidOperationException("state")),
+            "LazyOnnxSession.IsNativeLoadException accurately identifies native ONNX loader failures");
+        check(LazyOnnxSession.IsRecoverableSessionException(new DllNotFoundException("onnxruntime.dll"))
+            && LazyOnnxSession.IsRecoverableSessionException(new TypeInitializationException("NativeMethods", null))
+            && LazyOnnxSession.IsRecoverableSessionException(new InvalidDataException("corrupt"))
+            && !LazyOnnxSession.IsRecoverableSessionException(new OutOfMemoryException()),
+            "LazyOnnxSession.IsRecoverableSessionException includes native load failures while excluding OOM");
+
+        string corruptModel = Path.Combine(Path.GetTempPath(), $"wallarchivist-corrupt-{Guid.NewGuid():N}.onnx");
+        try
+        {
+            File.WriteAllBytes(corruptModel, [0x01, 0x02, 0x03, 0x04, 0xFF]);
+            using var corruptSession = new LazyOnnxSession(corruptModel, idleTimeout: TimeSpan.FromMilliseconds(100));
+            bool ranCorrupt = corruptSession.TryExecute(_ => true, out _);
+            check(!ranCorrupt && !corruptSession.IsLoaded && corruptSession.LoadCount == 0,
+                "Corrupt ONNX model file fails gracefully in TryExecute without throwing");
+        }
+        finally
+        {
+            if (File.Exists(corruptModel)) File.Delete(corruptModel);
+        }
+
         // Real CPU inference smoke test for both face detector & visual classifier + immediate unload.
         byte[] synthetic = CreateSyntheticLandscapeBgra(256, 144);
         using var faceDetector = new LocalFaceDetector(modelsDir, TimeSpan.FromMilliseconds(200));

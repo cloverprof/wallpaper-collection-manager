@@ -165,7 +165,31 @@ internal static class CoverCrossfadeChecks
         check(duplicate.Kind == CoverTransitionKind.None,
             "RequestRotation ignores cover matching the currently displayed path");
 
-        // 13. Unbinding / pausing clears state cleanly.
+        // 13. Same-item rebind mid-crossfade (e.g. ItemsSource refresh) resets IsAnimating cleanly (Wave B5 P1-1).
+        var midAnim = sm.RequestRotation("folder:Work:starrail", @"C:\covers\sr4.jpg",
+            animationsEnabled: true, alreadyDecoded: true);
+        check(midAnim.Kind == CoverTransitionKind.StartCrossfade && sm.IsAnimating && sm.PendingGeneration == midAnim.Generation,
+            "Rotation enters animating state before simulated ItemsSource refresh");
+
+        var rebindMidAnim = sm.BindItem("folder:Work:starrail", @"C:\covers\sr2.jpg", hasSource: true);
+        check(rebindMidAnim.Kind == CoverTransitionKind.None
+            && rebindMidAnim.PreserveCurrent
+            && rebindMidAnim.ClearLayer == CoverLayerSlot.Secondary
+            && !sm.IsAnimating
+            && sm.PendingGeneration == 0
+            && sm.NotifyCrossfadeCompleted(midAnim.Generation).Kind == CoverTransitionKind.None,
+            "Re-binding same folder and active cover mid-crossfade clears standby and resets IsAnimating");
+
+        var midStage = sm.RequestRotation("folder:Work:starrail", @"C:\covers\sr5.jpg",
+            animationsEnabled: true, alreadyDecoded: false);
+        var rebindMidStage = sm.BindItem("folder:Work:starrail", @"C:\covers\sr2.jpg", hasSource: true);
+        check(rebindMidStage.Kind == CoverTransitionKind.None
+            && rebindMidStage.ClearLayer == CoverLayerSlot.Secondary
+            && sm.PendingGeneration == 0
+            && sm.NotifyStandbyOpened(midStage.Generation).Kind == CoverTransitionKind.None,
+            "Re-binding same folder and active cover mid-staging cancels pending decode cleanly");
+
+        // 14. Unbinding / pausing clears state cleanly.
         var paused = sm.BindItem("folder:Work:starrail", null, hasSource: false);
         check(paused.Kind == CoverTransitionKind.SnapReset
             && paused.ClearLayer == CoverLayerSlot.Secondary
