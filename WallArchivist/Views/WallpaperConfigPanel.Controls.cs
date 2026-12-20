@@ -40,9 +40,15 @@ internal sealed partial class WallpaperConfigPanel
         if (playbackProps.Count > 0)
             _sectionsHost.Children.Add(BuildSectionCard(UiText.Get("播放与交互"), playbackProps));
         if (alignmentProps.Count > 0)
-            _sectionsHost.Children.Add(BuildSectionCard(UiText.Get("对齐与位置"), alignmentProps, BuildFramingStudioWidget()));
+        {
+            _alignmentExpander = BuildSectionCard(UiText.Get("对齐与位置"), alignmentProps, BuildFramingStudioWidget());
+            _sectionsHost.Children.Add(_alignmentExpander);
+        }
         if (colorProps.Count > 0)
-            _sectionsHost.Children.Add(BuildSectionCard(UiText.Get("主题色、调色与滤镜"), colorProps, BuildColorFilterStudioWidget()));
+        {
+            _colorExpander = BuildSectionCard(UiText.Get("主题色、调色与滤镜"), colorProps, BuildColorFilterStudioWidget());
+            _sectionsHost.Children.Add(_colorExpander);
+        }
         if (customProps.Count > 0)
             _sectionsHost.Children.Add(BuildSectionCard(UiText.Format($"壁纸自定义属性 ({customProps.Count})"), customProps));
     }
@@ -125,11 +131,11 @@ internal sealed partial class WallpaperConfigPanel
         {
             var btn = new HyperlinkButton { Content = link.Label, Padding = new Thickness(0, 2, 0, 2), FontSize = 12 };
             string url = link.Url;
-            btn.Click += async (_, _) =>
+            btn.Click += async (_, _) => await SafeRunAsync(async () =>
             {
                 if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
                     await Windows.System.Launcher.LaunchUriAsync(uri);
-            };
+            });
             stack.Children.Add(btn);
         }
 
@@ -196,10 +202,14 @@ internal sealed partial class WallpaperConfigPanel
         SetColumn(resetBtn, 1);
         topRow.Children.Add(resetBtn);
 
-        double startVal = ReadDouble(initial, ReadDouble(def.DefaultValue, def.Min));
-        double min = Math.Min(def.Min, startVal);
-        double max = Math.Max(def.Max, startVal);
+        double safeDefMin = double.IsFinite(def.Min) ? def.Min : 0.0;
+        double safeDefMax = double.IsFinite(def.Max) ? def.Max : 100.0;
+        double startVal = ReadDouble(initial, ReadDouble(def.DefaultValue, safeDefMin));
+        if (!double.IsFinite(startVal)) startVal = safeDefMin;
+        double min = Math.Min(safeDefMin, startVal);
+        double max = Math.Max(safeDefMax, startVal);
         if (max <= min) max = min + 1;
+        double step = double.IsFinite(def.Step) && def.Step > 0 ? def.Step : (def.Fraction ? 0.01 : 1);
 
         FrameworkElement valueDisplay;
         Action<double> updateDisplay;
@@ -234,14 +244,15 @@ internal sealed partial class WallpaperConfigPanel
         var slider = new Slider
         {
             Minimum = min, Maximum = max,
-            StepFrequency = def.Step > 0 ? def.Step : (def.Fraction ? 0.01 : 1),
+            StepFrequency = step,
             Value = startVal, IsThumbToolTipEnabled = false,
             Margin = new Thickness(0, -4, 0, 0)
         };
         slider.ValueChanged += (_, e) =>
         {
-            if (_suppressEvents) return;
+            if (_suppressEvents || !double.IsFinite(e.NewValue)) return;
             double v = RoundToPrecision(e.NewValue, def);
+            if (!double.IsFinite(v)) return;
             _suppressEvents = true;
             try { updateDisplay(v); }
             finally { _suppressEvents = false; }
@@ -254,12 +265,18 @@ internal sealed partial class WallpaperConfigPanel
             {
                 if (_suppressEvents) return;
                 string cleaned = editBox.Text.Trim().TrimEnd('%');
-                if (!double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
+                if (!double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
+                    || !double.IsFinite(parsed))
                 {
                     editBox.Text = FormatNumber(slider.Value, def);
                     return;
                 }
                 double clamped = RoundToPrecision(parsed, def);
+                if (!double.IsFinite(clamped))
+                {
+                    editBox.Text = FormatNumber(slider.Value, def);
+                    return;
+                }
                 _suppressEvents = true;
                 try
                 {
@@ -280,7 +297,8 @@ internal sealed partial class WallpaperConfigPanel
 
         void Refresh(JsonNode? node)
         {
-            double v = ReadDouble(node, ReadDouble(def.DefaultValue, def.Min));
+            double v = ReadDouble(node, ReadDouble(def.DefaultValue, safeDefMin));
+            if (!double.IsFinite(v)) v = safeDefMin;
             if (v < slider.Minimum) slider.Minimum = v;
             if (v > slider.Maximum) slider.Maximum = v;
             slider.Value = v;
@@ -454,15 +472,17 @@ internal sealed partial class WallpaperConfigPanel
             Content = UiText.Get("选择"), Height = 30, Padding = new Thickness(8, 0, 8, 0),
             FontSize = 12, CornerRadius = new CornerRadius(6)
         };
-        browseBtn.Click += async (_, _) =>
+        browseBtn.Click += async (_, _) => await SafeRunAsync(async () =>
         {
+            var capturedDoc = _document;
+            if (capturedDoc is null || _isDialogOpen) return;
             string? picked = isDirectory ? await PickFolderAsync() : await PickFileAsync(def.FileType, def.Type == "scenetexture");
-            if (picked is null) return;
+            if (picked is null || _disposed || !ReferenceEquals(_document, capturedDoc)) return;
             _suppressEvents = true;
             try { pathBox.Text = picked; }
             finally { _suppressEvents = false; }
             OnPropertyEdited(def, JsonValue.Create(picked), immediate: true);
-        };
+        });
         SetColumn(browseBtn, 1);
         row.Children.Add(browseBtn);
 
@@ -503,14 +523,16 @@ internal sealed partial class WallpaperConfigPanel
             Content = UiText.Get("绑定"), Height = 30, Padding = new Thickness(8, 0, 8, 0),
             FontSize = 12, CornerRadius = new CornerRadius(6)
         };
-        pickBtn.Click += async (_, _) =>
+        pickBtn.Click += async (_, _) => await SafeRunAsync(async () =>
         {
+            var capturedDoc = _document;
+            if (capturedDoc is null || _isDialogOpen) return;
             string? picked = await PickFileAsync("executable", isImage: false);
-            if (picked is null) return;
+            if (picked is null || _disposed || !ReferenceEquals(_document, capturedDoc)) return;
             string name = Path.GetFileNameWithoutExtension(picked);
             displayBox.Text = name;
             OnPropertyEdited(def, JsonValue.Create($"file:{picked}:{name}"), immediate: true);
-        };
+        });
         SetColumn(pickBtn, 1);
         row.Children.Add(pickBtn);
 
@@ -660,16 +682,22 @@ internal sealed partial class WallpaperConfigPanel
 
     private static double ReadDouble(JsonNode? node, double fallback)
     {
+        double safeFallback = double.IsFinite(fallback) ? fallback : 0.0;
         if (node is JsonValue v)
         {
-            if (v.TryGetValue<double>(out double d)) return d;
+            if (v.TryGetValue<double>(out double d) && double.IsFinite(d)) return d;
             if (v.TryGetValue<int>(out int i)) return i;
             if (v.TryGetValue<long>(out long l)) return l;
-            if (v.TryGetValue<float>(out float f)) return f;
+            if (v.TryGetValue<float>(out float f) && float.IsFinite(f)) return f;
             if (v.TryGetValue<decimal>(out decimal m)) return (double)m;
-            if (v.TryGetValue<string>(out var s) && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double p)) return p;
+            if (v.TryGetValue<string>(out var s)
+                && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double p)
+                && double.IsFinite(p))
+            {
+                return p;
+            }
         }
-        return fallback;
+        return safeFallback;
     }
 
     private static string ReadString(JsonNode? node, string fallback) =>

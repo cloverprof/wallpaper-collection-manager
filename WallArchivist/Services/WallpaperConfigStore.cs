@@ -231,18 +231,39 @@ internal sealed class WallpaperConfigStore
         string wallpaperFileKey,
         int monitorIndex,
         IReadOnlyDictionary<string, JsonNode?> values,
-        IReadOnlyDictionary<string, JsonNode?>? defaults = null)
+        IReadOnlyDictionary<string, JsonNode?>? defaults = null,
+        string? engineConfigPath = null)
     {
         string key = WallpaperConfigSchema.NormalizeFileKey(wallpaperFileKey);
         string monitorKey = MonitorKey(monitorIndex);
 
-        // Store only values that differ from defaults when defaults are provided (shrinks state file & memory >70%).
+        // Diff against the effective baseline (defaults overlaid by WE config.json) so resetting a property
+        // back to default when WE config.json holds a different value persists as an explicit override.
+        Dictionary<string, JsonNode?>? baseline = null;
+        if (defaults is not null)
+        {
+            baseline = new Dictionary<string, JsonNode?>(defaults, StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(engineConfigPath)
+                && GetEngineSnapshot(engineConfigPath) is { } snap
+                && snap.PropertiesByFile.TryGetValue(key, out var perMon))
+            {
+                if (!perMon.TryGetValue(monitorKey, out var engineProps))
+                    perMon.TryGetValue("Monitor0", out engineProps);
+                if (engineProps is not null)
+                {
+                    foreach (var (ek, ev) in engineProps)
+                        baseline[ek] = ev;
+                }
+            }
+        }
+
+        // Store only values that differ from effective baseline when defaults are provided (shrinks state file & memory >70%).
         var obj = new JsonObject();
         foreach (var (k, v) in values)
         {
             if (v is null) continue;
-            if (defaults is not null && defaults.TryGetValue(k, out var defVal)
-                && string.Equals(WallpaperConditionEvaluator.NodeToKeyString(v), WallpaperConditionEvaluator.NodeToKeyString(defVal), StringComparison.OrdinalIgnoreCase))
+            if (baseline is not null && baseline.TryGetValue(k, out var baseVal)
+                && string.Equals(WallpaperConditionEvaluator.NodeToKeyString(v), WallpaperConditionEvaluator.NodeToKeyString(baseVal), StringComparison.OrdinalIgnoreCase))
                 continue;
             obj[k] = v.DeepClone();
         }
@@ -408,17 +429,29 @@ internal sealed class WallpaperConfigStore
         lock (_gate)
         {
             _state.FilterRecipes ??= [];
-            int existingIdx = _state.FilterRecipes.FindIndex(r =>
-                string.Equals(r.Id, normalized.Id, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(r.Name, normalized.Name, StringComparison.OrdinalIgnoreCase));
+            int byId = _state.FilterRecipes.FindIndex(r =>
+                string.Equals(r.Id, normalized.Id, StringComparison.OrdinalIgnoreCase));
+            int byName = _state.FilterRecipes.FindIndex(r =>
+                string.Equals(r.Name, normalized.Name, StringComparison.OrdinalIgnoreCase));
 
-            if (existingIdx >= 0)
+            if (byId >= 0)
             {
-                var prev = _state.FilterRecipes[existingIdx];
+                if (byName >= 0 && byName != byId)
+                    throw new InvalidOperationException(UiText.Format($"已存在同名自定义滤镜“{normalized.Name}”，请使用其他名称。"));
+
+                var prev = _state.FilterRecipes[byId];
                 normalized.Id = string.IsNullOrWhiteSpace(prev.Id) ? normalized.Id : prev.Id;
                 normalized.CreatedUtc = prev.CreatedUtc == default ? now : prev.CreatedUtc;
                 normalized.UpdatedUtc = now;
-                _state.FilterRecipes[existingIdx] = normalized;
+                _state.FilterRecipes[byId] = normalized;
+            }
+            else if (byName >= 0)
+            {
+                var prev = _state.FilterRecipes[byName];
+                normalized.Id = string.IsNullOrWhiteSpace(prev.Id) ? normalized.Id : prev.Id;
+                normalized.CreatedUtc = prev.CreatedUtc == default ? now : prev.CreatedUtc;
+                normalized.UpdatedUtc = now;
+                _state.FilterRecipes[byName] = normalized;
             }
             else
             {
@@ -721,13 +754,21 @@ internal sealed class WallpaperConfigStore
                     throw new InvalidDataException(UiText.Get("Wallpaper Engine 配置格式无法识别。"));
 
                 var wprops = EnsureObject(profile, "wproperties");
-                if (!string.IsNullOrWhiteSpace(currentWallpaperFileKey) && currentValues is { Count: > 0 })
+                if (request.IncludeCurrentWallpaper
+                    && !string.IsNullOrWhiteSpace(currentWallpaperFileKey)
+                    && currentValues is { Count: > 0 })
                 {
-                    WriteMonitorProperties(
-                        wprops,
-                        WallpaperConfigSchema.NormalizeFileKey(currentWallpaperFileKey),
-                        MonitorKey(currentMonitorIndex),
-                        currentValues);
+                    string normCurrent = WallpaperConfigSchema.NormalizeFileKey(currentWallpaperFileKey);
+                    bool currentIsInBatch = preview.Targets.Any(t =>
+                        string.Equals(WallpaperConfigSchema.NormalizeFileKey(t.WallpaperFileKey), normCurrent, StringComparison.OrdinalIgnoreCase));
+                    if (currentIsInBatch)
+                    {
+                        WriteMonitorProperties(
+                            wprops,
+                            normCurrent,
+                            MonitorKey(currentMonitorIndex),
+                            currentValues);
+                    }
                 }
 
                 int updatedMonitors = ApplyBatchToEngineJson(
@@ -1257,7 +1298,68 @@ internal sealed class WallpaperConfigStore
         if (!File.Exists(path)) return new PersistedState();
         try
         {
-            return JsonSerializer.Deserialize<PersistedState>(File.ReadAllText(path), StoreJsonOptions) ?? new PersistedState();
+            var parsed = JsonSerializer.Deserialize<PersistedState>(File.ReadAllText(path), StoreJsonOptions);
+            if (parsed is null) return new PersistedState();
+
+            // Re-wrap deserialized dictionaries with case-insensitive comparers and null-coalesce all collections.
+            var normalized = new PersistedState
+            {
+                Version = parsed.Version > 0 ? parsed.Version : 1,
+                Preferences = parsed.Preferences ?? new WallpaperConfigWindowPreferences(),
+                PresetsByWallpaper = new Dictionary<string, List<PersistedPreset>>(StringComparer.OrdinalIgnoreCase),
+                CachedValues = new Dictionary<string, Dictionary<string, JsonObject>>(StringComparer.OrdinalIgnoreCase),
+                FilterRecipes = []
+            };
+
+            if (parsed.PresetsByWallpaper is not null)
+            {
+                foreach (var (rawKey, rawList) in parsed.PresetsByWallpaper)
+                {
+                    if (string.IsNullOrWhiteSpace(rawKey) || rawList is null) continue;
+                    string key = WallpaperConfigSchema.NormalizeFileKey(rawKey);
+                    if (!normalized.PresetsByWallpaper.TryGetValue(key, out var list))
+                    {
+                        list = [];
+                        normalized.PresetsByWallpaper[key] = list;
+                    }
+                    foreach (var p in rawList)
+                    {
+                        if (p is null || string.IsNullOrWhiteSpace(p.Name)) continue;
+                        p.Properties ??= new JsonObject();
+                        list.Add(p);
+                    }
+                }
+            }
+
+            if (parsed.CachedValues is not null)
+            {
+                foreach (var (rawKey, rawMonMap) in parsed.CachedValues)
+                {
+                    if (string.IsNullOrWhiteSpace(rawKey) || rawMonMap is null) continue;
+                    string key = WallpaperConfigSchema.NormalizeFileKey(rawKey);
+                    if (!normalized.CachedValues.TryGetValue(key, out var monMap))
+                    {
+                        monMap = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
+                        normalized.CachedValues[key] = monMap;
+                    }
+                    foreach (var (monKey, obj) in rawMonMap)
+                    {
+                        if (string.IsNullOrWhiteSpace(monKey) || obj is null) continue;
+                        monMap[monKey] = obj;
+                    }
+                }
+            }
+
+            if (parsed.FilterRecipes is not null)
+            {
+                foreach (var recipe in parsed.FilterRecipes)
+                {
+                    if (recipe is not null && !string.IsNullOrWhiteSpace(recipe.Name))
+                        normalized.FilterRecipes.Add(recipe.CloneNormalized());
+                }
+            }
+
+            return normalized;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {

@@ -22,6 +22,7 @@ internal static class WallpaperConfigV2Checks
             CheckSmartFitModes16x10And16x9(check);
             CheckSmartFitTaskbarAllEdgesAndFaceCenter(check);
             CheckMagneticSnapAndFineNudges(check);
+            CheckFramingEdgeCaseRegressions(check);
             CheckAll25LutDescriptors(check);
             CheckFilterRecipesShadowMoodAndCrud(tempRoot, check);
             CheckHeaderProbingAndAspectBucketing(tempRoot, check);
@@ -256,6 +257,49 @@ internal static class WallpaperConfigV2Checks
             "Canvas drag and WE property-map serialization round-trip accurately");
     }
 
+    private static void CheckFramingEdgeCaseRegressions(Action<bool, string> check)
+    {
+        // P0/P2: NaN/Infinity sanitization in Clamped() and SmartFit preferredZoom
+        var badState = new WallpaperFramingState(
+            WallpaperAlignmentMode.Free,
+            double.NaN,
+            double.PositiveInfinity,
+            double.NegativeInfinity,
+            double.NaN);
+        var cleanState = badState.Clamped();
+        check(double.IsFinite(cleanState.AlignmentPosition)
+            && double.IsFinite(cleanState.AlignmentX)
+            && double.IsFinite(cleanState.AlignmentY)
+            && double.IsFinite(cleanState.AlignmentZoom),
+            "WallpaperFramingState.Clamped sanitizes NaN/Infinity into finite values");
+
+        var mon16x9 = MonitorGeometry.Create(1920, 1080, taskbarBottomPx: 40, dpi: 96);
+        var nanSmartFit = WallpaperFramingMath.ComputeFillCenter(mon16x9, 16.0 / 10.0, preferredZoom: double.NaN);
+        check(double.IsFinite(nanSmartFit.State.AlignmentZoom) && !nanSmartFit.Layout.HasMonitorBlackGaps,
+            "ComputeSmartFit ignores NaN preferredZoom cleanly");
+
+        // P1/P2: AvoidTaskbar portrait fallback to Cover (>200% required zoom) + 21:9 fractional taskbar no-gap rounding
+        var portraitAvoid = WallpaperFramingMath.ComputeAvoidTaskbar(mon16x9, 9.0 / 16.0);
+        check(portraitAvoid.State.Alignment == WallpaperAlignmentMode.Cover
+            && portraitAvoid.ClampedByMaxZoom
+            && !portraitAvoid.Layout.HasWorkAreaBlackGaps,
+            "ComputeAvoidTaskbar falls back cleanly to Cover mode for portrait 9:16 over 16:9 with zero gaps");
+
+        var ultrawideAvoid = WallpaperFramingMath.ComputeAvoidTaskbar(mon16x9, 21.0 / 9.0);
+        check(!ultrawideAvoid.Layout.HasWorkAreaBlackGaps,
+            "ComputeAvoidTaskbar on 21:9 over 16:9 (40px taskbar) leaves zero work-area rounding gaps");
+
+        // P1/P2: Geometry-aware NudgeZoom from Cover converts via FromImageRect first (no jump to 100% with black bars)
+        var mon16x10 = MonitorGeometry.Create(2560, 1600, taskbarBottomPx: 48, dpi: 144);
+        var coverStart = new WallpaperFramingState(WallpaperAlignmentMode.Cover, 50.0, 50.0, 50.0, 100.0);
+        var zoomedFromCover = WallpaperFramingMath.NudgeZoom(mon16x10, 16.0 / 9.0, coverStart, +2.0);
+        var zoomedLayout = WallpaperFramingMath.ComputeLayout(mon16x10, 16.0 / 9.0, zoomedFromCover);
+        check(zoomedFromCover.Alignment == WallpaperAlignmentMode.Free
+            && zoomedFromCover.AlignmentZoom > 112.0
+            && !zoomedLayout.HasMonitorBlackGaps,
+            "Geometry-aware NudgeZoom from Cover preserves visual scale without jumping to 100% black bars");
+    }
+
     private static void CheckAll25LutDescriptors(Action<bool, string> check)
     {
         var all = WallpaperColorFilters.AllDescriptors;
@@ -385,6 +429,22 @@ internal static class WallpaperConfigV2Checks
             && wpValues["wcc_v"]?.GetValue<string>() == "lutx32_adventure"
             && wpValues["wec_sa"]?.GetValue<int>() == 74,
             "ApplyFilterRecipeToConfig mutates only WE color/LUT properties and preserves other settings");
+
+        // Rename collision: renaming recipe B to existing recipe A's name must reject without clobbering A
+        var recipeA = reloadedStore.SaveFilterRecipe(new WallpaperFilterRecipe { Name = "WarmLook", Brightness = 55 });
+        var recipeB = reloadedStore.SaveFilterRecipe(new WallpaperFilterRecipe { Name = "CoolLook", Brightness = 45 });
+        var renameAttempt = recipeB.CloneNormalized();
+        renameAttempt.Name = "WarmLook";
+        bool renameRejected = false;
+        try { reloadedStore.SaveFilterRecipe(renameAttempt); }
+        catch (InvalidOperationException) { renameRejected = true; }
+        var afterCollision = reloadedStore.ListFilterRecipes();
+        check(renameRejected
+            && afterCollision.Any(r => r.Id == recipeA.Id && r.Name == "WarmLook" && r.Brightness == 55)
+            && afterCollision.Any(r => r.Id == recipeB.Id && r.Name == "CoolLook" && r.Brightness == 45),
+            "SaveFilterRecipe rejects renaming recipe B onto existing recipe A without clobbering either");
+        reloadedStore.DeleteFilterRecipe(recipeA.Id);
+        reloadedStore.DeleteFilterRecipe(recipeB.Id);
 
         check(reloadedStore.DeleteFilterRecipe(saved.Id) && reloadedStore.ListFilterRecipes().Count == 0,
             "DeleteFilterRecipe removes recipe and persists");

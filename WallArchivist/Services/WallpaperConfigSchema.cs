@@ -437,12 +437,14 @@ internal static partial class WallpaperConfigSchema
 
         double min = GetDouble(obj, "min") ?? 0;
         double max = GetDouble(obj, "max") ?? 100;
+        if (!double.IsFinite(min)) min = 0;
+        if (!double.IsFinite(max)) max = 100;
         if (max < min) (min, max) = (max, min);
 
         bool fraction = obj.TryGetProperty("fraction", out var fracElem) && fracElem.ValueKind == JsonValueKind.True;
         int precision = Math.Clamp(GetInt(obj, "precision") ?? (fraction ? 2 : 0), 0, 6);
         double step = GetDouble(obj, "step") ?? (fraction ? Math.Pow(10, -Math.Min(precision, 3)) : 1);
-        if (step <= 0) step = fraction ? 0.01 : 1;
+        if (!double.IsFinite(step) || step <= 0) step = fraction ? 0.01 : 1;
         bool editable = !obj.TryGetProperty("editable", out var editElem) || editElem.ValueKind != JsonValueKind.False;
 
         IReadOnlyList<WallpaperPropertyOption> options = [];
@@ -626,8 +628,13 @@ internal static partial class WallpaperConfigSchema
     private static double? GetDouble(JsonElement obj, string name)
     {
         if (!obj.TryGetProperty(name, out var elem)) return null;
-        if (elem.ValueKind == JsonValueKind.Number && elem.TryGetDouble(out double d)) return d;
-        if (elem.ValueKind == JsonValueKind.String && double.TryParse(elem.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double s)) return s;
+        if (elem.ValueKind == JsonValueKind.Number && elem.TryGetDouble(out double d) && double.IsFinite(d)) return d;
+        if (elem.ValueKind == JsonValueKind.String
+            && double.TryParse(elem.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double s)
+            && double.IsFinite(s))
+        {
+            return s;
+        }
         return null;
     }
 
@@ -638,7 +645,7 @@ internal static partial class WallpaperConfigSchema
         JsonValueKind.String => JsonValue.Create(elem.GetString() ?? ""),
         JsonValueKind.Number => elem.TryGetInt32(out int i) ? JsonValue.Create(i)
             : elem.TryGetInt64(out long l) ? JsonValue.Create(l)
-            : JsonValue.Create(elem.GetDouble()),
+            : elem.TryGetDouble(out double d) && double.IsFinite(d) ? JsonValue.Create(d) : JsonValue.Create(0.0),
         JsonValueKind.Null or JsonValueKind.Undefined => null,
         _ => JsonNode.Parse(elem.GetRawText())
     };

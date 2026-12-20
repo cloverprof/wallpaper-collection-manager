@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -29,7 +30,7 @@ internal sealed partial class WallpaperConfigPanel
             Text = UiText.Get("保存当前为预设…"),
             Icon = new FontIcon { Glyph = "\uE74E" }
         };
-        saveItem.Click += async (_, _) => await SavePresetDialogAsync();
+        saveItem.Click += async (_, _) => await SafeRunAsync(SavePresetDialogAsync);
         _presetsMenu.Items.Add(saveItem);
         _presetsMenu.Items.Add(new MenuFlyoutSeparator());
 
@@ -44,7 +45,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             var item = new MenuFlyoutItem { Text = preset.IsFromEngine ? $"{preset.Name}  [WE]" : preset.Name };
             var captured = preset;
-            item.Click += async (_, _) => await ApplyPropertyMapAsync(captured.Properties, UiText.Format($"已加载预设“{captured.Name}”"));
+            item.Click += async (_, _) => await SafeRunAsync(() => ApplyPropertyMapAsync(captured.Properties, UiText.Format($"已加载预设“{captured.Name}”")));
             _presetsMenu.Items.Add(item);
         }
 
@@ -74,7 +75,9 @@ internal sealed partial class WallpaperConfigPanel
 
     private async Task SavePresetDialogAsync()
     {
-        if (_document is null || XamlRoot is null) return;
+        var capturedDoc = _document;
+        if (capturedDoc is null || XamlRoot is null) return;
+        var valuesSnapshot = ClonePropertyMap(_values);
         var nameBox = new TextBox { PlaceholderText = UiText.Get("输入预设名称（同名将覆盖）"), MinWidth = 280 };
         var dialog = new ContentDialog
         {
@@ -85,12 +88,13 @@ internal sealed partial class WallpaperConfigPanel
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await TryShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
+        if (_disposed || !ReferenceEquals(_document, capturedDoc)) return;
 
         try
         {
             string name = nameBox.Text.Trim();
-            _store.SaveLocalPreset(_document.WallpaperFileKey, name, _values);
+            _store.SaveLocalPreset(capturedDoc.WallpaperFileKey, name, valuesSnapshot);
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             SetStatus(UiText.Format($"已保存预设“{name}”（免重启 WE）"));
         }
@@ -103,25 +107,27 @@ internal sealed partial class WallpaperConfigPanel
 
     private async Task OpenShareJsonDialogAsync()
     {
-        if (_document is null || XamlRoot is null) return;
+        var capturedDoc = _document;
+        if (capturedDoc is null || XamlRoot is null) return;
+        var valuesSnapshot = ClonePropertyMap(_values);
 
         var editor = new TextBox
         {
-            Text = WallpaperPropertySerializer.ExportShareJson(_values),
+            Text = WallpaperPropertySerializer.ExportShareJson(valuesSnapshot),
             AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
             Height = 220, MinWidth = 360,
-            FontFamily = new FontFamily("Consolas"), FontSize = 11.5
+            FontFamily = new FontFamily("Consolas"), FontSize = 12
         };
         ScrollViewer.SetVerticalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
 
-        var feedback = new TextBlock { FontSize = 11.5, Opacity = 0.85, Visibility = Visibility.Collapsed };
+        var feedback = new TextBlock { FontSize = 12, Opacity = 0.85, Visibility = Visibility.Collapsed };
         var copyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
 
         var copyJsonBtn = new Button { Content = UiText.Get("复制 JSON"), Height = 30, FontSize = 12 };
         copyJsonBtn.Click += (_, _) =>
         {
-            CopyToClipboard(WallpaperPropertySerializer.ExportShareJson(_values));
-            feedback.Text = UiText.Get("已复制 JSON 到剪贴板");
+            bool copied = CopyToClipboard(WallpaperPropertySerializer.ExportShareJson(valuesSnapshot));
+            feedback.Text = copied ? UiText.Get("已复制 JSON 到剪贴板") : UiText.Get("剪贴板正忙，请稍后重试");
             feedback.Visibility = Visibility.Visible;
         };
         copyRow.Children.Add(copyJsonBtn);
@@ -129,19 +135,27 @@ internal sealed partial class WallpaperConfigPanel
         var copyBase64Btn = new Button { Content = UiText.Get("复制 Base64"), Height = 30, FontSize = 12 };
         copyBase64Btn.Click += (_, _) =>
         {
-            CopyToClipboard(WallpaperPropertySerializer.ExportShareBase64(_values));
-            feedback.Text = UiText.Get("已复制 Base64 到剪贴板");
+            bool copied = CopyToClipboard(WallpaperPropertySerializer.ExportShareBase64(valuesSnapshot));
+            feedback.Text = copied ? UiText.Get("已复制 Base64 到剪贴板") : UiText.Get("剪贴板正忙，请稍后重试");
             feedback.Visibility = Visibility.Visible;
         };
         copyRow.Children.Add(copyBase64Btn);
 
         var pasteBtn = new Button { Content = UiText.Get("从剪贴板粘贴"), Height = 30, FontSize = 12 };
-        pasteBtn.Click += async (_, _) =>
+        pasteBtn.Click += async (_, _) => await SafeRunAsync(async () =>
         {
-            var data = Clipboard.GetContent();
-            if (data.Contains(StandardDataFormats.Text))
-                editor.Text = await data.GetTextAsync();
-        };
+            try
+            {
+                var data = Clipboard.GetContent();
+                if (data.Contains(StandardDataFormats.Text))
+                    editor.Text = await data.GetTextAsync();
+            }
+            catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                feedback.Text = UiText.Get("无法读取剪贴板，请稍后重试");
+                feedback.Visibility = Visibility.Visible;
+            }
+        });
         copyRow.Children.Add(pasteBtn);
 
         var content = new StackPanel { Spacing = 8 };
@@ -163,7 +177,8 @@ internal sealed partial class WallpaperConfigPanel
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await TryShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
+        if (_disposed || !ReferenceEquals(_document, capturedDoc)) return;
 
         try
         {
@@ -175,40 +190,56 @@ internal sealed partial class WallpaperConfigPanel
 
     private async Task ApplyPropertyMapAsync(IReadOnlyDictionary<string, JsonNode?> incoming, string successMessage)
     {
-        if (_document is null) return;
+        if (_document is null || _disposed) return;
         foreach (var (k, v) in incoming)
             _values[k] = v?.DeepClone();
 
         RefreshAllControlsFromValues();
-        _store.RememberValues(_document.WallpaperFileKey, EffectiveMonitorIndex(), _values, _defaultValues);
+        _store.RememberValues(
+            _document.WallpaperFileKey,
+            EffectiveMonitorIndex(),
+            ClonePropertyMap(_values),
+            ClonePropertyMap(_defaultValues),
+            _wallpaperService.GetWallpaperEngineConfigPath());
         await ApplyWallpaperToTargetMonitorAsync(forceSwitch: !_isLoadedWallpaperActiveOnTarget);
-        SetStatus(successMessage);
+        if (!_disposed) SetStatus(successMessage);
     }
 
     private async Task ResetAllPropertiesAsync()
     {
-        if (_document is null || XamlRoot is null) return;
+        var capturedDoc = _document;
+        if (capturedDoc is null || XamlRoot is null) return;
         var confirm = new ContentDialog
         {
             Title = UiText.Get("重置壁纸属性"),
-            Content = UiText.Get("确定要将当前壁纸的所有通用和自定义属性恢复默认值吗？"),
+            Content = UiText.Get("确定要将当前壁纸的所有通用、自定义属性及桌面 GPU 氛围特效全部恢复默认值吗？"),
             PrimaryButtonText = UiText.Get("重置"),
             CloseButtonText = UiText.Get("取消"),
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot
         };
-        if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await TryShowDialogAsync(confirm) != ContentDialogResult.Primary) return;
+        if (_disposed || !ReferenceEquals(_document, capturedDoc)) return;
 
-        _values = _document.CreateDefaultValues();
-        _store.ClearRememberedValues(_document.WallpaperFileKey, EffectiveMonitorIndex());
+        _values = capturedDoc.CreateDefaultValues();
+        _defaultValues = capturedDoc.CreateDefaultValues();
+        // Persist explicit default overrides where WE config.json holds non-default values so Reset never reverts on next load
+        _store.RememberValues(
+            capturedDoc.WallpaperFileKey,
+            EffectiveMonitorIndex(),
+            ClonePropertyMap(_values),
+            ClonePropertyMap(_defaultValues),
+            _wallpaperService.GetWallpaperEngineConfigPath());
+        ResetFxProfileToDefault(commitImmediately: true);
         RefreshAllControlsFromValues();
         await ApplyWallpaperToTargetMonitorAsync(forceSwitch: !_isLoadedWallpaperActiveOnTarget);
-        SetStatus(UiText.Get("已恢复默认属性并应用"));
+        if (!_disposed) SetStatus(UiText.Get("已恢复默认属性与氛围特效并应用"));
     }
 
     private async Task SyncCurrentToEngineAsync()
     {
-        if (_document is null || XamlRoot is null) return;
+        var capturedDoc = _document;
+        if (capturedDoc is null || XamlRoot is null) return;
         string? exe = _wallpaperService.GetWallpaperEnginePath();
         if (string.IsNullOrEmpty(exe)) { SetStatus(UiText.Get("未找到 Wallpaper Engine。")); return; }
 
@@ -221,31 +252,37 @@ internal sealed partial class WallpaperConfigPanel
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
         };
-        if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await TryShowDialogAsync(confirm) != ContentDialogResult.Primary) return;
+        if (_disposed || !ReferenceEquals(_document, capturedDoc)) return;
 
         try
         {
             SetStatus(UiText.Get("正在安全同步到 Wallpaper Engine…"));
-            var presets = _store.ListPresets(_document.WallpaperFileKey, _wallpaperService.GetWallpaperEngineConfigPath());
-            await _store.SyncToWallpaperEngineAsync(exe, _document.WallpaperFileKey, EffectiveMonitorIndex(), _values, presetsToSync: presets);
-            SetStatus(UiText.Get("已同步写回 WE config.json 并重启 WE"));
+            var valuesSnapshot = ClonePropertyMap(_values);
+            int effMon = EffectiveMonitorIndex();
+            var presets = _store.ListPresets(capturedDoc.WallpaperFileKey, _wallpaperService.GetWallpaperEngineConfigPath());
+            await _store.SyncToWallpaperEngineAsync(exe, capturedDoc.WallpaperFileKey, effMon, valuesSnapshot, presetsToSync: presets);
+            if (!_disposed) SetStatus(UiText.Get("已同步写回 WE config.json 并重启 WE"));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or UnauthorizedAccessException or InvalidDataException)
         {
-            SetStatus(ex.Message);
+            if (!_disposed) SetStatus(ex.Message);
         }
     }
 
     private async Task OpenApplyToAllDialogAsync()
     {
-        if (_document is null || XamlRoot is null) return;
+        var capturedDoc = _document;
+        if (capturedDoc is null || XamlRoot is null) return;
         string? exe = _wallpaperService.GetWallpaperEnginePath();
-        if (string.IsNullOrEmpty(exe)) { SetStatus(UiText.Get("未找到 Wallpaper Engine。")); return; }
 
         var allLibrary = _viewModel.AllWallpapersSnapshot;
         var filteredList = FilteredWallpapersProvider?.Invoke() ?? _viewModel.Wallpapers.ToArray();
         var selectedList = SelectedWallpapersProvider?.Invoke() ?? [];
-        var savedPresets = _store.ListPresets(_document.WallpaperFileKey, _wallpaperService.GetWallpaperEngineConfigPath());
+        var savedPresets = _store.ListPresets(capturedDoc.WallpaperFileKey, _wallpaperService.GetWallpaperEngineConfigPath());
+        var currentValuesSnapshot = ClonePropertyMap(_values);
+        var currentFxSnapshot = _fxProfile.CloneNormalized();
+        bool hasFxCoordinator = _fxCoordinator is not null;
 
         var content = new StackPanel { Spacing = 10, MinWidth = 370 };
 
@@ -254,14 +291,14 @@ internal sealed partial class WallpaperConfigPanel
         sourceStack.Children.Add(new TextBlock
         {
             Text = UiText.Get("参数来源"),
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
         });
         var sourceCombo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, FontSize = 12 };
         sourceCombo.Items.Add(new ComboBoxItem
         {
             Content = UiText.Get("当前壁纸参数"),
-            Tag = (IReadOnlyDictionary<string, JsonNode?>)_values
+            Tag = (IReadOnlyDictionary<string, JsonNode?>)currentValuesSnapshot
         });
         foreach (var preset in savedPresets)
         {
@@ -276,12 +313,12 @@ internal sealed partial class WallpaperConfigPanel
         sourceStack.Children.Add(sourceCombo);
         content.Children.Add(sourceStack);
 
-        // 2. Module mask checkboxes
+        // 2. Module mask checkboxes (including unified Desktop GPU Atmosphere FX!)
         var moduleStack = new StackPanel { Spacing = 4 };
         moduleStack.Children.Add(new TextBlock
         {
             Text = UiText.Get("勾选要应用的模块"),
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
         });
         var moduleGrid = new Grid { ColumnSpacing = 12, RowSpacing = 2 };
@@ -289,15 +326,26 @@ internal sealed partial class WallpaperConfigPanel
         moduleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         moduleGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         moduleGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        moduleGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var cbColor = new CheckBox { Content = UiText.Get("调色与滤镜"), IsChecked = false, FontSize = 12 };
         var cbAlign = new CheckBox { Content = UiText.Get("画面对齐与缩放"), IsChecked = true, FontSize = 12 };
         var cbPlayback = new CheckBox { Content = UiText.Get("播放与音量"), IsChecked = true, FontSize = 12 };
         var cbParallax = new CheckBox { Content = UiText.Get("视差与其他"), IsChecked = false, FontSize = 12 };
+        var cbGpuFx = new CheckBox
+        {
+            Content = currentFxSnapshot.IsActive
+                ? UiText.Get("桌面 GPU 氛围特效（应用当前特效）")
+                : UiText.Get("桌面 GPU 氛围特效（清除特效）"),
+            IsChecked = hasFxCoordinator && currentFxSnapshot.IsActive,
+            IsEnabled = hasFxCoordinator,
+            FontSize = 12
+        };
         SetColumn(cbColor, 0); SetRow(cbColor, 0); moduleGrid.Children.Add(cbColor);
         SetColumn(cbAlign, 1); SetRow(cbAlign, 0); moduleGrid.Children.Add(cbAlign);
         SetColumn(cbPlayback, 0); SetRow(cbPlayback, 1); moduleGrid.Children.Add(cbPlayback);
         SetColumn(cbParallax, 1); SetRow(cbParallax, 1); moduleGrid.Children.Add(cbParallax);
+        SetColumn(cbGpuFx, 0); SetRow(cbGpuFx, 2); SetColumnSpan(cbGpuFx, 2); moduleGrid.Children.Add(cbGpuFx);
         moduleStack.Children.Add(moduleGrid);
         content.Children.Add(moduleStack);
 
@@ -306,7 +354,7 @@ internal sealed partial class WallpaperConfigPanel
         scopeStack.Children.Add(new TextBlock
         {
             Text = UiText.Get("应用范围"),
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
         });
         var rbFiltered = new RadioButton
@@ -356,15 +404,15 @@ internal sealed partial class WallpaperConfigPanel
         // 4. Dry-run summary & backup notice
         var previewText = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
         };
         var backupNotice = new TextBlock
         {
             Text = UiText.Get("写入前将自动备份 Wallpaper Engine 的 config.json（.previous）。如 WE 正在运行，将安全退出并在完成后静默重启。"),
-            FontSize = 11,
-            Opacity = 0.78,
+            FontSize = 12,
+            Opacity = 0.80,
             TextWrapping = TextWrapping.Wrap
         };
         var summaryCard = new Border
@@ -408,7 +456,7 @@ internal sealed partial class WallpaperConfigPanel
             aspectCombo.SelectedItem is ComboBoxItem { Tag: WallpaperAspectBucket b } ? b : WallpaperAspectBucket.Standard16x9;
 
         IReadOnlyDictionary<string, JsonNode?> GetSourceProps() =>
-            sourceCombo.SelectedItem is ComboBoxItem { Tag: IReadOnlyDictionary<string, JsonNode?> dict } ? dict : _values;
+            sourceCombo.SelectedItem is ComboBoxItem { Tag: IReadOnlyDictionary<string, JsonNode?> dict } ? dict : currentValuesSnapshot;
 
         Dictionary<WallpaperAspectBucket, int>? cachedBucketCounts = null;
         int monitorCount = Math.Max(1, _monitorService.GetMonitorCount());
@@ -420,10 +468,19 @@ internal sealed partial class WallpaperConfigPanel
             var scope = GetScope();
             var sourceProps = GetSourceProps();
             var extracted = WallpaperConfigStore.ExtractModuleProperties(sourceProps, mask);
+            bool includeGpuFx = hasFxCoordinator && cbGpuFx.IsChecked == true;
+            bool hasWeWrites = mask != WallpaperConfigModuleMask.None && extracted.Count > 0;
 
-            if (mask == WallpaperConfigModuleMask.None || extracted.Count == 0)
+            if (!hasWeWrites && !includeGpuFx)
             {
                 previewText.Text = UiText.Get("请至少勾选一个包含有效参数的模块。");
+                dialog.IsPrimaryButtonEnabled = false;
+                return;
+            }
+
+            if (hasWeWrites && string.IsNullOrEmpty(exe))
+            {
+                previewText.Text = UiText.Get("未找到 Wallpaper Engine，仅可单独批量应用桌面 GPU 氛围特效。");
                 dialog.IsPrimaryButtonEnabled = false;
                 return;
             }
@@ -451,7 +508,21 @@ internal sealed partial class WallpaperConfigPanel
                 return;
             }
 
-            previewText.Text = UiText.Format($"预计写入 {estCount} 张壁纸 · {extracted.Count} 项参数（覆盖 {monitorCount} 个显示器槽位）");
+            if (hasWeWrites && includeGpuFx)
+            {
+                previewText.Text = UiText.Format($"预计写入 {estCount} 张壁纸 · {extracted.Count} 项 WE 参数 + GPU 氛围特效（覆盖 {monitorCount} 个显示器槽位）");
+                backupNotice.Text = UiText.Get("写入前将自动备份 Wallpaper Engine 的 config.json（.previous）。如 WE 正在运行，将安全退出并在完成后静默重启。");
+            }
+            else if (includeGpuFx)
+            {
+                previewText.Text = UiText.Format($"预计为 {estCount} 张壁纸即时套用当前桌面 GPU 氛围特效");
+                backupNotice.Text = UiText.Get("仅写入桌面 GPU 氛围特效，免重启 Wallpaper Engine 并立即生效。");
+            }
+            else
+            {
+                previewText.Text = UiText.Format($"预计写入 {estCount} 张壁纸 · {extracted.Count} 项参数（覆盖 {monitorCount} 个显示器槽位）");
+                backupNotice.Text = UiText.Get("写入前将自动备份 Wallpaper Engine 的 config.json（.previous）。如 WE 正在运行，将安全退出并在完成后静默重启。");
+            }
             dialog.IsPrimaryButtonEnabled = true;
         }
 
@@ -461,6 +532,7 @@ internal sealed partial class WallpaperConfigPanel
         cbAlign.Click += (_, _) => UpdateSummary();
         cbPlayback.Click += (_, _) => UpdateSummary();
         cbParallax.Click += (_, _) => UpdateSummary();
+        cbGpuFx.Click += (_, _) => UpdateSummary();
         rbFiltered.Checked += (_, _) => UpdateSummary();
         rbSelected.Checked += (_, _) => UpdateSummary();
         rbAspect.Checked += (_, _) => UpdateSummary();
@@ -476,7 +548,7 @@ internal sealed partial class WallpaperConfigPanel
                 if (t.IsCanceled || t.IsFaulted || bucketToken.IsCancellationRequested) return;
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (bucketToken.IsCancellationRequested) return;
+                    if (bucketToken.IsCancellationRequested || _disposed) return;
                     cachedBucketCounts = t.Result;
                     aspectCombo.Items.Clear();
                     var orderedBuckets = new[]
@@ -506,18 +578,25 @@ internal sealed partial class WallpaperConfigPanel
                     aspectCombo.PlaceholderText = UiText.Get("选择画面比例");
                     UpdateSummary();
                 });
-            });
+            }, TaskScheduler.Default);
 
         UpdateSummary();
-        var result = await dialog.ShowAsync();
+        var result = await TryShowDialogAsync(dialog);
         bucketCts.Cancel();
-        if (result != ContentDialogResult.Primary) return;
+        if (result != ContentDialogResult.Primary || _disposed) return;
+
+        var selectedMask = GetMask();
+        bool applyGpuFx = hasFxCoordinator && cbGpuFx.IsChecked == true;
+        var sourcePropsSnapshot = ClonePropertyMap(GetSourceProps());
+        var extractedWeProps = WallpaperConfigStore.ExtractModuleProperties(sourcePropsSnapshot, selectedMask);
+        bool applyWe = selectedMask != WallpaperConfigModuleMask.None && extractedWeProps.Count > 0;
+        if (!applyWe && !applyGpuFx) return;
 
         var request = new WallpaperBatchRequest
         {
             Scope = GetScope(),
-            ModuleMask = GetMask(),
-            SourceProperties = new Dictionary<string, JsonNode?>(GetSourceProps(), StringComparer.OrdinalIgnoreCase),
+            ModuleMask = selectedMask,
+            SourceProperties = sourcePropsSnapshot,
             TargetAspectBucket = GetBucket(),
             FilteredWallpapers = filteredList,
             SelectedWallpapers = selectedList,
@@ -528,20 +607,41 @@ internal sealed partial class WallpaperConfigPanel
 
         try
         {
-            SetStatus(UiText.Get("正在安全批量写入所选壁纸…"));
-            var applyResult = await _store.ApplyBatchToWallpaperEngineAsync(
-                exe,
-                request,
-                currentWallpaperFileKey: _document.WallpaperFileKey,
-                currentMonitorIndex: EffectiveMonitorIndex(),
-                currentValues: _values);
-            SetStatus(applyResult.Cancelled
-                ? UiText.Get("已取消批量写入")
-                : UiText.Format($"已批量写入 {applyResult.UpdatedWallpapers} 张壁纸（{applyResult.AppliedPropertyKeys.Count} 项参数）并重启 WE"));
+            int fxUpdated = 0;
+            if (applyGpuFx && _fxCoordinator is not null)
+            {
+                var dryRun = await Task.Run(() => WallpaperConfigStore.BuildBatchDryRunPreview(request));
+                var targetKeys = dryRun.Targets.Select(t => t.WallpaperFileKey).ToArray();
+                fxUpdated = _fxCoordinator.BatchApplyAndRefresh(targetKeys, currentFxSnapshot);
+            }
+
+            if (applyWe && !string.IsNullOrEmpty(exe))
+            {
+                SetStatus(UiText.Get("正在安全批量写入所选壁纸…"));
+                bool sourceIsCurrent = sourceCombo.SelectedIndex == 0;
+                var applyResult = await _store.ApplyBatchToWallpaperEngineAsync(
+                    exe,
+                    request,
+                    currentWallpaperFileKey: sourceIsCurrent ? capturedDoc.WallpaperFileKey : null,
+                    currentMonitorIndex: EffectiveMonitorIndex(),
+                    currentValues: sourceIsCurrent ? currentValuesSnapshot : null);
+                if (!_disposed)
+                {
+                    SetStatus(applyResult.Cancelled
+                        ? UiText.Get("已取消批量写入")
+                        : applyGpuFx
+                            ? UiText.Format($"已批量写入 {applyResult.UpdatedWallpapers} 张壁纸（{applyResult.AppliedPropertyKeys.Count} 项参数 + GPU 氛围特效）并重启 WE")
+                            : UiText.Format($"已批量写入 {applyResult.UpdatedWallpapers} 张壁纸（{applyResult.AppliedPropertyKeys.Count} 项参数）并重启 WE"));
+                }
+            }
+            else if (applyGpuFx && !_disposed)
+            {
+                SetStatus(UiText.Format($"已为 {fxUpdated} 张壁纸应用桌面 GPU 氛围特效（免重启 WE）"));
+            }
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or UnauthorizedAccessException or InvalidDataException)
         {
-            SetStatus(ex.Message);
+            if (!_disposed) SetStatus(ex.Message);
         }
     }
 
@@ -562,10 +662,18 @@ internal sealed partial class WallpaperConfigPanel
         ApplyFilterAndConditions(fullPass: true);
     }
 
-    private static void CopyToClipboard(string text)
+    private static bool CopyToClipboard(string text)
     {
-        var package = new DataPackage();
-        package.SetText(text);
-        Clipboard.SetContent(package);
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(text);
+            Clipboard.SetContent(package);
+            return true;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
     }
 }

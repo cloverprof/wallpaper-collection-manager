@@ -47,7 +47,7 @@
         </Grid.RowDefinitions>
 
         <!-- Custom title bar (drag region). Caption buttons sit in the right inset. -->
-        <Grid x:Name="TitleBarArea" Height="44" Padding="20,0,150,0" ColumnSpacing="10" Background="Transparent">
+        <Grid x:Name="TitleBarArea" Height="44" Padding="20,0,196,0" ColumnSpacing="10" Background="Transparent">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -60,6 +60,9 @@
                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1"
                        Foreground="{StaticResource TextSecondaryBrush}" />
         </Grid>
+        <!-- Interactive tour entry chrome outside titlebar drag flow (also registered as Passthrough region) -->
+        <Border x:Name="TourEntryHost" Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                Margin="0,0,152,0" />
 
         <!-- Target switcher + gesture hint -->
         <Grid Grid.Row="1" Padding="20,2,20,10" ColumnSpacing="16">

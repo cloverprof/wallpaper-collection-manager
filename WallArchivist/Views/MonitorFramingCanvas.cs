@@ -257,7 +257,7 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
         _stageCanvas.Children.Add(_monitorFrame);
 
         // Compact status badge (gap warning / full cover)
-        _statusBadgeText = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+        _statusBadgeText = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold };
         _statusBadge = new Border
         {
             CornerRadius = new CornerRadius(4),
@@ -270,7 +270,7 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
         // Floating snap indicator pill shown while dragging and snapped
         _snapBadgeText = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = _snapBadgeFgBrush
         };
@@ -756,7 +756,7 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
         double step = ctrl ? 5.0 : shift ? 0.5 : 2.0;
         double dz = (delta / 120.0) * step;
 
-        _state = WallpaperFramingMath.NudgeZoom(_state, dz);
+        _state = WallpaperFramingMath.NudgeZoom(_monitor, _wallpaperAspect, _state, dz);
         UpdateLayoutGeometry();
         FramingChanged?.Invoke(_state, false);
         e.Handled = true;

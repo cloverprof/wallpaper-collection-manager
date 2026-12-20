@@ -19,6 +19,7 @@ internal static class WallpaperConfigChecks
             CheckShareSerialization(check);
             CheckSchemaParsingAndLocalization(tempRoot, check);
             CheckStorePresetsAndEngineSync(tempRoot, check);
+            CheckSchemaNonFiniteAndStoreRegressions(tempRoot, check);
         }
         finally
         {
@@ -250,6 +251,79 @@ internal static class WallpaperConfigChecks
         check(mergedArr.Count == 2, "MergePresetsIntoEngine appends new local presets while keeping WE presets");
 
         check(store.DeleteLocalPreset(doc.WallpaperFileKey, "夜景低音"), "DeleteLocalPreset removes saved local preset");
+    }
+
+    private static void CheckSchemaNonFiniteAndStoreRegressions(DirectoryInfo tempRoot, Action<bool, string> check)
+    {
+        // P0-10: Non-finite string bounds in project.json must never leak NaN/Infinity into schema
+        var nanDir = tempRoot.CreateSubdirectory("3000099");
+        string nanProj = Path.Combine(nanDir.FullName, "project.json");
+        File.WriteAllText(nanProj, """
+        {
+          "title": "Non-Finite Test",
+          "type": "scene",
+          "general": {
+            "properties": {
+              "weird": { "type": "slider", "min": "NaN", "max": "Infinity", "step": "-Infinity", "value": 50, "text": "Weird" }
+            }
+          }
+        }
+        """);
+        var nanDoc = WallpaperConfigSchema.Load(nanProj, englishOverride: false);
+        var weirdProp = nanDoc.Properties.Single(p => p.Key == "weird");
+        check(double.IsFinite(weirdProp.Min) && double.IsFinite(weirdProp.Max) && double.IsFinite(weirdProp.Step) && weirdProp.Step > 0,
+            "WallpaperConfigSchema rejects NaN/Infinity slider bounds cleanly");
+
+        // P1-20: Deserialized WallpaperConfigStore dictionaries stay case-insensitive across restarts
+        var regProfile = tempRoot.CreateSubdirectory("reg-profile");
+        var regWe = tempRoot.CreateSubdirectory("reg-we");
+        var wpDir = tempRoot.CreateSubdirectory("3000100");
+        string projPath = Path.Combine(wpDir.FullName, "project.json");
+        File.WriteAllText(projPath, """{"title":"Case Test","type":"scene"}""");
+        var doc = WallpaperConfigSchema.Load(projPath, englishOverride: false);
+        var defs = doc.CreateDefaultValues();
+
+        string upperKey = doc.WallpaperFileKey.ToUpperInvariant();
+        string lowerKey = doc.WallpaperFileKey.ToLowerInvariant();
+
+        var store1 = new WallpaperConfigStore(regProfile.FullName);
+        var customVals = doc.CreateDefaultValues();
+        customVals["volume"] = JsonValue.Create(22);
+        store1.SaveLocalPreset(upperKey, "MyPreset", customVals);
+        store1.RememberValues(upperKey, 0, customVals, defs);
+
+        var store2 = new WallpaperConfigStore(regProfile.FullName);
+        var reloadedPresets = store2.ListPresets(lowerKey, null);
+        check(reloadedPresets.Any(p => p.Name == "MyPreset"),
+            "Deserialized WallpaperConfigStore PresetsByWallpaper lookup is case-insensitive");
+        var reloadedEff = store2.LoadEffectiveValues(doc, 0, null);
+        check(reloadedEff["volume"]?.GetValue<int>() == 22,
+            "Deserialized WallpaperConfigStore CachedValues lookup is case-insensitive");
+
+        // P1-21: Resetting a property back to default overrides non-default WE config.json value on next load
+        string cfgPath = Path.Combine(regWe.FullName, "config.json");
+        var engineCfg = new JsonObject
+        {
+            [Environment.UserName] = new JsonObject
+            {
+                ["wproperties"] = new JsonObject
+                {
+                    [doc.WallpaperFileKey] = new JsonObject
+                    {
+                        ["Monitor0"] = new JsonObject { ["volume"] = 85 }
+                    }
+                }
+            }
+        };
+        File.WriteAllText(cfgPath, engineCfg.ToJsonString());
+
+        var store3 = new WallpaperConfigStore(regProfile.FullName);
+        var resetDefaults = doc.CreateDefaultValues(); // volume = 50
+        store3.RememberValues(doc.WallpaperFileKey, 0, resetDefaults, resetDefaults, cfgPath);
+        var store4 = new WallpaperConfigStore(regProfile.FullName);
+        var afterReset = store4.LoadEffectiveValues(doc, 0, cfgPath);
+        check(afterReset["volume"]?.GetValue<int>() == 50,
+            "Resetting property back to default persists override over non-default WE config.json value");
     }
 
     public static void RunBenchmark(string workshopDir, string engineDir)

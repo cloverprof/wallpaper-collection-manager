@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,6 +15,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using WallArchivist.Classification;
 using WallArchivist.Services;
 using WallArchivist.ViewModels;
 using Windows.UI;
@@ -54,13 +57,21 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     private bool _isMuted;
     private bool _suppressEvents;
     private bool _disposed;
+    private bool _isDialogOpen;
+    private bool _tourHintScheduled;
     private double _windowOpacity = 0.78;
     private Func<Window?>? _hostWindowProvider;
 
     private readonly Dictionary<string, JsonNode?> _pendingDelta = new(StringComparer.OrdinalIgnoreCase);
+    private string? _pendingDeltaFileKey;
     private readonly SemaphoreSlim _applyGate = new(1, 1);
+    private readonly CancellationTokenSource _disposeCts = new();
     private DispatcherTimer? _debounceTimer;
     private CancellationTokenSource? _loadCts;
+    private InteractiveTourController? _tourController;
+    private TourEntryChrome? _tourChrome;
+    private Expander? _alignmentExpander;
+    private Expander? _colorExpander;
 
     private readonly Grid _headerBar;
     private readonly Image _thumbImage;
@@ -110,6 +121,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     public FrameworkElement DragRegionElement => _headerBar;
     public WallpaperInfo? CurrentWallpaper => _wallpaper;
     public string CurrentTitle => _wallpaper?.DisplayName ?? _document?.Title ?? UiText.Get("壁纸配置");
+    public bool IsTourActive => _tourController?.IsActive == true;
     public Func<IReadOnlyList<WallpaperInfo>>? FilteredWallpapersProvider { get; set; }
     public Func<IReadOnlyList<WallpaperInfo>>? SelectedWallpapersProvider { get; set; }
 
@@ -123,6 +135,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _monitorService = monitorService;
         _store = store;
         _viewModel = viewModel;
+        _fxCoordinator = App.Current.Services.GetService(typeof(WallpaperFxCoordinator)) as WallpaperFxCoordinator;
 
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -166,7 +179,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
-        _liveBadgeText = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+        _liveBadgeText = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold };
         _liveBadge = new Border
         {
             CornerRadius = new CornerRadius(4),
@@ -182,6 +195,19 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _headerBar.Children.Add(titleStack);
 
         var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+
+        _tourController = new InteractiveTourController(
+            this,
+            tourId: "wallpaper-config-studio",
+            profileDirectory: LocalDataPaths.ProfileDirectory,
+            options: new InteractiveTourOptions(CaptionTopClearance: 44.0));
+        _tourChrome = TourChromeHelper.CreateEntry(
+            tourId: "wallpaper-config-studio",
+            profileDirectory: LocalDataPaths.ProfileDirectory,
+            startTourAction: StartConfigStudioTour,
+            interactionDismissScope: this,
+            compact: false);
+        headerActions.Children.Add(_tourChrome.Root);
 
         _opacityValueText = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right };
         _opacitySlider = new Slider { Minimum = 25, Maximum = 100, StepFrequency = 1, Value = 78, Width = 190 };
@@ -241,7 +267,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
         var playbackRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         var applyNowBtn = MakeCompactButton("\uE768", UiText.Get("将此壁纸应用到所选屏幕"));
-        applyNowBtn.Click += async (_, _) => await ApplyWallpaperToTargetMonitorAsync(forceSwitch: true);
+        applyNowBtn.Click += async (_, _) => await SafeRunAsync(() => ApplyWallpaperToTargetMonitorAsync(forceSwitch: true));
         playbackRow.Children.Add(applyNowBtn);
 
         _pauseIcon = new FontIcon { Glyph = "\uE769", FontSize = 13 };
@@ -251,13 +277,13 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             CornerRadius = new CornerRadius(6), Content = _pauseIcon
         };
         ToolTipService.SetToolTip(_pauseButton, UiText.Get("暂停 / 继续壁纸播放"));
-        _pauseButton.Click += async (_, _) =>
+        _pauseButton.Click += async (_, _) => await SafeRunAsync(async () =>
         {
             _isPaused = _pauseButton.IsChecked == true;
             _pauseIcon.Glyph = _isPaused ? "\uE768" : "\uE769";
             await _wallpaperService.SendControlCommandAsync(_isPaused ? "pause" : "play", SelectedCliMonitorIndex());
-            SetStatus(_isPaused ? UiText.Get("已暂停壁纸播放") : UiText.Get("已继续壁纸播放"));
-        };
+            if (!_disposed) SetStatus(_isPaused ? UiText.Get("已暂停壁纸播放") : UiText.Get("已继续壁纸播放"));
+        });
         playbackRow.Children.Add(_pauseButton);
 
         _muteIcon = new FontIcon { Glyph = "\uE767", FontSize = 13 };
@@ -267,13 +293,13 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             CornerRadius = new CornerRadius(6), Content = _muteIcon
         };
         ToolTipService.SetToolTip(_muteButton, UiText.Get("静音 / 取消静音"));
-        _muteButton.Click += async (_, _) =>
+        _muteButton.Click += async (_, _) => await SafeRunAsync(async () =>
         {
             _isMuted = _muteButton.IsChecked == true;
             _muteIcon.Glyph = _isMuted ? "\uE74F" : "\uE767";
             await _wallpaperService.SendControlCommandAsync(_isMuted ? "mute" : "unmute", SelectedCliMonitorIndex());
-            SetStatus(_isMuted ? UiText.Get("已静音壁纸") : UiText.Get("已取消壁纸静音"));
-        };
+            if (!_disposed) SetStatus(_isMuted ? UiText.Get("已静音壁纸") : UiText.Get("已取消壁纸静音"));
+        });
         playbackRow.Children.Add(_muteButton);
 
         _followButton = new ToggleButton
@@ -356,7 +382,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             Padding = new Thickness(9, 0, 9, 0), FontSize = 12, CornerRadius = new CornerRadius(6)
         };
         ToolTipService.SetToolTip(shareButton, UiText.Get("复制或粘贴 JSON / Base64 预设（兼容 Wallpaper Engine）"));
-        shareButton.Click += async (_, _) => await OpenShareJsonDialogAsync();
+        shareButton.Click += async (_, _) => await SafeRunAsync(OpenShareJsonDialogAsync);
         SetColumn(shareButton, 1);
         actionGrid.Children.Add(shareButton);
 
@@ -366,30 +392,30 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             Padding = new Thickness(9, 0, 9, 0), FontSize = 12, CornerRadius = new CornerRadius(6)
         };
         ToolTipService.SetToolTip(resetButton, UiText.Get("将当前壁纸全部属性恢复默认值"));
-        resetButton.Click += async (_, _) => await ResetAllPropertiesAsync();
+        resetButton.Click += async (_, _) => await SafeRunAsync(ResetAllPropertiesAsync);
         SetColumn(resetButton, 2);
         actionGrid.Children.Add(resetButton);
 
         var moreMenu = new MenuFlyout();
         var syncToWeItem = new MenuFlyoutItem { Text = UiText.Get("同步写回 WE config.json（安全重启）"), Icon = new FontIcon { Glyph = "\uE895" } };
-        syncToWeItem.Click += async (_, _) => await SyncCurrentToEngineAsync();
+        syncToWeItem.Click += async (_, _) => await SafeRunAsync(SyncCurrentToEngineAsync);
         moreMenu.Items.Add(syncToWeItem);
 
         var applyAllItem = new MenuFlyoutItem { Text = UiText.Get("批量应用预设与通用设置…"), Icon = new FontIcon { Glyph = "\uE8FD" } };
-        applyAllItem.Click += async (_, _) => await OpenApplyToAllDialogAsync();
+        applyAllItem.Click += async (_, _) => await SafeRunAsync(OpenApplyToAllDialogAsync);
         moreMenu.Items.Add(applyAllItem);
 
         moreMenu.Items.Add(new MenuFlyoutSeparator());
         var openInWeItem = new MenuFlyoutItem { Text = UiText.Get("在 Wallpaper Engine 中定位此壁纸"), Icon = new FontIcon { Glyph = "\uE8A7" } };
-        openInWeItem.Click += async (_, _) =>
+        openInWeItem.Click += async (_, _) => await SafeRunAsync(async () =>
         {
             if (_wallpaper is null) return;
             try { await _wallpaperService.OpenWallpaperConfigurationAsync(_wallpaper); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
             {
-                SetStatus(ex.Message);
+                if (!_disposed) SetStatus(ex.Message);
             }
-        };
+        });
         moreMenu.Items.Add(openInWeItem);
 
         var moreButton = new Button
@@ -416,6 +442,14 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         SyncPreferencesToUi(_store.GetPreferences());
         ApplyStudioV2ThemeBrushes();
         ThemeService.Active.ThemeChanged += OnPanelThemeChanged;
+        SizeChanged += (_, _) => _tourChrome?.UpdateCompactMode(ActualWidth < 340);
+        Loaded += (_, _) =>
+        {
+            if (_disposed || _tourHintScheduled) return;
+            _tourHintScheduled = true;
+            _tourChrome?.UpdateCompactMode(ActualWidth < 340);
+            _tourChrome?.ScheduleFirstVisitHintIfUnseen();
+        };
     }
 
     private void OnPanelThemeChanged(object? sender, EventArgs e)
@@ -423,19 +457,87 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         if (!_disposed) ApplyStudioV2ThemeBrushes();
     }
 
+    public void SetFloatingCollapsed(bool collapsed)
+    {
+        if (_disposed) return;
+        if (collapsed)
+        {
+            if (_tourController?.IsActive == true)
+                _tourController.Skip();
+            _tourChrome?.DismissHint(markSeen: false);
+            if (_tourChrome is not null)
+                _tourChrome.Root.Visibility = Visibility.Collapsed;
+        }
+        else if (_tourChrome is not null)
+        {
+            _tourChrome.Root.Visibility = Visibility.Visible;
+            _tourChrome.UpdateCompactMode(ActualWidth < 340);
+        }
+    }
+
+    private void StartConfigStudioTour()
+    {
+        if (_disposed || _tourController is null) return;
+        IReadOnlyList<InteractiveTourStep> steps =
+        [
+            new(
+                Id: "filter",
+                Title: UiText.Get("快速筛选属性"),
+                Body: UiText.Get("输入属性名称，快速定位当前壁纸的配置项。"),
+                ResolveTarget: () => _filterBox,
+                PreferredPlacement: TourPlacementSide.Bottom,
+                BaseCornerRadius: 6),
+            new(
+                Id: "framing",
+                Title: UiText.Get("直观拖拽构图与满屏适配"),
+                Body: UiText.Get("在屏幕画布上拖拽与滚轮缩放，或一键满屏居中、避开任务栏。"),
+                ResolveTarget: () => (FrameworkElement?)_framingCanvas ?? _framingStudioRoot,
+                PreferredPlacement: TourPlacementSide.Bottom,
+                OnBeforeEnter: () =>
+                {
+                    if (!string.IsNullOrEmpty(_filterBox.Text))
+                        _filterBox.Text = "";
+                    if (_alignmentExpander is not null)
+                        _alignmentExpander.IsExpanded = true;
+                },
+                BaseCornerRadius: 8),
+            new(
+                Id: "color-fx",
+                Title: UiText.Get("调色、GPU 氛围与预设套用"),
+                Body: UiText.Get("一站式调节色温、雾效与胶片颗粒，点选内置预设或批量套用到多张壁纸。"),
+                ResolveTarget: () => (FrameworkElement?)_fxStudioCard ?? _colorStudioRoot,
+                PreferredPlacement: TourPlacementSide.Top,
+                OnBeforeEnter: () =>
+                {
+                    if (_colorExpander is not null)
+                        _colorExpander.IsExpanded = true;
+                },
+                BaseCornerRadius: 8)
+        ];
+        _tourController.Start(steps);
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         ThemeService.Active.ThemeChanged -= OnPanelThemeChanged;
+        CleanupFxOnDisposeOrSwitch(clearLivePreview: true);
+        _tourController?.Dispose();
+        _tourController = null;
+        _tourChrome?.Dispose();
+        _tourChrome = null;
         ResetStudioV2References();
         _debounceTimer?.Stop();
         _debounceTimer = null;
         _loadCts?.Cancel();
         _loadCts?.Dispose();
         _loadCts = null;
+        try { _disposeCts.Cancel(); }
+        catch (ObjectDisposedException) { }
         _thumbImage.Source = null;
-        _applyGate.Dispose();
+        // Intentionally do NOT dispose _applyGate while an async apply/switch may still hold or await it;
+        // SemaphoreSlim allocates no kernel WaitHandle unless AvailableWaitHandle is accessed.
     }
 
     public void SetHostContext(bool isFloatingMode, Func<Window?> hostWindowProvider)
@@ -489,7 +591,18 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
                     _monitorCombo.Items.Add(CreateMonitorComboItem(UiText.Get("全部显示器"), -1));
             }
 
-            _monitorCombo.SelectedIndex = Math.Clamp(_targetMonitorIndex, 0, Math.Max(0, _monitorCombo.Items.Count - 1));
+            int matchedIndex = -1;
+            for (int i = 0; i < _monitorCombo.Items.Count; i++)
+            {
+                if (_monitorCombo.Items[i] is ComboBoxItem { Tag: int idx } && idx == _targetMonitorIndex)
+                {
+                    matchedIndex = i;
+                    break;
+                }
+            }
+            _monitorCombo.SelectedIndex = matchedIndex >= 0
+                ? matchedIndex
+                : (_monitorCombo.Items.Count > 0 ? 0 : -1);
             _targetMonitorIndex = SelectedCliMonitorIndex();
             UpdateMonitorComboTooltip();
         }
@@ -530,11 +643,16 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
     public async Task LoadWallpaperAsync(WallpaperInfo wallpaper, int? monitorIndex = null)
     {
+        if (_disposed) return;
         if (string.IsNullOrWhiteSpace(wallpaper.ProjectJsonPath) || !File.Exists(wallpaper.ProjectJsonPath))
         {
             SetStatus(UiText.Get("找不到这张壁纸的本地文件，请刷新壁纸库后重试。"));
             return;
         }
+
+        // Flush/discard pending debounced edits belonging to the previous wallpaper before switching
+        DiscardOrPersistPendingEditsBeforeSwitch();
+        CleanupFxOnDisposeOrSwitch(clearLivePreview: true);
 
         _loadCts?.Cancel();
         _loadCts?.Dispose();
@@ -567,11 +685,19 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         catch (OperationCanceledException) { return; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
         {
-            SetStatus(ex.Message);
+            if (!_disposed) SetStatus(ex.Message);
             return;
         }
 
         if (token.IsCancellationRequested || _disposed) return;
+
+        // Clear any stale pending delta before swapping the active document
+        _debounceTimer?.Stop();
+        lock (_pendingDelta)
+        {
+            _pendingDelta.Clear();
+            _pendingDeltaFileKey = null;
+        }
 
         _document = doc;
         _defaultValues = defaults;
@@ -592,6 +718,27 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         ApplyFilterAndConditions(fullPass: true);
         SetStatus("");
         WallpaperLoaded?.Invoke(wallpaper.DisplayName, wallpaper.PreviewPath ?? doc.PreviewPath ?? "");
+    }
+
+    private void DiscardOrPersistPendingEditsBeforeSwitch()
+    {
+        _debounceTimer?.Stop();
+        bool hadPending;
+        lock (_pendingDelta)
+        {
+            hadPending = _pendingDelta.Count > 0;
+            _pendingDelta.Clear();
+            _pendingDeltaFileKey = null;
+        }
+        if (hadPending && _document is not null)
+        {
+            string prevKey = _document.WallpaperFileKey;
+            int prevMon = EffectiveMonitorIndex();
+            var prevValues = ClonePropertyMap(_values);
+            var prevDefaults = ClonePropertyMap(_defaultValues);
+            string? engineCfg = _wallpaperService.GetWallpaperEngineConfigPath();
+            _ = Task.Run(() => _store.RememberValues(prevKey, prevMon, prevValues, prevDefaults, engineCfg));
+        }
     }
 
     private void UpdateLiveBadge()
@@ -631,7 +778,16 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     {
         if (_document is null || _disposed) return;
         _values[def.Key] = newValue?.DeepClone();
-        lock (_pendingDelta) { _pendingDelta[def.Key] = newValue?.DeepClone(); }
+        lock (_pendingDelta)
+        {
+            if (_pendingDeltaFileKey is not null
+                && !string.Equals(_pendingDeltaFileKey, _document.WallpaperFileKey, StringComparison.OrdinalIgnoreCase))
+            {
+                _pendingDelta.Clear();
+            }
+            _pendingDeltaFileKey = _document.WallpaperFileKey;
+            _pendingDelta[def.Key] = newValue?.DeepClone();
+        }
 
         if (_bindingByKey.TryGetValue(def.Key, out var binding) && binding.ResetButton is { } resetBtn)
             UpdateResetButtonVisibility(resetBtn, def, newValue);
@@ -642,7 +798,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         if (immediate)
         {
             _debounceTimer?.Stop();
-            _ = FlushPendingDeltaAsync();
+            _ = SafeRunAsync(FlushPendingDeltaAsync);
         }
         else
         {
@@ -658,7 +814,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             _debounceTimer.Tick += (_, _) =>
             {
                 _debounceTimer.Stop();
-                _ = FlushPendingDeltaAsync();
+                _ = SafeRunAsync(FlushPendingDeltaAsync);
             };
         }
         _debounceTimer.Stop();
@@ -669,30 +825,54 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     {
         if (_document is null || _wallpaper is null || _disposed) return;
 
+        string expectedKey = _document.WallpaperFileKey;
+        string expectedProjectPath = _document.ProjectJsonPath;
+        int cliMonitor = SelectedCliMonitorIndex();
+        int effMon = EffectiveMonitorIndex();
+
         Dictionary<string, JsonNode?> delta;
         lock (_pendingDelta)
         {
             if (_pendingDelta.Count == 0) return;
+            if (_pendingDeltaFileKey is not null
+                && !string.Equals(_pendingDeltaFileKey, expectedKey, StringComparison.OrdinalIgnoreCase))
+            {
+                _pendingDelta.Clear();
+                _pendingDeltaFileKey = null;
+                return;
+            }
             delta = new Dictionary<string, JsonNode?>(_pendingDelta, StringComparer.OrdinalIgnoreCase);
             _pendingDelta.Clear();
+            _pendingDeltaFileKey = null;
         }
 
         // Persist diff-only state on debounced flush (off the 60fps slider drag hot path)
-        string fileKey = _document.WallpaperFileKey;
-        int effMon = EffectiveMonitorIndex();
-        var valuesSnap = new Dictionary<string, JsonNode?>(_values, StringComparer.OrdinalIgnoreCase);
-        var defaultsSnap = _defaultValues;
-        _ = Task.Run(() => _store.RememberValues(fileKey, effMon, valuesSnap, defaultsSnap));
+        var valuesSnap = ClonePropertyMap(_values);
+        var defaultsSnap = ClonePropertyMap(_defaultValues);
+        string? engineCfg = _wallpaperService.GetWallpaperEngineConfigPath();
+        _ = Task.Run(() => _store.RememberValues(expectedKey, effMon, valuesSnap, defaultsSnap, engineCfg));
 
-        await _applyGate.WaitAsync();
+        bool acquired = false;
         try
         {
-            if (_disposed) return;
-            int cliMonitor = SelectedCliMonitorIndex();
+            await _applyGate.WaitAsync(_disposeCts.Token);
+            acquired = true;
+            if (_disposed || _document is null
+                || !string.Equals(_document.WallpaperFileKey, expectedKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             if (!_isLoadedWallpaperActiveOnTarget)
             {
                 string fullPayload = WallpaperPropertySerializer.BuildCliPropertiesJson(valuesSnap);
-                bool switched = await _wallpaperService.SwitchWallpaperAsync(_document.ProjectJsonPath, cliMonitor, fullPayload);
+                bool switched = await _wallpaperService.SwitchWallpaperAsync(expectedProjectPath, cliMonitor, fullPayload);
+                if (_disposed || _document is null
+                    || !string.Equals(_document.WallpaperFileKey, expectedKey, StringComparison.OrdinalIgnoreCase)
+                    || SelectedCliMonitorIndex() != cliMonitor)
+                {
+                    return;
+                }
                 if (switched)
                 {
                     _isLoadedWallpaperActiveOnTarget = true;
@@ -708,22 +888,52 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
             string payload = WallpaperPropertySerializer.BuildCliPropertiesJson(delta);
             bool ok = await _wallpaperService.ApplyWallpaperPropertiesAsync(payload, cliMonitor);
+            if (_disposed || _document is null
+                || !string.Equals(_document.WallpaperFileKey, expectedKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
             SetStatus(ok ? UiText.Get("已实时应用到桌面") : UiText.Get("实时应用失败，请确认 Wallpaper Engine 正在运行"));
         }
-        finally { _applyGate.Release(); }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+        finally
+        {
+            if (acquired)
+            {
+                try { _applyGate.Release(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
     }
 
     private async Task ApplyWallpaperToTargetMonitorAsync(bool forceSwitch)
     {
         if (_document is null || _disposed) return;
-        await _applyGate.WaitAsync();
+        string expectedKey = _document.WallpaperFileKey;
+        string expectedProjectPath = _document.ProjectJsonPath;
+        int cliMonitor = SelectedCliMonitorIndex();
+        string fullPayload = WallpaperPropertySerializer.BuildCliPropertiesJson(ClonePropertyMap(_values));
+
+        bool acquired = false;
         try
         {
-            if (_disposed) return;
-            string fullPayload = WallpaperPropertySerializer.BuildCliPropertiesJson(_values);
+            await _applyGate.WaitAsync(_disposeCts.Token);
+            acquired = true;
+            if (_disposed || _document is null
+                || !string.Equals(_document.WallpaperFileKey, expectedKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
             bool ok = forceSwitch
-                ? await _wallpaperService.SwitchWallpaperAsync(_document.ProjectJsonPath, SelectedCliMonitorIndex(), fullPayload)
-                : await _wallpaperService.ApplyWallpaperPropertiesAsync(fullPayload, SelectedCliMonitorIndex());
+                ? await _wallpaperService.SwitchWallpaperAsync(expectedProjectPath, cliMonitor, fullPayload)
+                : await _wallpaperService.ApplyWallpaperPropertiesAsync(fullPayload, cliMonitor);
+            if (_disposed || _document is null
+                || !string.Equals(_document.WallpaperFileKey, expectedKey, StringComparison.OrdinalIgnoreCase)
+                || SelectedCliMonitorIndex() != cliMonitor)
+            {
+                return;
+            }
             if (ok)
             {
                 _isLoadedWallpaperActiveOnTarget = true;
@@ -735,7 +945,16 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
                 SetStatus(UiText.Get("未能连接 Wallpaper Engine，请先启动 Wallpaper Engine"));
             }
         }
-        finally { _applyGate.Release(); }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+        finally
+        {
+            if (acquired)
+            {
+                try { _applyGate.Release(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
     }
 
     private void ApplyFilterAndConditions(bool fullPass)
@@ -756,10 +975,57 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
     private async void MonitorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        UpdateMonitorComboTooltip();
-        if (_suppressEvents) return;
-        _targetMonitorIndex = SelectedCliMonitorIndex();
-        if (_wallpaper is not null) await LoadWallpaperAsync(_wallpaper);
+        try
+        {
+            UpdateMonitorComboTooltip();
+            if (_suppressEvents || _disposed) return;
+            _targetMonitorIndex = SelectedCliMonitorIndex();
+            if (_wallpaper is not null) await LoadWallpaperAsync(_wallpaper);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Debug.WriteLine($"MonitorCombo_SelectionChanged error: {ex.Message}");
+        }
+    }
+
+    private async Task<ContentDialogResult?> TryShowDialogAsync(ContentDialog dialog)
+    {
+        if (_disposed || _isDialogOpen || XamlRoot is null) return null;
+        _isDialogOpen = true;
+        try
+        {
+            return await dialog.ShowAsync();
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+        finally
+        {
+            _isDialogOpen = false;
+        }
+    }
+
+    private async Task SafeRunAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Debug.WriteLine($"WallpaperConfigPanel async error: {ex.Message}");
+            if (!_disposed) SetStatus(ex.Message);
+        }
+    }
+
+    private static Dictionary<string, JsonNode?> ClonePropertyMap(IReadOnlyDictionary<string, JsonNode?> source)
+    {
+        var copy = new Dictionary<string, JsonNode?>(source.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (k, v) in source)
+            copy[k] = v?.DeepClone();
+        return copy;
     }
 
     private void SelectMonitorByIndex(int monitorIndex)
