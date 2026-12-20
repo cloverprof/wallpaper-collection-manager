@@ -67,7 +67,7 @@ internal static class BilibiliTitleCleaner
         RegexOptions.Compiled);
 
     private static readonly Regex BiliNoisePhrasePattern = new(
-        @"(?:Wallpaper\s*Engine|Wallpaper|小红车|壁纸引擎|AI\s*动态壁纸|AI\s*静态壁纸|动态壁纸分享|动态壁纸推荐|静态壁纸分享|动态壁纸|静态壁纸|视频壁纸|车机壁纸|桌面美化|动态桌面|AI\s*壁纸|AI\s*绘制|AI\s*生成|AI\s*重绘|AI\s*制作|AI\s*修复|AI\s*补帧|AI\s*超分|电脑壁纸|桌面壁纸|超清壁纸|高清壁纸|护眼壁纸|神仙壁纸|绝美壁纸|精品壁纸|壁纸收藏|壁纸分享|壁纸推荐|壁纸自取|壁纸|创意工坊|工坊同名|工坊自取|置顶自取|评论区自取|简介自取|免费自取|免费分享|免费白嫖|可白嫖|白嫖|免费|自制分享|自制|搬运|补档|必看|强烈推荐|求三连|一键三连|无水印|原画质|原画|无损|极清|超高清|超清|高清|蓝光|丝滑|音频响应|可交互|互动壁纸|Live\s*2D\s*待机动画|Live\s*2D|待机动画|动态立绘|纯代码音乐律动?|纯代码渲染|代码渲染|[248]K\s*\d{2,3}\s*(?:fps|帧|Hz)?|[248]K|1080[Pp]|1440[Pp]|2160[Pp]|UHD|HDR|ULTRA\s*HD|Hi-?Res|\d{2,3}\s*kHz|FLAC|\d{2,3}\s*(?:fps|帧|Hz)|Live\s*Wallpaper|Animated\s*Wallpaper|Desktop\s*Wallpaper|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|minimax\s*h?\d*(?:\.\d+)?|Topaz(?:\s*星光\s*[\d.]*)?|ChatGPT|Codex|Sora\s*\d*|Midjourney|ComfyUI|Runway|Kling|Vidu|PixVerse)(?![A-Za-z])|Topaz\s*星光\s*[\d.]*|星光\s*2\.\d+|即梦\s*AI|可灵\s*AI|海螺\s*AI)",
+        @"(?:Wallpaper\s*Engine|Wallpaper|小红车|壁纸引擎|AI\s*动态壁纸|AI\s*静态壁纸|动态壁纸分享|动态壁纸推荐|静态壁纸分享|动态壁纸|静态壁纸|视频壁纸|车机壁纸|桌面美化|动态桌面|AI\s*壁纸|AI\s*绘制|AI\s*生成|AI\s*重绘|AI\s*制作|AI\s*修复|AI\s*补帧|AI\s*超分|电脑壁纸|桌面壁纸|超清壁纸|高清壁纸|护眼壁纸|神仙壁纸|绝美壁纸|精品壁纸|壁纸收藏|壁纸分享|壁纸推荐|壁纸自取|壁纸|创意工坊|工坊同名|工坊自取|置顶自取|评论区自取|简介自取|免费自取|免费分享|免费白嫖|可白嫖|白嫖|免费|自制分享|自制|搬运|补档|必看|强烈推荐|求三连|一键三连|无水印|原画质|原画|无损|极清|超高清|超清|高清|蓝光|丝滑|音频响应|可交互|互动壁纸|Live\s*2D\s*待机动画|Live\s*2D|待机动画|动态立绘|纯代码音乐律动?|纯代码渲染|代码渲染|[248]K\s*(?:动态|静态)|[248]K\s*\d{2,3}\s*(?:fps|帧|Hz)?|[248]K|1080[Pp]|1440[Pp]|2160[Pp]|UHD|HDR|ULTRA\s*HD|Hi-?Res|\d{2,3}\s*kHz|FLAC|\d{2,3}\s*(?:fps|帧|Hz)|Live\s*Wallpaper|Animated\s*Wallpaper|Desktop\s*Wallpaper|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|minimax\s*h?\d*(?:\.\d+)?|Topaz(?:\s*星光\s*[\d.]*)?|ChatGPT|Codex|Sora\s*\d*|Midjourney|ComfyUI|Runway|Kling|Vidu|PixVerse)(?![A-Za-z])|Topaz\s*星光\s*[\d.]*|星光\s*2\.\d+|即梦\s*AI|可灵\s*AI|海螺\s*AI)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex BracketSegmentPattern = new(
@@ -75,7 +75,7 @@ internal static class BilibiliTitleCleaner
         RegexOptions.Compiled);
 
     private static readonly Regex MidStringNoisePattern = new(
-        @"(?:(?<=^|[\s_\-—/\\])(?:AI\s*动态壁纸|AI\s*静态壁纸|动态壁纸分享|动态壁纸推荐|动态壁纸|静态壁纸|视频壁纸|自制动态壁纸|自制静态壁纸|自制分享|自制|补档|壁纸推荐|壁纸分享|Wallpaper\s*Engine|Wallpaper|小红车|壁纸引擎|4k\s*60\s*帧|4k\s*120\s*帧|[248]k\s*\d{2,3}\s*(?:fps|帧|Hz)|[248]k|1080[Pp]|1440[Pp]|2160[Pp]|\d{2,3}\s*(?:fps|帧|Hz)|HDR|Hi-?Res|\d{2,3}\s*kHz|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|minimax\s*h?\d*(?:\.\d+)?|Topaz(?:\s*星光\s*[\d.]*)?|ChatGPT|Codex)(?![A-Za-z]))(?=$|[\s_\-—/\\!！~～，,。]))",
+        @"(?:(?<=^|[\s_\-—/\\])(?:AI\s*动态壁纸|AI\s*静态壁纸|动态壁纸分享|动态壁纸推荐|动态壁纸|静态壁纸|视频壁纸|自制动态壁纸|自制静态壁纸|自制分享|自制|补档|壁纸推荐|壁纸分享|Wallpaper\s*Engine|Wallpaper|小红车|壁纸引擎|[248]k\s*(?:动态|静态)|4k\s*60\s*帧|4k\s*120\s*帧|[248]k\s*\d{2,3}\s*(?:fps|帧|Hz)|[248]k|1080[Pp]|1440[Pp]|2160[Pp]|\d{2,3}\s*(?:fps|帧|Hz)|HDR|Hi-?Res|\d{2,3}\s*kHz|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|minimax\s*h?\d*(?:\.\d+)?|Topaz(?:\s*星光\s*[\d.]*)?|ChatGPT|Codex)(?![A-Za-z]))(?=$|[\s_\-—/\\!！~～，,。]))",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex TrailingCtaClausePattern = new(
@@ -83,15 +83,15 @@ internal static class BilibiliTitleCleaner
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex LeadingTrailingNoisePattern = new(
-        @"^(?:[\s_!！。，,·•\-—~～|｜丨︱│┃¦/\\:：]*(?:免费|自制动态壁纸|自制静态壁纸|自制|搬运|补档|必看|小红车|壁纸引擎|AI\s*动态壁纸|AI\s*壁纸|超高清|超清|高清|无水印|4K\s*60帧|4K\s*120帧|4K|2K|8K|60帧|120帧|144帧|240帧|HDR|Hi-?Res|\d{2,3}\s*kHz|Wallpaper\s*Engine|Wallpaper|动态壁纸|静态壁纸|视频壁纸|Live\s*2D\s*待机动画|Live\s*2D|待机动画|动态立绘|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|minimax\s*h?\d*(?:\.\d+)?|Topaz(?:\s*星光\s*[\d.]*)?|ChatGPT|Codex)(?![A-Za-z]))[\s_!！。，,·•\-—~～|｜丨︱│┃¦/\\:：]*)+",
+        @"^(?:[\s_!！。，,·•\-—~～|｜丨︱│┃¦/\\:：]*(?:免费|自制动态壁纸|自制静态壁纸|自制|搬运|补档|必看|小红车|壁纸引擎|AI\s*动态壁纸|AI\s*壁纸|超高清|超清|高清|无水印|[248]K\s*(?:动态|静态)|4K\s*60帧|4K\s*120帧|4K|2K|8K|60帧|120帧|144帧|240帧|HDR|Hi-?Res|\d{2,3}\s*kHz|Wallpaper\s*Engine|Wallpaper|动态壁纸|静态壁纸|视频壁纸|Live\s*2D\s*待机动画|Live\s*2D|待机动画|动态立绘|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|minimax\s*h?\d*(?:\.\d+)?|Topaz(?:\s*星光\s*[\d.]*)?|ChatGPT|Codex)(?![A-Za-z]))[\s_!！。，,·•\-—~～|｜丨︱│┃¦/\\:：]*)+",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex TrailingNoisePattern = new(
-        @"(?:[\s_!！。，,·•\-—~～|｜丨︱│┃¦/\\:：]*(?:免费|自制动态壁纸|自制静态壁纸|自制|搬运|补档|必看|小红车|壁纸引擎|AI\s*动态壁纸|AI\s*壁纸|超高清|超清|高清|无水印|求三连|一键三连|置顶自取|评论区自取|简介自取|工坊自取|工坊同名|免费分享|壁纸分享|壁纸推荐|动态壁纸|静态壁纸|视频壁纸|壁纸|4K\s*60帧|4K\s*120帧|4K|2K|8K|60帧|120帧|144帧|240帧|HDR|Hi-?Res|\d{2,3}\s*kHz|Wallpaper\s*Engine|Wallpaper|Live\s*2D\s*待机动画|Live\s*2D|待机动画|动态立绘|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|minimax\s*h?\d*(?:\.\d+)?|Topaz(?:\s*星光\s*[\d.]*)?|ChatGPT|Codex)(?![A-Za-z]))[\s_!！~～]*)+$",
+        @"(?:[\s_!！。，,·•\-—~～|｜丨︱│┃¦/\\:：]*(?:免费|自制动态壁纸|自制静态壁纸|自制|搬运|补档|必看|小红车|壁纸引擎|AI\s*动态壁纸|AI\s*壁纸|超高清|超清|高清|无水印|求三连|一键三连|置顶自取|评论区自取|简介自取|工坊自取|工坊同名|免费分享|壁纸分享|壁纸推荐|动态壁纸|静态壁纸|视频壁纸|壁纸|[248]K\s*(?:动态|静态)|4K\s*60帧|4K\s*120帧|4K|2K|8K|60帧|120帧|144帧|240帧|HDR|Hi-?Res|\d{2,3}\s*kHz|Wallpaper\s*Engine|Wallpaper|Live\s*2D\s*待机动画|Live\s*2D|待机动画|动态立绘|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|minimax\s*h?\d*(?:\.\d+)?|Topaz(?:\s*星光\s*[\d.]*)?|ChatGPT|Codex)(?![A-Za-z]))[\s_!！~～]*)+$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly char[] ClauseTrimChars =
-        [' ', '｜', '|', '丨', '︱', '│', '┃', '¦', '!', '！', '·', '•', '/', '\\', '-', '—', '：', ':', '~', '～', '_', '，', ','];
+        [' ', '｜', '|', '丨', '︱', '│', '┃', '¦', '!', '！', '·', '•', '/', '\\', '-', '—', '：', ':', '~', '～', '_', '，', ',', '“', '”', '"', '\''];
 
     public static BilibiliCleanedTitle Clean(string? rawTitle)
     {
@@ -155,10 +155,12 @@ internal static class BilibiliTitleCleaner
                 fallbacks.Add(trimmed);
         }
 
-        // Clause-level fallbacks (e.g. "鸣潮 清宵 枫落剑冢" -> "清宵 枫落剑冢", "天气越来越冷了呢 -- 安和昂" -> "天气越来越冷了呢")
+        // Clause-level fallbacks (e.g. "鸣潮 清宵 枫落剑冢" -> "清宵 枫落剑冢", "鸣潮 守岸人" -> "守岸人", "天气越来越冷了呢 -- 安和昂" -> "天气越来越冷了呢")
         string[] spaceTokens = finalQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (spaceTokens.Length >= 3)
             AddFallback(string.Join(" ", spaceTokens.Skip(1)));
+        else if (spaceTokens.Length == 2 && spaceTokens[1].Length >= 2)
+            AddFallback(spaceTokens[1]);
 
         if (kept.Count >= 2)
         {
@@ -364,6 +366,20 @@ internal static class BilibiliHarvestMatcher
         "the", "myself", "me", "ai", "steam", "wallpaper", "engine", "bilibili"
     };
 
+    // Explicit Steam/Workshop search-term hints in description / UP replies (e.g. "小红车搜 终焉之律者 可以搜到", "直接搜结线之花")
+    private static readonly Regex WorkshopSearchHintPattern = new(
+        @"(?:(?:小红车|创意工坊|工坊|wallpaper(?:\s*engine)?|steam|直接)\s*(?:搜|搜索|查|找)\s*[:：""'“「『《【]?\s*)([^\s,，。；;!！?？\n\r""'”」』》】\)）]{2,28})",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex WorkshopSearchHintTrailingFillerPattern = new(
+        @"(?:可以搜到|就能搜到|就可以|就能找到|就行|即可|就好啦?|就有了|就行啦?)$",
+        RegexOptions.Compiled);
+
+    private static readonly HashSet<string> SearchHintStopwords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "id", "作者", "名字", "同名", "标题", "关键词", "即可", "就行", "一下", "这个", "壁纸", "小红车", "工坊", "steam", "wallpaper"
+    };
+
     // Fake / Cloud-only share detection
     private static readonly Regex CloudDriveUrlPattern = new(
         @"(?:https?://)?(?:[A-Za-z0-9-]+\.)*(?:pan\.quark\.cn|pan\.baidu\.com|123pan\.com|123pan\.cn|123684\.com|123865\.com|alipan\.com|aliyundrive\.com|lanzou[a-z]?\.com|lanzoui\.com|lanzoux\.com|lanzouy\.com|pan\.xunlei\.com|cloud\.189\.cn)(?:/[^\s""'<>）\)】\]，。！？；、]*)?",
@@ -540,6 +556,35 @@ internal static class BilibiliHarvestMatcher
                 TryAdd(m.Groups[1].Value);
             foreach (Match m in ByAuthorHintPattern.Matches(text))
                 TryAdd(m.Groups[1].Value);
+        }
+
+        return hints.ToArray();
+    }
+
+    /// <summary>
+    /// Extracts explicit Workshop search-name hints from descriptions and UP comments
+    /// (e.g. "小红车搜 终焉之律者 可以搜到", "直接搜结线之花").
+    /// </summary>
+    public static string[] ExtractWorkshopSearchHints(params string?[] texts)
+    {
+        var hints = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string? text in texts)
+        {
+            if (string.IsNullOrWhiteSpace(text)) continue;
+            foreach (Match m in WorkshopSearchHintPattern.Matches(text))
+            {
+                string raw = m.Groups[1].Value.Trim();
+                raw = WorkshopSearchHintTrailingFillerPattern.Replace(raw, "").Trim();
+                raw = raw.Trim('：', ':', '“', '”', '"', '\'', '（', '(', '）', ')', '【', '】', '《', '》', '「', '」', '『', '』', '.', '。', ',', '，', '!', '！', '~', '～');
+                if (raw.Length is < 2 or > 28) continue;
+                if (raw.All(char.IsDigit)) continue;
+                if (SearchHintStopwords.Contains(raw)) continue;
+                if (BilibiliTitleCleaner.IsPureBiliNoise(raw)) continue;
+                if (raw.Contains("http", StringComparison.OrdinalIgnoreCase) || raw.Contains(".com", StringComparison.OrdinalIgnoreCase)) continue;
+                if (seen.Add(raw)) hints.Add(raw);
+            }
         }
 
         return hints.ToArray();
