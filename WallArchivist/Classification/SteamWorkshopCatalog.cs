@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -19,6 +20,9 @@ internal static class SteamWorkshopCatalog
     private static readonly Uri DetailsUrl = new("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/");
     private static readonly HttpClient SystemClient = CreateClient(useProxy: true);
     private static readonly HttpClient DirectClient = CreateClient(useProxy: false);
+    private static readonly ConcurrentDictionary<ulong, string> SessionAuthorNames = new();
+    private static readonly SemaphoreSlim SingleAuthorGate = new(2, 2);
+    private static long _authorRateLimitedUntilTickMs;
 
     private static HttpClient CreateClient(bool useProxy) => new(new HttpClientHandler
     {
@@ -27,6 +31,77 @@ internal static class SteamWorkshopCatalog
         Proxy = useProxy ? HttpClient.DefaultProxy : null,
         AutomaticDecompression = DecompressionMethods.All
     }) { Timeout = TimeSpan.FromSeconds(18) };
+
+    public static void RememberAuthorName(ulong ownerSteamId, string? creatorName)
+    {
+        if (ownerSteamId == 0 || string.IsNullOrWhiteSpace(creatorName)) return;
+        string trimmed = creatorName.Trim();
+        if (trimmed.Length is > 0 and <= 200 && SessionAuthorNames.Count < 8192)
+            SessionAuthorNames[ownerSteamId] = trimmed;
+    }
+
+    public static bool TryGetCachedAuthorName(ulong ownerSteamId, out string? creatorName)
+    {
+        if (ownerSteamId != 0 && SessionAuthorNames.TryGetValue(ownerSteamId, out string? cached) && !string.IsNullOrWhiteSpace(cached))
+        {
+            creatorName = cached;
+            return true;
+        }
+        creatorName = null;
+        return false;
+    }
+
+    public static async Task<string?> LookupAuthorNameAsync(ulong ownerSteamId, CancellationToken ct)
+    {
+        if (ownerSteamId == 0) return null;
+        if (TryGetCachedAuthorName(ownerSteamId, out string? cached))
+            return cached;
+        if (Volatile.Read(ref _authorRateLimitedUntilTickMs) > Environment.TickCount64)
+            return null;
+
+        await SingleAuthorGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (TryGetCachedAuthorName(ownerSteamId, out cached))
+                return cached;
+            if (Volatile.Read(ref _authorRateLimitedUntilTickMs) > Environment.TickCount64)
+                return null;
+
+            string author = ownerSteamId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            foreach (var client in new[] { SystemClient, DirectClient })
+            {
+                try
+                {
+                    using var response = await client.GetAsync(
+                        $"https://steamcommunity.com/profiles/{author}?xml=1", ct).ConfigureAwait(false);
+                    if ((int)response.StatusCode == 429)
+                    {
+                        Interlocked.Exchange(ref _authorRateLimitedUntilTickMs, Environment.TickCount64 + 60_000L);
+                        return null;
+                    }
+                    if (!response.IsSuccessStatusCode) continue;
+                    string xml = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    string? parsed = ParseProfileName(xml, author);
+                    if (!string.IsNullOrWhiteSpace(parsed))
+                    {
+                        RememberAuthorName(ownerSteamId, parsed);
+                        return parsed;
+                    }
+                    return null;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex) when (ex is HttpRequestException or XmlException or OperationCanceledException)
+                {
+                    // Fall through to next transport cleanly
+                }
+            }
+            return null;
+        }
+        finally
+        {
+            SingleAuthorGate.Release();
+        }
+    }
 
     public static async Task RefreshAsync(IEnumerable<string> workshopIds, WorkshopCache cache,
         Action<WorkshopCache> checkpoint, IProgress<string>? progress, CancellationToken cancellationToken,

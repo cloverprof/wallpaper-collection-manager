@@ -56,7 +56,10 @@ internal sealed record RankedCandidateResult(
     bool HasTitleConflict,
     bool PassedSimilarMatcher,
     ScreenshotMatchConfidence Confidence,
-    string EvidenceSummary);
+    string EvidenceSummary)
+{
+    public bool IsCreatorMatched { get; init; }
+}
 
 internal sealed record CandidateRankingOutcome(
     IReadOnlyList<RankedCandidateResult> Candidates,
@@ -226,12 +229,95 @@ internal static class ScreenshotVisualScorer
         return Math.Clamp(MathF.Max(dice, 0.55f * tokenOverlap + 0.45f * dice), 0f, 0.96f);
     }
 
+    private static readonly HashSet<string> GenericAggregatorUpNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "每日动态壁纸推荐",
+        "热门动态壁纸推荐",
+        "热门动态壁纸",
+        "每日动态壁纸",
+        "电脑壁纸wallpaper",
+        "Wallpaper Engine"
+    };
+
+    internal static bool MatchesCreatorAttribution(
+        WorkshopRemoteItem item,
+        string? bilibiliOwnerName,
+        IReadOnlyList<string>? creatorHints,
+        Func<ulong, string?>? getCreatorName = null)
+    {
+        var needles = new List<string>(4);
+        void AddNeedle(string? raw)
+        {
+            string s = (raw ?? "").Trim();
+            if (s.Length < 2 || GenericAggregatorUpNames.Contains(s)) return;
+            string norm = TextKey.Normalize(s);
+            if (norm.Length < 2) return;
+            if (!needles.Contains(norm, StringComparer.OrdinalIgnoreCase))
+                needles.Add(norm);
+        }
+
+        AddNeedle(bilibiliOwnerName);
+        if (creatorHints is not null)
+        {
+            for (int i = 0; i < creatorHints.Count; i++)
+                AddNeedle(creatorHints[i]);
+        }
+        if (needles.Count == 0) return false;
+
+        string wsTitleNorm = TextKey.Normalize(item.Title ?? "");
+        string wsDescNorm = TextKey.Normalize(item.CleanDescription ?? "");
+        string? steamCreatorRaw = !string.IsNullOrWhiteSpace(item.CreatorName)
+            ? item.CreatorName
+            : (item.OwnerSteamId != 0 ? getCreatorName?.Invoke(item.OwnerSteamId) : null);
+        string steamCreatorNorm = TextKey.Normalize(steamCreatorRaw ?? "");
+
+        foreach (string needle in needles)
+        {
+            // 1. Direct Steam creator profile name match (e.g. "我有吉士先走了", "Ziyv梓雨", "炑月烟火")
+            if (steamCreatorNorm.Length >= 2)
+            {
+                if (string.Equals(steamCreatorNorm, needle, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (needle.Length >= 3 && steamCreatorNorm.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (steamCreatorNorm.Length >= 3 && needle.Contains(steamCreatorNorm, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            // 2. Explicit creator attribution in Workshop title (e.g. "by b站 炑月烟火", "by春日限", "——Ziyv梓雨")
+            if (wsTitleNorm.Length > 0 && needle.Length >= 2)
+            {
+                if (needle.Length >= 3 && wsTitleNorm.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (needle.Length == 2
+                    && (wsTitleNorm.Contains($"by {needle}", StringComparison.OrdinalIgnoreCase)
+                        || wsTitleNorm.Contains($"by{needle}", StringComparison.OrdinalIgnoreCase)
+                        || wsTitleNorm.Contains($"作者 {needle}", StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+
+            // 3. Explicit creator attribution in Workshop description
+            if (wsDescNorm.Length > 0 && needle.Length >= 3
+                && (wsDescNorm.Contains($"by {needle}", StringComparison.OrdinalIgnoreCase)
+                    || wsDescNorm.Contains($"b站 {needle}", StringComparison.OrdinalIgnoreCase)
+                    || wsDescNorm.Contains($"作者 {needle}", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static CandidateRankingOutcome RankCandidates(
         CleanedScreenshotTitle cleanedTitle,
         CoverVisualProfile? sourceCover,
         IReadOnlyList<WorkshopRemoteItem> rawCandidates,
         IReadOnlyDictionary<ulong, CoverVisualProfile?> candidateCovers,
-        IReadOnlySet<ulong>? exactMatchedIds = null)
+        IReadOnlySet<ulong>? exactMatchedIds = null,
+        string? bilibiliOwnerName = null,
+        IReadOnlyList<string>? creatorHints = null,
+        Func<ulong, string?>? getCreatorName = null)
     {
         if (rawCandidates.Count == 0)
             return new([], null, ScreenshotMatchConfidence.None, "未找到匹配候选项，可修改搜索词后重搜");
@@ -256,6 +342,9 @@ internal static class ScreenshotVisualScorer
             if (hasSourceCover && candidateCovers.TryGetValue(item.Id, out var candProfile) && candProfile is not null)
                 vis = CompareCovers(sourceCover!, candProfile);
 
+            bool isCreatorMatched = (bilibiliOwnerName is not null || creatorHints is { Count: > 0 })
+                && MatchesCreatorAttribution(item, bilibiliOwnerName, creatorHints, getCreatorName);
+
             bool titleConflict = isExactId
                 && cleanedTitle.IdSource == ScreenshotIdSourceKind.OcrBareCandidate
                 && compareTitle.Length >= 3
@@ -278,6 +367,12 @@ internal static class ScreenshotVisualScorer
                 combined = titleScore * 0.85f;
             }
 
+            // Creator/UP attribution boost: authentic author upload cleanly outranks low-sub reuploads
+            if (isCreatorMatched && !isExactId && (titleScore >= 0.35f || (vis?.Score ?? 0f) >= 0.40f))
+            {
+                combined = MathF.Min(0.96f, MathF.Max(combined + 0.18f, 0.72f + 0.22f * titleScore));
+            }
+
             scored.Add(new RankedCandidateResult(
                 item,
                 combined,
@@ -287,7 +382,10 @@ internal static class ScreenshotVisualScorer
                 titleConflict,
                 vis?.PassedSimilarMatcher == true,
                 ScreenshotMatchConfidence.Review,
-                ""));
+                "")
+            {
+                IsCreatorMatched = isCreatorMatched
+            });
         }
 
         // Sort highest score first; tie-break by visual score then subscriptions
@@ -386,6 +484,8 @@ internal static class ScreenshotVisualScorer
         var parts = new List<string>();
         if (c.IsExactIdMatch)
             parts.Add(c.HasTitleConflict ? "ID 命中（标题冲突）" : "工坊 ID 精确命中");
+        if (c.IsCreatorMatched)
+            parts.Add("作者核验");
         if (c.VisualScore.HasValue)
         {
             int pct = Math.Clamp((int)MathF.Round(c.VisualScore.Value * 100f), 0, 100);

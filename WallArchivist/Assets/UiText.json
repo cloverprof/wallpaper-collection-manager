@@ -3539,6 +3539,12 @@
     "（无标签）": "(No tags)",
     "，并已同步到外部云盘目录。": ", and mirrored to your external sync folder.",
     "🏆 {0:N0}": "🏆 {0:N0}",
-    "🏆 精选": "🏆 Approved"
+    "🏆 精选": "🏆 Approved",
+    "UP 反馈创意工坊仍在审核中，暂未上架": "Creator noted the Workshop submission is still under review",
+    "UP 注明暂未上传至 Wallpaper Engine 创意工坊": "Creator noted this wallpaper is not yet uploaded to Steam Workshop",
+    "来源为第三方壁纸平台（非 Steam 创意工坊）": "Hosted on a third-party wallpaper platform (not Steam Workshop)",
+    "疑似静态图包或非 Steam 创意工坊来源": "Likely a static image pack or non-Workshop source",
+    "作者信息与标题核验命中": "Matched via creator attribution and title",
+    "检测到 {0} 个合集条目（未列出工坊 ID），已默认取消自动清理以防误删": "Detected {0} compilation entries (no Workshop IDs listed); auto-cleanup left unchecked"
   }
 }

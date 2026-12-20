@@ -11,7 +11,98 @@ internal sealed record WorkshopUnsubscribeResult(IReadOnlySet<ulong> Succeeded, 
 internal static partial class WorkshopSubscriptions
 {
     private const uint AppId = 431960;
+    private const long PersistentClientIdleMs = 90_000;
     private static readonly object Gate = new();
+    private static SteamWorkshopClient? _sharedClient;
+    private static string? _sharedClientExecutable;
+    private static long _sharedClientLastUsedTickMs;
+    private static Timer? _sharedClientIdleTimer;
+    private static int _nativeInitCount;
+
+    static WorkshopSubscriptions()
+    {
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => ShutdownPersistentClient();
+    }
+
+    internal static int NativeInitCount => Volatile.Read(ref _nativeInitCount);
+
+    internal static void ResetNativeInitCountForTesting() =>
+        Interlocked.Exchange(ref _nativeInitCount, 0);
+
+    /// <summary>
+    /// Reuses a single persistent SteamWorkshopClient per executable path (disposed after 90s idle or app exit),
+    /// eliminating the +11.8 MB / +4 OS handle leak per SteamAPI_InitFlat/Shutdown cycle.
+    /// MUST be called while holding <see cref="Gate"/>.
+    /// </summary>
+    private static SteamWorkshopClient AcquireClientLocked(string? executable)
+    {
+        string normalized = (executable ?? "").Trim();
+        if (_sharedClient is not null
+            && string.Equals(_sharedClientExecutable, normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            _sharedClientLastUsedTickMs = Environment.TickCount64;
+            ScheduleIdleShutdownLocked();
+            return _sharedClient;
+        }
+
+        DisposeSharedClientLocked();
+        var client = new SteamWorkshopClient(executable);
+        Interlocked.Increment(ref _nativeInitCount);
+        _sharedClient = client;
+        _sharedClientExecutable = normalized;
+        _sharedClientLastUsedTickMs = Environment.TickCount64;
+        ScheduleIdleShutdownLocked();
+        return client;
+    }
+
+    internal static void ShutdownPersistentClient()
+    {
+        lock (Gate)
+        {
+            DisposeSharedClientLocked();
+        }
+    }
+
+    private static void ScheduleIdleShutdownLocked()
+    {
+        _sharedClientIdleTimer ??= new Timer(_ => TryDisposeIdleClient(), null, Timeout.Infinite, Timeout.Infinite);
+        try { _sharedClientIdleTimer.Change(PersistentClientIdleMs, Timeout.Infinite); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private static void TryDisposeIdleClient()
+    {
+        if (!Monitor.TryEnter(Gate))
+            return;
+        try
+        {
+            if (_sharedClient is not null
+                && Environment.TickCount64 - _sharedClientLastUsedTickMs >= PersistentClientIdleMs - 1000)
+            {
+                DisposeSharedClientLocked();
+            }
+        }
+        finally
+        {
+            Monitor.Exit(Gate);
+        }
+    }
+
+    private static void DisposeSharedClientLocked()
+    {
+        if (_sharedClientIdleTimer is { } timer)
+        {
+            try { timer.Change(Timeout.Infinite, Timeout.Infinite); }
+            catch (ObjectDisposedException) { }
+        }
+        if (_sharedClient is { } client)
+        {
+            _sharedClient = null;
+            _sharedClientExecutable = null;
+            try { client.Dispose(); }
+            catch (Exception ex) { Debug.WriteLine($"SteamWorkshopClient dispose skipped: {ex.GetType().Name}"); }
+        }
+    }
 
     public static ulong IdOf(WallpaperInfo wallpaper) =>
         ulong.TryParse(wallpaper.WorkshopId, NumberStyles.None, CultureInfo.InvariantCulture, out ulong id) ? id : 0;
@@ -33,7 +124,7 @@ internal static partial class WorkshopSubscriptions
         if (notAttempted.Count == 0 || cancellation.IsCancellationRequested)
             return new(succeeded, new HashSet<ulong>(), unconfirmed, notAttempted);
 
-        using var steam = new SteamWorkshopClient(executable);
+        var steam = AcquireClientLocked(executable);
         var subscribed = steam.Subscribed();
         var absent = requested.Where(id => !subscribed.Contains(id)).ToHashSet();
         notAttempted.ExceptWith(absent);

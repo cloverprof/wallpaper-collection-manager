@@ -122,6 +122,8 @@ internal interface IBilibiliApiClient
     Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct);
     Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct);
     Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct);
+    Task<string?> GetPinnedCommentTextAsync(long aid, long ownerMid, CancellationToken ct) =>
+        GetPinnedCommentTextAsync(aid, ct);
     Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct);
 
     Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct);
@@ -464,9 +466,13 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
     private readonly TimeSpan _minRequestInterval;
+    private readonly TimeSpan _replyRequestInterval;
     private readonly SemaphoreSlim _pacingGate = new(1, 1);
+    private readonly SemaphoreSlim _replyPacingGate = new(1, 1);
     private readonly SemaphoreSlim _wbiGate = new(1, 1);
     private long _lastRequestTickMs = -1;
+    private long _lastReplyRequestTickMs = -1;
+    private long _replyRateLimitedUntilTickMs;
     private volatile BilibiliSessionData? _session;
     private string? _wbiMixinKey;
     private long _wbiFetchedTickMs = -1;
@@ -479,7 +485,8 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
     {
         _sessionStore = new BilibiliSessionStore(profileDirectory);
         _session = _sessionStore.Load();
-        _minRequestInterval = minRequestInterval ?? TimeSpan.FromMilliseconds(200);
+        _minRequestInterval = minRequestInterval ?? TimeSpan.FromMilliseconds(120);
+        _replyRequestInterval = minRequestInterval ?? TimeSpan.FromMilliseconds(150);
 
         if (messageHandler is not null)
         {
@@ -907,9 +914,14 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         return new BilibiliVideoDetail(aid, parsedBvid, title, desc, pic, tname, ownerName, ownerMid, duration, tags.ToArray());
     }
 
-    public async Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct)
+    public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) =>
+        GetPinnedCommentTextAsync(aid, ownerMid: 0, ct);
+
+    public async Task<string?> GetPinnedCommentTextAsync(long aid, long ownerMid, CancellationToken ct)
     {
         if (aid <= 0) return null;
+        if (Volatile.Read(ref _replyRateLimitedUntilTickMs) > Environment.TickCount64)
+            return null;
         EnsureSessionLoaded();
 
         // Best-effort WBI-signed /x/v2/reply/wbi/main; gracefully returns null on rate-limit, risk control, or closed comments.
@@ -933,7 +945,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             }
             else
             {
-                endpoint = $"https://api.bilibili.com/x/v2/reply?type=1&oid={aid}&sort=2&pn=1&ps=5";
+                endpoint = $"https://api.bilibili.com/x/v2/reply?type=1&oid={aid}&sort=2&pn=1&ps=20";
             }
 
             using var resp = await SendBiliRequestAsync(
@@ -941,18 +953,31 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
                 endpoint,
                 attachSessionCookies: _session is { IsValid: true },
                 formContent: null,
-                ct);
+                ct,
+                useReplyPacing: true);
 
+            if ((int)resp.StatusCode == 412)
+            {
+                Interlocked.Exchange(ref _replyRateLimitedUntilTickMs, Environment.TickCount64 + 60_000L);
+                Debug.WriteLine($"Bilibili reply API returned HTTP 412; cooling down reply fetches for 60s.");
+                return null;
+            }
             if (!resp.IsSuccessStatusCode)
                 return null;
 
             string json = await resp.Content.ReadAsStringAsync(ct);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (ReadInt(root, "code", -1) != 0 || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+            int code = ReadInt(root, "code", -1);
+            if (code == -412)
+            {
+                Interlocked.Exchange(ref _replyRateLimitedUntilTickMs, Environment.TickCount64 + 60_000L);
+                return null;
+            }
+            if (code != 0 || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
                 return null;
 
-            return ExtractPinnedCommentMessage(data);
+            return ExtractPinnedCommentMessage(data, ownerMid);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
@@ -970,40 +995,48 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             || uri.Scheme != Uri.UriSchemeHttps)
             return null;
 
-        // Request compact 480x270 cover on Bilibili CDN to avoid LOH allocation and speed up visual scoring
-        string fetchUrl = BuildCompactBiliCoverUrl(normalized, uri);
+        // Request compact 320x180 WebP cover on Bilibili CDN to minimize transfer & WIC decode overhead,
+        // with clean fallback to 320x180 JPEG if an edge node rejects WebP.
+        string primaryUrl = BuildCompactBiliCoverUrl(normalized, uri);
+        string? fallbackUrl = primaryUrl.EndsWith("@320w_180h.webp", StringComparison.OrdinalIgnoreCase)
+            ? normalized + "@320w_180h.jpg"
+            : null;
 
-        using var req = new HttpRequestMessage(HttpMethod.Get, fetchUrl);
-        req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
-        req.Headers.TryAddWithoutValidation("Referer", RefererUrl);
-
-        try
+        foreach (string fetchUrl in fallbackUrl is not null ? new[] { primaryUrl, fallbackUrl } : new[] { primaryUrl })
         {
-            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (!resp.IsSuccessStatusCode) return null;
-            if (resp.Content.Headers.ContentLength is { } len && len > MaxCoverBytes)
-                return null;
+            using var req = new HttpRequestMessage(HttpMethod.Get, fetchUrl);
+            req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+            req.Headers.TryAddWithoutValidation("Referer", RefererUrl);
 
-            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
-            using var ms = new MemoryStream();
-            var buffer = new byte[16 * 1024];
-            int total = 0;
-            while (true)
+            try
             {
-                int read = await stream.ReadAsync(buffer, ct);
-                if (read <= 0) break;
-                total += read;
-                if (total > MaxCoverBytes) return null;
-                ms.Write(buffer, 0, read);
+                using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                if (!resp.IsSuccessStatusCode) continue;
+                if (resp.Content.Headers.ContentLength is { } len && len > MaxCoverBytes)
+                    return null;
+
+                await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+                using var ms = new MemoryStream();
+                var buffer = new byte[16 * 1024];
+                int total = 0;
+                while (true)
+                {
+                    int read = await stream.ReadAsync(buffer, ct);
+                    if (read <= 0) break;
+                    total += read;
+                    if (total > MaxCoverBytes) return null;
+                    ms.Write(buffer, 0, read);
+                }
+                if (ms.Length > 0)
+                    return ms.ToArray();
             }
-            return ms.Length > 0 ? ms.ToArray() : null;
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+            {
+                Debug.WriteLine($"Bilibili cover download failed: {ex.GetType().Name}");
+            }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
-        {
-            Debug.WriteLine($"Bilibili cover download failed: {ex.GetType().Name}");
-            return null;
-        }
+        return null;
     }
 
     public async Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct)
@@ -1059,6 +1092,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         if (_ownsHttpClient) _http.Dispose();
         _pacingGate.Dispose();
+        _replyPacingGate.Dispose();
         _wbiGate.Dispose();
     }
 
@@ -1068,12 +1102,16 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         bool attachSessionCookies,
         IReadOnlyDictionary<string, string>? formContent,
         CancellationToken ct,
-        BilibiliSessionData? sessionOverride = null)
+        BilibiliSessionData? sessionOverride = null,
+        bool useReplyPacing = false)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
             throw new InvalidOperationException(UiText.Get("只允许访问受信任的 HTTPS 接口。"));
 
-        await PaceRequestAsync(ct);
+        if (useReplyPacing)
+            await PaceGateAsync(_replyPacingGate, _replyRequestInterval, isReply: true, ct);
+        else
+            await PaceGateAsync(_pacingGate, _minRequestInterval, isReply: false, ct);
 
         using var req = new HttpRequestMessage(method, uri);
         req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
@@ -1093,13 +1131,13 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         return await _http.SendAsync(req, ct);
     }
 
-    private async Task PaceRequestAsync(CancellationToken ct)
+    private async Task PaceGateAsync(SemaphoreSlim gate, TimeSpan minInterval, bool isReply, CancellationToken ct)
     {
-        if (_minRequestInterval <= TimeSpan.Zero || Volatile.Read(ref _disposed) != 0) return;
+        if (minInterval <= TimeSpan.Zero || Volatile.Read(ref _disposed) != 0) return;
         bool acquired = false;
         try
         {
-            await _pacingGate.WaitAsync(ct);
+            await gate.WaitAsync(ct);
             acquired = true;
         }
         catch (ObjectDisposedException)
@@ -1110,22 +1148,24 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         try
         {
             long nowMs = Environment.TickCount64;
-            long minIntervalMs = (long)_minRequestInterval.TotalMilliseconds;
-            if (_lastRequestTickMs >= 0)
+            long minIntervalMs = (long)minInterval.TotalMilliseconds;
+            long lastTick = isReply ? _lastReplyRequestTickMs : _lastRequestTickMs;
+            if (lastTick >= 0)
             {
-                long elapsedMs = Math.Max(0L, nowMs - _lastRequestTickMs);
+                long elapsedMs = Math.Max(0L, nowMs - lastTick);
                 if (elapsedMs < minIntervalMs)
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(minIntervalMs - elapsedMs), ct);
                 }
             }
-            _lastRequestTickMs = Environment.TickCount64;
+            if (isReply) _lastReplyRequestTickMs = Environment.TickCount64;
+            else _lastRequestTickMs = Environment.TickCount64;
         }
         finally
         {
             if (acquired)
             {
-                try { _pacingGate.Release(); }
+                try { gate.Release(); }
                 catch (ObjectDisposedException) { }
             }
         }
@@ -1266,9 +1306,10 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         return new BilibiliSessionData(sessData, biliJct, dedeUserId, DateTimeOffset.UtcNow);
     }
 
-    private static string? ExtractPinnedCommentMessage(JsonElement data)
+    internal static string? ExtractPinnedCommentMessage(JsonElement data, long ownerMid = 0)
     {
         var messages = new List<string>();
+        const int maxUpSelfReplies = 8;
 
         static void TryAddReplyMessage(JsonElement replyEl, List<string> target)
         {
@@ -1281,14 +1322,32 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             }
         }
 
+        static long ReadReplyAuthorMid(JsonElement replyEl)
+        {
+            if (replyEl.ValueKind != JsonValueKind.Object) return 0;
+            long mid = ReadLong(replyEl, "mid");
+            if (mid > 0) return mid;
+            if (replyEl.TryGetProperty("member", out var member) && member.ValueKind == JsonValueKind.Object)
+                return ReadLong(member, "mid");
+            return 0;
+        }
+
+        long effectiveOwnerMid = ownerMid;
+
         if (data.TryGetProperty("top", out var top) && top.ValueKind == JsonValueKind.Object)
         {
             if (top.TryGetProperty("upper", out var upperTop))
+            {
                 TryAddReplyMessage(upperTop, messages);
+                if (effectiveOwnerMid <= 0)
+                    effectiveOwnerMid = ReadReplyAuthorMid(upperTop);
+            }
         }
 
         if (data.TryGetProperty("upper", out var upperObj) && upperObj.ValueKind == JsonValueKind.Object)
         {
+            if (effectiveOwnerMid <= 0)
+                effectiveOwnerMid = ReadLong(upperObj, "mid");
             if (upperObj.TryGetProperty("top", out var upperPinned))
                 TryAddReplyMessage(upperPinned, messages);
         }
@@ -1297,6 +1356,40 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         {
             foreach (var r in topReplies.EnumerateArray())
                 TryAddReplyMessage(r, messages);
+        }
+
+        // V2: Also extract non-pinned UP self-replies (and sub-replies where member.mid == ownerMid), bounded to 8.
+        if (effectiveOwnerMid > 0
+            && data.TryGetProperty("replies", out var replies)
+            && replies.ValueKind == JsonValueKind.Array)
+        {
+            int selfReplyCount = 0;
+            foreach (var r in replies.EnumerateArray())
+            {
+                if (selfReplyCount >= maxUpSelfReplies) break;
+                if (ReadReplyAuthorMid(r) == effectiveOwnerMid)
+                {
+                    int before = messages.Count;
+                    TryAddReplyMessage(r, messages);
+                    if (messages.Count > before) selfReplyCount++;
+                }
+
+                if (selfReplyCount < maxUpSelfReplies
+                    && r.TryGetProperty("replies", out var subReplies)
+                    && subReplies.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var sub in subReplies.EnumerateArray())
+                    {
+                        if (selfReplyCount >= maxUpSelfReplies) break;
+                        if (ReadReplyAuthorMid(sub) == effectiveOwnerMid)
+                        {
+                            int before = messages.Count;
+                            TryAddReplyMessage(sub, messages);
+                            if (messages.Count > before) selfReplyCount++;
+                        }
+                    }
+                }
+            }
         }
 
         return messages.Count > 0 ? string.Join("\n", messages) : null;
@@ -1330,14 +1423,14 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         return trimmed;
     }
 
-    private static string BuildCompactBiliCoverUrl(string normalizedUrl, Uri uri)
+    internal static string BuildCompactBiliCoverUrl(string normalizedUrl, Uri uri)
     {
         if ((uri.Host.EndsWith(".hdslb.com", StringComparison.OrdinalIgnoreCase)
              || uri.Host.Equals("hdslb.com", StringComparison.OrdinalIgnoreCase))
             && !normalizedUrl.Contains('@', StringComparison.Ordinal)
             && !normalizedUrl.Contains('?', StringComparison.Ordinal))
         {
-            return normalizedUrl + "@480w_270h.jpg";
+            return normalizedUrl + "@320w_180h.webp";
         }
         return normalizedUrl;
     }

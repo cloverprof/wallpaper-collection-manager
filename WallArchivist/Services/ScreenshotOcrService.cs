@@ -27,7 +27,24 @@ internal sealed record ScreenshotRecognitionBatchResult(
 
 internal static class ScreenshotOcrService
 {
-    public static OcrAvailabilityStatus ProbeOcrAvailability()
+    private static readonly Lazy<(OcrAvailabilityStatus Status, OcrEngine? Engine)> CachedOcr = new(() =>
+    {
+        var status = ProbeOcrAvailabilityUncached();
+        if (!status.IsAvailable || string.IsNullOrWhiteSpace(status.LanguageTag))
+            return (status, null);
+        try
+        {
+            return (status, OcrEngine.TryCreateFromLanguage(new Language(status.LanguageTag)));
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException)
+        {
+            return (status, null);
+        }
+    }, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    public static OcrAvailabilityStatus ProbeOcrAvailability() => CachedOcr.Value.Status;
+
+    private static OcrAvailabilityStatus ProbeOcrAvailabilityUncached()
     {
         try
         {
@@ -72,7 +89,10 @@ internal static class ScreenshotOcrService
             WarningMessage: UiText.Get("本机 Windows OCR 引擎暂不可用，已保留截图封面；可手动输入搜索词或切换到文本粘贴模式。"));
     }
 
-    public static async Task<DecodedImageBuffer?> DecodeImageStreamAsync(IRandomAccessStream stream, CancellationToken ct)
+    public static async Task<DecodedImageBuffer?> DecodeImageStreamAsync(
+        IRandomAccessStream stream,
+        CancellationToken ct,
+        int maxDimension = 4096)
     {
         try
         {
@@ -82,8 +102,7 @@ internal static class ScreenshotOcrService
 
             uint w = decoder.PixelWidth;
             uint h = decoder.PixelHeight;
-            // Guard against absurdly huge images (cap at 4096px wide while preserving aspect ratio)
-            const uint maxDim = 4096;
+            uint maxDim = (uint)Math.Clamp(maxDimension, 32, 4096);
             var transform = new BitmapTransform();
             if (w > maxDim || h > maxDim)
             {
@@ -112,13 +131,16 @@ internal static class ScreenshotOcrService
         }
     }
 
-    public static async Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] bytes, CancellationToken ct)
+    public static async Task<DecodedImageBuffer?> DecodeImageBytesAsync(
+        byte[] bytes,
+        CancellationToken ct,
+        int maxDimension = 4096)
     {
         if (bytes.Length == 0) return null;
         using var ras = new InMemoryRandomAccessStream();
         await ras.WriteAsync(bytes.AsBuffer());
         ras.Seek(0);
-        return await DecodeImageStreamAsync(ras, ct);
+        return await DecodeImageStreamAsync(ras, ct, maxDimension);
     }
 
     public static async Task<DecodedImageBuffer?> DecodeImageFileAsync(string path, CancellationToken ct)
@@ -169,20 +191,8 @@ internal static class ScreenshotOcrService
         // 1. Local pixel-based card segmentation (layout-agnostic, never hardcoded to 5 columns)
         var detection = ScreenshotCardDetector.Detect(image.BgraPixels, image.Width, image.Height);
 
-        // 2. Initialize Windows local OCR engine if available
-        var ocrStatus = ProbeOcrAvailability();
-        OcrEngine? engine = null;
-        if (ocrStatus.IsAvailable && !string.IsNullOrWhiteSpace(ocrStatus.LanguageTag))
-        {
-            try
-            {
-                engine = OcrEngine.TryCreateFromLanguage(new Language(ocrStatus.LanguageTag));
-            }
-            catch (Exception ex) when (ex is COMException or ArgumentException)
-            {
-                engine = null;
-            }
-        }
+        // 2. Reuse cached Windows local OCR engine if available
+        var (ocrStatus, engine) = CachedOcr.Value;
 
         var cards = new List<(DetectedScreenshotCard Card, byte[] CoverBgra, CleanedScreenshotTitle Analysis)>(detection.Cards.Count);
 
@@ -318,19 +328,7 @@ internal static class ScreenshotOcrService
     public static async Task<string?> RecognizeTextFromImageAsync(DecodedImageBuffer image, CancellationToken ct)
     {
         if (image is null || image.Width < 16 || image.Height < 16) return null;
-        var ocrStatus = ProbeOcrAvailability();
-        if (!ocrStatus.IsAvailable || string.IsNullOrWhiteSpace(ocrStatus.LanguageTag))
-            return null;
-
-        OcrEngine? engine;
-        try
-        {
-            engine = OcrEngine.TryCreateFromLanguage(new Language(ocrStatus.LanguageTag));
-        }
-        catch (Exception ex) when (ex is COMException or ArgumentException)
-        {
-            return null;
-        }
+        var (_, engine) = CachedOcr.Value;
         if (engine is null) return null;
 
         string text = await RecognizeWholeImageFallbackAsync(engine, image, isDark: true, ct);

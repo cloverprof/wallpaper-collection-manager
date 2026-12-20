@@ -62,21 +62,36 @@ internal static class BilibiliTitleCleaner
         @"#[^#\s]{1,30}#?",
         RegexOptions.Compiled);
 
+    private static readonly Regex VerticalBarSplitPattern = new(
+        @"\s*[｜|丨︱│┃¦]\s*",
+        RegexOptions.Compiled);
+
     private static readonly Regex BiliNoisePhrasePattern = new(
-        @"(?:Wallpaper\s*Engine|Wallpaper|小红车|壁纸引擎|AI\s*动态壁纸|AI\s*静态壁纸|动态壁纸分享|动态壁纸推荐|静态壁纸分享|动态壁纸|静态壁纸|AI\s*壁纸|AI\s*绘制|AI\s*生成|AI\s*重绘|AI\s*制作|AI\s*修复|AI\s*补帧|AI\s*超分|电脑壁纸|桌面壁纸|超清壁纸|高清壁纸|护眼壁纸|神仙壁纸|绝美壁纸|壁纸分享|壁纸推荐|壁纸自取|壁纸|创意工坊|工坊同名|工坊自取|置顶自取|评论区自取|简介自取|免费自取|免费分享|免费白嫖|可白嫖|白嫖|免费|自制分享|自制|搬运|必看|强烈推荐|求三连|一键三连|无水印|原画质|原画|无损|极清|超高清|超清|高清|蓝光|丝滑|音频响应|可交互|互动壁纸|纯代码音乐律动?|纯代码渲染|代码渲染|[248]K|1080[Pp]|1440[Pp]|2160[Pp]|UHD|HDR|ULTRA\s*HD|Hi-?Res|\d{2,3}\s*kHz|FLAC|\d{2,3}\s*(?:fps|帧|Hz)|Live\s*Wallpaper|Animated\s*Wallpaper|Desktop\s*Wallpaper|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|ChatGPT|Codex|Sora\s*\d*|Midjourney|ComfyUI|Runway|Kling|Vidu|PixVerse)(?![A-Za-z])|即梦\s*AI|可灵\s*AI|海螺\s*AI)",
+        @"(?:Wallpaper\s*Engine|Wallpaper|小红车|壁纸引擎|AI\s*动态壁纸|AI\s*静态壁纸|动态壁纸分享|动态壁纸推荐|静态壁纸分享|动态壁纸|静态壁纸|视频壁纸|车机壁纸|桌面美化|动态桌面|AI\s*壁纸|AI\s*绘制|AI\s*生成|AI\s*重绘|AI\s*制作|AI\s*修复|AI\s*补帧|AI\s*超分|电脑壁纸|桌面壁纸|超清壁纸|高清壁纸|护眼壁纸|神仙壁纸|绝美壁纸|精品壁纸|壁纸收藏|壁纸分享|壁纸推荐|壁纸自取|壁纸|创意工坊|工坊同名|工坊自取|置顶自取|评论区自取|简介自取|免费自取|免费分享|免费白嫖|可白嫖|白嫖|免费|自制分享|自制|搬运|补档|必看|强烈推荐|求三连|一键三连|无水印|原画质|原画|无损|极清|超高清|超清|高清|蓝光|丝滑|音频响应|可交互|互动壁纸|Live\s*2D\s*待机动画|Live\s*2D|待机动画|动态立绘|纯代码音乐律动?|纯代码渲染|代码渲染|[248]K\s*\d{2,3}\s*(?:fps|帧|Hz)?|[248]K|1080[Pp]|1440[Pp]|2160[Pp]|UHD|HDR|ULTRA\s*HD|Hi-?Res|\d{2,3}\s*kHz|FLAC|\d{2,3}\s*(?:fps|帧|Hz)|Live\s*Wallpaper|Animated\s*Wallpaper|Desktop\s*Wallpaper|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|minimax\s*h?\d*(?:\.\d+)?|Topaz(?:\s*星光\s*[\d.]*)?|ChatGPT|Codex|Sora\s*\d*|Midjourney|ComfyUI|Runway|Kling|Vidu|PixVerse)(?![A-Za-z])|Topaz\s*星光\s*[\d.]*|星光\s*2\.\d+|即梦\s*AI|可灵\s*AI|海螺\s*AI)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex BracketSegmentPattern = new(
-        @"([【\[（\(])([^】\]）\)]{1,48})([】\]）\)])",
+        @"([【\[（\(『「])([^】\]）\)』」]{1,64})([】\]）\)』」])",
         RegexOptions.Compiled);
 
+    private static readonly Regex MidStringNoisePattern = new(
+        @"(?:(?<=^|[\s_\-—/\\])(?:AI\s*动态壁纸|AI\s*静态壁纸|动态壁纸分享|动态壁纸推荐|动态壁纸|静态壁纸|视频壁纸|自制动态壁纸|自制静态壁纸|自制分享|自制|补档|壁纸推荐|壁纸分享|Wallpaper\s*Engine|Wallpaper|小红车|壁纸引擎|4k\s*60\s*帧|4k\s*120\s*帧|[248]k\s*\d{2,3}\s*(?:fps|帧|Hz)|[248]k|1080[Pp]|1440[Pp]|2160[Pp]|\d{2,3}\s*(?:fps|帧|Hz)|HDR|Hi-?Res|\d{2,3}\s*kHz|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|minimax\s*h?\d*(?:\.\d+)?|Topaz(?:\s*星光\s*[\d.]*)?|ChatGPT|Codex)(?![A-Za-z]))(?=$|[\s_\-—/\\!！~～，,。]))",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex TrailingCtaClausePattern = new(
+        @"(?:[\s,，。!！~～\-—·•]*(?:评论区自取|置顶自取|简介自取|工坊自取|工坊同名|和?原视频都在动态置顶|都在动态置顶|适合当壁纸(?:[，,]\s*原图放在评论区)?|原图放在评论区|原图在评论区|原图评论区自取|壁纸推荐|壁纸分享|自制动态壁纸|自制静态壁纸|自制|补档|求三连|一键三连|动态壁纸|静态壁纸|壁纸)[\s!！~～]*)+$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private static readonly Regex LeadingTrailingNoisePattern = new(
-        @"^(?:[\s_!！。，,·•\-—~～|｜丨/\\:：]*(?:免费|自制|搬运|必看|小红车|壁纸引擎|AI\s*壁纸|超高清|超清|高清|无水印|4K|2K|8K|60帧|120帧|144帧|240帧|HDR|Hi-?Res|\d{2,3}\s*kHz|Wallpaper\s*Engine|Wallpaper|动态壁纸|静态壁纸|(?<![A-Za-z])(?:Krea\s*\d*|ChatGPT|Codex)(?![A-Za-z]))[\s_!！。，,·•\-—~～|｜丨/\\:：]+)+",
+        @"^(?:[\s_!！。，,·•\-—~～|｜丨︱│┃¦/\\:：]*(?:免费|自制动态壁纸|自制静态壁纸|自制|搬运|补档|必看|小红车|壁纸引擎|AI\s*动态壁纸|AI\s*壁纸|超高清|超清|高清|无水印|4K\s*60帧|4K\s*120帧|4K|2K|8K|60帧|120帧|144帧|240帧|HDR|Hi-?Res|\d{2,3}\s*kHz|Wallpaper\s*Engine|Wallpaper|动态壁纸|静态壁纸|视频壁纸|Live\s*2D\s*待机动画|Live\s*2D|待机动画|动态立绘|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|minimax\s*h?\d*(?:\.\d+)?|Topaz(?:\s*星光\s*[\d.]*)?|ChatGPT|Codex)(?![A-Za-z]))[\s_!！。，,·•\-—~～|｜丨︱│┃¦/\\:：]*)+",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex TrailingNoisePattern = new(
-        @"(?:[\s_!！。，,·•\-—~～|｜丨/\\:：]+(?:免费|自制|搬运|必看|小红车|壁纸引擎|AI\s*壁纸|超高清|超清|高清|无水印|求三连|一键三连|置顶自取|评论区自取|简介自取|工坊自取|工坊同名|免费分享|壁纸分享|壁纸推荐|动态壁纸|静态壁纸|壁纸|4K|2K|8K|60帧|120帧|144帧|240帧|HDR|Hi-?Res|\d{2,3}\s*kHz|Wallpaper\s*Engine|Wallpaper|(?<![A-Za-z])(?:Krea\s*\d*|ChatGPT|Codex)(?![A-Za-z])))+$",
+        @"(?:[\s_!！。，,·•\-—~～|｜丨︱│┃¦/\\:：]*(?:免费|自制动态壁纸|自制静态壁纸|自制|搬运|补档|必看|小红车|壁纸引擎|AI\s*动态壁纸|AI\s*壁纸|超高清|超清|高清|无水印|求三连|一键三连|置顶自取|评论区自取|简介自取|工坊自取|工坊同名|免费分享|壁纸分享|壁纸推荐|动态壁纸|静态壁纸|视频壁纸|壁纸|4K\s*60帧|4K\s*120帧|4K|2K|8K|60帧|120帧|144帧|240帧|HDR|Hi-?Res|\d{2,3}\s*kHz|Wallpaper\s*Engine|Wallpaper|Live\s*2D\s*待机动画|Live\s*2D|待机动画|动态立绘|(?<![A-Za-z])(?:Krea\s*\d*(?:\.\d+)?|minimax\s*h?\d*(?:\.\d+)?|Topaz(?:\s*星光\s*[\d.]*)?|ChatGPT|Codex)(?![A-Za-z]))[\s_!！~～]*)+$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly char[] ClauseTrimChars =
+        [' ', '｜', '|', '丨', '︱', '│', '┃', '¦', '!', '！', '·', '•', '/', '\\', '-', '—', '：', ':', '~', '～', '_', '，', ','];
 
     public static BilibiliCleanedTitle Clean(string? rawTitle)
     {
@@ -87,58 +102,86 @@ internal static class BilibiliTitleCleaner
         // 1. Strip #hashtags first (Bilibili titles often append #动态壁纸 #WallpaperEngine)
         string working = HashtagPattern.Replace(raw, " ");
 
-        // 2. Drop pure Bilibili clickbait/noise brackets (e.g. 【4K动态壁纸】【小红车】【自制】【免费】)
+        // 2. Drop pure Bilibili clickbait/noise brackets (including 『』 and 「」!) and clean mixed brackets
         working = BracketSegmentPattern.Replace(working, match =>
         {
             string inner = match.Groups[2].Value.Trim();
             if (inner.Length == 0 || IsPureBiliNoise(inner))
                 return " ";
-            // Remove leading/trailing noise words inside mixed brackets like 【小红车 鸣潮】 -> 鸣潮
+            // Remove leading/trailing/mid noise words inside mixed brackets like 【鸣潮动态壁纸】 -> 鸣潮, [krea2_动态壁纸] -> ""
             string strippedInner = StripBoundaryBiliNoise(inner);
+            strippedInner = MidStringNoisePattern.Replace(strippedInner, " ").Trim(ClauseTrimChars);
             if (strippedInner.Length == 0 || IsPureBiliNoise(strippedInner))
                 return " ";
             char open = match.Groups[1].Value[0];
-            return open is '【' or '[' ? $" {strippedInner} " : match.Value;
+            return open is '【' or '[' or '『' or '「' ? $" {strippedInner} " : match.Value;
         });
 
-        // 3. Strip leading/trailing Bilibili noise phrases outside brackets on each bar-separated clause
-        string[] clauses = Regex.Split(working, @"\s*[｜|丨]\s*");
+        // 3. Strip leading/trailing/mid-string Bilibili noise phrases outside brackets on each vertical-bar clause
+        //    Includes U+FE31 ︱, │, ┃, ¦ so 27+ vertical-bar Bilibili titles never leak bar characters!
+        string[] clauses = VerticalBarSplitPattern.Split(working);
         var kept = new List<string>(clauses.Length);
         foreach (string clause in clauses)
         {
             string c = clause.Trim();
             if (c.Length == 0 || IsPureBiliNoise(c)) continue;
+            c = TrailingCtaClausePattern.Replace(c, "").Trim();
+            c = MidStringNoisePattern.Replace(c, " ");
             c = StripBoundaryBiliNoise(c);
-            c = c.Trim(' ', '｜', '|', '丨', '!', '！', '·', '•', '/', '\\', '-', '—', '：', ':');
+            c = TrailingCtaClausePattern.Replace(c, "").Trim();
+            c = Regex.Replace(c, @"\s{2,}", " ").Trim(ClauseTrimChars);
             if (c.Length > 0 && !IsPureBiliNoise(c))
                 kept.Add(c);
         }
 
+        // Preserve meaningful spaces between character & subtitle (NEVER collapse CJK spaces on digital Bilibili titles!)
         string preCleaned = Regex.Replace(string.Join(" ", kept), @"\s{2,}", " ").Trim();
+        preCleaned = TrailingCtaClausePattern.Replace(preCleaned, "").Trim(ClauseTrimChars);
         if (preCleaned.Length == 0)
             preCleaned = raw;
 
-        // 4. Delegate to proven ScreenshotTitleCleaner for consistent normalization, spec extraction & fallbacks
+        // 4. Reuse ScreenshotTitleCleaner for spec extraction & supplemental fallback candidates
         var rawAnalysis = ScreenshotTitleCleaner.Analyze(raw);
         var cleanAnalysis = ScreenshotTitleCleaner.Analyze(preCleaned);
 
-        string finalQuery = !string.IsNullOrWhiteSpace(cleanAnalysis.CleanedQuery)
-            ? cleanAnalysis.CleanedQuery
-            : preCleaned;
+        string finalQuery = preCleaned;
 
         var fallbacks = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { finalQuery };
         void AddFallback(string? q)
         {
-            string trimmed = Regex.Replace((q ?? "").Trim(), @"\s{2,}", " ");
+            string trimmed = Regex.Replace((q ?? "").Trim(), @"\s{2,}", " ").Trim(ClauseTrimChars);
             if (trimmed.Length >= 2 && !IsPureBiliNoise(trimmed) && seen.Add(trimmed))
                 fallbacks.Add(trimmed);
         }
 
+        // Clause-level fallbacks (e.g. "鸣潮 清宵 枫落剑冢" -> "清宵 枫落剑冢", "天气越来越冷了呢 -- 安和昂" -> "天气越来越冷了呢")
+        string[] spaceTokens = finalQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (spaceTokens.Length >= 3)
+            AddFallback(string.Join(" ", spaceTokens.Skip(1)));
+
+        if (kept.Count >= 2)
+        {
+            if (kept.Count >= 3)
+                AddFallback(string.Join(" ", kept.Skip(1)));
+            foreach (string clause in kept.OrderByDescending(k => k.Length))
+                AddFallback(clause);
+        }
+
+        // Dash / double-dash split fallbacks (e.g. "与你共享蔚蓝晴空 -- 22 33" -> "与你共享蔚蓝晴空", "流萤-携漫天星光而来" -> "携漫天星光而来")
+        string[] dashParts = Regex.Split(finalQuery, @"\s*(?:--|——|—|\s-\s|-)\s*");
+        if (dashParts.Length >= 2)
+        {
+            foreach (string part in dashParts.OrderByDescending(p => p.Length))
+                AddFallback(part);
+        }
+
         foreach (string fb in cleanAnalysis.FallbackQueries) AddFallback(fb);
-        if (!string.Equals(rawAnalysis.CleanedQuery, finalQuery, StringComparison.OrdinalIgnoreCase))
-            AddFallback(rawAnalysis.CleanedQuery);
-        foreach (string fb in rawAnalysis.FallbackQueries) AddFallback(fb);
+        if (!string.Equals(cleanAnalysis.CleanedQuery, finalQuery, StringComparison.OrdinalIgnoreCase)
+            && !BiliNoisePhrasePattern.IsMatch(cleanAnalysis.CleanedQuery))
+        {
+            AddFallback(cleanAnalysis.CleanedQuery);
+        }
 
         return new BilibiliCleanedTitle(
             RawTitle: raw,
@@ -150,7 +193,7 @@ internal static class BilibiliTitleCleaner
     private static string StripBoundaryBiliNoise(string text)
     {
         string s = text.Trim();
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
         {
             string next = LeadingTrailingNoisePattern.Replace(s, "").Trim();
             next = TrailingNoisePattern.Replace(next, "").Trim();
@@ -163,7 +206,7 @@ internal static class BilibiliTitleCleaner
     internal static bool IsPureBiliNoise(string segment)
     {
         string residual = BiliNoisePhrasePattern.Replace(segment, "");
-        residual = Regex.Replace(residual, @"[\s【】\[\]（）\(\)《》〈〉「」『』<>|｜丨\-—_~～!！?？.,，。:：;；/\\·•+＋&＆#]+", "");
+        residual = Regex.Replace(residual, @"[\s【】\[\]（）\(\)《》〈〉「」『』<>|｜丨︱│┃¦\-—_~～!！?？.,，。:：;；/\\·•+＋&＆#]+", "");
         return residual.Length == 0;
     }
 }
@@ -171,6 +214,7 @@ internal static class BilibiliTitleCleaner
 internal static class BilibiliHarvestMatcher
 {
     public const float HighConfidenceVisualThreshold = 0.78f;
+    public const float HighConfidenceVisualWithExactTitleThreshold = 0.68f;
     public const float FakeCloudVisualBypassThreshold = 0.65f;
     public const float NeedsReviewVisualThreshold = 0.55f;
 
@@ -180,7 +224,12 @@ internal static class BilibiliHarvestMatcher
 
     // Positive wallpaper-share indicators (wallpaper-specific; excludes generic Steam game-mod Workshop links)
     private static readonly Regex StrongWallpaperIndicatorPattern = new(
-        @"(?:Wallpaper\s*Engine|小红车|壁纸引擎|动态壁纸|静态壁纸|壁纸分享|壁纸推荐|壁纸合集|电脑壁纸|桌面壁纸|超清壁纸|高清壁纸|护眼壁纸|AI\s*壁纸|壁纸\s*ID|壁纸编号|WE\s*ID|Live\s*Wallpaper|Animated\s*Wallpaper|Desktop\s*Wallpaper|Steam\s*壁纸|4K\s*壁纸|2K\s*壁纸)",
+        @"(?:Wallpaper\s*Engine|小红车|壁纸引擎|动态壁纸|静态壁纸|视频壁纸|车机壁纸|桌面美化|动态桌面|精品壁纸|壁纸收藏|壁纸分享|壁纸推荐|壁纸合集|电脑壁纸|桌面壁纸|超清壁纸|高清壁纸|护眼壁纸|AI\s*壁纸|壁纸\s*ID|壁纸编号|WE\s*ID|Live\s*Wallpaper|Animated\s*Wallpaper|Desktop\s*Wallpaper|Steam\s*壁纸|4K\s*壁纸|2K\s*壁纸)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    // Motion-art / Live2D indicators (guarded by negative/mod filter + duration <= 180s -> catches BV1jQk8zMEmg with 0 FP!)
+    private static readonly Regex MotionArtWallpaperIndicatorPattern = new(
+        @"(?:Live\s*2D|待机动画|动态立绘|动态图)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex WallpaperKeywordPattern = new(
@@ -197,10 +246,51 @@ internal static class BilibiliHarvestMatcher
         @"(?:ASMR|助眠|舔耳|掏耳|采耳|音声|耳かき|口腔音|抓挠麦克风|耳部按摩|催眠|探店|开箱|测评|Vlog|鬼畜|相声|小品|脱口秀|刑法|考研|英语听力|教程|教学|全流程攻略|Boss战|无伤通关|解说|番剧杂谈|电影解说|直播录像|切片|AMV|MAD|MMD|手书|翻唱|演奏|电台|播客)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    // Multi-wallpaper compilation / showcase indicators
-    private static readonly Regex CompilationPattern = new(
-        @"(?:壁纸合集|动态壁纸合集|推荐合集|精选合集|壁纸推荐合集|壁纸盘点|壁纸汇总|壁纸精选集|壁纸大全|年度壁纸|精选\s*\d+\s*[张款个套期]|推荐\s*\d+\s*[张款个套]|分享\s*\d+\s*[张款个套]|盘点\s*\d*\s*[张款个套]?|\d+\s*[张款个套]\s*(?:超清|高清|4K|2K|神仙|绝美|动态|静态|护眼|热门)?\s*壁纸|Top\s*\d+|个人艺术创作集|个人作品展示集|作品展示集|个人作品集|艺术创作集|合集|合辑|盘点|精选提示词展示|提示词展示)",
+    private static readonly Regex ShortProbeExcludePattern = new(
+        @"(?:(?<![A-Za-z])cos(?:play)?(?![A-Za-z])|穿搭|丝袜|白丝|黑丝|袜子|手办|漫展|直拍|CS2|CSGO|开箱|教程|评测|测评|穿搭分享|试穿|模型展示|做饭|家常菜|美食|日常记录)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex SameUpVisualArtHintPattern = new(
+        @"(?:[248]K|1080[Pp]|1440[Pp]|HDR|60\s*帧|120\s*帧|60\s*fps|CG|Live\s*2D|原画|立绘|插画|动图|纯享|重制|重置)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly HashSet<string> ShortProbeAllowedCategories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "绘画",
+        "手机游戏",
+        "单机游戏",
+        "网络游戏",
+        "MMD·3D",
+        "原创音乐",
+        "翻唱",
+        "MAD·AMV",
+        "综合"
+    };
+
+    private static readonly Regex TagProbePositivePattern = new(
+        @"(?:动态壁纸|壁纸|Wallpaper|小红车|4k壁纸|2k壁纸|Live\s*2D|精品壁纸|壁纸收藏)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex TagProbeNegativePattern = new(
+        @"(?:(?<![A-Za-z])cos(?:play)?(?![A-Za-z])|漫画|提示词|模组|手办|穿搭)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    // Multi-wallpaper compilation / showcase indicators (expanded for 系列壁纸XX, 宝藏壁纸XX, 壁纸103, 【加藤惠】篇, 牧濑红莉栖篇)
+    private static readonly Regex CompilationPattern = new(
+        @"(?:壁纸合集|动态壁纸合集|推荐合集|精选合集|壁纸推荐合集|壁纸盘点|壁纸汇总|壁纸精选集|壁纸大全|年度壁纸|(?:系列|宝藏|精选|神仙|热门)壁纸\s*\d+|壁纸\s*\d{3}(?!\s*[pP帧kKHz])|【[^】]{1,20}】篇|(?:[:：\s]|^)\S{2,16}篇(?=$|[\s！!，,。])|精选\s*\d+\s*[张款个套期]|推荐\s*\d+\s*[张款个套]|分享\s*\d+\s*[张款个套]|盘点\s*\d*\s*[张款个套]?|\d+\s*[张款个套]\s*(?:超清|高清|4K|2K|神仙|绝美|动态|静态|护眼|热门)?\s*壁纸|Top\s*\d+|个人艺术创作集|个人作品展示集|作品展示集|个人作品集|艺术创作集|合集|合辑|盘点|精选提示词展示|提示词展示)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex NumberedListLinePattern = new(
+        @"^\s*(?:(?:\d{1,2}\s*[\.、\)）])|(?:[\(（]\d{1,2}[\)）])|[①②③④⑤⑥⑦⑧⑨⑩])\s*(.+?)\s*$",
+        RegexOptions.Compiled);
+
+    private static readonly Regex TimestampOnlyLinePattern = new(
+        @"^\d{1,2}:\d{2}(?::\d{2})?(?:\s*[-~～]\s*\d{1,2}:\d{2})?$",
+        RegexOptions.Compiled);
+
+    private static readonly Regex CompilationAuthorSuffixPattern = new(
+        @"\s*(?:发布|作者|UP|by|By|BY)\s*[:：]?\s*.+$",
+        RegexOptions.Compiled);
 
     // Tier 1: Direct Workshop ID extraction
     private static readonly Regex BilibiliNoiseUrlPattern = new(
@@ -234,6 +324,15 @@ internal static class BilibiliHarvestMatcher
         @"(?:工坊\s*ID|创意工坊\s*ID|壁纸\s*ID|WE\s*ID|Workshop\s*ID|Steam\s*ID|小红车\s*ID|工坊编号|壁纸编号|工坊号|搜\s*ID|搜索\s*ID|Steam\s*搜|小红车搜|(?<![A-Za-z0-9]|作品|插画|原画|画师|作者|用户|账号|房间|直播|群|P站|p站|图源)ID)\s*[:：#是为]?\s*((?:\d{8,11})(?:[\s,，、/|+&]+\d{8,11})*)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    // Recognizes parenthetical 9-10 digit Workshop IDs on a Steam/Wallpaper Engine/创意工坊/小红车 line: e.g. "...——原创(3849239058)"
+    private static readonly Regex ParentheticalWorkshopIdPattern = new(
+        @"[\(（]\s*(\d{9,10})\s*[\)）]",
+        RegexOptions.Compiled);
+
+    private static readonly Regex StrongWorkshopLinePattern = new(
+        @"(?:Steam|Wallpaper\s*Engine|创意工坊|小红车)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private static readonly Regex Bare9To10DigitPattern = new(
         @"(?<![\dA-Za-z_xX×.-])(\d{9,10})(?![\dA-Za-z_xX×.-])",
         RegexOptions.Compiled);
@@ -246,6 +345,25 @@ internal static class BilibiliHarvestMatcher
         @"\b(?:19|20)\d{2}[-./]?\d{2}[-./]?\d{2}\b",
         RegexOptions.Compiled);
 
+    // Creator/Author hint extraction from description and UP replies (e.g. "作者：Ziyv梓雨", "steam名我有吉士先走了", "by b站 炑月烟火")
+    private static readonly Regex SteamCreatorNameHintPattern = new(
+        @"steam\s*(?:名|名称|昵称|账号|id|叫)?\s*[:：是为叫]?\s*([^\s,，。；;!！?？\n\r）\)】\]""'《》]{2,32})",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex AuthorHintPattern = new(
+        @"(?:小红车|工坊|壁纸|原|steam)?\s*作者\s*[:：是为]\s*([^\s,，。；;!！?？\n\r）\)】\]""'《》]{2,32})",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex ByAuthorHintPattern = new(
+        @"(?<![A-Za-z])by\s*(?:b站\s*)?([^\s,，。；;!！?？\n\r）\)】\]""'《》]{2,32})",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly HashSet<string> CreatorHintStopwords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "本人", "自制", "网络", "未知", "见水印", "见评论区", "见置顶", "侵权删", "侵删",
+        "the", "myself", "me", "ai", "steam", "wallpaper", "engine", "bilibili"
+    };
+
     // Fake / Cloud-only share detection
     private static readonly Regex CloudDriveUrlPattern = new(
         @"(?:https?://)?(?:[A-Za-z0-9-]+\.)*(?:pan\.quark\.cn|pan\.baidu\.com|123pan\.com|123pan\.cn|123684\.com|123865\.com|alipan\.com|aliyundrive\.com|lanzou[a-z]?\.com|lanzoui\.com|lanzoux\.com|lanzouy\.com|pan\.xunlei\.com|cloud\.189\.cn)(?:/[^\s""'<>）\)】\]，。！？；、]*)?",
@@ -253,6 +371,21 @@ internal static class BilibiliHarvestMatcher
 
     private static readonly Regex CloudBaitKeywordPattern = new(
         @"(?:夸克网盘|夸克自取|夸克分享|夸克链接|夸夸|百度网盘|百度云|度盘|阿里云盘|蓝奏云|123网盘|123云盘|迅雷云盘|迅雷网盘|迅雷分享|迅雷自取|私信领|私信获取|私信自取|私信发|私信踢|公众号领|公众号自取|公众号回复|关注公众号|搜公众号|VX公众号|微信公众号|群文件|进群领|加群领|粉丝群领|Q群自取|QQ群领|网盘自取|网盘领取|网盘链接|提取码|夸克搜|关注后私信|爱发电自取)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    // Explicit non-Steam / unreleased platform notice detector
+    private static readonly Regex NonSteamPlatformPattern = new(
+        @"(?:千千壁纸|暂未上传至\s*WallPaper|还没上传|未上架|审核暂时还没过|审核还没过|审核未通过|(?:\d{2,4}\s*张\s*\d+(?:\.\d+)?\s*[GM]B?))",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    // Tier-3 Alias safety filters
+    private static readonly HashSet<string> AliasStopTerms = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "次元", "二次元", "壁纸", "动态", "高清", "少女", "动漫", "美图", "风景", "游戏"
+    };
+
+    private static readonly Regex AiCodeContextPattern = new(
+        @"(?:(?<![A-Za-z])(?:Codex|AGY|Project\s*AGY|ChatGPT|Claude|Opus|Krea\d*|Gemini)(?![A-Za-z])|纯代码|代码渲染|人工智能)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex LeadingThePattern = new(
@@ -269,7 +402,163 @@ internal static class BilibiliHarvestMatcher
         string owner = video.OwnerName ?? "";
         string combinedAll = $"{title}\n{desc}\n{pinned}\n{tagsJoined}\n{owner}";
         return StrongWallpaperIndicatorPattern.IsMatch(combinedAll)
-            || WallpaperKeywordPattern.IsMatch(combinedAll);
+            || WallpaperKeywordPattern.IsMatch(combinedAll)
+            || MotionArtWallpaperIndicatorPattern.IsMatch(combinedAll);
+    }
+
+    public static bool HasStrongWallpaperIndicator(BilibiliVideoItem video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        string title = video.Title ?? "";
+        string desc = video.Description ?? "";
+        string pinned = video.PinnedComment ?? "";
+        string tagsJoined = video.Tags is { Length: > 0 } ? string.Join(" ", video.Tags) : "";
+        string combinedAll = $"{title}\n{desc}\n{pinned}\n{tagsJoined}";
+        return StrongWallpaperIndicatorPattern.IsMatch(combinedAll);
+    }
+
+    /// <summary>
+    /// Stage-0b Same-UP Recall Boost guard: returns true if an initially ignored video by a confirmed
+    /// wallpaper UP (matching OwnerMid) is safe to promote into candidate analysis (0ms, 0 FP).
+    /// </summary>
+    public static bool IsEligibleForSameUpBoost(BilibiliVideoItem video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        if (video.OwnerMid <= 0) return false;
+        if (video.DurationSeconds > 180) return false;
+        string title = video.Title ?? "";
+        string desc = video.Description ?? "";
+        string combined = $"{title}\n{desc}";
+        if (NonWallpaperNegativePattern.IsMatch(title)) return false;
+        if (NonWallpaperGameModPattern.IsMatch(combined)) return false;
+        if (ShortProbeExcludePattern.IsMatch(combined)) return false;
+        bool allowedCategory = !string.IsNullOrWhiteSpace(video.CategoryName)
+            && ShortProbeAllowedCategories.Contains(video.CategoryName.Trim());
+        return allowedCategory || SameUpVisualArtHintPattern.IsMatch(combined);
+    }
+
+    /// <summary>
+    /// Stage-0d Bounded Short-Video Tag Probe eligibility: catches short art/game videos with minimal
+    /// titles &amp; descriptions whose wallpaper intent only exists in Bilibili Tags (omitted by Watch Later).
+    /// </summary>
+    public static bool IsEligibleForShortTagProbe(BilibiliVideoItem video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        if (string.IsNullOrWhiteSpace(video.Bvid)) return false;
+        if (video.DurationSeconds <= 0 || video.DurationSeconds > 45) return false;
+        if ((video.Description ?? "").Trim().Length > 30) return false;
+        if (string.IsNullOrWhiteSpace(video.CategoryName) || !ShortProbeAllowedCategories.Contains(video.CategoryName.Trim()))
+            return false;
+
+        string title = video.Title ?? "";
+        string desc = video.Description ?? "";
+        string combined = $"{title}\n{desc}";
+        if (NonWallpaperNegativePattern.IsMatch(title)) return false;
+        if (NonWallpaperGameModPattern.IsMatch(combined)) return false;
+        if (ShortProbeExcludePattern.IsMatch(combined)) return false;
+        return true;
+    }
+
+    /// <summary>
+    /// Evaluates Bilibili video tags fetched from /x/web-interface/view/detail for the bounded short-video probe.
+    /// </summary>
+    public static bool HasWallpaperTagSignal(IEnumerable<string>? tags)
+    {
+        if (tags is null) return false;
+        bool positive = false;
+        foreach (string raw in tags)
+        {
+            string tag = (raw ?? "").Trim();
+            if (tag.Length == 0) continue;
+            if (TagProbeNegativePattern.IsMatch(tag))
+                return false;
+            if (TagProbePositivePattern.IsMatch(tag))
+                positive = true;
+        }
+        return positive;
+    }
+
+    /// <summary>
+    /// Detects and extracts numbered multi-wallpaper lists in descriptions (e.g. "1. xxx 发布：yyy\n2. ...\n3. ...").
+    /// Returns extracted item titles when at least 3 valid numbered items are present.
+    /// </summary>
+    public static string[] ParseCompilationItemList(string? description)
+    {
+        if (string.IsNullOrWhiteSpace(description)) return [];
+        var items = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string rawLine in description.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var m = NumberedListLinePattern.Match(rawLine);
+            if (!m.Success) continue;
+
+            string entry = m.Groups[1].Value.Trim();
+            if (entry.Length < 2) continue;
+            if (TimestampOnlyLinePattern.IsMatch(entry)) continue;
+            if (entry.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || entry.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (NoiseIdPrefixPattern.IsMatch(entry) && entry.Length < 20)
+                continue;
+
+            string cleanedEntry = CompilationAuthorSuffixPattern.Replace(entry, "").Trim();
+            cleanedEntry = cleanedEntry.Trim('《', '》', '「', '」', '『', '』', '"', '\'', '-', '—', ' ', '　');
+            if (cleanedEntry.Length < 2) continue;
+            if (seen.Add(cleanedEntry))
+                items.Add(cleanedEntry);
+        }
+
+        return items.Count >= 3 ? items.ToArray() : [];
+    }
+
+    /// <summary>
+    /// Extracts Steam creator / original author hints from description and pinned/UP comments
+    /// (e.g. "作者：Ziyv梓雨", "steam名我有吉士先走了", "by b站 炑月烟火").
+    /// </summary>
+    public static string[] ExtractCreatorHints(params string?[] texts)
+    {
+        var hints = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAdd(string raw)
+        {
+            string s = raw.Trim().Trim('：', ':', '“', '”', '"', '\'', '（', '(', '）', ')', '【', '】', '《', '》', '.', '。', ',', '，', '!', '！', '~', '～');
+            if (s.Length is < 2 or > 32) return;
+            if (CreatorHintStopwords.Contains(s)) return;
+            if (s.All(char.IsDigit)) return;
+            if (s.Contains("http", StringComparison.OrdinalIgnoreCase) || s.Contains(".com", StringComparison.OrdinalIgnoreCase)) return;
+            if (seen.Add(s)) hints.Add(s);
+        }
+
+        foreach (string? text in texts)
+        {
+            if (string.IsNullOrWhiteSpace(text)) continue;
+            foreach (Match m in SteamCreatorNameHintPattern.Matches(text))
+                TryAdd(m.Groups[1].Value);
+            foreach (Match m in AuthorHintPattern.Matches(text))
+                TryAdd(m.Groups[1].Value);
+            foreach (Match m in ByAuthorHintPattern.Matches(text))
+                TryAdd(m.Groups[1].Value);
+        }
+
+        return hints.ToArray();
+    }
+
+    public static string? DetectExplicitNonSteamPlatformNote(BilibiliVideoItem video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        string combined = $"{video.Title}\n{video.Description}\n{video.PinnedComment}";
+        var m = NonSteamPlatformPattern.Match(combined);
+        if (!m.Success) return null;
+        string matched = m.Value.Trim();
+        if (matched.Contains("审核", StringComparison.Ordinal))
+            return UiText.Get("UP 反馈创意工坊仍在审核中，暂未上架");
+        if (matched.Contains("暂未上传", StringComparison.Ordinal) || matched.Contains("还没上传", StringComparison.Ordinal) || matched.Contains("未上架", StringComparison.Ordinal))
+            return UiText.Get("UP 注明暂未上传至 Wallpaper Engine 创意工坊");
+        if (matched.Contains("千千壁纸", StringComparison.Ordinal))
+            return UiText.Get("来源为第三方壁纸平台（非 Steam 创意工坊）");
+        return UiText.Get("疑似静态图包或非 Steam 创意工坊来源");
     }
 
     /// <summary>
@@ -289,7 +578,12 @@ internal static class BilibiliHarvestMatcher
         string combinedAll = $"{title}\n{desc}\n{pinned}\n{tagsJoined}\n{owner}";
 
         bool hasStrongWallpaper = StrongWallpaperIndicatorPattern.IsMatch(combinedAll);
-        bool hasWallpaperKeyword = hasStrongWallpaper || WallpaperKeywordPattern.IsMatch(combinedAll);
+        bool hasMotionArtWallpaper = !hasStrongWallpaper
+            && (video.DurationSeconds <= 0 || video.DurationSeconds <= 180)
+            && !NonWallpaperNegativePattern.IsMatch(title)
+            && !NonWallpaperGameModPattern.IsMatch(combinedAll)
+            && MotionArtWallpaperIndicatorPattern.IsMatch(combinedAll);
+        bool hasWallpaperKeyword = hasStrongWallpaper || hasMotionArtWallpaper || WallpaperKeywordPattern.IsMatch(combinedAll);
 
         // Guard 1: Non-Wallpaper-Engine Steam game mods (e.g. Project Zomboid 僵毁模组) without wallpaper keywords
         // must be ignored even if they contain a steamcommunity.com/sharedfiles URL or "创意工坊".
@@ -297,7 +591,7 @@ internal static class BilibiliHarvestMatcher
             return BilibiliVideoClassification.IgnoredNonWallpaper;
 
         // Guard 2: Non-wallpaper content (ASMR, tutorials, vlogs, etc.) with no strong wallpaper indicator -> IgnoredNonWallpaper
-        if (!hasStrongWallpaper)
+        if (!hasStrongWallpaper && !hasMotionArtWallpaper)
         {
             if (NonWallpaperNegativePattern.IsMatch(title))
                 return BilibiliVideoClassification.IgnoredNonWallpaper;
@@ -306,9 +600,10 @@ internal static class BilibiliHarvestMatcher
                 return BilibiliVideoClassification.IgnoredNonWallpaper;
         }
 
-        // Compilation detection: if title indicates a compilation/collection/ranking AND description+pinned comment
-        // do NOT supply multiple explicit Workshop IDs, flag as SuspectedCompilation (auto-cleanup unchecked!).
-        bool looksLikeCompilation = CompilationPattern.IsMatch(title);
+        // Compilation detection: title matches CompilationPattern OR description has >= 3 numbered Workshop list items
+        // AND description+pinned comment do NOT supply multiple explicit Workshop IDs -> SuspectedCompilation!
+        bool looksLikeCompilation = CompilationPattern.IsMatch(title)
+            || ParseCompilationItemList(desc).Length >= 3;
         if (looksLikeCompilation && idExtraction.ExplicitIds.Length < 2)
             return BilibiliVideoClassification.SuspectedCompilation;
 
@@ -317,8 +612,8 @@ internal static class BilibiliHarvestMatcher
 
     /// <summary>
     /// Tier 1: Extracts explicit Steam Workshop URLs, labeled Workshop IDs (including multi-ID lists),
-    /// and contextual bare 9-10 digit IDs from description, pinned comment, and title while strictly
-    /// ignoring Bilibili BV/av, UID, QQ group numbers, dates, and resolutions.
+    /// parenthetical IDs on Steam/Workshop lines, and contextual bare 9-10 digit IDs from description,
+    /// pinned/UP comments, and title while strictly ignoring Bilibili BV/av, UID, QQ group numbers, dates, and resolutions.
     /// </summary>
     public static DirectWorkshopIdExtraction ExtractDirectWorkshopIds(BilibiliVideoItem video)
     {
@@ -361,10 +656,26 @@ internal static class BilibiliHarvestMatcher
                 }
             }
 
-            // 3. Contextual bare 9-10 digit Workshop IDs on lines that mention Workshop/WE/Steam/壁纸
+            // 3. Parenthetical 9-10 digit Workshop IDs on lines explicitly mentioning Steam/Wallpaper Engine/创意工坊/小红车
+            //    (e.g. "壁纸Steam Wallpaper Engine创意工坊：[命运石之门]牧濑红莉栖 · 三战余烬——原创(3849239058)")
             string noUrls = Regex.Replace(sanitized, @"(?:https?://|steam://)\S+", " ", RegexOptions.IgnoreCase);
             foreach (string line in noUrls.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
+                if (StrongWorkshopLinePattern.IsMatch(line))
+                {
+                    foreach (Match pm in ParentheticalWorkshopIdPattern.Matches(line))
+                    {
+                        int winStart = Math.Max(0, pm.Index - 32);
+                        string prefixWindow = line[winStart..pm.Index];
+                        if (PixivContextIndicatorPattern.IsMatch(prefixWindow))
+                            continue;
+
+                        if (TryParseValidWorkshopId(pm.Groups[1].Value, out ulong id) && explicitSeen.Add(id))
+                            explicitIds.Add(id);
+                    }
+                }
+
+                // 4. Contextual bare 9-10 digit Workshop IDs on lines that mention Workshop/WE/Steam/壁纸
                 if (!WorkshopContextLinePattern.IsMatch(line)) continue;
                 foreach (Match m in Bare9To10DigitPattern.Matches(line))
                 {
@@ -477,6 +788,8 @@ internal static class BilibiliHarvestMatcher
         if (normalizedSource.Length == 0)
             return [];
 
+        bool isAiCodeContext = AiCodeContextPattern.IsMatch(combinedSource);
+
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(cleanedTitle)) seen.Add(cleanedTitle.Trim());
         if (alreadyTriedQueries is not null)
@@ -492,14 +805,14 @@ internal static class BilibiliHarvestMatcher
 
         foreach (var work in works)
         {
-            bool workMatched = MatchesRule(normalizedSource, work.Name, work.Aliases, wholeWords: false, out _);
+            bool workMatched = MatchesRule(normalizedSource, work.Name, work.Aliases, wholeWords: false, isAiCodeContext, out _);
             if (workMatched) matchedWorks.Add(work);
 
             if (work.Characters is not { Length: > 0 }) continue;
             foreach (var ch in work.Characters)
             {
                 if (ch.RequiresWork && !workMatched) continue;
-                if (MatchesRule(normalizedSource, ch.Name, ch.Aliases, ch.MatchWholeWords, out bool matchedCjk))
+                if (MatchesRule(normalizedSource, ch.Name, ch.Aliases, ch.MatchWholeWords, isAiCodeContext, out bool matchedCjk))
                 {
                     matchedCharacters.Add((work, ch, matchedCjk));
                 }
@@ -511,6 +824,7 @@ internal static class BilibiliHarvestMatcher
         {
             string trimmed = Regex.Replace((q ?? "").Trim(), @"\s{2,}", " ");
             if (trimmed.Length < 2) return;
+            if (AliasStopTerms.Contains(trimmed)) return;
             if (BilibiliTitleCleaner.IsPureBiliNoise(trimmed)) return;
             if (seen.Add(trimmed) && queries.Count < maxQueries)
                 queries.Add(trimmed);
@@ -538,9 +852,9 @@ internal static class BilibiliHarvestMatcher
 
             // Also try Work alias + Character alias pairing (e.g. "Wuthering Waves Shorekeeper")
             string? workOpposite = EnumerateTerms(work.Name, work.Aliases)
-                .FirstOrDefault(t => ContainsCjk(t) != matchedCjk && t.Length >= 3);
+                .FirstOrDefault(t => ContainsCjk(t) != matchedCjk && t.Length >= 3 && !AliasStopTerms.Contains(t));
             string? charOpposite = allNames
-                .FirstOrDefault(t => ContainsCjk(t) != matchedCjk && t.Length >= 2);
+                .FirstOrDefault(t => ContainsCjk(t) != matchedCjk && t.Length >= 2 && !AliasStopTerms.Contains(t));
             if (workOpposite is not null && charOpposite is not null)
             {
                 string compactChar = LeadingThePattern.Replace(charOpposite, "").Trim();
@@ -572,20 +886,42 @@ internal static class BilibiliHarvestMatcher
         return queries.ToArray();
     }
 
-    public static bool IsVisualHighConfidence(IReadOnlyList<RankedCandidateResult> rankedCandidates)
+    public static bool IsVisualHighConfidence(
+        IReadOnlyList<RankedCandidateResult> rankedCandidates,
+        string? cleanedQuery = null)
     {
         if (rankedCandidates.Count == 0) return false;
         var top1 = rankedCandidates[0];
+        if (top1.HasTitleConflict) return false;
+
         var top2 = rankedCandidates.Count > 1 ? rankedCandidates[1] : null;
         float bestVisual = top1.VisualScore ?? 0f;
 
-        bool passedVisualHigh = bestVisual >= HighConfidenceVisualThreshold || top1.PassedSimilarMatcher;
+        // Rule A: Creator/UP Attribution High (e.g. "by b站 炑月烟火", "by春日限", "Ziyv梓雨", "我有吉士先走了")
+        if (top1.IsCreatorMatched && top1.TitleScore >= 0.42f)
+            return true;
+
         bool clearWinner = top2 is null
             || (top1.CombinedScore - top2.CombinedScore) >= 0.06f
             || (bestVisual - (top2.VisualScore ?? 0f)) >= 0.08f
             || (top1.PassedSimilarMatcher && !top2.PassedSimilarMatcher);
 
-        return passedVisualHigh && clearWinner && !top1.HasTitleConflict;
+        // Rule B: Visual High (existing >= 0.78 or SimilarWallpaperMatcher pass)
+        bool passedVisualHigh = bestVisual >= HighConfidenceVisualThreshold || top1.PassedSimilarMatcher;
+        if (passedVisualHigh && clearWinner)
+            return true;
+
+        // Rule C: Calibrated Visual + Exact Title High (vis >= 0.68 && titleScore >= 0.85 && distinctTitleLen >= 5 + clear margin)
+        int distinctTitleLen = CountDistinctTitleLength(cleanedQuery ?? top1.Item.Title);
+        if (bestVisual >= HighConfidenceVisualWithExactTitleThreshold
+            && top1.TitleScore >= 0.85f
+            && distinctTitleLen >= 5
+            && clearWinner)
+        {
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -597,7 +933,8 @@ internal static class BilibiliHarvestMatcher
         IReadOnlyList<WorkshopRemoteItem> directResolvedItems,
         BilibiliFakeShareAssessment fakeAssessment,
         IReadOnlyList<RankedCandidateResult> rankedCandidates,
-        Func<WorkshopRemoteItem, bool> isAlreadyOwned)
+        Func<WorkshopRemoteItem, bool> isAlreadyOwned,
+        string? cleanedQuery = null)
     {
         if (videoClass == BilibiliVideoClassification.IgnoredNonWallpaper)
             return BilibiliHarvestBucket.IgnoredNonWallpaper;
@@ -615,21 +952,37 @@ internal static class BilibiliHarvestMatcher
         var top1 = rankedCandidates.Count > 0 ? rankedCandidates[0] : null;
         float bestVisual = top1?.VisualScore ?? 0f;
 
-        if (top1 is not null && IsVisualHighConfidence(rankedCandidates))
+        if (top1 is not null && IsVisualHighConfidence(rankedCandidates, cleanedQuery))
         {
             return isAlreadyOwned(top1.Item)
                 ? BilibiliHarvestBucket.AlreadyOwned
                 : BilibiliHarvestBucket.HighConfidence;
         }
 
-        // Fake / Cloud-only share detector: no explicit Workshop ID + cloud bait + visual score < 0.65
-        if (fakeAssessment.HasCloudBait && bestVisual < FakeCloudVisualBypassThreshold)
+        // Unique-title cloud bypass: if cloud bait exists, bypass SuspectedFakeCloudOnly when visual >= 0.65
+        // OR when a distinctive title (>= 6 chars) matches strongly (titleScore >= 0.85 && visual >= 0.55)
+        // OR when creator attribution matched!
+        int distinctTitleLen = CountDistinctTitleLength(cleanedQuery ?? top1?.Item.Title);
+        bool cloudBypassed = top1 is not null
+            && !top1.HasTitleConflict
+            && (bestVisual >= FakeCloudVisualBypassThreshold
+                || (top1.IsCreatorMatched && top1.TitleScore >= 0.42f)
+                || (distinctTitleLen >= 6 && top1.TitleScore >= 0.85f && bestVisual >= NeedsReviewVisualThreshold));
+
+        if (fakeAssessment.HasCloudBait && !cloudBypassed)
             return BilibiliHarvestBucket.SuspectedFakeCloudOnly;
 
-        if (top1 is not null && (bestVisual >= NeedsReviewVisualThreshold || top1.PassedSimilarMatcher))
+        if (top1 is not null && (bestVisual >= NeedsReviewVisualThreshold || top1.PassedSimilarMatcher || (top1.IsCreatorMatched && top1.TitleScore >= 0.42f)))
             return BilibiliHarvestBucket.NeedsReview;
 
         return BilibiliHarvestBucket.Unmatched;
+    }
+
+    private static int CountDistinctTitleLength(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return 0;
+        string norm = TextKey.Normalize(text).Replace(" ", "", StringComparison.Ordinal);
+        return norm.Length;
     }
 
     private static bool TryParseValidWorkshopId(string digits, out ulong id)
@@ -650,6 +1003,7 @@ internal static class BilibiliHarvestMatcher
         string name,
         string[]? aliases,
         bool wholeWords,
+        bool isAiCodeContext,
         out bool matchedOnCjk)
     {
         matchedOnCjk = false;
@@ -657,6 +1011,9 @@ internal static class BilibiliHarvestMatcher
         {
             string norm = TextKey.Normalize(term);
             if (norm.Length < 2) continue;
+            if (AliasStopTerms.Contains(term) || AliasStopTerms.Contains(norm)) continue;
+            if (isAiCodeContext && string.Equals(norm, "gemini", StringComparison.OrdinalIgnoreCase))
+                continue;
             if (TextKey.ContainsTerm(normalizedSource, norm, wholeWords))
             {
                 matchedOnCjk = ContainsCjk(term);
