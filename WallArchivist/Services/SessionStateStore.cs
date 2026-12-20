@@ -149,6 +149,86 @@ internal sealed record SessionState
         }
         return list.ToArray();
     }
+
+    /// <summary>
+    /// Structural value comparison ignoring <see cref="UpdatedUtc"/> so <see cref="SessionStateStore.Flush"/>
+    /// avoids redundant disk writes AND eliminates double JSON serialization.
+    /// </summary>
+    internal static bool ContentEquals(SessionState? a, SessionState? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+
+        if (a.SchemaVersion != b.SchemaVersion
+            || a.WindowMode != b.WindowMode
+            || a.WindowBounds != b.WindowBounds
+            || a.IsMaximized != b.IsMaximized
+            || a.IsPaneOpen != b.IsPaneOpen
+            || a.ActiveSection != b.ActiveSection
+            || a.GeneralSceneryOnly != b.GeneralSceneryOnly
+            || a.ClassificationOpen != b.ClassificationOpen
+            || a.FoldersBeforeScenery != b.FoldersBeforeScenery
+            || !string.Equals(a.SearchBeforeSceneryMode, b.SearchBeforeSceneryMode, StringComparison.Ordinal)
+            || a.ShowAllInFolder != b.ShowAllInFolder
+            || a.SelectedWallpaperSetId != b.SelectedWallpaperSetId
+            || !string.Equals(a.WallpaperSetSearchText, b.WallpaperSetSearchText, StringComparison.Ordinal)
+            || a.WallpaperSetSortIndex != b.WallpaperSetSortIndex
+            || BitConverter.DoubleToInt64Bits(a.ScrollVerticalOffset) != BitConverter.DoubleToInt64Bits(b.ScrollVerticalOffset)
+            || !string.Equals(a.SearchText, b.SearchText, StringComparison.Ordinal)
+            || !string.Equals(a.ClassificationSearchText, b.ClassificationSearchText, StringComparison.Ordinal)
+            || a.AgeRatings != b.AgeRatings
+            || !string.Equals(a.SelectedCategory, b.SelectedCategory, StringComparison.Ordinal)
+            || a.MissingCharacterOnly != b.MissingCharacterOnly
+            || a.UnclassifiedOnly != b.UnclassifiedOnly
+            || a.ThemeCachedOnly != b.ThemeCachedOnly
+            || a.WorkshopFavoritesOnly != b.WorkshopFavoritesOnly
+            || a.HasActiveViewSortOverride != b.HasActiveViewSortOverride)
+        {
+            return false;
+        }
+
+        if (!SequenceEquals(a.ClassificationFolders, b.ClassificationFolders))
+            return false;
+        if (!DictionaryEquals(a.ClassificationGroupings, b.ClassificationGroupings))
+            return false;
+        if (!SequenceEquals(a.WorkshopFavoriteIds, b.WorkshopFavoriteIds))
+            return false;
+        if (!SequenceEquals(a.SortRules, b.SortRules))
+            return false;
+
+        return true;
+    }
+
+    private static bool SequenceEquals<T>(T[]? a, T[]? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        int lenA = a?.Length ?? 0;
+        int lenB = b?.Length ?? 0;
+        if (lenA != lenB) return false;
+        if (lenA == 0) return true;
+        var comparer = EqualityComparer<T>.Default;
+        for (int i = 0; i < lenA; i++)
+        {
+            if (!comparer.Equals(a![i], b![i]))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool DictionaryEquals(Dictionary<int, FacetKind>? a, Dictionary<int, FacetKind>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        int countA = a?.Count ?? 0;
+        int countB = b?.Count ?? 0;
+        if (countA != countB) return false;
+        if (countA == 0) return true;
+        foreach (var (k, v) in a!)
+        {
+            if (!b!.TryGetValue(k, out var other) || other != v)
+                return false;
+        }
+        return true;
+    }
 }
 
 /// <summary>
@@ -180,7 +260,7 @@ public sealed class SessionStateStore : IDisposable
     private SessionState _current = new();
     private SessionState? _lastLoadedState;
     private bool _dirty;
-    private string? _lastWrittenPayload;
+    private SessionState? _lastWrittenState;
     private volatile bool _disposed;
 
     public SessionStateStore()
@@ -223,13 +303,13 @@ public sealed class SessionStateStore : IDisposable
             {
                 _current = loaded;
                 _dirty = false;
-                _lastWrittenPayload = SerializeCanonical(loaded);
+                _lastWrittenState = loaded;
             }
             else
             {
                 _current = new SessionState();
                 _dirty = false;
-                _lastWrittenPayload = null;
+                _lastWrittenState = null;
             }
         }
         return loaded;
@@ -332,15 +412,13 @@ public sealed class SessionStateStore : IDisposable
         lock (_ioGate)
         {
             SessionState snapshot;
-            string canonical;
             lock (_stateGate)
             {
                 if (!_dirty) return;
                 if (!_disposed)
                     _debounceTimer.Change(Timeout.Infinite, Timeout.Infinite);
                 snapshot = _current;
-                canonical = SerializeCanonical(snapshot);
-                if (string.Equals(canonical, _lastWrittenPayload, StringComparison.Ordinal) && File.Exists(_filePath))
+                if (SessionState.ContentEquals(snapshot, _lastWrittenState) && File.Exists(_filePath))
                 {
                     _dirty = false;
                     return;
@@ -352,7 +430,7 @@ public sealed class SessionStateStore : IDisposable
             {
                 lock (_stateGate)
                 {
-                    _lastWrittenPayload = canonical;
+                    _lastWrittenState = snapshot;
                     if (ReferenceEquals(_current, snapshot))
                         _dirty = false;
                 }
@@ -529,10 +607,6 @@ public sealed class SessionStateStore : IDisposable
 
     private static string NormalizeArgToken(string? raw) => (raw ?? "").Trim().Trim('"');
 
-    // Canonical serialization ignoring UpdatedUtc so identical state does not rewrite disk needlessly.
-    private static string SerializeCanonical(SessionState state) =>
-        JsonSerializer.Serialize(state with { UpdatedUtc = DateTimeOffset.MinValue }, JsonOptions);
-
     private static SessionState? TryReadFromDisk(string path)
     {
         try
@@ -541,8 +615,8 @@ public sealed class SessionStateStore : IDisposable
             if (!info.Exists || info.Length == 0 || info.Length > MaxFileBytes)
                 return null;
 
-            string json = File.ReadAllText(path, Encoding.UTF8);
-            var parsed = JsonSerializer.Deserialize<SessionState>(json, JsonOptions);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var parsed = JsonSerializer.Deserialize<SessionState>(fs, JsonOptions);
             if (parsed is null || parsed.SchemaVersion != SessionState.CurrentSchemaVersion)
                 return null;
 

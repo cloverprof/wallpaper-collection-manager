@@ -20,6 +20,8 @@ internal static class WallpaperFxChecks
         VerifyStoreRoundTripRecoveryBatchAndRecipes(check);
         VerifyVaultBackupAndSmartMerge(check);
         VerifyCoordinatorLivePreviewAndMultiMonitorSync(check);
+        VerifyIdleTeardownAndHalfResScalingDecisions(check);
+        VerifyPauseGuardLazyPollTimerMultiMonitorAndReload(check);
     }
 
     private static void VerifyRealHlslShaderCompilationAndPipeline(Action<bool, string> check)
@@ -396,6 +398,7 @@ internal static class WallpaperFxChecks
                 lastPublished = new Dictionary<int, WallpaperFxProfile>(map);
                 publishCount++;
             });
+            coord.Start();
 
             // Multi-monitor config.json parsing
             string fakeConfig = Path.Combine(tempDir.FullName, "config.json");
@@ -448,6 +451,197 @@ internal static class WallpaperFxChecks
                 && lastPublished[1].BlackPoint == 20
                 && publishCount >= 4,
                 "BatchApplyAndRefresh atomically updates store and refreshes active desktop monitors");
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    private static void VerifyIdleTeardownAndHalfResScalingDecisions(Action<bool, string> check)
+    {
+        // 1. Idle teardown gate: never tears down while active & healthy; waits 5s when empty; immediate on lowMemory
+        check(!DesktopFxPowerGate.ShouldTeardownRenderer(hasActiveProfiles: true, isLowMemory: false, idleElapsedMs: 10_000),
+            "ShouldTeardownRenderer keeps renderer alive while active profiles exist and LowMemory is off");
+        check(!DesktopFxPowerGate.ShouldTeardownRenderer(hasActiveProfiles: false, isLowMemory: false, idleElapsedMs: 4_999),
+            "ShouldTeardownRenderer keeps renderer warm under 5s idle grace window");
+        check(DesktopFxPowerGate.ShouldTeardownRenderer(hasActiveProfiles: false, isLowMemory: false, idleElapsedMs: DesktopFxPowerGate.IdleTeardownDelayMs),
+            "ShouldTeardownRenderer tears down D3D11/SwapChains once idle reaches 5 seconds");
+        check(DesktopFxPowerGate.ShouldTeardownRenderer(hasActiveProfiles: true, isLowMemory: true, idleElapsedMs: 0),
+            "ShouldTeardownRenderer tears down renderer immediately when LowMemory mode activates");
+
+        // 2. Half-resolution scaling decision (0.5x ONLY for pure soft wash/fog/vignette; 1.0x for ANY grain, scanlines, or dust)
+        var softColorAndFog = new WallpaperFxProfile
+        {
+            Enabled = true,
+            Temperature = 18,
+            Tint = -10,
+            BlackPoint = 15,
+            NightDim = 22,
+            VignetteStrength = 35,
+            StaticFogDensity = 30,
+            DynamicFogDensity = 40
+        };
+        var softSize = DesktopFxRenderer.ResolveRenderSurfaceSize(2560, 1440, softColorAndFog);
+        check(DesktopFxRenderer.CanUseHalfResolution(softColorAndFog)
+              && softSize.IsHalfRes
+              && softSize.SurfaceWidth == 1280
+              && softSize.SurfaceHeight == 720,
+            "Pure soft color/fog/vignette FX safely renders at 0.5x SwapChain resolution (75% VRAM cut)");
+
+        var oddMonitorSoft = DesktopFxRenderer.ResolveRenderSurfaceSize(1366, 768, softColorAndFog);
+        check(oddMonitorSoft.IsHalfRes && oddMonitorSoft.SurfaceWidth == 683 && oddMonitorSoft.SurfaceHeight == 384,
+            "0.5x soft-FX scaling handles 1366x768 displays cleanly");
+
+        // Built-in soft presets (rainy_night, night_care, airy_pastel) qualify for 0.5x;
+        // crisp presets (film_35mm [grain], morning_mist [dust], retro_crt [scanlines+grain]) MUST stay 1.0x native!
+        check(DesktopFxRenderer.CanUseHalfResolution(WallpaperFxPresets.FindById("rainy_night")!.CreateProfile())
+              && DesktopFxRenderer.CanUseHalfResolution(WallpaperFxPresets.FindById("night_care")!.CreateProfile())
+              && DesktopFxRenderer.CanUseHalfResolution(WallpaperFxPresets.FindById("airy_pastel")!.CreateProfile()),
+            "Built-in pure-soft presets (rainy_night, night_care, airy_pastel) use 0.5x soft-FX scaling");
+
+        var withGrain = softColorAndFog.CloneNormalized();
+        withGrain.GrainStrength = 5;
+        var grainSize = DesktopFxRenderer.ResolveRenderSurfaceSize(2560, 1440, withGrain);
+        check(!DesktopFxRenderer.CanUseHalfResolution(withGrain)
+              && !grainSize.IsHalfRes
+              && grainSize.SurfaceWidth == 2560
+              && grainSize.SurfaceHeight == 1440,
+            "Enabling Film Grain immediately forces crisp 1.0x native resolution");
+
+        var withScanlines = softColorAndFog.CloneNormalized();
+        withScanlines.ScanlineStrength = 5;
+        var scanSize = DesktopFxRenderer.ResolveRenderSurfaceSize(2560, 1440, withScanlines);
+        check(!DesktopFxRenderer.CanUseHalfResolution(withScanlines)
+              && !scanSize.IsHalfRes
+              && scanSize.SurfaceWidth == 2560
+              && scanSize.SurfaceHeight == 1440,
+            "Enabling CRT Scanlines immediately forces crisp 1.0x native resolution");
+
+        var withDust = softColorAndFog.CloneNormalized();
+        withDust.DustDensity = 5;
+        var dustSize = DesktopFxRenderer.ResolveRenderSurfaceSize(2560, 1440, withDust);
+        check(!DesktopFxRenderer.CanUseHalfResolution(withDust)
+              && !dustSize.IsHalfRes
+              && dustSize.SurfaceWidth == 2560
+              && dustSize.SurfaceHeight == 1440,
+            "Enabling Dust/Bokeh motes immediately forces crisp 1.0x native resolution");
+
+        check(!DesktopFxRenderer.CanUseHalfResolution(WallpaperFxPresets.FindById("film_35mm")!.CreateProfile())
+              && !DesktopFxRenderer.CanUseHalfResolution(WallpaperFxPresets.FindById("morning_mist")!.CreateProfile())
+              && !DesktopFxRenderer.CanUseHalfResolution(WallpaperFxPresets.FindById("retro_crt")!.CreateProfile()),
+            "Built-in crisp presets (film_35mm, morning_mist, retro_crt) stay strictly at 1.0x native resolution");
+    }
+
+    private sealed class FakeMonitorSwitchWallpaperService : IWallpaperService
+    {
+        public string? ConfigPath { get; set; }
+        public event Action<string>? WallpaperSwitched;
+        public event Action<string, int>? WallpaperSwitchedOnMonitor;
+
+        public void RaiseSwitch(string projectJsonPath, int monitorIndex)
+        {
+            WallpaperSwitched?.Invoke(projectJsonPath);
+            WallpaperSwitchedOnMonitor?.Invoke(projectJsonPath, monitorIndex);
+        }
+
+        public List<WallpaperInfo> ScanWallpapers(string workshopPath, IReadOnlyDictionary<string, WallpaperInfo>? loadedProjects = null, WallpaperScanCache? scanCache = null) => [];
+        public void SwitchWallpaper(string projectJsonPath, int monitorIndex = -1) => RaiseSwitch(projectJsonPath, monitorIndex);
+        public Task<bool> SwitchWallpaperAsync(string projectJsonPath, int monitorIndex = -1, string? propertiesJson = null, CancellationToken cancellationToken = default) { RaiseSwitch(projectJsonPath, monitorIndex); return Task.FromResult(true); }
+        public Task<bool> ApplyWallpaperPropertiesAsync(string propertiesJson, int monitorIndex = -1, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<bool> SendControlCommandAsync(string command, int monitorIndex = -1, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public string? GetWallpaperEnginePath() => null;
+        public string? GetWallpaperEngineConfigPath() => ConfigPath;
+        public void OpenWallpaperEngineMainWindow() { }
+        public Task OpenWallpaperConfigurationAsync(WallpaperInfo wallpaper) => Task.CompletedTask;
+    }
+
+    private static void VerifyPauseGuardLazyPollTimerMultiMonitorAndReload(Action<bool, string> check)
+    {
+        var tempDir = Directory.CreateTempSubdirectory("wallarchivist-fx-r2-");
+        try
+        {
+            var store = new WallpaperFxStore(tempDir.FullName);
+            var fakeService = new FakeMonitorSwitchWallpaperService();
+            string wp0 = "D:/Workshop/100/scene.pkg";
+            string wp1 = "D:/Workshop/200/video.mp4";
+            string wp2 = "D:/Workshop/300/web.html";
+            var film = WallpaperFxPresets.FindById("film_35mm")!.CreateProfile();
+            var night = WallpaperFxPresets.FindById("night_care")!.CreateProfile();
+            var pastel = WallpaperFxPresets.FindById("airy_pastel")!.CreateProfile();
+
+            var publishedHistory = new List<Dictionary<int, WallpaperFxProfile>>();
+            using var coord = new WallpaperFxCoordinator(store, fakeService, createNativeHost: false, testSink: map =>
+            {
+                publishedHistory.Add(new Dictionary<int, WallpaperFxProfile>(map));
+            });
+
+            // 1. Lazy config poll timer: Start() with 0 saved profiles and 0 live previews MUST NOT start timer
+            coord.Start();
+            check(coord.IsStarted && !coord.IsConfigPollTimerActive,
+                "WallpaperFxCoordinator does not start 2s config poll timer when 0 FX profiles and 0 previews exist");
+
+            // Starting live preview activates timer lazily; clearing stops it when store is still empty
+            coord.SetLivePreview(0, night);
+            check(coord.IsConfigPollTimerActive,
+                "WallpaperFxCoordinator starts config poll timer lazily when live preview starts");
+            coord.ClearLivePreview(0);
+            check(!coord.IsConfigPollTimerActive,
+                "WallpaperFxCoordinator stops config poll timer once live preview clears and store is empty");
+
+            // Saving first FX profile activates timer lazily; removing all profiles stops it again
+            coord.SaveAndApply(wp0, 0, film);
+            check(coord.IsConfigPollTimerActive && store.Count == 1,
+                "WallpaperFxCoordinator starts config poll timer lazily when first FX profile is saved");
+
+            // 2. Multi-monitor switch: switching Monitor 1 MUST NOT clobber Monitor 0's active wallpaper/FX!
+            coord.ApplyActiveMonitorWallpapers(new Dictionary<int, string> { [0] = wp0, [1] = wp1 });
+            fakeService.RaiseSwitch(wp2, monitorIndex: 1);
+            check(StringComparer.OrdinalIgnoreCase.Equals(coord.GetActiveWallpaperKey(0), wp0)
+                  && StringComparer.OrdinalIgnoreCase.Equals(coord.GetActiveWallpaperKey(1), wp2)
+                  && coord.GetEffectiveProfile(0).Equals(film),
+                "Switching Monitor 1 propagates exact monitorIndex and never clobbers Monitor 0's FX profile");
+
+            // 3. Non-active wallpaper Studio V2 preview persistence: SaveAndApply(clearLivePreview: false) keeps preview alive
+            coord.SetLivePreview(0, pastel);
+            coord.SaveAndApply(wp2, 0, pastel, clearLivePreview: false);
+            check(store.GetProfile(wp2).Equals(pastel)
+                  && coord.GetEffectiveProfile(0).Equals(pastel)
+                  && publishedHistory[^1][0].Equals(pastel),
+                "SaveAndApply(clearLivePreview: false) persists non-active wallpaper FX without snapping live preview OFF");
+            coord.ClearAllLivePreviews();
+            check(coord.GetEffectiveProfile(0).Equals(film),
+                "ClearAllLivePreviews cleanly reverts Monitor 0 to active wallpaper's saved FX");
+
+            // 4. Pause guard: Stop() clears active overlays and blocks SetLivePreview / SaveAndApply / BatchApply from publishing!
+            coord.Stop();
+            check(!coord.IsStarted && !coord.IsConfigPollTimerActive && publishedHistory[^1].Count == 0,
+                "Stop() clears published overlays and stops config poll timer");
+            int countAfterStop = publishedHistory.Count;
+            coord.SetLivePreview(0, night);
+            coord.SaveAndApply(wp0, 0, night);
+            coord.BatchApplyAndRefresh([wp1], pastel);
+            check(publishedHistory.Count == countAfterStop && store.GetProfile(wp0).Equals(night),
+                "While FX are paused (Stop), Studio V2 edits save to disk but NEVER bypass pause guard to render on desktop");
+
+            // 5. Start() resumes cleanly without blank flash (immediately publishes Monitor 0's saved night profile)
+            coord.Start();
+            check(publishedHistory.Count == countAfterStop + 1
+                  && publishedHistory[^1].TryGetValue(0, out var resumedMon0)
+                  && resumedMon0.Equals(night),
+                "Start() cleanly re-publishes active monitor FX profiles with zero blank flash");
+
+            // 6. ReloadStoreAndRefresh() picks up external disk updates (e.g. Data Vault restore) and updates active monitors
+            var externalWriter = new WallpaperFxStore(tempDir.FullName);
+            externalWriter.SetProfile(wp0, film);
+            coord.ReloadStoreAndRefresh();
+            check(store.GetProfile(wp0).Equals(film) && publishedHistory[^1][0].Equals(film),
+                "ReloadStoreAndRefresh reloads wallpaper-fx.json from disk and force-refreshes active desktop overlays");
+
+            // Removing all stored profiles stops config poll timer cleanly
+            coord.BatchApplyAndRefresh([wp0, wp1, wp2], WallpaperFxProfile.CreateDefault());
+            check(store.Count == 0 && !coord.IsConfigPollTimerActive,
+                "Clearing all FX profiles stops config poll timer for zero idle wakeups");
         }
         finally
         {

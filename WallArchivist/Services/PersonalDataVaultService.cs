@@ -137,6 +137,10 @@ public sealed class PersonalDataVaultService : IDisposable
         LocalVisionModels.SceneryBankFile,       // visual-scenery-bank.json
         "onboarding.json",
         OnboardingState.FileName,                // onboarding.state.json
+        InteractiveTourState.FileName,           // tour.state.json
+        BilibiliHarvestHistoryStore.FileName,    // bilibili-harvest-history.json
+        WallpaperUsageHistoryStore.FileName,     // random-deck-history.json
+        "language.txt",
         SimilarIgnoreStore.FileName,             // similar.ignored.json
         "favorites.json",
         "metadata.json",
@@ -154,6 +158,8 @@ public sealed class PersonalDataVaultService : IDisposable
     private readonly string _autoBackupDirectory;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly int _minAutoBackupIntervalSeconds;
+    private readonly SessionStateStore? _sessionStateStore;
+    private readonly WallpaperUsageTracker? _usageTracker;
     private readonly object _autoGate = new();
     private readonly Timer _debounceTimer;
 
@@ -180,14 +186,24 @@ public sealed class PersonalDataVaultService : IDisposable
         }
     }
 
-    public PersonalDataVaultService()
-        : this(LocalDataPaths.ProfileDirectory, DefaultAutoBackupDirectory) { }
+    public PersonalDataVaultService(
+        SessionStateStore? sessionStateStore = null,
+        WallpaperUsageTracker? usageTracker = null)
+        : this(
+            LocalDataPaths.ProfileDirectory,
+            DefaultAutoBackupDirectory,
+            utcNow: null,
+            minAutoBackupIntervalSeconds: 180,
+            sessionStateStore: sessionStateStore,
+            usageTracker: usageTracker) { }
 
     internal PersonalDataVaultService(
         string profileDirectory,
         string? autoBackupDirectory = null,
         Func<DateTimeOffset>? utcNow = null,
-        int minAutoBackupIntervalSeconds = 180)
+        int minAutoBackupIntervalSeconds = 180,
+        SessionStateStore? sessionStateStore = null,
+        WallpaperUsageTracker? usageTracker = null)
     {
         _profileDirectory = Path.GetFullPath(profileDirectory);
         _autoBackupDirectory = Path.GetFullPath(string.IsNullOrWhiteSpace(autoBackupDirectory)
@@ -195,7 +211,32 @@ public sealed class PersonalDataVaultService : IDisposable
             : autoBackupDirectory);
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         _minAutoBackupIntervalSeconds = Math.Max(0, minAutoBackupIntervalSeconds);
+        _sessionStateStore = sessionStateStore;
+        _usageTracker = usageTracker;
         _debounceTimer = new Timer(_ => ExecuteDebouncedBackup(), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    private void FlushLiveStoresForProfile(string profileRoot)
+    {
+        if (_sessionStateStore is not null)
+        {
+            string? sessionDir = Path.GetDirectoryName(Path.GetFullPath(_sessionStateStore.FilePath));
+            if (!string.IsNullOrEmpty(sessionDir)
+                && StringComparer.OrdinalIgnoreCase.Equals(
+                    Path.TrimEndingDirectorySeparator(sessionDir),
+                    Path.TrimEndingDirectorySeparator(profileRoot)))
+            {
+                _sessionStateStore.Flush();
+            }
+        }
+
+        if (_usageTracker is not null
+            && StringComparer.OrdinalIgnoreCase.Equals(
+                Path.TrimEndingDirectorySeparator(_profileDirectory),
+                Path.TrimEndingDirectorySeparator(profileRoot)))
+        {
+            _usageTracker.Flush();
+        }
     }
 
     internal static bool IsCuratedPayloadFile(string relativePath)
@@ -231,6 +272,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 throw new InvalidDataException("Backup output path cannot overwrite a live profile data file.");
         }
 
+        FlushLiveStoresForProfile(sourceRoot);
         var collected = CollectCuratedFiles(sourceRoot);
         var entries = new List<VaultFileEntry>(collected.Count);
         long totalPayloadBytes = 0;
@@ -330,7 +372,10 @@ public sealed class PersonalDataVaultService : IDisposable
         // 1. Strictly inspect & verify checksums + ZipSlip before touching anything in targetProfile.
         var (_, manifest, verifiedPayloads) = ReadAndVerifyPackage(zipPath);
 
-        // 2. ALWAYS snapshot current profile to a rollback archive first!
+        // 2. Flush any debounced live stores for targetProfile before creating rollback snapshot & merging.
+        FlushLiveStoresForProfile(targetProfile);
+
+        // 3. ALWAYS snapshot current profile to a rollback archive first!
         string backupsDir = Path.Combine(targetProfile, "Backups");
         Directory.CreateDirectory(backupsDir);
         var now = _utcNow();
@@ -878,6 +923,10 @@ public sealed class PersonalDataVaultService : IDisposable
                     MergeJsonObjectUnion(localBytes, importedBytes),
                 "appearance.json" => MergeAppearanceJson(localBytes, importedBytes),
                 "session-state.json" => MergeSessionStateJson(localBytes, importedBytes),
+                "tour.state.json" => MergeTourStateJson(localBytes, importedBytes),
+                "bilibili-harvest-history.json" => MergeBilibiliHarvestHistoryJson(localBytes, importedBytes),
+                "random-deck-history.json" => MergeRandomDeckHistoryJson(localBytes, importedBytes),
+                "language.txt" => MergeLanguagePreferenceText(localBytes, importedBytes),
                 _ => localBytes.Length > 0 ? localBytes : importedBytes
             };
         }
@@ -1403,6 +1452,143 @@ public sealed class PersonalDataVaultService : IDisposable
         return localBytes.Length > 0 ? localBytes : importedBytes;
     }
 
+    private static ReadOnlySpan<byte> StripUtf8Bom(byte[] bytes) =>
+        bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+            ? bytes.AsSpan(3)
+            : bytes.AsSpan();
+
+    private static byte[] MergeTourStateJson(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonSerializer.Deserialize<InteractiveTourStateRecord>(StripUtf8Bom(localBytes), ClassificationRules.JsonOptions);
+        var imported = JsonSerializer.Deserialize<InteractiveTourStateRecord>(StripUtf8Bom(importedBytes), ClassificationRules.JsonOptions);
+        if (local is null) return importedBytes;
+        if (imported is null) return localBytes;
+
+        var mergedSeen = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+        if (local.SeenTours is not null)
+        {
+            foreach (var (id, seenAt) in local.SeenTours)
+            {
+                if (!string.IsNullOrWhiteSpace(id))
+                    mergedSeen[id.Trim()] = seenAt;
+            }
+        }
+        if (imported.SeenTours is not null)
+        {
+            foreach (var (id, seenAt) in imported.SeenTours)
+            {
+                if (string.IsNullOrWhiteSpace(id)) continue;
+                string key = id.Trim();
+                if (!mergedSeen.TryGetValue(key, out var existing) || seenAt > existing)
+                    mergedSeen[key] = seenAt;
+            }
+        }
+
+        var merged = new InteractiveTourStateRecord(InteractiveTourState.CurrentVersion, mergedSeen);
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+    }
+
+    private sealed record BilibiliHarvestHistoryPayload(int Version, List<BilibiliCleanupHistoryEntry>? Entries);
+
+    private static byte[] MergeBilibiliHarvestHistoryJson(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonSerializer.Deserialize<BilibiliHarvestHistoryPayload>(StripUtf8Bom(localBytes), BilibiliAiBridge.JsonOptions);
+        var imported = JsonSerializer.Deserialize<BilibiliHarvestHistoryPayload>(StripUtf8Bom(importedBytes), BilibiliAiBridge.JsonOptions);
+        if (local?.Entries is null) return importedBytes;
+        if (imported?.Entries is null) return localBytes;
+
+        var dedup = new Dictionary<string, BilibiliCleanupHistoryEntry>(StringComparer.OrdinalIgnoreCase);
+        void AddRange(IEnumerable<BilibiliCleanupHistoryEntry> entries)
+        {
+            foreach (var entry in entries)
+            {
+                if (entry is null) continue;
+                string key = $"{entry.Bvid}|{entry.SourceKind}|{entry.FavoriteMediaId?.ToString(CultureInfo.InvariantCulture) ?? ""}|{entry.TimestampUtc.ToUnixTimeSeconds()}|{entry.Action}";
+                dedup.TryAdd(key, entry);
+            }
+        }
+
+        AddRange(local.Entries);
+        AddRange(imported.Entries);
+
+        var mergedList = dedup.Values
+            .OrderByDescending(e => e.TimestampUtc)
+            .Take(2000)
+            .ToList();
+        var payload = new BilibiliHarvestHistoryPayload(Version: 1, Entries: mergedList);
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, BilibiliAiBridge.JsonOptions));
+    }
+
+    private sealed class RandomDeckHistoryPayload
+    {
+        public int Version { get; set; } = 1;
+        public Dictionary<string, WallpaperUsageEntry>? Entries { get; set; }
+    }
+
+    private static byte[] MergeRandomDeckHistoryJson(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonSerializer.Deserialize<RandomDeckHistoryPayload>(StripUtf8Bom(localBytes), VaultJsonOptions);
+        var imported = JsonSerializer.Deserialize<RandomDeckHistoryPayload>(StripUtf8Bom(importedBytes), VaultJsonOptions);
+        if (local?.Entries is null) return importedBytes;
+        if (imported?.Entries is null) return localBytes;
+
+        var merged = new Dictionary<string, WallpaperUsageEntry>(StringComparer.OrdinalIgnoreCase);
+        void MergeEntries(Dictionary<string, WallpaperUsageEntry> source)
+        {
+            foreach (var (rawKey, entry) in source)
+            {
+                if (entry is null) continue;
+                string key = WallpaperUsageHistoryStore.NormalizeKey(rawKey);
+                if (key.Length == 0) continue;
+
+                long last = Math.Max(0L, entry.LastAppliedUnixMs);
+                int count = Math.Max(0, entry.ApplyCount);
+                if (merged.TryGetValue(key, out var existing))
+                {
+                    existing.LastAppliedUnixMs = Math.Max(existing.LastAppliedUnixMs, last);
+                    existing.ApplyCount = Math.Max(existing.ApplyCount, count);
+                }
+                else
+                {
+                    merged[key] = new WallpaperUsageEntry
+                    {
+                        LastAppliedUnixMs = last,
+                        ApplyCount = count
+                    };
+                }
+            }
+        }
+
+        MergeEntries(local.Entries);
+        MergeEntries(imported.Entries);
+
+        Dictionary<string, WallpaperUsageEntry> bounded = merged.Count <= 10_000
+            ? merged
+            : merged.OrderByDescending(kv => kv.Value.LastAppliedUnixMs)
+                .Take(10_000)
+                .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+
+        var payload = new RandomDeckHistoryPayload { Version = 1, Entries = bounded };
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, VaultJsonOptions));
+    }
+
+    private static byte[] MergeLanguagePreferenceText(byte[] localBytes, byte[] importedBytes)
+    {
+        static string? NormalizeLang(byte[] bytes)
+        {
+            if (bytes.Length == 0) return null;
+            string text = Encoding.UTF8.GetString(StripUtf8Bom(bytes)).Trim();
+            if (text.Equals("en-US", StringComparison.OrdinalIgnoreCase)) return "en-US";
+            if (text.Equals("zh-CN", StringComparison.OrdinalIgnoreCase)) return "zh-CN";
+            return null;
+        }
+
+        string? resolved = NormalizeLang(localBytes) ?? NormalizeLang(importedBytes);
+        if (resolved is null)
+            return localBytes.Length > 0 ? localBytes : importedBytes;
+        return Encoding.UTF8.GetBytes(resolved);
+    }
+
     private static DateTimeOffset TryReadTimestamp(JsonNode? node)
     {
         if (node is null) return DateTimeOffset.MinValue;
@@ -1458,6 +1644,8 @@ public sealed class PersonalDataVaultService : IDisposable
         foreach (var item in collected)
         {
             string key = item.RelativePath.ToLowerInvariant();
+            if (!key.EndsWith(".json", StringComparison.Ordinal))
+                continue;
             try
             {
                 using var doc = JsonDocument.Parse(item.Bytes);

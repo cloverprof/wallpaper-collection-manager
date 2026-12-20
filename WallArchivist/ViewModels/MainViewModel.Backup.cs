@@ -39,6 +39,22 @@ public partial class MainViewModel
         _directorySettings = _classificationStore.ReadDirectorySettings();
         _themeOverrideStore.Reload();
         _usageTracker?.Reload();
+
+        var services = App.Current.Services;
+        var fxStore = services.GetService(typeof(WallpaperFxStore)) as WallpaperFxStore;
+        var fxCoordinator = services.GetService(typeof(WallpaperFxCoordinator)) as WallpaperFxCoordinator;
+        if (fxCoordinator is not null)
+        {
+            fxCoordinator.ReloadStoreAndRefresh();
+        }
+        else
+        {
+            fxStore?.ReloadFromDisk();
+        }
+
+        (services.GetService(typeof(WallpaperConfigStore)) as WallpaperConfigStore)?.ReloadFromDisk();
+        (services.GetService(typeof(SessionStateStore)) as SessionStateStore)?.Load();
+
         var diskAppearance = AppearanceSettings.Read(LocalDataPaths.ProfileDirectory);
         ThemeService.Active.RecordPersisted(diskAppearance);
         ThemeService.Active.Apply(diskAppearance);

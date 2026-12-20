@@ -330,6 +330,8 @@ float4 PSMain(VSOut input) : SV_Target
     private const uint DXGI_SCALING_STRETCH = 0;
     private const uint DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL = 3;
     private const uint DXGI_ALPHA_MODE_PREMULTIPLIED = 1;
+    private const uint DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR = 1;
+    private const double CrispEffectEpsilon = 0.01;
 
     private const uint D3D11_USAGE_DYNAMIC = 2;
     private const uint D3D11_BIND_CONSTANT_BUFFER = 4;
@@ -389,6 +391,9 @@ float4 PSMain(VSOut input) : SV_Target
         public nint Hwnd;
         public int Width;
         public int Height;
+        public float ScaleX = 1f;
+        public float ScaleY = 1f;
+        public bool TransformInitialized;
         public nint SwapChain;
         public nint RenderTargetView;
         public nint DCompTarget;
@@ -398,6 +403,35 @@ float4 PSMain(VSOut input) : SV_Target
     }
 
     internal bool IsInitialized => _d3dDevice != 0 && !_deviceLost && !_disposed;
+
+    /// <summary>
+    /// Returns true ONLY when the active profile contains purely soft atmospheric/color effects
+    /// (zero film grain, zero CRT scanlines, and zero crisp dust/bokeh motes).
+    /// Any crisp pixel or particle effect immediately requires full 1.0x native resolution.
+    /// </summary>
+    internal static bool CanUseHalfResolution(WallpaperFxProfile? profile)
+    {
+        if (profile is null || !profile.IsActive)
+            return false;
+
+        return profile.GrainStrength <= CrispEffectEpsilon
+            && profile.ScanlineStrength <= CrispEffectEpsilon
+            && profile.DustDensity <= CrispEffectEpsilon;
+    }
+
+    internal static (int SurfaceWidth, int SurfaceHeight, bool IsHalfRes) ResolveRenderSurfaceSize(
+        int monitorWidth,
+        int monitorHeight,
+        WallpaperFxProfile? profile)
+    {
+        int safeW = Math.Max(1, monitorWidth);
+        int safeH = Math.Max(1, monitorHeight);
+        if (CanUseHalfResolution(profile) && safeW >= 2 && safeH >= 2)
+        {
+            return (Math.Max(1, (safeW + 1) / 2), Math.Max(1, (safeH + 1) / 2), true);
+        }
+        return (safeW, safeH, false);
+    }
 
     /// <summary>
     /// Compiles the embedded vertex &amp; pixel HLSL shaders using inbox d3dcompiler_47.dll.
@@ -460,6 +494,26 @@ float4 PSMain(VSOut input) : SV_Target
             if (hr < 0 || visual == 0)
             {
                 diagnostic = $"IDCompositionDevice::CreateVisual failed (0x{hr:X8}).";
+                return false;
+            }
+            hr = ComCall.DCompVisualSetBitmapInterpolationMode(visual, DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);
+            if (hr < 0)
+            {
+                diagnostic = $"IDCompositionVisual::SetBitmapInterpolationMode failed (0x{hr:X8}).";
+                return false;
+            }
+            var scale2x = new D2D_MATRIX_3X2_F { M11 = 2f, M22 = 2f };
+            hr = ComCall.DCompVisualSetTransform(visual, ref scale2x);
+            if (hr < 0)
+            {
+                diagnostic = $"IDCompositionVisual::SetTransform(2x) failed (0x{hr:X8}).";
+                return false;
+            }
+            var identity = new D2D_MATRIX_3X2_F { M11 = 1f, M22 = 1f };
+            hr = ComCall.DCompVisualSetTransform(visual, ref identity);
+            if (hr < 0)
+            {
+                diagnostic = $"IDCompositionVisual::SetTransform(1x) failed (0x{hr:X8}).";
                 return false;
             }
             hr = ComCall.DCompVisualSetContent(visual, 0);
@@ -654,7 +708,8 @@ float4 PSMain(VSOut input) : SV_Target
             return false;
         }
 
-        if (!EnsureSurface(hwnd, width, height, out var slot))
+        var (surfaceWidth, surfaceHeight, _) = ResolveRenderSurfaceSize(width, height, profile);
+        if (!EnsureSurface(hwnd, surfaceWidth, surfaceHeight, width, height, out var slot))
             return false;
 
         if (!slot.IsContentBound)
@@ -668,7 +723,7 @@ float4 PSMain(VSOut input) : SV_Target
             slot.IsContentBound = true;
         }
 
-        FillConstantBuffer(width, height, profile, timeSeconds);
+        FillConstantBuffer(surfaceWidth, surfaceHeight, width, height, profile, timeSeconds);
 
         var hot = _hotPath!;
         int hr = hot.Map(_d3dContext, _constantBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, out var mapped);
@@ -694,8 +749,8 @@ float4 PSMain(VSOut input) : SV_Target
         {
             TopLeftX = 0f,
             TopLeftY = 0f,
-            Width = width,
-            Height = height,
+            Width = surfaceWidth,
+            Height = surfaceHeight,
             MinDepth = 0f,
             MaxDepth = 1f
         };
@@ -756,18 +811,31 @@ float4 PSMain(VSOut input) : SV_Target
         ReleaseDeviceResources();
     }
 
-    private bool EnsureSurface(nint hwnd, int width, int height, out SurfaceSlot slot)
+    private bool EnsureSurface(nint hwnd, int surfaceWidth, int surfaceHeight, int monitorWidth, int monitorHeight, out SurfaceSlot slot)
     {
+        float targetScaleX = (float)monitorWidth / Math.Max(1, surfaceWidth);
+        float targetScaleY = (float)monitorHeight / Math.Max(1, surfaceHeight);
+
         if (_surfaces.TryGetValue(hwnd, out var existing))
         {
-            if (existing.Width == width && existing.Height == height && existing.RenderTargetView != 0)
+            if (existing.Width == surfaceWidth && existing.Height == surfaceHeight && existing.RenderTargetView != 0)
             {
+                if (!ApplyVisualScaleIfNeeded(existing, targetScaleX, targetScaleY))
+                {
+                    slot = existing;
+                    return false;
+                }
                 slot = existing;
                 return true;
             }
 
-            if (ResizeSurface(existing, width, height))
+            if (ResizeSurface(existing, surfaceWidth, surfaceHeight))
             {
+                if (!ApplyVisualScaleIfNeeded(existing, targetScaleX, targetScaleY))
+                {
+                    slot = existing;
+                    return false;
+                }
                 slot = existing;
                 return true;
             }
@@ -776,11 +844,11 @@ float4 PSMain(VSOut input) : SV_Target
             ReleaseSurface(existing);
         }
 
-        slot = new SurfaceSlot { Hwnd = hwnd, Width = width, Height = height };
+        slot = new SurfaceSlot { Hwnd = hwnd, Width = surfaceWidth, Height = surfaceHeight };
         var scDesc = new DXGI_SWAP_CHAIN_DESC1
         {
-            Width = (uint)width,
-            Height = (uint)height,
+            Width = (uint)surfaceWidth,
+            Height = (uint)surfaceHeight,
             Format = DXGI_FORMAT_B8G8R8A8_UNORM,
             Stereo = 0,
             SampleDesc = new DXGI_SAMPLE_DESC { Count = 1, Quality = 0 },
@@ -822,6 +890,20 @@ float4 PSMain(VSOut input) : SV_Target
             return false;
         }
 
+        hr = ComCall.DCompVisualSetBitmapInterpolationMode(slot.DCompVisual, DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);
+        if (hr < 0)
+        {
+            HandlePotentialDeviceLoss(hr);
+            ReleaseSurface(slot);
+            return false;
+        }
+
+        if (!ApplyVisualScaleIfNeeded(slot, targetScaleX, targetScaleY))
+        {
+            ReleaseSurface(slot);
+            return false;
+        }
+
         hr = ComCall.DCompVisualSetContent(slot.DCompVisual, slot.SwapChain);
         if (hr < 0)
         {
@@ -841,6 +923,38 @@ float4 PSMain(VSOut input) : SV_Target
 
         slot.Present = ComCall.GetSlot<ComCall.DxgiPresentFn>(slot.SwapChain, 8);
         _surfaces[hwnd] = slot;
+        return true;
+    }
+
+    private bool ApplyVisualScaleIfNeeded(SurfaceSlot slot, float scaleX, float scaleY)
+    {
+        if (slot.DCompVisual == 0) return false;
+        if (slot.TransformInitialized
+            && Math.Abs(slot.ScaleX - scaleX) <= 0.0001f
+            && Math.Abs(slot.ScaleY - scaleY) <= 0.0001f)
+        {
+            return true;
+        }
+
+        var matrix = new D2D_MATRIX_3X2_F
+        {
+            M11 = scaleX,
+            M12 = 0f,
+            M21 = 0f,
+            M22 = scaleY,
+            Dx = 0f,
+            Dy = 0f
+        };
+        int hr = ComCall.DCompVisualSetTransform(slot.DCompVisual, ref matrix);
+        if (hr < 0)
+        {
+            HandlePotentialDeviceLoss(hr);
+            return false;
+        }
+
+        slot.ScaleX = scaleX;
+        slot.ScaleY = scaleY;
+        slot.TransformInitialized = true;
         return true;
     }
 
@@ -890,19 +1004,21 @@ float4 PSMain(VSOut input) : SV_Target
         }
     }
 
-    private void FillConstantBuffer(int width, int height, WallpaperFxProfile p, float timeSeconds)
+    private void FillConstantBuffer(int surfaceWidth, int surfaceHeight, int monitorWidth, int monitorHeight, WallpaperFxProfile p, float timeSeconds)
     {
-        float w = Math.Max(1, width);
-        float h = Math.Max(1, height);
+        float w = Math.Max(1, surfaceWidth);
+        float h = Math.Max(1, surfaceHeight);
+        float monW = Math.Max(1, monitorWidth);
+        float monH = Math.Max(1, monitorHeight);
         var (sfR, sfG, sfB) = WallpaperFxProfile.ParseColorFloat3(p.StaticFogColorHex, WallpaperFxProfile.DefaultStaticFogColorHex);
         var (dfR, dfG, dfB) = WallpaperFxProfile.ParseColorFloat3(p.DynamicFogColorHex, WallpaperFxProfile.DefaultDynamicFogColorHex);
         var (duR, duG, duB) = WallpaperFxProfile.ParseColorFloat3(p.DustColorHex, WallpaperFxProfile.DefaultDustColorHex);
 
-        // uViewport (0..3)
+        // uViewport (0..3) — keep exact monitor aspect ratio even when rendering soft FX at 0.5x surface resolution
         _cbScratch[0] = w;
         _cbScratch[1] = h;
         _cbScratch[2] = timeSeconds;
-        _cbScratch[3] = w / h;
+        _cbScratch[3] = monW / monH;
 
         // uColorTone (4..7)
         _cbScratch[4] = (float)(p.Temperature / 100.0);
@@ -1107,6 +1223,17 @@ float4 PSMain(VSOut input) : SV_Target
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct D2D_MATRIX_3X2_F
+    {
+        public float M11;
+        public float M12;
+        public float M21;
+        public float M22;
+        public float Dx;
+        public float Dy;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct DXGI_SWAP_CHAIN_DESC1
     {
         public uint Width;
@@ -1248,6 +1375,12 @@ float4 PSMain(VSOut input) : SV_Target
         private delegate int DCompTargetSetRootFn(nint self, nint visual);
 
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int DCompVisualSetTransformMatrixFn(nint self, ref D2D_MATRIX_3X2_F matrix);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int DCompVisualSetBitmapInterpolationModeFn(nint self, uint interpolationMode);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         private delegate int DCompVisualSetContentFn(nint self, nint content);
 
         public static int QueryInterface(nint ptr, ref Guid riid, out nint ppv) => GetSlot<QueryInterfaceFn>(ptr, 0)(ptr, ref riid, out ppv);
@@ -1286,6 +1419,8 @@ float4 PSMain(VSOut input) : SV_Target
         public static int DCompCreateTargetForHwnd(nint dev, nint hwnd, bool topmost, out nint target) => GetSlot<DCompCreateTargetForHwndFn>(dev, 6)(dev, hwnd, topmost, out target);
         public static int DCompCreateVisual(nint dev, out nint visual) => GetSlot<DCompCreateVisualFn>(dev, 7)(dev, out visual);
         public static int DCompTargetSetRoot(nint target, nint visual) => GetSlot<DCompTargetSetRootFn>(target, 3)(target, visual);
+        public static int DCompVisualSetTransform(nint visual, ref D2D_MATRIX_3X2_F matrix) => GetSlot<DCompVisualSetTransformMatrixFn>(visual, 8)(visual, ref matrix);
+        public static int DCompVisualSetBitmapInterpolationMode(nint visual, uint mode) => GetSlot<DCompVisualSetBitmapInterpolationModeFn>(visual, 11)(visual, mode);
         public static int DCompVisualSetContent(nint visual, nint content) => GetSlot<DCompVisualSetContentFn>(visual, 15)(visual, content);
     }
 }

@@ -24,6 +24,7 @@ internal static class UsageStatsAndVaultChecks
             TestLayer1RollingRetentionRecoverableAndLayer3Mirror(root.FullName, check);
             TestAppearanceBackupSettingsNormalization(root.FullName, check);
             TestWin32SystemHooksLifecycleSmoke(root.FullName, check);
+            TestNewCuratedStoresSmartMergeExclusionsAndConfigReload(root.FullName, check);
             TestFormattersAndLocalization(root.FullName, check);
         }
         finally
@@ -815,6 +816,101 @@ internal static class UsageStatsAndVaultChecks
         string mergedCfg = File.ReadAllText(Path.Combine(cfgA, "wallpaper-config.json"));
         check(mergedCfg.Contains("\"Fast\"", StringComparison.Ordinal) && mergedCfg.Contains("\"speed\": 2", StringComparison.Ordinal),
             "Merge updates newer PascalCase wallpaper-config.json presets and unions distinct presets");
+    }
+
+    private static void TestNewCuratedStoresSmartMergeExclusionsAndConfigReload(string root, Action<bool, string> check)
+    {
+        // 1. Verify newly curated stores are included and sensitive/transient Bilibili files are STRICTLY excluded
+        check(PersonalDataVaultService.IsCuratedPayloadFile(InteractiveTourState.FileName)
+              && PersonalDataVaultService.IsCuratedPayloadFile(BilibiliHarvestHistoryStore.FileName)
+              && PersonalDataVaultService.IsCuratedPayloadFile(WallpaperUsageHistoryStore.FileName)
+              && PersonalDataVaultService.IsCuratedPayloadFile("language.txt"),
+            "PersonalDataVaultService curates tour.state.json, bilibili-harvest-history.json, random-deck-history.json, and language.txt");
+
+        check(!PersonalDataVaultService.IsCuratedPayloadFile("bilibili-session.dpapi")
+              && !PersonalDataVaultService.IsCuratedPayloadFile("bilibili-harvest-checkpoint.json"),
+            "PersonalDataVaultService strictly excludes bilibili-session.dpapi and bilibili-harvest-checkpoint.json");
+
+        string pcA = Path.Combine(root, "curated-a");
+        string pcB = Path.Combine(root, "curated-b");
+        Directory.CreateDirectory(pcA);
+        Directory.CreateDirectory(pcB);
+
+        var t1 = new DateTimeOffset(2026, 8, 1, 10, 0, 0, TimeSpan.Zero);
+        var t2 = new DateTimeOffset(2026, 8, 2, 10, 0, 0, TimeSpan.Zero);
+
+        // Seed PC A
+        InteractiveTourState.MarkTourSeen(pcA, "main-window");
+        new BilibiliHarvestHistoryStore(pcA).AppendEntries([
+            new BilibiliCleanupHistoryEntry(t1, "BV1AAA111111", 101, "https://www.bilibili.com/video/BV1AAA111111",
+                "Video A", "稍后再看", BilibiliSourceKind.WatchLater, null, [1001UL], "Removed")
+        ]);
+        var deckA = new WallpaperUsageHistoryStore(pcA);
+        deckA.RecordApplied(@"D:\WP\1001\project.json", t1);
+        File.WriteAllText(Path.Combine(pcA, "language.txt"), "zh-CN");
+        // Write forbidden files into PC B to guarantee they are never exported into the vault archive
+        File.WriteAllText(Path.Combine(pcB, "bilibili-session.dpapi"), "SECRET-DPAPI-BYTES");
+        File.WriteAllText(Path.Combine(pcB, "bilibili-harvest-checkpoint.json"), """{"version":1,"pending":[]}""");
+
+        // Seed PC B
+        InteractiveTourState.MarkTourSeen(pcB, "config-studio");
+        new BilibiliHarvestHistoryStore(pcB).AppendEntries([
+            new BilibiliCleanupHistoryEntry(t1, "BV1AAA111111", 101, "https://www.bilibili.com/video/BV1AAA111111",
+                "Video A", "稍后再看", BilibiliSourceKind.WatchLater, null, [1001UL], "Removed"),
+            new BilibiliCleanupHistoryEntry(t2, "BV1BBB222222", 202, "https://www.bilibili.com/video/BV1BBB222222",
+                "Video B", "壁纸收藏夹", BilibiliSourceKind.FavoriteFolder, 999, [2002UL], "Removed")
+        ]);
+        var deckB = new WallpaperUsageHistoryStore(pcB);
+        deckB.RecordApplied(@"D:\WP\1001\project.json", t2);
+        deckB.RecordApplied(@"D:\WP\2002\project.json", t2);
+        File.WriteAllText(Path.Combine(pcB, "language.txt"), "en-US");
+        File.WriteAllText(Path.Combine(pcB, "favorites.json"), """["workshop:2002"]""");
+        var cfgStoreB = new WallpaperConfigStore(pcB);
+        cfgStoreB.SavePreferences(new WallpaperConfigWindowPreferences { Opacity = 0.55, AlwaysOnTop = false });
+
+        using var vault = new PersonalDataVaultService(pcA, Path.Combine(root, "curated-auto"));
+        string zipB = Path.Combine(root, "curated-b" + PersonalDataVaultService.BackupExtension);
+        var manifest = vault.ExportBackupPackage(pcB, zipB);
+
+        check(manifest.Files.Any(f => f.RelativePath.Equals(InteractiveTourState.FileName, StringComparison.OrdinalIgnoreCase))
+              && manifest.Files.Any(f => f.RelativePath.Equals(BilibiliHarvestHistoryStore.FileName, StringComparison.OrdinalIgnoreCase))
+              && manifest.Files.Any(f => f.RelativePath.Equals(WallpaperUsageHistoryStore.FileName, StringComparison.OrdinalIgnoreCase))
+              && manifest.Files.Any(f => f.RelativePath.Equals("language.txt", StringComparison.OrdinalIgnoreCase))
+              && !manifest.Files.Any(f => f.RelativePath.Equals("bilibili-session.dpapi", StringComparison.OrdinalIgnoreCase))
+              && !manifest.Files.Any(f => f.RelativePath.Equals("bilibili-harvest-checkpoint.json", StringComparison.OrdinalIgnoreCase)),
+            "Vault export packages all 4 new curated stores while strictly omitting secrets and scan checkpoints");
+
+        // Live WallpaperConfigStore held in memory before import -> ReloadFromDisk must pick up imported preferences!
+        var liveCfgA = new WallpaperConfigStore(pcA);
+        liveCfgA.SavePreferences(new WallpaperConfigWindowPreferences { Opacity = 0.90, AlwaysOnTop = true });
+
+        _ = vault.ImportBackupPackage(zipB, pcA, VaultImportMode.Merge);
+
+        check(InteractiveTourState.HasSeenTour(pcA, "main-window")
+              && InteractiveTourState.HasSeenTour(pcA, "config-studio"),
+            "Smart Merge unions tour.state.json seen flags from both machines");
+
+        var mergedBili = new BilibiliHarvestHistoryStore(pcA).LoadEntries();
+        check(mergedBili.Count == 2 && mergedBili[0].Bvid == "BV1BBB222222" && mergedBili[1].Bvid == "BV1AAA111111",
+            "Smart Merge unions and deduplicates bilibili-harvest-history.json ordered newest-first");
+
+        var mergedDeck = new WallpaperUsageHistoryStore(pcA);
+        check(mergedDeck.TryGetEntry(@"D:\WP\1001\project.json", out var d1)
+              && d1.LastAppliedUnixMs == t2.ToUnixTimeMilliseconds()
+              && d1.ApplyCount == 1
+              && mergedDeck.TryGetEntry(@"D:\WP\2002\project.json", out _),
+            "Smart Merge unions random-deck-history.json idempotently with latest timestamp");
+
+        check(File.ReadAllText(Path.Combine(pcA, "language.txt")).Trim() == "zh-CN",
+            "Smart Merge preserves existing local language.txt preference");
+
+        // Replace mode + WallpaperConfigStore.ReloadFromDisk()
+        _ = vault.ImportBackupPackage(zipB, pcA, VaultImportMode.Replace);
+        liveCfgA.ReloadFromDisk();
+        var reloadedPrefs = liveCfgA.GetPreferences();
+        check(Math.Abs(reloadedPrefs.Opacity - 0.55) < 0.001 && !reloadedPrefs.AlwaysOnTop
+              && File.ReadAllText(Path.Combine(pcA, "language.txt")).Trim() == "en-US",
+            "WallpaperConfigStore.ReloadFromDisk() refreshes singleton state after Vault Replace import");
     }
 
     private static void TestFormattersAndLocalization(string root, Action<bool, string> check)

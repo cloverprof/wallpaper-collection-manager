@@ -65,7 +65,19 @@ internal static class DesktopFxPowerGate
 {
     public const int AnimatedFrameIntervalMs = 33;      // ~30fps silky fog/dust/24fps grain (~1% GPU)
     public const int PausedRecheckIntervalMs = 1000;    // 1 Hz wake only while waiting for fullscreen app to exit
+    public const int IdleTeardownDelayMs = 5000;        // Tear down idle D3D11 device + SwapChains after 5s with 0 active profiles
     public const double OcclusionCoverageThreshold = 0.98;
+
+    /// <summary>
+    /// Decides when the native D3D11/DirectComposition renderer should release all GPU surfaces and device resources.
+    /// Low-memory mode tears down immediately; otherwise teardown triggers after <see cref="IdleTeardownDelayMs"/> with 0 active profiles.
+    /// </summary>
+    public static bool ShouldTeardownRenderer(bool hasActiveProfiles, bool isLowMemory, long idleElapsedMs)
+    {
+        if (isLowMemory)
+            return true;
+        return !hasActiveProfiles && idleElapsedMs >= IdleTeardownDelayMs;
+    }
 
     public static DesktopFxRunMode EvaluateRunMode(WallpaperFxProfile? profile, DesktopFxPowerSnapshot power)
     {
@@ -331,8 +343,8 @@ internal sealed class DesktopWorkerWHost : IDisposable
                 return;
 
             CreateNotificationWindow();
-            _renderer = new DesktopFxRenderer();
             var clock = Stopwatch.StartNew();
+            long lastActiveTickMs = clock.ElapsedMilliseconds;
             long lastPowerCheckMs = -10_000;
             bool cachedUserBusy = false;
             nint cachedFgHwnd = 0;
@@ -371,6 +383,9 @@ internal sealed class DesktopWorkerWHost : IDisposable
                 }
 
                 long nowMs = clock.ElapsedMilliseconds;
+                if (anyActiveDesired && !_isLowMemory)
+                    lastActiveTickMs = nowMs;
+
                 if (anyActiveDesired && (nowMs - lastPowerCheckMs >= 450 || lastPowerCheckMs < 0))
                 {
                     lastPowerCheckMs = nowMs;
@@ -415,11 +430,12 @@ internal sealed class DesktopWorkerWHost : IDisposable
                     }
 
                     EnsureSlotVisible(slot);
+                    _renderer ??= new DesktopFxRenderer();
 
                     if (mode == DesktopFxRunMode.StaticSingleFrame)
                     {
                         bool needsRender = !slot.StaticFrameRendered || !profile!.Equals(slot.LastRenderedProfile);
-                        if (needsRender && _renderer is not null)
+                        if (needsRender)
                         {
                             if (_renderer.RenderFrame(slot.Hwnd, slot.Bounds.Width, slot.Bounds.Height, profile!, 0f))
                             {
@@ -431,15 +447,19 @@ internal sealed class DesktopWorkerWHost : IDisposable
                     else // Animated
                     {
                         anySlotAnimating = true;
-                        if (_renderer is not null)
+                        if (_renderer.RenderFrame(slot.Hwnd, slot.Bounds.Width, slot.Bounds.Height, profile!, timeSec))
                         {
-                            if (_renderer.RenderFrame(slot.Hwnd, slot.Bounds.Width, slot.Bounds.Height, profile!, timeSec))
-                            {
-                                slot.StaticFrameRendered = false;
-                                slot.LastRenderedProfile = profile;
-                            }
+                            slot.StaticFrameRendered = false;
+                            slot.LastRenderedProfile = profile;
                         }
                     }
+                }
+
+                long idleElapsedMs = Math.Max(0L, nowMs - lastActiveTickMs);
+                if (_renderer is not null
+                    && DesktopFxPowerGate.ShouldTeardownRenderer(anyActiveDesired, _isLowMemory, idleElapsedMs))
+                {
+                    TeardownRendererResourcesOnHostThread();
                 }
 
                 if (_stopRequested) break;
@@ -448,6 +468,11 @@ internal sealed class DesktopWorkerWHost : IDisposable
                 uint waitMs;
                 if (anySlotAnimating)
                     waitMs = (uint)DesktopFxPowerGate.AnimatedFrameIntervalMs;
+                else if (_renderer is not null && !anyActiveDesired && !_isLowMemory)
+                {
+                    long remainingMs = Math.Max(50L, DesktopFxPowerGate.IdleTeardownDelayMs - idleElapsedMs);
+                    waitMs = (uint)Math.Min(remainingMs, DesktopFxPowerGate.IdleTeardownDelayMs);
+                }
                 else if (anySlotWaitingOnPause || (anyAnimatedDesired && !anySlotAnimating && !_isLowMemory && !_isWorkstationLocked && !_isDisplayOff))
                     waitMs = (uint)DesktopFxPowerGate.PausedRecheckIntervalMs;
                 else
@@ -571,6 +596,25 @@ internal sealed class DesktopWorkerWHost : IDisposable
             slot.Hwnd = 0;
         }
         slot.IsVisible = false;
+    }
+
+    private void TeardownRendererResourcesOnHostThread()
+    {
+        foreach (var slot in _slots.Values)
+        {
+            if (slot.Hwnd != 0)
+            {
+                _renderer?.DestroySurface(slot.Hwnd);
+                if (slot.IsVisible && IsWindow(slot.Hwnd))
+                    ShowWindow(slot.Hwnd, SW_HIDE);
+            }
+            slot.IsVisible = false;
+            slot.StaticFrameRendered = false;
+            slot.LastRenderedProfile = null;
+        }
+
+        _renderer?.Dispose();
+        _renderer = null;
     }
 
     private void TeardownAllOnHostThread()

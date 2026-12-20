@@ -152,6 +152,14 @@ internal sealed class WallpaperConfigStore
         _state = LoadState(_storePath);
     }
 
+    public void ReloadFromDisk()
+    {
+        lock (_gate)
+            _state = LoadState(_storePath);
+        lock (SnapshotGate)
+            _cachedEngineSnapshot = null;
+    }
+
     public WallpaperConfigWindowPreferences GetPreferences()
     {
         lock (_gate)
@@ -1298,7 +1306,8 @@ internal sealed class WallpaperConfigStore
         if (!File.Exists(path)) return new PersistedState();
         try
         {
-            var parsed = JsonSerializer.Deserialize<PersistedState>(File.ReadAllText(path), StoreJsonOptions);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var parsed = JsonSerializer.Deserialize<PersistedState>(fs, StoreJsonOptions);
             if (parsed is null) return new PersistedState();
 
             // Re-wrap deserialized dictionaries with case-insensitive comparers and null-coalesce all collections.

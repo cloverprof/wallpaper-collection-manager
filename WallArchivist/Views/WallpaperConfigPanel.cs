@@ -513,7 +513,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             new(
                 Id: "color-fx",
                 Title: UiText.Get("调色、GPU 氛围与预设套用"),
-                Body: UiText.Get("一站式调节色温、雾效与胶片颗粒，点选内置预设或批量套用到多张壁纸。"),
+                Body: UiText.Get("调节色温、雾效与胶片颗粒，点选预设或批量套用到多张壁纸。"),
                 ResolveTarget: () => (FrameworkElement?)_fxStudioCard ?? _colorStudioRoot,
                 PreferredPlacement: TourPlacementSide.Top,
                 OnBeforeEnter: () =>
@@ -547,6 +547,21 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _thumbImage.Source = null;
         // Intentionally do NOT dispose _applyGate while an async apply/switch may still hold or await it;
         // SemaphoreSlim allocates no kernel WaitHandle unless AvailableWaitHandle is accessed.
+    }
+
+    internal void OnHostWindowHidden()
+    {
+        if (_disposed) return;
+        CleanupFxOnDisposeOrSwitch(clearLivePreview: true);
+        _thumbImage.Source = null;
+    }
+
+    internal void OnHostWindowShown()
+    {
+        if (_disposed) return;
+        if (_thumbImage.Source is null)
+            LoadThumbnail(_wallpaper?.PreviewPath ?? _document?.PreviewPath);
+        UpdateFxPausedNotice();
     }
 
     public void SetHostContext(bool isFloatingMode, Func<Window?> hostWindowProvider)

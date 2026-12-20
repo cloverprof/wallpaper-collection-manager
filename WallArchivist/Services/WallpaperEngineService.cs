@@ -91,6 +91,7 @@ namespace WallArchivist.Services
             IReadOnlyDictionary<string, WallpaperInfo>? loadedProjects = null,
             WallpaperScanCache? scanCache = null);
         event Action<string>? WallpaperSwitched;
+        event Action<string, int>? WallpaperSwitchedOnMonitor;
         void SwitchWallpaper(string projectJsonPath, int monitorIndex = -1);
         Task<bool> SwitchWallpaperAsync(string projectJsonPath, int monitorIndex = -1, string? propertiesJson = null, CancellationToken cancellationToken = default);
         Task<bool> ApplyWallpaperPropertiesAsync(string propertiesJson, int monitorIndex = -1, CancellationToken cancellationToken = default);
@@ -355,6 +356,7 @@ namespace WallArchivist.Services
         }
 
         public event Action<string>? WallpaperSwitched;
+        public event Action<string, int>? WallpaperSwitchedOnMonitor;
 
         public void SwitchWallpaper(string projectJsonPath, int monitorIndex = -1)
         {
@@ -422,6 +424,7 @@ namespace WallArchivist.Services
                 }
 
                 WallpaperSwitched?.Invoke(projectJsonPath);
+                WallpaperSwitchedOnMonitor?.Invoke(projectJsonPath, monitorIndex);
                 return true;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
