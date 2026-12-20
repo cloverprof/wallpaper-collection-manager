@@ -330,7 +330,7 @@ public sealed partial class MainPage
             : UiText.Get("点击切换正序 / 倒序；点右侧关闭恢复默认排序。");
         ToolTipService.SetToolTip(action, actionTip);
         AutomationProperties.SetName(action, chipLabel);
-        action.Click += (_, _) =>
+        action.Click += async (_, _) =>
         {
             var current = ViewModel.GallerySortRules;
             if (current.Count == 0) return;
@@ -349,6 +349,7 @@ public sealed partial class MainPage
                 else
                     ViewModel.SaveGallerySortRules(flipped);
                 UpdateUI(resetScroll: true);
+                await RefreshSortSubscriptionTimesAsync(forceRetry: false, showFailureToast: false);
             }
             catch (Exception error) when (IsBatchError(error))
             {

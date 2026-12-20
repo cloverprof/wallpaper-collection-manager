@@ -239,6 +239,7 @@ public partial class MainViewModel
 
     internal void SetWorkshopStats(IReadOnlyDictionary<ulong, WorkshopSubscribedStats> stats)
     {
+        if (stats.Count == 0) return;
         _workshopStats = stats;
         _subscriptionTimes = stats
             .Where(pair => pair.Value.SubscribedUnix != 0)
@@ -262,29 +263,14 @@ public partial class MainViewModel
         }
     }
 
-    internal uint SubscriptionTimeOf(WallpaperInfo wallpaper)
-    {
-        ulong id = WorkshopSubscriptions.IdOf(wallpaper);
-        if (id != 0 && _workshopStats.TryGetValue(id, out var st) && st.SubscribedUnix != 0)
-            return st.SubscribedUnix;
-        return _subscriptionTimes.GetValueOrDefault(id);
-    }
+    internal uint SubscriptionTimeOf(WallpaperInfo wallpaper) =>
+        WorkshopSubscriptions.ResolveSubscriptionTime(wallpaper, _workshopStats, _subscriptionTimes);
 
-    internal uint CreationTimeOf(WallpaperInfo wallpaper)
-    {
-        ulong id = WorkshopSubscriptions.IdOf(wallpaper);
-        if (id != 0 && _workshopStats.TryGetValue(id, out var st) && st.CreatedUnix != 0)
-            return st.CreatedUnix;
-        return wallpaper.LocalCreatedUnix;
-    }
+    internal uint CreationTimeOf(WallpaperInfo wallpaper) =>
+        WorkshopSubscriptions.ResolveCreationTime(wallpaper, _workshopStats);
 
-    internal uint UpdateTimeOf(WallpaperInfo wallpaper)
-    {
-        ulong id = WorkshopSubscriptions.IdOf(wallpaper);
-        if (id != 0 && _workshopStats.TryGetValue(id, out var st) && st.UpdatedUnix != 0)
-            return st.UpdatedUnix;
-        return wallpaper.LocalModifiedUnix;
-    }
+    internal uint UpdateTimeOf(WallpaperInfo wallpaper) =>
+        WorkshopSubscriptions.ResolveUpdateTime(wallpaper, _workshopStats);
 
     internal ulong WorkshopSubscribersOf(WallpaperInfo wallpaper) =>
         WorkshopSubscriptions.IdOf(wallpaper) is var id && id != 0 && _workshopStats.TryGetValue(id, out var st)
@@ -357,12 +343,8 @@ public partial class MainViewModel
         return value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private static string? FormatShortDate(uint unixSeconds, bool includeDay)
-    {
-        if (unixSeconds == 0) return null;
-        var dt = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).ToLocalTime();
-        return dt.ToString(includeDay ? "yyyy-MM-dd" : "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture);
-    }
+    private static string? FormatShortDate(uint unixSeconds, bool includeDay) =>
+        WorkshopSubscriptions.FormatShortDate(unixSeconds, includeDay);
 
     internal long DiskSizeOf(WallpaperInfo wallpaper) =>
         wallpaper.ProjectJsonPath is { Length: > 0 } path

@@ -12,6 +12,8 @@ public sealed partial class MainPage
     private bool _readingSortSubscriptionTimes;
     private bool _readingSortDiskSizes;
     private DateTimeOffset _subscriptionTimesReadAt;
+    private DateTimeOffset _subscriptionTimesFailedAt;
+    private bool _shownWorkshopStatsUnavailableToast;
 
     private void GallerySortButton_Click(object sender, RoutedEventArgs e)
     {
@@ -39,7 +41,7 @@ public sealed partial class MainPage
                 ViewModel.SaveGallerySortRules(rules);
                 flyout.Hide();
                 UpdateUI(resetScroll: true);
-                await RefreshSortSubscriptionTimesAsync();
+                await RefreshSortSubscriptionTimesAsync(forceRetry: true, showFailureToast: true);
             }
             catch (Exception error) when (IsBatchError(error))
             {
@@ -154,13 +156,7 @@ public sealed partial class MainPage
     }
 
     private static IComparer<uint> UintMetricComparer(bool descending) =>
-        Comparer<uint>.Create((left, right) =>
-        {
-            if (left == right) return 0;
-            if (left == 0) return 1;
-            if (right == 0) return -1;
-            return descending ? right.CompareTo(left) : left.CompareTo(right);
-        });
+        Comparer<uint>.Create((left, right) => WorkshopSubscriptions.CompareUintMetric(left, right, descending));
 
     private static IComparer<ulong> UlongMetricComparer(bool descending) =>
         Comparer<ulong>.Create((left, right) =>
@@ -236,25 +232,41 @@ public sealed partial class MainPage
         }
     }
 
-    private async Task RefreshSortSubscriptionTimesAsync()
+    private async Task RefreshSortSubscriptionTimesAsync(bool forceRetry = false, bool showFailureToast = true)
     {
         await RefreshSortDiskSizesAsync();
-        if (_readingSortSubscriptionTimes || !ViewModel.NeedsWorkshopSortStats
-            || DateTimeOffset.UtcNow - _subscriptionTimesReadAt < TimeSpan.FromMinutes(2)) return;
+        if (_readingSortSubscriptionTimes || !ViewModel.NeedsWorkshopSortStats) return;
+        var now = DateTimeOffset.UtcNow;
+        if (now - _subscriptionTimesReadAt < TimeSpan.FromMinutes(2)) return;
+        if (!forceRetry && now - _subscriptionTimesFailedAt < TimeSpan.FromSeconds(15)) return;
 
         _readingSortSubscriptionTimes = true;
         UpdateSortProgressIndicator();
         try
         {
             var stats = await WorkshopSubscriptions.ReadSubscribedStatsAsync(WallpaperEngineExecutable());
-            ViewModel.SetWorkshopStats(stats);
-            _subscriptionTimesReadAt = DateTimeOffset.UtcNow;
-            if (ViewModel.NeedsWorkshopSortStats) UpdateUI();
+            if (stats.Count > 0)
+            {
+                ViewModel.SetWorkshopStats(stats);
+                _subscriptionTimesReadAt = DateTimeOffset.UtcNow;
+                _subscriptionTimesFailedAt = default;
+                if (ViewModel.NeedsWorkshopSortStats) UpdateUI();
+            }
+            else
+            {
+                // Never lock out retries for 2 minutes or overwrite valid cache when Steam returns empty.
+                _subscriptionTimesFailedAt = DateTimeOffset.UtcNow;
+            }
         }
-        catch (Exception error) when (IsBatchError(error) || error is TimeoutException)
+        catch (Exception error) when (IsBatchError(error) || error is TimeoutException
+            or System.Runtime.InteropServices.ExternalException or ArgumentException or NotSupportedException)
         {
-            if (ViewModel.NeedsWorkshopSortStats)
+            _subscriptionTimesFailedAt = DateTimeOffset.UtcNow;
+            if (ViewModel.NeedsWorkshopSortStats && (showFailureToast || !_shownWorkshopStatsUnavailableToast))
+            {
+                _shownWorkshopStatsUnavailableToast = true;
                 ShowToastNotification(UiText.Get("Steam 工坊数据暂不可用"), UiText.Get("当前将使用本地缓存或文件时间排序；确认 Steam 已登录后可重新应用排序。"));
+            }
         }
         finally
         {
