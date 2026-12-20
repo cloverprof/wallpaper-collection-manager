@@ -46,8 +46,8 @@ internal sealed class WallpaperConfigWindow : Window
     private SecondaryThemeSignature? _lastThemeSignature;
 
     private WallpaperConfigPanel? _attachedPanel;
-    private double _opacity = 0.78;
-    private bool _autoCollapse = true;
+    private double _opacity = 1.0;
+    private bool _autoCollapse = false;
     private bool _alwaysOnTop = true;
     private bool _isCollapsed;
     private bool _isClosingForShutdown;

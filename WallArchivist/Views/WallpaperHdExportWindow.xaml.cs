@@ -72,6 +72,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private SolidColorBrush? _cardBorderBrush;
     private SolidColorBrush? _subtleBrush;
     private bool? _isUnpackToolbarTwoRows;
+    private bool? _isExportActionBarCompact;
+    private bool _canCaptureEmptyPreview;
 
     public WallpaperHdExportWindow(WallpaperInfo wallpaper, string? wallpaperEnginePath = null)
     {
@@ -308,7 +310,12 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
         PreviewCaptureLabel.Text = UiText.Get("预览截取");
         CopyClipboardLabel.Text = UiText.Get("复制到剪贴板");
+        ToolTipService.SetToolTip(CopyClipboardButton, CopyClipboardLabel.Text);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(CopyClipboardButton, CopyClipboardLabel.Text);
         SaveExportLabel.Text = UiText.Get("导出保存…");
+        PreviewEmptyHintText.Text = UiText.Get("点击此处截取预览");
+        ToolTipService.SetToolTip(PreviewEmptyCaptureButton, UiText.Get("点击截取实时预览画面"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PreviewEmptyCaptureButton, UiText.Get("预览截取"));
         UpscaleBadgeText.Text = UiText.Get("大于原画");
 
         FilterAllButton.Content = UiText.Get("全部");
@@ -644,13 +651,11 @@ internal sealed partial class WallpaperHdExportWindow : Window
                     await InitializeVideoAsync(vidPath);
                     break;
                 case ExportWallpaperKind.Scene:
-                    SetPreviewEmpty(UiText.Get("点击“预览截取”渲染场景画面。"));
-                    break;
                 case ExportWallpaperKind.Web:
-                    SetPreviewEmpty(UiText.Get("点击“预览截取”渲染网页画面。"));
+                    SetPreviewEmpty(UiText.Get("可直接导出，或先截取预览"), canCapture: true);
                     break;
                 default:
-                    SetPreviewEmpty(UiText.Get("未找到可导出的壁纸源文件。"));
+                    SetPreviewEmpty(UiText.Get("未找到可导出的壁纸源文件。"), canCapture: false);
                     break;
             }
         }
@@ -817,6 +822,26 @@ internal sealed partial class WallpaperHdExportWindow : Window
     {
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         await CapturePreviewAsync();
+    }
+
+    private async void PreviewEmptyCaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canCaptureEmptyPreview || _isBusy || _isClosed) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        await CapturePreviewAsync();
+    }
+
+    private void ExportActionBar_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed || e.NewSize.Width <= 0) return;
+        bool compact = e.NewSize.Width < 460;
+        if (_isExportActionBarCompact == compact) return;
+        _isExportActionBarCompact = compact;
+
+        CopyClipboardLabel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        CopyClipboardButton.Padding = compact ? new Thickness(10, 0, 10, 0) : new Thickness(14, 0, 14, 0);
+        PreviewCaptureButton.Padding = compact ? new Thickness(10, 0, 10, 0) : new Thickness(14, 0, 14, 0);
+        SaveExportButton.Padding = compact ? new Thickness(12, 0, 12, 0) : new Thickness(16, 0, 16, 0);
     }
 
     private async Task<bool> CapturePreviewAsync(bool allowWhenBusy = false)
@@ -1274,19 +1299,22 @@ internal sealed partial class WallpaperHdExportWindow : Window
         _previewBgra = frame;
         _previewPngBytes = pngBytes;
         PreviewImage.Source = CreateWriteableBitmap(frame);
-        PreviewEmptyPanel.Visibility = Visibility.Collapsed;
+        PreviewEmptyCaptureButton.Visibility = Visibility.Collapsed;
         PreviewMetaPill.Visibility = Visibility.Visible;
         PreviewMetaText.Text = $"{displayW} × {displayH}";
         CopyClipboardButton.IsEnabled = true;
     }
 
-    private void SetPreviewEmpty(string message)
+    private void SetPreviewEmpty(string message, bool canCapture = false)
     {
         PreviewImage.Source = null;
         _previewBgra = null;
         _previewPngBytes = null;
+        _canCaptureEmptyPreview = canCapture;
         PreviewEmptyText.Text = message;
-        PreviewEmptyPanel.Visibility = Visibility.Visible;
+        PreviewEmptyHintText.Visibility = canCapture ? Visibility.Visible : Visibility.Collapsed;
+        PreviewEmptyCaptureButton.IsEnabled = canCapture && !_isBusy;
+        PreviewEmptyCaptureButton.Visibility = Visibility.Visible;
         PreviewMetaPill.Visibility = Visibility.Collapsed;
         CopyClipboardButton.IsEnabled = false;
     }
@@ -1298,6 +1326,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         ExportProgressBar.IsIndeterminate = indeterminate;
         if (text is not null) ExportProgressText.Text = text;
         PreviewCaptureButton.IsEnabled = !busy;
+        PreviewEmptyCaptureButton.IsEnabled = !busy && _canCaptureEmptyPreview;
         SaveExportButton.IsEnabled = !busy;
         CopyClipboardButton.IsEnabled = !busy && (_previewBgra is not null || _previewPngBytes is not null);
     }

@@ -315,8 +315,9 @@
             </StackPanel>
         </Border>
 
-        <!-- Row 2: Single Unified 40 DIP Equal-Width 8-Tab Bar (sole live count surface) -->
+        <!-- Row 2: Single Unified 40 DIP Equal-Width 8-Tab Bar (progressive disclosure: shown once scan/checkpoint/history exists) -->
         <Border x:Name="TabBarBorder" Grid.Row="2" Height="40" Margin="16,0,16,4"
+                Visibility="Collapsed"
                 BorderThickness="0,0,0,1" BorderBrush="{StaticResource BorderBrush}">
             <Grid x:Name="TabGrid">
                 <Grid.ColumnDefinitions>
@@ -355,8 +356,9 @@
             </ScrollViewer>
         </Grid>
 
-        <!-- Row 4: Compact Bottom Action Footer (48 DIP default, grows up to 64 DIP if wrapped) -->
+        <!-- Row 4: Compact Bottom Action Footer (progressive disclosure: shown once scan/checkpoint/history exists) -->
         <Border x:Name="FooterCard" Grid.Row="4" MinHeight="48" MaxHeight="64" Margin="16,4,16,12" Padding="12,8" CornerRadius="10"
+                Visibility="Collapsed"
                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>

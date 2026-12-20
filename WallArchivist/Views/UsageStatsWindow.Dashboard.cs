@@ -131,6 +131,9 @@ internal sealed partial class UsageStatsWindow
         _contentHost.Children.Add(heroGrid);
 
         // 3. Leaderboard Header + Sort Pills
+        var ranked = ins.GetRanked(_rankBy);
+        bool hasMeaningfulRanking = HasMeaningfulRankingData(ins, ranked);
+
         var lbHeader = new Grid { ColumnSpacing = 10, Margin = new Thickness(0, 4, 0, 0) };
         lbHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         lbHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -154,43 +157,52 @@ internal sealed partial class UsageStatsWindow
         };
         lbHeader.Children.Add(lbTitleStack);
 
-        var sortPills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        foreach (UsageRankBy mode in new[] { UsageRankBy.Composite, UsageRankBy.ActiveScreen, UsageRankBy.CalendarSpan, UsageRankBy.Switches })
+        if (hasMeaningfulRanking)
         {
-            bool active = mode == _rankBy;
-            var pill = new Button
+            var sortPills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            foreach (UsageRankBy mode in new[] { UsageRankBy.Composite, UsageRankBy.ActiveScreen, UsageRankBy.CalendarSpan, UsageRankBy.Switches })
             {
-                Content = UsageStatsFormatters.FormatRankBy(mode),
-                FontSize = 12,
-                Height = 28,
-                Padding = new Thickness(10, 0, 10, 0),
-                CornerRadius = new CornerRadius(8),
-                BorderThickness = new Thickness(1),
-                Background = active ? _accentSoftBrush : _cardSubtleBrush,
-                BorderBrush = active ? _borderStrongBrush : _borderBrush,
-                Foreground = active ? _textPrimaryBrush : _textSecondaryBrush
-            };
-            var captured = mode;
-            pill.Click += (_, _) =>
-            {
-                if (_rankBy == captured) return;
-                UiSoundService.Shared.Play(UiSoundCue.Tap);
-                _rankBy = captured;
-                _insights = _options.BuildInsights(_rankBy);
-                RenderActiveTab(keepScroll: true);
-            };
-            sortPills.Children.Add(pill);
+                bool active = mode == _rankBy;
+                var pill = new Button
+                {
+                    Content = UsageStatsFormatters.FormatRankBy(mode),
+                    FontSize = 12,
+                    Height = 28,
+                    Padding = new Thickness(10, 0, 10, 0),
+                    CornerRadius = new CornerRadius(8),
+                    BorderThickness = new Thickness(1),
+                    Background = active ? _accentSoftBrush : _cardSubtleBrush,
+                    BorderBrush = active ? _borderStrongBrush : _borderBrush,
+                    Foreground = active ? _textPrimaryBrush : _textSecondaryBrush
+                };
+                var captured = mode;
+                pill.Click += (_, _) =>
+                {
+                    if (_rankBy == captured) return;
+                    UiSoundService.Shared.Play(UiSoundCue.Tap);
+                    _rankBy = captured;
+                    _insights = _options.BuildInsights(_rankBy);
+                    RenderActiveTab(keepScroll: true);
+                };
+                sortPills.Children.Add(pill);
+            }
+            Grid.SetColumn(sortPills, 1);
+            lbHeader.Children.Add(sortPills);
         }
-        Grid.SetColumn(sortPills, 1);
-        lbHeader.Children.Add(sortPills);
         _contentHost.Children.Add(lbHeader);
 
-        // 4. Ranked Rows
-        var ranked = ins.GetRanked(_rankBy);
+        // 4. Ranked Rows (calm tracking-active warming-up card until >=2 wallpapers have meaningful usage)
         if (ranked.Count == 0)
         {
             _contentHost.Children.Add(BuildEmptyState("\uE735", UiText.Get("暂无排行记录"),
                 UiText.Get("切换几张壁纸后，这里会显示使用排行。")));
+            return;
+        }
+
+        if (!hasMeaningfulRanking)
+        {
+            _contentHost.Children.Add(BuildEmptyState("\uE823", UiText.Get("正在记录你的壁纸使用习惯"),
+                UiText.Get("目前已开始后台计时，累计使用至少 2 张壁纸（各满 1 分钟）后将自动生成常用排行。")));
             return;
         }
 
@@ -863,6 +875,24 @@ internal sealed partial class UsageStatsWindow
             }
         };
         return CreateCard(stack, subtle: true);
+    }
+
+    internal static bool HasMeaningfulRankingData(WallpaperUsageInsights ins, IReadOnlyList<WallpaperUsageRankItem> ranked)
+    {
+        if (ins.TotalActiveScreenSeconds < 60)
+            return false;
+
+        int meaningfulCount = 0;
+        for (int i = 0; i < ranked.Count; i++)
+        {
+            if (ranked[i].ActiveScreenSeconds >= 60 || ranked[i].CalendarSpanSeconds >= 60)
+            {
+                meaningfulCount++;
+                if (meaningfulCount >= 2)
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static double MetricValue(WallpaperUsageRankItem item, UsageRankBy rankBy) => rankBy switch

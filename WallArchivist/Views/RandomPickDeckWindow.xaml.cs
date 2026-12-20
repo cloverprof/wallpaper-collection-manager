@@ -426,11 +426,13 @@ public sealed partial class RandomPickDeckWindow : Window
     private void UpdateScopeBadge()
     {
         int uniqueCount = _currentPool.Count;
-        ScopeBadgeText.Text = _poolFilter.BaseMode == DeckPoolBaseMode.CustomPool && _poolFilter.HasAnyCustomSelection
+        string badgeText = _poolFilter.BaseMode == DeckPoolBaseMode.CustomPool && _poolFilter.HasAnyCustomSelection
             ? UiText.Format($"自定义范围 ({_poolFilter.TotalSelectedCount}) · {uniqueCount:N0} 张")
             : _isFiltered
                 ? UiText.Format($"当前筛选 · {uniqueCount:N0} 张")
                 : UiText.Format($"全部壁纸 · {uniqueCount:N0} 张");
+        ScopeBadgeText.Text = badgeText;
+        ToolTipService.SetToolTip(ScopeBadge, badgeText);
     }
 
     private void UpdateModeVisuals()
@@ -1230,6 +1232,13 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private FrameworkElement BuildApplyControl(WallpaperInfo wp, bool compact, IReadOnlyList<MonitorInfo> monitors)
     {
+        var labelText = new TextBlock
+        {
+            Text = UiText.Get("设为壁纸"),
+            FontSize = compact ? 11.5 : 13,
+            FontWeight = FontWeights.SemiBold
+        };
+
         if (monitors.Count > 1)
         {
             var split = new SplitButton
@@ -1238,13 +1247,10 @@ public sealed partial class RandomPickDeckWindow : Window
                 Padding = compact ? new Thickness(8, 0, 6, 0) : new Thickness(14, 0, 10, 0),
                 CornerRadius = new CornerRadius(compact ? 7 : 8),
                 HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Left,
-                Content = new TextBlock
-                {
-                    Text = UiText.Get("设为壁纸"),
-                    FontSize = compact ? 11.5 : 13,
-                    FontWeight = FontWeights.SemiBold
-                }
+                Content = labelText
             };
+            if (compact)
+                AttachCompactApplyHoverAccent(split, labelText);
             split.Click += (_, _) => ApplyWithFeedback(wp, -1);
 
             var menu = new MenuFlyout();
@@ -1272,16 +1278,41 @@ public sealed partial class RandomPickDeckWindow : Window
             Padding = compact ? new Thickness(10, 0, 10, 0) : new Thickness(16, 0, 16, 0),
             CornerRadius = new CornerRadius(compact ? 7 : 8),
             HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Left,
-            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
-            Content = new TextBlock
-            {
-                Text = UiText.Get("设为壁纸"),
-                FontSize = compact ? 11.5 : 13,
-                FontWeight = FontWeights.SemiBold
-            }
+            Content = labelText
         };
+        if (compact)
+        {
+            AttachCompactApplyHoverAccent(btn, labelText);
+        }
+        else
+        {
+            btn.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+        }
         btn.Click += (_, _) => ApplyWithFeedback(wp, -1);
         return btn;
+    }
+
+    private void AttachCompactApplyHoverAccent(Control control, TextBlock labelText)
+    {
+        bool hovered = false;
+        bool focused = false;
+
+        void RefreshVisual()
+        {
+            if (_isClosed) return;
+            bool emphasize = hovered || focused;
+            control.Background = emphasize ? ThemeService.Brush("SelectionBrush") : _cardSubtleBrush;
+            control.BorderBrush = ThemeService.Brush(emphasize ? "PrimaryBrush" : "BorderBrush");
+            control.BorderThickness = new Thickness(1);
+            control.Foreground = ThemeService.Brush(emphasize ? "PrimaryBrush" : "TextPrimaryBrush");
+            labelText.Foreground = ThemeService.Brush(emphasize ? "PrimaryBrush" : "TextPrimaryBrush");
+        }
+
+        RefreshVisual();
+        control.PointerEntered += (_, _) => { hovered = true; RefreshVisual(); };
+        control.PointerExited += (_, _) => { hovered = false; RefreshVisual(); };
+        control.GotFocus += (_, _) => { focused = true; RefreshVisual(); };
+        control.LostFocus += (_, _) => { focused = false; RefreshVisual(); };
     }
 
     private void ApplyWithFeedback(WallpaperInfo wp, int monitorIndex)
@@ -1431,7 +1462,8 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private void UpdateTopStripLayout(double availableWidth)
     {
-        bool twoRows = availableWidth < 980;
+        double twoRowBreakpoint = UiText.IsEnglish ? 1020 : 920;
+        bool twoRows = availableWidth < twoRowBreakpoint;
         if (_isTopStripTwoRows == twoRows) return;
         _isTopStripTwoRows = twoRows;
 
@@ -1473,7 +1505,7 @@ public sealed partial class RandomPickDeckWindow : Window
             double width = frame.ActualWidth;
             if (width <= 1) continue;
             double height = Math.Max(80, Math.Round(width * ratio));
-            if (Math.Abs(frame.Height - height) > 0.5)
+            if (!double.IsFinite(frame.Height) || Math.Abs(frame.Height - height) > 0.5)
                 frame.Height = height;
         }
     }

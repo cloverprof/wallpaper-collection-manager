@@ -165,7 +165,7 @@ internal sealed partial class WallpaperConfigPanel
         _studioCardBorderBrush.Color = light ? Color.FromArgb(42, 15, 23, 42) : Color.FromArgb(34, 255, 255, 255);
         _studioChipBgBrush.Color = light ? Color.FromArgb(95, 226, 232, 240) : Color.FromArgb(34, 255, 255, 255);
         _studioTagBgBrush.Color = light ? Color.FromArgb(140, 226, 232, 240) : Color.FromArgb(46, 255, 255, 255);
-        _studioMutedFgBrush.Color = light ? Color.FromArgb(220, 41, 55, 75) : Color.FromArgb(225, 226, 232, 240);
+        _studioMutedFgBrush.Color = light ? Color.FromArgb(255, 71, 85, 105) : Color.FromArgb(255, 198, 208, 222);
         _studioAccentTintBrush.Color = Color.FromArgb(light ? (byte)34 : (byte)48, accent.R, accent.G, accent.B);
         _studioAccentBorderBrush.Color = Color.FromArgb(light ? (byte)130 : (byte)145, accent.R, accent.G, accent.B);
 
@@ -726,9 +726,22 @@ internal sealed partial class WallpaperConfigPanel
         }
         if (_framingWallpaperBadgeText is not null)
         {
-            _framingWallpaperBadgeText.Text = _activeAspectInfo.HasDimensions
-                ? $"{FormatAspectShort(_activeWallpaperAspect)} ({_activeAspectInfo.Width}×{_activeAspectInfo.Height})"
-                : FormatAspectShort(_activeWallpaperAspect);
+            if (_activeAspectInfo.HasDimensions)
+            {
+                string aspect = FormatAspectShort(_activeWallpaperAspect);
+                bool isPreview = _activeAspectInfo.Source == AspectProbeSource.PreviewImageHeader;
+                _framingWallpaperBadgeText.Text = isPreview
+                    ? UiText.Format($"预览 {aspect} ({_activeAspectInfo.Width}×{_activeAspectInfo.Height})")
+                    : $"{aspect} ({_activeAspectInfo.Width}×{_activeAspectInfo.Height})";
+                ToolTipService.SetToolTip(_framingWallpaperBadgeText, isPreview
+                    ? UiText.Format($"预览图尺寸：{_activeAspectInfo.Width}×{_activeAspectInfo.Height}（非壁纸原生渲染分辨率）")
+                    : UiText.Format($"壁纸媒体尺寸：{_activeAspectInfo.Width}×{_activeAspectInfo.Height}"));
+            }
+            else
+            {
+                _framingWallpaperBadgeText.Text = FormatAspectShort(_activeWallpaperAspect);
+                ToolTipService.SetToolTip(_framingWallpaperBadgeText, _framingWallpaperBadgeText.Text);
+            }
         }
 
         _suppressEvents = true;
@@ -850,7 +863,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             Text = UiText.Get("暂无自定义滤镜，调整调色或桌面氛围特效后可一键保存复用。"),
             FontSize = 12,
-            Opacity = 0.80,
+            Foreground = _studioMutedFgBrush,
             TextWrapping = TextWrapping.Wrap
         };
         root.Children.Add(_recipeEmptyText);
@@ -1446,8 +1459,14 @@ internal sealed partial class WallpaperConfigPanel
             ClonePropertyMap(_values),
             ClonePropertyMap(_defaultValues),
             _wallpaperService.GetWallpaperEngineConfigPath());
-        await ApplyWallpaperToTargetMonitorAsync(forceSwitch: !_isLoadedWallpaperActiveOnTarget);
-        if (!_disposed) SetStatus(UiText.Format($"已应用自定义滤镜“{recipe.Name}”"));
+        if (_isLoadedWallpaperActiveOnTarget)
+            await ApplyWallpaperToTargetMonitorAsync(forceSwitch: false);
+        if (!_disposed)
+        {
+            SetStatus(_isLoadedWallpaperActiveOnTarget
+                ? UiText.Format($"已应用自定义滤镜“{recipe.Name}”")
+                : UiText.Format($"已保存自定义滤镜“{recipe.Name}”（未切换桌面）"));
+        }
     }
 
     private async Task OpenSaveFilterRecipeDialogAsync()
@@ -1696,9 +1715,9 @@ internal sealed partial class WallpaperConfigPanel
 
         titleCol.Children.Add(new TextBlock
         {
-            Text = UiText.Get("实时叠在桌面画面之上，可与上方 WE 调色及 25 款 LUT 自由组合。"),
+            Text = UiText.Get("实时叠在桌面画面之上，可与壁纸调色和 LUT 同时使用。"),
             FontSize = 12,
-            Opacity = 0.78,
+            Foreground = _studioMutedFgBrush,
             TextWrapping = TextWrapping.Wrap
         });
         header.Children.Add(titleCol);
@@ -2193,7 +2212,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             Text = hint,
             FontSize = 12,
-            Opacity = 0.74,
+            Foreground = _studioMutedFgBrush,
             TextWrapping = TextWrapping.Wrap
         });
 
@@ -2252,7 +2271,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             Text = hint,
             FontSize = 12,
-            Opacity = 0.74,
+            Foreground = _studioMutedFgBrush,
             TextWrapping = TextWrapping.Wrap
         });
 
@@ -2303,7 +2322,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             Text = hint,
             FontSize = 12,
-            Opacity = 0.74,
+            Foreground = _studioMutedFgBrush,
             TextWrapping = TextWrapping.Wrap
         });
 
@@ -2452,7 +2471,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             Text = hint,
             FontSize = 12,
-            Opacity = 0.74,
+            Foreground = _studioMutedFgBrush,
             TextWrapping = TextWrapping.Wrap
         });
 
@@ -2541,10 +2560,16 @@ internal sealed partial class WallpaperConfigPanel
                 ClonePropertyMap(_values),
                 ClonePropertyMap(_defaultValues),
                 _wallpaperService.GetWallpaperEngineConfigPath());
-            await ApplyWallpaperToTargetMonitorAsync(forceSwitch: !_isLoadedWallpaperActiveOnTarget);
+            if (_isLoadedWallpaperActiveOnTarget)
+                await ApplyWallpaperToTargetMonitorAsync(forceSwitch: false);
         }
 
-        if (!_disposed) SetStatus(UiText.Format($"已应用氛围预设“{preset.GetDisplayName()}”"));
+        if (!_disposed)
+        {
+            SetStatus(_isLoadedWallpaperActiveOnTarget
+                ? UiText.Format($"已应用氛围预设“{preset.GetDisplayName()}”")
+                : UiText.Format($"已保存氛围预设“{preset.GetDisplayName()}”（未切换桌面）"));
+        }
     }
 
     private void OnFxProfileEdited(bool immediate, bool autoEnable)

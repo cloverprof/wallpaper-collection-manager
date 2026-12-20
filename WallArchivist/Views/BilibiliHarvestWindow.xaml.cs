@@ -290,12 +290,12 @@ public sealed partial class BilibiliHarvestWindow : Window
                 Id: "bili-compare",
                 Title: UiText.Get("分类核对结果"),
                 Body: UiText.Get("点击任意封面可双图放大对比，翻候选只切换预览。"),
-                ResolveTarget: () => TabBarBorder),
+                ResolveTarget: () => TabBarBorder.Visibility == Visibility.Visible ? TabBarBorder : EmptyStatePanel),
             new(
                 Id: "bili-execute",
                 Title: UiText.Get("确认执行操作"),
                 Body: UiText.Get("核对勾选后点击这里，订阅壁纸并移出对应视频。"),
-                ResolveTarget: () => ExecuteActionsButton)
+                ResolveTarget: () => FooterCard.Visibility == Visibility.Visible ? ExecuteActionsButton : TopPanelCard)
         };
 
         _tourController.Start(steps);

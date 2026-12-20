@@ -308,14 +308,14 @@ public sealed partial class BilibiliHarvestWindow
             var tab = TabOrder[i];
             var labelText = new TextBlock
             {
-                FontSize = 12.5,
+                FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.NoWrap,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             var countText = new TextBlock
             {
-                FontSize = 12,
+                FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.NoWrap,
                 Text = "0"
@@ -324,7 +324,7 @@ public sealed partial class BilibiliHarvestWindow
 
             var content = new Grid
             {
-                ColumnSpacing = 4,
+                ColumnSpacing = 3,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -355,7 +355,7 @@ public sealed partial class BilibiliHarvestWindow
                 VerticalAlignment = VerticalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 VerticalContentAlignment = VerticalAlignment.Stretch,
-                Padding = new Thickness(4, 0, 4, 0),
+                Padding = new Thickness(3, 0, 3, 0),
                 BorderThickness = new Thickness(0),
                 CornerRadius = new CornerRadius(6, 6, 0, 0),
                 Background = _transparentBrush,
@@ -453,6 +453,20 @@ public sealed partial class BilibiliHarvestWindow
         }
     }
 
+    private void UpdateProgressiveChromeVisibility()
+    {
+        bool showResultsChrome = _coordinator.Items.Count > 0
+            || _isScanning
+            || _activeRestoredCheckpoint is not null
+            || _cachedHistoryCount > 0
+            || _activeTab == BilibiliTabKey.History;
+        var vis = showResultsChrome ? Visibility.Visible : Visibility.Collapsed;
+        if (TabBarBorder.Visibility != vis)
+            TabBarBorder.Visibility = vis;
+        if (FooterCard.Visibility != vis)
+            FooterCard.Visibility = vis;
+    }
+
     private void UpdateTabCounts(BilibiliHarvestAnalysisSummary summary)
     {
         var counts = BilibiliTabCounts.FromSummary(summary, _cachedHistoryCount);
@@ -462,6 +476,7 @@ public sealed partial class BilibiliHarvestWindow
             tc.CountText.Text = c.ToString("N0", CultureInfo.InvariantCulture);
             AutomationProperties.SetName(tc.Button, $"{tc.LabelText.Text} {c}");
         }
+        UpdateProgressiveChromeVisibility();
     }
 
     private static BilibiliHarvestBucket? MapTabToBucket(BilibiliTabKey tab) => tab switch
@@ -490,6 +505,7 @@ public sealed partial class BilibiliHarvestWindow
     private void UpdateFooterSummary(BilibiliHarvestAnalysisSummary? providedSummary = null)
     {
         if (_isClosed) return;
+        UpdateProgressiveChromeVisibility();
         var s = providedSummary ?? _coordinator.BuildSummary(isDryRunOverride: true);
         _lastSummary = s;
         int kept = Math.Max(0, s.TotalScanned - s.SelectedToCleanupVideoCount);
