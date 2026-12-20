@@ -7,7 +7,7 @@
 - **原生 Direct3D 11 / DirectComposition `WorkerW` 桌面氛围滤镜引擎**：纯 C# P/Invoke 调用 Windows 系统内置 `d3d11.dll`、`dcomp.dll` 与 `d3dcompiler_47.dll`，零外部依赖，在 Wallpaper Engine 之上、`SHELLDLL_DefView`（桌面图标）之下叠加单遍预乘 Alpha HLSL 滤镜，兼容传统 Win10/11 `WorkerW` 与 Windows 11 24H2 `Progman` 桌面层级。
 - **6 套内置滤镜预设与 22 项参数调节**：内置 `35mm 胶片`、`清晨薄雾`、`冷调雨夜`、`深夜护眼`、`复古显像管`、`日系空气感` 6 套预设（可同步联动建议的 WE 原生调色/LUT），提供色彩与影调、胶片与质感、氛围与粒子三组共 10 项主滑块（22 项完整控制）。
 - **功耗与全屏游戏保护**：纯静态滤镜仅渲染 1 帧（0.0% 常驻 GPU）；动态滤镜采用 30fps 节流与 0.5× 柔化缩放，在低占用模式、锁屏、息屏、D3D 全屏游戏/演示或前景窗口遮挡 ≥98% 时自动暂停并释放空闲 GPU 资源。
-- **统一滤镜配方与 Studio V2 交互升级**：支持将 GPU 滤镜与 WE 原生参数打包为命名配方（原子写入 `wallpaper-fx.json`，支持 JSON/Base64 分享与筛选/宽高比范围批量应用）；交互式多比例显示器取景画布新增 5 项智能适配（含 ONNX 人脸居中）、`Ctrl + 滚轮` 缩放不劫持面板滚动、25 款内置 LUT 中英注释与 `ShadowMood` 曲线；编辑非当前壁纸自动保存草稿不打断桌面，悬浮窗默认不透明且不自动折叠，新增窄窗溢出菜单与独立状态/应用行。
+- **Studio V2 4 标签重构、语义渐变推子与拖拽窥视桌面**：将工作台重构为 `构图 / 调色 / 氛围 / 属性` 四个专属标签页，采用高不透明度实底面板消除叠层发灰；全面升级为 36 DIP 语义渐变推子条（`StudioScrubberBar`，支持 `Shift` 精细微调、双击复位与 `F2` 精确数值输入），悬浮模式下拖拽推子自动触发 **Drag-to-Peek 实时桌面窥视**（隐藏面板与主窗口无遮挡观察壁纸变化），配套顶栏独立眼睛预览按钮；支持将 GPU 滤镜与 WE 原生参数打包为命名配方（原子写入 `wallpaper-fx.json`，支持 JSON/Base64 分享与筛选/宽高比范围批量应用）；交互式多比例取景画布提供 5 项智能适配（含 ONNX 人脸居中）、`Ctrl + 滚轮` 缩放、25 款内置 LUT 中英注释与 `ShadowMood` 曲线，编辑非当前壁纸自动保存草稿不打断桌面。
 
 ### 14 维动态分类、42 维离线视觉 AI 与画廊交互
 
@@ -18,7 +18,7 @@
 
 ### B 站并发导入、随机卡组、高清导出解包与数据保险箱
 
-- **B 站稍后再看 / 收藏夹三阶段并发导入与断点续扫**：支持纯 C# ISO/IEC 18004 官方扫码登录（Windows DPAPI 加密会话 Cookie）与 JSON/AI 桥接双模式；Steam 优先 4 路并发扫描配合 8 路预览视觉打分、4 级匹配与网盘假分享识别；扫描进度实时落盘至 `bilibili-harvest-checkpoint.json`（单调 `writeEpoch` 串行写入，不含 Cookie）支持关闭后断点续扫；封面采用 16 MB LRU 与单帧 GIF 解码；扫描前采用渐进式精简界面，扫描后展开虚拟化双封面对比与可控清理历史。
+- **B 站 V2 高速零漏查导入引擎与多候选并排对比工作台**：支持纯 C# ISO/IEC 18004 官方扫码登录（Windows DPAPI 加密会话 Cookie）与 JSON/AI 桥接双模式；升级为 **8–10 路并发 HTTP Steam 工坊检索 + 75 ID 批量元数据拉取**（零原生 SteamAPI 反复启停与内存抖动），支持「稍后再看」255 字符简介完整补全、UP 主置顶与非置顶自评回复提取、隐藏多图合集与网盘假分享识别；扫描进度实时落盘至 `bilibili-harvest-checkpoint.json`（单调 `writeEpoch`，不含 Cookie）并在重开窗口时自动恢复续扫；新增**多候选并排对比矩阵**（作者、订阅数、真实好评率、类型/体积/分辨率/年龄分级及 `#1 可自定义` 等功能特性徽章）与**三栏高清放大对照器**（B 站源 / 已固定 / 当前候选，`1×–4×` 缩放与快捷键切选），扫描全程严格只读并保留可控清理历史。
 - **随机选图卡组（Random Pick Deck）**：支持当前筛选、全库与多维自定义抽选池（作品、角色、壁纸集/分组、色调/明暗/氛围/画风），支持 3 / 6 / 9 / 12 或 1–48 张固定 16:9 比例发牌、锁定重摇（`Space`/`R`）、未用优先加权与 1v1 两两快速 PK。
 - **全类型高清合成导出与纯 C# PKG/TEX 解包器**：支持图片、视频（`ffmpeg` 快速定位与 `MediaComposition` 备用通道 + 胶片时间轴选帧）、场景（独立隔离渲染窗口 `PrintWindow` 捕获）与网页（WebView2 渲染）最高 4K / 16384px 导出；内置零 `RePKG.exe` 依赖的纯 C# 流式 `.pkg`/`.mpkg` 与 `.tex` 解包器，支持 4K 实时预览与一键转 PNG。
 - **双时钟使用统计与三层个人数据保险箱**：按 Steam 工坊 ID 分别记录亮屏有效时长（感知息屏/锁屏暂停）与日历跨度，初期低数据时展示平滑记录中引导卡片；三层保险箱提供本地 7 天滚动快照、含 29 项精选个人数据（含 GPU 滤镜配方）且具备 SHA-256 校验与智能合并/覆盖的 `.wallarchivist-backup.zip` 归档，以及外部云盘同步目录镜像。
@@ -31,7 +31,7 @@
 ### 分发打包、双语完整性与稳定性加固
 
 - **标准 Inno Setup 6 安装程序与无损更新器**：新增免 UAC 当前用户安装版 `WallArchivist-Setup-1.0.0-win-x64.exe`（升级与卸载保留个人数据、备份与 `wall_glass.dll`）与便携 ZIP，应用内更新器自动区分模式并强制 `.sha256` 校验与锁等待回滚。
-- **内存、显存与包体优化**：托盘隐藏时清理已实现卡片图像并回收显存/LOH，紧凑化 `ClassificationIndex`，裁剪发布包冗余调试与 AI/Widgets 模块（不含 `DirectML.dll`、`mscordaccore`、`mscordbi`）；修复非打包 WinUI 3 `HighContrastChanged` COM 异常、DWM 深色闪黑、侧栏截断与中英文双语一致性（184 项资源 / 3,354 条英文完整覆盖，Release x64 零警告构建）。
+- **内存、显存与包体优化**：托盘隐藏时清理已实现卡片图像并回收显存/LOH，紧凑化 `ClassificationIndex`，裁剪发布包冗余调试与 AI/Widgets 模块（不含 `DirectML.dll`、`mscordaccore`、`mscordbi`）；修复非打包 WinUI 3 `HighContrastChanged` COM 异常、DWM 深色闪黑、侧栏截断与中英文双语一致性（184 项资源 / 3,390 条英文完整覆盖，Release x64 零警告构建）。
 
 升级请保留整个资料库和程序旁的路径文件。详见 [使用指南](docs/User-Guide.md)。[比较 0.7.0 与 1.0.0](https://github.com/cloverprof/wallpaper-collection-manager/compare/v0.7.0...v1.0.0)
 
