@@ -21,6 +21,7 @@ public sealed class ThemeService : IThemeService
 {
     private readonly UISettings _ui = new();
     private readonly AccessibilitySettings _accessibility = new();
+    private bool _highContrastSubscribed;
     private volatile FrameworkElement? _root;
     private volatile Microsoft.UI.Dispatching.DispatcherQueue? _dispatcher;
     private volatile bool _disposed;
@@ -559,7 +560,18 @@ public sealed class ThemeService : IThemeService
         Glass.Changed += GlassChanged;
         _ui.ColorValuesChanged += ColorsChanged;
         _ui.AdvancedEffectsEnabledChanged += EffectsChanged;
-        _accessibility.HighContrastChanged += HighContrastChanged;
+        try
+        {
+            // AccessibilitySettings.HighContrastChanged requires a CoreWindow and throws
+            // COMException (0x80070490) in unpackaged WinUI 3; UISettings.ColorValuesChanged
+            // already covers High Contrast toggles when unavailable.
+            _accessibility.HighContrastChanged += HighContrastChanged;
+            _highContrastSubscribed = true;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"HighContrastChanged subscription unavailable: {ex.Message}");
+        }
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) _ui.AnimationsEnabledChanged += MotionChanged;
     }
 
@@ -741,7 +753,12 @@ public sealed class ThemeService : IThemeService
         Glass.Stop();
         _ui.ColorValuesChanged -= ColorsChanged;
         _ui.AdvancedEffectsEnabledChanged -= EffectsChanged;
-        _accessibility.HighContrastChanged -= HighContrastChanged;
+        if (_highContrastSubscribed)
+        {
+            _highContrastSubscribed = false;
+            try { _accessibility.HighContrastChanged -= HighContrastChanged; }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        }
         _backdrop = null;
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) _ui.AnimationsEnabledChanged -= MotionChanged;
         _dispatcher = null;
