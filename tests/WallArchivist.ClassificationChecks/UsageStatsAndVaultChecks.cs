@@ -173,6 +173,61 @@ internal static class UsageStatsAndVaultChecks
                   && insights.RecentSessions[0].EndUtc == lastSeenA,
                 "Restart with changed wallpaper starts fresh session for new wallpaper and records closed session");
         }
+
+        // Regression (P1-7): Tick() running with desktop probe OR RecordWallpaperSwitch before explicit ReconcileDesktopState
+        // must still conservatively finalize the previous wallpaper at LastSeenUtc (never attributing multi-day offline gaps!).
+        string reconcileProfile = Path.Combine(root, "reconcile-tick-race");
+        Directory.CreateDirectory(reconcileProfile);
+        var rNow = new DateTimeOffset(2026, 6, 10, 8, 0, 0, TimeSpan.Zero);
+        using (var first = new WallpaperUsageTracker(reconcileProfile, () => rNow, enableSystemHooks: false, enableBackgroundTimer: false))
+        {
+            first.RecordWallpaperSwitch(wpA, "Alpha Dawn");
+            rNow = rNow.AddMinutes(30);
+            first.Tick();
+        }
+        var lastSeenBeforeGap = rNow;
+        rNow = rNow.AddDays(5); // 5 days offline
+        using (var second = new WallpaperUsageTracker(
+            reconcileProfile,
+            () => rNow,
+            enableSystemHooks: false,
+            enableBackgroundTimer: false,
+            desktopProbe: () => (wpB, "Monitor0")))
+        {
+            second.Tick(); // Tick runs BEFORE any explicit ReconcileDesktopState!
+            var ins = second.BuildInsights();
+            var recA = ins.RankedWallpapers.Single(i => i.WallpaperKey == "workshop:20001");
+            check(recA.CalendarSpanSeconds == 1800 && recA.LongestStreakSeconds == 1800,
+                "Startup Tick() with desktop probe preserves startup reconcile and does not attribute 5-day offline gap to old wallpaper");
+        }
+
+        // Regression (P1-8): Capped single-step active clock delta prevents Modern Standby / clock jump inflation,
+        // and backward clock skew does not stall auto-flush.
+        string clampProfile = Path.Combine(root, "clock-clamp");
+        Directory.CreateDirectory(clampProfile);
+        var cNow = new DateTimeOffset(2026, 6, 20, 10, 0, 0, TimeSpan.Zero);
+        using (var clamped = new WallpaperUsageTracker(
+            clampProfile,
+            () => cNow,
+            enableSystemHooks: false,
+            enableBackgroundTimer: false,
+            flushIntervalSeconds: 60,
+            maxActiveStepSeconds: 60))
+        {
+            clamped.RecordWallpaperSwitch(wpA, "Alpha Dawn");
+            cNow = cNow.AddHours(6); // Simulated missed Modern Standby / NTP jump
+            clamped.Tick();
+            check(clamped.GetStatus().CurrentSessionActiveSeconds == 60,
+                "Active clock clamps single-tick delta to prevent Modern Standby / clock-jump inflation");
+
+            // Backward clock skew by 2 hours then advance 65s -> must still flush cleanly
+            cNow = cNow.AddHours(-2);
+            clamped.Tick();
+            cNow = cNow.AddSeconds(65);
+            clamped.Tick();
+            check(File.Exists(Path.Combine(clampProfile, WallpaperUsageTracker.FileName)),
+                "Backward clock skew resets flush watermark cleanly without stalling auto-flush");
+        }
     }
 
     private static void TestStableIdentityRandomSourceRingBufferAndRecovery(string root, Action<bool, string> check)
@@ -481,6 +536,15 @@ internal static class UsageStatsAndVaultChecks
         var setStoreA = new WallpaperSetStore(pcA);
         var folderA = setStoreA.CreateFolder(null, "Favorites Set");
         setStoreA.AddWallpapers(folderA, [new WallpaperSetItem("workshop:1001", "Shared Hero")]);
+        File.WriteAllText(Path.Combine(pcA, "playlists.json"), """["Morning List"]""");
+        File.WriteAllText(Path.Combine(pcA, "playlist_contents.json"),
+            """{"Morning List":[{"Title":"Shared Hero","WorkshopId":"1001","ProjectJsonPath":"D:\\Steam\\431960\\1001\\project.json"}]}""");
+        File.WriteAllText(Path.Combine(pcA, "classification.workshop.json"),
+            JsonSerializer.Serialize(new WorkshopCache
+            {
+                Items = new() { ["1001"] = new WorkshopItemMetadata("authorA", ["Anime"], t1) },
+                Names = new() { ["authorA"] = "Alice" }
+            }, ClassificationRules.JsonOptions));
 
         // Build PC B (imported) profile: shares identical Session S1 (StartUtc = t1) + distinct Session S3 (StartUtc = t3)
         string pcB = Path.Combine(root, "pc-b");
@@ -546,6 +610,19 @@ internal static class UsageStatsAndVaultChecks
         setStoreB.AddWallpapers(folderB1, [new WallpaperSetItem("workshop:2002", "PC-B Exclusive")]);
         var folderB2 = setStoreB.CreateFolder(null, "Cyberpunk Set");
         setStoreB.AddWallpapers(folderB2, [new WallpaperSetItem("workshop:2002", "PC-B Exclusive")]);
+        File.WriteAllText(Path.Combine(pcB, "playlists.json"), """["Morning List","Night List"]""");
+        File.WriteAllText(Path.Combine(pcB, "playlist_contents.json"),
+            """{"Morning List":[{"Title":"Shared Hero","WorkshopId":"1001","ProjectJsonPath":"E:\\Other\\431960\\1001\\project.json"},{"Title":"PC-B Exclusive","WorkshopId":"2002","ProjectJsonPath":"E:\\Other\\431960\\2002\\project.json"}],"Night List":[{"Title":"PC-B Exclusive","WorkshopId":"2002","ProjectJsonPath":"E:\\Other\\431960\\2002\\project.json"}]}""");
+        File.WriteAllText(Path.Combine(pcB, "classification.workshop.json"),
+            JsonSerializer.Serialize(new WorkshopCache
+            {
+                Items = new()
+                {
+                    ["1001"] = new WorkshopItemMetadata("authorA", ["Anime", "4K"], t3),
+                    ["2002"] = new WorkshopItemMetadata("authorB", ["Cyberpunk"], t3)
+                },
+                Names = new() { ["authorB"] = "Bob" }
+            }, ClassificationRules.JsonOptions));
 
         using var vault = new PersonalDataVaultService(pcA, Path.Combine(root, "auto-merge"), () => t3.AddHours(1));
         string pcBZip = Path.Combine(root, "pcb" + PersonalDataVaultService.BackupExtension);
@@ -599,6 +676,23 @@ internal static class UsageStatsAndVaultChecks
               && mergedFavFolder.Wallpapers.Length == 2
               && mergedSetStore.AllFolders.Any(f => f.Name == "Cyberpunk Set"),
             "Merge unions wallpaper-sets.json folders and deduplicates sibling names cleanly");
+
+        // Regression (P1-9): playlist_contents.json and classification.workshop.json must deep-merge cleanly!
+        var mergedPlaylists = JsonSerializer.Deserialize<Dictionary<string, List<WallpaperInfo>>>(
+            File.ReadAllText(Path.Combine(pcA, "playlist_contents.json")));
+        check(mergedPlaylists is not null
+              && mergedPlaylists.TryGetValue("Morning List", out var morningItems) && morningItems.Count == 2
+              && mergedPlaylists.TryGetValue("Night List", out var nightItems) && nightItems.Count == 1 && nightItems[0].WorkshopId == "2002",
+            "Smart Merge preserves and unions playlist_contents.json across playlists without duplicating canonical Workshop IDs");
+
+        var mergedWorkshop = JsonSerializer.Deserialize<WorkshopCache>(
+            File.ReadAllText(Path.Combine(pcA, "classification.workshop.json")), ClassificationRules.JsonOptions);
+        check(mergedWorkshop is not null
+              && mergedWorkshop.Items.ContainsKey("1001") && mergedWorkshop.Items["1001"].Tags is { Length: 2 }
+              && mergedWorkshop.Items.ContainsKey("2002")
+              && mergedWorkshop.Names.TryGetValue("authorA", out var nameA) && nameA == "Alice"
+              && mergedWorkshop.Names.TryGetValue("authorB", out var nameB) && nameB == "Bob",
+            "Smart Merge deep-merges classification.workshop.json Items and Names dictionaries");
 
         // 3. Test Replace mode restores exact PC-B state and creates another rollback snapshot
         var replaceResult = vault.ImportBackupPackage(pcBZip, pcA, VaultImportMode.Replace);

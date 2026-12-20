@@ -141,6 +141,8 @@ internal static class InstallerUpdaterChecks
                 "Silent update check is throttled within 24 hours");
             check(AppUpdateService.ShouldRunSilentCheck(tempDir.FullName, t0.AddHours(24).AddSeconds(1)),
                 "Silent update check runs again after 24 hours");
+            check(AppUpdateService.ShouldRunSilentCheck(tempDir.FullName, t0.AddHours(-2)),
+                "Silent update check recovers cleanly when system clock moves backward past recorded timestamp");
 
             var defaults = AppearanceSettings.Read(tempDir.FullName);
             check(defaults.AutoCheckUpdates, "AutoCheckUpdates defaults to true");
@@ -296,8 +298,13 @@ internal static class InstallerUpdaterChecks
                 && scriptText.Contains("WallArchivist.profile.txt", StringComparison.Ordinal)
                 && scriptText.Contains("WallArchivist.recovery.txt", StringComparison.Ordinal)
                 && scriptText.Contains("'Library'", StringComparison.Ordinal)
-                && scriptText.Contains("'C:\\My O''Reilly Dir'", StringComparison.Ordinal),
-                "Staged PowerShell swapper script safely escapes arguments and enforces all preservation rules");
+                && scriptText.Contains("'C:\\My O''Reilly Dir'", StringComparison.Ordinal)
+                && scriptText.Contains("Test-IsExeUnlocked", StringComparison.Ordinal)
+                && scriptText.Contains("if (-not $readyToSwap)", StringComparison.Ordinal)
+                && scriptText.Contains("Get-UnprotectedFiles", StringComparison.Ordinal)
+                && scriptText.Contains("update-rollback.log", StringComparison.Ordinal)
+                && scriptText.Contains("Start-WallArchivistRelaunch", StringComparison.Ordinal),
+                "Staged PowerShell swapper script enforces lock-abort, top-level protected-dir pruning, copy rollback, and argument escaping");
 
             // Install mode detection
             check(AppUpdateService.DetectInstallMode(appDir) == AppInstallMode.Portable,

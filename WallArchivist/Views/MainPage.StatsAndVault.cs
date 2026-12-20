@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -43,6 +44,7 @@ public sealed partial class MainPage
             ReloadAfterVaultImportAsync: async () =>
             {
                 await ViewModel.ReloadAfterVaultImportAsync();
+                _wallpaperSetsView?.ReloadFromDisk();
                 _folderPath.RestoreGroupings(ViewModel.ClassificationFolderGroupings);
                 GoToClassificationFolder(0);
                 RefreshPinnedSavedViews(force: true);
@@ -200,7 +202,17 @@ public sealed partial class MainPage
                 DefaultButton = ContentDialogButton.Primary
             };
             FitBatchDialog(dialog);
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            ContentDialogResult choice;
+            try
+            {
+                choice = await dialog.ShowAsync();
+            }
+            catch (COMException ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not open vault recovery dialog: {ex.Message}");
+                return;
+            }
+            if (choice != ContentDialogResult.Primary)
                 return;
 
             var usageTracker = App.Current.Services.GetService(typeof(WallpaperUsageTracker)) as WallpaperUsageTracker;
@@ -209,6 +221,7 @@ public sealed partial class MainPage
                 recoverable.BackupPath, LocalDataPaths.ProfileDirectory, VaultImportMode.Replace));
 
             await ViewModel.ReloadAfterVaultImportAsync();
+            _wallpaperSetsView?.ReloadFromDisk();
             _folderPath.RestoreGroupings(ViewModel.ClassificationFolderGroupings);
             GoToClassificationFolder(0);
             RefreshPinnedSavedViews(force: true);

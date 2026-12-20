@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI;
@@ -219,11 +220,20 @@ internal sealed partial class WallpaperHdExportWindow
         {
             await _thumbnailSemaphore.WaitAsync(ct);
             acquired = true;
-            if (ct.IsCancellationRequested || _isClosed) return;
+            if (ct.IsCancellationRequested || _isClosed)
+            {
+                if (!_isClosed) vm.ThumbnailAttempted = false;
+                return;
+            }
 
             var frame = await Task.Run(
                 () => PkgTexUnpacker.DecodeEntryPreviewBgra(pkgPath, vm.Entry, ThumbnailDecodeMaxEdge), ct);
-            if (frame is null || ct.IsCancellationRequested || _isClosed) return;
+            if (ct.IsCancellationRequested || _isClosed)
+            {
+                if (!_isClosed) vm.ThumbnailAttempted = false;
+                return;
+            }
+            if (frame is null) return;
 
             var wb = CreateWriteableBitmap(frame);
             vm.Thumbnail = wb;
@@ -239,7 +249,11 @@ internal sealed partial class WallpaperHdExportWindow
                 }
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            if (!_isClosed && vm.Thumbnail is null)
+                vm.ThumbnailAttempted = false;
+        }
         catch (Exception)
         {
             // Leave fallback icon if an individual entry fails preview decode.
@@ -261,18 +275,39 @@ internal sealed partial class WallpaperHdExportWindow
         if (selected.Count == 0) return;
 
         UiSoundService.Shared.Play(UiSoundCue.Tap);
-        var picker = new FolderPicker
-        {
-            SuggestedStartLocation = PickerLocationId.PicturesLibrary
-        };
-        picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-
-        StorageFolder? folder = await picker.PickSingleFolderAsync();
-        if (folder is null || _isClosed) return;
-
         _isExtracting = true;
         ExtractSelectedButton.IsEnabled = false;
+        StorageFolder? folder;
+        try
+        {
+            var picker = new FolderPicker
+            {
+                SuggestedStartLocation = PickerLocationId.PicturesLibrary
+            };
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+
+            folder = await picker.PickSingleFolderAsync();
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _isExtracting = false;
+            if (!_isClosed)
+            {
+                UnpackProgressPanel.Visibility = Visibility.Visible;
+                UnpackProgressText.Text = ex.Message;
+                UpdateUnpackSelectionSummary();
+            }
+            return;
+        }
+
+        if (folder is null || _isClosed)
+        {
+            _isExtracting = false;
+            if (!_isClosed) UpdateUnpackSelectionSummary();
+            return;
+        }
+
         UnpackProgressPanel.Visibility = Visibility.Visible;
         UnpackProgressBar.Value = 0;
         OpenOutputFolderButton.Visibility = Visibility.Collapsed;

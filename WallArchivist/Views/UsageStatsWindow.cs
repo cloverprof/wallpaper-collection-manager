@@ -16,6 +16,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
+using WallArchivist.Classification;
 using WallArchivist.Services;
 using Windows.Graphics;
 using Windows.Graphics.Imaging;
@@ -63,7 +64,10 @@ internal sealed partial class UsageStatsWindow : Window
     private readonly Border _livePill;
     private readonly Ellipse _liveDot;
     private readonly TextBlock _livePillText;
+    private readonly StackPanel _headerActionsPanel;
     private readonly Button _refreshButton;
+    private readonly InteractiveTourController _tourController;
+    private readonly TourEntryChrome _tourChrome;
     private readonly StackPanel _tabStrip;
     private readonly ScrollViewer _contentScroll;
     private readonly StackPanel _contentHost;
@@ -147,17 +151,21 @@ internal sealed partial class UsageStatsWindow : Window
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Body
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Footer
 
-        // Custom title bar drag region
+        // Custom title bar row: left drag region + right non-drag actions (Refresh + Spotlight Tour)
+        var titleBarRow = new Grid { Height = 44 };
+        titleBarRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleBarRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
         _titleDragRegion = new Grid
         {
             Height = 44,
-            Padding = new Thickness(20, 0, 146, 0),
-            ColumnSpacing = 10
+            Padding = new Thickness(20, 0, 8, 0),
+            ColumnSpacing = 10,
+            Background = _transparentBrush
         };
         _titleDragRegion.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _titleDragRegion.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _titleDragRegion.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _titleDragRegion.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _titleDragRegion.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var headerIcon = new FontIcon
@@ -229,10 +237,33 @@ internal sealed partial class UsageStatsWindow : Window
             UiSoundService.Shared.Play(UiSoundCue.Tap);
             RefreshAndRender();
         };
-        Grid.SetColumn(_refreshButton, 4);
-        _titleDragRegion.Children.Add(_refreshButton);
 
-        _root.Children.Add(_titleDragRegion);
+        string profileDir = LocalDataPaths.ProfileDirectory;
+        _tourController = new InteractiveTourController(
+            _root,
+            tourId: "usage-stats",
+            profileDirectory: profileDir,
+            options: new InteractiveTourOptions(CaptionTopClearance: 44.0));
+        _tourChrome = TourChromeHelper.CreateEntry(
+            tourId: "usage-stats",
+            profileDirectory: profileDir,
+            startTourAction: StartUsageStatsTour,
+            interactionDismissScope: _root,
+            compact: false);
+
+        _headerActionsPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 148, 0),
+            Children = { _refreshButton, _tourChrome.Root }
+        };
+        Grid.SetColumn(_headerActionsPanel, 1);
+
+        titleBarRow.Children.Add(_titleDragRegion);
+        titleBarRow.Children.Add(_headerActionsPanel);
+        _root.Children.Add(titleBarRow);
 
         // Navigation Tab Strip
         _tabStrip = new StackPanel
@@ -296,6 +327,7 @@ internal sealed partial class UsageStatsWindow : Window
 
         SizeAndCenterWindow();
         ApplyTheme(ThemeService.Active);
+        _root.Loaded += OnRootLoaded;
         _root.SizeChanged += OnRootSizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
         Closed += OnWindowClosed;
@@ -444,9 +476,68 @@ internal sealed partial class UsageStatsWindow : Window
         _refreshButton.Foreground = _textPrimaryBrush;
 
         WindowMaterialHelper.ApplyTitleBarColors(this, _textPrimaryBrush.Color);
+        _tourChrome.UpdateTheme(_textPrimaryBrush.Color, _accentBrush);
 
         UpdateTabStyles();
         return true;
+    }
+
+    private void OnRootLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed) return;
+        UpdateHeaderActionsRightMargin();
+        _tourChrome.UpdateCompactMode(_root.ActualWidth < 820);
+        _tourChrome.ScheduleFirstVisitHintIfUnseen();
+    }
+
+    private void UpdateHeaderActionsRightMargin()
+    {
+        try
+        {
+            double scale = _root.XamlRoot?.RasterizationScale ?? 1.0;
+            if (scale <= 0) scale = 1.0;
+            int insetPx = AppWindow.TitleBar.RightInset;
+            double rightDip = insetPx > 0 ? Math.Ceiling(insetPx / scale) + 8.0 : 148.0;
+            _headerActionsPanel.Margin = new Thickness(4, 0, Math.Max(rightDip, 140.0), 0);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _headerActionsPanel.Margin = new Thickness(4, 0, 148.0, 0);
+        }
+    }
+
+    private void StartUsageStatsTour()
+    {
+        if (_isClosed) return;
+        var steps = new List<InteractiveTourStep>
+        {
+            new(
+                Id: "overview-rankings",
+                Title: UiText.Get("总览与常用排行"),
+                Body: UiText.Get("查看亮屏时长、最长连用纪录，以及按综合热度排序的常用壁纸。"),
+                ResolveTarget: () => _tabButtons.TryGetValue(UsageStatsTab.Overview, out var btn) ? btn : _tabStrip,
+                PreferredPlacement: TourPlacementSide.Bottom,
+                SpotlightPadding: TourSpotlightMath.DenseToolbarSpotlightPadding),
+            new(
+                Id: "vault-backups",
+                Title: UiText.Get("查看数据备份"),
+                Body: UiText.Get("在这里管理自动快照、跨机迁移包和外部同步目录。"),
+                ResolveTarget: () => _tabButtons.TryGetValue(UsageStatsTab.Vault, out var btn) ? btn : _tabStrip,
+                PreferredPlacement: TourPlacementSide.Bottom,
+                SpotlightPadding: TourSpotlightMath.DenseToolbarSpotlightPadding),
+            new(
+                Id: "live-and-refresh",
+                Title: UiText.Get("实时状态与刷新"),
+                Body: UiText.Get("查看当前亮屏计时状态，随时点击刷新以同步最新统计与备份。"),
+                ResolveTarget: () => _refreshButton,
+                PreferredPlacement: TourPlacementSide.Bottom,
+                SpotlightPadding: TourSpotlightMath.DenseToolbarSpotlightPadding,
+                ResolveHighlightTargets: () => _livePill.Visibility == Visibility.Visible
+                    ? new FrameworkElement?[] { _livePill, _refreshButton }
+                    : new FrameworkElement?[] { _refreshButton })
+        };
+
+        _tourController.Start(steps);
     }
 
     private static Color GetThemeAccentColor(ThemeService themes)
@@ -456,7 +547,7 @@ internal sealed partial class UsageStatsWindow : Window
             if (ThemeService.Brush("PrimaryBrush") is SolidColorBrush sb)
                 return sb.Color;
         }
-        catch { }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { }
         return Color.FromArgb(255, 122, 162, 247);
     }
 
@@ -657,9 +748,9 @@ internal sealed partial class UsageStatsWindow : Window
             if (!token.IsCancellationRequested && !_isClosed && generation == _renderGeneration)
                 image.Source = bmp;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException or COMException or ArgumentException or NotSupportedException)
         {
-            // Keep placeholder gracefully on missing/corrupt preview
+            // Keep placeholder gracefully on cancellation or missing/corrupt preview
         }
     }
 
@@ -673,7 +764,7 @@ internal sealed partial class UsageStatsWindow : Window
         var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras).AsTask(token);
         if (decoder.FrameCount == 0 || decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return null;
 
-        uint scaledW = (uint)Math.Clamp(targetWidth, 64, (int)decoder.PixelWidth);
+        uint scaledW = Math.Max(1u, Math.Min((uint)Math.Max(1, targetWidth), decoder.PixelWidth));
         uint scaledH = Math.Max(1u, (uint)Math.Round(decoder.PixelHeight * ((double)scaledW / decoder.PixelWidth)));
         var transform = new BitmapTransform
         {
@@ -813,10 +904,13 @@ internal sealed partial class UsageStatsWindow : Window
         if (_isClosed) return;
         _isClosed = true;
         _liveRefreshTimer.Stop();
+        _root.Loaded -= OnRootLoaded;
         _root.SizeChanged -= OnRootSizeChanged;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         if (_options.UsageTracker is not null)
             _options.UsageTracker.Changed -= OnTrackerChanged;
+        _tourController.Dispose();
+        _tourChrome.Dispose();
         CancelDecodes();
         ClearTrackedImages();
         _kpiGrid = null;

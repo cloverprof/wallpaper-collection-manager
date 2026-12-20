@@ -20,6 +20,8 @@ internal sealed partial class UsageStatsWindow
     {
         if (_isClosed || e.NewSize.Width <= 0) return;
         ApplyKpiGridLayout(e.NewSize.Width);
+        UpdateHeaderActionsRightMargin();
+        _tourChrome.UpdateCompactMode(e.NewSize.Width < 820);
     }
 
     private void ApplyKpiGridLayout(double windowWidth)

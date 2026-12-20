@@ -205,13 +205,21 @@ public sealed partial class MainPage
                 Content = UiText.Get("夸克网盘高速镜像"),
                 Padding = new Thickness(0, 2, 0, 2)
             };
-            quarkQuickLink.Click += async (_, _) => await Launcher.LaunchUriAsync(new Uri(AppUpdateService.QuarkMirrorUrl));
+            quarkQuickLink.Click += async (_, _) =>
+            {
+                try { await Launcher.LaunchUriAsync(new Uri(AppUpdateService.QuarkMirrorUrl)); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Debug.WriteLine($"Launch Quark mirror failed: {ex.Message}"); }
+            };
             var githubQuickLink = new HyperlinkButton
             {
                 Content = UiText.Get("打开 GitHub 发布页"),
                 Padding = new Thickness(0, 2, 0, 2)
             };
-            githubQuickLink.Click += async (_, _) => await Launcher.LaunchUriAsync(new Uri(AppUpdateService.ReleasesPageUrl));
+            githubQuickLink.Click += async (_, _) =>
+            {
+                try { await Launcher.LaunchUriAsync(new Uri(AppUpdateService.ReleasesPageUrl)); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Debug.WriteLine($"Launch GitHub releases failed: {ex.Message}"); }
+            };
             linksRow.Children.Add(quarkQuickLink);
             linksRow.Children.Add(githubQuickLink);
             body.Children.Add(linksRow);
@@ -262,6 +270,7 @@ public sealed partial class MainPage
 
             AppReleaseInfo? activeRelease = null;
             bool updating = false;
+            bool dialogClosed = false;
 
             void RenderRelease(AppReleaseInfo release)
             {
@@ -280,18 +289,39 @@ public sealed partial class MainPage
 
             async Task RunCheckAsync()
             {
-                if (updating) return;
+                if (updating || dialogClosed) return;
                 opCts?.Cancel();
                 opCts?.Dispose();
-                opCts = new CancellationTokenSource();
-                var token = opCts.Token;
+                var localCts = new CancellationTokenSource();
+                opCts = localCts;
+                var token = localCts.Token;
 
                 checkButton.IsEnabled = false;
                 statusText.Text = UiText.Get("正在检查更新…");
                 statusText.Foreground = ThemeService.Brush("TextSecondaryBrush");
 
-                var result = await AppUpdateService.CheckForUpdatesAsync(token);
-                if (token.IsCancellationRequested) return;
+                AppUpdateCheckResult result;
+                try
+                {
+                    result = await AppUpdateService.CheckForUpdatesAsync(token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (dialogClosed || token.IsCancellationRequested || !ReferenceEquals(opCts, localCts))
+                        return;
+                    System.Diagnostics.Debug.WriteLine($"Update check threw unexpectedly: {ex.Message}");
+                    checkButton.IsEnabled = true;
+                    statusText.Text = UiText.Get("当前无法连接更新服务器，请检查网络或使用夸克网盘镜像。");
+                    statusText.Foreground = ThemeService.Brush("ErrorBrush");
+                    return;
+                }
+
+                if (dialogClosed || token.IsCancellationRequested || !ReferenceEquals(opCts, localCts))
+                    return;
 
                 AppUpdateService.RecordSilentCheckAttempt(LocalDataPaths.ProfileDirectory);
                 checkButton.IsEnabled = true;
@@ -320,22 +350,33 @@ public sealed partial class MainPage
             checkButton.Click += async (_, _) => await RunCheckAsync();
 
             quarkMirrorBtn.Click += async (_, _) =>
-                await Launcher.LaunchUriAsync(new Uri(AppUpdateService.QuarkMirrorUrl));
+            {
+                try { await Launcher.LaunchUriAsync(new Uri(AppUpdateService.QuarkMirrorUrl)); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Debug.WriteLine($"Launch Quark mirror failed: {ex.Message}"); }
+            };
 
             githubReleaseBtn.Click += async (_, _) =>
             {
-                string url = activeRelease?.HtmlUrl ?? AppUpdateService.ReleasesPageUrl;
-                await Launcher.LaunchUriAsync(new Uri(url));
+                try
+                {
+                    string url = activeRelease?.HtmlUrl ?? AppUpdateService.ReleasesPageUrl;
+                    await Launcher.LaunchUriAsync(new Uri(url));
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Launch GitHub release failed: {ex.Message}");
+                }
             };
 
             oneClickUpdateBtn.Click += async (_, _) =>
             {
-                if (updating || activeRelease is null) return;
+                if (updating || dialogClosed || activeRelease is null) return;
                 updating = true;
                 opCts?.Cancel();
                 opCts?.Dispose();
-                opCts = new CancellationTokenSource();
-                var token = opCts.Token;
+                var localCts = new CancellationTokenSource();
+                opCts = localCts;
+                var token = localCts.Token;
 
                 oneClickUpdateBtn.IsEnabled = false;
                 checkButton.IsEnabled = false;
@@ -349,6 +390,7 @@ public sealed partial class MainPage
                 {
                     DispatcherQueue.TryEnqueue(() =>
                     {
+                        if (dialogClosed) return;
                         progressLabel.Text = p.Stage;
                         if (p.Percent is { } pct)
                         {
@@ -365,7 +407,7 @@ public sealed partial class MainPage
                 try
                 {
                     string stagedPath = await AppUpdateService.DownloadAndStageUpdateAsync(activeRelease, progress, token);
-                    if (token.IsCancellationRequested) return;
+                    if (dialogClosed || token.IsCancellationRequested) return;
 
                     progressBar.IsIndeterminate = false;
                     progressBar.Value = 100;
@@ -377,24 +419,33 @@ public sealed partial class MainPage
                 }
                 catch (OperationCanceledException)
                 {
-                    progressBar.Visibility = Visibility.Collapsed;
-                    progressLabel.Text = UiText.Get("已取消更新。");
+                    if (!dialogClosed)
+                    {
+                        progressBar.Visibility = Visibility.Collapsed;
+                        progressLabel.Text = UiText.Get("已取消更新。");
+                    }
                 }
                 catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException
                     or InvalidOperationException or UnauthorizedAccessException or COMException)
                 {
-                    progressBar.Visibility = Visibility.Collapsed;
-                    progressLabel.Foreground = ThemeService.Brush("ErrorBrush");
-                    progressLabel.Text = UiText.Format($"自动更新失败：{ex.Message}");
+                    if (!dialogClosed)
+                    {
+                        progressBar.Visibility = Visibility.Collapsed;
+                        progressLabel.Foreground = ThemeService.Brush("ErrorBrush");
+                        progressLabel.Text = UiText.Format($"自动更新失败：{ex.Message}");
+                    }
                 }
                 finally
                 {
                     updating = false;
-                    checkButton.IsEnabled = true;
-                    if (activeRelease is not null)
+                    if (!dialogClosed)
                     {
-                        oneClickUpdateBtn.IsEnabled = (installMode == AppInstallMode.Installed && activeRelease.HasInstallerPayload)
-                            || activeRelease.HasPortablePayload;
+                        checkButton.IsEnabled = true;
+                        if (activeRelease is not null)
+                        {
+                            oneClickUpdateBtn.IsEnabled = (installMode == AppInstallMode.Installed && activeRelease.HasInstallerPayload)
+                                || activeRelease.HasPortablePayload;
+                        }
                     }
                 }
             };
@@ -432,10 +483,11 @@ public sealed partial class MainPage
                     picker.FileTypeChoices.Add(UiText.Get("文本文件"), [".txt"]);
                     InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
                     var file = await picker.PickSaveFileAsync();
-                    if (file is null) return;
+                    if (file is null || dialogClosed) return;
 
                     string report = BuildSanitizedDiagnosticsReport();
                     await File.WriteAllTextAsync(file.Path, report, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                    if (dialogClosed) return;
                     diagStatusText.Foreground = ThemeService.Brush("PrimaryBrush");
                     diagStatusText.Text = UiText.Format($"已导出脱敏诊断报告：{file.Name}");
                     diagStatusText.Visibility = Visibility.Visible;
@@ -443,9 +495,12 @@ public sealed partial class MainPage
                 }
                 catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException)
                 {
-                    diagStatusText.Foreground = ThemeService.Brush("ErrorBrush");
-                    diagStatusText.Text = UiText.Format($"导出诊断报告失败：{ex.Message}");
-                    diagStatusText.Visibility = Visibility.Visible;
+                    if (!dialogClosed)
+                    {
+                        diagStatusText.Foreground = ThemeService.Brush("ErrorBrush");
+                        diagStatusText.Text = UiText.Format($"导出诊断报告失败：{ex.Message}");
+                        diagStatusText.Visibility = Visibility.Visible;
+                    }
                 }
             };
 
@@ -466,6 +521,7 @@ public sealed partial class MainPage
             };
             dialog.Closed += (_, _) =>
             {
+                dialogClosed = true;
                 opCts?.Cancel();
                 opCts?.Dispose();
                 opCts = null;
@@ -482,7 +538,14 @@ public sealed partial class MainPage
                 dialog.Opened += async (_, _) => await RunCheckAsync();
             }
 
-            await dialog.ShowAsync();
+            try
+            {
+                await dialog.ShowAsync();
+            }
+            catch (COMException ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not open update dialog: {ex.Message}");
+            }
         }
         finally
         {

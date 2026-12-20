@@ -273,6 +273,9 @@ public sealed class WallpaperUsageTracker : IDisposable
     private readonly string _profileDirectory;
     private readonly string _filePath;
     private readonly Func<DateTimeOffset> _utcNow;
+    private readonly bool _useSyntheticClock;
+    private readonly int _tickIntervalSeconds;
+    private readonly double _maxActiveStepSeconds;
     private readonly int _flushIntervalSeconds;
     private readonly object _gate = new();
     private readonly Timer? _tickTimer;
@@ -282,6 +285,7 @@ public sealed class WallpaperUsageTracker : IDisposable
     private List<WallpaperUsageSession> _recentSessions;
     private ActiveWallpaperSession? _activeSession;
     private DateTimeOffset _lastActiveCheckpointUtc;
+    private long _lastActiveMonotonicMs;
     private DateTimeOffset _lastFlushUtc;
     private double _activeSecondCarry;
 
@@ -311,11 +315,17 @@ public sealed class WallpaperUsageTracker : IDisposable
         bool enableBackgroundTimer = true,
         int tickIntervalSeconds = DefaultTickIntervalSeconds,
         int flushIntervalSeconds = DefaultFlushIntervalSeconds,
-        Func<(string? File, string? Monitor)>? desktopProbe = null)
+        Func<(string? File, string? Monitor)>? desktopProbe = null,
+        double? maxActiveStepSeconds = null)
     {
         _profileDirectory = profileDirectory;
         _filePath = Path.Combine(profileDirectory, FileName);
+        _useSyntheticClock = utcNow is not null;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        _tickIntervalSeconds = Math.Max(1, tickIntervalSeconds);
+        _maxActiveStepSeconds = maxActiveStepSeconds.HasValue
+            ? Math.Max(1.0, maxActiveStepSeconds.Value)
+            : (enableBackgroundTimer ? Math.Max(60.0, _tickIntervalSeconds * 2.0) : double.PositiveInfinity);
         _flushIntervalSeconds = Math.Max(1, flushIntervalSeconds);
         _desktopProbe = desktopProbe;
 
@@ -327,6 +337,7 @@ public sealed class WallpaperUsageTracker : IDisposable
 
         var now = _utcNow();
         _lastActiveCheckpointUtc = now;
+        _lastActiveMonotonicMs = Environment.TickCount64;
         _lastFlushUtc = now;
 
         if (enableSystemHooks && OperatingSystem.IsWindows())
@@ -447,6 +458,7 @@ public sealed class WallpaperUsageTracker : IDisposable
             _needsStartupReconcile = false;
             var now = _utcNow();
             _lastActiveCheckpointUtc = now;
+            _lastActiveMonotonicMs = Environment.TickCount64;
             _activeSecondCarry = 0;
 
             if (string.IsNullOrWhiteSpace(canonical))
@@ -542,7 +554,7 @@ public sealed class WallpaperUsageTracker : IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            _needsStartupReconcile = false;
+            bool wasNeedsReconcile = _needsStartupReconcile;
             var now = _utcNow();
             AdvanceActiveClockLocked(now);
 
@@ -561,6 +573,7 @@ public sealed class WallpaperUsageTracker : IDisposable
             {
                 // Same wallpaper is already active: preserve ongoing streak and avoid double-counting
                 // external config.json echoes after an in-app switch.
+                _needsStartupReconcile = false;
                 _activeSession = open with
                 {
                     LastSeenUtc = now >= open.LastSeenUtc ? now : open.LastSeenUtc,
@@ -574,7 +587,7 @@ public sealed class WallpaperUsageTracker : IDisposable
 
             if (_activeSession is { } previous)
             {
-                DateTimeOffset endUtc = _needsStartupReconcile && previous.LastSeenUtc >= previous.StartUtc && previous.LastSeenUtc <= now
+                DateTimeOffset endUtc = wasNeedsReconcile && previous.LastSeenUtc >= previous.StartUtc && previous.LastSeenUtc <= now
                     ? previous.LastSeenUtc
                     : now;
                 FinalizeSessionLocked(previous, endUtc);
@@ -661,10 +674,11 @@ public sealed class WallpaperUsageTracker : IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            _needsStartupReconcile = false;
             var now = _utcNow();
             AdvanceActiveClockLocked(now);
             probe = _desktopProbe;
+            if (now < _lastFlushUtc)
+                _lastFlushUtc = now;
             if (_dirty && (now - _lastFlushUtc).TotalSeconds >= _flushIntervalSeconds)
             {
                 SaveLocked(now);
@@ -694,7 +708,6 @@ public sealed class WallpaperUsageTracker : IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            _needsStartupReconcile = false;
             var now = _utcNow();
             AdvanceActiveClockLocked(now);
             if (_activeSession is not null)
@@ -709,13 +722,13 @@ public sealed class WallpaperUsageTracker : IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            _needsStartupReconcile = false;
             var now = _utcNow();
             _records = new Dictionary<string, WallpaperUsageRecord>(loaded.Records, StringComparer.OrdinalIgnoreCase);
             _recentSessions = TrimRecentSessions(loaded.RecentSessions);
             _activeSession = loaded.ActiveSession;
             _needsStartupReconcile = _activeSession is not null;
             _lastActiveCheckpointUtc = now;
+            _lastActiveMonotonicMs = Environment.TickCount64;
             _lastFlushUtc = now;
             _activeSecondCarry = 0;
             _dirty = false;
@@ -1206,14 +1219,30 @@ public sealed class WallpaperUsageTracker : IDisposable
 
     private void AdvanceActiveClockLocked(DateTimeOffset now)
     {
-        double elapsed = (now - _lastActiveCheckpointUtc).TotalSeconds;
+        double wallElapsed = (now - _lastActiveCheckpointUtc).TotalSeconds;
         _lastActiveCheckpointUtc = now;
 
-        if (_activeSession is null || elapsed <= 0)
+        double elapsed;
+        if (!_useSyntheticClock)
+        {
+            long monoNow = Environment.TickCount64;
+            elapsed = Math.Max(0.0, (monoNow - _lastActiveMonotonicMs) / 1000.0);
+            _lastActiveMonotonicMs = monoNow;
+        }
+        else
+        {
+            elapsed = wallElapsed;
+        }
+
+        if (_activeSession is null || elapsed <= 0 || !double.IsFinite(elapsed))
             return;
 
         if (!IsActivelyViewingLocked())
             return;
+
+        // Clamp single-step delta so missed Modern Standby suspend events or NTP jumps never inflate active time.
+        if (elapsed > _maxActiveStepSeconds)
+            elapsed = _maxActiveStepSeconds;
 
         _activeSecondCarry += elapsed;
         long wholeSeconds = (long)Math.Floor(_activeSecondCarry);

@@ -16,6 +16,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
+using WallArchivist.Classification;
 using WallArchivist.Services;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
@@ -40,6 +41,11 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private CancellationTokenSource? _captureCts;
     private CancellationTokenSource? _filmstripCts;
     private WebView2? _activeWebView;
+    private bool _webViewInitializing;
+    private InMemoryRandomAccessStream? _lastClipboardStream;
+    private bool _isCopyingClipboard;
+    private InteractiveTourController? _tourController;
+    private TourEntryChrome? _tourChrome;
 
     private ExportResolutionPreset _preset = ExportResolutionPreset.Original;
     private ExportImageFormat _format = ExportImageFormat.Png;
@@ -83,14 +89,111 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
         InitializeComponent();
         ConfigureWindowChrome();
+        InitializeSpotlightTour();
         ApplyLocalizedText();
         ApplyWindowMaterialAndTheme();
         InitializeControlsFromSource();
 
         ThemeService.Active.ThemeChanged += OnThemeChanged;
+        Root.Loaded += Root_Loaded;
+        Root.SizeChanged += Root_SizeChanged;
         Closed += Window_Closed;
 
         _ = InitializePreviewAsync();
+    }
+
+    private void InitializeSpotlightTour()
+    {
+        string profileDir = LocalDataPaths.ProfileDirectory;
+        _tourController = new InteractiveTourController(
+            Root,
+            tourId: "hd-export",
+            profileDirectory: profileDir,
+            options: new InteractiveTourOptions(CaptionTopClearance: 44.0));
+
+        _tourChrome = TourChromeHelper.CreateEntry(
+            tourId: "hd-export",
+            profileDirectory: profileDir,
+            startTourAction: StartHdExportTour,
+            interactionDismissScope: Root,
+            compact: false);
+
+        TourChromeHost.Child = _tourChrome.Root;
+    }
+
+    private void Root_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed) return;
+        UpdateTourChromeRightMargin();
+        _tourChrome?.UpdateCompactMode(Root.ActualWidth < 860);
+        _tourChrome?.ScheduleFirstVisitHintIfUnseen();
+    }
+
+    private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed) return;
+        UpdateTourChromeRightMargin();
+        _tourChrome?.UpdateCompactMode(e.NewSize.Width < 860);
+    }
+
+    private void UpdateTourChromeRightMargin()
+    {
+        try
+        {
+            double scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
+            if (scale <= 0) scale = 1.0;
+            int insetPx = AppWindow.TitleBar.RightInset;
+            double rightDip = insetPx > 0 ? Math.Ceiling(insetPx / scale) + 8.0 : 148.0;
+            TourChromeHost.Margin = new Thickness(0, 0, Math.Max(rightDip, 140.0), 0);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            TourChromeHost.Margin = new Thickness(0, 0, 148.0, 0);
+        }
+    }
+
+    private void StartHdExportTour()
+    {
+        if (_isClosed || _tourController is null) return;
+        bool unpackMode = _isUnpackTab;
+        var steps = new List<InteractiveTourStep>
+        {
+            new(
+                Id: "mode-tabs",
+                Title: UiText.Get("切换导出与解包"),
+                Body: UiText.Get("在「导出图像」与「素材解包」间切换，按需截帧或提取原素材。"),
+                ResolveTarget: () => TabSegmentTrack,
+                PreferredPlacement: TourPlacementSide.Bottom,
+                SpotlightPadding: TourSpotlightMath.DenseToolbarSpotlightPadding),
+            unpackMode
+                ? new(
+                    Id: "unpack-filter",
+                    Title: UiText.Get("筛选并勾选素材"),
+                    Body: UiText.Get("按贴图、音频或视频筛选资源包内容，或一键全选高分辨率贴图。"),
+                    ResolveTarget: () => UnpackToolbarCard,
+                    PreferredPlacement: TourPlacementSide.Bottom)
+                : new(
+                    Id: "export-settings",
+                    Title: UiText.Get("选择导出参数"),
+                    Body: UiText.Get("设置目标分辨率、输出格式，以及视频时间轴或渲染延迟。"),
+                    ResolveTarget: () => ControlsCard,
+                    PreferredPlacement: TourPlacementSide.Right),
+            unpackMode
+                ? new(
+                    Id: "unpack-action",
+                    Title: UiText.Get("导出所选素材"),
+                    Body: UiText.Get("开启 TEX 自动转 PNG，一键将勾选的素材无损导出到指定目录。"),
+                    ResolveTarget: () => UnpackActionBar,
+                    PreferredPlacement: TourPlacementSide.Top)
+                : new(
+                    Id: "export-action",
+                    Title: UiText.Get("预览、复制与保存"),
+                    Body: UiText.Get("点击「预览截取」刷新画面，满意后可复制到剪贴板或导出保存。"),
+                    ResolveTarget: () => ExportActionBar,
+                    PreferredPlacement: TourPlacementSide.Top)
+        };
+
+        _tourController.Start(steps);
     }
 
     private void ConfigureWindowChrome()
@@ -164,6 +267,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         PreviewMetaPill.BorderBrush = _cardBorderBrush;
 
         UpdateTitleBarCaptionColors();
+        _tourChrome?.UpdateTheme(ThemeService.Brush("TextPrimaryBrush").Color, ThemeService.Brush("PrimaryBrush"));
         UpdateToggleStyles();
         UpdateUnpackFilterStyles();
     }
@@ -604,7 +708,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
             UpdateSourceResolutionBadge();
             UpdateOutputSizeReadout();
 
-            await CapturePreviewAsync();
+            await CapturePreviewAsync(allowWhenBusy: true);
             _ = BuildVideoFilmstripAsync(videoPath, _videoDurationSeconds);
         }
         finally
@@ -838,6 +942,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         Canvas.SetTop(webView, 0);
 
         _activeWebView = webView;
+        _webViewInitializing = true;
         OffscreenWebHostCanvas.Children.Add(webView);
 
         try
@@ -845,7 +950,14 @@ internal sealed partial class WallpaperHdExportWindow : Window
             var navTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var failedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            await webView.EnsureCoreWebView2Async(env);
+            try
+            {
+                await webView.EnsureCoreWebView2Async(env);
+            }
+            finally
+            {
+                _webViewInitializing = false;
+            }
             ct.ThrowIfCancellationRequested();
 
             var core = webView.CoreWebView2;
@@ -871,6 +983,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
             await Task.WhenAny(navTcs.Task, failedTcs.Task);
             if (failedTcs.Task.IsFaulted) await failedTcs.Task;
             ct.ThrowIfCancellationRequested();
+            if (navTcs.Task.IsCanceled)
+                throw new TimeoutException(UiText.Get("网页加载超时（30 秒），请重试或检查网页壁纸脚本。"));
 
             double remaining = Math.Clamp(delaySeconds, 0, WallpaperHdExporter.MaxIntroDelaySeconds);
             double total = Math.Max(0.1, remaining);
@@ -900,12 +1014,15 @@ internal sealed partial class WallpaperHdExportWindow : Window
         }
         finally
         {
-            DisposeActiveWebView();
+            _webViewInitializing = false;
+            DisposeActiveWebView(force: true);
         }
     }
 
-    private void DisposeActiveWebView()
+    private void DisposeActiveWebView(bool force = false)
     {
+        // Avoid racing EnsureCoreWebView2Async while it is still initializing unless window is closing or RenderWebPreviewPngAsync finally runs.
+        if (_webViewInitializing && !force) return;
         if (_activeWebView is not { } wv) return;
         _activeWebView = null;
         try { OffscreenWebHostCanvas.Children.Remove(wv); } catch { }
@@ -914,30 +1031,48 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     private async void SaveExportButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_source is null || _isBusy || _isClosed) return;
+        if (_source is null || _isBusy || _isCopyingClipboard || _isClosed) return;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
 
         var (outW, outH) = GetTargetDimensions();
         string safeTitle = SanitizeFileName(_wallpaper.Title);
         string suggested = $"{safeTitle}_{outW}x{outH}";
 
-        var picker = new FileSavePicker
-        {
-            SuggestedStartLocation = PickerLocationId.PicturesLibrary,
-            SuggestedFileName = suggested
-        };
-        if (_format == ExportImageFormat.Png)
-            picker.FileTypeChoices.Add("PNG", [".png"]);
-        else if (_format == ExportImageFormat.Jpeg)
-            picker.FileTypeChoices.Add("JPEG", [".jpg"]);
-        else
-            picker.FileTypeChoices.Add("WebP", [".webp"]);
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-
-        StorageFile? file = await picker.PickSaveFileAsync();
-        if (file is null || _isClosed) return;
-
         SetBusy(true, UiText.Get("正在导出图像…"));
+        StorageFile? file;
+        try
+        {
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.PicturesLibrary,
+                SuggestedFileName = suggested
+            };
+            if (_format == ExportImageFormat.Png)
+                picker.FileTypeChoices.Add("PNG", [".png"]);
+            else if (_format == ExportImageFormat.Jpeg)
+                picker.FileTypeChoices.Add("JPEG", [".jpg"]);
+            else
+                picker.FileTypeChoices.Add("WebP", [".webp"]);
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+
+            file = await picker.PickSaveFileAsync();
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            if (!_isClosed)
+            {
+                ExportStatusText.Text = ex.Message;
+                SetBusy(false);
+            }
+            return;
+        }
+
+        if (file is null || _isClosed)
+        {
+            if (!_isClosed) SetBusy(false);
+            return;
+        }
+
         ExportStatusText.Text = string.Empty;
         try
         {
@@ -1003,9 +1138,13 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     private async void CopyClipboardButton_Click(object sender, RoutedEventArgs e)
     {
-        if ((_previewBgra is null && _previewPngBytes is null) || _isBusy || _isClosed) return;
+        if ((_previewBgra is null && _previewPngBytes is null) || _isBusy || _isCopyingClipboard || _isClosed) return;
+        _isCopyingClipboard = true;
+        CopyClipboardButton.IsEnabled = false;
+        InMemoryRandomAccessStream? ras = null;
         try
         {
+            var (outW, outH) = GetTargetDimensions();
             byte[] pngBytes;
             if (_source?.Kind == ExportWallpaperKind.Image && _source.PrimaryFilePath is { Length: > 0 } imgPath)
             {
@@ -1023,14 +1162,14 @@ internal sealed partial class WallpaperHdExportWindow : Window
                     try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
                 }
             }
-            else if (_previewPngBytes is { Length: > 0 } cached)
+            else if (_previewPngBytes is { Length: > 0 } cached
+                && (_previewBgra is null || (_previewBgra.Width == outW && _previewBgra.Height == outH)))
             {
                 pngBytes = cached;
             }
             else
             {
                 var frame = _previewBgra!;
-                var (outW, outH) = GetTargetDimensions();
                 string tmp = Path.Combine(Path.GetTempPath(), $"wa-clip-{Guid.NewGuid():N}.png");
                 try
                 {
@@ -1044,7 +1183,9 @@ internal sealed partial class WallpaperHdExportWindow : Window
                 }
             }
 
-            var ras = new InMemoryRandomAccessStream();
+            if (_isClosed) return;
+
+            ras = new InMemoryRandomAccessStream();
             await ras.WriteAsync(pngBytes.AsBuffer());
             ras.Seek(0);
 
@@ -1053,13 +1194,27 @@ internal sealed partial class WallpaperHdExportWindow : Window
             Clipboard.SetContent(pkg);
             Clipboard.Flush();
 
+            // Retain only the latest clipboard stream and dispose the previous multi-MB stream cleanly (CA2000).
+            var previous = _lastClipboardStream;
+            _lastClipboardStream = ras;
+            ras = null;
+            previous?.Dispose();
+
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             ExportStatusText.Text = UiText.Get("已复制到剪贴板。");
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             if (!_isClosed)
                 ExportStatusText.Text = ex.Message;
+        }
+        finally
+        {
+            ras?.Dispose();
+            _isCopyingClipboard = false;
+            if (!_isClosed)
+                CopyClipboardButton.IsEnabled = !_isBusy && (_previewBgra is not null || _previewPngBytes is not null);
         }
     }
 
@@ -1130,10 +1285,21 @@ internal sealed partial class WallpaperHdExportWindow : Window
     {
         _isClosed = true;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        Root.Loaded -= Root_Loaded;
+        Root.SizeChanged -= Root_SizeChanged;
+
+        _tourController?.Dispose();
+        _tourController = null;
+        _tourChrome?.Dispose();
+        _tourChrome = null;
+
         CancelCapture();
         CancelFilmstrip();
         CancelThumbnailLoads();
-        DisposeActiveWebView();
+        DisposeActiveWebView(force: true);
+
+        try { _lastClipboardStream?.Dispose(); } catch { }
+        _lastClipboardStream = null;
 
         try { _windowCts.Cancel(); } catch { }
         try { _windowCts.Dispose(); } catch { }

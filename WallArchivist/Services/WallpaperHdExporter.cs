@@ -762,6 +762,11 @@ public static class WallpaperHdExporter
                     if (hwnd != 0 && IsWindow(hwnd))
                         PostMessage(hwnd, 0x0010 /* WM_CLOSE */, 0, 0);
                 }
+
+                // If cancelled before Wallpaper Engine finished creating the pop-out window, watch briefly
+                // in the background so a late-arriving pop-out HWND is closed and never leaks GPU/VRAM.
+                if (previewHwnd == 0 && cleanupTargets.Count == 0)
+                    _ = CloseLateScenePreviewWindowAsync(uniqueTitle, beforeHwnds);
             }
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -879,8 +884,8 @@ public static class WallpaperHdExporter
             actualFormat = ExportImageFormat.Png;
             if (fullOut.EndsWith(".webp", StringComparison.OrdinalIgnoreCase))
             {
-                string pngPath = Path.ChangeExtension(fullOut, ".png");
-                File.Move(fullOut, pngPath, overwrite: true);
+                string pngPath = AllocateNonCollidingSiblingPath(Path.ChangeExtension(fullOut, ".png"));
+                File.Move(fullOut, pngPath, overwrite: false);
                 fullOut = pngPath;
             }
         }
@@ -1022,12 +1027,23 @@ public static class WallpaperHdExporter
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            using var killReg = timeout.Token.Register(() => TryKillProcessTree(proc));
 
-            Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync(timeout.Token);
-            Task<string> stderrTask = proc.StandardError.ReadToEndAsync(timeout.Token);
-            await proc.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            string json = await stdoutTask.ConfigureAwait(false);
-            _ = await stderrTask.ConfigureAwait(false);
+            Task<string>? stdoutTask = null;
+            Task<string>? stderrTask = null;
+            string json;
+            try
+            {
+                stdoutTask = proc.StandardOutput.ReadToEndAsync(timeout.Token);
+                stderrTask = proc.StandardError.ReadToEndAsync(timeout.Token);
+                await Task.WhenAll(stdoutTask, stderrTask, proc.WaitForExitAsync(timeout.Token)).ConfigureAwait(false);
+                json = await stdoutTask.ConfigureAwait(false);
+            }
+            finally
+            {
+                TryKillProcessTree(proc);
+                await ObserveAndDrainTasksAsync(stdoutTask, stderrTask).ConfigureAwait(false);
+            }
 
             if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(json))
                 return null;
@@ -1055,6 +1071,11 @@ public static class WallpaperHdExporter
             }
 
             return new VideoProbeInfo(width, height, duration, UsedFfmpeg: true);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            Debug.WriteLine("ffprobe timed out; falling back.");
+            return null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1107,13 +1128,24 @@ public static class WallpaperHdExporter
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(25));
+            using var killReg = timeout.Token.Register(() => TryKillProcessTree(proc));
 
             using var ms = new MemoryStream();
-            Task copyOut = proc.StandardOutput.BaseStream.CopyToAsync(ms, timeout.Token);
-            Task<string> drainErr = proc.StandardError.ReadToEndAsync(timeout.Token);
+            Task? copyOut = null;
+            Task<string>? drainErr = null;
+            try
+            {
+                copyOut = proc.StandardOutput.BaseStream.CopyToAsync(ms, timeout.Token);
+                drainErr = proc.StandardError.ReadToEndAsync(timeout.Token);
 
-            await Task.WhenAll(copyOut, drainErr).ConfigureAwait(false);
-            await proc.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                await Task.WhenAll(copyOut, drainErr, proc.WaitForExitAsync(timeout.Token)).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Always kill orphan ffmpeg.exe and wait for stream readers to settle before disposing ms/proc (fixes CA2025).
+                TryKillProcessTree(proc);
+                await ObserveAndDrainTasksAsync(copyOut, drainErr).ConfigureAwait(false);
+            }
 
             if (proc.ExitCode != 0 || ms.Length < 16)
                 return null;
@@ -1123,10 +1155,84 @@ public static class WallpaperHdExporter
                 ? frame
                 : null;
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            Debug.WriteLine("ffmpeg frame extraction timed out; falling back to MediaComposition.");
+            return null;
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Debug.WriteLine($"ffmpeg frame extraction failed: {ex.Message}");
             return null;
+        }
+    }
+
+    private static string AllocateNonCollidingSiblingPath(string desiredPath)
+    {
+        if (!File.Exists(desiredPath))
+            return desiredPath;
+
+        string dir = Path.GetDirectoryName(desiredPath) ?? "";
+        string stem = Path.GetFileNameWithoutExtension(desiredPath);
+        string ext = Path.GetExtension(desiredPath);
+        for (int i = 1; i < 10_000; i++)
+        {
+            string candidate = Path.Combine(dir, $"{stem}_{i}{ext}");
+            if (!File.Exists(candidate))
+                return candidate;
+        }
+        return Path.Combine(dir, $"{stem}_{Guid.NewGuid():N}{ext}");
+    }
+
+    private static void TryKillProcessTree(Process proc)
+    {
+        try
+        {
+            if (!proc.HasExited)
+                proc.Kill(entireProcessTree: true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            // Process already exited or handle unavailable.
+        }
+    }
+
+    private static async Task ObserveAndDrainTasksAsync(params Task?[] tasks)
+    {
+        for (int i = 0; i < tasks.Length; i++)
+        {
+            var t = tasks[i];
+            if (t is null) continue;
+            try
+            {
+                await t.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Intentionally observed so disposed streams/processes are never raced by an active reader.
+            }
+        }
+    }
+
+    private static async Task CloseLateScenePreviewWindowAsync(string uniqueTitle, nint[] beforeHwnds)
+    {
+        var watch = Stopwatch.StartNew();
+        while (watch.Elapsed < TimeSpan.FromSeconds(3.5))
+        {
+            try
+            {
+                nint direct = FindWindow(ScenePopoutWindowClass, uniqueTitle);
+                if (direct != 0 && !beforeHwnds.Contains(direct) && IsWindow(direct))
+                {
+                    PostMessage(direct, 0x0010 /* WM_CLOSE */, 0, 0);
+                    return;
+                }
+                await Task.Delay(120).ConfigureAwait(false);
+            }
+            catch
+            {
+                return;
+            }
         }
     }
 

@@ -271,6 +271,61 @@ internal static class HdExportChecks
             && decV4Ext.BgraPixels is { Length: 16 }
             && decV4Ext.BgraPixels[0] == 210 && decV4Ext.BgraPixels[1] == 150 && decV4Ext.BgraPixels[2] == 99,
             "TEXB0004 extended mipmap header with conditionJson decodes cleanly");
+
+        // 11. Corrupt LZ4 0xFF length extension throws InvalidDataException (never OverflowException)
+        byte[] badLz4Lit = new byte[1024];
+        badLz4Lit[0] = 0xF0; // literalLen == 15
+        Array.Fill(badLz4Lit, (byte)0xFF, 1, badLz4Lit.Length - 1);
+        bool lz4LitSafe = false;
+        try { TexImageDecoder.DecompressLz4Block(badLz4Lit, new byte[64]); }
+        catch (InvalidDataException) { lz4LitSafe = true; }
+        check(lz4LitSafe, "LZ4 decompressor throws InvalidDataException (never OverflowException) on 0xFF literal extension bomb");
+
+        byte[] badLz4Match = new byte[1024];
+        badLz4Match[0] = 0x1F; // 1 literal, matchLen == 15 + 4
+        badLz4Match[1] = 0x42; // literal byte
+        badLz4Match[2] = 0x01; // offset = 1
+        badLz4Match[3] = 0x00;
+        Array.Fill(badLz4Match, (byte)0xFF, 4, badLz4Match.Length - 4);
+        bool lz4MatchSafe = false;
+        try { TexImageDecoder.DecompressLz4Block(badLz4Match, new byte[64]); }
+        catch (InvalidDataException) { lz4MatchSafe = true; }
+        check(lz4MatchSafe, "LZ4 decompressor throws InvalidDataException (never OverflowException) on 0xFF match extension bomb");
+
+        // 12. Windows reserved DOS device filenames are safely prefixed and extractable
+        check(PkgTexUnpacker.SanitizeOutputBaseName("CON") == "_CON"
+            && PkgTexUnpacker.SanitizeOutputBaseName("aux") == "_aux"
+            && PkgTexUnpacker.SanitizeOutputBaseName("NUL") == "_NUL"
+            && PkgTexUnpacker.SanitizeOutputBaseName("COM1") == "_COM1"
+            && PkgTexUnpacker.SanitizeOutputBaseName("LPT9") == "_LPT9"
+            && PkgTexUnpacker.SanitizeOutputBaseName("prn.backup") == "_prn.backup"
+            && PkgTexUnpacker.SanitizeOutputBaseName("normal_tex") == "normal_tex",
+            "PkgTexUnpacker.SanitizeOutputBaseName prefixes Windows reserved device names cleanly");
+
+        string reservedPkgPath = Path.Combine(root, "reserved_names.pkg");
+        byte[] tinyRgbaTex = BuildSyntheticTex(3, TexPixelFormat.Rgba8888, 2, 2, 2, 2, BuildSolidRgba(2, 2, 10, 20, 30, 255));
+        WriteSyntheticPkg(reservedPkgPath, "PKGV0001",
+        [
+            ("materials/aux.tex", tinyRgbaTex),
+            ("audio/nul.mp3", [0x49, 0x44, 0x33, 0x03]),
+            ("video/movie.tex", texMp4)
+        ]);
+        var reservedPkg = PkgTexUnpacker.InspectPackage(reservedPkgPath);
+        var videoEntry = reservedPkg.Entries.Single(e => e.FileName == "movie.tex");
+        check(videoEntry.Category == PkgEntryCategory.Video
+            && PkgTexUnpacker.DecodeEntryPreviewBgra(reservedPkgPath, videoEntry) is null,
+            "DecodeEntryPreviewBgra skips video .tex entries immediately without allocating full payload");
+
+        string reservedOutDir = Path.Combine(root, "reserved_out");
+        var reservedExtract = PkgTexUnpacker.ExtractEntriesAsync(
+            reservedPkgPath,
+            reservedPkg.Entries.Where(e => e.FileName is "aux.tex" or "nul.mp3").ToList(),
+            reservedOutDir,
+            convertTexToPng: true).GetAwaiter().GetResult();
+        check(reservedExtract.ExtractedCount == 2 && reservedExtract.FailedCount == 0
+            && reservedExtract.OutputFiles.Any(p => Path.GetFileName(p).Equals("_aux.png", StringComparison.OrdinalIgnoreCase))
+            && reservedExtract.OutputFiles.Any(p => Path.GetFileName(p).Equals("_nul.mp3", StringComparison.OrdinalIgnoreCase)),
+            "PKG extraction safely extracts Windows reserved device names (_aux.png, _nul.mp3) without error");
     }
 
     private static void RunResolutionAndTimestampChecks(Action<bool, string> check)

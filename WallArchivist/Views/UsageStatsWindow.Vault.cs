@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -444,7 +445,7 @@ internal sealed partial class UsageStatsWindow
 
     private async Task RunAutoBackupNowAsync(PersonalDataVaultService vault, AppearanceSettings prefs)
     {
-        if (_isVaultBusy) return;
+        if (_isVaultBusy || _isClosed) return;
         _isVaultBusy = true;
         RenderActiveTab(keepScroll: true);
         try
@@ -455,6 +456,7 @@ internal sealed partial class UsageStatsWindow
                 extraBackupFolder: prefs.ExtraBackupFolder,
                 force: true,
                 allowEmptyProfile: false));
+            if (_isClosed) return;
             if (result.Performed)
             {
                 UiSoundService.Shared.Play(UiSoundCue.Confirm);
@@ -469,7 +471,8 @@ internal sealed partial class UsageStatsWindow
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            SetVaultStatus(UiText.Format($"备份失败：{ex.Message}"), isError: true);
+            if (!_isClosed)
+                SetVaultStatus(UiText.Format($"备份失败：{ex.Message}"), isError: true);
         }
         finally
         {
@@ -484,7 +487,9 @@ internal sealed partial class UsageStatsWindow
 
     private async Task ExportMigrationPackageAsync(PersonalDataVaultService vault)
     {
-        if (_isVaultBusy) return;
+        if (_isVaultBusy || _isClosed) return;
+        _isVaultBusy = true;
+        RenderActiveTab(keepScroll: true);
         try
         {
             var picker = new FileSavePicker
@@ -494,81 +499,97 @@ internal sealed partial class UsageStatsWindow
             picker.FileTypeChoices.Add(UiText.Get("WallArchivist 迁移备份包"), [".zip"]);
             InitializeWithWindow.Initialize(picker, _hwnd);
             var file = await picker.PickSaveFileAsync();
-            if (file is null) return;
+            if (file is null || _isClosed) return;
 
-            _isVaultBusy = true;
-            RenderActiveTab(keepScroll: true);
             _options.UsageTracker?.Flush();
             var manifest = await Task.Run(() => vault.ExportBackupPackage(LocalDataPaths.ProfileDirectory, file.Path));
+            if (_isClosed) return;
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             SetVaultStatus(UiText.Format($"已导出迁移包 {file.Name} · {UsageStatsFormatters.FormatManifestCompactSummary(manifest)}"), isError: false);
             _options.NotifyToast?.Invoke(UiText.Get("迁移包导出成功"), file.Name);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
-            SetVaultStatus(UiText.Format($"导出迁移包失败：{ex.Message}"), isError: true);
+            if (!_isClosed)
+                SetVaultStatus(UiText.Format($"导出迁移包失败：{ex.Message}"), isError: true);
         }
         finally
         {
             _isVaultBusy = false;
-            RenderActiveTab(keepScroll: true);
+            if (!_isClosed)
+                RenderActiveTab(keepScroll: true);
         }
     }
 
     private async Task PickAndInspectImportPackageAsync(PersonalDataVaultService vault)
     {
-        if (_isVaultBusy) return;
+        if (_isVaultBusy || _isClosed) return;
+        _isVaultBusy = true;
+        RenderActiveTab(keepScroll: true);
         try
         {
             var picker = new FileOpenPicker();
             picker.FileTypeFilter.Add(".zip");
             InitializeWithWindow.Initialize(picker, _hwnd);
             var file = await picker.PickSingleFileAsync();
-            if (file is null) return;
-            await InspectPackageForPreviewAsync(vault, file.Path);
+            if (file is null || _isClosed) return;
+            await InspectPackageForPreviewCoreAsync(vault, file.Path);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or ArgumentException)
         {
-            SetVaultStatus(UiText.Format($"选择备份包失败：{ex.Message}"), isError: true);
-            RenderActiveTab(keepScroll: true);
+            if (!_isClosed)
+                SetVaultStatus(UiText.Format($"选择备份包失败：{ex.Message}"), isError: true);
+        }
+        finally
+        {
+            _isVaultBusy = false;
+            if (!_isClosed)
+                RenderActiveTab(keepScroll: true);
         }
     }
 
     private async Task InspectPackageForPreviewAsync(PersonalDataVaultService vault, string zipPath)
     {
-        if (_isVaultBusy) return;
+        if (_isVaultBusy || _isClosed) return;
         _isVaultBusy = true;
         try
         {
-            var outcome = await Task.Run(() =>
-            {
-                bool ok = vault.TryInspectBackupPackage(zipPath, out var res, out var err);
-                return (ok, res, err);
-            });
-            if (outcome.ok && outcome.res is not null)
-            {
-                _pendingImport = outcome.res;
-                _pendingImportMode = VaultImportMode.Merge;
-                _vaultMessage = null;
-                UiSoundService.Shared.Play(UiSoundCue.Tap);
-            }
-            else
-            {
-                _pendingImport = null;
-                string inspectErr = outcome.err ?? UiText.Get("未知错误");
-                SetVaultStatus(UiText.Format($"备份包校验失败：{inspectErr}"), isError: true);
-            }
+            await InspectPackageForPreviewCoreAsync(vault, zipPath);
         }
         finally
         {
             _isVaultBusy = false;
-            RenderActiveTab(keepScroll: true);
+            if (!_isClosed)
+                RenderActiveTab(keepScroll: true);
+        }
+    }
+
+    private async Task InspectPackageForPreviewCoreAsync(PersonalDataVaultService vault, string zipPath)
+    {
+        var outcome = await Task.Run(() =>
+        {
+            bool ok = vault.TryInspectBackupPackage(zipPath, out var res, out var err);
+            return (ok, res, err);
+        });
+        if (_isClosed) return;
+        if (outcome.ok && outcome.res is not null)
+        {
+            _pendingImport = outcome.res;
+            _pendingImportMode = VaultImportMode.Merge;
+            _vaultMessage = null;
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+        }
+        else
+        {
+            _pendingImport = null;
+            string inspectErr = outcome.err ?? UiText.Get("未知错误");
+            SetVaultStatus(UiText.Format($"备份包校验失败：{inspectErr}"), isError: true);
         }
     }
 
     private async Task ConfirmImportPackageAsync(PersonalDataVaultService vault, VaultInspectionResult inspection, VaultImportMode mode)
     {
-        if (_isVaultBusy) return;
+        if (_isVaultBusy || _isClosed) return;
         _isVaultBusy = true;
         RenderActiveTab(keepScroll: true);
         try
@@ -589,7 +610,8 @@ internal sealed partial class UsageStatsWindow
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            SetVaultStatus(UiText.Format($"导入失败：{ex.Message}"), isError: true);
+            if (!_isClosed)
+                SetVaultStatus(UiText.Format($"导入失败：{ex.Message}"), isError: true);
         }
         finally
         {
@@ -605,34 +627,57 @@ internal sealed partial class UsageStatsWindow
 
     private async Task PickExternalSyncFolderAsync(PersonalDataVaultService vault)
     {
-        if (_isVaultBusy) return;
+        if (_isVaultBusy || _isClosed) return;
+        _isVaultBusy = true;
+        RenderActiveTab(keepScroll: true);
         try
         {
             var picker = new FolderPicker();
             picker.FileTypeFilter.Add("*");
             InitializeWithWindow.Initialize(picker, _hwnd);
             var folder = await picker.PickSingleFolderAsync();
-            if (folder is null) return;
+            if (folder is null || _isClosed) return;
 
             SaveVaultAppearancePatch(p => p with { ExtraBackupFolder = folder.Path });
-            await SyncExternalFolderNowAsync(vault, folder.Path);
+            await SyncExternalFolderCoreAsync(vault, folder.Path);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or ArgumentException)
         {
-            SetVaultStatus(UiText.Format($"选择同步目录失败：{ex.Message}"), isError: true);
-            RenderActiveTab(keepScroll: true);
+            if (!_isClosed)
+                SetVaultStatus(UiText.Format($"选择同步目录失败：{ex.Message}"), isError: true);
+        }
+        finally
+        {
+            _isVaultBusy = false;
+            if (!_isClosed)
+                RenderActiveTab(keepScroll: true);
         }
     }
 
     private async Task SyncExternalFolderNowAsync(PersonalDataVaultService vault, string folderPath)
     {
-        if (_isVaultBusy) return;
+        if (_isVaultBusy || _isClosed) return;
         _isVaultBusy = true;
         RenderActiveTab(keepScroll: true);
         try
         {
+            await SyncExternalFolderCoreAsync(vault, folderPath);
+        }
+        finally
+        {
+            _isVaultBusy = false;
+            if (!_isClosed)
+                RenderActiveTab(keepScroll: true);
+        }
+    }
+
+    private async Task SyncExternalFolderCoreAsync(PersonalDataVaultService vault, string folderPath)
+    {
+        try
+        {
             _options.UsageTracker?.Flush();
             var result = await Task.Run(() => vault.SyncExternalMirrorNow(folderPath));
+            if (_isClosed) return;
             if (result.ExternalMirrored)
             {
                 UiSoundService.Shared.Play(UiSoundCue.Confirm);
@@ -645,12 +690,8 @@ internal sealed partial class UsageStatsWindow
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            SetVaultStatus(UiText.Format($"同步失败：{ex.Message}"), isError: true);
-        }
-        finally
-        {
-            _isVaultBusy = false;
-            RenderActiveTab(keepScroll: true);
+            if (!_isClosed)
+                SetVaultStatus(UiText.Format($"同步失败：{ex.Message}"), isError: true);
         }
     }
 

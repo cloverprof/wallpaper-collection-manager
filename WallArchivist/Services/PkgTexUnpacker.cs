@@ -115,6 +115,13 @@ public static class PkgTexUnpacker
         ".mp4", ".webm", ".mkv", ".mov", ".avi", ".wmv", ".m4v"
     };
 
+    private static readonly HashSet<string> WindowsReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
     /// <summary>
     /// Locates the primary .pkg or .mpkg package inside a wallpaper's local directory.
     /// </summary>
@@ -302,6 +309,12 @@ public static class PkgTexUnpacker
         ArgumentNullException.ThrowIfNull(entry);
         if (entry.Length <= 0 || entry.Length > MaxTexEntryBytes)
             return null;
+        if (entry.Category == PkgEntryCategory.Video
+            || entry.TexInfo?.IsVideoTexture == true
+            || entry.TexInfo?.EmbeddedFormat == TexContainerFormat.Mp4)
+        {
+            return null;
+        }
 
         int boundedEdge = Math.Clamp(maxEdge, 32, 2048);
 
@@ -335,7 +348,7 @@ public static class PkgTexUnpacker
                 }
             }
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or OverflowException or NotSupportedException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -506,7 +519,7 @@ public static class PkgTexUnpacker
         return new BgraFrame(outW, outH, scaled);
     }
 
-    private static string SanitizeOutputBaseName(string? rawName)
+    internal static string SanitizeOutputBaseName(string? rawName)
     {
         if (string.IsNullOrWhiteSpace(rawName)) return "asset";
         char[] invalid = Path.GetInvalidFileNameChars();
@@ -525,7 +538,16 @@ public static class PkgTexUnpacker
             cleaned = "asset";
         if (cleaned.Length > 120)
             cleaned = cleaned[..120].TrimEnd(' ', '.');
-        return cleaned.Length == 0 ? "asset" : cleaned;
+        if (cleaned.Length == 0)
+            return "asset";
+
+        // Guard Windows reserved DOS device names (e.g. CON, PRN, AUX, NUL, COM1..9, LPT1..9, including "CON.foo")
+        int dotIdx = cleaned.IndexOf('.');
+        string stem = (dotIdx >= 0 ? cleaned[..dotIdx] : cleaned).TrimEnd(' ');
+        if (WindowsReservedDeviceNames.Contains(stem))
+            cleaned = "_" + cleaned;
+
+        return cleaned;
     }
 
     private static string SanitizeExtension(string? rawExt)
@@ -814,6 +836,7 @@ public static class TexImageDecoder
 
             // 1. Literals
             int literalLen = token >> 4;
+            int maxAllowedLiteral = Math.Min(srcLen - srcPos, dstLen - dstPos);
             if (literalLen == 15)
             {
                 byte extra;
@@ -822,7 +845,9 @@ public static class TexImageDecoder
                     if (srcPos >= srcLen)
                         throw new InvalidDataException("Truncated LZ4 literal length.");
                     extra = compressed[srcPos++];
-                    literalLen = checked(literalLen + extra);
+                    if (extra > maxAllowedLiteral - literalLen)
+                        throw new InvalidDataException("LZ4 literal length exceeds buffer bounds.");
+                    literalLen += extra;
                 } while (extra == 255);
             }
 
@@ -851,6 +876,7 @@ public static class TexImageDecoder
 
             // 3. Match length
             int matchLen = (token & 0x0F) + 4;
+            int maxAllowedMatch = dstLen - dstPos;
             if ((token & 0x0F) == 15)
             {
                 byte extra;
@@ -859,11 +885,13 @@ public static class TexImageDecoder
                     if (srcPos >= srcLen)
                         throw new InvalidDataException("Truncated LZ4 match length.");
                     extra = compressed[srcPos++];
-                    matchLen = checked(matchLen + extra);
+                    if (extra > maxAllowedMatch - matchLen)
+                        throw new InvalidDataException("LZ4 match length exceeds destination buffer.");
+                    matchLen += extra;
                 } while (extra == 255);
             }
 
-            if (matchLen > dstLen - dstPos)
+            if (matchLen > maxAllowedMatch)
                 throw new InvalidDataException("LZ4 match length exceeds destination buffer.");
 
             int matchSrc = dstPos - offset;

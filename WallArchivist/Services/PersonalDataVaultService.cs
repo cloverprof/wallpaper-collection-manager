@@ -342,53 +342,93 @@ public sealed class PersonalDataVaultService : IDisposable
         int filesWritten = 0;
         int filesMerged = 0;
 
-        if (mode == VaultImportMode.Replace)
+        try
         {
-            var importedSet = new HashSet<string>(verifiedPayloads.Keys, StringComparer.OrdinalIgnoreCase);
+            if (mode == VaultImportMode.Replace)
+            {
+                var importedSet = new HashSet<string>(verifiedPayloads.Keys, StringComparer.OrdinalIgnoreCase);
 
-            foreach (var (relPath, bytes) in verifiedPayloads)
+                foreach (var (relPath, bytes) in verifiedPayloads)
+                {
+                    string destPath = ResolveSafeTargetPath(targetProfile, relPath);
+                    WriteAtomicBytes(destPath, bytes, keepBackup: true);
+                    filesWritten++;
+                }
+
+                // Clear stale curated files that were not present in the replacement backup
+                foreach (string curated in CuratedRelativeFiles)
+                {
+                    if (importedSet.Contains(curated)) continue;
+                    string stalePath = ResolveSafeTargetPath(targetProfile, curated);
+                    if (File.Exists(stalePath))
+                    {
+                        try { File.Delete(stalePath); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            Debug.WriteLine($"Could not remove stale file {stalePath} during replace: {ex.Message}");
+                        }
+                    }
+                }
+            }
+            else
+            {
+                // Smart Cross-PC Merge mode
+                foreach (var (relPath, importedBytes) in verifiedPayloads)
+                {
+                    string destPath = ResolveSafeTargetPath(targetProfile, relPath);
+                    if (!File.Exists(destPath))
+                    {
+                        WriteAtomicBytes(destPath, importedBytes, keepBackup: false);
+                        filesWritten++;
+                        continue;
+                    }
+
+                    byte[] localBytes = ReadBoundedBytes(destPath, MaxSinglePayloadFileBytes);
+                    byte[] mergedBytes = MergeSinglePayloadFile(relPath, localBytes, importedBytes);
+                    WriteAtomicBytes(destPath, mergedBytes, keepBackup: true);
+                    filesMerged++;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            TryRestoreFromRollbackArchive(rollbackPath, targetProfile);
+            throw;
+        }
+
+        return new VaultImportResult(rollbackPath, mode, filesWritten, filesMerged, manifest);
+    }
+
+    private void TryRestoreFromRollbackArchive(string rollbackZipPath, string targetProfile)
+    {
+        try
+        {
+            var (_, _, rollbackPayloads) = ReadAndVerifyPackage(rollbackZipPath);
+            var restoredSet = new HashSet<string>(rollbackPayloads.Keys, StringComparer.OrdinalIgnoreCase);
+            foreach (var (relPath, bytes) in rollbackPayloads)
             {
                 string destPath = ResolveSafeTargetPath(targetProfile, relPath);
-                WriteAtomicBytes(destPath, bytes, keepBackup: true);
-                filesWritten++;
+                WriteAtomicBytes(destPath, bytes, keepBackup: false);
             }
 
-            // Clear stale curated files that were not present in the replacement backup
             foreach (string curated in CuratedRelativeFiles)
             {
-                if (importedSet.Contains(curated)) continue;
-                string stalePath = ResolveSafeTargetPath(targetProfile, curated);
-                if (File.Exists(stalePath))
+                if (restoredSet.Contains(curated)) continue;
+                string extraPath = ResolveSafeTargetPath(targetProfile, curated);
+                if (File.Exists(extraPath))
                 {
-                    try { File.Delete(stalePath); }
+                    try { File.Delete(extraPath); }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        Debug.WriteLine($"Could not remove stale file {stalePath} during replace: {ex.Message}");
+                        Debug.WriteLine($"Rollback cleanup warning for {extraPath}: {ex.Message}");
                     }
                 }
             }
         }
-        else
+        catch (Exception rollbackEx) when (rollbackEx is not OutOfMemoryException)
         {
-            // Smart Cross-PC Merge mode
-            foreach (var (relPath, importedBytes) in verifiedPayloads)
-            {
-                string destPath = ResolveSafeTargetPath(targetProfile, relPath);
-                if (!File.Exists(destPath))
-                {
-                    WriteAtomicBytes(destPath, importedBytes, keepBackup: false);
-                    filesWritten++;
-                    continue;
-                }
-
-                byte[] localBytes = ReadBoundedBytes(destPath, MaxSinglePayloadFileBytes);
-                byte[] mergedBytes = MergeSinglePayloadFile(relPath, localBytes, importedBytes);
-                WriteAtomicBytes(destPath, mergedBytes, keepBackup: true);
-                filesMerged++;
-            }
+            Debug.WriteLine($"Automatic vault rollback from {rollbackZipPath} failed: {rollbackEx.Message}");
         }
-
-        return new VaultImportResult(rollbackPath, mode, filesWritten, filesMerged, manifest);
     }
 
     internal void RequestDebouncedAutoBackup(bool enabled, string? extraBackupFolder, int debounceMs = 15_000)
@@ -677,8 +717,8 @@ public sealed class PersonalDataVaultService : IDisposable
         {
             ValidateZipEntryPath(entry.FullName);
 
-            // Ignore benign explicit directory entries (e.g. "payload/" or "payload/Review/")
-            if (entry.FullName.EndsWith('/'))
+            // Ignore benign explicit directory entries (e.g. "payload/" or "payload\" or "payload/Review/")
+            if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
                 continue;
 
             if (StringComparer.OrdinalIgnoreCase.Equals(entry.FullName, ManifestFileName))
@@ -832,7 +872,9 @@ public sealed class PersonalDataVaultService : IDisposable
                 "wallpaper-config.json" => MergeWallpaperConfig(localBytes, importedBytes),
                 "wallpaper-fx.json" => WallpaperFxStore.MergeJsonBytes(localBytes, importedBytes),
                 "favorites.json" or "groups.json" or "playlists.json" => MergeStringArrayJson(localBytes, importedBytes),
-                "metadata.json" or "categories.json" or "classification.history.json" or "classification.workshop.json" =>
+                "playlist_contents.json" => MergePlaylistContentsJson(localBytes, importedBytes),
+                "classification.workshop.json" => MergeWorkshopCacheJson(localBytes, importedBytes),
+                "metadata.json" or "categories.json" or "classification.history.json" =>
                     MergeJsonObjectUnion(localBytes, importedBytes),
                 "appearance.json" => MergeAppearanceJson(localBytes, importedBytes),
                 "session-state.json" => MergeSessionStateJson(localBytes, importedBytes),
@@ -938,6 +980,73 @@ public sealed class PersonalDataVaultService : IDisposable
 
                 remaining.RemoveAt(i);
                 progress = true;
+            }
+        }
+
+        // Reparent any remaining orphaned subtrees whose parent folder no longer exists to root so nothing is silently dropped.
+        if (remaining.Count > 0)
+        {
+            var remainingIds = remaining.Select(f => f.Id).ToHashSet();
+            for (int i = 0; i < remaining.Count; i++)
+            {
+                var orphan = remaining[i];
+                if (orphan.ParentId is { } pid && !byId.ContainsKey(pid) && !remainingIds.Contains(pid))
+                    remaining[i] = orphan with { ParentId = null };
+            }
+
+            progress = true;
+            while (remaining.Count > 0 && progress)
+            {
+                progress = false;
+                for (int i = remaining.Count - 1; i >= 0; i--)
+                {
+                    var imp = remaining[i];
+                    Guid? mappedParent = imp.ParentId is { } pid
+                        ? (idRemap.TryGetValue(pid, out var rp) ? rp : pid)
+                        : null;
+                    if (mappedParent is { } parent && !byId.ContainsKey(parent))
+                        continue;
+
+                    if (byId.TryGetValue(imp.Id, out var existingById))
+                    {
+                        byId[imp.Id] = existingById with { Wallpapers = UnionSetItems(existingById.Wallpapers, imp.Wallpapers) };
+                        idRemap[imp.Id] = imp.Id;
+                    }
+                    else if (byParentAndName.TryGetValue((mappedParent, imp.Name.Trim()), out var siblingId)
+                        && byId.TryGetValue(siblingId, out var existingSibling))
+                    {
+                        byId[siblingId] = existingSibling with { Wallpapers = UnionSetItems(existingSibling.Wallpapers, imp.Wallpapers) };
+                        idRemap[imp.Id] = siblingId;
+                    }
+                    else
+                    {
+                        var added = imp with
+                        {
+                            ParentId = mappedParent,
+                            Name = imp.Name.Trim(),
+                            Wallpapers = UnionSetItems([], imp.Wallpapers)
+                        };
+                        byId[added.Id] = added;
+                        byParentAndName[(added.ParentId, added.Name)] = added.Id;
+                        idRemap[imp.Id] = added.Id;
+                    }
+
+                    remaining.RemoveAt(i);
+                    progress = true;
+                }
+            }
+
+            // Final break for cyclic references if any malformed backup contained a parent cycle.
+            foreach (var cyclic in remaining)
+            {
+                if (byId.ContainsKey(cyclic.Id)) continue;
+                var detached = cyclic with
+                {
+                    ParentId = null,
+                    Name = cyclic.Name.Trim(),
+                    Wallpapers = UnionSetItems([], cyclic.Wallpapers)
+                };
+                byId[detached.Id] = detached;
             }
         }
 
@@ -1155,7 +1264,89 @@ public sealed class PersonalDataVaultService : IDisposable
         var node = TryGetPropertyNode(parent, targetName);
         if (node is null) return null;
         try { return node.GetValue<string>(); }
-        catch { return null; }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or JsonException) { return null; }
+    }
+
+    private static byte[] MergePlaylistContentsJson(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonNode.Parse(localBytes) as JsonObject;
+        var imported = JsonNode.Parse(importedBytes) as JsonObject;
+        if (local is null) return importedBytes;
+        if (imported is null) return localBytes;
+
+        foreach (var (playlistName, impNode) in imported)
+        {
+            if (string.IsNullOrWhiteSpace(playlistName) || impNode is not JsonArray impItems)
+                continue;
+
+            string? existingKey = local.Select(kv => kv.Key)
+                .FirstOrDefault(k => StringComparer.OrdinalIgnoreCase.Equals(k, playlistName));
+
+            if (existingKey is null || local[existingKey] is not JsonArray locItems)
+            {
+                local[playlistName] = impItems.DeepClone();
+                continue;
+            }
+
+            var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in locItems)
+            {
+                if (TryGetPlaylistEntryCanonicalKey(item) is { Length: > 0 } k)
+                    seenKeys.Add(k);
+            }
+
+            foreach (var item in impItems)
+            {
+                if (item is null) continue;
+                string? k = TryGetPlaylistEntryCanonicalKey(item);
+                if (k is null || seenKeys.Add(k))
+                    locItems.Add(item.DeepClone());
+            }
+        }
+
+        return Encoding.UTF8.GetBytes(local.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static string? TryGetPlaylistEntryCanonicalKey(JsonNode? node)
+    {
+        if (node is not JsonObject obj) return null;
+        string? workshopId = TryGetStringProperty(obj, "WorkshopId");
+        if (!string.IsNullOrWhiteSpace(workshopId))
+            return WallpaperUsageKey.Normalize($"workshop:{workshopId.Trim()}") ?? $"workshop:{workshopId.Trim()}";
+
+        string? projectPath = TryGetStringProperty(obj, "ProjectJsonPath");
+        if (!string.IsNullOrWhiteSpace(projectPath))
+            return WallpaperUsageKey.Normalize(projectPath) ?? projectPath.Trim();
+
+        string? title = TryGetStringProperty(obj, "Title");
+        return string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+    }
+
+    private static byte[] MergeWorkshopCacheJson(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonSerializer.Deserialize<WorkshopCache>(localBytes, ClassificationRules.JsonOptions);
+        var imported = JsonSerializer.Deserialize<WorkshopCache>(importedBytes, ClassificationRules.JsonOptions);
+        if (local is null) return importedBytes;
+        if (imported is null) return localBytes;
+
+        var mergedItems = new Dictionary<string, WorkshopItemMetadata>(local.Items ?? [], StringComparer.Ordinal);
+        foreach (var (id, impMeta) in imported.Items ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(id) || impMeta is null) continue;
+            if (!mergedItems.TryGetValue(id, out var locMeta) || locMeta is null || impMeta.CheckedAt > locMeta.CheckedAt)
+                mergedItems[id] = impMeta;
+        }
+
+        var mergedNames = new Dictionary<string, string>(local.Names ?? [], StringComparer.Ordinal);
+        foreach (var (authorId, name) in imported.Names ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(authorId) || string.IsNullOrWhiteSpace(name)) continue;
+            if (!mergedNames.TryGetValue(authorId, out var existing) || string.IsNullOrWhiteSpace(existing))
+                mergedNames[authorId] = name;
+        }
+
+        var merged = new WorkshopCache { Items = mergedItems, Names = mergedNames };
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
     }
 
     private static byte[] MergeStringArrayJson(byte[] localBytes, byte[] importedBytes)
@@ -1220,7 +1411,7 @@ public sealed class PersonalDataVaultService : IDisposable
             if (DateTimeOffset.TryParse(node.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
                 return dto;
         }
-        catch { }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or JsonException) { }
         return DateTimeOffset.MinValue;
     }
 

@@ -253,7 +253,8 @@ internal static class AppUpdateService
         var last = ReadLastSilentCheckUtc(profileDirectory);
         if (last is null) return true;
         var now = nowUtc ?? DateTimeOffset.UtcNow;
-        return now - last.Value >= SilentCheckInterval;
+        var elapsed = now - last.Value;
+        return elapsed < TimeSpan.Zero || elapsed >= SilentCheckInterval;
     }
 
     internal static void RecordSilentCheckAttempt(string profileDirectory, DateTimeOffset? nowUtc = null)
@@ -605,11 +606,9 @@ internal static class AppUpdateService
         Directory.CreateDirectory(backupDir);
 
         // 1. Back up current App binaries (excluding protected data directories and prior update backups)
-        foreach (string srcFile in Directory.EnumerateFiles(targetAppDir, "*", SearchOption.AllDirectories))
+        foreach (string srcFile in EnumerateUnprotectedFiles(targetAppDir))
         {
             string rel = Path.GetRelativePath(targetAppDir, srcFile);
-            if (IsProtectedOrBackupSubtree(rel)) continue;
-
             string backupDest = Path.Combine(backupDir, rel);
             string? backupParent = Path.GetDirectoryName(backupDest);
             if (!string.IsNullOrEmpty(backupParent)) Directory.CreateDirectory(backupParent);
@@ -617,19 +616,61 @@ internal static class AppUpdateService
         }
 
         // 2. Copy payload files while preserving existing protected files & never touching Library/Backups/AutoBackup
-        foreach (string payloadFile in Directory.EnumerateFiles(payloadDir, "*", SearchOption.AllDirectories))
+        try
         {
-            string rel = Path.GetRelativePath(payloadDir, payloadFile);
-            string destPath = Path.Combine(targetAppDir, rel);
+            foreach (string payloadFile in EnumerateUnprotectedFiles(payloadDir))
+            {
+                string rel = Path.GetRelativePath(payloadDir, payloadFile);
+                string destPath = Path.Combine(targetAppDir, rel);
 
-            if (ShouldPreserveRelativePath(rel) && File.Exists(destPath))
-                continue;
-            if (IsProtectedOrBackupSubtree(rel))
+                if (ShouldPreserveRelativePath(rel) && File.Exists(destPath))
+                    continue;
+
+                string? destParent = Path.GetDirectoryName(destPath);
+                if (!string.IsNullOrEmpty(destParent)) Directory.CreateDirectory(destParent);
+                File.Copy(payloadFile, destPath, overwrite: true);
+            }
+        }
+        catch
+        {
+            // Best-effort rollback from backupDir so targetAppDir is never left half-overwritten
+            try
+            {
+                foreach (string backupFile in Directory.EnumerateFiles(backupDir, "*", SearchOption.AllDirectories))
+                {
+                    string rel = Path.GetRelativePath(backupDir, backupFile);
+                    if (IsProtectedOrBackupSubtree(rel)) continue;
+                    string destPath = Path.Combine(targetAppDir, rel);
+                    string? destParent = Path.GetDirectoryName(destPath);
+                    if (!string.IsNullOrEmpty(destParent)) Directory.CreateDirectory(destParent);
+                    File.Copy(backupFile, destPath, overwrite: true);
+                }
+            }
+            catch (Exception rollbackEx) when (rollbackEx is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"ApplyStagedPayload rollback warning: {rollbackEx.Message}");
+            }
+            throw;
+        }
+    }
+
+    private static IEnumerable<string> EnumerateUnprotectedFiles(string rootDir)
+    {
+        foreach (string file in Directory.EnumerateFiles(rootDir, "*", SearchOption.TopDirectoryOnly))
+        {
+            string rel = Path.GetRelativePath(rootDir, file);
+            if (!IsProtectedOrBackupSubtree(rel))
+                yield return file;
+        }
+
+        foreach (string subDir in Directory.EnumerateDirectories(rootDir, "*", SearchOption.TopDirectoryOnly))
+        {
+            string relDir = Path.GetRelativePath(rootDir, subDir);
+            if (IsProtectedOrBackupSubtree(relDir))
                 continue;
 
-            string? destParent = Path.GetDirectoryName(destPath);
-            if (!string.IsNullOrEmpty(destParent)) Directory.CreateDirectory(destParent);
-            File.Copy(payloadFile, destPath, overwrite: true);
+            foreach (string file in Directory.EnumerateFiles(subDir, "*", SearchOption.AllDirectories))
+                yield return file;
         }
     }
 
@@ -755,12 +796,37 @@ $RelaunchArgs = {{argsArrayLiteral}}
 $PreservedFiles = {{preservedLiteral}}
 $ProtectedDirs = {{protectedDirsLiteral}}
 
-# 1. Wait for current WallArchivist process to exit cleanly (up to 30 seconds)
+# 1. Wait for current WallArchivist process to exit cleanly AND release exe lock (up to 30 seconds)
+$exePath = Join-Path $TargetDir 'WallArchivist.exe'
+function Test-IsExeUnlocked([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return $true }
+    try {
+        $fs = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $fs.Close()
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 $deadline = [DateTime]::UtcNow.AddSeconds(30)
+$readyToSwap = $false
 while ([DateTime]::UtcNow -lt $deadline) {
     $proc = Get-Process -Id $CurrentPid -ErrorAction SilentlyContinue
-    if (-not $proc) { break }
+    if ((-not $proc) -and (Test-IsExeUnlocked $exePath)) {
+        $readyToSwap = $true
+        break
+    }
     Start-Sleep -Milliseconds 250
+}
+
+# Abort safely if the app is still alive or exe remains locked after timeout (NEVER partially overwrite)
+if (-not $readyToSwap) {
+    try {
+        $logPath = Join-Path $WorkDir 'update-abort.log'
+        "Aborted update: process $CurrentPid still running or $exePath remained locked after 30s timeout." | Set-Content -LiteralPath $logPath -Encoding UTF8
+    } catch { }
+    exit 1
 }
 
 function Test-IsProtectedPath([string]$relPath) {
@@ -786,9 +852,42 @@ function Test-IsPreservedFile([string]$relPath) {
     return $false
 }
 
-# 2. Backup existing App binaries to sibling Backup-before-update-<timestamp> (NEVER copying Library)
+function Start-WallArchivistRelaunch {
+    if (Test-Path -LiteralPath $exePath) {
+        if ($RelaunchArgs.Count -gt 0) {
+            $quotedArgs = foreach ($arg in $RelaunchArgs) {
+                if ($arg -match '[\s"]') {
+                    '"' + ($arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+                } else {
+                    $arg
+                }
+            }
+            Start-Process -FilePath $exePath -ArgumentList ($quotedArgs -join ' ') -WorkingDirectory $TargetDir
+        } else {
+            Start-Process -FilePath $exePath -WorkingDirectory $TargetDir
+        }
+    }
+}
+
+function Get-UnprotectedFiles([string]$rootDir) {
+    $result = New-Object System.Collections.Generic.List[System.IO.FileInfo]
+    foreach ($topFile in (Get-ChildItem -LiteralPath $rootDir -File -ErrorAction SilentlyContinue)) {
+        $rel = $topFile.FullName.Substring($rootDir.Length).TrimStart('\', '/')
+        if (-not (Test-IsProtectedPath $rel)) { $result.Add($topFile) }
+    }
+    foreach ($topDir in (Get-ChildItem -LiteralPath $rootDir -Directory -ErrorAction SilentlyContinue)) {
+        $relDir = $topDir.FullName.Substring($rootDir.Length).TrimStart('\', '/')
+        if (Test-IsProtectedPath $relDir) { continue }
+        foreach ($nested in (Get-ChildItem -LiteralPath $topDir.FullName -Recurse -File -ErrorAction SilentlyContinue)) {
+            $result.Add($nested)
+        }
+    }
+    return $result
+}
+
+# 2. Backup existing App binaries to sibling Backup-before-update-<timestamp> (pruning Library/Backups/AutoBackup up front)
 New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
-$existingFiles = Get-ChildItem -LiteralPath $TargetDir -Recurse -File -ErrorAction SilentlyContinue
+$existingFiles = Get-UnprotectedFiles $TargetDir
 foreach ($file in $existingFiles) {
     $rel = $file.FullName.Substring($TargetDir.Length).TrimStart('\', '/')
     if (Test-IsProtectedPath $rel) { continue }
@@ -800,36 +899,45 @@ foreach ($file in $existingFiles) {
     Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
 }
 
-# 3. Copy new payload files into TargetDir while preserving wall_glass.dll / profile / recovery and NEVER touching Library
-$payloadFiles = Get-ChildItem -LiteralPath $PayloadDir -Recurse -File
-foreach ($file in $payloadFiles) {
-    $rel = $file.FullName.Substring($PayloadDir.Length).TrimStart('\', '/')
-    if (Test-IsProtectedPath $rel) { continue }
-    $dest = Join-Path $TargetDir $rel
-    if ((Test-IsPreservedFile $rel) -and (Test-Path -LiteralPath $dest)) { continue }
-    $destParent = Split-Path -Parent $dest
-    if ($destParent -and -not (Test-Path -LiteralPath $destParent)) {
-        New-Item -ItemType Directory -Force -Path $destParent | Out-Null
+# 3. Copy new payload files into TargetDir with automatic rollback from $BackupDir on any copy failure
+try {
+    $payloadFiles = Get-UnprotectedFiles $PayloadDir
+    foreach ($file in $payloadFiles) {
+        $rel = $file.FullName.Substring($PayloadDir.Length).TrimStart('\', '/')
+        if (Test-IsProtectedPath $rel) { continue }
+        $dest = Join-Path $TargetDir $rel
+        if ((Test-IsPreservedFile $rel) -and (Test-Path -LiteralPath $dest)) { continue }
+        $destParent = Split-Path -Parent $dest
+        if ($destParent -and -not (Test-Path -LiteralPath $destParent)) {
+            New-Item -ItemType Directory -Force -Path $destParent | Out-Null
+        }
+        Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
     }
-    Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
+} catch {
+    $errMsg = $_.Exception.Message
+    try {
+        $logPath = Join-Path $WorkDir 'update-rollback.log'
+        "Update copy failed ($errMsg); rolling back from $BackupDir" | Set-Content -LiteralPath $logPath -Encoding UTF8
+    } catch { }
+    try {
+        $backupFiles = Get-ChildItem -LiteralPath $BackupDir -Recurse -File -ErrorAction SilentlyContinue
+        foreach ($bf in $backupFiles) {
+            $rel = $bf.FullName.Substring($BackupDir.Length).TrimStart('\', '/')
+            if (Test-IsProtectedPath $rel) { continue }
+            $restoreDest = Join-Path $TargetDir $rel
+            $restoreParent = Split-Path -Parent $restoreDest
+            if ($restoreParent -and -not (Test-Path -LiteralPath $restoreParent)) {
+                New-Item -ItemType Directory -Force -Path $restoreParent | Out-Null
+            }
+            try { Copy-Item -LiteralPath $bf.FullName -Destination $restoreDest -Force } catch { }
+        }
+    } catch { }
+    try { Start-WallArchivistRelaunch } catch { }
+    exit 1
 }
 
 # 4. Relaunch WallArchivist.exe with original arguments (preserve spaces & quotes in Win32 command line)
-$exePath = Join-Path $TargetDir 'WallArchivist.exe'
-if (Test-Path -LiteralPath $exePath) {
-    if ($RelaunchArgs.Count -gt 0) {
-        $quotedArgs = foreach ($arg in $RelaunchArgs) {
-            if ($arg -match '[\s"]') {
-                '"' + ($arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
-            } else {
-                $arg
-            }
-        }
-        Start-Process -FilePath $exePath -ArgumentList ($quotedArgs -join ' ') -WorkingDirectory $TargetDir
-    } else {
-        Start-Process -FilePath $exePath -WorkingDirectory $TargetDir
-    }
-}
+Start-WallArchivistRelaunch
 
 # 5. Best-effort cleanup of temp staging folder (backup directory stays intact)
 try {

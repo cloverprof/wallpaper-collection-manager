@@ -45,16 +45,24 @@
             <Canvas x:Name="OffscreenWebHostCanvas" />
         </Border>
 
-        <!-- Custom Title Bar (drag region) -->
-        <Grid x:Name="TitleBarArea" Grid.Row="0" Height="44" Padding="18,0,150,0" Background="Transparent">
-            <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE896;" FontSize="14.5" Foreground="{StaticResource PrimaryBrush}" />
-                <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
-                           VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
-                <TextBlock x:Name="HeaderWallpaperTitle" FontSize="12.5" MaxWidth="360"
-                           TextTrimming="CharacterEllipsis" Opacity="0.82"
-                           VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-            </StackPanel>
+        <!-- Custom Title Bar (left drag region + right non-drag tour entry strip outside caption buttons) -->
+        <Grid Grid.Row="0" Height="44" Background="Transparent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="TitleBarArea" Grid.Column="0" Height="44" Padding="18,0,8,0" Background="Transparent">
+                <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE896;" FontSize="14.5" Foreground="{StaticResource PrimaryBrush}" />
+                    <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
+                    <TextBlock x:Name="HeaderWallpaperTitle" FontSize="12.5" MaxWidth="360"
+                               TextTrimming="CharacterEllipsis" Opacity="0.82"
+                               VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+            <Border x:Name="TourChromeHost" Grid.Column="1" Margin="0,0,148,0"
+                    VerticalAlignment="Center" HorizontalAlignment="Right" />
         </Grid>
 
         <!-- Tab Switcher + Wallpaper Summary Strip -->
