@@ -193,8 +193,10 @@ namespace WallArchivist.ViewModels
             {
                 var loaded = checkNewSubscriptions ? _wallpapers.Where(wallpaper => wallpaper.ProjectJsonPath is not null)
                     .ToDictionary(wallpaper => wallpaper.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase) : null;
-                var (libraryPaths, foundLibrary, allWallpapers) = await Task.Run(() =>
+                bool loadStatsCache = !_workshopStatsCacheLoaded;
+                var (libraryPaths, foundLibrary, allWallpapers, cachedStats) = await Task.Run(() =>
                 {
+                    var statsFromDisk = loadStatsCache ? WorkshopSubscriptions.ReadStatsCache(LocalDataPaths.ProfileDirectory) : null;
                     var libraries = _steamLibraryService.GetAllSteamLibraryPaths();
                     bool found = false;
                     var scanned = new List<WallpaperInfo>();
@@ -220,8 +222,15 @@ namespace WallArchivist.ViewModels
                         scanCache.Prune(active);
                         scanCache.SaveIfDirty();
                     }
-                    return (libraries, found, scanned);
+                    return (libraries, found, scanned, statsFromDisk);
                 });
+
+                if (cachedStats is not null)
+                {
+                    _workshopStatsCacheLoaded = true;
+                    if (_workshopStats.Count == 0 && cachedStats.Count > 0)
+                        _workshopStats = cachedStats;
+                }
 
                 if (!foundLibrary)
                 {
@@ -571,35 +580,7 @@ namespace WallArchivist.ViewModels
 
         private void FilterWallpapers(bool forceNotify = false)
         {
-            List<WallpaperInfo> next;
-            if (GeneralSceneryOnly)
-            {
-                next = FilterByClassification(_wallpapers.Where(MatchesGeneralScenery).ToList(), useFolderFilters: false);
-            }
-            else
-            {
-                var filtered = _wallpapers;
-
-                // Filter by category
-                if (SelectedCategory == "Favorites")
-                {
-                    filtered = filtered.Where(w => w.IsFavorite).ToList();
-                }
-                else if (SelectedCategory != "All")
-                {
-                    filtered = filtered.Where(w => w.Category == SelectedCategory).ToList();
-                }
-
-                if (WorkshopFavoriteFilter is { } favorites)
-                    filtered = filtered.Where(w => favorites.Contains(WorkshopSubscriptions.IdOf(w))).ToList();
-
-                if (AgeRatings != WallpaperRatingFilter.All)
-                    filtered = filtered.Where(MatchesContentRating).ToList();
-
-                // Filter by search text
-                next = FilterByClassification(filtered);
-            }
-
+            var next = FilterWallpapersSinglePass();
             bool sameRef = ReferenceEquals(_filteredWallpapers, next);
             Wallpapers = next;
             if (sameRef && forceNotify)

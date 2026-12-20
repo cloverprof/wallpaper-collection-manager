@@ -53,12 +53,15 @@ internal sealed class LocalFaceDetector : IDisposable
 
     internal LocalFaceDetector(string? modelsDirectory = null, TimeSpan? idleTimeout = null)
     {
+        int threads = Math.Clamp(Environment.ProcessorCount / 4, 1, 2);
         _animeSession = new LazyOnnxSession(
             LocalVisionModels.ResolvePath(LocalVisionModels.AnimeFaceModelFile, modelsDirectory),
-            idleTimeout);
+            idleTimeout,
+            intraOpThreads: threads);
         _yunetSession = new LazyOnnxSession(
             LocalVisionModels.ResolvePath(LocalVisionModels.HumanFaceModelFile, modelsDirectory),
-            idleTimeout);
+            idleTimeout,
+            intraOpThreads: threads);
     }
 
     internal bool HasAnyModel => _animeSession.ModelExists || _yunetSession.ModelExists;

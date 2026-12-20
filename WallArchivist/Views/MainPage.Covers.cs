@@ -25,7 +25,7 @@ public sealed partial class MainPage
         tile.PointerExited -= ExitTile;
         if (args.InRecycleQueue || args.Item is not WallpaperGalleryEntry entry)
         {
-            if (tile.ContentTemplateRoot is WallpaperItem recycled) recycled.CancelPendingPreview();
+            if (tile.ContentTemplateRoot is WallpaperItem recycled) recycled.ClearDisplayedImages();
             ToolTipService.SetToolTip(tile, null);
             return;
         }
@@ -46,6 +46,8 @@ public sealed partial class MainPage
             });
         tile.PointerEntered += EnterTile;
         tile.PointerExited += ExitTile;
+        if (tile.ContentTemplateRoot is WallpaperItem card && ReferenceEquals(card.Entry, entry) && !card.HasDisplayedCover)
+            card.RefreshPreview();
     }
 
     private static void EnterTile(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)

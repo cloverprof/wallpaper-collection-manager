@@ -895,8 +895,8 @@ internal static class CommunityClassification
         {
             try
             {
-                var prev = JsonSerializer.Deserialize<CommunityPackManifest>(
-                    File.ReadAllText(manifestPath, Encoding.UTF8), ClassificationRules.JsonOptions);
+                using var manifestStream = new FileStream(manifestPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                var prev = JsonSerializer.Deserialize<CommunityPackManifest>(manifestStream, ClassificationRules.JsonOptions);
                 if (prev is not null) existingRevision = prev.Revision;
             }
             catch (Exception ex) when (ex is IOException or JsonException)

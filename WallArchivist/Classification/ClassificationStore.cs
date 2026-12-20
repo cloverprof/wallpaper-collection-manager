@@ -164,7 +164,10 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
         try
         {
             if (File.Exists(_authorPath))
-                return JsonSerializer.Deserialize<WorkshopCache>(File.ReadAllText(_authorPath), ClassificationRules.JsonOptions) ?? new();
+            {
+                using var stream = new FileStream(_authorPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                return JsonSerializer.Deserialize<WorkshopCache>(stream, ClassificationRules.JsonOptions) ?? new();
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -180,9 +183,12 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
     {
         try
         {
-            if (File.Exists(_directorySettingsPath) && JsonSerializer.Deserialize<ClassificationDirectorySettings>(
-                    File.ReadAllText(_directorySettingsPath), ClassificationRules.JsonOptions) is { } settings)
-                return NormalizeDirectorySettings(settings);
+            if (File.Exists(_directorySettingsPath))
+            {
+                using var stream = new FileStream(_directorySettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                if (JsonSerializer.Deserialize<ClassificationDirectorySettings>(stream, ClassificationRules.JsonOptions) is { } settings)
+                    return NormalizeDirectorySettings(settings);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -276,9 +282,12 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
     {
         try
         {
-            if (File.Exists(_communityStatePath) && JsonSerializer.Deserialize<CommunityLocalState>(
-                    File.ReadAllText(_communityStatePath), ClassificationRules.JsonOptions) is { } state)
-                return state;
+            if (File.Exists(_communityStatePath))
+            {
+                using var stream = new FileStream(_communityStatePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                if (JsonSerializer.Deserialize<CommunityLocalState>(stream, ClassificationRules.JsonOptions) is { } state)
+                    return state;
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {

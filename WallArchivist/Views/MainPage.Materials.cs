@@ -11,7 +11,9 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
-    private readonly List<(CompositionVisualSurface Surface, CompositionSurfaceBrush Brush, SpriteVisual Sprite)> _rims = [];
+    private readonly List<(CompositionSurfaceBrush Brush, SpriteVisual Sprite)> _rims = [];
+    private CompositionVisualSurface? _rimLeftSurface;
+    private CompositionVisualSurface? _rimRightSurface;
     private ContainerVisual? _rimRoot;
     private int _bend;
     private CompositionVisualSurface? _bannerSurface;
@@ -20,13 +22,40 @@ public sealed partial class MainPage
     private CompositionMaskBrush? _bannerMask;
     private SpriteVisual? _bannerVisual;
     private bool _glassCaption;
+    private SolidColorBrush? _mainGridTintBrush;
+    private LinearGradientBrush? _paneGlazeBrush;
+    private LinearGradientBrush? _glassTrimBorderBrush;
+    private LinearGradientBrush? _glassTrimBgBrush;
+    private LinearGradientBrush? _searchGlassBorderBrush;
+    private LinearGradientBrush? _washTailBrush;
+    private LinearGradientBrush? _horizonBrush;
 
-    private static LinearGradientBrush Glaze(Color color, bool diagonal, params (double Offset, int Alpha)[] stops)
+    private static LinearGradientBrush UpdateGlaze(
+        ref LinearGradientBrush? cached,
+        Color color,
+        bool diagonal,
+        params (double Offset, int Alpha)[] stops)
     {
-        var brush = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(diagonal ? 1 : 0, 1) };
-        foreach (var (offset, alpha) in stops)
-            brush.GradientStops.Add(new GradientStop { Offset = offset, Color = Color.FromArgb((byte)alpha, color.R, color.G, color.B) });
-        return brush;
+        if (cached is null || cached.GradientStops.Count != stops.Length)
+        {
+            cached = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(diagonal ? 1 : 0, 1) };
+            for (int i = 0; i < stops.Length; i++)
+            {
+                var (offset, alpha) = stops[i];
+                cached.GradientStops.Add(new GradientStop { Offset = offset, Color = Color.FromArgb((byte)alpha, color.R, color.G, color.B) });
+            }
+            return cached;
+        }
+        var end = new Windows.Foundation.Point(diagonal ? 1 : 0, 1);
+        if (cached.EndPoint != end) cached.EndPoint = end;
+        for (int i = 0; i < stops.Length; i++)
+        {
+            var (offset, alpha) = stops[i];
+            var stop = cached.GradientStops[i];
+            stop.Offset = offset;
+            stop.Color = Color.FromArgb((byte)alpha, color.R, color.G, color.B);
+        }
+        return cached;
     }
 
     internal void ReleaseBackdropComposition()
@@ -49,7 +78,11 @@ public sealed partial class MainPage
         {
             ElementCompositionPreview.SetElementChildVisual(GlassLens, null);
             _rimRoot.Children.RemoveAll();
-            foreach (var (surface, brush, sprite) in _rims) { sprite.Dispose(); brush.Dispose(); surface.Dispose(); }
+            foreach (var (brush, sprite) in _rims) { sprite.Dispose(); brush.Dispose(); }
+            _rimLeftSurface?.Dispose();
+            _rimRightSurface?.Dispose();
+            _rimLeftSurface = null;
+            _rimRightSurface = null;
             _rimRoot.Dispose();
             _rimRoot = null;
             _rims.Clear();
@@ -71,35 +104,43 @@ public sealed partial class MainPage
         int opacity = body + (int)((248 - body) * settings.Surface / 100d);
         if (theme.Mode == ElementTheme.Light) opacity = Math.Max(134, opacity);
         if (theme.Glass.Attached) opacity = (int)Math.Round(settings.Surface * 2.55);
-        MainGrid.Background = theme.Translucent
-            ? new SolidColorBrush(Color.FromArgb((byte)opacity, bg.R, bg.G, bg.B))
-            : null;
+        if (theme.Translucent)
+        {
+            var tintColor = Color.FromArgb((byte)opacity, bg.R, bg.G, bg.B);
+            if (_mainGridTintBrush is null) _mainGridTintBrush = new SolidColorBrush(tintColor);
+            else _mainGridTintBrush.Color = tintColor;
+            MainGrid.Background = _mainGridTintBrush;
+        }
+        else MainGrid.Background = null;
         bool inline = Shell.DisplayMode != SplitViewDisplayMode.Overlay;
-        var rail = RailTransparencyMath.Compute(theme.Translucent || theme.RailBackdropActive, theme.Finish, settings);
+        bool overlayChanged = theme.SetRailOverlayOpaque(!inline);
+        var rail = RailTransparencyMath.Compute(inline && (theme.Translucent || theme.RailBackdropActive), theme.Finish, settings);
         bool railOnlyGlass = !theme.Translucent && theme.RailBackdropActive && rail.IsTranslucent && inline;
         if (!theme.Translucent && !railOnlyGlass) MainGrid.Background = ThemeService.Brush("BackgroundBrush");
         if (Shell.Content is Panel contentPanel)
             contentPanel.Background = railOnlyGlass ? ThemeService.Brush("BackgroundBrush") : null;
         Shell.PaneBackground = !inline || !rail.IsTranslucent
             ? ThemeService.Brush("SideBrush")
-            : Glaze(side, true, (0, rail.PaneAlphaTop), (.52, rail.PaneAlphaMid), (1, rail.PaneAlphaBottom));
+            : UpdateGlaze(ref _paneGlazeBrush, side, true, (0, rail.PaneAlphaTop), (.52, rail.PaneAlphaMid), (1, rail.PaneAlphaBottom));
+        if (overlayChanged && _railArt is not null && theme.ShowScene)
+            _railArt.RefreshLook(settings, theme.Translucent);
         _bend = glass && !theme.Glass.Attached && theme.ShowScene ? settings.Refraction : 0;
         int sheen = 24 + settings.Refraction;
         GlassTrim.Visibility = glass && !App.Current.IsDockMode ? Visibility.Visible : Visibility.Collapsed;
         if (glass)
         {
             var white = Microsoft.UI.Colors.White;
-            GlassTrim.BorderBrush = Glaze(white, true, (0,sheen), (.34,16), (.58,6), (.86,sheen / 2), (1,sheen));
-            GlassTrim.Background = Glaze(white, true, (0,sheen / 5), (.28,0), (.67,0), (1,sheen / 12));
-            SearchBox.BorderBrush = Glaze(white, true, (0,sheen), (.42,27), (1,sheen / 2));
+            GlassTrim.BorderBrush = UpdateGlaze(ref _glassTrimBorderBrush, white, true, (0, sheen), (.34, 16), (.58, 6), (.86, sheen / 2), (1, sheen));
+            GlassTrim.Background = UpdateGlaze(ref _glassTrimBgBrush, white, true, (0, sheen / 5), (.28, 0), (.67, 0), (1, sheen / 12));
+            SearchBox.BorderBrush = UpdateGlaze(ref _searchGlassBorderBrush, white, true, (0, sheen), (.42, 27), (1, sheen / 2));
         }
         else SearchBox.BorderBrush = ThemeService.Brush("BorderBrush");
         // Extend the bottom of the horizontal image into the translucent part of the window.
         bool extended = App.Current.MainWindow.ExtendsContentIntoTitleBar;
         CaptionShade.Visibility = extended && theme.ShowScene ? Visibility.Visible : Visibility.Collapsed;
-        WashTail.Background = theme.Translucent ? Glaze(bg, false, (0,112), (.32,50), (.74,9), (1,0)) : null;
+        WashTail.Background = theme.Translucent ? UpdateGlaze(ref _washTailBrush, bg, false, (0, 112), (.32, 50), (.74, 9), (1, 0)) : null;
         if (theme.Translucent)
-            Horizon.Background = Glaze(bg, false, (0,0), (.42,61), (.68,96), (1,112));
+            Horizon.Background = UpdateGlaze(ref _horizonBrush, bg, false, (0, 0), (.42, 61), (.68, 96), (1, 112));
         LayoutBanner();
         LayoutRims();
     }
@@ -159,8 +200,8 @@ public sealed partial class MainPage
         if (size.X > 0 && size.Y > 0) _bannerSurface!.SourceSize = _bannerVisual.Size = size;
     }
 
-    // Use adjacent strips of the app's own wallpaper as the curved, refracting edge.
-    // DWM handles the desktop behind the window. No desktop readback or per-frame CPU work.
+    // Use 2 shared edge VisualSurfaces (left & right strips of ArtHost) sampled across 6 refracted bands
+    // per side via brush Offset/Scale, avoiding 12 separate offscreen DComp render targets.
     private void LayoutRims()
     {
         if (_bend == 0)
@@ -168,7 +209,11 @@ public sealed partial class MainPage
             if (_rimRoot is null) return;
             ElementCompositionPreview.SetElementChildVisual(GlassLens, null);
             _rimRoot.Children.RemoveAll();
-            foreach (var (surface, brush, sprite) in _rims) { sprite.Dispose(); brush.Dispose(); surface.Dispose(); }
+            foreach (var (brush, sprite) in _rims) { sprite.Dispose(); brush.Dispose(); }
+            _rimLeftSurface?.Dispose();
+            _rimRightSurface?.Dispose();
+            _rimLeftSurface = null;
+            _rimRightSurface = null;
             _rimRoot.Dispose();
             _rimRoot = null;
             _rims.Clear();
@@ -183,28 +228,44 @@ public sealed partial class MainPage
             var compositor = source.Compositor;
             _rimRoot = compositor.CreateContainerVisual();
             ElementCompositionPreview.SetElementChildVisual(GlassLens, _rimRoot);
+            _rimLeftSurface = compositor.CreateVisualSurface();
+            _rimLeftSurface.SourceVisual = source;
+            _rimRightSurface = compositor.CreateVisualSurface();
+            _rimRightSurface.SourceVisual = source;
             for (int i = 0; i < 2 * bands; i++)
             {
-                var sample = compositor.CreateVisualSurface();
-                sample.SourceVisual = source;
-                var brush = compositor.CreateSurfaceBrush(sample);
+                var brush = compositor.CreateSurfaceBrush(i >= bands ? _rimRightSurface : _rimLeftSurface);
+                brush.Stretch = CompositionStretch.None;
+                brush.HorizontalAlignmentRatio = 0f;
+                brush.VerticalAlignmentRatio = 0f;
                 var pane = compositor.CreateSpriteVisual();
                 pane.Brush = brush;
                 _rimRoot.Children.InsertAtTop(pane);
-                _rims.Add((sample, brush, pane));
+                _rims.Add((brush, pane));
             }
         }
         float wide = 3 + 11 * _bend / 100f;
         float width = wide / bands;
+        // Max horizontal source reach across all 6 bands is wide * 1.32 + width <= wide * 1.5; pad to 2.5× wide.
+        float stripW = MathF.Min(size.X, MathF.Ceiling(wide * 2.5f));
+        float rightOriginX = MathF.Max(0f, size.X - stripW);
+        _rimLeftSurface!.SourceOffset = Vector2.Zero;
+        _rimLeftSurface.SourceSize = new(stripW, size.Y);
+        _rimRightSurface!.SourceOffset = new(rightOriginX, 0f);
+        _rimRightSurface.SourceSize = new(stripW, size.Y);
+
         for (int i = 0; i < _rims.Count; i++)
         {
-            var (surface, _, sprite) = _rims[i];
+            var (brush, sprite) = _rims[i];
             float x = width * (i % bands);
             float distance = 1 - x / wide;
             float shift = distance * distance * wide * 1.32f;
             bool right = i >= bands;
-            surface.SourceOffset = new(right ? size.X - x - shift - width : x + shift, shift * .45f);
-            surface.SourceSize = new(width, size.Y - shift);
+            float srcX = right ? size.X - x - shift - width - rightOriginX : x + shift;
+            float srcY = shift * .45f;
+            float scaleY = size.Y / MathF.Max(1f, size.Y - shift);
+            brush.Scale = new(1f, scaleY);
+            brush.Offset = new(-srcX, -srcY * scaleY);
             sprite.Size = new(width, size.Y);
             sprite.Offset = new(right ? size.X - x - width : x, 0, 0);
             sprite.Opacity = .88f * distance;
@@ -258,10 +319,10 @@ public sealed partial class MainPage
                 choices.Children.Add(tile);
             }
             _materials.Children.Add(choices);
-            AutomationProperties.SetName(_live, UiText.Get("RustyFiles 实时折射"));
+            AutomationProperties.SetName(_live, UiText.Get("实时桌面折射"));
             _live.IsEnabled = DesktopGlass.Available;
             _live.Toggled += (_, _) => Preview(Current with { RealtimeGlass = _live.IsOn });
-            _materials.Children.Add(_liveRow = Row(new TextBlock { Text = UiText.Get("RustyFiles 实时折射"), TextWrapping = TextWrapping.Wrap }, _live));
+            _materials.Children.Add(_liveRow = Row(new TextBlock { Text = UiText.Get("实时桌面折射"), TextWrapping = TextWrapping.Wrap }, _live));
             themes.Glass.Changed += SyncGlassMessage;
             dialog.Closed += (_, _) => themes.Glass.Changed -= SyncGlassMessage;
             _finishHint.Foreground = ThemeService.Brush("TextSecondaryBrush");

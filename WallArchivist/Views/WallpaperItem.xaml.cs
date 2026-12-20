@@ -68,7 +68,7 @@ public sealed partial class WallpaperItem : UserControl
 
         Unloaded += (_, _) =>
         {
-            CancelPendingPreview();
+            ClearDisplayedImages();
             ClearHover();
         };
     }
@@ -171,6 +171,17 @@ public sealed partial class WallpaperItem : UserControl
         ElementCompositionPreview.GetElementVisual(StandbyImage).StopAnimation("Opacity");
         if (_crossfade.HasDisplayedCover)
             ElementCompositionPreview.GetElementVisual(LayerElement(_crossfade.ActiveLayer)).Opacity = 1f;
+    }
+
+    internal bool HasDisplayedCover => _crossfade.HasDisplayedCover;
+
+    internal void ClearDisplayedImages()
+    {
+        CancelPendingPreview();
+        _crossfade.BindItem(null, null, hasSource: false);
+        ClearLayer(PreviewImage, zIndex: 0);
+        ClearLayer(StandbyImage, zIndex: 1);
+        PreviewPlaceholder.Visibility = Visibility.Visible;
     }
 
     internal void CancelPendingPreview()

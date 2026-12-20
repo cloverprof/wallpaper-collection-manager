@@ -38,8 +38,13 @@ public sealed record ClassificationInput(
 
 public sealed class ClassificationIndex
 {
-    private sealed record Entry(string Title, string Alias, Dictionary<FacetKey, ClassificationTag> AutomaticTags,
-        Dictionary<FacetKey, ClassificationTag> Tags, string[] SearchTerms);
+    private sealed class Entry(string title, string alias, ClassificationTag[] automaticTags, ClassificationTag[] tags)
+    {
+        public string Title { get; } = title;
+        public string Alias { get; } = alias;
+        public ClassificationTag[] AutomaticTags { get; set; } = automaticTags;
+        public ClassificationTag[] Tags { get; set; } = tags;
+    }
     private sealed record Matcher(string[] Terms, bool WholeWords)
     {
         public string? Match(string title, string alias, IReadOnlySet<string>? allowed = null) =>
@@ -64,59 +69,81 @@ public sealed class ClassificationIndex
         IReadOnlyDictionary<string, Services.VisualStyleEntry>? visualStyles)
     {
         var works = (rules.Works ?? []).Select(work => (
-            Rule: work, Match: Matcher.Create(work.Name, work.Aliases),
+            Rule: work,
+            Key: new FacetKey(FacetKind.Work, work.Id),
+            Match: Matcher.Create(work.Name, work.Aliases),
             Characters: (work.Characters ?? []).Select(character => (
-                Rule: character, Match: Matcher.Create(character.Name, character.Aliases,
+                Rule: character,
+                Key: new FacetKey(FacetKind.Character, $"{work.Id}/{character.Id}"),
+                DisplayName: $"{work.Name} › {character.Name}",
+                Match: Matcher.Create(character.Name, character.Aliases,
                     character.MatchWholeWords))).ToArray())).ToArray();
         var unambiguousRoleTerms = works.SelectMany(work => work.Characters.Where(character => character.Rule.MatchTitle != false)
                 .SelectMany(character => character.Match.Terms)
                 .Distinct(StringComparer.Ordinal))
             .GroupBy(term => term, StringComparer.Ordinal)
             .Where(owners => owners.Count() == 1).Select(owners => owners.Key).ToHashSet(StringComparer.Ordinal);
-        var scenery = (rules.Scenery ?? []).Select(rule => (Rule: rule, Match: Matcher.Create(rule.Name, rule.Aliases))).ToArray();
+        var scenery = (rules.Scenery ?? []).Select(rule => (
+            Rule: rule,
+            Key: new FacetKey(FacetKind.Scenery, rule.Id),
+            Match: Matcher.Create(rule.Name, rule.Aliases))).ToArray();
         var items = rules.Items ?? new Dictionary<string, ItemLabels>();
 
         foreach (var work in works)
         {
-            var key = new FacetKey(FacetKind.Work, work.Rule.Id);
-            _namedTags.TryAdd(key, new(key, work.Rule.Name, "", work.Match.Terms));
+            _namedTags.TryAdd(work.Key, new(work.Key, work.Rule.Name, "", work.Match.Terms));
             foreach (var character in work.Characters)
             {
-                var characterKey = new FacetKey(FacetKind.Character, $"{work.Rule.Id}/{character.Rule.Id}");
-                _namedTags.TryAdd(characterKey, new(characterKey, $"{work.Rule.Name} › {character.Rule.Name}",
+                _namedTags.TryAdd(character.Key, new(character.Key, character.DisplayName,
                     "", character.Match.Terms, character.Rule.Name));
             }
         }
         foreach (var scene in scenery)
         {
-            var key = new FacetKey(FacetKind.Scenery, scene.Rule.Id);
-            _namedTags.TryAdd(key, new(key, scene.Rule.Name, "", scene.Match.Terms));
+            _namedTags.TryAdd(scene.Key, new(scene.Key, scene.Rule.Name, "", scene.Match.Terms));
         }
+
+        // Intern identical ClassificationTag instances across wallpapers (e.g. shared Type, WorkshopTag,
+        // Author, VisualStyle, and repeated Work/Character/Scenery matches) to cut retained heap objects.
+        var tagPool = new Dictionary<(FacetKey Key, string Name, string Evidence, string? NameInWork), ClassificationTag>();
+        var tagBuf = new List<ClassificationTag>(16);
+        var seenKeys = new HashSet<FacetKey>();
 
         foreach (var input in inputs)
         {
             var title = TextKey.Normalize(input.Title);
             var alias = TextKey.Normalize(input.Alias);
-            var tags = new Dictionary<FacetKey, ClassificationTag>();
+            tagBuf.Clear();
+            seenKeys.Clear();
             var imported = input.WorkshopId is { } id ? items.GetValueOrDefault(id) : null;
             bool matchTitle = imported?.ReplaceTitleWorksAndCharacters != true;
             string importedEvidence = imported?.Vision is { } vision
                 ? string.IsNullOrWhiteSpace(vision.Clue) ? vision.Source : $"{vision.Source} · {vision.Clue}"
                 : "导入指定";
 
-            void Add(FacetKind kind, string key, string label, string evidence, string[]? synonyms = null,
+            void AddFacet(FacetKey facet, string label, string evidence, string[]? synonyms = null,
                 string? nameInWork = null)
             {
-                var facet = new FacetKey(kind, key);
-                tags.TryAdd(facet, new ClassificationTag(facet, label, evidence, synonyms, nameInWork));
+                if (!seenKeys.Add(facet)) return;
+                var poolKey = (facet, label, evidence, nameInWork);
+                if (!tagPool.TryGetValue(poolKey, out var tag) || !ReferenceEquals(tag.SearchAliases, synonyms))
+                {
+                    tag = new ClassificationTag(facet, label, evidence, synonyms, nameInWork);
+                    tagPool.TryAdd(poolKey, tag);
+                }
+                tagBuf.Add(tag);
             }
+
+            void Add(FacetKind kind, string key, string label, string evidence, string[]? synonyms = null,
+                string? nameInWork = null) =>
+                AddFacet(new FacetKey(kind, key), label, evidence, synonyms, nameInWork);
 
             foreach (var work in works)
             {
                 var explicitWork = imported?.WorkIds?.Contains(work.Rule.Id, StringComparer.Ordinal) == true;
                 var workHit = matchTitle ? work.Match.Match(title, alias) : null;
                 var characterHits = work.Characters
-                    .Select(character => (character.Rule, character.Match,
+                    .Select(character => (character.Rule, character.Key, character.DisplayName, character.Match,
                         Hit: matchTitle && character.Rule.MatchTitle != false ? character.Match.Match(title, alias) : null,
                         Imported: imported?.Characters?.FirstOrDefault(item => item.WorkId == work.Rule.Id
                             && item.CharacterId == character.Rule.Id)))
@@ -131,10 +158,9 @@ public sealed class ClassificationIndex
                     : explicitWork ? imported?.WorkEvidence?.GetValueOrDefault(work.Rule.Id) ?? importedEvidence
                     : titleRole.Rule is not null ? $"由角色匹配：{titleRole.Rule.Name}"
                     : $"由角色匹配：{importedRole.Rule!.Name} · {importedRole.Imported?.Evidence ?? importedEvidence}";
-                Add(FacetKind.Work, work.Rule.Id, work.Rule.Name, workEvidence, work.Match.Terms);
+                AddFacet(work.Key, work.Rule.Name, workEvidence, work.Match.Terms);
                 foreach (var character in characterHits)
-                    Add(FacetKind.Character, $"{work.Rule.Id}/{character.Rule.Id}",
-                        $"{work.Rule.Name} › {character.Rule.Name}",
+                    AddFacet(character.Key, character.DisplayName,
                         character.Hit is not null ? $"名称匹配：{character.Hit}"
                             : character.Imported?.Evidence ?? importedEvidence, character.Match.Terms, character.Rule.Name);
             }
@@ -144,7 +170,7 @@ public sealed class ClassificationIndex
                 var explicitScene = imported?.SceneryIds?.Contains(rule.Rule.Id, StringComparer.Ordinal) == true;
                 var hit = rule.Match.Match(title, alias);
                 if (explicitScene || hit is not null)
-                    Add(FacetKind.Scenery, rule.Rule.Id, rule.Rule.Name,
+                    AddFacet(rule.Key, rule.Rule.Name,
                         hit is not null ? $"名称匹配：{hit}" : importedEvidence, rule.Match.Terms);
             }
 
@@ -156,12 +182,14 @@ public sealed class ClassificationIndex
             Add(FacetKind.Author, authorKey, authorName, authorKey.Length == 0 ? "缺少作者资料" : "工坊作者");
             string type = TextKey.Normalize(input.Type);
             Add(FacetKind.Type, type, TypeName(type), "壁纸项目");
-            foreach (var tag in input.WorkshopTags.Where(tag => !string.IsNullOrWhiteSpace(tag)))
-                Add(FacetKind.WorkshopTag, TextKey.Normalize(tag), tag, "工坊标签");
+            foreach (var tag in input.WorkshopTags)
+                if (!string.IsNullOrWhiteSpace(tag))
+                    Add(FacetKind.WorkshopTag, TextKey.Normalize(tag), tag, "工坊标签");
             foreach (var preference in input.Preferences)
                 Add(FacetKind.Preference, TextKey.Normalize(preference), preference, "已有标记");
-            foreach (var tag in imported?.CustomTags ?? [])
-                Add(FacetKind.Custom, TextKey.Normalize(tag), tag, importedEvidence);
+            if (imported?.CustomTags is { } customTags)
+                foreach (var tag in customTags)
+                    Add(FacetKind.Custom, TextKey.Normalize(tag), tag, importedEvidence);
 
             if (visualStyles is { Count: > 0 }
                 && Services.VisualStyleIndex.KeyOf(input.WorkshopId, input.Key) is { } visualKey
@@ -170,20 +198,21 @@ public sealed class ClassificationIndex
                 AddVisualStyleTags(visual, Add);
             }
 
-            _entries[input.Key] = new Entry(title, alias, tags, tags, SearchTerms(title, alias, tags.Values));
+            var tagArray = tagBuf.ToArray();
+            _entries[input.Key] = new Entry(title, alias, tagArray, tagArray);
         }
 
         FrequentKeywords = TitleKeywords.Collect(_entries.Values.Select(entry => entry.Title));
     }
 
     public IEnumerable<ClassificationTag> GetTags(string key) =>
-        _entries.TryGetValue(key, out var entry) ? entry.Tags.Values : [];
+        _entries.TryGetValue(key, out var entry) ? entry.Tags : [];
 
     internal IEnumerable<ClassificationTag> GetAutomaticTags(string key) =>
-        _entries.TryGetValue(key, out var entry) ? entry.AutomaticTags.Values : [];
+        _entries.TryGetValue(key, out var entry) ? entry.AutomaticTags : [];
 
-    internal IEnumerable<ClassificationTag> EditableTags() => _entries.Values.SelectMany(entry => entry.Tags.Values)
-        .Concat(_namedTags.Values).Concat(_entries.Values.SelectMany(entry => entry.AutomaticTags.Values))
+    internal IEnumerable<ClassificationTag> EditableTags() => _entries.Values.SelectMany(entry => entry.Tags)
+        .Concat(_namedTags.Values).Concat(_entries.Values.SelectMany(entry => entry.AutomaticTags))
         .Where(tag => WallpaperTagOverrides.CanEdit(tag.Key)).DistinctBy(tag => tag.Key);
 
     // Live matches take precedence. Fill only missing dimensions, and never attach a
@@ -207,86 +236,128 @@ public sealed class ClassificationIndex
         }
     }
 
+    private static bool ContainsKey(ClassificationTag[] tags, FacetKey key)
+    {
+        for (int i = 0; i < tags.Length; i++)
+            if (tags[i].Key == key) return true;
+        return false;
+    }
+
+    private static bool HasKind(ClassificationTag[] tags, FacetKind kind)
+    {
+        for (int i = 0; i < tags.Length; i++)
+            if (tags[i].Key.Kind == kind) return true;
+        return false;
+    }
+
     internal void RestoreHistory(string path, FacetKey[] matches)
     {
         if (!_entries.TryGetValue(path, out var entry)) return;
-        var tags = entry.AutomaticTags;
-        var keys = tags.Keys.ToHashSet();
+        var existing = entry.AutomaticTags;
+        var keys = new HashSet<FacetKey>(existing.Length);
+        for (int i = 0; i < existing.Length; i++) keys.Add(existing[i].Key);
+        int before = keys.Count;
         AddHistoryKeys(keys, matches);
-        if (keys.Count == tags.Count) return;
+        if (keys.Count == before) return;
+        List<ClassificationTag>? added = null;
+        string historyEvidence = Services.UiText.Get("历史分类");
         foreach (var k in keys)
-            if (!tags.ContainsKey(k) && _namedTags.TryGetValue(k, out var tag))
-                tags[k] = tag with { Evidence = Services.UiText.Get("历史分类") };
+        {
+            if (!ContainsKey(existing, k) && _namedTags.TryGetValue(k, out var tag))
+                (added ??= new List<ClassificationTag>(4)).Add(tag with { Evidence = historyEvidence });
+        }
+        if (added is not null)
+        {
+            var merged = new ClassificationTag[existing.Length + added.Count];
+            Array.Copy(existing, merged, existing.Length);
+            added.CopyTo(merged, existing.Length);
+            entry.AutomaticTags = merged;
+        }
         ApplyTagOverrides(path, null);
     }
 
     internal ClassificationTag[] ResolveHistoryTags(IEnumerable<FacetKey> keys, WallpaperTagOverrides? edits)
     {
-        var tags = keys.Where(_namedTags.ContainsKey).ToDictionary(k => k, k => _namedTags[k]);
-        return WithOverrides(tags, edits).Values.Where(t =>
+        var tags = keys.Where(_namedTags.ContainsKey).Distinct().Select(k => _namedTags[k]).ToArray();
+        return WithOverrides(tags, edits).Where(t =>
             t.Key.Kind is FacetKind.Work or FacetKind.Character or FacetKind.Scenery).ToArray();
     }
 
     internal void ApplyTagOverrides(string path, WallpaperTagOverrides? edits)
     {
         if (!_entries.TryGetValue(path, out var entry)) return;
-        var tags = WithOverrides(entry.AutomaticTags, edits);
-        _entries[path] = entry with { Tags = tags, SearchTerms = SearchTerms(entry.Title, entry.Alias, tags.Values) };
+        entry.Tags = WithOverrides(entry.AutomaticTags, edits);
     }
 
-    private Dictionary<FacetKey, ClassificationTag> WithOverrides(
-        Dictionary<FacetKey, ClassificationTag> tags, WallpaperTagOverrides? edits)
+    private ClassificationTag[] WithOverrides(
+        ClassificationTag[] tags, WallpaperTagOverrides? edits)
     {
-        if (edits is not null)
-        {
-            tags = new Dictionary<FacetKey, ClassificationTag>(tags);
-            foreach (var key in edits.Removed) tags.Remove(key);
-            foreach (var tag in edits.Added)
-                tags[tag.Key] = _namedTags.GetValueOrDefault(tag.Key, tag) with { Evidence = "手动添加" };
-            foreach (var key in tags.Keys.Where(key => WallpaperTagOverrides.ParentWork(key) is { } work
-                && !tags.ContainsKey(work)).ToArray())
-                tags.Remove(key);
-        }
-        return tags;
+        if (edits is null) return tags;
+        var map = new Dictionary<FacetKey, ClassificationTag>(tags.Length + edits.Added.Length);
+        for (int i = 0; i < tags.Length; i++) map[tags[i].Key] = tags[i];
+        foreach (var key in edits.Removed) map.Remove(key);
+        foreach (var tag in edits.Added)
+            map[tag.Key] = _namedTags.GetValueOrDefault(tag.Key, tag) with { Evidence = "手动添加" };
+        foreach (var key in map.Keys.Where(key => WallpaperTagOverrides.ParentWork(key) is { } work
+            && !map.ContainsKey(work)).ToArray())
+            map.Remove(key);
+        return map.Values.ToArray();
     }
 
-    private static string[] SearchTerms(string title, string alias, IEnumerable<ClassificationTag> tags)
+    private static bool MatchesSearch(Entry entry, string normalizedSearch)
     {
-        var terms = new HashSet<string>(StringComparer.Ordinal) { title, alias };
-        foreach (var tag in tags)
+        if (normalizedSearch.Length == 0) return true;
+        if (entry.Title.Length > 0 && entry.Title.Contains(normalizedSearch, StringComparison.Ordinal)) return true;
+        if (entry.Alias.Length > 0 && entry.Alias.Contains(normalizedSearch, StringComparison.Ordinal)) return true;
+        var tags = entry.Tags;
+        for (int i = 0; i < tags.Length; i++)
         {
-            terms.Add(TextKey.Normalize(tag.Name));
-            if (tag.SearchAliases is not null) terms.UnionWith(tag.SearchAliases);
-            if (tag.Key.Kind is FacetKind.Author or FacetKind.Type) terms.Add(TextKey.Normalize(tag.Key.Id));
+            var tag = tags[i];
+            if (tag.Name.Length > 0 && TextKey.Normalize(tag.Name).Contains(normalizedSearch, StringComparison.Ordinal))
+                return true;
+            if (tag.SearchAliases is { Count: > 0 } aliases)
+            {
+                for (int j = 0; j < aliases.Count; j++)
+                    if (aliases[j].Length > 0 && aliases[j].Contains(normalizedSearch, StringComparison.Ordinal))
+                        return true;
+            }
+            if (tag.Key.Kind is FacetKind.Author or FacetKind.Type && tag.Key.Id.Length > 0
+                && TextKey.Normalize(tag.Key.Id).Contains(normalizedSearch, StringComparison.Ordinal))
+                return true;
         }
-        terms.Remove("");
-        return terms.ToArray();
+        return false;
     }
 
     public bool Matches(string key, IReadOnlyList<FacetKey> selected, string normalizedSearch = "")
     {
         if (!_entries.TryGetValue(key, out var entry)) return selected.Count == 0;
-        return selected.All(filter => Matches(entry, filter))
-            && (normalizedSearch.Length == 0 || entry.SearchTerms.Any(term =>
-                term.Contains(normalizedSearch, StringComparison.Ordinal)));
+        for (int i = 0; i < selected.Count; i++)
+            if (!Matches(entry, selected[i])) return false;
+        return MatchesSearch(entry, normalizedSearch);
     }
 
     internal bool MatchesAnyOption(string key, FacetKind kind, IReadOnlySet<FacetKey> options)
     {
         if (!_entries.TryGetValue(key, out var entry)) return false;
         if (kind == FacetKind.TitleKeyword) return options.Any(option => Matches(entry, option));
-        return entry.Tags.Keys.Any(options.Contains)
-            || kind == FacetKind.Work && options.Contains(UnconfirmedWork) && Matches(entry, UnconfirmedWork);
+        var tags = entry.Tags;
+        for (int i = 0; i < tags.Length; i++)
+            if (options.Contains(tags[i].Key)) return true;
+        return kind == FacetKind.Work && options.Contains(UnconfirmedWork) && Matches(entry, UnconfirmedWork);
     }
 
     internal bool IsMissingCharacter(string key, FacetKey? work)
     {
         if (!_entries.TryGetValue(key, out var entry)) return false;
+        var tags = entry.Tags;
         if (work is { } selected)
-            return entry.Tags.ContainsKey(selected)
-                && !entry.Tags.Keys.Any(tag => WallpaperTagOverrides.ParentWork(tag) == selected);
-        return entry.Tags.Keys.Any(tag => tag.Kind == FacetKind.Work)
-            && entry.Tags.Keys.All(tag => tag.Kind != FacetKind.Character);
+        {
+            if (!ContainsKey(tags, selected)) return false;
+            for (int i = 0; i < tags.Length; i++)
+                if (WallpaperTagOverrides.ParentWork(tags[i].Key) == selected) return false;
+            return true;
+        }
+        return HasKind(tags, FacetKind.Work) && !HasKind(tags, FacetKind.Character);
     }
 
     public IReadOnlyList<FacetOption> Options(
@@ -320,8 +391,10 @@ public sealed class ClassificationIndex
                     if (Matches(entry, new FacetKey(kind, term))) Count(new FacetKey(kind, term), term, key, metrics);
                 continue;
             }
-            foreach (var tag in entry.Tags.Values)
+            var entryTags = entry.Tags;
+            for (int ti = 0; ti < entryTags.Length; ti++)
             {
+                var tag = entryTags[ti];
                 if (tag.Key.Kind != kind) continue;
                 if (workPrefix is not null && !tag.Key.Id.StartsWith(workPrefix, StringComparison.Ordinal)) continue;
                 if (normalizedQuery.Length > 0 &&
@@ -333,7 +406,7 @@ public sealed class ClassificationIndex
             }
             // A missing work is filterable without assigning it a guessed name.
             if (kind == FacetKind.Work && "作品待确认".Contains(normalizedQuery, StringComparison.Ordinal)
-                && entry.Tags.Keys.All(tag => tag.Kind != kind))
+                && !HasKind(entryTags, kind))
                 Count(UnconfirmedWork, "作品待确认", key, metrics);
         }
 
@@ -393,8 +466,8 @@ public sealed class ClassificationIndex
         if (filter.Kind == FacetKind.TitleKeyword)
             return TextKey.ContainsTerm(entry.Title, filter.Id) || TextKey.ContainsTerm(entry.Alias, filter.Id);
         if (filter == UnconfirmedWork)
-            return entry.Tags.Keys.All(tag => tag.Kind != FacetKind.Work);
-        return entry.Tags.ContainsKey(filter);
+            return !HasKind(entry.Tags, FacetKind.Work);
+        return ContainsKey(entry.Tags, filter);
     }
 
     private static void AddVisualStyleTags(

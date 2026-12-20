@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime;
 using Microsoft.ML.OnnxRuntime;
 
 namespace WallArchivist.Services;
@@ -190,7 +191,10 @@ internal sealed class LazyOnnxSession : IDisposable
         bool hadSession = IsLoaded;
         UnloadNow();
         if (hadSession && !IsLoaded)
+        {
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
+        }
     }
 
     internal static SessionOptions CreateSessionOptions(int intraOpThreads) => new()

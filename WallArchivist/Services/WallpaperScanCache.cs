@@ -41,8 +41,8 @@ public sealed class WallpaperScanCache
         {
             if (File.Exists(path))
             {
-                var payload = JsonSerializer.Deserialize<CachePayload>(
-                    File.ReadAllText(path), ClassificationRules.JsonOptions);
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                var payload = JsonSerializer.Deserialize<CachePayload>(stream, ClassificationRules.JsonOptions);
                 if (payload is { Version: CurrentVersion, Entries: not null })
                     return new WallpaperScanCache(path, payload.Entries);
             }

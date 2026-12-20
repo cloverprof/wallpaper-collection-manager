@@ -323,10 +323,7 @@ public static class PkgTexUnpacker
             if (entry.Extension.Equals(".tex", StringComparison.OrdinalIgnoreCase))
             {
                 using var stream = OpenReadShared(pkgPath);
-                var decoded = TexImageDecoder.DecodeFromStream(stream, entry.AbsoluteOffset, entry.Length, decodeEmbeddedImageToBgra: true);
-                if (decoded.BgraPixels is null || decoded.Width <= 0 || decoded.Height <= 0)
-                    return null;
-                return DownscaleBgraIfNeeded(decoded.BgraPixels, decoded.Width, decoded.Height, boundedEdge);
+                return TexImageDecoder.DecodePreviewFromStream(stream, entry.AbsoluteOffset, entry.Length, boundedEdge);
             }
 
             if (entry.Category == PkgEntryCategory.Image)
@@ -710,6 +707,194 @@ public static class TexImageDecoder
         finally
         {
             ArrayPool<byte>.Shared.Return(buf);
+        }
+    }
+
+    /// <summary>
+    /// Decodes a bounded BGRA8 thumbnail directly from a TEX slice:
+    /// - For multi-mipmap raw textures, picks the smallest mipmap whose dimensions >= <paramref name="maxEdge"/>.
+    /// - For embedded image containers (PNG/JPG/WebP/BMP/GIF), decodes via WIC directly at <paramref name="maxEdge"/>.
+    /// - For oversized single-mip textures, rents the decode buffer from <see cref="ArrayPool{T}.Shared"/> and returns it immediately after downscaling.
+    /// </summary>
+    internal static BgraFrame? DecodePreviewFromStream(
+        Stream stream,
+        long offset,
+        int length,
+        int maxEdge)
+    {
+        if (length <= 0 || length > PkgTexUnpacker.MaxTexEntryBytes || offset < 0 || offset + length > stream.Length)
+            return null;
+
+        byte[] rented = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            stream.Position = offset;
+            stream.ReadExactly(rented, 0, length);
+            return DecodePreview(rented.AsSpan(0, length), maxEdge);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    internal static BgraFrame? DecodePreview(ReadOnlySpan<byte> texBytes, int maxEdge)
+    {
+        if (!TryParseHeader(texBytes, texBytes.Length, out var parsed))
+            return null;
+
+        if (parsed.Metadata.IsVideoTexture || parsed.Metadata.EmbeddedFormat == TexContainerFormat.Mp4)
+            return null;
+
+        int chosenW = parsed.FirstMipWidth;
+        int chosenH = parsed.FirstMipHeight;
+        bool chosenLz4 = parsed.FirstMipIsLz4;
+        int chosenUncomp = parsed.FirstMipUncompressedSize;
+        int chosenDataOffset = parsed.FirstMipDataOffset;
+        int chosenByteCount = parsed.FirstMipByteCount;
+
+        // When multiple mipmaps exist for a raw pixel texture, pick the smallest mipmap >= maxEdge
+        // so we skip decompressing & decoding the full 4K mip 0 entirely.
+        if (parsed.Metadata.MipmapCount > 1
+            && parsed.Metadata.EmbeddedFormat == TexContainerFormat.Raw
+            && Math.Max(chosenW, chosenH) > maxEdge)
+        {
+            TrySelectMipForPreview(
+                texBytes, parsed, maxEdge,
+                ref chosenW, ref chosenH, ref chosenLz4, ref chosenUncomp, ref chosenDataOffset, ref chosenByteCount);
+        }
+
+        if (chosenDataOffset < 0 || chosenByteCount <= 0 || (long)chosenDataOffset + chosenByteCount > texBytes.Length)
+            return null;
+
+        ReadOnlySpan<byte> rawPayload = texBytes.Slice(chosenDataOffset, chosenByteCount);
+        byte[]? rentedDecompressed = null;
+        ReadOnlySpan<byte> payload;
+
+        try
+        {
+            if (chosenLz4)
+            {
+                if (chosenUncomp <= 0 || chosenUncomp > MaxDecompressedMipBytes)
+                    return null;
+                rentedDecompressed = ArrayPool<byte>.Shared.Rent(chosenUncomp);
+                int written = DecompressLz4Block(rawPayload, rentedDecompressed.AsSpan(0, chosenUncomp));
+                if (written <= 0) return null;
+                payload = rentedDecompressed.AsSpan(0, written);
+            }
+            else
+            {
+                payload = rawPayload;
+            }
+
+            TexContainerFormat detectedContainer = DetectEmbeddedContainer(parsed.Metadata.EmbeddedFormat, parsed.Metadata.IsVideoTexture, payload);
+            if (detectedContainer != TexContainerFormat.Raw)
+            {
+                if (detectedContainer == TexContainerFormat.Mp4) return null;
+                return WicImageCodec.TryDecodeImageBytesToBgra(payload, maxEdgeOrNull: maxEdge, out var frame)
+                    ? frame
+                    : null;
+            }
+
+            int mipW = chosenW > 0 ? chosenW : parsed.Metadata.TextureWidth;
+            int mipH = chosenH > 0 ? chosenH : parsed.Metadata.TextureHeight;
+            if (mipW <= 0 || mipH <= 0 || mipW > MaxDimension || mipH > MaxDimension)
+                return null;
+
+            int cropW = mipW;
+            int cropH = mipH;
+            if (parsed.Metadata.ImageWidth > 0 && parsed.Metadata.TextureWidth > 0 && parsed.Metadata.ImageWidth < parsed.Metadata.TextureWidth)
+                cropW = Math.Clamp((int)Math.Round(mipW * ((double)parsed.Metadata.ImageWidth / parsed.Metadata.TextureWidth)), 1, mipW);
+            if (parsed.Metadata.ImageHeight > 0 && parsed.Metadata.TextureHeight > 0 && parsed.Metadata.ImageHeight < parsed.Metadata.TextureHeight)
+                cropH = Math.Clamp((int)Math.Round(mipH * ((double)parsed.Metadata.ImageHeight / parsed.Metadata.TextureHeight)), 1, mipH);
+
+            int pixelBytes = checked(cropW * cropH * 4);
+            int longest = Math.Max(cropW, cropH);
+            if (longest <= maxEdge)
+            {
+                byte[] exactDst = new byte[pixelBytes];
+                DecodePixelsToBgra(payload, parsed.Metadata.Format, mipW, mipH, cropW, cropH, exactDst);
+                return new BgraFrame(cropW, cropH, exactDst);
+            }
+
+            byte[] rentedBgra = ArrayPool<byte>.Shared.Rent(pixelBytes);
+            try
+            {
+                DecodePixelsToBgra(payload, parsed.Metadata.Format, mipW, mipH, cropW, cropH, rentedBgra);
+                double scale = (double)maxEdge / longest;
+                int outW = Math.Max(1, (int)Math.Round(cropW * scale));
+                int outH = Math.Max(1, (int)Math.Round(cropH * scale));
+                byte[] scaled = WicImageCodec.ScaleBgraFant(rentedBgra, cropW, cropH, outW, outH);
+                return new BgraFrame(outW, outH, scaled);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rentedBgra);
+            }
+        }
+        finally
+        {
+            if (rentedDecompressed is not null)
+                ArrayPool<byte>.Shared.Return(rentedDecompressed);
+        }
+    }
+
+    private static void TrySelectMipForPreview(
+        ReadOnlySpan<byte> data,
+        ParsedTexHeader parsed,
+        int maxEdge,
+        ref int chosenW,
+        ref int chosenH,
+        ref bool chosenLz4,
+        ref int chosenUncomp,
+        ref int chosenDataOffset,
+        ref int chosenByteCount)
+    {
+        int containerVersion = parsed.Metadata.ContainerVersion;
+        int mipCount = parsed.Metadata.MipmapCount;
+        long cursor = (long)parsed.FirstMipDataOffset + parsed.FirstMipByteCount;
+        bool useV4Extended = containerVersion == 4 && (parsed.FirstMipDataOffset - parsed.FirstMipmapOffset) > 20;
+
+        for (int mipIndex = 1; mipIndex < mipCount; mipIndex++)
+        {
+            if (cursor < 0 || cursor >= data.Length) break;
+            int pos = (int)cursor;
+            int w, h, uncomp, len;
+            bool lz4;
+
+            if (containerVersion == 1)
+            {
+                if (pos + 12 > data.Length) break;
+                w = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+                h = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+                len = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+                lz4 = false;
+                uncomp = len;
+                if (w <= 0 || w > MaxDimension || h <= 0 || h > MaxDimension || len <= 0 || (long)pos + len > data.Length)
+                    break;
+            }
+            else if (useV4Extended)
+            {
+                if (!TryReadMipHeaderV4Extended(data, data.Length, ref pos, out w, out h, out lz4, out uncomp, out len))
+                    break;
+            }
+            else
+            {
+                if (!TryReadMipHeaderV2V3(data, data.Length, ref pos, out w, out h, out lz4, out uncomp, out len))
+                    break;
+            }
+
+            if (Math.Max(w, h) >= maxEdge && Math.Max(w, h) < Math.Max(chosenW, chosenH))
+            {
+                chosenW = w;
+                chosenH = h;
+                chosenLz4 = lz4;
+                chosenUncomp = uncomp;
+                chosenDataOffset = pos;
+                chosenByteCount = len;
+            }
+            cursor = (long)pos + len;
+            if (Math.Max(w, h) <= maxEdge) break;
         }
     }
 
@@ -1198,25 +1383,38 @@ public static class TexImageDecoder
         int cropWidth,
         int cropHeight)
     {
-        return format switch
-        {
-            TexPixelFormat.Rgba8888 => DecodeRgba8888(payload, mipWidth, mipHeight, cropWidth, cropHeight),
-            TexPixelFormat.Rg88 => DecodeRg88(payload, mipWidth, mipHeight, cropWidth, cropHeight),
-            TexPixelFormat.R8 => DecodeR8(payload, mipWidth, mipHeight, cropWidth, cropHeight),
-            TexPixelFormat.Dxt1 => DecodeDxt1(payload, mipWidth, mipHeight, cropWidth, cropHeight),
-            TexPixelFormat.Dxt3 => DecodeDxt3(payload, mipWidth, mipHeight, cropWidth, cropHeight),
-            TexPixelFormat.Dxt5 => DecodeDxt5(payload, mipWidth, mipHeight, cropWidth, cropHeight),
-            _ => throw new NotSupportedException($"Unsupported TEX pixel format: {format}.")
-        };
+        byte[] dst = new byte[checked(cropWidth * cropHeight * 4)];
+        DecodePixelsToBgra(payload, format, mipWidth, mipHeight, cropWidth, cropHeight, dst);
+        return dst;
     }
 
-    private static byte[] DecodeRgba8888(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH)
+    private static void DecodePixelsToBgra(
+        ReadOnlySpan<byte> payload,
+        TexPixelFormat format,
+        int mipWidth,
+        int mipHeight,
+        int cropWidth,
+        int cropHeight,
+        byte[] dst)
+    {
+        switch (format)
+        {
+            case TexPixelFormat.Rgba8888: DecodeRgba8888(payload, mipWidth, mipHeight, cropWidth, cropHeight, dst); break;
+            case TexPixelFormat.Rg88: DecodeRg88(payload, mipWidth, mipHeight, cropWidth, cropHeight, dst); break;
+            case TexPixelFormat.R8: DecodeR8(payload, mipWidth, mipHeight, cropWidth, cropHeight, dst); break;
+            case TexPixelFormat.Dxt1: DecodeDxt1(payload, mipWidth, mipHeight, cropWidth, cropHeight, dst); break;
+            case TexPixelFormat.Dxt3: DecodeDxt3(payload, mipWidth, mipHeight, cropWidth, cropHeight, dst); break;
+            case TexPixelFormat.Dxt5: DecodeDxt5(payload, mipWidth, mipHeight, cropWidth, cropHeight, dst); break;
+            default: throw new NotSupportedException($"Unsupported TEX pixel format: {format}.");
+        }
+    }
+
+    private static void DecodeRgba8888(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH, byte[] dst)
     {
         long required = (long)mipW * mipH * 4;
         if (src.Length < required)
             throw new InvalidDataException($"RGBA8888 payload too short ({src.Length} < {required}).");
 
-        byte[] dst = new byte[checked(cropW * cropH * 4)];
         for (int y = 0; y < cropH; y++)
         {
             int srcRow = y * mipW * 4;
@@ -1231,17 +1429,15 @@ public static class TexImageDecoder
                 dst[d + 3] = src[s + 3]; // A
             }
         }
-        return dst;
     }
 
-    private static byte[] DecodeRg88(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH)
+    private static void DecodeRg88(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH, byte[] dst)
     {
         long required = (long)mipW * mipH * 2;
         if (src.Length < required)
             throw new InvalidDataException($"RG88 payload too short ({src.Length} < {required}).");
 
         // In Wallpaper Engine, RG88 stores grayscale luminance in R and alpha in G.
-        byte[] dst = new byte[checked(cropW * cropH * 4)];
         for (int y = 0; y < cropH; y++)
         {
             int srcRow = y * mipW * 2;
@@ -1258,16 +1454,14 @@ public static class TexImageDecoder
                 dst[d + 3] = alpha;
             }
         }
-        return dst;
     }
 
-    private static byte[] DecodeR8(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH)
+    private static void DecodeR8(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH, byte[] dst)
     {
         long required = (long)mipW * mipH;
         if (src.Length < required)
             throw new InvalidDataException($"R8 payload too short ({src.Length} < {required}).");
 
-        byte[] dst = new byte[checked(cropW * cropH * 4)];
         for (int y = 0; y < cropH; y++)
         {
             int srcRow = y * mipW;
@@ -1282,10 +1476,9 @@ public static class TexImageDecoder
                 dst[d + 3] = 255;
             }
         }
-        return dst;
     }
 
-    private static byte[] DecodeDxt1(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH)
+    private static void DecodeDxt1(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH, byte[] dst)
     {
         int blocksX = (mipW + 3) >> 2;
         int blocksY = (mipH + 3) >> 2;
@@ -1293,7 +1486,6 @@ public static class TexImageDecoder
         if (src.Length < required)
             throw new InvalidDataException($"DXT1 payload too short ({src.Length} < {required}).");
 
-        byte[] dst = new byte[checked(cropW * cropH * 4)];
         Span<uint> palette = stackalloc uint[4];
         int activeBlocksX = Math.Min(blocksX, (cropW + 3) >> 2);
         int activeBlocksY = Math.Min(blocksY, (cropH + 3) >> 2);
@@ -1312,11 +1504,9 @@ public static class TexImageDecoder
                 WriteDxtColorBlock(dst, cropW, cropH, bx << 2, by << 2, palette, indices);
             }
         }
-
-        return dst;
     }
 
-    private static byte[] DecodeDxt3(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH)
+    private static void DecodeDxt3(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH, byte[] dst)
     {
         int blocksX = (mipW + 3) >> 2;
         int blocksY = (mipH + 3) >> 2;
@@ -1324,7 +1514,6 @@ public static class TexImageDecoder
         if (src.Length < required)
             throw new InvalidDataException($"DXT3 payload too short ({src.Length} < {required}).");
 
-        byte[] dst = new byte[checked(cropW * cropH * 4)];
         Span<uint> palette = stackalloc uint[4];
         int activeBlocksX = Math.Min(blocksX, (cropW + 3) >> 2);
         int activeBlocksY = Math.Min(blocksY, (cropH + 3) >> 2);
@@ -1367,11 +1556,9 @@ public static class TexImageDecoder
                 }
             }
         }
-
-        return dst;
     }
 
-    private static byte[] DecodeDxt5(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH)
+    private static void DecodeDxt5(ReadOnlySpan<byte> src, int mipW, int mipH, int cropW, int cropH, byte[] dst)
     {
         int blocksX = (mipW + 3) >> 2;
         int blocksY = (mipH + 3) >> 2;
@@ -1379,7 +1566,6 @@ public static class TexImageDecoder
         if (src.Length < required)
             throw new InvalidDataException($"DXT5 payload too short ({src.Length} < {required}).");
 
-        byte[] dst = new byte[checked(cropW * cropH * 4)];
         Span<uint> palette = stackalloc uint[4];
         Span<byte> alphaPalette = stackalloc byte[8];
         int activeBlocksX = Math.Min(blocksX, (cropW + 3) >> 2);
@@ -1453,8 +1639,6 @@ public static class TexImageDecoder
                 }
             }
         }
-
-        return dst;
     }
 
     private static void BuildDxtColorPalette(ushort c0, ushort c1, bool allowTransparentMode, Span<uint> palette)

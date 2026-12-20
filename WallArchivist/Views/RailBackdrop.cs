@@ -88,8 +88,8 @@ internal sealed class RailBackdrop
     internal void Show(AppearanceSettings prefs, string? atlas, ThemeArtwork? draft, bool enabled, bool translucent = false)
     {
         string? key = enabled && prefs.RailVisible ? prefs.Personal ? prefs.ArtworkId : atlas : null;
-        if (key is null && draft is not null && draft.EffectiveSourcePath is not null)
-            draft.ClearRailBytes();
+        if (key is null)
+            draft?.ClearRailBytes();
         if (_key != key)
         {
             Release();
@@ -263,17 +263,18 @@ internal sealed class RailBackdrop
         }
     }
 
-    // Decode just tall enough for the sidebar (window height at ~0.8× physical pixels; the scrim hides the
-    // softness) instead of the full source: a 16:9 frame for a 1000-DIP window costs ~4 MB of GPU memory.
+    // Decode just tall enough for the sidebar (window height at ~0.75× physical pixels capped at 1440×960;
+    // the scrim hides any softness) instead of decoding full 4K artwork for a 200-DIP rail.
     private Windows.Foundation.Size FullHeightDecodeSize(double artworkAspect)
     {
         double scale = _host.XamlRoot?.RasterizationScale ?? 1;
         double height = Math.Max(_host.ActualHeight, _host.XamlRoot?.Size.Height ?? 0);
         if (height < 1) height = 900;
         double aspect = double.IsFinite(artworkAspect) ? Math.Clamp(artworkAspect, .2, 6) : 16d / 9;
-        double pixels = Math.Clamp(height * scale * .8, 480, 1200);
-        double width = Math.Min(pixels * aspect, 2400);
-        return new(Math.Ceiling(width), Math.Ceiling(width / aspect));
+        double pixels = Math.Clamp(height * scale * .75, 420, 960);
+        double width = Math.Min(pixels * aspect, 1440);
+        double resolvedHeight = Math.Min(width / aspect, 960);
+        return new(Math.Ceiling(width), Math.Ceiling(resolvedHeight));
     }
 
     private bool TryStartStreamFromFile(string srcPath, Windows.Foundation.Size maxSize)
@@ -311,10 +312,16 @@ internal sealed class RailBackdrop
         }
     }
 
+    internal void RefreshLook(AppearanceSettings prefs, bool translucent)
+    {
+        if (_paint is null) return;
+        ApplyLook(prefs, translucent);
+    }
+
     private void ApplyLook(AppearanceSettings prefs, bool translucent)
     {
         var themes = ThemeService.Active;
-        bool backdropAvailable = translucent || themes.RailBackdropActive;
+        bool backdropAvailable = !themes.RailOverlayOpaque && (translucent || themes.RailBackdropActive);
         bool light = themes.Mode == ElementTheme.Light;
         var railReadability = themes.RailReadability;
         bool darkInk = railReadability.UseDarkInk;

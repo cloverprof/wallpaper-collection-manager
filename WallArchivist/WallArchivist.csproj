@@ -38,8 +38,6 @@
         <Content Include="Assets\ClassificationRules.json" CopyToOutputDirectory="PreserveNewest" />
         <Content Include="Assets\Models\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <EmbeddedResource Include="Assets\UiText.json" LogicalName="WallArchivist.UiText.json" />
-        <Content Include="..\docs\screenshots\v05-*.png" Link="screenshots\%(Filename)%(Extension)"
-                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\docs\User-Guide*.md;..\docs\library-classification.md" Link="%(Filename)%(Extension)"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\docs\AI-Classification.md" Link="AI-Classification.md"
@@ -52,13 +50,13 @@
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\docs\Attribution.md" Link="Attribution.md"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-        <Content Include="Assets\SplashScreen.scale-200.png" />
-        <Content Include="Assets\LockScreenLogo.scale-200.png" />
-        <Content Include="Assets\Square150x150Logo.scale-200.png" />
-        <Content Include="Assets\Square44x44Logo.scale-200.png" />
-        <Content Include="Assets\Square44x44Logo.targetsize-24_altform-unplated.png" />
-        <Content Include="Assets\StoreLogo.png" />
-        <Content Include="Assets\Wide310x150Logo.scale-200.png" />
+        <Content Include="Assets\SplashScreen.scale-200.png" CopyToPublishDirectory="Never" />
+        <Content Include="Assets\LockScreenLogo.scale-200.png" CopyToPublishDirectory="Never" />
+        <Content Include="Assets\Square150x150Logo.scale-200.png" CopyToPublishDirectory="Never" />
+        <Content Include="Assets\Square44x44Logo.scale-200.png" CopyToPublishDirectory="Never" />
+        <Content Include="Assets\Square44x44Logo.targetsize-24_altform-unplated.png" CopyToPublishDirectory="Never" />
+        <Content Include="Assets\StoreLogo.png" CopyToPublishDirectory="Never" />
+        <Content Include="Assets\Wide310x150Logo.scale-200.png" CopyToPublishDirectory="Never" />
     </ItemGroup>
 
     <!-- The native renderer is optional. Build it once with native/WallGlass/Build.ps1. -->
@@ -101,12 +99,16 @@
                                         and !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('zh-Hant\', System.StringComparison.OrdinalIgnoreCase))" />
             <_UnusedSymbolReader Include="@(ResolvedFileToPublish)"
                                  Condition="'$(DebugSymbols)' == 'false' and '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'Microsoft.DiaSymReader.Native.amd64.dll'" />
+            <_UnusedDebugRuntime Include="@(ResolvedFileToPublish)"
+                                 Condition="'$(Configuration)' == 'Release'
+                                            and ($([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('mscordaccore', System.StringComparison.OrdinalIgnoreCase))
+                                                 or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'mscordbi.dll')" />
             <_UnusedWinAppSdkMlAi Include="@(ResolvedFileToPublish)"
                                   Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'DirectML.dll'
                                              or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'NPUDetect.dll'
                                              or $([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('Microsoft.Windows.AI.', System.StringComparison.OrdinalIgnoreCase))
                                              or $([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('Microsoft.Windows.Widgets', System.StringComparison.OrdinalIgnoreCase))" />
-            <ResolvedFileToPublish Remove="@(_UnusedMuiFiles);@(_UnusedSymbolReader);@(_UnusedWinAppSdkMlAi)" />
+            <ResolvedFileToPublish Remove="@(_UnusedMuiFiles);@(_UnusedSymbolReader);@(_UnusedDebugRuntime);@(_UnusedWinAppSdkMlAi)" />
         </ItemGroup>
     </Target>
 

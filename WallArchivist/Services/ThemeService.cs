@@ -39,7 +39,8 @@ public sealed class ThemeService : IThemeService
     internal WindowFinish Finish { get; private set; }
     internal bool Translucent => Finish != WindowFinish.Solid;
     internal bool RailBackdropActive { get; private set; }
-    internal bool RailTranslucent => RailTransparencyMath.IsRailTranslucent(Translucent || RailBackdropActive, Finish, Current);
+    internal bool RailOverlayOpaque { get; private set; }
+    internal bool RailTranslucent => !RailOverlayOpaque && RailTransparencyMath.IsRailTranslucent(Translucent || RailBackdropActive, Finish, Current);
     internal ArtworkReadabilityStats CurrentReadabilityStats { get; private set; } = ArtworkReadabilityStats.DarkCalm;
     internal TextReadabilityDecision BannerTitleReadability { get; private set; } = new(false, false, TextReadabilityMath.DarkShadowColor, 0f, 0f);
     internal TextReadabilityDecision BannerCaptionReadability { get; private set; } = new(false, false, TextReadabilityMath.DarkShadowColor, 0f, 0f);
@@ -79,12 +80,48 @@ public sealed class ThemeService : IThemeService
             Apply(Current);
     }
 
+    internal bool SetRailOverlayOpaque(bool opaque)
+    {
+        if (RailOverlayOpaque == opaque) return false;
+        RailOverlayOpaque = opaque;
+        if (_disposed || _root is null) return true;
+        var prevRail = RailReadability;
+        RecomputeReadabilityDecisions(_accessibility.HighContrast);
+        if (prevRail != RailReadability)
+            ReadabilityChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
     internal void PauseGlass(bool pause)
     {
         if (_hidden == pause) return;
         _hidden = pause;
-        if (pause) Glass.Stop();
-        else if (Current.Finish == WindowFinish.Glass && Current.RealtimeGlass) Refresh();
+        if (pause)
+        {
+            Glass.Stop();
+            DetachSystemBackdrop();
+        }
+        else if (!_disposed && _root is not null && _ready)
+        {
+            if (Current.Personal && Current.ArtworkId is { } id)
+                EnsureFollowedHydrated(id);
+            ApplyFinish(_accessibility.HighContrast, Mode == ElementTheme.Light);
+        }
+    }
+
+    private void DetachSystemBackdrop()
+    {
+        if (_backdrop is null) return;
+        try
+        {
+            if (App.Current.MainWindow is { } window)
+                window.SystemBackdrop = null;
+        }
+        catch (Exception ex) when (ex is COMException or ObjectDisposedException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"DetachSystemBackdrop skipped: {ex.Message}");
+        }
+        _backdrop = null;
     }
 
     private void GlassChanged()
@@ -115,7 +152,7 @@ public sealed class ThemeService : IThemeService
                 && !highContrast && !Current.LowMemory && _ui.AdvancedEffectsEnabled
                 && !Current.RailFollowWindowMaterial && Current.RailTranslucent
                 && DesktopAcrylicController.IsSupported();
-            SystemBackdrop? next = finish switch
+            SystemBackdrop? next = _hidden ? null : finish switch
             {
                 WindowFinish.Solid when railOnlyBackdrop => _backdrop as FrostedBackdrop ?? new FrostedBackdrop(),
                 WindowFinish.Solid => null,
@@ -141,7 +178,19 @@ public sealed class ThemeService : IThemeService
 
     // Only the selected scene and the editor share an image. A cancelled draft never reaches disk.
     internal ThemeArtwork? Draft { get; set; }
-    internal ThemeArtwork? Followed { get; set; }
+    private ThemeArtwork? _followed;
+    private ThemeArtworkRestoreInfo? _suspendedFollowed;
+    private int _rehydrateGeneration;
+    internal ThemeArtwork? Followed
+    {
+        get => _followed;
+        set
+        {
+            _followed = value;
+            _suspendedFollowed = null;
+            Interlocked.Increment(ref _rehydrateGeneration);
+        }
+    }
     internal string? FollowedWallpaperKey { get; set; }
     internal ThemePalette? DesktopPalette { get; set; }
     private string? _loadedId;
@@ -149,7 +198,8 @@ public sealed class ThemeService : IThemeService
     internal Microsoft.UI.Xaml.Media.Imaging.BitmapImage Artwork(string id)
     {
         if (Draft?.Id == id) return Draft.Image;
-        if (Followed?.Id == id) return Followed.Image;
+        EnsureFollowedHydrated(id);
+        if (_followed?.Id == id) return _followed.Image;
         if (_art is not null && _loadedId == id) return _art;
         _loadedId = id;
         return _art = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
@@ -162,10 +212,58 @@ public sealed class ThemeService : IThemeService
         };
     }
 
+    private void EnsureFollowedHydrated(string id)
+    {
+        if (_followed is not null || _suspendedFollowed is not { } info || info.Id != id)
+            return;
+
+        if (ThemeArtwork.TryRehydrateSync(info) is { } restored)
+        {
+            _followed = restored;
+            _suspendedFollowed = null;
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(info.VideoSourcePath))
+        {
+            int gen = Interlocked.Increment(ref _rehydrateGeneration);
+            var dispatcher = _dispatcher ?? _root?.DispatcherQueue;
+            _ = RehydrateFollowedVideoAsync(info, gen, dispatcher);
+        }
+    }
+
+    private async Task RehydrateFollowedVideoAsync(
+        ThemeArtworkRestoreInfo info,
+        int generation,
+        Microsoft.UI.Dispatching.DispatcherQueue? dispatcher)
+    {
+        var restored = await ThemeArtwork.TryRehydrateVideoAsync(info);
+        if (restored is null || _disposed || Volatile.Read(ref _rehydrateGeneration) != generation)
+            return;
+        if (dispatcher is null) return;
+        dispatcher.TryEnqueue(() =>
+        {
+            if (_disposed || _root is null || Volatile.Read(ref _rehydrateGeneration) != generation) return;
+            if (_followed is not null || _suspendedFollowed?.Id != info.Id) return;
+            _followed = restored;
+            _suspendedFollowed = null;
+            Apply(Current);
+        });
+    }
+
     internal void ReleaseArtworkCache()
     {
         _art = null;
         _loadedId = null;
+        if (_followed is { } followed)
+        {
+            if (followed.CaptureRestoreInfo() is { } restoreInfo)
+            {
+                followed.ClearRailBytes();
+                _suspendedFollowed = restoreInfo;
+                _followed = null;
+            }
+        }
         lock (_statsLock)
         {
             _statsCache.Clear();
@@ -312,7 +410,7 @@ public sealed class ThemeService : IThemeService
 
         // Sidebar rail decision: composite rail artwork over glass backing & pane glaze so translucent
         // dark-mode sidebars never misclassify mid-bright art as pure white and flip labels to black ink.
-        var rail = RailTransparencyMath.Compute(Translucent || RailBackdropActive, Finish, prefs);
+        var rail = RailTransparencyMath.Compute(!RailOverlayOpaque && (Translucent || RailBackdropActive), Finish, prefs);
         double sidePerceptual = TextReadabilityMath.LinearToPerceptualLuma(Luminance(Brush("SideBrush").Color));
         double estMidScrim = RailTransparencyMath.ScrimProfile(light, RailTransparencyMath.ArtworkLuma(prefs.ArtworkTint), rail.IsTranslucent, rail.ScrimScale)[2].Alpha;
         bool hasPersonalRailArt = showScene && prefs.Personal;
@@ -649,6 +747,7 @@ public sealed class ThemeService : IThemeService
         ThemePalette? activePalette = Current.LowMemory && Current.FollowWallpaper && DesktopPalette is { } desktop ? desktop
             : Current.Personal && Draft is { Palette: { } draftPalette } && Draft.Id == Current.ArtworkId ? draftPalette
             : Current.Personal && Followed is { Palette: { } followedPalette } && Followed.Id == Current.ArtworkId ? followedPalette
+            : Current.Personal && _suspendedFollowed is { Palette: { } suspendedPalette } && _suspendedFollowed.Id == Current.ArtworkId ? suspendedPalette
             : null;
         Color canvas;
         Color accent;

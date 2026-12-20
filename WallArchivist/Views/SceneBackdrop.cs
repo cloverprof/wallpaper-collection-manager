@@ -14,9 +14,16 @@ namespace WallArchivist.Views;
 // Artwork is an unmodified strip atlas. A single bitmap backs all the swatches from the same sheet.
 internal sealed class SceneBackdrop : Grid
 {
+    private const int PeriodicTilePixels = 240; // 6 × 40 px exact halftone period; divides cleanly across 100/125/150/200/300% DPI.
+    private const int FogMaxWidth = 960;
+    private const int FogMaxHeight = 240;
+
     private readonly Canvas _viewport = new();
     private readonly Image _art = new() { Stretch = Stretch.Fill };
     private readonly Image _ink = new() { Stretch = Stretch.Fill };
+    private readonly Canvas _inkTiles = new() { UseLayoutRounding = false };
+    private readonly List<Image> _tilePool = [];
+    private WriteableBitmap? _tileBitmap;
     private readonly bool _swatch;
     private SceneTheme? _theme;
     private AppearanceSettings? _custom;
@@ -56,7 +63,7 @@ internal sealed class SceneBackdrop : Grid
         IsHitTestVisible = false;
         _viewport.Children.Add(_art);
         Children.Add(_viewport);
-        if (!swatch) { Children.Add(_ink); Children.Add(_shade); }
+        if (!swatch) { Children.Add(_ink); Children.Add(_inkTiles); Children.Add(_shade); }
         SizeChanged += (_, _) => LayoutArt();
         if (!swatch)
         {
@@ -81,8 +88,7 @@ internal sealed class SceneBackdrop : Grid
                 if (_root is not null) _root.Changed -= RootChanged;
                 _root = null;
                 _resize.Stop();
-                _ink.Source = null;
-                _rendered = default;
+                ClearInkVisuals();
                 if (_panels.Count > 0) _layersDisposedOnUnload = true;
                 DisposeLayers();
             };
@@ -115,12 +121,23 @@ internal sealed class SceneBackdrop : Grid
         }
     }
 
+    private void ClearInkVisuals()
+    {
+        _ink.Source = null;
+        _tileBitmap = null;
+        for (int i = 0; i < _tilePool.Count; i++)
+        {
+            _tilePool[i].Source = null;
+            _tilePool[i].Visibility = Visibility.Collapsed;
+        }
+        _rendered = default;
+    }
+
     internal void ClearResources()
     {
         _resize.Stop();
         _art.Source = null;
-        _ink.Source = null;
-        _rendered = default;
+        ClearInkVisuals();
         _theme = null;
         _custom = null;
         _layersDisposedOnUnload = false;
@@ -147,7 +164,8 @@ internal sealed class SceneBackdrop : Grid
             DisposeLayers();
             if (theme?.Atlas is string atlas)
             {
-                if (custom is not null || _swatch || atlas == "Seasons") _art.Source = thumbnail ?? Load(atlas, 1536);
+                if (custom is not null || _swatch || atlas == "Seasons")
+                    _art.Source = thumbnail ?? Load(atlas, atlas == "Seasons" ? 1024 : 1536);
                 else
                 {
                     // Use soft masks to carry the original mist across the skyline. The railing and
@@ -183,11 +201,11 @@ internal sealed class SceneBackdrop : Grid
         _theme = theme;
         _strength = texture / 100d;
         _ink.Opacity = _strength;
+        _inkTiles.Opacity = _strength;
         if (_strength == 0 || theme?.Atlas is null || _rendered.Id != (custom?.Ink ?? theme.Id))
         {
             _resize.Stop();
-            _ink.Source = null;
-            _rendered = default;
+            ClearInkVisuals();
         }
         LayoutArt();
     }
@@ -208,7 +226,10 @@ internal sealed class SceneBackdrop : Grid
                 ElementCompositionPreview.SetElementChildVisual(_viewport, _collage);
             }
             var file = new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "Themes", name + ".png"));
-            source = LoadedImageSurface.StartLoadFromUri(file, new Size(1600, 720));
+            double scale = _root?.RasterizationScale ?? XamlRoot?.RasterizationScale ?? 1.0;
+            double maxH = ActualHeight > 1 ? Math.Clamp(Math.Ceiling(ActualHeight * scale), 180, 360) : 360;
+            double maxW = Math.Clamp(Math.Ceiling(maxH * 3.0), 640, 1280);
+            source = LoadedImageSurface.StartLoadFromUri(file, new Size(maxW, maxH));
             paint = compositor.CreateSurfaceBrush(source);
             paint.Stretch = fill ? CompositionStretch.Fill : CompositionStretch.UniformToFill;
             paint.VerticalAlignmentRatio = name switch { "Towers" => .89f, "Prism" => .68f, "Moor" => .7f, _ => .53f };
@@ -250,6 +271,7 @@ internal sealed class SceneBackdrop : Grid
         if (_suspended || _theme?.Atlas is null || ActualWidth < 1 || ActualHeight < 1) return;
         double w = ActualWidth, h = ActualHeight;
         _viewport.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
+        if (!_swatch) _inkTiles.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
         if (_panels.Count > 0)
         {
             foreach (var layer in _panels)
@@ -286,17 +308,80 @@ internal sealed class SceneBackdrop : Grid
     private void RenderInk()
     {
         if (_suspended || _root is null || _strength == 0 || _theme?.Atlas is null) return;
-        int w = (int)Math.Round(ActualWidth * _root.RasterizationScale);
-        int h = (int)Math.Round(ActualHeight * _root.RasterizationScale);
+        double scale = _root.RasterizationScale;
+        double dipW = ActualWidth;
+        double dipH = ActualHeight;
+        int physW = (int)Math.Round(dipW * scale);
+        int physH = (int)Math.Round(dipH * scale);
         string ink = _custom?.Ink ?? _theme.Id;
-        if (w < 1 || h < 1 || _rendered == (ink, w, h)) return;
-        // Keep the print screen aligned to physical pixels. Repaint only at rest after a resize.
-        if ((long)w * h > 4_000_000) { _ink.Source = null; _rendered = default; return; }
-        var bitmap = new WriteableBitmap(w, h);
-        using (var stream = bitmap.PixelBuffer.AsStream()) DrawTexture(stream, w, h, ink);
-        bitmap.Invalidate();
-        _ink.Source = bitmap;
-        _rendered = (ink, w, h);
+        if (physW < 1 || physH < 1 || dipW < 1 || dipH < 1) return;
+
+        if (ink == "city")
+        {
+            // "city" includes a non-periodic directional fog gradient alongside grain; render at 0.5×
+            // physical pixels bounded to 960×240 (~900 KB max vs 16 MB full-viewport) and stretch cleanly.
+            for (int i = 0; i < _tilePool.Count; i++)
+            {
+                _tilePool[i].Source = null;
+                _tilePool[i].Visibility = Visibility.Collapsed;
+            }
+            _tileBitmap = null;
+
+            int w = Math.Clamp((physW + 1) / 2, 1, FogMaxWidth);
+            int h = Math.Clamp((physH + 1) / 2, 1, FogMaxHeight);
+            if (_rendered == (ink, w, h) && _ink.Source is not null) return;
+            var bitmap = new WriteableBitmap(w, h);
+            using (var stream = bitmap.PixelBuffer.AsStream()) DrawTexture(stream, w, h, ink);
+            bitmap.Invalidate();
+            _ink.Source = bitmap;
+            _rendered = (ink, w, h);
+            return;
+        }
+
+        // All other scenes use a 40-px periodic halftone screen + stochastic grain/flecks.
+        // Render one 240×240 tile (~230 KB vs 16 MB) and repeat across the header with pooled Image elements.
+        _ink.Source = null;
+        if (_tileBitmap is null || _rendered.Id != ink || _rendered.Width != PeriodicTilePixels || _rendered.Height != PeriodicTilePixels)
+        {
+            var tile = new WriteableBitmap(PeriodicTilePixels, PeriodicTilePixels);
+            using (var stream = tile.PixelBuffer.AsStream()) DrawTexture(stream, PeriodicTilePixels, PeriodicTilePixels, ink);
+            tile.Invalidate();
+            _tileBitmap = tile;
+            _rendered = (ink, PeriodicTilePixels, PeriodicTilePixels);
+        }
+
+        double tileDip = PeriodicTilePixels / Math.Max(0.5, scale);
+        int cols = Math.Max(1, (int)Math.Ceiling(dipW / tileDip));
+        int rows = Math.Max(1, (int)Math.Ceiling(dipH / tileDip));
+        int needed = Math.Min(cols * rows, 64);
+
+        while (_tilePool.Count < needed)
+        {
+            var img = new Image { Stretch = Stretch.Fill, IsHitTestVisible = false };
+            _tilePool.Add(img);
+            _inkTiles.Children.Add(img);
+        }
+
+        int idx = 0;
+        for (int r = 0; r < rows && idx < needed; r++)
+        {
+            double top = r * tileDip;
+            for (int c = 0; c < cols && idx < needed; c++)
+            {
+                var img = _tilePool[idx++];
+                img.Width = tileDip;
+                img.Height = tileDip;
+                Canvas.SetLeft(img, c * tileDip);
+                Canvas.SetTop(img, top);
+                if (!ReferenceEquals(img.Source, _tileBitmap)) img.Source = _tileBitmap;
+                img.Visibility = Visibility.Visible;
+            }
+        }
+        for (int i = idx; i < _tilePool.Count; i++)
+        {
+            _tilePool[i].Source = null;
+            _tilePool[i].Visibility = Visibility.Collapsed;
+        }
     }
 
     private static readonly double[] TextureWave = Enumerable.Range(0, 40)

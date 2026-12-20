@@ -28,7 +28,8 @@ public partial class MainViewModel
     private Dictionary<string, List<string>> _enginePreferences = new(StringComparer.Ordinal);
     private WorkshopCache _workshopCache = new();
     private IReadOnlyDictionary<ulong, uint> _subscriptionTimes = new Dictionary<ulong, uint>();
-    private IReadOnlyDictionary<ulong, WorkshopSubscribedStats> _workshopStats = WorkshopSubscriptions.ReadStatsCache(LocalDataPaths.ProfileDirectory);
+    private IReadOnlyDictionary<ulong, WorkshopSubscribedStats> _workshopStats = new Dictionary<ulong, WorkshopSubscribedStats>();
+    private bool _workshopStatsCacheLoaded;
     private int _randomSortSeed = Random.Shared.Next(1, int.MaxValue);
     private IReadOnlyDictionary<string, long> _diskSizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
     private ClassificationDirectorySettings _directorySettings = new([], [], []);
@@ -616,89 +617,160 @@ public partial class MainViewModel
         FilterWallpapers();
     }
 
-    private List<WallpaperInfo> FilterByClassification(List<WallpaperInfo> wallpapers, bool useFolderFilters = true)
+    private List<WallpaperInfo> FilterWallpapersSinglePass()
     {
+        bool generalScenery = GeneralSceneryOnly;
+        return FilterWallpapersCore(
+            _wallpapers,
+            useFolderFilters: !generalScenery,
+            applyCategoryAndRating: true,
+            generalSceneryOnly: generalScenery);
+    }
+
+    private List<WallpaperInfo> FilterByClassification(List<WallpaperInfo> wallpapers, bool useFolderFilters = true) =>
+        FilterWallpapersCore(wallpapers, useFolderFilters, applyCategoryAndRating: false, generalSceneryOnly: false);
+
+    private List<WallpaperInfo> FilterWallpapersCore(
+        List<WallpaperInfo> source,
+        bool useFolderFilters,
+        bool applyCategoryAndRating,
+        bool generalSceneryOnly)
+    {
+        bool favOnly = applyCategoryAndRating && !generalSceneryOnly && SelectedCategory == "Favorites";
+        string? categoryFilter = applyCategoryAndRating && !generalSceneryOnly && !favOnly && SelectedCategory != "All" ? SelectedCategory : null;
+        var workshopFavorites = applyCategoryAndRating && !generalSceneryOnly ? WorkshopFavoriteFilter : null;
+        bool filterRating = applyCategoryAndRating && !generalSceneryOnly && AgeRatings != WallpaperRatingFilter.All;
+
         var query = WallpaperSearchQuery.Parse(SearchText);
         var filters = useFolderFilters ? _classificationFilters : [];
         bool missingCharacter = useFolderFilters && MissingCharacterOnly;
         bool unclassifiedOnly = useFolderFilters && UnclassifiedOnly;
         bool themeCachedOnly = useFolderFilters && ThemeCachedOnly;
-        if (query.IsEmpty && filters.Count == 0 && !missingCharacter && !unclassifiedOnly && !themeCachedOnly) return wallpapers;
-        var indexedFilters = filters.Where(filter => filter.Kind != FacetKind.Preference).ToArray();
-        var preferences = filters.Where(filter => filter.Kind == FacetKind.Preference).ToArray();
-        var work = indexedFilters.Where(filter => filter.Kind == FacetKind.Work).Select(filter => (FacetKey?)filter).FirstOrDefault();
+        bool hasClassificationOrSearch = !query.IsEmpty || filters.Count > 0 || missingCharacter || unclassifiedOnly || themeCachedOnly;
 
-        // Snapshot theme keys & visual styles at most once per filter pass (zero locks/allocations on ordinary searches).
-        bool needThemeKeys = themeCachedOnly || query.NeedsThemeState;
-        HashSet<string>? cachedKeys = needThemeKeys && _themeCacheStore.Count > 0 ? _themeCacheStore.SnapshotKeys() : null;
-        HashSet<string>? overrideKeys = query.NeedsThemeState && _themeOverrideStore.Count > 0 ? _themeOverrideStore.SnapshotKeys() : null;
-        IReadOnlyDictionary<string, VisualStyleEntry>? visualStyles = query.UsesVisualStyle && _visualStyleIndex.Count > 0
-            ? _visualStyleIndex.Snapshot()
-            : null;
+        if (!generalSceneryOnly && !favOnly && categoryFilter is null && workshopFavorites is null && !filterRating && !hasClassificationOrSearch)
+            return source;
 
-        return wallpapers.Where(wallpaper =>
+        FacetKey[] indexedFilters = [];
+        FacetKey[] preferences = [];
+        FacetKey? work = null;
+        bool needThemeKeys = false;
+        HashSet<string>? cachedKeys = null;
+        HashSet<string>? overrideKeys = null;
+        IReadOnlyDictionary<string, VisualStyleEntry>? visualStyles = null;
+
+        if (hasClassificationOrSearch)
         {
-            string? themeKey = null;
-            bool hasCache = false;
-            bool hasOverride = false;
-            if (needThemeKeys && (cachedKeys is not null || overrideKeys is not null))
+            if (filters.Count > 0)
             {
-                themeKey = WallpaperThemeKey.FromWallpaper(wallpaper);
-                if (themeKey is not null)
+                indexedFilters = filters.Where(filter => filter.Kind != FacetKind.Preference).ToArray();
+                preferences = filters.Where(filter => filter.Kind == FacetKind.Preference).ToArray();
+                for (int i = 0; i < indexedFilters.Length; i++)
                 {
-                    hasCache = cachedKeys?.Contains(themeKey) == true;
-                    hasOverride = overrideKeys?.Contains(themeKey) == true;
+                    if (indexedFilters[i].Kind == FacetKind.Work)
+                    {
+                        work = indexedFilters[i];
+                        break;
+                    }
                 }
             }
-            if (themeCachedOnly && !hasCache) return false;
-            VisualStyleEntry? visualEntry = null;
-            if (visualStyles is not null && VisualStyleIndex.KeyOf(wallpaper) is { } visualKey)
-                visualStyles.TryGetValue(visualKey, out visualEntry);
-            if (_classificationIndex is { } index && wallpaper.ProjectJsonPath is { } path)
+            // Snapshot theme keys & visual styles at most once per filter pass (zero locks/allocations on ordinary searches).
+            needThemeKeys = themeCachedOnly || query.NeedsThemeState;
+            cachedKeys = needThemeKeys && _themeCacheStore.Count > 0 ? _themeCacheStore.SnapshotKeys() : null;
+            overrideKeys = query.NeedsThemeState && _themeOverrideStore.Count > 0 ? _themeOverrideStore.SnapshotKeys() : null;
+            visualStyles = query.UsesVisualStyle && _visualStyleIndex.Count > 0
+                ? _visualStyleIndex.Snapshot()
+                : null;
+        }
+
+        var result = new List<WallpaperInfo>(source.Count > 0 ? Math.Min(source.Count, 256) : 0);
+        var index = _classificationIndex;
+
+        for (int i = 0; i < source.Count; i++)
+        {
+            var wallpaper = source[i];
+            if (generalSceneryOnly)
             {
-                if (!index.Matches(path, indexedFilters)) return false;
-                if (missingCharacter && !index.IsMissingCharacter(path, work)) return false;
-                if (unclassifiedOnly && !IsUnconfirmedWork(wallpaper)) return false;
-                if (!MatchesPreferences(wallpaper, preferences)) return false;
-                if (!query.IsEmpty)
+                if (!MatchesGeneralScenery(wallpaper)) continue;
+            }
+            else if (applyCategoryAndRating)
+            {
+                if (favOnly && !wallpaper.IsFavorite) continue;
+                if (categoryFilter is not null && wallpaper.Category != categoryFilter) continue;
+                if (workshopFavorites is not null && !workshopFavorites.Contains(WorkshopSubscriptions.IdOf(wallpaper))) continue;
+                if (filterRating && !MatchesContentRating(wallpaper)) continue;
+            }
+
+            if (hasClassificationOrSearch)
+            {
+                bool hasCache = false;
+                bool hasOverride = false;
+                if (needThemeKeys && (cachedKeys is not null || overrideKeys is not null))
                 {
-                    var prefs = Preferences(wallpaper).ToArray();
-                    bool isWeFav = WorkshopFavoriteFilter?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true;
-                    var ctx = new WallpaperSearchContext(
-                        wallpaper,
-                        index,
-                        prefs,
-                        PreferenceKey,
-                        HasWallpaperTagOverrides(wallpaper),
-                        isWeFav,
-                        IsApprovedOf(wallpaper),
-                        DiskSizeOf(wallpaper),
-                        hasCache,
-                        hasOverride,
-                        visualEntry);
-                    if (!query.Matches(ctx)) return false;
+                    string? themeKey = WallpaperThemeKey.FromWallpaper(wallpaper);
+                    if (themeKey is not null)
+                    {
+                        hasCache = cachedKeys?.Contains(themeKey) == true;
+                        hasOverride = overrideKeys?.Contains(themeKey) == true;
+                    }
                 }
-                return true;
+                if (themeCachedOnly && !hasCache) continue;
+
+                VisualStyleEntry? visualEntry = null;
+                if (visualStyles is not null && VisualStyleIndex.KeyOf(wallpaper) is { } visualKey)
+                    visualStyles.TryGetValue(visualKey, out visualEntry);
+
+                if (index is not null && wallpaper.ProjectJsonPath is { } path)
+                {
+                    if (!index.Matches(path, indexedFilters)) continue;
+                    if (missingCharacter && !index.IsMissingCharacter(path, work)) continue;
+                    if (unclassifiedOnly && !IsUnconfirmedWork(wallpaper)) continue;
+                    if (preferences.Length > 0 && !MatchesPreferences(wallpaper, preferences)) continue;
+                    if (!query.IsEmpty)
+                    {
+                        var prefs = Preferences(wallpaper).ToArray();
+                        bool isWeFav = WorkshopFavoriteFilter?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true;
+                        var ctx = new WallpaperSearchContext(
+                            wallpaper,
+                            index,
+                            prefs,
+                            PreferenceKey,
+                            HasWallpaperTagOverrides(wallpaper),
+                            isWeFav,
+                            IsApprovedOf(wallpaper),
+                            DiskSizeOf(wallpaper),
+                            hasCache,
+                            hasOverride,
+                            visualEntry);
+                        if (!query.Matches(ctx)) continue;
+                    }
+                }
+                else
+                {
+                    if (missingCharacter || indexedFilters.Length > 0 || preferences.Length > 0) continue;
+                    if (!query.IsEmpty)
+                    {
+                        var ctx = new WallpaperSearchContext(
+                            wallpaper,
+                            null,
+                            Preferences(wallpaper).ToArray(),
+                            PreferenceKey,
+                            HasWallpaperTagOverrides(wallpaper),
+                            WorkshopFavoriteFilter?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true,
+                            IsApprovedOf(wallpaper),
+                            DiskSizeOf(wallpaper),
+                            hasCache,
+                            hasOverride,
+                            visualEntry);
+                        if (!query.Matches(ctx)) continue;
+                    }
+                }
             }
-            if (missingCharacter || indexedFilters.Length > 0 || preferences.Length > 0) return false;
-            if (!query.IsEmpty)
-            {
-                var ctx = new WallpaperSearchContext(
-                    wallpaper,
-                    null,
-                    Preferences(wallpaper).ToArray(),
-                    PreferenceKey,
-                    HasWallpaperTagOverrides(wallpaper),
-                    WorkshopFavoriteFilter?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true,
-                    IsApprovedOf(wallpaper),
-                    DiskSizeOf(wallpaper),
-                    hasCache,
-                    hasOverride,
-                    visualEntry);
-                return query.Matches(ctx);
-            }
-            return true;
-        }).ToList();
+
+            result.Add(wallpaper);
+        }
+
+        return result;
     }
 
     private bool MatchesPreferences(WallpaperInfo wallpaper, IReadOnlyList<FacetKey> preferences) =>

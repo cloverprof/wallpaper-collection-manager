@@ -64,10 +64,6 @@ internal sealed class LocalVisualClassifier : IDisposable
     private static readonly float[] ClipStd = [0.26862954f, 0.26130258f, 0.27577711f];
     private static readonly long[] DummyInputIds = [49406L, 49407L];
     private static readonly long[] DummyAttentionMask = [1L, 1L];
-    private static readonly NamedOnnxValue DummyIdsInput =
-        NamedOnnxValue.CreateFromTensor("input_ids", new DenseTensor<long>(DummyInputIds, [1, DummyInputIds.Length]));
-    private static readonly NamedOnnxValue DummyMaskInput =
-        NamedOnnxValue.CreateFromTensor("attention_mask", new DenseTensor<long>(DummyAttentionMask, [1, DummyAttentionMask.Length]));
     private static readonly string[] ImageEmbedsOutputNames = ["image_embeds"];
 
     private sealed record SceneryEmbeddingBank(
@@ -384,8 +380,8 @@ internal sealed class LocalVisualClassifier : IDisposable
             var pixelTensor = new DenseTensor<float>(buffer.AsMemory(0, tensorLen), [1, 3, InputSize, InputSize]);
             NamedOnnxValue[] inputs =
             [
-                DummyIdsInput,
-                DummyMaskInput,
+                NamedOnnxValue.CreateFromTensor("input_ids", new DenseTensor<long>(DummyInputIds, [1, DummyInputIds.Length])),
+                NamedOnnxValue.CreateFromTensor("attention_mask", new DenseTensor<long>(DummyAttentionMask, [1, DummyAttentionMask.Length])),
                 NamedOnnxValue.CreateFromTensor("pixel_values", pixelTensor)
             ];
 

@@ -11,6 +11,19 @@ namespace WallArchivist.Services;
 
 internal readonly record struct ReadabilitySampleBuffer(int Width, int Height, byte[] Bgra);
 
+internal sealed record ThemeArtworkRestoreInfo(
+    string Id,
+    string Tint,
+    double Aspect,
+    string? SourcePath,
+    string? CacheWallpaperKey,
+    ThemePalette? Palette,
+    ThemeFraming? Framing,
+    int SourceWidth,
+    int SourceHeight,
+    string? VideoSourcePath,
+    int VideoFramePercent);
+
 // Frame selection is shared with catalog previews. Keep just a single static, metadata-free
 // frame locally so a change of subscription, path or playback settings cannot change the skin.
 internal sealed record ThemeArtwork(
@@ -26,8 +39,8 @@ internal sealed record ThemeArtwork(
     int SourceWidth = 0,
     int SourceHeight = 0)
 {
-    internal const uint MaxDisplayWidth = 2560;
-    private const uint MaxDisplayHeight = 1440;
+    internal const uint MaxDisplayWidth = 1920;
+    private const uint MaxDisplayHeight = 1080;
     private const int SampleWidth = 128;
     private const int SampleHeight = 72;
     private const int FaceAnalysisMaxEdge = 480;
@@ -47,6 +60,94 @@ internal sealed record ThemeArtwork(
 
     internal byte[]? TakeRailBytes() => Interlocked.Exchange(ref _transientRailBytes, null);
     internal void ClearRailBytes() => Interlocked.Exchange(ref _transientRailBytes, null);
+
+    internal ThemeArtworkRestoreInfo? CaptureRestoreInfo()
+    {
+        string? resolvedPath = EffectiveSourcePath ?? ResolveCachedImagePath();
+        if (string.IsNullOrWhiteSpace(resolvedPath) && string.IsNullOrWhiteSpace(_videoSourcePath))
+            return null;
+        return new ThemeArtworkRestoreInfo(
+            Id, Tint, Aspect, resolvedPath, _cacheWallpaperKey, Palette, Framing,
+            SourceWidth, SourceHeight, _videoSourcePath, _videoFramePercent);
+    }
+
+    internal static ThemeArtwork? TryRehydrateSync(ThemeArtworkRestoreInfo info)
+    {
+        string? resolvedPath = null;
+        if (!string.IsNullOrWhiteSpace(info.SourcePath) && File.Exists(info.SourcePath))
+        {
+            resolvedPath = info.SourcePath;
+        }
+        else if (!string.IsNullOrWhiteSpace(info.CacheWallpaperKey)
+            && App.Current.Services.GetService(typeof(WallpaperThemeCacheStore)) is WallpaperThemeCacheStore store
+            && store.TryGetEntry(info.CacheWallpaperKey, out var entry))
+        {
+            string? cached = store.ResolveImagePath(entry);
+            if (!string.IsNullOrWhiteSpace(cached) && File.Exists(cached))
+                resolvedPath = cached;
+        }
+
+        if (string.IsNullOrWhiteSpace(resolvedPath))
+            return null;
+
+        try
+        {
+            var image = new BitmapImage
+            {
+                AutoPlay = false,
+                DecodePixelWidth = (int)MaxDisplayWidth,
+                DecodePixelType = DecodePixelType.Physical,
+                CreateOptions = BitmapCreateOptions.IgnoreImageCache,
+                UriSource = new Uri(resolvedPath)
+            };
+            var restored = new ThemeArtwork(
+                info.Id, info.Tint, info.Aspect, image, null,
+                FromEngine: false, SourcePath: resolvedPath, Palette: info.Palette, Framing: info.Framing,
+                SourceWidth: info.SourceWidth, SourceHeight: info.SourceHeight);
+            if (!string.IsNullOrWhiteSpace(info.CacheWallpaperKey))
+                restored.SetCacheWallpaperKey(info.CacheWallpaperKey);
+            if (!string.IsNullOrWhiteSpace(info.VideoSourcePath))
+                restored.WithVideoSource(info.VideoSourcePath, info.VideoFramePercent);
+            return restored;
+        }
+        catch (Exception ex) when (ex is UriFormatException or IOException or UnauthorizedAccessException or COMException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ThemeArtwork sync rehydrate skipped: {ex.Message}");
+            return null;
+        }
+    }
+
+    internal static async Task<ThemeArtwork?> TryRehydrateVideoAsync(ThemeArtworkRestoreInfo info)
+    {
+        if (string.IsNullOrWhiteSpace(info.VideoSourcePath) || !File.Exists(info.VideoSourcePath))
+            return null;
+        try
+        {
+            var bytes = await ExtractVideoThumbnailBytesAsync(info.VideoSourcePath, info.VideoFramePercent);
+            using var imageStream = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
+            var image = new BitmapImage
+            {
+                AutoPlay = false,
+                DecodePixelWidth = (int)MaxDisplayWidth,
+                DecodePixelType = DecodePixelType.Physical
+            };
+            await image.SetSourceAsync(imageStream);
+            var restored = new ThemeArtwork(
+                info.Id, info.Tint, info.Aspect, image, null,
+                FromEngine: false, SourcePath: null, Palette: info.Palette, Framing: info.Framing,
+                SourceWidth: info.SourceWidth, SourceHeight: info.SourceHeight)
+                .WithTransientRailBytes(bytes)
+                .WithVideoSource(info.VideoSourcePath, info.VideoFramePercent);
+            if (!string.IsNullOrWhiteSpace(info.CacheWallpaperKey))
+                restored.SetCacheWallpaperKey(info.CacheWallpaperKey);
+            return restored;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ThemeArtwork video rehydrate skipped: {ex.Message}");
+            return null;
+        }
+    }
 
     internal void AttachCachedSourcePath(string? path)
     {
