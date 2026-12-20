@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -495,15 +496,28 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         }
         else
         {
-            var handler = new HttpClientHandler
+            var handler = CreateBoundedHttpHandler();
+            _http = new HttpClient(handler, disposeHandler: true)
             {
-                UseCookies = false, // We explicitly attach cookies ONLY to *.bilibili.com endpoints
-                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
+                Timeout = TimeSpan.FromSeconds(20),
+                DefaultRequestVersion = HttpVersion.Version20,
+                DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
             };
-            _http = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(20) };
             _ownsHttpClient = true;
         }
     }
+
+    internal static SocketsHttpHandler CreateBoundedHttpHandler() =>
+        new()
+        {
+            UseCookies = false, // We explicitly attach cookies ONLY to *.bilibili.com endpoints
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(15),
+            ConnectTimeout = TimeSpan.FromSeconds(8),
+            MaxConnectionsPerServer = 8,
+            EnableMultipleHttp2Connections = false
+        };
 
     public bool HasSavedSession => _session is { IsValid: true } || _sessionStore.HasSavedSession;
     public bool IsLoggedIn => _session is { IsValid: true };
@@ -1020,15 +1034,22 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
 
                 await using var stream = await resp.Content.ReadAsStreamAsync(ct);
                 using var ms = new MemoryStream();
-                var buffer = new byte[16 * 1024];
-                int total = 0;
-                while (true)
+                byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
+                try
                 {
-                    int read = await stream.ReadAsync(buffer, ct);
-                    if (read <= 0) break;
-                    total += read;
-                    if (total > MaxCoverBytes) return null;
-                    ms.Write(buffer, 0, read);
+                    int total = 0;
+                    while (true)
+                    {
+                        int read = await stream.ReadAsync(buffer.AsMemory(0, 16 * 1024), ct);
+                        if (read <= 0) break;
+                        total += read;
+                        if (total > MaxCoverBytes) return null;
+                        ms.Write(buffer, 0, read);
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
                 }
                 if (ms.Length > 0)
                     return ms.ToArray();

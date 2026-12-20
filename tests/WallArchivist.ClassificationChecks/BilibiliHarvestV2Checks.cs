@@ -13,10 +13,12 @@ internal static class BilibiliHarvestV2Checks
     public static void Run(Action<bool, string> check)
     {
         RunHttpWorkshopZeroNativeInitChecks(check).GetAwaiter().GetResult();
+        RunValveSsrAndCircuitBreakerChecks(check).GetAwaiter().GetResult();
         RunV2TitleCleanerAndAliasSafetyChecks(check);
         RunV2ZeroMissRecallChecks(check).GetAwaiter().GetResult();
         RunV2MatchingRecallAndCompilationChecks(check).GetAwaiter().GetResult();
         RunV2RichMetadataAndCheckpointChecks(check);
+        RunR4RecallAndHandleBoundsChecks(check).GetAwaiter().GetResult();
         Console.WriteLine("Bilibili Harvest V2 engine checks passed.");
     }
 
@@ -183,6 +185,7 @@ internal static class BilibiliHarvestV2Checks
         });
 
         WorkshopSubscriptions.ResetNativeInitCountForTesting();
+        WorkshopSubscriptions.ResetHttpBrowseCircuitForTesting();
         WorkshopSubscriptions.HttpTestHandlerOverride = handler;
         try
         {
@@ -263,7 +266,349 @@ internal static class BilibiliHarvestV2Checks
         finally
         {
             WorkshopSubscriptions.HttpTestHandlerOverride = null;
+            WorkshopSubscriptions.ResetHttpBrowseCircuitForTesting();
         }
+    }
+
+    private static async Task RunValveSsrAndCircuitBreakerChecks(Action<bool, string> check)
+    {
+        // 1. Modern Valve React SSR HTML (<script type="application/json" id="valve-ssr-data">)
+        //    Must hydrate ALL WorkshopRemoteItem metadata + CreatorName in ONE GET with 0 GetPublishedFileDetails POSTs!
+        string innerQueryData = JsonSerializer.Serialize(new
+        {
+            mutations = Array.Empty<object>(),
+            queries = new object[]
+            {
+                new
+                {
+                    queryKey = new object[] { "workshop_browse", new { appid = 431960, browse_sort = "textsearch" } },
+                    state = new
+                    {
+                        data = new
+                        {
+                            eresult = 1,
+                            current_page = 1,
+                            total_pages = 3,
+                            total_count = 85389,
+                            creator_player_link_details = new object[]
+                            {
+                                new { public_data = new { steamid = "76561198972712794", persona_name = "我有吉士先走了" } },
+                                new { public_data = new { steamid = "76561198433229076", persona_name = "旧日的炑月烟火" } }
+                            },
+                            results = new object[]
+                            {
+                                new
+                                {
+                                    publishedfileid = "3807105125",
+                                    creator = "76561198972712794",
+                                    consumer_appid = 431960,
+                                    file_type = 0,
+                                    banned = false,
+                                    preview_url = "https://images.steamusercontent.com/ugc/ssr1/prev/",
+                                    title = "4k 结线之花",
+                                    short_description = "4k 结线之花 全网同名作者璃落天",
+                                    time_created = 1790226147,
+                                    time_updated = 1790226147,
+                                    file_size = "104828329",
+                                    subscriptions = 7612,
+                                    favorited = 518,
+                                    star_rating = 4,
+                                    total_votes = 80,
+                                    tags = new[]
+                                    {
+                                        new { tag = "Video", display_name = "Video" },
+                                        new { tag = "3840 x 2160", display_name = "3840 x 2160" },
+                                        new { tag = "Everyone", display_name = "Everyone" }
+                                    }
+                                },
+                                new
+                                {
+                                    publishedfileid = "3809770083",
+                                    creator = "76561198433229076",
+                                    consumer_appid = 431960,
+                                    file_type = 0,
+                                    banned = false,
+                                    preview_url = "https://images.steamusercontent.com/ugc/ssr2/prev/",
+                                    title = "爱弥斯｜Springtide 4k by b站 炑月烟火",
+                                    short_description = "4K Scene",
+                                    time_created = 1790613738,
+                                    time_updated = 1790613738,
+                                    file_size = "125383742",
+                                    subscriptions = 17196,
+                                    favorited = 1029,
+                                    star_rating = -1,
+                                    total_votes = 12,
+                                    tags = new[]
+                                    {
+                                        new { tag = "Scene", display_name = "Scene" },
+                                        new { tag = "Everyone", display_name = "Everyone" },
+                                        new { tag = "Audio Responsive", display_name = "Audio Responsive" }
+                                    }
+                                },
+                                new
+                                {
+                                    publishedfileid = "3999888777",
+                                    creator = "76561198972712794",
+                                    consumer_appid = 431960,
+                                    file_type = 2, // collection -> must be filtered out
+                                    banned = false,
+                                    title = "Ignored Collection",
+                                    file_size = "0",
+                                    tags = Array.Empty<object>()
+                                },
+                                new
+                                {
+                                    publishedfileid = "3999888778",
+                                    creator = "76561198972712794",
+                                    consumer_appid = 431960,
+                                    file_type = 0,
+                                    banned = true, // banned -> must be filtered out
+                                    title = "Banned Entry",
+                                    file_size = "100",
+                                    tags = Array.Empty<object>()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        string ssrOuter = JsonSerializer.Serialize(new
+        {
+            route = "/workshop/browse",
+            renderContext = new { queryData = innerQueryData }
+        });
+        string ssrHtml = $"<!DOCTYPE html><html><head></head><body><script type=\"application/json\" id=\"valve-ssr-data\" nonce=\"test\">{ssrOuter}</script></body></html>";
+
+        string emptySsrQueryData = JsonSerializer.Serialize(new
+        {
+            mutations = Array.Empty<object>(),
+            queries = new object[]
+            {
+                new
+                {
+                    queryKey = new object[] { "workshop_browse", new { appid = 431960 } },
+                    state = new
+                    {
+                        data = new { eresult = 1, total_count = 0, results = Array.Empty<object>() }
+                    }
+                }
+            }
+        });
+        string emptySsrHtml = $"<!DOCTYPE html><html><body><script type=\"application/json\" id=\"valve-ssr-data\">{JsonSerializer.Serialize(new { route = "/workshop/browse", renderContext = new { queryData = emptySsrQueryData } })}</script></body></html>";
+
+        int detailsPosts = 0;
+        using var ssrHandler = new DelegateHttpHandler(req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.Contains("GetPublishedFileDetails/v1/", StringComparison.OrdinalIgnoreCase))
+            {
+                Interlocked.Increment(ref detailsPosts);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            }
+            string html = url.Contains("zzznomatch", StringComparison.OrdinalIgnoreCase) ? emptySsrHtml : ssrHtml;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(html, Encoding.UTF8, "text/html")
+            });
+        });
+
+        WorkshopSubscriptions.ResetNativeInitCountForTesting();
+        WorkshopSubscriptions.ResetHttpBrowseCircuitForTesting();
+        WorkshopSubscriptions.HttpTestHandlerOverride = ssrHandler;
+        try
+        {
+            var page = await WorkshopSubscriptions.SearchWorkshopAsync(
+                executable: null,
+                searchText: "结线之花",
+                sort: WorkshopSearchSort.Relevance,
+                requiredTypeTag: null,
+                ratingFilter: WallpaperRatingFilter.All,
+                page: 1,
+                cancellation: CancellationToken.None);
+
+            check(detailsPosts == 0
+                && WorkshopSubscriptions.NativeInitCount == 0
+                && page.TotalMatching == 85389
+                && page.Items.Count == 2
+                && page.Items[0].Id == 3807105125UL
+                && page.Items[0].CreatorName == "我有吉士先走了"
+                && page.Items[0].StarRating == 4.0
+                && page.Items[0].Subscriptions == 7612UL
+                && page.Items[0].WallpaperType == "video"
+                && page.Items[1].Id == 3809770083UL
+                && page.Items[1].CreatorName == "旧日的炑月烟火"
+                && page.Items[1].StarRating is null
+                && page.Items[1].IsAudioResponsive,
+                $"R4 Valve SSR parser hydrates complete items + CreatorName with 0 GetPublishedFileDetails POSTs and filters collections/banned (count={page.Items.Count}, detailsPosts={detailsPosts})");
+
+            check(SteamWorkshopCatalog.TryGetCachedAuthorName(76561198972712794UL, out var ssrCreator) && ssrCreator == "我有吉士先走了",
+                "R4 Valve SSR parser populates SteamWorkshopCatalog author cache automatically");
+
+            var emptyPage = await WorkshopSubscriptions.SearchWorkshopAsync(
+                executable: null,
+                searchText: "zzznomatch",
+                sort: WorkshopSearchSort.Relevance,
+                requiredTypeTag: null,
+                ratingFilter: WallpaperRatingFilter.All,
+                page: 1,
+                cancellation: CancellationToken.None);
+            check(emptyPage.Items.Count == 0 && emptyPage.TotalMatching == 0 && !WorkshopSubscriptions.IsHttpBrowseCircuitOpen,
+                "R4 genuine 0-result Valve SSR page returns empty cleanly without tripping HTTP circuit breaker");
+        }
+        finally
+        {
+            WorkshopSubscriptions.HttpTestHandlerOverride = null;
+            WorkshopSubscriptions.ResetHttpBrowseCircuitForTesting();
+        }
+
+        // 2. Unrecognized HTML / Blocked HTTP -> Fail-Fast Circuit-Breaker -> Single Persistent BatchSearchParallel Fallback!
+        int brokenHttpHits = 0;
+        int nativeBatchCalls = 0;
+        int nativeSingleCalls = 0;
+        using var brokenHandler = new DelegateHttpHandler(_ =>
+        {
+            Interlocked.Increment(ref brokenHttpHits);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("<!DOCTYPE html><html><body>Unexpected CDN error shell without SSR or workshopItem</body></html>", Encoding.UTF8, "text/html")
+            });
+        });
+
+        WorkshopSubscriptions.ResetHttpBrowseCircuitForTesting();
+        WorkshopSubscriptions.HttpTestHandlerOverride = brokenHandler;
+        WorkshopSubscriptions.NativeBatchSearchTestOverride = (queries, maxPerQuery, sort, tag, rating, prog, ct) =>
+        {
+            Interlocked.Increment(ref nativeBatchCalls);
+            var dict = new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>(StringComparer.OrdinalIgnoreCase);
+            ulong nextId = 3890000001UL;
+            foreach (string q in queries)
+                dict[q] = [MakeItem(nextId++, $"Fallback {q}", creatorName: "NativeSteam")];
+            return dict;
+        };
+        WorkshopSubscriptions.NativeSearchTestOverride = (query, sort, tag, rating, page, ct) =>
+        {
+            Interlocked.Increment(ref nativeSingleCalls);
+            return new WorkshopSearchPage([MakeItem(3890009999UL, $"Single {query}")], 1, page);
+        };
+        try
+        {
+            string[] twentyQueries = Enumerable.Range(1, 20).Select(i => $"query_{i}").ToArray();
+            var fallbackBatch = await WorkshopSubscriptions.BatchSearchGroupedAsync(
+                executable: null,
+                queries: twentyQueries,
+                maxPerQuery: 5,
+                sort: WorkshopSearchSort.Relevance,
+                requiredTypeTag: null,
+                ratingFilter: WallpaperRatingFilter.All,
+                progress: null,
+                cancellation: CancellationToken.None);
+
+            check(brokenHttpHits == 1
+                && WorkshopSubscriptions.IsHttpBrowseCircuitOpen
+                && nativeBatchCalls == 1
+                && fallbackBatch.Count == 20
+                && fallbackBatch["query_1"].Count == 1
+                && fallbackBatch["query_20"].Count == 1,
+                $"R4 unrecognized HTML trips circuit on 1st probe (httpHits={brokenHttpHits}) and falls back to 1 single BatchSearchParallel for all 20 queries (nativeBatch={nativeBatchCalls})");
+
+            // While circuit is open, subsequent SearchWorkshopAsync calls MUST make 0 HTTP requests!
+            var followUp = await WorkshopSubscriptions.SearchWorkshopAsync(
+                executable: null,
+                searchText: "after_trip",
+                sort: WorkshopSearchSort.Relevance,
+                requiredTypeTag: null,
+                ratingFilter: WallpaperRatingFilter.All,
+                page: 1,
+                cancellation: CancellationToken.None);
+            check(brokenHttpHits == 1 && nativeSingleCalls == 1 && followUp.Items.Count == 1,
+                $"R4 open circuit skips HTTP in 0ms on subsequent queries (httpHits={brokenHttpHits}, nativeSingle={nativeSingleCalls})");
+        }
+        finally
+        {
+            WorkshopSubscriptions.HttpTestHandlerOverride = null;
+            WorkshopSubscriptions.NativeBatchSearchTestOverride = null;
+            WorkshopSubscriptions.NativeSearchTestOverride = null;
+            WorkshopSubscriptions.ResetHttpBrowseCircuitForTesting();
+        }
+    }
+
+    private static async Task RunR4RecallAndHandleBoundsChecks(Action<bool, string> check)
+    {
+        // 1. Title cleaner strips '4K动态' and curly quotes “...” cleanly
+        var clean4kDyn = BilibiliTitleCleaner.Clean("【鸣潮】守岸人 4K动态壁纸推荐，评论区自取~");
+        var cleanQuotes = BilibiliTitleCleaner.Clean("【动态壁纸】“终焉，于此降临”");
+        check(clean4kDyn.CleanedQuery == "鸣潮 守岸人" && !clean4kDyn.CleanedQuery.Contains("4K", StringComparison.OrdinalIgnoreCase),
+            $"R4 title cleaner strips 4K动态 residue cleanly (got '{clean4kDyn.CleanedQuery}')");
+        check(cleanQuotes.CleanedQuery == "终焉，于此降临",
+            $"R4 title cleaner trims curly quotes cleanly (got '{cleanQuotes.CleanedQuery}')");
+
+        // 2. Explicit Workshop search-hint extraction from UP replies
+        var searchHints = BilibiliHarvestMatcher.ExtractWorkshopSearchHints(
+            "置顶已发，小红车搜 终焉之律者 可以搜到",
+            "已经上传小红车了，直接搜结线之花，steam名我有吉士先走了");
+        check(searchHints.Contains("终焉之律者", StringComparer.Ordinal)
+            && searchHints.Contains("结线之花", StringComparer.Ordinal),
+            $"R4 ExtractWorkshopSearchHints extracts explicit Workshop search terms (got [{string.Join(", ", searchHints)}])");
+
+        // 3. End-to-end Coordinator Stage-1 pre-batch + recall for Ziyv梓雨, 炑月烟火, 安和昴 × Supra, and 终焉之律者!
+        var vZiyv = MakeVideo(601, "BV11WkWzAEYw", "【鸣潮】守岸人 4K动态壁纸推荐，评论区自取~",
+            desc: "静态图评论区自取，动态图需上小红车，作者：Ziyv梓雨", ownerName: "LittleTurkey_", ownerMid: 6001);
+        var vYanhuo = MakeVideo(602, "BV1cApB6NEA4", "爱弥斯｜Springtide 4k",
+            desc: "p/小红车同名 炑月烟火 作品id 150809093", ownerName: "炑月烟火", ownerMid: 6002);
+        var vKiana = MakeVideo(603, "BV1bCk6zWE2a", "【动态壁纸】“终焉，于此降临”",
+            desc: "晚点发在小红车", ownerName: "断琪", ownerMid: 6003);
+
+        var wsZiyv = MakeItem(3420909070UL, "【4K】「Wuthering Waves 鸣潮守岸人」——Ziyv梓雨【鸣潮】", creatorName: "Ziyv梓雨", subs: 5000);
+        var wsYanhuo = MakeItem(3819066914UL, "爱弥斯｜Springtide 4k by b站 炑月烟火", creatorName: "旧日的炑月烟火", subs: 17196);
+        var wsKiana = MakeItem(2949740400UL, "终焉之律者", creatorName: "KianaCreator", subs: 12000);
+
+        var bili = new V2MockBilibiliClient(
+            videos: [vZiyv, vYanhuo, vKiana],
+            pinnedComments: new()
+            {
+                [603] = "置顶已发，小红车搜 终焉之律者 可以搜到"
+            });
+
+        var batchGw = new V2BatchMockWorkshopGateway(new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["守岸人 Ziyv梓雨"] = [wsZiyv],
+            ["爱弥斯 Springtide"] = [wsYanhuo],
+            ["终焉之律者"] = [wsKiana]
+        });
+
+        using var coord = new BilibiliHarvestCoordinator(bili, batchGw);
+        await coord.AnalyzeVideosAsync(
+            [vZiyv, vYanhuo, vKiana],
+            new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: true, EnableCoverOcrFallback: false),
+            null, null, CancellationToken.None);
+
+        var rZiyv = coord.Items.Single(x => x.Key == "BV11WkWzAEYw");
+        var rYanhuo = coord.Items.Single(x => x.Key == "BV1cApB6NEA4");
+        var rKiana = coord.Items.Single(x => x.Key == "BV1bCk6zWE2a");
+
+        check(batchGw.BatchCallCount == 1,
+            $"R4 Coordinator warms Stage-1 queries via 1 BatchSearchGroupedAsync call when gateway supports batching (calls={batchGw.BatchCallCount})");
+        check(rZiyv.Bucket == BilibiliHarvestBucket.HighConfidence && rZiyv.SelectedWorkshopIds.SequenceEqual([wsZiyv.Id]),
+            $"R4 recovers Ziyv梓雨 via cleaned title + creator hint (bucket={rZiyv.Bucket}, ids=[{string.Join(",", rZiyv.SelectedWorkshopIds)}])");
+        check(rYanhuo.Bucket == BilibiliHarvestBucket.HighConfidence && rYanhuo.SelectedWorkshopIds.SequenceEqual([wsYanhuo.Id]),
+            $"R4 recovers 炑月烟火 Springtide via creator attribution (bucket={rYanhuo.Bucket}, ids=[{string.Join(",", rYanhuo.SelectedWorkshopIds)}])");
+        check(rKiana.Candidates.Any(c => c.Item.Id == wsKiana.Id),
+            $"R4 recovers 终焉之律者 candidate via pinned search-hint extraction (cands={rKiana.Candidates.Count})");
+
+        // 4. Handle & Connection Pool Bounds (BilibiliApiClient + WorkshopSubscriptions SocketsHttpHandler)
+        using var biliHandler = BilibiliApiClient.CreateBoundedHttpHandler();
+        using var wsHandler = WorkshopSubscriptions.CreateWorkshopHttpHandlerForConfig(useProxy: true);
+        check(biliHandler.PooledConnectionIdleTimeout == TimeSpan.FromSeconds(15)
+            && biliHandler.PooledConnectionLifetime == TimeSpan.FromMinutes(2)
+            && biliHandler.MaxConnectionsPerServer <= 8
+            && !biliHandler.EnableMultipleHttp2Connections,
+            $"R4 BilibiliApiClient uses bounded SocketsHttpHandler (idle={biliHandler.PooledConnectionIdleTimeout.TotalSeconds}s, maxConn={biliHandler.MaxConnectionsPerServer})");
+        check(wsHandler.PooledConnectionIdleTimeout == TimeSpan.FromSeconds(15)
+            && wsHandler.PooledConnectionLifetime == TimeSpan.FromMinutes(2)
+            && wsHandler.MaxConnectionsPerServer <= 8
+            && !wsHandler.EnableMultipleHttp2Connections,
+            $"R4 WorkshopSubscriptions uses bounded SocketsHttpHandler (idle={wsHandler.PooledConnectionIdleTimeout.TotalSeconds}s, maxConn={wsHandler.MaxConnectionsPerServer})");
     }
 
     private static void RunV2TitleCleanerAndAliasSafetyChecks(Action<bool, string> check)
@@ -754,6 +1099,47 @@ internal static class BilibiliHarvestV2Checks
             }
             return Task.FromResult(new WorkshopDetailsLookupResult(found, missing.ToArray(), 0));
         }
+
+        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
+        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) => Task.FromResult<DecodedImageBuffer?>(null);
+        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
+            Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
+        public bool IsLocallyInstalled(ulong workshopId) => false;
+        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
+    }
+
+    private sealed class V2BatchMockWorkshopGateway(
+        Dictionary<string, IReadOnlyList<WorkshopRemoteItem>> searchResponses) : IWorkshopSearchGateway
+    {
+        private int _batchCalls;
+        public int BatchCallCount => Volatile.Read(ref _batchCalls);
+
+        public Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedAsync(
+            IReadOnlyList<string> queries,
+            int maxPerQuery,
+            WorkshopSearchSort sort,
+            string? requiredTypeTag,
+            WallpaperRatingFilter ratingFilter,
+            IProgress<string>? progress,
+            CancellationToken ct)
+        {
+            Interlocked.Increment(ref _batchCalls);
+            var map = new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>(StringComparer.OrdinalIgnoreCase);
+            foreach (string q in queries)
+                map[q] = searchResponses.TryGetValue(q, out var list) ? list.Take(maxPerQuery).ToArray() : [];
+            return Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>>(map);
+        }
+
+        public Task<WorkshopSearchPage> SearchAsync(
+            string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
+        {
+            var items = searchResponses.TryGetValue(query, out var list) ? list : [];
+            return Task.FromResult(new WorkshopSearchPage(items, (uint)items.Count, page));
+        }
+
+        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(
+            IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) =>
+            Task.FromResult(new WorkshopDetailsLookupResult([], ids.ToArray(), 0));
 
         public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
         public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) => Task.FromResult<DecodedImageBuffer?>(null);

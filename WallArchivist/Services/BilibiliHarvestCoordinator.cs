@@ -210,7 +210,8 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
 {
     private const uint WallpaperEngineAppId = 431960u;
     private const int DefaultVideoConcurrency = 8;
-    private const int PreviewDownloadConcurrency = 12;
+    private const int PreviewDownloadConcurrency = 8;
+    private const int CoverOcrConcurrency = 2;
     private const int MaxImageCacheBytes = BilibiliImageByteLruCache.DefaultMaxBytes;
     private const int MaxImageCacheEntries = BilibiliImageByteLruCache.DefaultMaxEntries;
     private const int MaxCachedSearchEntries = 512;
@@ -250,6 +251,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
     private readonly BilibiliImageByteLruCache _imageByteCache = new(MaxImageCacheBytes, MaxImageCacheEntries);
     private readonly ConcurrentDictionary<ulong, CoverVisualProfile?> _previewProfileCache = new();
     private readonly SemaphoreSlim _previewGate = new(PreviewDownloadConcurrency);
+    private readonly SemaphoreSlim _ocrGate = new(CoverOcrConcurrency, CoverOcrConcurrency);
     private readonly ConcurrentDictionary<ulong, byte> _subscribedThisSession = new();
 
     private volatile WorkshopCandidateFilter _activeFilter = WorkshopCandidateFilter.Default;
@@ -386,6 +388,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _previewGate.Dispose();
+        _ocrGate.Dispose();
     }
 
     public void Clear()
@@ -828,6 +831,9 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             await QueryIdsWithCacheAsync(batchDirectIds, expandCollections: true, ct);
         }
 
+        // Batch Stage-1 fuzzy search warmup: uses concurrent HTTP SSR or fail-fast single persistent SteamWorkshopClient.BatchSearchParallel!
+        await PreBatchStage1SearchesAsync(wallpaperCandidates, options, ct);
+
         int degree = Math.Clamp(MaxVideoConcurrency, 1, 10);
         var parallelOptions = new ParallelOptions
         {
@@ -1035,6 +1041,8 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
 
         if (batchDirectIds.Count > 0)
             await QueryIdsWithCacheAsync(batchDirectIds, expandCollections: true, ct);
+
+        await PreBatchStage1SearchesAsync(remainingWallpaperCandidates, options, ct);
 
         int degree = Math.Clamp(MaxVideoConcurrency, 1, 10);
         var parallelOptions = new ParallelOptions
@@ -1842,6 +1850,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             item.CleanedTitle = cleaned;
 
             var creatorHints = BilibiliHarvestMatcher.ExtractCreatorHints(enriched.Description, enriched.PinnedComment);
+            var searchHints = BilibiliHarvestMatcher.ExtractWorkshopSearchHints(enriched.Description, enriched.PinnedComment);
 
             var collected = new List<WorkshopRemoteItem>();
             var collectedIds = new HashSet<ulong>();
@@ -2019,17 +2028,19 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             // =========================================================================
             if (finalClass != BilibiliVideoClassification.SuspectedCompilation)
             {
-                var stage1Queries = new List<string>(5);
+                var stage1Queries = new List<string>(6);
                 if (aiHint is { CandidateTitles.Length: > 0 })
                     stage1Queries.AddRange(aiHint.CandidateTitles);
                 if (!string.IsNullOrWhiteSpace(cleaned.CleanedQuery))
                     stage1Queries.Add(cleaned.CleanedQuery);
-                stage1Queries.AddRange(cleaned.FallbackQueries.Take(1));
                 if (creatorHints.Length > 0 && !string.IsNullOrWhiteSpace(cleaned.CleanedQuery))
                     stage1Queries.Add($"{cleaned.FallbackQueries.FirstOrDefault() ?? cleaned.CleanedQuery} {creatorHints[0]}");
+                foreach (string sh in searchHints.Take(1))
+                    stage1Queries.Add(sh);
+                stage1Queries.AddRange(cleaned.FallbackQueries.Take(1));
 
                 int stage1Executed = 0;
-                int maxStage1Queries = creatorHints.Length > 0 ? 3 : 2;
+                int maxStage1Queries = (creatorHints.Length > 0 || searchHints.Length > 0) ? 3 : 2;
                 foreach (string q in stage1Queries)
                 {
                     if (stage1Executed >= maxStage1Queries) break;
@@ -2147,6 +2158,12 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                     || updatedCreatorHints.Any(h => !creatorHints.Contains(h, StringComparer.OrdinalIgnoreCase));
                 creatorHints = updatedCreatorHints;
 
+                string[] updatedSearchHints = BilibiliHarvestMatcher.ExtractWorkshopSearchHints(enriched.Description, enriched.PinnedComment);
+                string[] newSearchHints = updatedSearchHints
+                    .Where(h => !searchHints.Contains(h, StringComparer.OrdinalIgnoreCase) && !triedQueries.Contains(h))
+                    .ToArray();
+                searchHints = updatedSearchHints;
+
                 finalClass = aiHint is not null
                     ? (BilibiliHarvestMatcher.ClassifyVideoSource(enriched) == BilibiliVideoClassification.SuspectedCompilation && directIds.ExplicitIds.Length < 2
                         ? BilibiliVideoClassification.SuspectedCompilation
@@ -2207,6 +2224,31 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                     {
                         var hits = await SearchWithCacheAsync(
                             hintQuery, options.Sort, _activeFilter.SingleRequiredTypeTag, options.RatingFilter, ct, RecordStepTimeout);
+                        int added = 0;
+                        foreach (var w in hits.Take(10))
+                        {
+                            if (collectedIds.Add(w.Id)) { collected.Add(w); added++; }
+                        }
+                        if (added > 0)
+                        {
+                            await ReRankAsync(requireVisualScoring: true);
+                            if (item.MatchedTier == BilibiliMatchTier.None)
+                                item.MatchedTier = BilibiliMatchTier.Tier2CleanedTitle;
+                            if (BilibiliHarvestMatcher.IsVisualHighConfidence(ranking.Candidates, cleaned.CleanedQuery))
+                                return FinalizeHarvestItem(item, finalClass, directResolvedExplicitItems, fakeAssessment, ranking.Candidates, options, ref timedOutSteps);
+                        }
+                    }
+                }
+
+                // If detail or UP reply explicitly named a Workshop search term (e.g. "小红车搜 终焉之律者 可以搜到"),
+                // run that targeted query so renamed/poetic Bilibili titles still recall their Workshop upload!
+                if (newSearchHints.Length > 0 && finalClass != BilibiliVideoClassification.SuspectedCompilation)
+                {
+                    foreach (string sh in newSearchHints.Take(2))
+                    {
+                        if (!triedQueries.Add(sh)) continue;
+                        var hits = await SearchWithCacheAsync(
+                            sh, options.Sort, _activeFilter.SingleRequiredTypeTag, options.RatingFilter, ct, RecordStepTimeout);
                         int added = 0;
                         foreach (var w in hits.Take(10))
                         {
@@ -2290,10 +2332,20 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                 if (decodedCover is not null)
                 {
                     string? ocrText = null;
+                    bool ocrAcquired = false;
                     try
                     {
-                        using var ocrCts = CreateStepTimeoutCts(ct);
-                        ocrText = await _coverOcrAsync(decodedCover, ocrCts.Token);
+                        if (Volatile.Read(ref _disposed) == 0)
+                        {
+                            await _ocrGate.WaitAsync(ct);
+                            ocrAcquired = true;
+                            using var ocrCts = CreateStepTimeoutCts(ct);
+                            ocrText = await _coverOcrAsync(decodedCover, ocrCts.Token);
+                        }
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        ct.ThrowIfCancellationRequested();
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                     catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
@@ -2304,6 +2356,14 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                     catch (Exception ex)
                     {
                         System.Diagnostics.Debug.WriteLine($"Cover OCR skipped for {item.Key}: {ex.GetType().Name}");
+                    }
+                    finally
+                    {
+                        if (ocrAcquired)
+                        {
+                            try { _ocrGate.Release(); }
+                            catch (ObjectDisposedException) { }
+                        }
                     }
 
                     if (!string.IsNullOrWhiteSpace(ocrText))
@@ -2725,6 +2785,110 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         return result;
     }
 
+    private bool HasCustomBatchSearchGateway()
+    {
+        try
+        {
+            var map = _workshopGateway.GetType().GetInterfaceMap(typeof(IWorkshopSearchGateway));
+            for (int i = 0; i < map.InterfaceMethods.Length; i++)
+            {
+                if (map.InterfaceMethods[i].Name == nameof(IWorkshopSearchGateway.BatchSearchGroupedAsync))
+                    return map.TargetMethods[i].DeclaringType != typeof(IWorkshopSearchGateway);
+            }
+        }
+        catch
+        {
+            // Fall back conservatively to per-video SearchAsync
+        }
+        return false;
+    }
+
+    private async Task PreBatchStage1SearchesAsync(
+        IReadOnlyList<PreclassifiedVideo> candidates,
+        BilibiliHarvestOptions options,
+        CancellationToken ct)
+    {
+        if (candidates.Count < 2 || !HasCustomBatchSearchGateway())
+            return;
+
+        string? requiredTypeTag = _activeFilter.SingleRequiredTypeTag;
+        var queriesToBatch = new List<string>(candidates.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryQueue(string? term)
+        {
+            string t = (term ?? "").Trim();
+            if (t.Length < 2) return;
+            string cacheKey = $"{options.Sort}|{requiredTypeTag ?? ""}|{(int)options.RatingFilter}|{t}";
+            if (_searchCache.ContainsKey(cacheKey)) return;
+            if (seen.Add(t))
+                queriesToBatch.Add(t);
+        }
+
+        foreach (var entry in candidates)
+        {
+            if (entry.PrelimClass == BilibiliVideoClassification.SuspectedCompilation)
+                continue;
+            if (entry.InitialDirectIds.HasExplicitId)
+                continue;
+            // Watch Later descriptions >= 240 chars are hard-truncated and must recover full detail in Stage 0c first
+            if (options.FetchDetailsAndPinnedComments
+                && entry.Video.SourceKind == BilibiliSourceKind.WatchLater
+                && (entry.Video.Description ?? "").Trim().Length >= 240)
+            {
+                continue;
+            }
+
+            var cleaned = BilibiliTitleCleaner.Clean(entry.Video.Title);
+            TryQueue(cleaned.CleanedQuery);
+
+            var creatorHints = BilibiliHarvestMatcher.ExtractCreatorHints(entry.Video.Description, entry.Video.PinnedComment);
+            if (creatorHints.Length > 0 && !string.IsNullOrWhiteSpace(cleaned.CleanedQuery))
+                TryQueue($"{cleaned.FallbackQueries.FirstOrDefault() ?? cleaned.CleanedQuery} {creatorHints[0]}");
+
+            var searchHints = BilibiliHarvestMatcher.ExtractWorkshopSearchHints(entry.Video.Description, entry.Video.PinnedComment);
+            if (searchHints.Length > 0)
+                TryQueue(searchHints[0]);
+        }
+
+        if (queriesToBatch.Count < 2)
+            return;
+
+        try
+        {
+            using var batchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            if (NetworkStepTimeout > TimeSpan.Zero)
+            {
+                double batchSecs = Math.Clamp(queriesToBatch.Count * 1.5, Math.Max(15.0, NetworkStepTimeout.TotalSeconds), 45.0);
+                batchCts.CancelAfter(TimeSpan.FromSeconds(batchSecs));
+            }
+
+            var grouped = await _workshopGateway.BatchSearchGroupedAsync(
+                queriesToBatch,
+                maxPerQuery: 15,
+                options.Sort,
+                requiredTypeTag,
+                options.RatingFilter,
+                progress: null,
+                batchCts.Token);
+
+            foreach (var (term, rawItems) in grouped)
+            {
+                var filtered = rawItems.Where(IsWallpaperEngineItem).Take(15).ToArray();
+                string key = $"{options.Sort}|{requiredTypeTag ?? ""}|{(int)options.RatingFilter}|{term}";
+                if (_searchCache.Count < MaxCachedSearchEntries)
+                    _searchCache[key] = filtered;
+                foreach (var it in filtered)
+                    _idCache[it.Id] = it;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Stage-1 batch search warmup degraded cleanly: {ex.GetType().Name}");
+        }
+    }
+
     private async Task<IReadOnlyList<WorkshopRemoteItem>> SearchWithCacheAsync(
         string term,
         WorkshopSearchSort sort,
@@ -2771,7 +2935,11 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         if (sourceProfile is null || candidates.Count == 0)
             return new Dictionary<ulong, CoverVisualProfile?>();
 
-        var tasks = candidates.Select(async cand =>
+        await Parallel.ForEachAsync(candidates, new ParallelOptions
+        {
+            MaxDegreeOfParallelism = 4,
+            CancellationToken = ct
+        }, async (cand, token) =>
         {
             if (_previewProfileCache.TryGetValue(cand.Id, out var cached))
             {
@@ -2788,19 +2956,19 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
 
             if (Volatile.Read(ref _disposed) != 0)
             {
-                ct.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 return;
             }
 
             bool acquired = false;
             try
             {
-                await _previewGate.WaitAsync(ct);
+                await _previewGate.WaitAsync(token);
                 acquired = true;
             }
             catch (ObjectDisposedException)
             {
-                ct.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 return;
             }
             try
@@ -2810,7 +2978,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                     result[cand.Id] = cached2;
                     return;
                 }
-                using var stepCts = CreateStepTimeoutCts(ct);
+                using var stepCts = CreateStepTimeoutCts(token);
                 string resizedUrl = WorkshopSubscriptions.BuildResizedPreviewUrl(cand.PreviewUrl, 256, 160);
                 byte[]? bytes = await _workshopGateway.DownloadPreviewBytesAsync(
                     string.IsNullOrEmpty(resizedUrl) ? cand.PreviewUrl : resizedUrl, stepCts.Token);
@@ -2828,7 +2996,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                     _previewProfileCache[cand.Id] = prof;
                 result[cand.Id] = prof;
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 throw;
             }
@@ -2853,7 +3021,6 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             }
         });
 
-        await Task.WhenAll(tasks);
         return new Dictionary<ulong, CoverVisualProfile?>(result);
     }
 

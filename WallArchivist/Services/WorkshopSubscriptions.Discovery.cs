@@ -313,15 +313,52 @@ internal static partial class WorkshopSubscriptions
         consumerApp == AppId && fileType == 2 && numChildren > 0;
 
     private const int HttpDetailsBatchSize = 75;
-    private const int HttpMaxSearchConcurrency = 10;
+    private const int HttpMaxSearchConcurrency = 8;
+    private const long HttpBrowseCircuitCooldownMs = 60_000;
+    private const long HttpBrowseHealthyWindowMs = 300_000;
     private static readonly Uri PublishedFileDetailsUri = new("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/");
     private static readonly Uri CollectionDetailsUri = new("https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/");
     private static readonly SemaphoreSlim HttpSearchGate = new(HttpMaxSearchConcurrency, HttpMaxSearchConcurrency);
     private static readonly Lazy<HttpClient> SystemWorkshopHttpClient = new(() => CreateWorkshopHttpClient(useProxy: true));
     private static readonly Lazy<HttpClient> DirectWorkshopHttpClient = new(() => CreateWorkshopHttpClient(useProxy: false));
+    private static long _httpBrowseCircuitOpenUntilTickMs;
+    private static long _httpBrowseHealthyUntilTickMs;
+    private static int _httpBrowseConsecutiveFailures;
 
     internal static HttpMessageHandler? HttpTestHandlerOverride { get; set; }
     internal static bool PreferHttpDiscovery { get; set; } = true;
+    internal static Func<string, WorkshopSearchSort, string?, WallpaperRatingFilter, uint, CancellationToken, WorkshopSearchPage>? NativeSearchTestOverride { get; set; }
+    internal static Func<IReadOnlyList<string>, int, WorkshopSearchSort, string?, WallpaperRatingFilter, IProgress<string>?, CancellationToken, IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>>? NativeBatchSearchTestOverride { get; set; }
+
+    internal static bool IsHttpBrowseCircuitOpen =>
+        Volatile.Read(ref _httpBrowseCircuitOpenUntilTickMs) > Environment.TickCount64;
+
+    private static bool IsHttpBrowseVerifiedHealthy =>
+        Volatile.Read(ref _httpBrowseHealthyUntilTickMs) > Environment.TickCount64;
+
+    internal static void ResetHttpBrowseCircuitForTesting()
+    {
+        Interlocked.Exchange(ref _httpBrowseCircuitOpenUntilTickMs, 0);
+        Interlocked.Exchange(ref _httpBrowseHealthyUntilTickMs, 0);
+        Interlocked.Exchange(ref _httpBrowseConsecutiveFailures, 0);
+    }
+
+    private static void RecordHttpBrowseSuccess()
+    {
+        Interlocked.Exchange(ref _httpBrowseConsecutiveFailures, 0);
+        Interlocked.Exchange(ref _httpBrowseCircuitOpenUntilTickMs, 0);
+        Interlocked.Exchange(ref _httpBrowseHealthyUntilTickMs, Environment.TickCount64 + HttpBrowseHealthyWindowMs);
+    }
+
+    private static void RecordHttpBrowseFailure(bool tripImmediately)
+    {
+        int failures = Interlocked.Increment(ref _httpBrowseConsecutiveFailures);
+        if (tripImmediately || failures >= 2)
+        {
+            Interlocked.Exchange(ref _httpBrowseHealthyUntilTickMs, 0);
+            Interlocked.Exchange(ref _httpBrowseCircuitOpenUntilTickMs, Environment.TickCount64 + HttpBrowseCircuitCooldownMs);
+        }
+    }
 
     private static readonly Regex BrowsePublishedIdRegex = new(
         @"data-publishedfileid\s*=\s*""(\d{6,15})""",
@@ -360,19 +397,27 @@ internal static partial class WorkshopSubscriptions
 
     internal sealed record BrowsePageParseResult(
         IReadOnlyList<BrowseCardHint> Cards,
-        uint TotalMatching);
+        uint TotalMatching,
+        IReadOnlyList<WorkshopRemoteItem>? HydratedItems = null,
+        bool IsRecognizedSteamPage = true);
 
-    private static HttpClient CreateWorkshopHttpClient(bool useProxy)
-    {
-        var handler = new SocketsHttpHandler
+    internal static SocketsHttpHandler CreateWorkshopHttpHandlerForConfig(bool useProxy) =>
+        new()
         {
             UseCookies = false,
             UseProxy = useProxy,
             Proxy = useProxy ? HttpClient.DefaultProxy : null,
             AutomaticDecompression = DecompressionMethods.All,
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-            MaxConnectionsPerServer = 16
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(15),
+            ConnectTimeout = TimeSpan.FromSeconds(6),
+            MaxConnectionsPerServer = HttpMaxSearchConcurrency,
+            EnableMultipleHttp2Connections = false
         };
+
+    private static HttpClient CreateWorkshopHttpClient(bool useProxy)
+    {
+        var handler = CreateWorkshopHttpHandlerForConfig(useProxy);
         var client = new HttpClient(handler, disposeHandler: true)
         {
             Timeout = TimeSpan.FromSeconds(12),
@@ -385,9 +430,25 @@ internal static partial class WorkshopSubscriptions
         return client;
     }
 
+    private static bool ShouldAttemptDirectFallback(Uri? targetUri)
+    {
+        if (targetUri is null) return true;
+        try
+        {
+            var proxy = HttpClient.DefaultProxy;
+            if (proxy is null) return false;
+            return !proxy.IsBypassed(targetUri);
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
     private static async Task<HttpResponseMessage> SendWithFallbackAsync(
         Func<HttpClient, Task<HttpResponseMessage>> sendAsync,
-        CancellationToken cancellation)
+        CancellationToken cancellation,
+        Uri? targetUri = null)
     {
         if (HttpTestHandlerOverride is { } testHandler)
         {
@@ -403,8 +464,9 @@ internal static partial class WorkshopSubscriptions
             throw new HttpRequestException($"Steam HTTP returned {code}");
         }
 
+        int attempts = ShouldAttemptDirectFallback(targetUri) ? 2 : 1;
         Exception? lastError = null;
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < attempts; i++)
         {
             var client = i == 0 ? SystemWorkshopHttpClient.Value : DirectWorkshopHttpClient.Value;
             try
@@ -431,8 +493,13 @@ internal static partial class WorkshopSubscriptions
     internal static BrowsePageParseResult ParseBrowseHtml(string? html)
     {
         if (string.IsNullOrWhiteSpace(html))
-            return new([], 0);
+            return new([], 0, null, IsRecognizedSteamPage: false);
 
+        // Path 1: Modern Valve React SSR payload (<script type="application/json" id="valve-ssr-data">...)
+        if (TryParseValveSsrBrowseHtml(html, out var ssrResult))
+            return ssrResult;
+
+        // Path 2: Legacy Steam Workshop browse HTML (kept for backward compatibility & legacy mirrors/tests)
         uint totalMatching = 0;
         var totalMatch = BrowseTotalEntriesRegex.Match(html);
         if (totalMatch.Success)
@@ -503,7 +570,283 @@ internal static partial class WorkshopSubscriptions
         if (totalMatching == 0 && cards.Count > 0)
             totalMatching = (uint)cards.Count;
 
-        return new(cards, totalMatching);
+        bool recognizedLegacy = cards.Count > 0
+            || totalMatch.Success
+            || html.Contains("workshopBrowsePagingInfo", StringComparison.OrdinalIgnoreCase)
+            || html.Contains("workshop_browse_empty", StringComparison.OrdinalIgnoreCase)
+            || html.Contains("No items matching your search criteria", StringComparison.OrdinalIgnoreCase)
+            || html.Contains("没有找到符合您搜索条件的物品", StringComparison.Ordinal);
+
+        return new(cards, totalMatching, null, IsRecognizedSteamPage: recognizedLegacy);
+    }
+
+    private static bool TryParseValveSsrBrowseHtml(string html, out BrowsePageParseResult result)
+    {
+        result = default!;
+        string? ssrJson = ExtractValveSsrJsonBlock(html);
+        if (string.IsNullOrEmpty(ssrJson))
+            return false;
+
+        try
+        {
+            using var outerDoc = JsonDocument.Parse(ssrJson);
+            if (!outerDoc.RootElement.TryGetProperty("renderContext", out var renderCtx)
+                || renderCtx.ValueKind != JsonValueKind.Object
+                || !renderCtx.TryGetProperty("queryData", out var queryDataEl))
+            {
+                return false;
+            }
+
+            JsonDocument? innerDoc = null;
+            try
+            {
+                JsonElement queryDataRoot;
+                if (queryDataEl.ValueKind == JsonValueKind.String)
+                {
+                    string? rawQueryData = queryDataEl.GetString();
+                    if (string.IsNullOrWhiteSpace(rawQueryData)) return false;
+                    innerDoc = JsonDocument.Parse(rawQueryData);
+                    queryDataRoot = innerDoc.RootElement;
+                }
+                else if (queryDataEl.ValueKind == JsonValueKind.Object)
+                {
+                    queryDataRoot = queryDataEl;
+                }
+                else
+                {
+                    return false;
+                }
+
+                if (!queryDataRoot.TryGetProperty("queries", out var queriesEl)
+                    || queriesEl.ValueKind != JsonValueKind.Array)
+                {
+                    return false;
+                }
+
+                JsonElement? browseData = null;
+                var creatorNames = new Dictionary<ulong, string>();
+
+                foreach (var qObj in queriesEl.EnumerateArray())
+                {
+                    if (qObj.ValueKind != JsonValueKind.Object
+                        || !qObj.TryGetProperty("queryKey", out var qKey)
+                        || qKey.ValueKind != JsonValueKind.Array
+                        || qKey.GetArrayLength() == 0)
+                    {
+                        continue;
+                    }
+
+                    string firstKey = qKey[0].ValueKind == JsonValueKind.String ? (qKey[0].GetString() ?? "") : "";
+                    if (string.Equals(firstKey, "workshop_browse", StringComparison.Ordinal))
+                    {
+                        if (qObj.TryGetProperty("state", out var stateEl)
+                            && stateEl.ValueKind == JsonValueKind.Object
+                            && stateEl.TryGetProperty("data", out var dataEl)
+                            && dataEl.ValueKind == JsonValueKind.Object)
+                        {
+                            browseData = dataEl;
+                        }
+                    }
+                    else if (string.Equals(firstKey, "PlayerLinkDetails", StringComparison.Ordinal))
+                    {
+                        if (qObj.TryGetProperty("state", out var stateEl)
+                            && stateEl.ValueKind == JsonValueKind.Object
+                            && stateEl.TryGetProperty("data", out var playerData)
+                            && playerData.ValueKind == JsonValueKind.Object)
+                        {
+                            TryCollectPlayerLinkCreator(playerData, creatorNames);
+                        }
+                    }
+                }
+
+                if (browseData is not { } data)
+                    return false;
+
+                int eresult = ReadJsonInt32(data, "eresult");
+                bool hasResultsArray = data.TryGetProperty("results", out var resultsEl) && resultsEl.ValueKind == JsonValueKind.Array;
+                if (eresult != 1 && !hasResultsArray)
+                    return false;
+
+                if (data.TryGetProperty("creator_player_link_details", out var creatorsEl)
+                    && creatorsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var entry in creatorsEl.EnumerateArray())
+                        TryCollectPlayerLinkCreator(entry, creatorNames);
+                }
+
+                foreach (var (steamId, persona) in creatorNames)
+                    SteamWorkshopCatalog.RememberAuthorName(steamId, persona);
+
+                uint totalCount = (uint)Math.Min(uint.MaxValue, ReadJsonUInt64(data, "total_count"));
+                var cards = new List<BrowseCardHint>();
+                var hydrated = new List<WorkshopRemoteItem>();
+                var seen = new HashSet<ulong>();
+
+                if (hasResultsArray)
+                {
+                    foreach (var entry in resultsEl.EnumerateArray())
+                    {
+                        if (entry.ValueKind != JsonValueKind.Object) continue;
+                        if (entry.TryGetProperty("banned", out var bannedEl) && bannedEl.ValueKind == JsonValueKind.True)
+                            continue;
+
+                        ulong id = ReadJsonUInt64(entry, "publishedfileid");
+                        if (id == 0 || !seen.Add(id)) continue;
+
+                        int fileType = ReadJsonInt32(entry, "file_type");
+                        if (fileType == 2) continue; // Skip collections in item browse
+
+                        uint consumerApp = (uint)ReadJsonInt32(entry, "consumer_appid");
+                        if (consumerApp == 0)
+                            consumerApp = (uint)ReadJsonInt32(entry, "consumer_app_id");
+                        if (consumerApp != 0 && consumerApp != AppId)
+                            continue;
+                        if (consumerApp == 0)
+                            consumerApp = AppId;
+
+                        string title = ReadJsonString(entry, "title").Trim();
+                        string descRaw = ReadJsonString(entry, "short_description");
+                        if (string.IsNullOrWhiteSpace(descRaw))
+                            descRaw = ReadJsonString(entry, "description");
+                        ulong owner = ReadJsonUInt64(entry, "creator");
+                        uint created = (uint)ReadJsonUInt64(entry, "time_created");
+                        uint updated = (uint)ReadJsonUInt64(entry, "time_updated");
+                        long fileSize = ReadJsonInt64(entry, "file_size");
+                        bool hasSubs = TryReadJsonUInt64(entry, "subscriptions", out ulong subs);
+                        bool hasFavs = TryReadJsonUInt64(entry, "favorited", out ulong favs);
+                        string previewUrl = ReadJsonString(entry, "preview_url").Trim();
+
+                        double? starRating = null;
+                        if (TryReadJsonDouble(entry, "star_rating", out double rawStar) && rawStar is >= 1.0 and <= 5.0)
+                            starRating = rawStar;
+
+                        var tagList = new List<string>();
+                        if (entry.TryGetProperty("tags", out var tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var tObj in tagsEl.EnumerateArray())
+                            {
+                                string tg = ReadJsonString(tObj, "tag").Trim();
+                                if (tg.Length > 0) tagList.Add(tg);
+                            }
+                        }
+                        var tagsArray = tagList.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                        var rating = WallpaperContentRatings.FromTags(tagsArray);
+                        var (wpType, res) = ExtractTypeAndResolution(tagsArray);
+
+                        string? creatorName = (owner != 0 && creatorNames.TryGetValue(owner, out var mappedName))
+                            ? mappedName
+                            : (owner != 0 && SteamWorkshopCatalog.TryGetCachedAuthorName(owner, out var cachedName) ? cachedName : null);
+
+                        string resolvedTitle = string.IsNullOrWhiteSpace(title)
+                            ? id.ToString(CultureInfo.InvariantCulture)
+                            : title;
+
+                        cards.Add(new BrowseCardHint(id, resolvedTitle, creatorName, starRating, previewUrl));
+                        hydrated.Add(new WorkshopRemoteItem(
+                            Id: id,
+                            Title: resolvedTitle,
+                            CleanDescription: CleanWorkshopDescription(descRaw),
+                            OwnerSteamId: owner,
+                            CreatedUnix: created,
+                            UpdatedUnix: updated,
+                            FileSizeBytes: Math.Max(0L, fileSize),
+                            VotesUp: 0u,
+                            VotesDown: 0u,
+                            Score: 0f,
+                            Subscriptions: subs,
+                            Favorites: favs,
+                            Tags: tagsArray,
+                            PreviewUrl: previewUrl,
+                            Rating: rating,
+                            WallpaperType: wpType,
+                            Resolution: res,
+                            SourceHint: null,
+                            IsSubscribedOnSteam: false,
+                            IsInstalledOnSteam: false,
+                            ConsumerAppId: consumerApp)
+                        {
+                            CreatorName = creatorName,
+                            HasSubscriptionCount = hasSubs,
+                            HasFavoriteCount = hasFavs,
+                            HasVoteCounts = false,
+                            StarRating = starRating
+                        });
+                    }
+                }
+
+                if (totalCount == 0 && hydrated.Count > 0)
+                    totalCount = (uint)hydrated.Count;
+
+                result = new BrowsePageParseResult(cards, totalCount, hydrated, IsRecognizedSteamPage: true);
+                return true;
+            }
+            finally
+            {
+                innerDoc?.Dispose();
+            }
+        }
+        catch (JsonException ex)
+        {
+            Debug.WriteLine($"Steam SSR browse JSON parse failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static string? ExtractValveSsrJsonBlock(string html)
+    {
+        int markerIdx = html.IndexOf("id=\"valve-ssr-data\"", StringComparison.OrdinalIgnoreCase);
+        if (markerIdx < 0)
+            markerIdx = html.IndexOf("id='valve-ssr-data'", StringComparison.OrdinalIgnoreCase);
+
+        if (markerIdx >= 0)
+        {
+            int contentStart = html.IndexOf('>', markerIdx);
+            if (contentStart > markerIdx)
+            {
+                int contentEnd = html.IndexOf("</script>", contentStart + 1, StringComparison.OrdinalIgnoreCase);
+                if (contentEnd > contentStart + 1)
+                    return html[(contentStart + 1)..contentEnd].Trim();
+            }
+        }
+
+        // Secondary locator if Valve renames the script id while keeping <script type="application/json"> with renderContext + workshop_browse
+        int searchFrom = 0;
+        while (searchFrom < html.Length)
+        {
+            int scriptStart = html.IndexOf("<script", searchFrom, StringComparison.OrdinalIgnoreCase);
+            if (scriptStart < 0) break;
+            int tagEnd = html.IndexOf('>', scriptStart);
+            if (tagEnd < 0) break;
+            int scriptEnd = html.IndexOf("</script>", tagEnd + 1, StringComparison.OrdinalIgnoreCase);
+            if (scriptEnd < 0) break;
+            searchFrom = scriptEnd + 9;
+
+            string openTag = html[scriptStart..tagEnd];
+            if (!openTag.Contains("application/json", StringComparison.OrdinalIgnoreCase))
+                continue;
+            int contentLen = scriptEnd - (tagEnd + 1);
+            if (contentLen < 64) continue;
+
+            string body = html[(tagEnd + 1)..scriptEnd];
+            if (body.Contains("renderContext", StringComparison.Ordinal)
+                && body.Contains("workshop_browse", StringComparison.Ordinal))
+            {
+                return body.Trim();
+            }
+        }
+
+        return null;
+    }
+
+    private static void TryCollectPlayerLinkCreator(JsonElement playerObj, Dictionary<ulong, string> target)
+    {
+        if (playerObj.ValueKind != JsonValueKind.Object) return;
+        if (!playerObj.TryGetProperty("public_data", out var pub) || pub.ValueKind != JsonValueKind.Object)
+            return;
+        ulong steamId = ReadJsonUInt64(pub, "steamid");
+        string persona = ReadJsonString(pub, "persona_name").Trim();
+        if (steamId != 0 && persona.Length > 0)
+            target[steamId] = persona;
     }
 
     private static string BuildBrowseUrl(
@@ -587,7 +930,7 @@ internal static partial class WorkshopSubscriptions
             {
                 using var form = new FormUrlEncodedContent(fields);
                 return await client.PostAsync(PublishedFileDetailsUri, form, cancellation).ConfigureAwait(false);
-            }, cancellation).ConfigureAwait(false);
+            }, cancellation, PublishedFileDetailsUri).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
 
             await using var stream = await resp.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
@@ -714,7 +1057,7 @@ internal static partial class WorkshopSubscriptions
                     {
                         using var form = new FormUrlEncodedContent(colFields);
                         return await client.PostAsync(CollectionDetailsUri, form, cancellation).ConfigureAwait(false);
-                    }, cancellation).ConfigureAwait(false);
+                    }, cancellation, CollectionDetailsUri).ConfigureAwait(false);
                     if (!colResp.IsSuccessStatusCode) continue;
 
                     await using var colStream = await colResp.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
@@ -796,43 +1139,14 @@ internal static partial class WorkshopSubscriptions
         return new(ordered, unavailable.Distinct().ToArray(), expandedCollections);
     }
 
-    internal static async Task<WorkshopSearchPage> SearchWorkshopHttpAsync(
-        string searchText,
-        WorkshopSearchSort sort,
+    private static List<WorkshopRemoteItem> FilterBrowseItems(
+        IEnumerable<WorkshopRemoteItem> items,
         string? requiredTypeTag,
         WallpaperRatingFilter ratingFilter,
-        uint page,
-        CancellationToken cancellation)
+        int maxCount = int.MaxValue)
     {
-        uint safePage = Math.Max(1u, page);
-        string url = BuildBrowseUrl(searchText, sort, requiredTypeTag, ratingFilter, safePage);
-
-        BrowsePageParseResult parsed;
-        await HttpSearchGate.WaitAsync(cancellation).ConfigureAwait(false);
-        try
-        {
-            using var resp = await SendWithFallbackAsync(
-                client => client.GetAsync(url, cancellation),
-                cancellation).ConfigureAwait(false);
-            resp.EnsureSuccessStatusCode();
-            string html = await resp.Content.ReadAsStringAsync(cancellation).ConfigureAwait(false);
-            parsed = ParseBrowseHtml(html);
-        }
-        finally
-        {
-            HttpSearchGate.Release();
-        }
-
-        if (parsed.Cards.Count == 0)
-            return new([], parsed.TotalMatching, safePage);
-
-        var hintById = parsed.Cards.ToDictionary(c => c.Id);
-        var ids = parsed.Cards.Select(c => c.Id).ToArray();
-        var details = await QueryItemsByIdsHttpAsync(ids, expandCollections: false, progress: null, cancellation, hintById)
-            .ConfigureAwait(false);
-
-        var filtered = new List<WorkshopRemoteItem>(details.Items.Count);
-        foreach (var item in details.Items)
+        var filtered = new List<WorkshopRemoteItem>();
+        foreach (var item in items)
         {
             if (item.ConsumerAppId != AppId) continue;
             if (ratingFilter != WallpaperRatingFilter.All && !ratingFilter.Allows(item.Rating)) continue;
@@ -843,19 +1157,82 @@ internal static partial class WorkshopSubscriptions
                 continue;
             }
             filtered.Add(item);
+            if (filtered.Count >= maxCount) break;
+        }
+        return filtered;
+    }
+
+    internal static async Task<WorkshopSearchPage> SearchWorkshopHttpAsync(
+        string searchText,
+        WorkshopSearchSort sort,
+        string? requiredTypeTag,
+        WallpaperRatingFilter ratingFilter,
+        uint page,
+        CancellationToken cancellation)
+    {
+        uint safePage = Math.Max(1u, page);
+        string url = BuildBrowseUrl(searchText, sort, requiredTypeTag, ratingFilter, safePage);
+        var targetUri = new Uri(url);
+
+        BrowsePageParseResult parsed;
+        await HttpSearchGate.WaitAsync(cancellation).ConfigureAwait(false);
+        try
+        {
+            using var resp = await SendWithFallbackAsync(
+                client => client.GetAsync(targetUri, cancellation),
+                cancellation,
+                targetUri).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            string html = await resp.Content.ReadAsStringAsync(cancellation).ConfigureAwait(false);
+            parsed = ParseBrowseHtml(html);
+        }
+        finally
+        {
+            HttpSearchGate.Release();
         }
 
+        if (!parsed.IsRecognizedSteamPage)
+            throw new HttpRequestException("Unrecognized Steam Workshop browse HTML response.");
+
+        RecordHttpBrowseSuccess();
+
+        if (parsed.HydratedItems is not null)
+        {
+            var ssrFiltered = FilterBrowseItems(parsed.HydratedItems, requiredTypeTag, ratingFilter);
+            return new(ssrFiltered, parsed.TotalMatching, safePage);
+        }
+
+        if (parsed.Cards.Count == 0)
+            return new([], parsed.TotalMatching, safePage);
+
+        var hintById = parsed.Cards.ToDictionary(c => c.Id);
+        var ids = parsed.Cards.Select(c => c.Id).ToArray();
+        var details = await QueryItemsByIdsHttpAsync(ids, expandCollections: false, progress: null, cancellation, hintById)
+            .ConfigureAwait(false);
+
+        var filtered = FilterBrowseItems(details.Items, requiredTypeTag, ratingFilter);
         return new(filtered, parsed.TotalMatching, safePage);
     }
 
-    internal static async Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedHttpAsync(
+    internal static Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedHttpAsync(
         IReadOnlyList<string> queries,
         int maxPerQuery,
         WorkshopSearchSort sort,
         string? requiredTypeTag,
         WallpaperRatingFilter ratingFilter,
         IProgress<string>? progress,
-        CancellationToken cancellation)
+        CancellationToken cancellation) =>
+        BatchSearchGroupedHttpAsync(queries, maxPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation, abortOnCircuitTrip: false);
+
+    private static async Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedHttpAsync(
+        IReadOnlyList<string> queries,
+        int maxPerQuery,
+        WorkshopSearchSort sort,
+        string? requiredTypeTag,
+        WallpaperRatingFilter ratingFilter,
+        IProgress<string>? progress,
+        CancellationToken cancellation,
+        bool abortOnCircuitTrip)
     {
         var distinct = queries
             .Select(q => (q ?? "").Trim())
@@ -867,37 +1244,50 @@ internal static partial class WorkshopSubscriptions
 
         int limit = Math.Clamp(maxPerQuery, 1, 25);
         var browseByQuery = new ConcurrentDictionary<string, BrowsePageParseResult>(StringComparer.OrdinalIgnoreCase);
-        var allHints = new ConcurrentDictionary<ulong, BrowseCardHint>();
+        var legacyHintsToHydrate = new ConcurrentDictionary<ulong, BrowseCardHint>();
         int failedCount = 0;
         int completedBrowse = 0;
 
-        // Wave 1: Concurrent browse HTML fetches (up to 10-way parallel!)
-        await Parallel.ForEachAsync(distinct, new ParallelOptions
-        {
-            MaxDegreeOfParallelism = HttpMaxSearchConcurrency,
-            CancellationToken = cancellation
-        }, async (term, ct) =>
+        async Task FetchSingleBrowseAsync(string term, CancellationToken ct, CancellationTokenSource? failFastCts)
         {
             string url = BuildBrowseUrl(term, sort, requiredTypeTag, ratingFilter, page: 1);
+            var targetUri = new Uri(url);
             await HttpSearchGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
                 using var resp = await SendWithFallbackAsync(
-                    client => client.GetAsync(url, ct), ct).ConfigureAwait(false);
+                    client => client.GetAsync(targetUri, ct), ct, targetUri).ConfigureAwait(false);
                 resp.EnsureSuccessStatusCode();
                 string html = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 var parsed = ParseBrowseHtml(html);
+                if (!parsed.IsRecognizedSteamPage)
+                    throw new HttpRequestException("Unrecognized Steam Workshop browse HTML response.");
+
+                RecordHttpBrowseSuccess();
                 browseByQuery[term] = parsed;
-                int hydrateTake = Math.Min(parsed.Cards.Count, Math.Max(limit * 2, 15));
-                foreach (var card in parsed.Cards.Take(hydrateTake))
-                    allHints.TryAdd(card.Id, card);
+                if (parsed.HydratedItems is null && parsed.Cards.Count > 0)
+                {
+                    int hydrateTake = Math.Min(parsed.Cards.Count, Math.Max(limit * 2, 15));
+                    foreach (var card in parsed.Cards.Take(hydrateTake))
+                        legacyHintsToHydrate.TryAdd(card.Id, card);
+                }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+            catch (OperationCanceledException) when (failFastCts is { IsCancellationRequested: true })
+            {
+                // Aborted by circuit-breaker fail-fast after an earlier query failed
+            }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
             {
                 Interlocked.Increment(ref failedCount);
-                browseByQuery[term] = new([], 0);
+                RecordHttpBrowseFailure(tripImmediately: abortOnCircuitTrip);
+                browseByQuery[term] = new([], 0, null, IsRecognizedSteamPage: false);
                 Debug.WriteLine($"HTTP grouped search failed for '{term}': {ex.GetType().Name}");
+                if (abortOnCircuitTrip && IsHttpBrowseCircuitOpen && failFastCts is not null)
+                {
+                    try { failFastCts.Cancel(); }
+                    catch (ObjectDisposedException) { }
+                }
             }
             finally
             {
@@ -905,17 +1295,50 @@ internal static partial class WorkshopSubscriptions
                 int done = Interlocked.Increment(ref completedBrowse);
                 progress?.Report(UiText.Format($"正在搜索 {done:N0} / {distinct.Length:N0}：{term}"));
             }
-        }).ConfigureAwait(false);
+        }
 
-        if (failedCount == distinct.Length)
-            throw new HttpRequestException("All HTTP Steam Workshop browse searches failed.");
+        // Cold-start single-socket probe when native fallback is available:
+        // avoids launching 8 parallel timeouts if steamcommunity.com is blocked/blackholed!
+        int startIndex = 0;
+        if (abortOnCircuitTrip && distinct.Length > 1 && !IsHttpBrowseVerifiedHealthy)
+        {
+            await FetchSingleBrowseAsync(distinct[0], cancellation, failFastCts: null).ConfigureAwait(false);
+            if (IsHttpBrowseCircuitOpen)
+                throw new HttpRequestException("Steam Workshop HTTP browse probe failed; tripping circuit breaker.");
+            startIndex = 1;
+        }
 
-        // Wave 2: ONE batched GetPublishedFileDetails/v1/ hydration for ALL unique IDs (75 IDs/POST)
-        var uniqueIds = allHints.Keys.ToArray();
+        // Wave 1: Concurrent browse HTML fetches (up to 8-way parallel!)
+        if (startIndex < distinct.Length)
+        {
+            using var waveCts = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            var remaining = startIndex == 0 ? distinct : distinct[startIndex..];
+            try
+            {
+                await Parallel.ForEachAsync(remaining, new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = HttpMaxSearchConcurrency,
+                    CancellationToken = waveCts.Token
+                }, async (term, ct) =>
+                {
+                    await FetchSingleBrowseAsync(term, ct, abortOnCircuitTrip ? waveCts : null).ConfigureAwait(false);
+                }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested && abortOnCircuitTrip && IsHttpBrowseCircuitOpen)
+            {
+                throw new HttpRequestException("Steam Workshop HTTP browse circuit tripped mid-batch.");
+            }
+        }
+
+        if (failedCount == distinct.Length || (abortOnCircuitTrip && IsHttpBrowseCircuitOpen && failedCount > 0))
+            throw new HttpRequestException("HTTP Steam Workshop browse search failed.");
+
+        // Wave 2: Legacy HTML only — ONE batched GetPublishedFileDetails/v1/ hydration (skipped when SSR hydrated!)
+        var uniqueIds = legacyHintsToHydrate.Keys.ToArray();
         var hydratedById = new Dictionary<ulong, WorkshopRemoteItem>();
         if (uniqueIds.Length > 0)
         {
-            var lookup = await QueryItemsByIdsHttpAsync(uniqueIds, expandCollections: false, progress: null, cancellation, allHints)
+            var lookup = await QueryItemsByIdsHttpAsync(uniqueIds, expandCollections: false, progress: null, cancellation, legacyHintsToHydrate)
                 .ConfigureAwait(false);
             foreach (var it in lookup.Items)
                 hydratedById[it.Id] = it;
@@ -923,7 +1346,17 @@ internal static partial class WorkshopSubscriptions
 
         foreach (string term in distinct)
         {
-            if (!browseByQuery.TryGetValue(term, out var parsed) || parsed.Cards.Count == 0)
+            if (!browseByQuery.TryGetValue(term, out var parsed))
+            {
+                results[term] = [];
+                continue;
+            }
+            if (parsed.HydratedItems is not null)
+            {
+                results[term] = FilterBrowseItems(parsed.HydratedItems, requiredTypeTag, ratingFilter, limit).ToArray();
+                continue;
+            }
+            if (parsed.Cards.Count == 0)
             {
                 results[term] = [];
                 continue;
@@ -947,7 +1380,9 @@ internal static partial class WorkshopSubscriptions
     }
 
     private static bool CanUseNativeSteamFallback(string? executable) =>
-        !string.IsNullOrWhiteSpace(executable) && Path.IsPathFullyQualified(executable);
+        (!string.IsNullOrWhiteSpace(executable) && Path.IsPathFullyQualified(executable))
+        || NativeSearchTestOverride is not null
+        || NativeBatchSearchTestOverride is not null;
 
     private static string ReadJsonString(JsonElement obj, string prop) =>
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String
@@ -979,6 +1414,15 @@ internal static partial class WorkshopSubscriptions
         if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(prop, out var el)) return false;
         if (el.ValueKind == JsonValueKind.Number && el.TryGetUInt64(out value)) return true;
         if (el.ValueKind == JsonValueKind.String && ulong.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return true;
+        return false;
+    }
+
+    private static bool TryReadJsonDouble(JsonElement obj, string prop, out double value)
+    {
+        value = 0;
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(prop, out var el)) return false;
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out value)) return true;
+        if (el.ValueKind == JsonValueKind.String && double.TryParse(el.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out value)) return true;
         return false;
     }
 
@@ -1038,18 +1482,23 @@ internal static partial class WorkshopSubscriptions
         uint page,
         CancellationToken cancellation)
     {
-        if (PreferHttpDiscovery)
+        bool canFallback = CanUseNativeSteamFallback(executable);
+        if (PreferHttpDiscovery && (!canFallback || !IsHttpBrowseCircuitOpen))
         {
             try
             {
                 return await SearchWorkshopHttpAsync(searchText, sort, requiredTypeTag, ratingFilter, page, cancellation).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (CanUseNativeSteamFallback(executable) && ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
+            catch (Exception ex) when (canFallback && ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
             {
-                Debug.WriteLine($"HTTP SearchWorkshop fallback to persistent Steamworks: {ex.GetType().Name}");
+                RecordHttpBrowseFailure(tripImmediately: true);
+                Debug.WriteLine($"HTTP SearchWorkshop tripped circuit -> persistent Steamworks fallback: {ex.GetType().Name}");
             }
         }
+
+        if (NativeSearchTestOverride is { } testSearch)
+            return testSearch(searchText, sort, requiredTypeTag, ratingFilter, page, cancellation);
 
         return await Task.Run(() =>
         {
@@ -1072,18 +1521,24 @@ internal static partial class WorkshopSubscriptions
         IProgress<string>? progress,
         CancellationToken cancellation)
     {
-        if (PreferHttpDiscovery)
+        bool canFallback = CanUseNativeSteamFallback(executable);
+        if (PreferHttpDiscovery && (!canFallback || !IsHttpBrowseCircuitOpen))
         {
             try
             {
-                return await BatchSearchGroupedHttpAsync(queries, maxPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation).ConfigureAwait(false);
+                return await BatchSearchGroupedHttpAsync(
+                    queries, maxPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation, abortOnCircuitTrip: canFallback).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (CanUseNativeSteamFallback(executable) && ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
+            catch (Exception ex) when (canFallback && ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
             {
-                Debug.WriteLine($"HTTP BatchSearchGrouped fallback to persistent Steamworks: {ex.GetType().Name}");
+                RecordHttpBrowseFailure(tripImmediately: true);
+                Debug.WriteLine($"HTTP BatchSearchGrouped tripped circuit -> persistent Steamworks BatchSearchParallel fallback: {ex.GetType().Name}");
             }
         }
+
+        if (NativeBatchSearchTestOverride is { } testBatch)
+            return testBatch(queries, maxPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation);
 
         return await Task.Run<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>>(() =>
         {
@@ -1091,7 +1546,7 @@ internal static partial class WorkshopSubscriptions
             {
                 cancellation.ThrowIfCancellationRequested();
                 var steam = AcquireClientLocked(executable);
-                return steam.BatchSearchParallel(queries, maxPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation);
+                return steam.BatchSearchParallel(queries, maxPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation, maxInFlight: 8);
             }
         }, cancellation).ConfigureAwait(false);
     }
@@ -1106,45 +1561,25 @@ internal static partial class WorkshopSubscriptions
         IProgress<string>? progress,
         CancellationToken cancellation)
     {
-        if (PreferHttpDiscovery)
+        int limit = Math.Clamp(candidatesPerQuery, 1, 10);
+        var grouped = await BatchSearchGroupedAsync(
+            executable, queries, limit, sort, requiredTypeTag, ratingFilter, progress, cancellation).ConfigureAwait(false);
+
+        var results = new List<WorkshopRemoteItem>();
+        var seen = new HashSet<ulong>();
+        foreach (string rawTerm in queries)
         {
-            try
+            string term = (rawTerm ?? "").Trim();
+            if (term.Length == 0 || !grouped.TryGetValue(term, out var list)) continue;
+            int added = 0;
+            foreach (var item in list)
             {
-                var grouped = await BatchSearchGroupedHttpAsync(
-                    queries, Math.Clamp(candidatesPerQuery, 1, 10), sort, requiredTypeTag, ratingFilter, progress, cancellation).ConfigureAwait(false);
-                var results = new List<WorkshopRemoteItem>();
-                var seen = new HashSet<ulong>();
-                int limit = Math.Clamp(candidatesPerQuery, 1, 10);
-                foreach (string rawTerm in queries)
-                {
-                    string term = (rawTerm ?? "").Trim();
-                    if (term.Length == 0 || !grouped.TryGetValue(term, out var list)) continue;
-                    int added = 0;
-                    foreach (var item in list)
-                    {
-                        if (!seen.Add(item.Id)) continue;
-                        results.Add(item with { SourceHint = term });
-                        if (++added >= limit) break;
-                    }
-                }
-                return results;
-            }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (CanUseNativeSteamFallback(executable) && ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
-            {
-                Debug.WriteLine($"HTTP BatchSearchByNames fallback to persistent Steamworks: {ex.GetType().Name}");
+                if (!seen.Add(item.Id)) continue;
+                results.Add(item with { SourceHint = term });
+                if (++added >= limit) break;
             }
         }
-
-        return await Task.Run<IReadOnlyList<WorkshopRemoteItem>>(() =>
-        {
-            lock (Gate)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                var steam = AcquireClientLocked(executable);
-                return steam.BatchSearchByNames(queries, candidatesPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation);
-            }
-        }, cancellation).ConfigureAwait(false);
+        return results;
     }
 
     public static Task<IReadOnlyDictionary<ulong, WorkshopDownloadStatus>> GetDownloadStatusesAsync(
