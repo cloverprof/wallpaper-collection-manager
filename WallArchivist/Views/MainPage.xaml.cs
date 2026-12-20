@@ -1061,7 +1061,7 @@ namespace WallArchivist.Views
                 _railArt?.Release();
                 ReleaseBackdropComposition();
                 ThemeService.Active.ReleaseArtworkCache();
-                RefreshRealizedCards();
+                RefreshRealizedCards(clearImages: true);
                 imageCache.ReleaseClearedResources();
             }
             else
@@ -1072,13 +1072,17 @@ namespace WallArchivist.Views
             }
         }
 
-        private void RefreshRealizedCards()
+        private void RefreshRealizedCards(bool clearImages = false)
         {
             _wallpaperSetsView?.RefreshThumbnails();
             if (WallpaperList.ItemsPanelRoot is not { } panel) return;
             foreach (var child in panel.Children)
             {
-                if (child is GridViewItem { ContentTemplateRoot: WallpaperItem item }) item.ApplyAppearance();
+                if (child is GridViewItem { ContentTemplateRoot: WallpaperItem item })
+                {
+                    if (clearImages) item.ClearDisplayedImages();
+                    else item.ApplyAppearance();
+                }
             }
         }
 
