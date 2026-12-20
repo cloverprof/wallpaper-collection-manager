@@ -168,6 +168,8 @@ public sealed partial class BilibiliHarvestWindow
                 HistoryExpandedIdsHost.Children.Clear();
                 HistoryExpandedIdsHost.Visibility = Visibility.Collapsed;
             }
+            if (SearchRunBtn is not null)
+                SearchRunBtn.IsEnabled = true;
         }
     }
 
@@ -257,7 +259,7 @@ public sealed partial class BilibiliHarvestWindow
         _activeRows.Clear();
         _displayedRowKeys.Clear();
         CardsRepeater.ItemsSource = null;
-        CardsRepeater.ItemTemplate = null;
+        // NEVER set CardsRepeater.ItemTemplate = null (WinUI 3 ItemsRepeater throws ArgumentException("ItemTemplate")).
         _rowFactory?.ClearPools();
     }
 
@@ -530,7 +532,14 @@ public sealed partial class BilibiliHarvestWindow
                 IsEnabled = _cachedHistoryCount > 0 && !_isScanning && !_isExecuting,
                 Icon = new FontIcon { Glyph = "\uE74D" }
             };
-            clearHistory.Click += async (_, _) => await ConfirmAndClearHistoryAsync();
+            clearHistory.Click += async (_, _) =>
+            {
+                try { await ConfirmAndClearHistoryAsync(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (!_isClosed) _options.ShowToast(UiText.Get("清空失败"), ex.Message);
+                }
+            };
             BatchActionsFlyout.Items.Add(clearHistory);
             return;
         }
@@ -584,14 +593,22 @@ public sealed partial class BilibiliHarvestWindow
             };
             exportAi.Click += async (_, _) =>
             {
-                var targetVideos = _coordinator.Items.Where(i => i.Bucket == bucket.Value).Select(i => i.Video).ToArray();
-                if (targetVideos.Length == 0) return;
-                string json = BilibiliAiBridge.ExportPendingForAiJson(targetVideos);
-                string? saved = await SaveJsonWithPickerAsync($"bilibili-{bucket.Value}-{DateTime.Now:yyyyMMdd-HHmm}.json", json);
-                if (saved is not null && !_isClosed)
+                try
                 {
-                    CopyTextToClipboard(BilibiliAiBridge.GenerateAiAgentPrompt(saved));
-                    _options.ShowToast(UiText.Get("已导出并复制提示词"), System.IO.Path.GetFileName(saved));
+                    var targetVideos = _coordinator.Items.Where(i => i.Bucket == bucket.Value).Select(i => i.Video).ToArray();
+                    if (targetVideos.Length == 0) return;
+                    string json = BilibiliAiBridge.ExportPendingForAiJson(targetVideos);
+                    string? saved = await SaveJsonWithPickerAsync($"bilibili-{bucket.Value}-{DateTime.Now:yyyyMMdd-HHmm}.json", json);
+                    if (saved is not null && !_isClosed)
+                    {
+                        CopyTextToClipboard(BilibiliAiBridge.GenerateAiAgentPrompt(saved));
+                        _options.ShowToast(UiText.Get("已导出并复制提示词"), System.IO.Path.GetFileName(saved));
+                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (!_isClosed)
+                        _options.ShowToast(UiText.Get("导出失败"), ex.Message);
                 }
             };
             BatchActionsFlyout.Items.Add(exportAi);
@@ -609,11 +626,10 @@ public sealed partial class BilibiliHarvestWindow
 
     private async Task ConfirmAndClearHistoryAsync()
     {
-        if (_cachedHistoryCount == 0 || _isScanning || _isExecuting) return;
+        if (_cachedHistoryCount == 0 || _isScanning || _isExecuting || _isDialogOpen) return;
 
         var dialog = new ContentDialog
         {
-            XamlRoot = Root.XamlRoot,
             Title = UiText.Get("清空历史"),
             Content = new TextBlock
             {
@@ -625,15 +641,23 @@ public sealed partial class BilibiliHarvestWindow
             DefaultButton = ContentDialogButton.Close
         };
 
-        var answer = await dialog.ShowAsync();
-        if (answer != ContentDialogResult.Primary || _isClosed) return;
+        var answer = await TryShowDialogAsync(dialog);
+        if (answer != ContentDialogResult.Primary || _isClosed || _isScanning || _isExecuting) return;
 
-        UiSoundService.Shared.Play(UiSoundCue.SoftBack);
-        _coordinator.HistoryStore.ClearHistory();
-        RefreshHistoryCountCache();
-        UpdateTabCounts(_lastSummary ?? _coordinator.BuildSummary(isDryRunOverride: true));
-        RenderActiveTab();
-        UpdateFooterSummary(_lastSummary);
+        try
+        {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            _coordinator.HistoryStore.ClearHistory();
+            RefreshHistoryCountCache();
+            UpdateTabCounts(_lastSummary ?? _coordinator.BuildSummary(isDryRunOverride: true));
+            RenderActiveTab();
+            UpdateFooterSummary(_lastSummary);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed)
+                _options.ShowToast(UiText.Get("清空失败"), ex.Message);
+        }
     }
 
     // ─── Tab Rendering & Incremental Live Append ─────────────────────────────
@@ -824,8 +848,13 @@ public sealed partial class BilibiliHarvestWindow
         {
             if (ctrl.BoundItem is not { } item) continue;
             UpdateActionColumn(ctrl, item, GetActiveCandidateIndex(item));
-            if (ctrl.TemplateId == "Compilation" && _expandedCompilations.Contains(item.Key))
+            if (ctrl.SearchRunBtn is not null)
+                ctrl.SearchRunBtn.IsEnabled = !_isScanning && !_isExecuting;
+            if (ctrl.TemplateId == "Compilation"
+                && (_expandedCompilations.Contains(item.Key) || _expandedSearchBars.Contains(item.Key)))
+            {
                 RenderCompilationChecklistIfExpanded(ctrl, item);
+            }
         }
     }
 
@@ -1407,13 +1436,24 @@ public sealed partial class BilibiliHarvestWindow
             FontSize = 12,
             CornerRadius = new CornerRadius(6)
         };
-        searchBtn.Click += async (_, _) => await RunInlineReSearchAsync(ctrl, queryBox, searchBtn);
+        searchBtn.Click += async (_, _) =>
+        {
+            try { await RunInlineReSearchAsync(ctrl, queryBox, searchBtn); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (!_isClosed) _options.ShowToast(UiText.Get("重搜失败"), ex.Message);
+            }
+        };
         queryBox.KeyDown += async (_, e) =>
         {
             if (e.Key == VirtualKey.Enter)
             {
                 e.Handled = true;
-                await RunInlineReSearchAsync(ctrl, queryBox, searchBtn);
+                try { await RunInlineReSearchAsync(ctrl, queryBox, searchBtn); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (!_isClosed) _options.ShowToast(UiText.Get("重搜失败"), ex.Message);
+                }
             }
         };
         Grid.SetColumn(searchBtn, 1);
@@ -1753,6 +1793,8 @@ public sealed partial class BilibiliHarvestWindow
                 bool isOwned = _options.IsOwnedLocally(ws.Id) || ws.IsInstalledOnSteam || ws.IsSubscribedOnSteam;
                 bool allowed = !isOwned
                     && !item.SubscribedInSession
+                    && !_isScanning
+                    && !_isExecuting
                     && item.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
                     && _coordinator.ActiveFilter.Allows(ws);
 
@@ -1969,7 +2011,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void OnSubscribeCheckClicked(RowController ctrl)
     {
-        if (ctrl.SuppressCheckEvents || ctrl.BoundItem is not { } item || ctrl.SubscribeCheck is null)
+        if (_isScanning || _isExecuting || ctrl.SuppressCheckEvents || ctrl.BoundItem is not { } item || ctrl.SubscribeCheck is null)
             return;
 
         int idx = GetActiveCandidateIndex(item);
@@ -1998,7 +2040,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void OnCleanupCheckClicked(RowController ctrl)
     {
-        if (ctrl.SuppressCheckEvents || ctrl.BoundItem is not { } item || ctrl.CleanupCheck is null)
+        if (_isScanning || _isExecuting || ctrl.SuppressCheckEvents || ctrl.BoundItem is not { } item || ctrl.CleanupCheck is null)
             return;
 
         UiSoundService.Shared.Play(UiSoundCue.Tap);
@@ -2025,13 +2067,21 @@ public sealed partial class BilibiliHarvestWindow
         ctrl.ExtraImageSlots.Clear();
         ctrl.ExpansionHost.Children.Clear();
 
-        if (!_expandedCompilations.Contains(item.Key))
+        bool showChecklist = _expandedCompilations.Contains(item.Key);
+        bool showSearch = _expandedSearchBars.Contains(item.Key);
+        if (!showChecklist && !showSearch)
         {
             ctrl.ExpansionHost.Visibility = Visibility.Collapsed;
             return;
         }
 
         ctrl.ExpansionHost.Visibility = Visibility.Visible;
+        if (showSearch)
+            ctrl.ExpansionHost.Children.Add(BuildInlineSearchBar(ctrl, item));
+
+        if (!showChecklist)
+            return;
+
         var directIds = new HashSet<ulong>(BilibiliCompareViewModel.GetResolvedDirectCandidateIds(item));
 
         foreach (var ranked in item.Candidates)
@@ -2039,7 +2089,12 @@ public sealed partial class BilibiliHarvestWindow
             if (!directIds.Contains(ranked.Item.Id)) continue;
             var ws = ranked.Item;
             bool isOwned = _options.IsOwnedLocally(ws.Id) || ws.IsInstalledOnSteam || ws.IsSubscribedOnSteam;
-            bool allowed = !isOwned && !item.SubscribedInSession && _coordinator.ActiveFilter.Allows(ws);
+            bool allowed = !isOwned
+                && !item.SubscribedInSession
+                && !_isScanning
+                && !_isExecuting
+                && item.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
+                && _coordinator.ActiveFilter.Allows(ws);
 
             var rowBorder = new Border
             {
@@ -2096,6 +2151,7 @@ public sealed partial class BilibiliHarvestWindow
             };
             cb.Click += (_, _) =>
             {
+                if (_isScanning || _isExecuting) return;
                 bool on = cb.IsChecked == true;
                 if (on && !item.SelectedWorkshopIds.Contains(ws.Id))
                     item.SelectedWorkshopIds.Add(ws.Id);
@@ -2133,6 +2189,7 @@ public sealed partial class BilibiliHarvestWindow
             };
             videoCleanCheck.Click += (_, _) =>
             {
+                if (_isScanning || _isExecuting) return;
                 UiSoundService.Shared.Play(UiSoundCue.Tap);
                 _coordinator.SetItemCleanup(item, videoCleanCheck.IsChecked == true);
                 UpdateFooterSummary();
@@ -2147,7 +2204,10 @@ public sealed partial class BilibiliHarvestWindow
         if (item is null) return;
         if (!_expandedSearchBars.Add(item.Key))
             _expandedSearchBars.Remove(item.Key);
-        RenderInlineSearchIfExpanded(ctrl, item);
+        if (ctrl.TemplateId == "Compilation")
+            RenderCompilationChecklistIfExpanded(ctrl, item);
+        else
+            RenderInlineSearchIfExpanded(ctrl, item);
     }
 
     private void RenderInlineSearchIfExpanded(RowController ctrl, BilibiliHarvestItem item)
@@ -2161,6 +2221,11 @@ public sealed partial class BilibiliHarvestWindow
         }
 
         ctrl.ExpansionHost.Visibility = Visibility.Visible;
+        ctrl.ExpansionHost.Children.Add(BuildInlineSearchBar(ctrl, item));
+    }
+
+    private Grid BuildInlineSearchBar(RowController ctrl, BilibiliHarvestItem item)
+    {
         var row = new Grid { Height = 36, ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 0) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2179,7 +2244,8 @@ public sealed partial class BilibiliHarvestWindow
             Height = 30,
             Padding = new Thickness(12, 0, 12, 0),
             FontSize = 12,
-            CornerRadius = new CornerRadius(6)
+            CornerRadius = new CornerRadius(6),
+            IsEnabled = !_isScanning && !_isExecuting
         };
         var closeBtn = new Button
         {
@@ -2189,18 +2255,32 @@ public sealed partial class BilibiliHarvestWindow
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6)
         };
-        searchBtn.Click += async (_, _) => await RunInlineReSearchAsync(ctrl, queryBox, searchBtn);
+        searchBtn.Click += async (_, _) =>
+        {
+            try { await RunInlineReSearchAsync(ctrl, queryBox, searchBtn); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (!_isClosed) _options.ShowToast(UiText.Get("重搜失败"), ex.Message);
+            }
+        };
         closeBtn.Click += (_, _) =>
         {
             _expandedSearchBars.Remove(item.Key);
-            RenderInlineSearchIfExpanded(ctrl, item);
+            if (ctrl.TemplateId == "Compilation")
+                RenderCompilationChecklistIfExpanded(ctrl, item);
+            else
+                RenderInlineSearchIfExpanded(ctrl, item);
         };
         queryBox.KeyDown += async (_, e) =>
         {
             if (e.Key == VirtualKey.Enter)
             {
                 e.Handled = true;
-                await RunInlineReSearchAsync(ctrl, queryBox, searchBtn);
+                try { await RunInlineReSearchAsync(ctrl, queryBox, searchBtn); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (!_isClosed) _options.ShowToast(UiText.Get("重搜失败"), ex.Message);
+                }
             }
         };
 
@@ -2209,7 +2289,7 @@ public sealed partial class BilibiliHarvestWindow
         row.Children.Add(queryBox);
         row.Children.Add(searchBtn);
         row.Children.Add(closeBtn);
-        ctrl.ExpansionHost.Children.Add(row);
+        return row;
     }
 
     private void ToggleSourceCandidatePreview(RowController ctrl)
@@ -2349,7 +2429,11 @@ public sealed partial class BilibiliHarvestWindow
             Text = UiText.Get("匹配详情"),
             Icon = new FontIcon { Glyph = "\uE946" }
         };
-        details.Click += async (_, _) => await ShowMatchDetailsDialogAsync(item, GetActiveCandidateIndex(item));
+        details.Click += async (_, _) =>
+        {
+            try { await ShowMatchDetailsDialogAsync(item, GetActiveCandidateIndex(item)); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        };
         flyout.Items.Add(details);
 
         flyout.Items.Add(new MenuFlyoutSeparator());
@@ -2359,7 +2443,11 @@ public sealed partial class BilibiliHarvestWindow
             Text = UiText.Get("打开 B 站"),
             Icon = new FontIcon { Glyph = "\uE8A7" }
         };
-        openBili.Click += async (_, _) => await LaunchUrlSafeAsync(item.Video.VideoUrl);
+        openBili.Click += async (_, _) =>
+        {
+            try { await LaunchUrlSafeAsync(item.Video.VideoUrl); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        };
         flyout.Items.Add(openBili);
 
         int idx = GetActiveCandidateIndex(item);
@@ -2371,7 +2459,11 @@ public sealed partial class BilibiliHarvestWindow
                 Text = UiText.Get("打开工坊"),
                 Icon = new FontIcon { Glyph = "\uE8A7" }
             };
-            openWs.Click += async (_, _) => await LaunchUrlSafeAsync($"https://steamcommunity.com/sharedfiles/filedetails/?id={wsId}");
+            openWs.Click += async (_, _) =>
+            {
+                try { await LaunchUrlSafeAsync($"https://steamcommunity.com/sharedfiles/filedetails/?id={wsId}"); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            };
             flyout.Items.Add(openWs);
         }
     }
@@ -2383,12 +2475,13 @@ public sealed partial class BilibiliHarvestWindow
         string q = queryBox.Text?.Trim() ?? "";
         if (q.Length == 0) return;
 
+        int epoch = _scanEpoch;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         searchBtn.IsEnabled = false;
         try
         {
             await _coordinator.ReSearchItemAsync(item, q, BuildHarvestOptions(isDryRun: true), _windowCts.Token);
-            if (_isClosed) return;
+            if (_isClosed || epoch != _scanEpoch || _isScanning || _isExecuting) return;
             _activeCandidateIndex[item.Key] = 0;
             _expandedSearchBars.Remove(item.Key);
             var summary = _coordinator.BuildSummary(isDryRunOverride: true);
@@ -2398,14 +2491,14 @@ public sealed partial class BilibiliHarvestWindow
             UpdateFooterSummary(summary);
         }
         catch (OperationCanceledException) when (_windowCts.IsCancellationRequested || _isClosed) { }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!_isClosed)
                 _options.ShowToast(UiText.Get("重搜失败"), ex.Message);
         }
         finally
         {
-            if (!_isClosed) searchBtn.IsEnabled = true;
+            if (!_isClosed) searchBtn.IsEnabled = !_isScanning && !_isExecuting;
         }
     }
 
@@ -2523,7 +2616,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private async Task ShowDualCoverZoomDialogAsync(BilibiliHarvestItem item, int candIdx)
     {
-        if (_isClosed) return;
+        if (_isClosed || _isDialogOpen) return;
         using var dialogCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         var slots = new List<ImageSlot>();
 
@@ -2591,7 +2684,6 @@ public sealed partial class BilibiliHarvestWindow
 
             var dialog = new ContentDialog
             {
-                XamlRoot = Root.XamlRoot,
                 Title = UiText.Get("封面放大对比"),
                 Content = body,
                 CloseButtonText = UiText.Get("关闭"),
@@ -2599,7 +2691,7 @@ public sealed partial class BilibiliHarvestWindow
                 MaxWidth = 920
             };
             dialog.Resources["ContentDialogMaxWidth"] = 920.0;
-            await dialog.ShowAsync();
+            await TryShowDialogAsync(dialog);
         }
         finally
         {
@@ -2610,7 +2702,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private async Task ShowMatchDetailsDialogAsync(BilibiliHarvestItem item, int candIdx)
     {
-        if (_isClosed) return;
+        if (_isClosed || _isDialogOpen) return;
         var panel = new StackPanel { Spacing = 6, MaxWidth = 540 };
         void AddLine(string label, string value)
         {
@@ -2655,13 +2747,12 @@ public sealed partial class BilibiliHarvestWindow
 
         var dialog = new ContentDialog
         {
-            XamlRoot = Root.XamlRoot,
             Title = UiText.Get("匹配详情"),
             Content = new ScrollViewer { MaxHeight = 420, Content = panel },
             CloseButtonText = UiText.Get("关闭"),
             DefaultButton = ContentDialogButton.Close
         };
-        await dialog.ShowAsync();
+        await TryShowDialogAsync(dialog);
     }
 
     // ─── Per-Row Async Image Lifecycle (zero stale swaps, safe GIF streams) ──

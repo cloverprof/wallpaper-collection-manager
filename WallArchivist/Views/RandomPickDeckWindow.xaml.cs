@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
+using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -74,7 +75,13 @@ public sealed partial class RandomPickDeckWindow : Window
     private SolidColorBrush _cardBrush = new(Color.FromArgb(30, 255, 255, 255));
     private SolidColorBrush _cardSubtleBrush = new(Color.FromArgb(18, 255, 255, 255));
     private CancellationTokenSource? _decodeCts;
+    private InteractiveTourController? _tourController;
+    private TourEntryChrome? _tourChrome;
     private int _renderGeneration;
+    private int _poolRevision = 1;
+    private int _deckPoolRevision;
+    private int _pkPoolRevision;
+    private int _deckRenderedBatchSize;
     private bool _isPkMode;
     private bool _unplayedFirst;
     private int _batchSize = RandomPickDeckService.DefaultBatchSize;
@@ -93,12 +100,16 @@ public sealed partial class RandomPickDeckWindow : Window
 
         InitializeComponent();
         ConfigureWindowChrome();
+        InitializeInteractiveTour();
         InitializePoolBuilderState();
         _currentPool = ResolveActivePool();
         ApplyLocalizedText();
         ApplyThemeResources();
 
         ThemeService.Active.ThemeChanged += OnThemeChanged;
+        Root.Loaded += Root_Loaded;
+        Root.SizeChanged += Root_SizeChanged;
+        TitleBarTourHost.SizeChanged += TitleBarTourHost_SizeChanged;
         Root.KeyDown += Root_KeyDown;
         Closed += Window_Closed;
 
@@ -109,6 +120,8 @@ public sealed partial class RandomPickDeckWindow : Window
 
         if (_currentPool.Count == 0)
         {
+            _options.DeckService.PruneSlotsOutsidePool(_currentPool);
+            _options.PkSession.Clear();
             ShowEmptyState();
         }
         else if (_isPkMode)
@@ -118,13 +131,152 @@ public sealed partial class RandomPickDeckWindow : Window
         else
         {
             _options.DeckService.DrawInitial(_currentPool, _batchSize, _unplayedFirst);
+            _deckPoolRevision = _poolRevision;
+            _deckRenderedBatchSize = _batchSize;
             RenderDeck();
         }
+    }
+
+    private void InitializeInteractiveTour()
+    {
+        _tourController = new InteractiveTourController(
+            Root,
+            tourId: "random-pick-deck",
+            profileDirectory: LocalDataPaths.ProfileDirectory,
+            options: new InteractiveTourOptions(CaptionTopClearance: 44.0));
+        _tourChrome = TourChromeHelper.CreateEntry(
+            tourId: "random-pick-deck",
+            profileDirectory: LocalDataPaths.ProfileDirectory,
+            startTourAction: StartInteractiveTour,
+            interactionDismissScope: Root,
+            compact: false);
+        _tourChrome.HintPill.SizeChanged += TitleBarTourHost_SizeChanged;
+        TitleBarTourHost.Children.Add(_tourChrome.Root);
+    }
+
+    private void Root_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed) return;
+        UpdateTitleBarPassthroughRects();
+        _tourChrome?.ScheduleFirstVisitHintIfUnseen();
+    }
+
+    private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed) return;
+        UpdateTitleBarPassthroughRects();
+    }
+
+    private void TitleBarTourHost_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        UpdateTitleBarPassthroughRects();
+
+    private void UpdateTitleBarPassthroughRects()
+    {
+        if (_isClosed || _tourChrome is null || !Root.IsLoaded || Root.XamlRoot is null)
+            return;
+        try
+        {
+            var nonClient = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+            var rects = TourChromeHelper.ComputePassthroughRects(
+                Root,
+                Root.XamlRoot.RasterizationScale,
+                _tourChrome.Root);
+            nonClient.SetRegionRects(NonClientRegionKind.Passthrough, rects);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException)
+        {
+            // Ignore transient window teardown or DPI transition errors
+        }
+    }
+
+    private void StartInteractiveTour()
+    {
+        if (_isClosed || _tourController is null) return;
+        _tourChrome?.DismissHint(markSeen: true);
+
+        var steps = new InteractiveTourStep[]
+        {
+            new(
+                Id: "deck-mode",
+                Title: UiText.Get("选择模式与数量"),
+                Body: UiText.Get("切换抽一批或二选一对比，并设定每次抽取数量。"),
+                ResolveTarget: () => TopStripGroup1),
+            new(
+                Id: "deck-scope",
+                Title: UiText.Get("限定抽取范围"),
+                Body: UiText.Get("按作品、角色、壁纸集或色调氛围自由组合抽取范围。"),
+                ResolveTarget: () => ScopeDrawerButton),
+            new(
+                Id: "deck-draw",
+                Title: UiText.Get("锁定后换掉其余"),
+                Body: UiText.Get("锁定喜欢的卡片后点击换一批，按空格或 R 也可快速重抽。"),
+                ResolveTarget: () => PrimaryActionButton)
+        };
+
+        _tourController.Start(steps);
+    }
+
+    private static bool ArePoolsEquivalent(IReadOnlyList<WallpaperInfo> a, IReadOnlyList<WallpaperInfo> b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a.Count != b.Count) return false;
+        var set = new HashSet<string>(a.Count, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < a.Count; i++)
+        {
+            string key = WallpaperUsageHistoryStore.NormalizeKey(a[i]?.ProjectJsonPath);
+            if (key.Length > 0) set.Add(key);
+        }
+        int matched = 0;
+        var seenB = new HashSet<string>(b.Count, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < b.Count; i++)
+        {
+            string key = WallpaperUsageHistoryStore.NormalizeKey(b[i]?.ProjectJsonPath);
+            if (key.Length == 0 || !seenB.Add(key)) continue;
+            if (!set.Contains(key)) return false;
+            matched++;
+        }
+        return matched == set.Count;
+    }
+
+    private void EnsureDeckSyncedToPool(bool showPruneFeedback)
+    {
+        bool needsSync = _deckPoolRevision != _poolRevision
+            || _options.DeckService.Slots.Count == 0
+            || _deckRenderedBatchSize != _batchSize;
+        if (!needsSync) return;
+
+        if (_options.DeckService.Slots.Count > 0)
+        {
+            int prunedPins = _options.DeckService.PruneSlotsOutsidePool(_currentPool);
+            _options.DeckService.RerollUnpinned(_currentPool, _batchSize, _unplayedFirst);
+            if (showPruneFeedback && prunedPins > 0)
+                _appliedFeedbackText = UiText.Format($"已移出 {prunedPins} 张不在新范围内的锁定壁纸");
+        }
+        else
+        {
+            _options.DeckService.DrawInitial(_currentPool, _batchSize, _unplayedFirst);
+        }
+
+        _deckPoolRevision = _poolRevision;
+        _deckRenderedBatchSize = _batchSize;
+    }
+
+    private void EnsurePkSyncedToPool(bool restartIfComplete)
+    {
+        bool needsRestart = _pkPoolRevision != _poolRevision
+            || _options.PkSession.IsEmpty
+            || !_options.PkSession.IsConsistentWithPool(_currentPool)
+            || (restartIfComplete && _options.PkSession.IsComplete);
+        if (!needsRestart) return;
+
+        _options.PkSession.Start(_currentPool, _unplayedFirst);
+        _pkPoolRevision = _poolRevision;
     }
 
     internal void UpdatePool(IReadOnlyList<WallpaperInfo> mainFilterPool, string scopeLabel, bool isFiltered, bool? switchToPk = null)
     {
         if (_isClosed) return;
+        var previousPool = _currentPool;
         _mainFilterPool = mainFilterPool;
         _mainIsFiltered = isFiltered;
         _scopeLabel = scopeLabel;
@@ -133,6 +285,9 @@ public sealed partial class RandomPickDeckWindow : Window
             : _poolFilter.BaseMode == DeckPoolBaseMode.CustomPool && _poolFilter.HasAnyCustomSelection;
         RebuildPoolCatalog();
         _currentPool = ResolveActivePool();
+        if (!ArePoolsEquivalent(previousPool, _currentPool))
+            _poolRevision++;
+
         UpdateScopeBadge();
         UpdateScopeButtonVisual();
         if (_isPoolDrawerOpen) RefreshPoolDrawerContent();
@@ -145,6 +300,8 @@ public sealed partial class RandomPickDeckWindow : Window
 
         if (_currentPool.Count == 0)
         {
+            _options.DeckService.PruneSlotsOutsidePool(_currentPool);
+            _options.PkSession.Clear();
             ShowEmptyState();
             return;
         }
@@ -154,15 +311,12 @@ public sealed partial class RandomPickDeckWindow : Window
         PkArenaPanel.Visibility = _isPkMode ? Visibility.Visible : Visibility.Collapsed;
         if (_isPkMode)
         {
-            if (_options.PkSession.IsEmpty || _options.PkSession.IsComplete)
-                StartNewPk(playSound: false);
-            else
-                RenderPk();
+            EnsurePkSyncedToPool(restartIfComplete: true);
+            RenderPk();
         }
         else
         {
-            if (_options.DeckService.Slots.Count == 0)
-                _options.DeckService.DrawInitial(_currentPool, _batchSize, _unplayedFirst);
+            EnsureDeckSyncedToPool(showPruneFeedback: true);
             RenderDeck();
         }
     }
@@ -249,6 +403,7 @@ public sealed partial class RandomPickDeckWindow : Window
         ModeSwitchCard.Background = _cardSubtleBrush;
         PoolDrawerHost.Background = _cardBrush;
         UpdateTitleBarCaptionColors();
+        _tourChrome?.UpdateTheme(ThemeService.Brush("TextPrimaryBrush").Color, ThemeService.Brush("PrimaryBrush"));
         UpdateToggleStyles();
         UpdateScopeButtonVisual();
         if (_isPoolDrawerOpen) RefreshPoolDrawerContent();
@@ -796,6 +951,7 @@ public sealed partial class RandomPickDeckWindow : Window
         if (playSound) UiSoundService.Shared.Play(UiSoundCue.Tap);
         _appliedFeedbackText = "";
         _options.PkSession.Start(_currentPool, _unplayedFirst);
+        _pkPoolRevision = _poolRevision;
         RenderPk();
     }
 
@@ -1265,6 +1421,8 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private void DeckGridHost_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateAspectFrames();
 
+    private void PkArenaPanel_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateAspectFrames();
+
     private void TopStripCard_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (_isClosed || e.NewSize.Width <= 0) return;
@@ -1332,8 +1490,7 @@ public sealed partial class RandomPickDeckWindow : Window
         _appliedFeedbackText = "";
         UpdateModeVisuals();
         if (_currentPool.Count == 0) { ShowEmptyState(); return; }
-        if (_options.DeckService.Slots.Count == 0)
-            _options.DeckService.DrawInitial(_currentPool, _batchSize, _unplayedFirst);
+        EnsureDeckSyncedToPool(showPruneFeedback: true);
         RenderDeck();
     }
 
@@ -1345,8 +1502,7 @@ public sealed partial class RandomPickDeckWindow : Window
         _appliedFeedbackText = "";
         UpdateModeVisuals();
         if (_currentPool.Count == 0) { ShowEmptyState(); return; }
-        if (_options.PkSession.IsEmpty)
-            _options.PkSession.Start(_currentPool, _unplayedFirst);
+        EnsurePkSyncedToPool(restartIfComplete: false);
         RenderPk();
     }
 
@@ -1395,11 +1551,13 @@ public sealed partial class RandomPickDeckWindow : Window
         }
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _batchSize = normalized;
-        _appliedFeedbackText = "";
         UpdateBatchSizeButtons();
-        if (_currentPool.Count > 0)
+        if (!_isPkMode && _currentPool.Count > 0)
         {
+            _appliedFeedbackText = "";
             _options.DeckService.RerollUnpinned(_currentPool, _batchSize, _unplayedFirst);
+            _deckPoolRevision = _poolRevision;
+            _deckRenderedBatchSize = _batchSize;
             RenderDeck();
         }
     }
@@ -1428,6 +1586,8 @@ public sealed partial class RandomPickDeckWindow : Window
         {
             UiSoundService.Shared.Play(UiSoundCue.Tap);
             _options.DeckService.RerollUnpinned(_currentPool, _batchSize, _unplayedFirst);
+            _deckPoolRevision = _poolRevision;
+            _deckRenderedBatchSize = _batchSize;
             RenderDeck();
         }
     }
@@ -1447,7 +1607,7 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private void Root_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (_isClosed) return;
+        if (_isClosed || _tourController?.IsActive == true) return;
         if (Content is FrameworkElement fe && fe.XamlRoot is { } root)
         {
             if (VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not ToolTip))
@@ -1492,7 +1652,18 @@ public sealed partial class RandomPickDeckWindow : Window
     {
         _isClosed = true;
         _suppressPkHoverAnimation = true;
+        try { _tourController?.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        _tourController = null;
+        if (_tourChrome is not null)
+        {
+            try { _tourChrome.HintPill.SizeChanged -= TitleBarTourHost_SizeChanged; } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            try { _tourChrome.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            _tourChrome = null;
+        }
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        Root.Loaded -= Root_Loaded;
+        Root.SizeChanged -= Root_SizeChanged;
+        TitleBarTourHost.SizeChanged -= TitleBarTourHost_SizeChanged;
         Root.KeyDown -= Root_KeyDown;
         ReleaseActiveImages();
         DeckGridHost.Children.Clear();

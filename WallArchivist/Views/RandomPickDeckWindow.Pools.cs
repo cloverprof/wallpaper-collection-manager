@@ -439,6 +439,7 @@ public sealed partial class RandomPickDeckWindow
         _appliedFeedbackText = "";
         var nextPool = ResolveActivePool();
         _currentPool = nextPool;
+        _poolRevision++;
         _isFiltered = _poolFilter.BaseMode == DeckPoolBaseMode.CurrentMainFilter
             ? _mainIsFiltered
             : _poolFilter.BaseMode == DeckPoolBaseMode.CustomPool && _poolFilter.HasAnyCustomSelection;
@@ -450,6 +451,8 @@ public sealed partial class RandomPickDeckWindow
 
         if (_currentPool.Count == 0)
         {
+            _options.DeckService.PruneSlotsOutsidePool(_currentPool);
+            _options.PkSession.Clear();
             ShowEmptyState();
             return;
         }
@@ -461,12 +464,15 @@ public sealed partial class RandomPickDeckWindow
         if (_isPkMode)
         {
             _options.PkSession.Start(_currentPool, _unplayedFirst);
+            _pkPoolRevision = _poolRevision;
             RenderPk();
         }
         else
         {
             int prunedPins = _options.DeckService.PruneSlotsOutsidePool(_currentPool);
             _options.DeckService.RerollUnpinned(_currentPool, _batchSize, _unplayedFirst);
+            _deckPoolRevision = _poolRevision;
+            _deckRenderedBatchSize = _batchSize;
             if (prunedPins > 0)
                 _appliedFeedbackText = UiText.Format($"已移出 {prunedPins} 张不在新范围内的锁定壁纸");
             RenderDeck();

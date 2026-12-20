@@ -261,11 +261,11 @@ internal static class BilibiliAiBridge
                     continue;
                 }
 
-                string bvid = SanitizeSingleLine(ReadString(item, "bvid"), 24);
+                string bvid = SanitizeSingleLine(ReadString(item, "bvid"), 256);
                 long aid = ReadLong(item, "aid");
                 if (bvid.Length > 0 && !BvidRegex.IsMatch(bvid))
                 {
-                    // Try extracting BV from a pasted full video URL
+                    // Try extracting BV from a pasted full video URL before bounding length
                     var bvMatch = Regex.Match(bvid, @"BV[0-9A-Za-z]{8,12}");
                     bvid = bvMatch.Success ? bvMatch.Value : "";
                 }

@@ -826,6 +826,44 @@ public sealed class QuickPkSession
         return false;
     }
 
+    public void Clear()
+    {
+        _currentRound.Clear();
+        _nextRound.Clear();
+        _bracketKeys.Clear();
+        BracketSize = 0;
+        _matchOffset = 0;
+        _totalMatchesPlayed = 0;
+        _winner = null;
+        _runnerUp = null;
+    }
+
+    public bool IsConsistentWithPool(IReadOnlyList<WallpaperInfo> pool)
+    {
+        if (IsEmpty) return false;
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (pool is not null)
+        {
+            foreach (var wp in pool)
+            {
+                string key = WallpaperUsageHistoryStore.NormalizeKey(wp?.ProjectJsonPath);
+                if (key.Length > 0) allowed.Add(key);
+            }
+        }
+        if (allowed.Count == 0) return false;
+
+        if (_winner is not null)
+        {
+            string winKey = WallpaperUsageHistoryStore.NormalizeKey(_winner.ProjectJsonPath);
+            if (winKey.Length == 0 || !allowed.Contains(winKey)) return false;
+        }
+        foreach (string key in _bracketKeys)
+        {
+            if (!allowed.Contains(key)) return false;
+        }
+        return _bracketKeys.Count > 0;
+    }
+
     public void Reset(
         IReadOnlyList<WallpaperInfo> pool,
         bool unplayedFirst = false,
