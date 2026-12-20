@@ -232,11 +232,11 @@ internal readonly record struct WallpaperFramingState(
         FlipHorizontal: false);
 
     public WallpaperFramingState Clamped() => new(
-        Alignment,
-        Math.Round(Math.Clamp(AlignmentPosition, WallpaperFramingMath.MinPosition, WallpaperFramingMath.MaxPosition), 1),
-        Math.Round(Math.Clamp(AlignmentX, WallpaperFramingMath.MinPosition, WallpaperFramingMath.MaxPosition), 1),
-        Math.Round(Math.Clamp(AlignmentY, WallpaperFramingMath.MinPosition, WallpaperFramingMath.MaxPosition), 1),
-        Math.Round(Math.Clamp(AlignmentZoom, WallpaperFramingMath.MinZoom, WallpaperFramingMath.MaxZoom), 1),
+        Enum.IsDefined(Alignment) ? Alignment : WallpaperAlignmentMode.Cover,
+        Math.Round(Math.Clamp(WallpaperFramingMath.FiniteOr(AlignmentPosition, 50.0), WallpaperFramingMath.MinPosition, WallpaperFramingMath.MaxPosition), 1),
+        Math.Round(Math.Clamp(WallpaperFramingMath.FiniteOr(AlignmentX, 50.0), WallpaperFramingMath.MinPosition, WallpaperFramingMath.MaxPosition), 1),
+        Math.Round(Math.Clamp(WallpaperFramingMath.FiniteOr(AlignmentY, 50.0), WallpaperFramingMath.MinPosition, WallpaperFramingMath.MaxPosition), 1),
+        Math.Round(Math.Clamp(WallpaperFramingMath.FiniteOr(AlignmentZoom, 100.0), WallpaperFramingMath.MinZoom, WallpaperFramingMath.MaxZoom), 1),
         FlipHorizontal);
 
     public Dictionary<string, JsonNode?> ToPropertyMap()
@@ -560,14 +560,18 @@ internal static class WallpaperFramingMath
         bool flipHorizontal = false)
     {
         var (baseW, baseH) = ComputeFitBaseSize(monitor.AspectRatio, wallpaperAspect);
-        double zoomFromW = baseW > AspectEpsilon ? (imageRect.Width / baseW) * 100.0 : 100.0;
-        double zoomFromH = baseH > AspectEpsilon ? (imageRect.Height / baseH) * 100.0 : 100.0;
+        double w = FiniteOr(imageRect.Width, baseW);
+        double h = FiniteOr(imageRect.Height, baseH);
+        double cx = FiniteOr(imageRect.CenterX, 0.5);
+        double cy = FiniteOr(imageRect.CenterY, 0.5);
+        double zoomFromW = baseW > AspectEpsilon ? (w / baseW) * 100.0 : 100.0;
+        double zoomFromH = baseH > AspectEpsilon ? (h / baseH) * 100.0 : 100.0;
         double zoom = (zoomFromW + zoomFromH) * 0.5;
         return new WallpaperFramingState(
             WallpaperAlignmentMode.Free,
             AlignmentPosition: 50.0,
-            AlignmentX: imageRect.CenterX * 100.0,
-            AlignmentY: imageRect.CenterY * 100.0,
+            AlignmentX: cx * 100.0,
+            AlignmentY: cy * 100.0,
             AlignmentZoom: zoom,
             FlipHorizontal: flipHorizontal).Clamped();
     }
@@ -584,20 +588,22 @@ internal static class WallpaperFramingMath
         double deltaNormalizedY)
     {
         var start = startState.Clamped();
+        double dx = FiniteOr(deltaNormalizedX, 0.0);
+        double dy = FiniteOr(deltaNormalizedY, 0.0);
         if (start.Alignment is WallpaperAlignmentMode.Free or WallpaperAlignmentMode.Center)
         {
             return (start with
             {
-                AlignmentX = start.AlignmentX + deltaNormalizedX * 100.0,
-                AlignmentY = start.AlignmentY + deltaNormalizedY * 100.0
+                AlignmentX = start.AlignmentX + dx * 100.0,
+                AlignmentY = start.AlignmentY + dy * 100.0
             }).Clamped();
         }
 
         // Convert current visual rect to Free mode so interactive dragging never jumps.
         var layout = ComputeLayout(monitor, wallpaperAspect, start);
         var moved = new NormalizedRect(
-            layout.ImageRect.Left + deltaNormalizedX,
-            layout.ImageRect.Top + deltaNormalizedY,
+            layout.ImageRect.Left + dx,
+            layout.ImageRect.Top + dy,
             layout.ImageRect.Width,
             layout.ImageRect.Height);
         return FromImageRect(monitor, wallpaperAspect, moved, start.FlipHorizontal);
@@ -644,7 +650,8 @@ internal static class WallpaperFramingMath
             return new SmartFitResult(coverState, ComputeLayout(monitor, wAspect, coverState), SmartFitMode.FillCenter, ClampedByMaxZoom: true);
         }
 
-        double zoom = Math.Clamp(Math.Max(minCover, preferredZoom ?? minCover), minCover, MaxZoom);
+        double pref = FiniteOr(preferredZoom, minCover);
+        double zoom = Math.Clamp(Math.Max(minCover, pref), minCover, MaxZoom);
         zoom = Math.Round(zoom, 1);
         var state = new WallpaperFramingState(
             WallpaperAlignmentMode.Free, 50.0, 50.0, 50.0, zoom, flipHorizontal).Clamped();
@@ -674,7 +681,8 @@ internal static class WallpaperFramingMath
         }
 
         var (_, baseH) = ComputeFitBaseSize(mAspect, wAspect);
-        double zoom = Math.Round(Math.Clamp(Math.Max(minCover, preferredZoom ?? minCover), minCover, MaxZoom), 1);
+        double pref = FiniteOr(preferredZoom, minCover);
+        double zoom = Math.Round(Math.Clamp(Math.Max(minCover, pref), minCover, MaxZoom), 1);
         double hn = baseH * (zoom / 100.0);
         // Top = CenterY - hn/2 = 0 => CenterY = hn/2. Floor to 0.1% so Top <= 0 (zero top black gap).
         double alignY = ClampPositionForNoGap(hn * 50.0, hn, preferTopLock: true);
@@ -705,7 +713,8 @@ internal static class WallpaperFramingMath
         }
 
         var (_, baseH) = ComputeFitBaseSize(mAspect, wAspect);
-        double zoom = Math.Round(Math.Clamp(Math.Max(minCover, preferredZoom ?? minCover), minCover, MaxZoom), 1);
+        double pref = FiniteOr(preferredZoom, minCover);
+        double zoom = Math.Round(Math.Clamp(Math.Max(minCover, pref), minCover, MaxZoom), 1);
         double hn = baseH * (zoom / 100.0);
         // Bottom = CenterY + hn/2 = 1 => CenterY = 1 - hn/2. Ceil to 0.1% so Bottom >= 1 (zero bottom black gap).
         double alignY = ClampPositionForNoGap((1.0 - hn * 0.5) * 100.0, hn, preferBottomLock: true);
@@ -751,39 +760,79 @@ internal static class WallpaperFramingMath
             requiredZoom = ComputeMinimumWorkCoverZoom(monitor, wAspect, ceilToTenth: true);
         }
 
-        bool clampedByMax = requiredZoom > MaxZoom;
-        double zoom = Math.Round(Math.Clamp(Math.Max(requiredZoom, preferredZoom ?? requiredZoom), MinZoom, MaxZoom), 1);
-        double wn = baseW * (zoom / 100.0);
-        double hn = baseH * (zoom / 100.0);
-
-        double cx = monitor.WorkCenterXFraction;
-        double cy = monitor.WorkCenterYFraction;
-
-        if (!coverBehindTaskbar)
+        if (requiredZoom > MaxZoom)
         {
-            switch (edge)
+            double pos = edge switch
             {
-                case TaskbarEdge.Bottom:
-                    // Lock bottom edge cleanly to work-area bottom (right above taskbar).
-                    cy = monitor.WorkBottomFraction - hn * 0.5;
-                    break;
-                case TaskbarEdge.Top:
-                    // Lock top edge cleanly to work-area top (right below top taskbar).
-                    cy = monitor.WorkTopFraction + hn * 0.5;
-                    break;
-                case TaskbarEdge.Left:
-                    // Lock left edge cleanly to work-area left.
-                    cx = monitor.WorkLeftFraction + wn * 0.5;
-                    break;
-                case TaskbarEdge.Right:
-                    // Lock right edge cleanly to work-area right.
-                    cx = monitor.WorkRightFraction - wn * 0.5;
-                    break;
-            }
+                TaskbarEdge.Bottom when wAspect < mAspect => 0.0,
+                TaskbarEdge.Top when wAspect < mAspect => 100.0,
+                TaskbarEdge.Right when wAspect > mAspect => 0.0,
+                TaskbarEdge.Left when wAspect > mAspect => 100.0,
+                _ => 50.0
+            };
+            var coverState = new WallpaperFramingState(
+                WallpaperAlignmentMode.Cover, pos, 50.0, 50.0, MaxZoom, flipHorizontal).Clamped();
+            return new SmartFitResult(
+                coverState,
+                ComputeLayout(monitor, wAspect, coverState),
+                SmartFitMode.AvoidTaskbar,
+                ClampedByMaxZoom: true);
         }
 
-        double alignX = Math.Round(Math.Clamp(cx * 100.0, MinPosition, MaxPosition), 1);
-        double alignY = Math.Round(Math.Clamp(cy * 100.0, MinPosition, MaxPosition), 1);
+        double pref = FiniteOr(preferredZoom, requiredZoom);
+        double zoom = Math.Round(Math.Clamp(Math.Max(requiredZoom, pref), MinZoom, MaxZoom), 1);
+
+        double targetMinX = coverBehindTaskbar ? 0.0 : monitor.WorkLeftFraction;
+        double targetMaxX = coverBehindTaskbar ? 1.0 : monitor.WorkRightFraction;
+        double targetMinY = coverBehindTaskbar ? 0.0 : monitor.WorkTopFraction;
+        double targetMaxY = coverBehindTaskbar ? 1.0 : monitor.WorkBottomFraction;
+
+        double alignX = 50.0;
+        double alignY = 50.0;
+        // Bump zoom by at most a few 0.1% steps if 0.1% coordinate rounding leaves no gap-free grid point.
+        for (int attempt = 0; attempt < 6; attempt++)
+        {
+            double wn = baseW * (zoom / 100.0);
+            double hn = baseH * (zoom / 100.0);
+
+            double cx = monitor.WorkCenterXFraction;
+            double cy = monitor.WorkCenterYFraction;
+
+            if (!coverBehindTaskbar)
+            {
+                switch (edge)
+                {
+                    case TaskbarEdge.Bottom:
+                        cy = monitor.WorkBottomFraction - hn * 0.5;
+                        break;
+                    case TaskbarEdge.Top:
+                        cy = monitor.WorkTopFraction + hn * 0.5;
+                        break;
+                    case TaskbarEdge.Left:
+                        cx = monitor.WorkLeftFraction + wn * 0.5;
+                        break;
+                    case TaskbarEdge.Right:
+                        cx = monitor.WorkRightFraction - wn * 0.5;
+                        break;
+                }
+            }
+
+            bool okX = TryClampAxisForNoGap(
+                cx * 100.0, wn, targetMinX, targetMaxX,
+                preferStartLock: !coverBehindTaskbar && edge == TaskbarEdge.Left,
+                preferEndLock: !coverBehindTaskbar && edge == TaskbarEdge.Right,
+                out alignX);
+            bool okY = TryClampAxisForNoGap(
+                cy * 100.0, hn, targetMinY, targetMaxY,
+                preferStartLock: !coverBehindTaskbar && edge == TaskbarEdge.Top,
+                preferEndLock: !coverBehindTaskbar && edge == TaskbarEdge.Bottom,
+                out alignY);
+
+            if ((okX && okY) || zoom >= MaxZoom - 1e-6)
+                break;
+
+            zoom = Math.Round(Math.Min(MaxZoom, zoom + 0.1), 1);
+        }
 
         var state = new WallpaperFramingState(
             WallpaperAlignmentMode.Free, 50.0, alignX, alignY, zoom, flipHorizontal).Clamped();
@@ -791,7 +840,7 @@ internal static class WallpaperFramingMath
             state,
             ComputeLayout(monitor, wAspect, state),
             SmartFitMode.AvoidTaskbar,
-            ClampedByMaxZoom: clampedByMax);
+            ClampedByMaxZoom: false);
     }
 
     /// <summary>
@@ -849,7 +898,7 @@ internal static class WallpaperFramingMath
                 UsedFace: true, SelectedFace: face, ClampedByMaxZoom: true);
         }
 
-        double startZoom = Math.Clamp(Math.Max(minCover, preferredZoom ?? minCover), minCover, MaxZoom);
+        double startZoom = Math.Clamp(Math.Max(minCover, FiniteOr(preferredZoom, minCover)), minCover, MaxZoom);
 
         // Cap auto-zoom gently so faces never become awkwardly giant or pixelated.
         double faceMaxZoom = face.Height > 0.01f
@@ -1063,9 +1112,11 @@ internal static class WallpaperFramingMath
         double deltaYPercent)
     {
         var c = state.Clamped();
+        double dx = FiniteOr(deltaXPercent, 0.0);
+        double dy = FiniteOr(deltaYPercent, 0.0);
         if (c.Alignment is WallpaperAlignmentMode.Cover or WallpaperAlignmentMode.Fit)
         {
-            double delta = Math.Abs(deltaXPercent) >= Math.Abs(deltaYPercent) ? deltaXPercent : deltaYPercent;
+            double delta = Math.Abs(dx) >= Math.Abs(dy) ? dx : dy;
             return (c with
             {
                 AlignmentPosition = Math.Round(Math.Clamp(c.AlignmentPosition + delta, MinPosition, MaxPosition), 1)
@@ -1074,8 +1125,8 @@ internal static class WallpaperFramingMath
 
         return (c with
         {
-            AlignmentX = Math.Round(Math.Clamp(c.AlignmentX + deltaXPercent, MinPosition, MaxPosition), 1),
-            AlignmentY = Math.Round(Math.Clamp(c.AlignmentY + deltaYPercent, MinPosition, MaxPosition), 1)
+            AlignmentX = Math.Round(Math.Clamp(c.AlignmentX + dx, MinPosition, MaxPosition), 1),
+            AlignmentY = Math.Round(Math.Clamp(c.AlignmentY + dy, MinPosition, MaxPosition), 1)
         }).Clamped();
     }
 
@@ -1099,12 +1150,74 @@ internal static class WallpaperFramingMath
     public static WallpaperFramingState NudgeZoom(WallpaperFramingState state, double deltaZoomPercent)
     {
         var c = state.Clamped();
-        double nextZoom = Math.Round(Math.Clamp(c.AlignmentZoom + deltaZoomPercent, MinZoom, MaxZoom), 1);
+        double dz = FiniteOr(deltaZoomPercent, 0.0);
+        double nextZoom = Math.Round(Math.Clamp(c.AlignmentZoom + dz, MinZoom, MaxZoom), 1);
         return (c with
         {
             Alignment = WallpaperAlignmentMode.Free,
             AlignmentZoom = nextZoom
         }).Clamped();
+    }
+
+    /// <summary>
+    /// Geometry-aware zoom nudge that converts Cover/Fit/Stretch/Center via FromImageRect first
+    /// so zooming with mouse wheel or slider never jumps out to stale 100% / (50,50) coordinates.
+    /// </summary>
+    public static WallpaperFramingState NudgeZoom(
+        MonitorGeometry monitor,
+        double wallpaperAspect,
+        WallpaperFramingState state,
+        double deltaZoomPercent)
+    {
+        var c = state.Clamped();
+        if (c.Alignment != WallpaperAlignmentMode.Free)
+        {
+            var layout = ComputeLayout(monitor, wallpaperAspect, c);
+            c = FromImageRect(monitor, wallpaperAspect, layout.ImageRect, c.FlipHorizontal);
+        }
+        return NudgeZoom(c, deltaZoomPercent);
+    }
+
+    internal static double FiniteOr(double value, double fallback) =>
+        double.IsFinite(value) ? value : fallback;
+
+    internal static double FiniteOr(double? value, double fallback) =>
+        value is { } v && double.IsFinite(v) ? v : fallback;
+
+    private static bool TryClampAxisForNoGap(
+        double desiredPercent,
+        double normalizedSpan,
+        double rangeMin,
+        double rangeMax,
+        bool preferStartLock,
+        bool preferEndLock,
+        out double resultPercent)
+    {
+        double targetLen = Math.Max(0.0, rangeMax - rangeMin);
+        if (normalizedSpan < targetLen - AspectEpsilon)
+        {
+            resultPercent = Math.Round(Math.Clamp(FiniteOr(desiredPercent, 50.0), MinPosition, MaxPosition), 1);
+            return false;
+        }
+
+        double minValid = (rangeMax - normalizedSpan * 0.5) * 100.0;
+        double maxValid = (rangeMin + normalizedSpan * 0.5) * 100.0;
+        double minRounded = Math.Max(MinPosition, Math.Ceiling((minValid - CeilEpsilon) * 10.0) / 10.0);
+        double maxRounded = Math.Min(MaxPosition, Math.Floor((maxValid + CeilEpsilon) * 10.0) / 10.0);
+
+        if (minRounded > maxRounded)
+        {
+            resultPercent = Math.Round(Math.Clamp(FiniteOr(desiredPercent, 50.0), MinPosition, MaxPosition), 1);
+            return false;
+        }
+
+        double target = preferStartLock
+            ? maxRounded
+            : preferEndLock
+                ? minRounded
+                : Math.Round(FiniteOr(desiredPercent, 50.0), 1);
+        resultPercent = Math.Clamp(target, minRounded, maxRounded);
+        return true;
     }
 
     private static double ScoreFace(DetectedFace face)

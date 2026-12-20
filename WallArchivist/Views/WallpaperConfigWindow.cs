@@ -297,8 +297,12 @@ internal sealed class WallpaperConfigWindow : Window
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
         var work = area.WorkArea;
         double scale = WindowScale();
-        int width = Math.Clamp((int)Math.Round(prefs.WindowWidth * scale), (int)Math.Round(310 * scale), Math.Max(360, work.Width - 32));
-        int height = Math.Clamp((int)Math.Round(prefs.WindowHeight * scale), (int)Math.Round(380 * scale), Math.Max(420, work.Height - 32));
+        int maxW = Math.Max(200, work.Width - 32);
+        int maxH = Math.Max(200, work.Height - 32);
+        int minW = Math.Min((int)Math.Round(310 * scale), maxW);
+        int minH = Math.Min((int)Math.Round(380 * scale), maxH);
+        int width = Math.Clamp((int)Math.Round(prefs.WindowWidth * scale), minW, maxW);
+        int height = Math.Clamp((int)Math.Round(prefs.WindowHeight * scale), minH, maxH);
 
         int x = prefs.WindowX != int.MinValue
             ? prefs.WindowX
@@ -361,8 +365,9 @@ internal sealed class WallpaperConfigWindow : Window
             return;
         }
 
-        // Keep expanded while any flyout / color picker / combo / dialog popup is open
-        if (_root.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0)
+        // Keep expanded while any flyout / color picker / combo / dialog popup or interactive tour is open
+        if (_attachedPanel?.IsTourActive == true
+            || (_root.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0))
         {
             _outsideSince = 0;
             return;
@@ -435,6 +440,7 @@ internal sealed class WallpaperConfigWindow : Window
         int pillY = _expandedBounds.Y;
         var pillBounds = ClampToWorkArea(new RectInt32(pillX, pillY, pillW, pillH));
 
+        _attachedPanel?.SetFloatingCollapsed(true);
         _expandedFrame.Visibility = Visibility.Collapsed;
         _collapsedPill.Visibility = Visibility.Visible;
 
@@ -469,6 +475,7 @@ internal sealed class WallpaperConfigWindow : Window
 
         _collapsedPill.Visibility = Visibility.Collapsed;
         _expandedFrame.Visibility = Visibility.Visible;
+        _attachedPanel?.SetFloatingCollapsed(false);
 
         _suppressBoundsSave = true;
         try

@@ -28,6 +28,8 @@ public sealed partial class MainPage
         _configWallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
         if (_configWallpaperService is not null)
             _configWallpaperService.WallpaperSwitched += OnEngineWallpaperSwitchedForConfig;
+        if (ConfigSidebarSplitter is not null)
+            ConfigSidebarSplitter.PointerCaptureLost += ConfigSidebarSplitter_PointerCaptureLost;
         UpdateWallpaperConfigRailState();
     }
 
@@ -35,6 +37,8 @@ public sealed partial class MainPage
     {
         if (_configWallpaperService is not null)
             _configWallpaperService.WallpaperSwitched -= OnEngineWallpaperSwitchedForConfig;
+        if (ConfigSidebarSplitter is not null)
+            ConfigSidebarSplitter.PointerCaptureLost -= ConfigSidebarSplitter_PointerCaptureLost;
     }
 
     internal void ShutdownWallpaperConfigWindow()
@@ -139,7 +143,11 @@ public sealed partial class MainPage
 
     private async void WallpaperConfigButton_Click(object sender, RoutedEventArgs e)
     {
-        await OpenCurrentWallpaperConfigAsync();
+        try { await OpenCurrentWallpaperConfigAsync(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"OpenCurrentWallpaperConfigAsync error: {ex.Message}");
+        }
     }
 
     internal async Task OpenCurrentWallpaperConfigAsync()
@@ -194,19 +202,26 @@ public sealed partial class MainPage
 
     private async void ToggleWallpaperConfigDockMode()
     {
-        var currentWallpaper = _wallpaperConfigPanel?.CurrentWallpaper ?? _lastConfiguredWallpaper;
-        var prefs = ConfigStore.GetPreferences();
-        prefs.DisplayMode = prefs.DisplayMode == WallpaperConfigDisplayMode.Floating
-            ? WallpaperConfigDisplayMode.Sidebar
-            : WallpaperConfigDisplayMode.Floating;
-        ConfigStore.SavePreferences(prefs);
+        try
+        {
+            var currentWallpaper = _wallpaperConfigPanel?.CurrentWallpaper ?? _lastConfiguredWallpaper;
+            var prefs = ConfigStore.GetPreferences();
+            prefs.DisplayMode = prefs.DisplayMode == WallpaperConfigDisplayMode.Floating
+                ? WallpaperConfigDisplayMode.Sidebar
+                : WallpaperConfigDisplayMode.Floating;
+            ConfigStore.SavePreferences(prefs);
 
-        var panel = prefs.DisplayMode == WallpaperConfigDisplayMode.Sidebar
-            ? ShowConfigInSidebar(prefs.SidebarWidth)
-            : ShowConfigInFloatingWindow();
+            var panel = prefs.DisplayMode == WallpaperConfigDisplayMode.Sidebar
+                ? ShowConfigInSidebar(prefs.SidebarWidth)
+                : ShowConfigInFloatingWindow();
 
-        if (currentWallpaper is not null)
-            await panel.LoadWallpaperAsync(currentWallpaper);
+            if (currentWallpaper is not null)
+                await panel.LoadWallpaperAsync(currentWallpaper);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ToggleWallpaperConfigDockMode error: {ex.Message}");
+        }
     }
 
     private WallpaperConfigPanel ShowConfigInSidebar(int sidebarWidth)
@@ -264,13 +279,20 @@ public sealed partial class MainPage
 
         DispatcherQueue.TryEnqueue(async () =>
         {
-            if (!_wallpaperConfigOpen || _wallpaperConfigPanel is null) return;
-            var matched = ViewModel.AllWallpapersSnapshot.FirstOrDefault(w =>
-                string.Equals(w.ProjectJsonPath, projectJsonPath, StringComparison.OrdinalIgnoreCase));
-            if (matched is not null && !Equals(_wallpaperConfigPanel.CurrentWallpaper, matched))
+            try
             {
-                _lastConfiguredWallpaper = matched;
-                await _wallpaperConfigPanel.LoadWallpaperAsync(matched);
+                if (!_wallpaperConfigOpen || _wallpaperConfigPanel is null) return;
+                var matched = ViewModel.AllWallpapersSnapshot.FirstOrDefault(w =>
+                    string.Equals(w.ProjectJsonPath, projectJsonPath, StringComparison.OrdinalIgnoreCase));
+                if (matched is not null && !Equals(_wallpaperConfigPanel.CurrentWallpaper, matched))
+                {
+                    _lastConfiguredWallpaper = matched;
+                    await _wallpaperConfigPanel.LoadWallpaperAsync(matched);
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"FollowSelection load error: {ex.Message}");
             }
         });
     }
@@ -314,10 +336,24 @@ public sealed partial class MainPage
     {
         if (!_isSidebarResizing) return;
         _isSidebarResizing = false;
-        ConfigSidebarSplitter.ReleasePointerCapture(e.Pointer);
+        try { ConfigSidebarSplitter.ReleasePointerCapture(e.Pointer); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        PersistSidebarWidth();
+        e.Handled = true;
+    }
+
+    private void ConfigSidebarSplitter_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isSidebarResizing) return;
+        _isSidebarResizing = false;
+        PersistSidebarWidth();
+    }
+
+    private void PersistSidebarWidth()
+    {
+        if (WallpaperConfigSidebarHost is null || WallpaperConfigSidebarHost.ActualWidth < 200) return;
         var prefs = ConfigStore.GetPreferences();
         prefs.SidebarWidth = (int)Math.Round(WallpaperConfigSidebarHost.ActualWidth);
         ConfigStore.SavePreferences(prefs);
-        e.Handled = true;
     }
 }

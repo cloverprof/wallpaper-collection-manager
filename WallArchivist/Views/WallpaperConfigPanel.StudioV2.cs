@@ -23,6 +23,39 @@ namespace WallArchivist.Views;
 
 internal sealed partial class WallpaperConfigPanel
 {
+    // Cached static JSON options and preset profiles to avoid repeated allocations on 60fps slider/color drags
+    private static readonly System.Text.Json.JsonSerializerOptions CompactJsonOptions = new()
+    {
+        WriteIndented = false,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static readonly System.Text.Json.JsonSerializerOptions IndentedJsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static readonly System.Text.Json.JsonSerializerOptions CamelCaseJsonOptions = new()
+    {
+        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
+    };
+
+    private static readonly System.Text.Json.JsonSerializerOptions CaseInsensitiveJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private static readonly Dictionary<string, WallpaperFxProfile> BuiltInPresetProfiles = CreateBuiltInPresetProfileCache();
+
+    private static Dictionary<string, WallpaperFxProfile> CreateBuiltInPresetProfileCache()
+    {
+        var map = new Dictionary<string, WallpaperFxProfile>(WallpaperFxPresets.All.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var preset in WallpaperFxPresets.All)
+            map[preset.Id] = preset.CreateProfile();
+        return map;
+    }
+
     private static readonly LutToneCategory?[] LutCategoryOrder =
     [
         null,
@@ -37,6 +70,8 @@ internal sealed partial class WallpaperConfigPanel
     ];
 
     private MonitorFramingCanvas? _framingCanvas;
+    private FrameworkElement? _framingStudioRoot;
+    private FrameworkElement? _colorStudioRoot;
     private TextBlock? _framingMonitorBadgeText;
     private TextBlock? _framingWallpaperBadgeText;
     private TextBlock? _framingReadoutText;
@@ -71,6 +106,33 @@ internal sealed partial class WallpaperConfigPanel
     private ToggleButton? _lutAllCategoryChip;
     private string _activeLutId = "";
     private bool _suppressShadowMoodSync;
+
+    // Unified Desktop GPU Atmosphere & Optical FX Studio state
+    private WallpaperFxCoordinator? _fxCoordinator;
+    private WallpaperFxProfile _fxProfile = WallpaperFxProfile.CreateDefault();
+    private bool _suppressFxEvents;
+    private DispatcherTimer? _fxCommitTimer;
+    private string? _fxPendingCommitKey;
+    private int _fxPendingCommitMonitor;
+    private Border? _fxStudioCard;
+    private ToggleSwitch? _fxMasterToggle;
+    private Border? _fxStatusBadge;
+    private TextBlock? _fxStatusBadgeText;
+    private Button? _fxResetAllBtn;
+    private readonly Dictionary<string, Button> _fxPresetButtons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<Action<WallpaperFxProfile>> _fxRefreshers = [];
+    private TextBlock? _fxToneHeaderText;
+    private TextBlock? _fxFilmHeaderText;
+    private TextBlock? _fxAtmosHeaderText;
+    private Expander? _fxToneExpander;
+    private Expander? _fxFilmExpander;
+    private Expander? _fxAtmosExpander;
+    private FrameworkElement? _fxVignetteSubGroup;
+    private FrameworkElement? _fxGrainSubGroup;
+    private FrameworkElement? _fxScanlineSubGroup;
+    private FrameworkElement? _fxStaticFogSubGroup;
+    private FrameworkElement? _fxDynamicFogSubGroup;
+    private FrameworkElement? _fxDustSubGroup;
 
     // Theme-aware instance-owned brushes for Studio V2 surfaces
     private readonly SolidColorBrush _studioCardBgBrush = new();
@@ -107,6 +169,7 @@ internal sealed partial class WallpaperConfigPanel
         _studioAccentBorderBrush.Color = Color.FromArgb(light ? (byte)130 : (byte)145, accent.R, accent.G, accent.B);
 
         _framingCanvas?.ApplyThemeBrushes();
+        _tourChrome?.UpdateTheme(ThemeService.Brush("TextPrimaryBrush").Color, ThemeService.Brush("PrimaryBrush"));
     }
 
     private void ResetStudioV2References()
@@ -117,6 +180,10 @@ internal sealed partial class WallpaperConfigPanel
             _framingCanvas.Dispose();
             _framingCanvas = null;
         }
+        _framingStudioRoot = null;
+        _colorStudioRoot = null;
+        _alignmentExpander = null;
+        _colorExpander = null;
         _framingMonitorBadgeText = null;
         _framingWallpaperBadgeText = null;
         _framingReadoutText = null;
@@ -137,6 +204,26 @@ internal sealed partial class WallpaperConfigPanel
         _lutListHost = null;
         _lutCategoryChips.Clear();
         _lutAllCategoryChip = null;
+
+        _fxStudioCard = null;
+        _fxMasterToggle = null;
+        _fxStatusBadge = null;
+        _fxStatusBadgeText = null;
+        _fxResetAllBtn = null;
+        _fxPresetButtons.Clear();
+        _fxRefreshers.Clear();
+        _fxToneHeaderText = null;
+        _fxFilmHeaderText = null;
+        _fxAtmosHeaderText = null;
+        _fxToneExpander = null;
+        _fxFilmExpander = null;
+        _fxAtmosExpander = null;
+        _fxVignetteSubGroup = null;
+        _fxGrainSubGroup = null;
+        _fxScanlineSubGroup = null;
+        _fxStaticFogSubGroup = null;
+        _fxDynamicFogSubGroup = null;
+        _fxDustSubGroup = null;
     }
 
     private void PrepareStudioV2StateForLoadedWallpaper(WallpaperInfo wallpaper, WallpaperConfigDocument doc, int effectiveMonitor)
@@ -158,6 +245,7 @@ internal sealed partial class WallpaperConfigPanel
         _baseContrast = ReadIntValue(_values, "wec_con", 50);
         _shadowMood = 0.0;
         _activeLutId = ReadStringValue(_values, "wcc_v", "");
+        _fxProfile = _fxCoordinator?.GetSavedProfile(doc.WallpaperFileKey) ?? WallpaperFxProfile.CreateDefault();
     }
 
     private void NotifyStudioV2PropertyEdited(string key, JsonNode? newValue)
@@ -193,10 +281,12 @@ internal sealed partial class WallpaperConfigPanel
         _baseBrightness = ReadIntValue(_values, "wec_brs", 50);
         _baseContrast = ReadIntValue(_values, "wec_con", 50);
         _activeLutId = ReadStringValue(_values, "wcc_v", "");
+        ResetShadowMoodSliderQuietly();
         SyncFramingStudioFromValues();
         UpdateActiveLutCard();
         PopulateLutList();
         RefreshRecipeChips();
+        SyncFxStudioControlsFromProfile();
     }
 
     // =========================================================================
@@ -206,6 +296,7 @@ internal sealed partial class WallpaperConfigPanel
     private FrameworkElement BuildFramingStudioWidget()
     {
         var root = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 6) };
+        _framingStudioRoot = root;
 
         // Compact aspect header row
         var infoRow = new Grid { ColumnSpacing = 6 };
@@ -326,8 +417,13 @@ internal sealed partial class WallpaperConfigPanel
         };
         _framingZoomSlider.ValueChanged += (_, e) =>
         {
-            if (_suppressEvents) return;
+            if (_suppressEvents || !double.IsFinite(e.NewValue)) return;
             var cur = WallpaperFramingState.FromPropertyMap(_values);
+            if (cur.Alignment != WallpaperAlignmentMode.Free)
+            {
+                var layout = WallpaperFramingMath.ComputeLayout(_activeMonitorGeom, _activeWallpaperAspect, cur);
+                cur = WallpaperFramingMath.FromImageRect(_activeMonitorGeom, _activeWallpaperAspect, layout.ImageRect, cur.FlipHorizontal);
+            }
             var next = (cur with
             {
                 Alignment = WallpaperAlignmentMode.Free,
@@ -425,7 +521,7 @@ internal sealed partial class WallpaperConfigPanel
             CornerRadius = new CornerRadius(6),
             Content = row
         };
-        btn.Click += async (_, _) => await RunSmartFitAsync(mode);
+        btn.Click += async (_, _) => await SafeRunAsync(() => RunSmartFitAsync(mode));
         return btn;
     }
 
@@ -463,7 +559,7 @@ internal sealed partial class WallpaperConfigPanel
             Content = new FontIcon { Glyph = "\uE81D", FontSize = 10 }
         };
         ToolTipService.SetToolTip(btn, UiText.Get("居中并填充屏幕"));
-        btn.Click += async (_, _) => await RunSmartFitAsync(SmartFitMode.FillCenter);
+        btn.Click += async (_, _) => await SafeRunAsync(() => RunSmartFitAsync(SmartFitMode.FillCenter));
         return btn;
     }
 
@@ -605,7 +701,7 @@ internal sealed partial class WallpaperConfigPanel
         if (immediate)
         {
             _debounceTimer?.Stop();
-            _ = FlushPendingDeltaAsync();
+            _ = SafeRunAsync(FlushPendingDeltaAsync);
         }
         else
         {
@@ -692,8 +788,9 @@ internal sealed partial class WallpaperConfigPanel
     private FrameworkElement BuildColorFilterStudioWidget()
     {
         var root = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 6) };
+        _colorStudioRoot = root;
 
-        // A. Custom Filter Recipes strip
+        // A. Custom Filter Recipes strip (unified WE Color/LUT + Desktop GPU FX recipes)
         var recipeHeader = new Grid { ColumnSpacing = 6 };
         recipeHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         recipeHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -715,7 +812,7 @@ internal sealed partial class WallpaperConfigPanel
             FontSize = 12,
             CornerRadius = new CornerRadius(5)
         };
-        importRecipeBtn.Click += async (_, _) => await OpenImportFilterRecipeDialogAsync();
+        importRecipeBtn.Click += async (_, _) => await SafeRunAsync(OpenImportFilterRecipeDialogAsync);
         SetColumn(importRecipeBtn, 1);
         recipeHeader.Children.Add(importRecipeBtn);
 
@@ -727,7 +824,7 @@ internal sealed partial class WallpaperConfigPanel
             FontSize = 12,
             CornerRadius = new CornerRadius(5)
         };
-        saveRecipeBtn.Click += async (_, _) => await OpenSaveFilterRecipeDialogAsync();
+        saveRecipeBtn.Click += async (_, _) => await SafeRunAsync(OpenSaveFilterRecipeDialogAsync);
         SetColumn(saveRecipeBtn, 2);
         recipeHeader.Children.Add(saveRecipeBtn);
         root.Children.Add(recipeHeader);
@@ -749,14 +846,17 @@ internal sealed partial class WallpaperConfigPanel
 
         _recipeEmptyText = new TextBlock
         {
-            Text = UiText.Get("暂无自定义滤镜，调整参数后可保存以便复用。"),
+            Text = UiText.Get("暂无自定义滤镜，调整调色或桌面氛围特效后可一键保存复用。"),
             FontSize = 12,
             Opacity = 0.80,
             TextWrapping = TextWrapping.Wrap
         };
         root.Children.Add(_recipeEmptyText);
 
-        // B. Shadow Mood slider card (deterministic Brightness + Contrast mood curve)
+        // B. Unified Desktop GPU Atmosphere & Optical FX Studio (seamless live 60fps overlay)
+        root.Children.Add(BuildDesktopGpuFxStudioCard());
+
+        // C. Shadow Mood slider card (deterministic Brightness + Contrast mood curve)
         var moodCard = new Border
         {
             Background = _studioCardBgBrush,
@@ -907,7 +1007,7 @@ internal sealed partial class WallpaperConfigPanel
         if (immediate)
         {
             _debounceTimer?.Stop();
-            _ = FlushPendingDeltaAsync();
+            _ = SafeRunAsync(FlushPendingDeltaAsync);
         }
         else
         {
@@ -1103,7 +1203,7 @@ internal sealed partial class WallpaperConfigPanel
                 Background = _studioTagBgBrush,
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(5, 1, 5, 1),
-                Child = new TextBlock { Text = tag, FontSize = 11.5, Opacity = 0.90 }
+                Child = new TextBlock { Text = tag, FontSize = 12, Opacity = 0.90 }
             });
         }
     }
@@ -1161,7 +1261,7 @@ internal sealed partial class WallpaperConfigPanel
                     Background = _studioTagBgBrush,
                     CornerRadius = new CornerRadius(3),
                     Padding = new Thickness(5, 1, 5, 1),
-                    Child = new TextBlock { Text = tag, FontSize = 11.5, Opacity = 0.90 }
+                    Child = new TextBlock { Text = tag, FontSize = 12, Opacity = 0.90 }
                 });
             }
             textCol.Children.Add(head);
@@ -1206,7 +1306,7 @@ internal sealed partial class WallpaperConfigPanel
             UpdateResetButtonVisibility(binding.ResetButton!, binding.Definition, node);
             ApplyFilterAndConditions(fullPass: false);
             _debounceTimer?.Stop();
-            _ = FlushPendingDeltaAsync();
+            _ = SafeRunAsync(FlushPendingDeltaAsync);
         }
     }
 
@@ -1216,10 +1316,21 @@ internal sealed partial class WallpaperConfigPanel
         _recipeChipsHost.Children.Clear();
 
         var recipes = _store.ListFilterRecipes();
+        var fxRecipes = _fxCoordinator?.Store.ListCustomRecipes() ?? [];
+        var fxById = new Dictionary<string, CustomFxRecipe>(StringComparer.OrdinalIgnoreCase);
+        var fxByName = new Dictionary<string, CustomFxRecipe>(StringComparer.OrdinalIgnoreCase);
+        foreach (var fr in fxRecipes)
+        {
+            if (!string.IsNullOrWhiteSpace(fr.Id)) fxById[fr.Id] = fr;
+            if (!string.IsNullOrWhiteSpace(fr.Name)) fxByName[fr.Name] = fr;
+        }
+
         _recipeEmptyText.Visibility = recipes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         foreach (var recipe in recipes)
         {
+            bool hasFx = (fxById.TryGetValue(recipe.Id, out var matchedFx) || fxByName.TryGetValue(recipe.Name, out matchedFx))
+                && matchedFx.FxProfile.IsActive;
             var lutDesc = WallpaperColorFilters.FindById(recipe.BaseLutId) ?? WallpaperColorFilters.AllDescriptors[0];
             var chipContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
             chipContent.Children.Add(new Border
@@ -1236,22 +1347,35 @@ internal sealed partial class WallpaperConfigPanel
                 FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center
             });
+            if (hasFx)
+            {
+                chipContent.Children.Add(new FontIcon
+                {
+                    Glyph = "\uE734",
+                    FontSize = 10,
+                    Opacity = 0.82,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
 
             var menu = new MenuFlyout();
             var captured = recipe;
             var renameItem = new MenuFlyoutItem { Text = UiText.Get("重命名"), Icon = new FontIcon { Glyph = "\uE8AC" } };
-            renameItem.Click += async (_, _) => await RenameFilterRecipeDialogAsync(captured);
+            renameItem.Click += async (_, _) => await SafeRunAsync(() => RenameFilterRecipeDialogAsync(captured));
             menu.Items.Add(renameItem);
 
             var shareItem = new MenuFlyoutItem { Text = UiText.Get("导出分享字符串…"), Icon = new FontIcon { Glyph = "\uE72D" } };
-            shareItem.Click += async (_, _) => await ExportFilterRecipeDialogAsync(captured);
+            shareItem.Click += async (_, _) => await SafeRunAsync(() => ExportFilterRecipeDialogAsync(captured));
             menu.Items.Add(shareItem);
 
             menu.Items.Add(new MenuFlyoutSeparator());
             var deleteItem = new MenuFlyoutItem { Text = UiText.Get("删除"), Icon = new FontIcon { Glyph = "\uE74D" } };
             deleteItem.Click += (_, _) =>
             {
-                if (_store.DeleteFilterRecipe(captured.Id))
+                bool deletedWe = _store.DeleteFilterRecipe(captured.Id);
+                _fxCoordinator?.Store.DeleteCustomRecipe(captured.Id);
+                _fxCoordinator?.Store.DeleteCustomRecipe(captured.Name);
+                if (deletedWe)
                 {
                     RefreshRecipeChips();
                     SetStatus(UiText.Format($"已删除自定义滤镜“{captured.Name}”"));
@@ -1270,15 +1394,17 @@ internal sealed partial class WallpaperConfigPanel
                 Content = chipContent,
                 ContextFlyout = menu
             };
-            ToolTipService.SetToolTip(chipBtn, UiText.Format($"左键应用“{recipe.Name}” · 右键重命名 / 导出 / 删除"));
-            chipBtn.Click += async (_, _) => await ApplyFilterRecipeAsync(captured);
+            ToolTipService.SetToolTip(chipBtn, hasFx
+                ? UiText.Format($"左键应用“{recipe.Name}”（含桌面 GPU 氛围特效）· 右键重命名 / 导出 / 删除")
+                : UiText.Format($"左键应用“{recipe.Name}” · 右键重命名 / 导出 / 删除"));
+            chipBtn.Click += async (_, _) => await SafeRunAsync(() => ApplyFilterRecipeAsync(captured));
             _recipeChipsHost.Children.Add(chipBtn);
         }
     }
 
     private async Task ApplyFilterRecipeAsync(WallpaperFilterRecipe recipe)
     {
-        if (_document is null) return;
+        if (_document is null || _disposed) return;
         _baseBrightness = recipe.Brightness;
         _baseContrast = recipe.Contrast;
         _shadowMood = recipe.ShadowMood;
@@ -1305,15 +1431,27 @@ internal sealed partial class WallpaperConfigPanel
             _suppressShadowMoodSync = false;
         }
 
+        // Restore paired Desktop GPU Atmosphere FX profile (or reset cleanly if recipe has no GPU FX)
+        var pairedFx = FindPairedFxRecipe(recipe.Id, recipe.Name);
+        _fxProfile = pairedFx is not null ? pairedFx.FxProfile.CloneNormalized() : WallpaperFxProfile.CreateDefault();
+        SyncFxStudioControlsFromProfile();
+        CommitFxProfileImmediately();
+
         ApplyFilterAndConditions(fullPass: true);
-        _store.RememberValues(_document.WallpaperFileKey, EffectiveMonitorIndex(), _values, _defaultValues);
+        _store.RememberValues(
+            _document.WallpaperFileKey,
+            EffectiveMonitorIndex(),
+            ClonePropertyMap(_values),
+            ClonePropertyMap(_defaultValues),
+            _wallpaperService.GetWallpaperEngineConfigPath());
         await ApplyWallpaperToTargetMonitorAsync(forceSwitch: !_isLoadedWallpaperActiveOnTarget);
-        SetStatus(UiText.Format($"已应用自定义滤镜“{recipe.Name}”"));
+        if (!_disposed) SetStatus(UiText.Format($"已应用自定义滤镜“{recipe.Name}”"));
     }
 
     private async Task OpenSaveFilterRecipeDialogAsync()
     {
-        if (_document is null || XamlRoot is null) return;
+        var capturedDoc = _document;
+        if (capturedDoc is null || XamlRoot is null) return;
         var nameBox = new TextBox
         {
             PlaceholderText = UiText.Get("例如：夜间护眼冷调 / 日落胶片"),
@@ -1328,7 +1466,8 @@ internal sealed partial class WallpaperConfigPanel
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await TryShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
+        if (_disposed || !ReferenceEquals(_document, capturedDoc)) return;
 
         string name = nameBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(name))
@@ -1339,20 +1478,36 @@ internal sealed partial class WallpaperConfigPanel
 
         try
         {
+            // Respect wec_e: when WE color options are OFF, save neutral 50s instead of hidden stale slider values
+            bool colorEnabled = ReadBool(_values.GetValueOrDefault("wec_e"), false);
             var recipe = new WallpaperFilterRecipe
             {
                 Name = name,
-                Brightness = _baseBrightness,
-                Contrast = _baseContrast,
-                Saturation = ReadIntValue(_values, "wec_sa", 50),
-                HueShift = ReadIntValue(_values, "wec_hue", 50),
-                ShadowMood = _shadowMood,
+                Brightness = colorEnabled ? _baseBrightness : 50,
+                Contrast = colorEnabled ? _baseContrast : 50,
+                Saturation = colorEnabled ? ReadIntValue(_values, "wec_sa", 50) : 50,
+                HueShift = colorEnabled ? ReadIntValue(_values, "wec_hue", 50) : 50,
+                ShadowMood = colorEnabled ? _shadowMood : 0.0,
                 BaseLutId = ReadStringValue(_values, "wcc_v", ""),
                 LutStrength = ReadIntValue(_values, "wcc_amt", 100)
             };
-            _store.SaveFilterRecipe(recipe);
+            var saved = _store.SaveFilterRecipe(recipe);
+
+            if (_fxCoordinator is not null)
+            {
+                _fxCoordinator.Store.SaveCustomRecipe(new CustomFxRecipe
+                {
+                    Id = saved.Id,
+                    Name = saved.Name,
+                    FxProfile = _fxProfile.CloneNormalized(),
+                    WeProperties = WallpaperColorFilters.ToWePropertyDelta(saved)
+                });
+            }
+
             RefreshRecipeChips();
-            SetStatus(UiText.Format($"已保存自定义滤镜“{name}”"));
+            SetStatus(_fxProfile.IsActive
+                ? UiText.Format($"已保存自定义滤镜“{name}”（含桌面 GPU 氛围特效）")
+                : UiText.Format($"已保存自定义滤镜“{name}”"));
         }
         catch (InvalidOperationException ex) { SetStatus(ex.Message); }
     }
@@ -1370,22 +1525,42 @@ internal sealed partial class WallpaperConfigPanel
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await TryShowDialogAsync(dialog) != ContentDialogResult.Primary || _disposed) return;
         string newName = nameBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(newName)) return;
 
-        var updated = recipe.CloneNormalized();
-        updated.Name = newName;
-        _store.SaveFilterRecipe(updated);
-        RefreshRecipeChips();
-        SetStatus(UiText.Format($"已重命名为“{newName}”"));
+        try
+        {
+            string oldName = recipe.Name;
+            var updated = recipe.CloneNormalized();
+            updated.Name = newName;
+            var saved = _store.SaveFilterRecipe(updated);
+
+            if (_fxCoordinator is not null)
+            {
+                var paired = FindPairedFxRecipe(saved.Id, oldName);
+                if (paired is not null)
+                {
+                    paired.Id = saved.Id;
+                    paired.Name = saved.Name;
+                    _fxCoordinator.Store.SaveCustomRecipe(paired);
+                }
+            }
+
+            RefreshRecipeChips();
+            SetStatus(UiText.Format($"已重命名为“{newName}”"));
+        }
+        catch (InvalidOperationException ex)
+        {
+            SetStatus(ex.Message);
+        }
     }
 
     private async Task ExportFilterRecipeDialogAsync(WallpaperFilterRecipe recipe)
     {
         if (XamlRoot is null) return;
-        string json = WallpaperColorFilters.ExportRecipeJson(recipe);
-        string b64 = WallpaperColorFilters.ExportRecipeBase64(recipe);
+        string json = BuildUnifiedRecipeShareJson(recipe, indented: true);
+        string b64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(BuildUnifiedRecipeShareJson(recipe, indented: false)));
 
         var editor = new TextBox
         {
@@ -1404,16 +1579,16 @@ internal sealed partial class WallpaperConfigPanel
         copyB64.Click += (_, _) =>
         {
             editor.Text = b64;
-            CopyToClipboard(b64);
-            feedback.Text = UiText.Get("已复制 Base64 分享字符串");
+            bool copied = CopyToClipboard(b64);
+            feedback.Text = copied ? UiText.Get("已复制 Base64 分享字符串") : UiText.Get("剪贴板正忙，请稍后重试");
             feedback.Visibility = Visibility.Visible;
         };
         var copyJson = new Button { Content = UiText.Get("复制 JSON"), Height = 28, FontSize = 12 };
         copyJson.Click += (_, _) =>
         {
             editor.Text = json;
-            CopyToClipboard(json);
-            feedback.Text = UiText.Get("已复制 JSON 到剪贴板");
+            bool copied = CopyToClipboard(json);
+            feedback.Text = copied ? UiText.Get("已复制 JSON 到剪贴板") : UiText.Get("剪贴板正忙，请稍后重试");
             feedback.Visibility = Visibility.Visible;
         };
         btns.Children.Add(copyB64);
@@ -1431,7 +1606,7 @@ internal sealed partial class WallpaperConfigPanel
             CloseButtonText = UiText.Get("关闭"),
             XamlRoot = XamlRoot
         };
-        await dialog.ShowAsync();
+        await TryShowDialogAsync(dialog);
     }
 
     private async Task OpenImportFilterRecipeDialogAsync()
@@ -1456,7 +1631,7 @@ internal sealed partial class WallpaperConfigPanel
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = XamlRoot
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await TryShowDialogAsync(dialog) != ContentDialogResult.Primary || _disposed) return;
 
         try
         {
@@ -1464,10 +1639,1107 @@ internal sealed partial class WallpaperConfigPanel
             if (string.IsNullOrWhiteSpace(recipe.Name))
                 recipe.Name = UiText.Format($"导入滤镜 {DateTime.Now:HHmm}");
             var saved = _store.SaveFilterRecipe(recipe);
+
+            if (_fxCoordinator is not null && TryExtractSharedFxProfile(inputBox.Text) is { } importedFx)
+            {
+                _fxCoordinator.Store.SaveCustomRecipe(new CustomFxRecipe
+                {
+                    Id = saved.Id,
+                    Name = saved.Name,
+                    FxProfile = importedFx.CloneNormalized(),
+                    WeProperties = WallpaperColorFilters.ToWePropertyDelta(saved)
+                });
+            }
+
             RefreshRecipeChips();
             await ApplyFilterRecipeAsync(saved);
         }
-        catch (FormatException ex) { SetStatus(ex.Message); }
+        catch (Exception ex) when (ex is FormatException or InvalidOperationException) { SetStatus(ex.Message); }
+    }
+
+    // =========================================================================
+    // 3. UNIFIED DESKTOP GPU ATMOSPHERE & OPTICAL FX STUDIO
+    // =========================================================================
+
+    private FrameworkElement BuildDesktopGpuFxStudioCard()
+    {
+        var stack = new StackPanel { Spacing = 8 };
+
+        // Header row: Title + live power/state badge + reset + master switch
+        var header = new Grid { ColumnSpacing = 6 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var titleCol = new StackPanel { Spacing = 3 };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = UiText.Get("桌面 GPU 氛围滤镜"),
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        _fxStatusBadgeText = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold };
+        _fxStatusBadge = new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 1, 6, 1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _fxStatusBadgeText
+        };
+        titleRow.Children.Add(_fxStatusBadge);
+        titleCol.Children.Add(titleRow);
+
+        titleCol.Children.Add(new TextBlock
+        {
+            Text = UiText.Get("实时叠在桌面画面之上，可与上方 WE 调色及 25 款 LUT 自由组合。"),
+            FontSize = 12,
+            Opacity = 0.78,
+            TextWrapping = TextWrapping.Wrap
+        });
+        header.Children.Add(titleCol);
+
+        _fxResetAllBtn = new Button
+        {
+            Width = 26,
+            Height = 26,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(5),
+            Background = TransparentBrush,
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Top,
+            Content = new FontIcon { Glyph = "\uE7A7", FontSize = 12 }
+        };
+        ToolTipService.SetToolTip(_fxResetAllBtn, UiText.Get("关闭并重置全部桌面 GPU 氛围特效"));
+        _fxResetAllBtn.Click += (_, _) =>
+        {
+            ResetFxProfileToDefault(commitImmediately: true);
+            SetStatus(UiText.Get("已重置桌面 GPU 氛围特效"));
+        };
+        SetColumn(_fxResetAllBtn, 1);
+        header.Children.Add(_fxResetAllBtn);
+
+        _fxMasterToggle = new ToggleSwitch
+        {
+            OnContent = "",
+            OffContent = "",
+            MinWidth = 0,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsOn = _fxProfile.Enabled
+        };
+        ToolTipService.SetToolTip(_fxMasterToggle, UiText.Get("开启或暂停当前壁纸的桌面 GPU 氛围滤镜"));
+        _fxMasterToggle.Toggled += (_, _) =>
+        {
+            if (_suppressFxEvents) return;
+            _fxProfile.Enabled = _fxMasterToggle.IsOn;
+            OnFxProfileEdited(immediate: true, autoEnable: false);
+        };
+        SetColumn(_fxMasterToggle, 2);
+        header.Children.Add(_fxMasterToggle);
+        stack.Children.Add(header);
+
+        // Curated Built-in Presets (6 one-click presets in a responsive 2x3 grid)
+        var presetSection = new StackPanel { Spacing = 5 };
+        presetSection.Children.Add(new TextBlock
+        {
+            Text = UiText.Get("精选氛围预设（一键同步配色与特效）"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Opacity = 0.88
+        });
+
+        var presetGrid = new Grid { ColumnSpacing = 5, RowSpacing = 5 };
+        presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        _fxPresetButtons.Clear();
+        int presetCount = WallpaperFxPresets.All.Count;
+        int rowCount = (presetCount + 1) / 2;
+        for (int r = 0; r < rowCount; r++)
+            presetGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        for (int i = 0; i < presetCount; i++)
+        {
+            var preset = WallpaperFxPresets.All[i];
+            var pill = new Grid { ColumnSpacing = 6 };
+            pill.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            pill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pill.Children.Add(new Border
+            {
+                Width = 9,
+                Height = 9,
+                CornerRadius = new CornerRadius(5),
+                Background = new SolidColorBrush(ParseHexColor(preset.AccentHex)),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var label = new TextBlock
+            {
+                Text = preset.GetDisplayName(),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            SetColumn(label, 1);
+            pill.Children.Add(label);
+
+            var btn = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Height = 32,
+                Padding = new Thickness(8, 0, 8, 0),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1),
+                Background = _studioChipBgBrush,
+                BorderBrush = _studioCardBorderBrush,
+                Content = pill
+            };
+            ToolTipService.SetToolTip(btn, preset.GetDescription());
+            var captured = preset;
+            btn.Click += async (_, _) => await SafeRunAsync(() => ApplyBuiltInFxPresetAsync(captured));
+
+            SetRow(btn, i / 2);
+            SetColumn(btn, i % 2);
+            presetGrid.Children.Add(btn);
+            _fxPresetButtons[preset.Id] = btn;
+        }
+        presetSection.Children.Add(presetGrid);
+        stack.Children.Add(presetSection);
+
+        // Group 1: Color & Tone (色温、色调、黑点、护眼压暗、光学暗角)
+        var tonePanel = new StackPanel { Spacing = 8 };
+        tonePanel.Children.Add(CreateFxSliderControl(
+            UiText.Get("色温"),
+            UiText.Get("左拉偏冷月光蓝，右拉偏暖琥珀光；适合统一桌面冷暖氛围。"),
+            -100, 100, 1, 0,
+            p => p.Temperature, (p, v) => p.Temperature = v,
+            v => v > 0 ? $"+{v:0}" : $"{v:0}"));
+        tonePanel.Children.Add(CreateFxSliderControl(
+            UiText.Get("色调"),
+            UiText.Get("左拉偏青绿，右拉偏玫红；用于校正偏色或打造空气感粉调。"),
+            -100, 100, 1, 0,
+            p => p.Tint, (p, v) => p.Tint = v,
+            v => v > 0 ? $"+{v:0}" : $"{v:0}"));
+        tonePanel.Children.Add(CreateFxSliderControl(
+            UiText.Get("黑点（哑光 / 压黑）"),
+            UiText.Get("左拉压深暗部增强质感，右拉抬高黑点呈现胶片哑光褪色。"),
+            -50, 100, 1, 0,
+            p => p.BlackPoint, (p, v) => p.BlackPoint = v,
+            v => v > 0 ? $"+{v:0}" : $"{v:0}"));
+        tonePanel.Children.Add(CreateFxSliderControl(
+            UiText.Get("护眼压暗"),
+            UiText.Get("柔和降低桌面亮度减少刺眼感，适合深夜使用且零动画耗电。"),
+            0, 80, 1, 0,
+            p => p.NightDim, (p, v) => p.NightDim = v,
+            v => $"{v:0}%"));
+        tonePanel.Children.Add(CreateFxSliderControl(
+            UiText.Get("光学暗角"),
+            UiText.Get("压暗屏幕四角聚焦画面中心，并提升边缘桌面图标可读性。"),
+            0, 100, 1, 0,
+            p => p.VignetteStrength, (p, v) => p.VignetteStrength = v,
+            v => $"{v:0}%"));
+
+        var vignetteSub = CreateFxSubGroupContainer();
+        vignetteSub.Children.Add(CreateFxSliderControl(
+            UiText.Get("暗角范围"),
+            UiText.Get("左拉暗角向内收紧更浓郁，右拉仅轻柔压暗最外圈边缘。"),
+            20, 95, 1, WallpaperFxProfile.DefaultVignetteRadius,
+            p => p.VignetteRadius, (p, v) => p.VignetteRadius = v,
+            v => $"{v:0}%"));
+        _fxVignetteSubGroup = vignetteSub;
+        tonePanel.Children.Add(vignetteSub);
+
+        (_fxToneExpander, _fxToneHeaderText) = CreateFxGroupExpander(
+            UiText.Get("色温、色调与光影"),
+            tonePanel,
+            isExpanded: true);
+        stack.Children.Add(_fxToneExpander);
+
+        // Group 2: Film & Texture (胶片颗粒、复古扫描线)
+        var filmPanel = new StackPanel { Spacing = 8 };
+        filmPanel.Children.Add(CreateFxSliderControl(
+            UiText.Get("胶片颗粒"),
+            UiText.Get("叠加 35mm 胶片质感颗粒，缓解暗部色带并增添电影氛围。"),
+            0, 100, 1, 0,
+            p => p.GrainStrength, (p, v) => p.GrainStrength = v,
+            v => $"{v:0}%"));
+
+        var grainSub = CreateFxSubGroupContainer();
+        grainSub.Children.Add(CreateFxSliderControl(
+            UiText.Get("颗粒粗细"),
+            UiText.Get("左拉颗粒更细腻胶片感，右拉颗粒更粗犷复古。"),
+            50, 250, 5, WallpaperFxProfile.DefaultGrainScale,
+            p => p.GrainScale, (p, v) => p.GrainScale = v,
+            v => $"{v:0}%"));
+        grainSub.Children.Add(CreateFxBoolControl(
+            UiText.Get("动态电影颗粒"),
+            UiText.Get("开启后以 24fps 电影快门微动；关闭则静止零 GPU 常驻消耗。"),
+            p => p.GrainAnimated, (p, b) => p.GrainAnimated = b));
+        _fxGrainSubGroup = grainSub;
+        filmPanel.Children.Add(grainSub);
+
+        filmPanel.Children.Add(CreateFxSliderControl(
+            UiText.Get("复古扫描线"),
+            UiText.Get("模拟老式 CRT 显像管横向扫线，适合像素风与赛博壁纸。"),
+            0, 100, 1, 0,
+            p => p.ScanlineStrength, (p, v) => p.ScanlineStrength = v,
+            v => $"{v:0}%"));
+
+        var scanlineSub = CreateFxSubGroupContainer();
+        scanlineSub.Children.Add(CreateFxSliderControl(
+            UiText.Get("扫描线间距"),
+            UiText.Get("左拉线条更密集细腻，右拉间距更宽更具复古显示器感。"),
+            1, 4, 0.5, WallpaperFxProfile.DefaultScanlineDensity,
+            p => p.ScanlineDensity, (p, v) => p.ScanlineDensity = v,
+            v => $"{v:0.#} px"));
+        _fxScanlineSubGroup = scanlineSub;
+        filmPanel.Children.Add(scanlineSub);
+
+        (_fxFilmExpander, _fxFilmHeaderText) = CreateFxGroupExpander(
+            UiText.Get("胶片颗粒与复古扫描线"),
+            filmPanel,
+            isExpanded: _fxProfile.GrainStrength > 0.01 || _fxProfile.ScanlineStrength > 0.01);
+        stack.Children.Add(_fxFilmExpander);
+
+        // Group 3: Atmosphere, Static Fog, Dynamic Drift Fog & Dust Motes
+        var atmosPanel = new StackPanel { Spacing = 8 };
+        atmosPanel.Children.Add(CreateFxSliderControl(
+            UiText.Get("静态薄雾"),
+            UiText.Get("叠加静止空气薄雾且零动画耗电，可柔化壁纸边缘或任务栏区域。"),
+            0, 100, 1, 0,
+            p => p.StaticFogDensity, (p, v) => p.StaticFogDensity = v,
+            v => $"{v:0}%"));
+
+        var staticFogSub = CreateFxSubGroupContainer();
+        staticFogSub.Children.Add(CreateFxFogPlacementControl(
+            UiText.Get("静态雾位置"),
+            UiText.Get("选择薄雾锚定在底部、顶部、四周边缘或全屏均匀漫射。")));
+        staticFogSub.Children.Add(CreateFxSliderControl(
+            UiText.Get("静态雾高度"),
+            UiText.Get("左拉薄雾更低更贴边，右拉向画面中央延伸更远。"),
+            15, 100, 1, WallpaperFxProfile.DefaultStaticFogHeight,
+            p => p.StaticFogHeight, (p, v) => p.StaticFogHeight = v,
+            v => $"{v:0}%"));
+        staticFogSub.Children.Add(CreateFxColorControl(
+            UiText.Get("静态雾颜色"),
+            UiText.Get("选择薄雾颜色，冷蓝显清冷，暖白显晨光柔焦。"),
+            WallpaperFxProfile.DefaultStaticFogColorHex,
+            p => p.StaticFogColorHex, (p, hex) => p.StaticFogColorHex = hex,
+            ["#D8E4F2", "#FFF3E0", "#C7D2FE", "#E2F8F0", "#1E293B"]));
+        _fxStaticFogSubGroup = staticFogSub;
+        atmosPanel.Children.Add(staticFogSub);
+
+        atmosPanel.Children.Add(CreateFxSliderControl(
+            UiText.Get("动态流动雾"),
+            UiText.Get("实时 GPU 体积流动雾气，给静态或动态壁纸增添呼吸感。"),
+            0, 100, 1, 0,
+            p => p.DynamicFogDensity, (p, v) => p.DynamicFogDensity = v,
+            v => $"{v:0}%"));
+
+        var dynFogSub = CreateFxSubGroupContainer();
+        dynFogSub.Children.Add(CreateFxSliderControl(
+            UiText.Get("流动速度"),
+            UiText.Get("左拉缓慢轻飘如晨雾，右拉加快流动营造云海或风雨感。"),
+            10, 200, 5, WallpaperFxProfile.DefaultDynamicFogSpeed,
+            p => p.DynamicFogSpeed, (p, v) => p.DynamicFogSpeed = v,
+            v => $"{v:0}%"));
+        dynFogSub.Children.Add(CreateFxSliderControl(
+            UiText.Get("雾团尺度"),
+            UiText.Get("左拉雾团细碎轻盈，右拉雾团宽大绵密。"),
+            40, 200, 5, WallpaperFxProfile.DefaultDynamicFogScale,
+            p => p.DynamicFogScale, (p, v) => p.DynamicFogScale = v,
+            v => $"{v:0}%"));
+        dynFogSub.Children.Add(CreateFxSliderControl(
+            UiText.Get("流动雾高度"),
+            UiText.Get("左拉贴近底部缓缓漂移，右拉覆盖更高画面区域。"),
+            20, 100, 1, WallpaperFxProfile.DefaultDynamicFogHeight,
+            p => p.DynamicFogHeight, (p, v) => p.DynamicFogHeight = v,
+            v => $"{v:0}%"));
+        dynFogSub.Children.Add(CreateFxSliderControl(
+            UiText.Get("飘动方向"),
+            UiText.Get("调整雾气飘动的风向角度，0° 水平向右，正负改变斜向。"),
+            -180, 180, 5, WallpaperFxProfile.DefaultDynamicFogAngleDeg,
+            p => p.DynamicFogAngleDeg, (p, v) => p.DynamicFogAngleDeg = v,
+            v => $"{v:0}°"));
+        dynFogSub.Children.Add(CreateFxColorControl(
+            UiText.Get("流动雾颜色"),
+            UiText.Get("自定义流动雾气色调，适配夜景蓝雾、晨曦暖雾或奇幻氛围。"),
+            WallpaperFxProfile.DefaultDynamicFogColorHex,
+            p => p.DynamicFogColorHex, (p, hex) => p.DynamicFogColorHex = hex,
+            ["#DCE8F8", "#FFE8CC", "#C4B5FD", "#BAE6FD", "#FBCFE8"]));
+        _fxDynamicFogSubGroup = dynFogSub;
+        atmosPanel.Children.Add(dynFogSub);
+
+        atmosPanel.Children.Add(CreateFxSliderControl(
+            UiText.Get("微尘光斑"),
+            UiText.Get("在桌面叠加缓慢漂浮的柔和光斑微尘，营造阳光丁达尔氛围。"),
+            0, 100, 1, 0,
+            p => p.DustDensity, (p, v) => p.DustDensity = v,
+            v => $"{v:0}%"));
+
+        var dustSub = CreateFxSubGroupContainer();
+        dustSub.Children.Add(CreateFxSliderControl(
+            UiText.Get("飘浮速度"),
+            UiText.Get("左拉如静止悬浮的细尘，右拉飘浮更轻快灵动。"),
+            10, 200, 5, WallpaperFxProfile.DefaultDustSpeed,
+            p => p.DustSpeed, (p, v) => p.DustSpeed = v,
+            v => $"{v:0}%"));
+        dustSub.Children.Add(CreateFxSliderControl(
+            UiText.Get("粒子大小"),
+            UiText.Get("左拉细小星点微尘，右拉柔和梦幻散景光斑。"),
+            50, 200, 5, WallpaperFxProfile.DefaultDustSize,
+            p => p.DustSize, (p, v) => p.DustSize = v,
+            v => $"{v:0}%"));
+        dustSub.Children.Add(CreateFxColorControl(
+            UiText.Get("微尘颜色"),
+            UiText.Get("暖金白像午后阳光尘埃，淡青蓝更适合夜空萤火氛围。"),
+            WallpaperFxProfile.DefaultDustColorHex,
+            p => p.DustColorHex, (p, hex) => p.DustColorHex = hex,
+            ["#FFF4DC", "#BAE6FD", "#FDE68A", "#FBCFE8", "#BBF7D0"]));
+        _fxDustSubGroup = dustSub;
+        atmosPanel.Children.Add(dustSub);
+
+        (_fxAtmosExpander, _fxAtmosHeaderText) = CreateFxGroupExpander(
+            UiText.Get("静态雾、流动雾与微尘"),
+            atmosPanel,
+            isExpanded: _fxProfile.StaticFogDensity > 0.01 || _fxProfile.DynamicFogDensity > 0.01 || _fxProfile.DustDensity > 0.01);
+        stack.Children.Add(_fxAtmosExpander);
+
+        _fxStudioCard = new Border
+        {
+            Background = _studioCardBgBrush,
+            BorderBrush = _studioCardBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(9, 8, 9, 9),
+            Child = stack
+        };
+
+        SyncFxStudioControlsFromProfile();
+        return _fxStudioCard;
+    }
+
+    private (Expander Expander, TextBlock HeaderText) CreateFxGroupExpander(string title, FrameworkElement content, bool isExpanded)
+    {
+        var headerText = new TextBlock
+        {
+            Text = title,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold
+        };
+        var exp = new Expander
+        {
+            Header = headerText,
+            IsExpanded = isExpanded,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(8, 6, 8, 8),
+            CornerRadius = new CornerRadius(6),
+            Background = TransparentBrush,
+            BorderBrush = _studioCardBorderBrush,
+            Content = content
+        };
+        return (exp, headerText);
+    }
+
+    private StackPanel CreateFxSubGroupContainer() => new()
+    {
+        Spacing = 6,
+        Margin = new Thickness(8, 0, 0, 2),
+        Padding = new Thickness(8, 6, 0, 2),
+        BorderThickness = new Thickness(2, 0, 0, 0),
+        BorderBrush = _studioAccentBorderBrush,
+        Visibility = Visibility.Collapsed
+    };
+
+    private FrameworkElement CreateFxSliderControl(
+        string label,
+        string hint,
+        double min,
+        double max,
+        double step,
+        double defaultValue,
+        Func<WallpaperFxProfile, double> getter,
+        Action<WallpaperFxProfile, double> setter,
+        Func<double, string> formatter)
+    {
+        var root = new StackPanel { Spacing = 2 };
+        ToolTipService.SetToolTip(root, hint);
+
+        var topRow = new Grid { ColumnSpacing = 6 };
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        topRow.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var resetBtn = new Button
+        {
+            Width = 22,
+            Height = 22,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(4),
+            Background = TransparentBrush,
+            BorderThickness = new Thickness(0),
+            Visibility = Visibility.Collapsed,
+            Content = new FontIcon { Glyph = "\uE7A7", FontSize = 10.5 }
+        };
+        ToolTipService.SetToolTip(resetBtn, UiText.Get("恢复此项默认值"));
+        SetColumn(resetBtn, 1);
+        topRow.Children.Add(resetBtn);
+
+        var valueText = new TextBlock
+        {
+            FontSize = 12,
+            Opacity = 0.88,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        SetColumn(valueText, 2);
+        topRow.Children.Add(valueText);
+        root.Children.Add(topRow);
+
+        var slider = new Slider
+        {
+            Minimum = min,
+            Maximum = max,
+            StepFrequency = step,
+            Value = Math.Clamp(getter(_fxProfile), min, max),
+            IsThumbToolTipEnabled = false,
+            Margin = new Thickness(0, -4, 0, -2)
+        };
+        slider.ValueChanged += (_, e) =>
+        {
+            if (_suppressFxEvents || !double.IsFinite(e.NewValue)) return;
+            double v = Math.Round(Math.Clamp(e.NewValue, min, max), 2);
+            setter(_fxProfile, v);
+            valueText.Text = formatter(v);
+            resetBtn.Visibility = Math.Abs(v - defaultValue) > 0.01 ? Visibility.Visible : Visibility.Collapsed;
+            OnFxProfileEdited(immediate: false, autoEnable: true);
+        };
+        resetBtn.Click += (_, _) =>
+        {
+            setter(_fxProfile, defaultValue);
+            _suppressFxEvents = true;
+            try
+            {
+                slider.Value = defaultValue;
+                valueText.Text = formatter(defaultValue);
+                resetBtn.Visibility = Visibility.Collapsed;
+            }
+            finally { _suppressFxEvents = false; }
+            OnFxProfileEdited(immediate: true, autoEnable: false);
+        };
+        root.Children.Add(slider);
+
+        root.Children.Add(new TextBlock
+        {
+            Text = hint,
+            FontSize = 12,
+            Opacity = 0.74,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        _fxRefreshers.Add(p =>
+        {
+            double v = Math.Clamp(getter(p), min, max);
+            slider.Value = v;
+            valueText.Text = formatter(v);
+            resetBtn.Visibility = Math.Abs(v - defaultValue) > 0.01 ? Visibility.Visible : Visibility.Collapsed;
+        });
+
+        return root;
+    }
+
+    private FrameworkElement CreateFxBoolControl(
+        string label,
+        string hint,
+        Func<WallpaperFxProfile, bool> getter,
+        Action<WallpaperFxProfile, bool> setter)
+    {
+        var root = new StackPanel { Spacing = 2 };
+        ToolTipService.SetToolTip(root, hint);
+
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        row.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var toggle = new ToggleSwitch
+        {
+            OnContent = "",
+            OffContent = "",
+            MinWidth = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsOn = getter(_fxProfile)
+        };
+        toggle.Toggled += (_, _) =>
+        {
+            if (_suppressFxEvents) return;
+            setter(_fxProfile, toggle.IsOn);
+            OnFxProfileEdited(immediate: true, autoEnable: true);
+        };
+        SetColumn(toggle, 1);
+        row.Children.Add(toggle);
+        root.Children.Add(row);
+
+        root.Children.Add(new TextBlock
+        {
+            Text = hint,
+            FontSize = 12,
+            Opacity = 0.74,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        _fxRefreshers.Add(p => toggle.IsOn = getter(p));
+        return root;
+    }
+
+    private FrameworkElement CreateFxFogPlacementControl(string label, string hint)
+    {
+        var root = new StackPanel { Spacing = 3 };
+        ToolTipService.SetToolTip(root, hint);
+
+        root.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold
+        });
+
+        var combo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Height = 30,
+            FontSize = 12,
+            CornerRadius = new CornerRadius(6)
+        };
+        (FogPlacement Mode, string Label)[] options =
+        [
+            (FogPlacement.Bottom, UiText.Get("底部（衬托任务栏）")),
+            (FogPlacement.Top, UiText.Get("顶部（空气感天光）")),
+            (FogPlacement.Edges, UiText.Get("四周边缘柔焦")),
+            (FogPlacement.Full, UiText.Get("全屏均匀漫射"))
+        ];
+        foreach (var (mode, optLabel) in options)
+            combo.Items.Add(new ComboBoxItem { Content = optLabel, Tag = mode });
+
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (_suppressFxEvents) return;
+            if (combo.SelectedItem is ComboBoxItem { Tag: FogPlacement mode })
+            {
+                _fxProfile.StaticFogPlacement = mode;
+                OnFxProfileEdited(immediate: true, autoEnable: true);
+            }
+        };
+        root.Children.Add(combo);
+        root.Children.Add(new TextBlock
+        {
+            Text = hint,
+            FontSize = 12,
+            Opacity = 0.74,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        _fxRefreshers.Add(p =>
+        {
+            for (int i = 0; i < combo.Items.Count; i++)
+            {
+                if (combo.Items[i] is ComboBoxItem { Tag: FogPlacement mode } && mode == p.StaticFogPlacement)
+                {
+                    combo.SelectedIndex = i;
+                    return;
+                }
+            }
+            combo.SelectedIndex = 0;
+        });
+
+        return root;
+    }
+
+    private FrameworkElement CreateFxColorControl(
+        string label,
+        string hint,
+        string defaultHex,
+        Func<WallpaperFxProfile, string> getter,
+        Action<WallpaperFxProfile, string> setter,
+        IReadOnlyList<string> quickSwatches)
+    {
+        var root = new StackPanel { Spacing = 3 };
+        ToolTipService.SetToolTip(root, hint);
+
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        row.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        Color currentColor = ParseHexColor(getter(_fxProfile));
+        var swatchBrush = new SolidColorBrush(currentColor);
+        var swatchRect = new Border
+        {
+            Width = 22,
+            Height = 16,
+            CornerRadius = new CornerRadius(4),
+            BorderThickness = new Thickness(1),
+            BorderBrush = SwatchBorderBrush,
+            Background = swatchBrush
+        };
+        var hexLabel = new TextBlock
+        {
+            Text = WallpaperColorMath.ToHex(currentColor.R, currentColor.G, currentColor.B),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var swatchContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        swatchContent.Children.Add(swatchRect);
+        swatchContent.Children.Add(hexLabel);
+
+        ColorPicker? lazyPicker = null;
+        var flyout = new Flyout();
+        void ApplyPickedColor(Color c, bool immediate)
+        {
+            currentColor = c;
+            string hex = WallpaperColorMath.ToHex(c.R, c.G, c.B);
+            swatchBrush.Color = c;
+            hexLabel.Text = hex;
+            setter(_fxProfile, hex);
+            OnFxProfileEdited(immediate: immediate, autoEnable: true);
+        }
+
+        flyout.Opening += (_, _) =>
+        {
+            if (lazyPicker is null)
+            {
+                var flyoutStack = new StackPanel { Spacing = 8 };
+                var quickRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                foreach (string swHex in quickSwatches)
+                {
+                    Color swColor = ParseHexColor(swHex);
+                    var swBtn = new Button
+                    {
+                        Width = 26,
+                        Height = 26,
+                        Padding = new Thickness(0),
+                        CornerRadius = new CornerRadius(13),
+                        BorderThickness = new Thickness(1),
+                        BorderBrush = SwatchBorderBrush,
+                        Background = new SolidColorBrush(swColor)
+                    };
+                    ToolTipService.SetToolTip(swBtn, swHex);
+                    swBtn.Click += (_, _) =>
+                    {
+                        _suppressFxEvents = true;
+                        try { if (lazyPicker is not null) lazyPicker.Color = swColor; }
+                        finally { _suppressFxEvents = false; }
+                        ApplyPickedColor(swColor, immediate: true);
+                    };
+                    quickRow.Children.Add(swBtn);
+                }
+                flyoutStack.Children.Add(quickRow);
+
+                lazyPicker = new ColorPicker
+                {
+                    Color = currentColor,
+                    IsAlphaEnabled = false,
+                    IsColorSpectrumVisible = true,
+                    IsColorSliderVisible = true,
+                    IsColorChannelTextInputVisible = false,
+                    IsHexInputVisible = true,
+                    IsMoreButtonVisible = false
+                };
+                lazyPicker.ColorChanged += (_, e) =>
+                {
+                    if (_suppressFxEvents) return;
+                    ApplyPickedColor(e.NewColor, immediate: false);
+                };
+                flyoutStack.Children.Add(lazyPicker);
+                flyout.Content = flyoutStack;
+            }
+            else
+            {
+                _suppressFxEvents = true;
+                try { lazyPicker.Color = currentColor; }
+                finally { _suppressFxEvents = false; }
+            }
+        };
+
+        var colorBtn = new Button
+        {
+            Height = 28,
+            Padding = new Thickness(6, 0, 8, 0),
+            CornerRadius = new CornerRadius(6),
+            Content = swatchContent,
+            Flyout = flyout
+        };
+        SetColumn(colorBtn, 1);
+        row.Children.Add(colorBtn);
+        root.Children.Add(row);
+
+        root.Children.Add(new TextBlock
+        {
+            Text = hint,
+            FontSize = 12,
+            Opacity = 0.74,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        _fxRefreshers.Add(p =>
+        {
+            string hex = string.IsNullOrWhiteSpace(getter(p)) ? defaultHex : getter(p);
+            currentColor = ParseHexColor(hex);
+            swatchBrush.Color = currentColor;
+            hexLabel.Text = WallpaperColorMath.ToHex(currentColor.R, currentColor.G, currentColor.B);
+            if (lazyPicker is not null) lazyPicker.Color = currentColor;
+        });
+
+        return root;
+    }
+
+    private async Task ApplyBuiltInFxPresetAsync(WallpaperFxPreset preset)
+    {
+        if (_document is null || _disposed) return;
+
+        _fxProfile = preset.CreateProfile();
+        SyncFxStudioControlsFromProfile();
+        CommitFxProfileImmediately();
+
+        // Auto-expand whichever FX group the preset activates so users can immediately see & tweak its sliders
+        if (_fxFilmExpander is not null && (_fxProfile.GrainStrength > 0.01 || _fxProfile.ScanlineStrength > 0.01))
+            _fxFilmExpander.IsExpanded = true;
+        if (_fxAtmosExpander is not null && (_fxProfile.StaticFogDensity > 0.01 || _fxProfile.DynamicFogDensity > 0.01 || _fxProfile.DustDensity > 0.01))
+            _fxAtmosExpander.IsExpanded = true;
+
+        // Seamlessly apply paired WE native color/LUT suggestion when the wallpaper exposes WE color controls
+        if (preset.WeNativeSuggestion is { } we && _bindingByKey.ContainsKey("wec_e"))
+        {
+            int brs = we.Brightness ?? 50;
+            int con = we.Contrast ?? 50;
+            int sa = we.Saturation ?? 50;
+            int hue = we.HueShift ?? 50;
+            bool enableColor = brs != 50 || con != 50 || sa != 50 || hue != 50;
+            string lutId = we.BaseLutId ?? "";
+            int lutAmt = string.IsNullOrEmpty(lutId) ? 100 : (we.LutStrength ?? 100);
+
+            var recipe = new WallpaperFilterRecipe
+            {
+                Name = preset.GetDisplayName(),
+                Brightness = brs,
+                Contrast = con,
+                Saturation = sa,
+                HueShift = hue,
+                ShadowMood = 0,
+                BaseLutId = lutId,
+                LutStrength = lutAmt
+            };
+
+            _baseBrightness = brs;
+            _baseContrast = con;
+            _shadowMood = 0;
+            _activeLutId = lutId;
+
+            var delta = WallpaperColorFilters.ApplyToConfig(recipe, _values);
+            _values["wec_e"] = JsonValue.Create(enableColor);
+            delta["wec_e"] = JsonValue.Create(enableColor);
+
+            _suppressShadowMoodSync = true;
+            _suppressEvents = true;
+            try
+            {
+                ResetShadowMoodSliderQuietly();
+                foreach (var (key, node) in delta)
+                {
+                    if (_bindingByKey.TryGetValue(key, out var binding))
+                        binding.RefreshControl(node);
+                }
+                UpdateActiveLutCard();
+                PopulateLutList();
+            }
+            finally
+            {
+                _suppressEvents = false;
+                _suppressShadowMoodSync = false;
+            }
+
+            ApplyFilterAndConditions(fullPass: true);
+            _store.RememberValues(
+                _document.WallpaperFileKey,
+                EffectiveMonitorIndex(),
+                ClonePropertyMap(_values),
+                ClonePropertyMap(_defaultValues),
+                _wallpaperService.GetWallpaperEngineConfigPath());
+            await ApplyWallpaperToTargetMonitorAsync(forceSwitch: !_isLoadedWallpaperActiveOnTarget);
+        }
+
+        if (!_disposed) SetStatus(UiText.Format($"已应用氛围预设“{preset.GetDisplayName()}”"));
+    }
+
+    private void OnFxProfileEdited(bool immediate, bool autoEnable)
+    {
+        if (_document is null || _disposed) return;
+
+        if (autoEnable && _fxProfile.HasAnyEffect && !_fxProfile.Enabled)
+            _fxProfile.Enabled = true;
+
+        _fxProfile = _fxProfile.CloneNormalized();
+        UpdateFxChromeState();
+        PublishFxLivePreview(_fxProfile);
+
+        if (immediate)
+        {
+            CommitFxProfileImmediately();
+        }
+        else
+        {
+            ScheduleDebouncedFxCommit();
+        }
+    }
+
+    private void PublishFxLivePreview(WallpaperFxProfile profile)
+    {
+        if (_fxCoordinator is null) return;
+        int cliMon = SelectedCliMonitorIndex();
+        if (cliMon < 0)
+        {
+            int count = Math.Max(1, _monitorService.GetMonitorCount());
+            for (int m = 0; m < count; m++)
+                _fxCoordinator.SetLivePreview(m, profile);
+        }
+        else
+        {
+            _fxCoordinator.SetLivePreview(cliMon, profile);
+        }
+    }
+
+    private void ScheduleDebouncedFxCommit()
+    {
+        if (_document is null) return;
+        _fxPendingCommitKey = _document.WallpaperFileKey;
+        _fxPendingCommitMonitor = EffectiveMonitorIndex();
+
+        if (_fxCommitTimer is null)
+        {
+            _fxCommitTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+            _fxCommitTimer.Tick += (_, _) =>
+            {
+                _fxCommitTimer.Stop();
+                FlushPendingFxCommit();
+            };
+        }
+        _fxCommitTimer.Stop();
+        _fxCommitTimer.Start();
+    }
+
+    private void FlushPendingFxCommit()
+    {
+        if (_fxCoordinator is null || string.IsNullOrWhiteSpace(_fxPendingCommitKey))
+            return;
+        string key = _fxPendingCommitKey;
+        int mon = _fxPendingCommitMonitor;
+        _fxPendingCommitKey = null;
+        _fxCoordinator.SaveAndApply(key, mon, _fxProfile.CloneNormalized());
+        if (SelectedCliMonitorIndex() < 0)
+            _fxCoordinator.ClearAllLivePreviews();
+    }
+
+    private void CommitFxProfileImmediately()
+    {
+        _fxCommitTimer?.Stop();
+        _fxPendingCommitKey = null;
+        if (_fxCoordinator is null || _document is null) return;
+        _fxCoordinator.SaveAndApply(_document.WallpaperFileKey, EffectiveMonitorIndex(), _fxProfile.CloneNormalized());
+        if (SelectedCliMonitorIndex() < 0)
+            _fxCoordinator.ClearAllLivePreviews();
+    }
+
+    private void ResetFxProfileToDefault(bool commitImmediately)
+    {
+        _fxProfile = WallpaperFxProfile.CreateDefault();
+        SyncFxStudioControlsFromProfile();
+        if (commitImmediately)
+            CommitFxProfileImmediately();
+        else
+            PublishFxLivePreview(_fxProfile);
+    }
+
+    private void CleanupFxOnDisposeOrSwitch(bool clearLivePreview)
+    {
+        _fxCommitTimer?.Stop();
+        if (!string.IsNullOrWhiteSpace(_fxPendingCommitKey))
+            FlushPendingFxCommit();
+        if (clearLivePreview)
+            _fxCoordinator?.ClearAllLivePreviews();
+    }
+
+    private void SyncFxStudioControlsFromProfile()
+    {
+        _suppressFxEvents = true;
+        try
+        {
+            if (_fxMasterToggle is not null)
+                _fxMasterToggle.IsOn = _fxProfile.Enabled;
+            foreach (var refresh in _fxRefreshers)
+                refresh(_fxProfile);
+        }
+        finally { _suppressFxEvents = false; }
+
+        UpdateFxChromeState();
+    }
+
+    private void UpdateFxChromeState()
+    {
+        if (_fxMasterToggle is not null && _fxMasterToggle.IsOn != _fxProfile.Enabled)
+        {
+            _suppressFxEvents = true;
+            try { _fxMasterToggle.IsOn = _fxProfile.Enabled; }
+            finally { _suppressFxEvents = false; }
+        }
+
+        if (_fxStatusBadge is not null && _fxStatusBadgeText is not null)
+        {
+            if (_fxProfile.IsActive)
+            {
+                _fxStatusBadge.Background = LiveBgBrush;
+                _fxStatusBadgeText.Foreground = LiveFgBrush;
+                _fxStatusBadgeText.Text = _fxProfile.HasAnimation
+                    ? UiText.Get("动态实时生效")
+                    : UiText.Get("静止零耗电");
+            }
+            else if (_fxProfile.HasAnyEffect)
+            {
+                _fxStatusBadge.Background = PendingBgBrush;
+                _fxStatusBadgeText.Foreground = PendingFgBrush;
+                _fxStatusBadgeText.Text = UiText.Get("已暂停");
+            }
+            else
+            {
+                _fxStatusBadge.Background = _studioTagBgBrush;
+                _fxStatusBadgeText.Foreground = _studioMutedFgBrush;
+                _fxStatusBadgeText.Text = UiText.Get("未启用");
+            }
+        }
+
+        if (_fxResetAllBtn is not null)
+            _fxResetAllBtn.Visibility = _fxProfile.HasAnyEffect || _fxProfile.Enabled ? Visibility.Visible : Visibility.Collapsed;
+
+        // Progressive disclosure of sub-parameters when primary effect intensity > 0
+        if (_fxVignetteSubGroup is not null)
+            _fxVignetteSubGroup.Visibility = _fxProfile.VignetteStrength > 0.01 ? Visibility.Visible : Visibility.Collapsed;
+        if (_fxGrainSubGroup is not null)
+            _fxGrainSubGroup.Visibility = _fxProfile.GrainStrength > 0.01 ? Visibility.Visible : Visibility.Collapsed;
+        if (_fxScanlineSubGroup is not null)
+            _fxScanlineSubGroup.Visibility = _fxProfile.ScanlineStrength > 0.01 ? Visibility.Visible : Visibility.Collapsed;
+        if (_fxStaticFogSubGroup is not null)
+            _fxStaticFogSubGroup.Visibility = _fxProfile.StaticFogDensity > 0.01 ? Visibility.Visible : Visibility.Collapsed;
+        if (_fxDynamicFogSubGroup is not null)
+            _fxDynamicFogSubGroup.Visibility = _fxProfile.DynamicFogDensity > 0.01 ? Visibility.Visible : Visibility.Collapsed;
+        if (_fxDustSubGroup is not null)
+            _fxDustSubGroup.Visibility = _fxProfile.DustDensity > 0.01 ? Visibility.Visible : Visibility.Collapsed;
+
+        // Update group headers with active count badges
+        int toneCount = (Math.Abs(_fxProfile.Temperature) > 0.01 ? 1 : 0)
+            + (Math.Abs(_fxProfile.Tint) > 0.01 ? 1 : 0)
+            + (Math.Abs(_fxProfile.BlackPoint) > 0.01 ? 1 : 0)
+            + (_fxProfile.NightDim > 0.01 ? 1 : 0)
+            + (_fxProfile.VignetteStrength > 0.01 ? 1 : 0);
+        int filmCount = (_fxProfile.GrainStrength > 0.01 ? 1 : 0)
+            + (_fxProfile.ScanlineStrength > 0.01 ? 1 : 0);
+        int atmosCount = (_fxProfile.StaticFogDensity > 0.01 ? 1 : 0)
+            + (_fxProfile.DynamicFogDensity > 0.01 ? 1 : 0)
+            + (_fxProfile.DustDensity > 0.01 ? 1 : 0);
+
+        if (_fxToneHeaderText is not null)
+            _fxToneHeaderText.Text = toneCount > 0 ? UiText.Format($"色温、色调与光影 ({toneCount})") : UiText.Get("色温、色调与光影");
+        if (_fxFilmHeaderText is not null)
+            _fxFilmHeaderText.Text = filmCount > 0 ? UiText.Format($"胶片颗粒与复古扫描线 ({filmCount})") : UiText.Get("胶片颗粒与复古扫描线");
+        if (_fxAtmosHeaderText is not null)
+            _fxAtmosHeaderText.Text = atmosCount > 0 ? UiText.Format($"静态雾、流动雾与微尘 ({atmosCount})") : UiText.Get("静态雾、流动雾与微尘");
+
+        // Highlight matching curated preset chip (zero allocations via static profile cache)
+        foreach (var preset in WallpaperFxPresets.All)
+        {
+            if (!_fxPresetButtons.TryGetValue(preset.Id, out var btn)) continue;
+            bool match = _fxProfile.IsActive
+                && BuiltInPresetProfiles.TryGetValue(preset.Id, out var presetProfile)
+                && _fxProfile.Equals(presetProfile);
+            btn.Background = match ? _studioAccentTintBrush : _studioChipBgBrush;
+            btn.BorderBrush = match ? _studioAccentBorderBrush : _studioCardBorderBrush;
+        }
+    }
+
+    private CustomFxRecipe? FindPairedFxRecipe(string id, string name)
+    {
+        if (_fxCoordinator is null) return null;
+        var list = _fxCoordinator.Store.ListCustomRecipes();
+        return list.FirstOrDefault(r => string.Equals(r.Id, id, StringComparison.OrdinalIgnoreCase))
+            ?? list.FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private string BuildUnifiedRecipeShareJson(WallpaperFilterRecipe recipe, bool indented)
+    {
+        string baseJson = WallpaperColorFilters.ExportRecipeJson(recipe);
+        var paired = FindPairedFxRecipe(recipe.Id, recipe.Name);
+        if (paired is null || !paired.FxProfile.IsActive)
+        {
+            if (indented) return baseJson;
+            return JsonNode.Parse(baseJson)?.ToJsonString(CompactJsonOptions) ?? baseJson;
+        }
+
+        if (JsonNode.Parse(baseJson) is JsonObject obj)
+        {
+            obj["fxProfile"] = System.Text.Json.JsonSerializer.SerializeToNode(
+                paired.FxProfile.CloneNormalized(),
+                CamelCaseJsonOptions);
+            return obj.ToJsonString(indented ? IndentedJsonOptions : CompactJsonOptions);
+        }
+        return baseJson;
+    }
+
+    private static WallpaperFxProfile? TryExtractSharedFxProfile(string rawInput)
+    {
+        if (string.IsNullOrWhiteSpace(rawInput)) return null;
+        string trimmed = rawInput.Trim();
+        string jsonText = trimmed;
+        if (!trimmed.StartsWith('{'))
+        {
+            try { jsonText = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(trimmed)).Trim(); }
+            catch (FormatException) { return null; }
+        }
+        try
+        {
+            if (JsonNode.Parse(jsonText) is JsonObject obj && obj["fxProfile"] is JsonObject fxObj)
+            {
+                return System.Text.Json.JsonSerializer.Deserialize<WallpaperFxProfile>(
+                    fxObj.ToJsonString(),
+                    CaseInsensitiveJsonOptions)?.CloneNormalized();
+            }
+        }
+        catch (System.Text.Json.JsonException) { }
+        return null;
     }
 
     private static int ReadIntValue(IReadOnlyDictionary<string, JsonNode?> values, string key, int fallback)

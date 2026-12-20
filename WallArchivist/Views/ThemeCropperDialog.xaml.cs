@@ -4,8 +4,10 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using WallArchivist.Classification;
 using WallArchivist.Services;
 using Windows.Foundation;
+using Windows.Graphics;
 using Windows.System;
 using Windows.UI;
 using Windows.UI.Core;
@@ -90,6 +92,9 @@ public sealed partial class ThemeCropperDialog : Window
     private bool _chromeReady;
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
+    private InteractiveTourController? _tourController;
+    private TourEntryChrome? _tourChrome;
+    private RectInt32[] _lastPassthroughRects = [];
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
@@ -155,16 +160,57 @@ public sealed partial class ThemeCropperDialog : Window
         Root.KeyDown += (_, e) =>
         {
             if (e.Key != VirtualKey.Escape) return;
+            if (_tourController?.IsActive == true) return;
             e.Handled = true;
             Finish(null);
         };
         ResetButton.Click += (_, _) => ResetTarget();
         CancelButton.Click += (_, _) => Finish(null);
         ApplyButton.Click += (_, _) => Finish(BuildResult());
-        Root.Loaded += (_, _) => Stage.Focus(FocusState.Programmatic);
+
+        _tourController = new InteractiveTourController(
+            Root,
+            tourId: "theme-cropper",
+            profileDirectory: LocalDataPaths.ProfileDirectory,
+            options: new InteractiveTourOptions(CaptionTopClearance: 44.0));
+        _tourChrome = TourChromeHelper.CreateEntry(
+            tourId: "theme-cropper",
+            profileDirectory: LocalDataPaths.ProfileDirectory,
+            startTourAction: StartCropperTour,
+            interactionDismissScope: Root,
+            compact: false);
+        TourEntryHost.Child = _tourChrome.Root;
+        TitleBarArea.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
+        TourEntryHost.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
+        _tourChrome.Root.LayoutUpdated += (_, _) => UpdateTitleBarPassthrough();
+
+        Root.Loaded += (_, _) =>
+        {
+            Stage.Focus(FocusState.Programmatic);
+            UpdateTitleBarPassthrough();
+            _tourChrome?.ScheduleFirstVisitHintIfUnseen();
+        };
+        AppWindow.Changed += (_, args) =>
+        {
+            if (args.DidSizeChange || args.DidPositionChange)
+                UpdateTitleBarPassthrough();
+        };
+        AppWindow.Closing += (_, _) =>
+        {
+            // Ensure X-button close marks finished and re-enables owner BEFORE HWND destruction
+            // so MainWindow retains z-order and queued ThemeChanged callbacks never touch a closed window.
+            _finished = true;
+            _result.TrySetResult(null);
+            RestoreOwner();
+        };
         Closed += (_, _) =>
         {
+            _finished = true;
             ThemeService.Active.ThemeChanged -= OnThemeChanged;
+            _tourController?.Dispose();
+            _tourController = null;
+            _tourChrome?.Dispose();
+            _tourChrome = null;
             _result.TrySetResult(null);
             RestoreOwner();
             Stage.ReleaseCursor();
@@ -270,6 +316,70 @@ public sealed partial class ThemeCropperDialog : Window
         TargetSwitchCard.Background = WindowMaterialHelper.CreateCardBrush(themes, subtle: true);
         AutoChip.Background = WindowMaterialHelper.CreateCardBrush(themes, subtle: true);
         WindowMaterialHelper.ApplyTitleBarColors(this, ThemeService.Brush("TextPrimaryBrush").Color);
+        _tourChrome?.UpdateTheme(ThemeService.Brush("TextPrimaryBrush").Color, ThemeService.Brush("PrimaryBrush"));
+        return true;
+    }
+
+    private void StartCropperTour()
+    {
+        if (_finished || _tourController is null) return;
+        IReadOnlyList<InteractiveTourStep> steps =
+        [
+            new(
+                Id: "target",
+                Title: UiText.Get("切换裁剪区域"),
+                Body: UiText.Get("在侧栏背景与顶栏横幅之间切换，分别调整两处取景。"),
+                ResolveTarget: () => TargetSwitchCard,
+                PreferredPlacement: TourPlacementSide.Bottom,
+                BaseCornerRadius: 11),
+            new(
+                Id: "stage",
+                Title: UiText.Get("拖拽与滚轮缩放取景"),
+                Body: UiText.Get("拖动框内平移，拖动四角或滚动滚轮缩放，框外拖拽可重绘选区。"),
+                ResolveTarget: () => Stage,
+                PreferredPlacement: TourPlacementSide.Left,
+                BaseCornerRadius: 14),
+            new(
+                Id: "apply",
+                Title: UiText.Get("确认保存当前取景"),
+                Body: UiText.Get("预览满意后点击应用，将当前取景保存到主题外观。"),
+                ResolveTarget: () => ApplyButton,
+                PreferredPlacement: TourPlacementSide.Top,
+                BaseCornerRadius: 8)
+        ];
+        _tourController.Start(steps);
+    }
+
+    private void UpdateTitleBarPassthrough()
+    {
+        if (_finished || !_chromeReady || Root.XamlRoot is null || _tourChrome is null)
+            return;
+        try
+        {
+            var rects = TourChromeHelper.ComputePassthroughRects(
+                Root,
+                Root.XamlRoot.RasterizationScale,
+                _tourChrome.Root);
+            if (RectArraysEqual(rects, _lastPassthroughRects))
+                return;
+            _lastPassthroughRects = rects;
+            var nonClient = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+            nonClient.SetRegionRects(NonClientRegionKind.Passthrough, rects);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            // Ignore transient titlebar updates during close/teardown
+        }
+    }
+
+    private static bool RectArraysEqual(RectInt32[] a, RectInt32[] b)
+    {
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++)
+        {
+            if (a[i].X != b[i].X || a[i].Y != b[i].Y || a[i].Width != b[i].Width || a[i].Height != b[i].Height)
+                return false;
+        }
         return true;
     }
 
