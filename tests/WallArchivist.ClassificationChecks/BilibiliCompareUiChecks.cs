@@ -17,6 +17,7 @@ internal static class BilibiliCompareUiChecks
         TestSourceSummaryAndCleanupLabel(check);
         TestTabCountsFromSummary(check);
         TestSettingsColorModeAndInlineCleanupBarContracts(check);
+        TestR5BScrollStabilityAndStage3CompilationUiContracts(check);
     }
 
     private static void TestCoverSizeBreakpoints(Action<bool, string> check)
@@ -284,6 +285,80 @@ internal static class BilibiliCompareUiChecks
                 && en.GetProperty("全部标为移出").GetString() == "Mark all for removal"
                 && en.GetProperty("全部保留").GetString() == "Keep all",
                 "UiText.json has exact paired EN/ZH entries for Color mode submenu and Bilibili inline cleanup bar");
+        }
+    }
+
+    private static void TestR5BScrollStabilityAndStage3CompilationUiContracts(Action<bool, string> check)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
+            dir = dir.Parent;
+        check(dir is not null, "Locate repository root for R5B scroll stability & Stage 3 compilation UI contracts");
+        if (dir is null) return;
+
+        // 1. Scroll jitter elimination contract in XAML: Visible scrollbar + VerticalCacheLength >= 4
+        string xamlSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.xaml"));
+        var cacheMatch = System.Text.RegularExpressions.Regex.Match(xamlSrc, @"x:Name=""CardsRepeater""[^>]*VerticalCacheLength=""(\d+)""");
+        int cacheLen = cacheMatch.Success && int.TryParse(cacheMatch.Groups[1].Value, out int parsedCache) ? parsedCache : 0;
+        check(xamlSrc.Contains("x:Name=\"CardsScrollViewer\" VerticalScrollBarVisibility=\"Visible\"", StringComparison.Ordinal)
+            && cacheLen >= 4,
+            $"R5B XAML locks CardsScrollViewer VerticalScrollBarVisibility=Visible and raises CardsRepeater VerticalCacheLength >= 4 (actual={cacheLen})");
+
+        // 2. Comparison.cs Arrange >= 2.0 DIP debounce + ViewportWidth pass-1 measurement + Stage 3 Prioritize/Expand UI
+        string compSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Comparison.cs"));
+        check(compSrc.Contains("Math.Abs(width - lastWidth) < 2.0", StringComparison.Ordinal)
+            && compSrc.Contains("hasArranged", StringComparison.Ordinal)
+            && compSrc.Contains("ResolveComparisonBodyWidth()", StringComparison.Ordinal)
+            && compSrc.Contains("CardsScrollViewer.ViewportWidth", StringComparison.Ordinal),
+            "R5B Comparison.cs computes pass-1 body width from CardsScrollViewer.ViewportWidth and guards Arrange with >= 2.0 DIP threshold");
+
+        check(compSrc.Contains("OnCompilationActionClicked(ctrl)", StringComparison.Ordinal)
+            && compSrc.Contains("PrioritizeCompilationItem(item)", StringComparison.Ordinal)
+            && compSrc.Contains("UiText.Get(\"优先搜索\")", StringComparison.Ordinal)
+            && compSrc.Contains("UiText.Get(\"立即搜索\")", StringComparison.Ordinal)
+            && compSrc.Contains("UiText.Get(\"正在搜索…\")", StringComparison.Ordinal)
+            && compSrc.Contains("UiText.Get(\"未在工坊找到匹配条目\")", StringComparison.Ordinal)
+            && compSrc.Contains("展开 {candCount} 张壁纸", StringComparison.Ordinal),
+            "R5B Comparison.cs renders Stage 3 compilation queue states, click-to-prioritize action, and expand-N-wallpapers transition");
+
+        // 3. Cards.cs fixed single-line text height so async FillAuthorAsync never mutates row height
+        string cardsSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Cards.cs"));
+        check(cardsSrc.Contains("LineStackingStrategy.BlockLineHeight", StringComparison.Ordinal)
+            && cardsSrc.Contains("Height = lineHeight", StringComparison.Ordinal)
+            && cardsSrc.Contains("LineHeight = lineHeight", StringComparison.Ordinal),
+            "R5B Cards.cs locks single-line Height/LineHeight on CreateSpecText so async author updates never shift row height");
+
+        // 4. BilibiliHarvestWindow.xaml.cs auto-start & clean teardown contract
+        string winSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.xaml.cs"));
+        int startCalls = System.Text.RegularExpressions.Regex.Matches(winSrc, @"StartBackgroundCompilationQueue\(").Count;
+        int cancelCalls = System.Text.RegularExpressions.Regex.Matches(winSrc, @"CancelBackgroundCompilationQueue\(\)").Count;
+        check(startCalls >= 5
+            && cancelCalls >= 4
+            && winSrc.Contains("RunBackgroundCompilationQueueAsync", StringComparison.Ordinal)
+            && winSrc.Contains("ScheduleBackgroundCheckpointFlush(isComplete: _scanCompletedCleanly)", StringComparison.Ordinal),
+            $"R5B BilibiliHarvestWindow.xaml.cs auto-starts Stage 3 on scan/resume/import/restore, flushes checkpoint per compilation, and tears down cleanly (starts={startCalls}, cancels={cancelCalls})");
+
+        // 5. UiText.json exact paired EN/ZH entries for all new Stage 3 strings
+        using var stream = typeof(UiText).Assembly.GetManifestResourceStream("WallArchivist.UiText.json");
+        check(stream is not null, "Embedded UiText.json resource is present for R5B Stage 3 labels");
+        if (stream is not null)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(stream);
+            var en = doc.RootElement.GetProperty("English");
+            check(en.GetProperty("优先搜索").GetString() == "Prioritize"
+                && en.GetProperty("立即搜索").GetString() == "Search now"
+                && en.GetProperty("正在搜索…").GetString() == "Searching…"
+                && en.GetProperty("已置顶优先").GetString() == "Prioritized"
+                && en.GetProperty("查看清单").GetString() == "View list"
+                && en.GetProperty("未在工坊找到匹配条目").GetString() == "No matching Workshop items found"
+                && en.GetProperty("等待后台搜索 {0} 张壁纸…").GetString() == "Queued to search {0} wallpapers…"
+                && en.GetProperty("已置顶，即将优先搜索 {0} 张壁纸…").GetString() == "Prioritized — searching {0} wallpapers next…"
+                && en.GetProperty("正在搜索 {0} 张壁纸…").GetString() == "Searching {0} wallpapers…"
+                && en.GetProperty("展开 {0} 张壁纸").GetString() == "Expand {0} wallpapers"
+                && en.GetProperty("合集 · {0} 张壁纸 · 已选 {1} 项").GetString() == "Compilation · {0} wallpapers · {1} selected"
+                && en.GetProperty("已匹配 {0} 张工坊壁纸（可展开勾选订阅）").GetString() == "Matched {0} Workshop wallpapers (expand to select)"
+                && en.GetProperty("合集条目「{0}」工坊匹配").GetString() == "Workshop match for compilation item \"{0}\"",
+                "UiText.json has exact paired EN/ZH entries for all 13 Stage 3 compilation strings");
         }
     }
 

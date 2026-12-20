@@ -20,6 +20,7 @@ internal static class BilibiliHarvestV2Checks
         RunV2RichMetadataAndCheckpointChecks(check);
         RunR4RecallAndHandleBoundsChecks(check).GetAwaiter().GetResult();
         RunR5SpeedAndVoteHydrationChecks(check).GetAwaiter().GetResult();
+        RunR5BCompilationQueueAndResolverChecks(check).GetAwaiter().GetResult();
         Console.WriteLine("Bilibili Harvest V2 engine checks passed.");
     }
 
@@ -1584,6 +1585,336 @@ internal static class BilibiliHarvestV2Checks
         public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
             Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
         public bool IsLocallyInstalled(ulong workshopId) => false;
+        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
+    }
+
+    private static async Task RunR5BCompilationQueueAndResolverChecks(Action<bool, string> check)
+    {
+        // 1. Priority Queue FIFO ordering, dedupe, boost-to-front, in-flight guard, and Clear()
+        var pq = new BilibiliCompilationPriorityQueue();
+        int enq = pq.EnqueueRange(["BV_A", "BV_B", "BV_C", "BV_B", "BV_D", ""]);
+        check(enq == 4 && pq.PendingCount == 4 && pq.SnapshotPendingKeys().SequenceEqual(["BV_A", "BV_B", "BV_C", "BV_D"]),
+            $"R5B queue deduplicates and preserves FIFO order (enq={enq}, pending=[{string.Join(",", pq.SnapshotPendingKeys())}])");
+
+        bool promotedC = pq.Prioritize("BV_C");
+        check(promotedC && pq.IsPrioritizedNext("BV_C") && pq.SnapshotPendingKeys().SequenceEqual(["BV_C", "BV_A", "BV_B", "BV_D"]),
+            $"R5B Prioritize promotes BV_C to index 0 (pending=[{string.Join(",", pq.SnapshotPendingKeys())}])");
+
+        check(pq.TryDequeue(out string? first) && first == "BV_C" && pq.CurrentKey == "BV_C" && !pq.IsPrioritizedNext("BV_C"),
+            "R5B TryDequeue pops promoted front item first and marks CurrentKey");
+
+        check(!pq.Prioritize("BV_C") && !pq.SnapshotPendingKeys().Contains("BV_C"),
+            "R5B Prioritize returns false and does not re-queue an item already actively resolving");
+
+        check(pq.Prioritize("BV_D") && pq.IsPrioritizedNext("BV_D") && pq.SnapshotPendingKeys().SequenceEqual(["BV_D", "BV_A", "BV_B"]),
+            "R5B Prioritize promotes BV_D to next while BV_C is actively resolving");
+
+        check(pq.Prioritize("BV_NEW") && pq.SnapshotPendingKeys()[0] == "BV_NEW",
+            "R5B Prioritize inserts an unqueued key directly at front");
+
+        pq.CompleteCurrent("BV_C");
+        check(pq.CurrentKey is null, "R5B CompleteCurrent clears CurrentKey");
+        pq.Clear();
+        check(pq.PendingCount == 0 && pq.CurrentKey is null && pq.PrioritizedKey is null,
+            "R5B Clear resets pending, current, and prioritized state");
+
+        // 2. ResolveCompilationItemAsync: ZERO Bilibili API requests, 12-item cap, dedupe by title & WorkshopId,
+        //    non-WE ConsumerAppId filter, AlreadyOwned detection, ShouldCleanup=false, CompilationResolved=true!
+        var throwingBili = new R5BZeroBiliCallClient();
+        var compParsed = new[]
+        {
+            "Cyberpunk Neon", "Cyberpunk Neon", // duplicate title -> deduped
+            "Starry Sakura", "Ocean Waves", "Alpine Dusk", "Moonlit Shrine",
+            "Rainy Tokyo", "Forest Mist", "Desert Mirage", "Aurora Borealis",
+            "Winter Cabin", "Autumn Leaves", "Golden Harbor", "Thirteenth Wallpaper" // 13th unique -> capped at 12
+        };
+
+        var wsNeon = MakeItem(500001UL, "Cyberpunk Neon 4K", subs: 8000);
+        var wsSakura = MakeItem(500002UL, "Starry Sakura Night", subs: 5000) with { IsSubscribedOnSteam = true };
+        var wsOcean = MakeItem(500003UL, "Ocean Waves Calm", subs: 3000);
+        var wsNonWe = MakeItem(500099UL, "Alpine Dusk CS2 Map", subs: 99999) with { ConsumerAppId = 730u };
+        var wsAlpine = MakeItem(500004UL, "Alpine Dusk 4K", subs: 1200);
+        var wsShrine = MakeItem(500005UL, "Moonlit Shrine", subs: 4000);
+        var wsThirteenth = MakeItem(500013UL, "Thirteenth Wallpaper", subs: 9000);
+
+        var compResponses = new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Cyberpunk Neon"] = [wsNeon],
+            ["Starry Sakura"] = [wsSakura],
+            ["Ocean Waves"] = [wsOcean],
+            ["Alpine Dusk"] = [wsNonWe, wsAlpine],
+            ["Moonlit Shrine"] = [wsNeon, wsShrine], // wsNeon duplicate WorkshopId must be skipped -> picks wsShrine!
+            ["Thirteenth Wallpaper"] = [wsThirteenth]
+        };
+
+        var compGateway = new R5BCompilationMockWorkshopGateway(
+            compResponses,
+            locallyInstalledIds: [500003UL]);
+
+        using var coord = new BilibiliHarvestCoordinator(throwingBili, compGateway)
+        {
+            EnableNativeVoteHydration = false
+        };
+
+        var compItem = new BilibiliHarvestItem
+        {
+            Key = "BV1comp00001",
+            Video = MakeVideo(7001, "BV1comp00001", "【壁纸推荐】13张神仙动态壁纸合集"),
+            SourceClassification = BilibiliVideoClassification.SuspectedCompilation,
+            Bucket = BilibiliHarvestBucket.SuspectedCompilation,
+            ParsedCompilationItems = compParsed,
+            ShouldCleanup = true // deliberately true beforehand to prove resolver forces ShouldCleanup = false!
+        };
+
+        check(compItem.NeedsCompilationResolution, "R5B unresolved compilation with parsed items reports NeedsCompilationResolution=true");
+        bool resolvedAny = await coord.ResolveCompilationItemAsync(compItem, CancellationToken.None);
+
+        check(resolvedAny
+            && throwingBili.AnyMethodCallCount == 0
+            && compGateway.BatchCallCount == 1
+            && compGateway.LastBatchQueries.Length == BilibiliHarvestCoordinator.MaxCompilationItemsPerVideo
+            && !compGateway.LastBatchQueries.Contains("Thirteenth Wallpaper", StringComparer.OrdinalIgnoreCase),
+            $"R5B ResolveCompilationItemAsync makes 0 Bilibili calls, 1 batch Steam search capped at 12 deduped items (biliCalls={throwingBili.AnyMethodCallCount}, batchCalls={compGateway.BatchCallCount}, queryCount={compGateway.LastBatchQueries.Length})");
+
+        ulong[] resolvedIds = compItem.Candidates.Select(c => c.Item.Id).ToArray();
+        check(resolvedIds.SequenceEqual([500001UL, 500002UL, 500003UL, 500004UL, 500005UL])
+            && !resolvedIds.Contains(500099UL)
+            && !resolvedIds.Contains(500013UL),
+            $"R5B resolves best unique Wallpaper Engine candidate per title, skips non-WE & duplicate IDs (ids=[{string.Join(",", resolvedIds)}])");
+
+        check(compItem.AlreadyOwnedWorkshopIds.Contains(500002UL)
+            && compItem.AlreadyOwnedWorkshopIds.Contains(500003UL)
+            && !compItem.AlreadyOwnedWorkshopIds.Contains(500001UL)
+            && !compItem.ShouldCleanup
+            && !compItem.ShouldSubscribe
+            && compItem.CompilationResolved
+            && !compItem.NeedsCompilationResolution,
+            "R5B marks locally-installed & Steam-subscribed items in AlreadyOwnedWorkshopIds, enforces ShouldCleanup=false, and sets CompilationResolved=true");
+
+        // 3. Zero-match compilation marks CompilationResolved=true so it never infinitely re-queues
+        var zeroComp = new BilibiliHarvestItem
+        {
+            Key = "BV1comp00002",
+            Video = MakeVideo(7002, "BV1comp00002", "【合集】冷门壁纸合集"),
+            SourceClassification = BilibiliVideoClassification.SuspectedCompilation,
+            Bucket = BilibiliHarvestBucket.SuspectedCompilation,
+            ParsedCompilationItems = ["NoMatchAlpha", "NoMatchBeta", "NoMatchGamma"]
+        };
+        bool zeroMatched = await coord.ResolveCompilationItemAsync(zeroComp, CancellationToken.None);
+        check(!zeroMatched
+            && zeroComp.Candidates.Count == 0
+            && zeroComp.CompilationResolved
+            && !zeroComp.NeedsCompilationResolution
+            && zeroComp.StatusNote == "未在工坊找到匹配条目",
+            "R5B 0-candidate compilation marks CompilationResolved=true with calm no-match note (no infinite re-queue)");
+
+        // 4. RunBackgroundCompilationQueueAsync live priority boost mid-drain (BV_1 -> boost BV_3 -> resolves [BV_1, BV_3, BV_2])
+        var queueItems = new[]
+        {
+            new BilibiliHarvestItem
+            {
+                Key = "BV_Q1",
+                Video = MakeVideo(7011, "BV_Q1", "合集1"),
+                SourceClassification = BilibiliVideoClassification.SuspectedCompilation,
+                Bucket = BilibiliHarvestBucket.SuspectedCompilation,
+                ParsedCompilationItems = ["Cyberpunk Neon", "Ocean Waves", "Alpine Dusk"]
+            },
+            new BilibiliHarvestItem
+            {
+                Key = "BV_Q2",
+                Video = MakeVideo(7012, "BV_Q2", "合集2"),
+                SourceClassification = BilibiliVideoClassification.SuspectedCompilation,
+                Bucket = BilibiliHarvestBucket.SuspectedCompilation,
+                ParsedCompilationItems = ["Starry Sakura", "Moonlit Shrine", "Ocean Waves"]
+            },
+            new BilibiliHarvestItem
+            {
+                Key = "BV_Q3",
+                Video = MakeVideo(7013, "BV_Q3", "合集3"),
+                SourceClassification = BilibiliVideoClassification.SuspectedCompilation,
+                Bucket = BilibiliHarvestBucket.SuspectedCompilation,
+                ParsedCompilationItems = ["Alpine Dusk", "Cyberpunk Neon", "Starry Sakura"]
+            }
+        };
+
+        var cpTempDir = Directory.CreateTempSubdirectory("wallarchivist-r5b-cp-");
+        try
+        {
+            var cpStore = new BilibiliHarvestCheckpointStore(cpTempDir.FullName);
+            var seedCheckpoint = new BilibiliHarvestCheckpoint(
+                Version: 1,
+                AccountMid: 123456,
+                Mode: BilibiliCheckpointMode.BuiltIn,
+                UpdatedUtc: DateTimeOffset.UtcNow,
+                IsComplete: true,
+                TotalQueuedVideos: 3,
+                CompletedVideoCount: 3,
+                SelectedSources: new BilibiliCheckpointSources(true, [], []),
+                FilterState: new BilibiliCheckpointFilterState(null, null, 0, true),
+                ActiveTab: BilibiliTabKey.SuspectedCompilation,
+                PendingVideoQueue: [],
+                AnalyzedItems: queueItems.Select(x => BilibiliHarvestCheckpointStore.ToSnapshot(x)).ToArray());
+            coord.RestoreFromCheckpoint(seedCheckpoint);
+
+            var liveQueue = new BilibiliCompilationPriorityQueue();
+            liveQueue.EnqueueRange(coord.GetUnresolvedCompilationKeys());
+            var resolvedOrder = new List<string>();
+            await coord.RunBackgroundCompilationQueueAsync(
+                liveQueue,
+                new BilibiliHarvestOptions(IsDryRun: true),
+                onItemStateChanged: (it, state) =>
+                {
+                    if (state == CompilationResolveState.Resolving && it.Key == "BV_Q1")
+                        liveQueue.Prioritize("BV_Q3");
+                    if (state == CompilationResolveState.Resolved)
+                        resolvedOrder.Add(it.Key);
+                },
+                CancellationToken.None);
+
+            check(resolvedOrder.SequenceEqual(["BV_Q1", "BV_Q3", "BV_Q2"]) && throwingBili.AnyMethodCallCount == 0,
+                $"R5B RunBackgroundCompilationQueueAsync respects live click-to-prioritize mid-flight with 0 Bilibili calls (order=[{string.Join(",", resolvedOrder)}])");
+
+            // 5. Cancellation leaves unresolved compilation item with CompilationResolved=false
+            using var cancelCts = new CancellationTokenSource();
+            cancelCts.Cancel();
+            var cancelComp = new BilibiliHarvestItem
+            {
+                Key = "BV_CANCEL",
+                Video = MakeVideo(7019, "BV_CANCEL", "合集取消测试"),
+                SourceClassification = BilibiliVideoClassification.SuspectedCompilation,
+                Bucket = BilibiliHarvestBucket.SuspectedCompilation,
+                ParsedCompilationItems = ["Cyberpunk Neon", "Ocean Waves", "Alpine Dusk"]
+            };
+            bool threwCanceled = false;
+            try { await coord.ResolveCompilationItemAsync(cancelComp, cancelCts.Token); }
+            catch (OperationCanceledException) { threwCanceled = true; }
+            check(threwCanceled && !cancelComp.CompilationResolved && cancelComp.NeedsCompilationResolution,
+                "R5B cancelled compilation resolve does NOT mark CompilationResolved=true");
+
+            // 6. Checkpoint V1 round-trip & legacy V1 JSON compatibility (missing compilationResolved field)
+            var unresolvedComp = new BilibiliHarvestItem
+            {
+                Key = "BV_UNRES",
+                Video = MakeVideo(7020, "BV_UNRES", "合集未解析"),
+                SourceClassification = BilibiliVideoClassification.SuspectedCompilation,
+                Bucket = BilibiliHarvestBucket.SuspectedCompilation,
+                ParsedCompilationItems = ["Alpha", "Beta", "Gamma"],
+                CompilationResolved = false
+            };
+            var cpToSave = new BilibiliHarvestCheckpoint(
+                Version: 1,
+                AccountMid: 88888,
+                Mode: BilibiliCheckpointMode.BuiltIn,
+                UpdatedUtc: DateTimeOffset.UtcNow,
+                IsComplete: true,
+                TotalQueuedVideos: 2,
+                CompletedVideoCount: 2,
+                SelectedSources: new BilibiliCheckpointSources(true, [], []),
+                FilterState: new BilibiliCheckpointFilterState(null, null, 0, true),
+                ActiveTab: BilibiliTabKey.SuspectedCompilation,
+                PendingVideoQueue: [],
+                AnalyzedItems:
+                [
+                    BilibiliHarvestCheckpointStore.ToSnapshot(zeroComp),
+                    BilibiliHarvestCheckpointStore.ToSnapshot(unresolvedComp)
+                ]);
+            cpStore.Save(cpToSave);
+            var loadedCp = cpStore.LoadForAccount(88888);
+            check(loadedCp is not null && loadedCp.AnalyzedItems.Length == 2,
+                "R5B checkpoint saves & reloads with CompilationResolved metadata");
+            if (loadedCp is not null)
+            {
+                var rtZero = BilibiliHarvestCheckpointStore.FromSnapshot(loadedCp.AnalyzedItems[0]);
+                var rtUnres = BilibiliHarvestCheckpointStore.FromSnapshot(loadedCp.AnalyzedItems[1]);
+                check(rtZero.CompilationResolved && !rtZero.NeedsCompilationResolution
+                    && !rtUnres.CompilationResolved && rtUnres.NeedsCompilationResolution,
+                    "R5B checkpoint round-trip preserves resolved 0-match (no re-queue) and unresolved (auto-queued on reopen)");
+            }
+
+            // Simulate legacy V1 checkpoint JSON without "compilationResolved" property
+            string rawJson = File.ReadAllText(cpStore.CheckpointFilePath);
+            string legacyJson = rawJson
+                .Replace(",\"compilationResolved\":true", "", StringComparison.Ordinal)
+                .Replace(",\"compilationResolved\":false", "", StringComparison.Ordinal);
+            File.WriteAllText(cpStore.CheckpointFilePath, legacyJson);
+            var legacyLoaded = cpStore.LoadForAccount(88888);
+            check(legacyLoaded is not null
+                && !BilibiliHarvestCheckpointStore.FromSnapshot(legacyLoaded.AnalyzedItems[1]).CompilationResolved
+                && BilibiliHarvestCheckpointStore.FromSnapshot(legacyLoaded.AnalyzedItems[1]).NeedsCompilationResolution,
+                "R5B legacy V1 checkpoint JSON without compilationResolved loads cleanly and auto-queues unresolved compilations");
+        }
+        finally
+        {
+            if (cpTempDir.Exists) cpTempDir.Delete(recursive: true);
+        }
+    }
+
+    private sealed class R5BZeroBiliCallClient : IBilibiliApiClient
+    {
+        private int _calls;
+        public int AnyMethodCallCount => Volatile.Read(ref _calls);
+        private T Fail<T>() { Interlocked.Increment(ref _calls); throw new InvalidOperationException("Stage 3 compilation resolver must NEVER call Bilibili API!"); }
+
+        public bool HasSavedSession => true;
+        public bool IsLoggedIn => true;
+        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) => Fail<Task<BilibiliQrGenerateResult>>();
+        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) => Fail<Task<BilibiliQrPollResult>>();
+        public void Logout() => Interlocked.Increment(ref _calls);
+        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) => Fail<Task<BilibiliAccountInfo>>();
+        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) => Fail<Task<IReadOnlyList<BilibiliVideoItem>>>();
+        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) => Fail<Task<IReadOnlyList<BilibiliFavoriteFolder>>>();
+        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) => Fail<Task<BilibiliFavoritePage>>();
+        public Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct) => Fail<Task<BilibiliVideoDetail?>>();
+        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) => Fail<Task<string?>>();
+        public Task<string?> GetPinnedCommentTextAsync(long aid, long ownerMid, CancellationToken ct) => Fail<Task<string?>>();
+        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct) => Fail<Task<byte[]?>>();
+        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct) => Fail<Task<BilibiliCleanupResult>>();
+        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) => Fail<Task<BilibiliCleanupResult>>();
+    }
+
+    private sealed class R5BCompilationMockWorkshopGateway(
+        Dictionary<string, IReadOnlyList<WorkshopRemoteItem>> searchResponses,
+        ulong[] locallyInstalledIds) : IWorkshopSearchGateway
+    {
+        private readonly HashSet<ulong> _installed = new(locallyInstalledIds);
+        private int _batchCalls;
+        public int BatchCallCount => Volatile.Read(ref _batchCalls);
+        public string[] LastBatchQueries { get; private set; } = [];
+
+        public Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedAsync(
+            IReadOnlyList<string> queries,
+            int maxPerQuery,
+            WorkshopSearchSort sort,
+            string? requiredTypeTag,
+            WallpaperRatingFilter ratingFilter,
+            IProgress<string>? progress,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Interlocked.Increment(ref _batchCalls);
+            LastBatchQueries = queries.ToArray();
+            var map = new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>(StringComparer.OrdinalIgnoreCase);
+            foreach (string q in queries)
+                map[q] = searchResponses.TryGetValue(q, out var list) ? list.Take(maxPerQuery).ToArray() : [];
+            return Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>>(map);
+        }
+
+        public Task<WorkshopSearchPage> SearchAsync(
+            string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
+        {
+            var items = searchResponses.TryGetValue(query, out var list) ? list : [];
+            return Task.FromResult(new WorkshopSearchPage(items, (uint)items.Count, page));
+        }
+
+        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(
+            IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) =>
+            Task.FromResult(new WorkshopDetailsLookupResult([], ids.ToArray(), 0));
+
+        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
+        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) => Task.FromResult<DecodedImageBuffer?>(null);
+        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
+            Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
+        public bool IsLocallyInstalled(ulong workshopId) => _installed.Contains(workshopId);
         public string? GetCachedAuthorName(ulong ownerSteamId) => null;
     }
 }

@@ -345,10 +345,10 @@
                            TextAlignment="Center" HorizontalAlignment="Center" />
             </StackPanel>
 
-            <ScrollViewer x:Name="CardsScrollViewer" VerticalScrollBarVisibility="Auto"
+            <ScrollViewer x:Name="CardsScrollViewer" VerticalScrollBarVisibility="Visible"
                           HorizontalScrollBarVisibility="Disabled" Padding="0,2,4,6"
                           Visibility="Collapsed">
-                <ItemsRepeater x:Name="CardsRepeater" VerticalCacheLength="1" MaxWidth="1552">
+                <ItemsRepeater x:Name="CardsRepeater" VerticalCacheLength="4" MaxWidth="1552">
                     <ItemsRepeater.Layout>
                         <StackLayout Orientation="Vertical" Spacing="6" />
                     </ItemsRepeater.Layout>

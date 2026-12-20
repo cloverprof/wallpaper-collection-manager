@@ -1106,15 +1106,22 @@ public sealed partial class BilibiliHarvestWindow
         return (frame, slot);
     }
 
-    private TextBlock CreateSpecText(double size, FontWeight weight) => new()
+    private TextBlock CreateSpecText(double size, FontWeight weight)
     {
-        FontSize = size,
-        FontWeight = weight,
-        Foreground = _textPrimaryBrush,
-        VerticalAlignment = VerticalAlignment.Center,
-        TextWrapping = TextWrapping.NoWrap,
-        TextTrimming = TextTrimming.CharacterEllipsis
-    };
+        double lineHeight = Math.Ceiling(size * 1.55);
+        return new()
+        {
+            FontSize = size,
+            FontWeight = weight,
+            Foreground = _textPrimaryBrush,
+            Height = lineHeight,
+            LineHeight = lineHeight,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+    }
 
     private (HyperlinkButton Button, TextBlock Text) CreateSingleLineTitleLink(double fontSize, FontWeight weight)
     {

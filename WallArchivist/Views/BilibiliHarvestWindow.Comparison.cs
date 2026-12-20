@@ -303,8 +303,14 @@ public sealed partial class BilibiliHarvestWindow
         for (int i = 1; i <= count; i++) AddCandidate(ctrl, candidates, i);
 
         (bool Top, int Columns, int CoverHeight) last = default;
+        double lastWidth = 0;
+        bool hasArranged = false;
         void Arrange(double width)
         {
+            if (width <= 0 || (hasArranged && Math.Abs(width - lastWidth) < 2.0))
+                return;
+            lastWidth = width;
+            hasArranged = true;
             var layout = ComparisonLayout(width, count);
             if (layout == last) return;
             var (top, columns, height) = layout;
@@ -344,9 +350,24 @@ public sealed partial class BilibiliHarvestWindow
             foreach (var cell in ctrl.Cells) cell.Cover.Frame.Height = height;
             last = layout;
         }
-        Arrange(Math.Max(820, CardsRepeater.ActualWidth - 24));
+        Arrange(ResolveComparisonBodyWidth());
         body.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
         return ctrl;
+    }
+
+    private double ResolveComparisonBodyWidth()
+    {
+        // Prefer CardsScrollViewer.ViewportWidth (subtracting exact ScrollViewer padding & clamped to MaxWidth)
+        // so pass-1 measured width matches body.ActualWidth before ItemsRepeater has finalized its first arrange.
+        double hostWidth = CardsScrollViewer.ViewportWidth > 0
+            ? Math.Min(
+                CardsRepeater.MaxWidth,
+                Math.Max(0, CardsScrollViewer.ViewportWidth - CardsScrollViewer.Padding.Left - CardsScrollViewer.Padding.Right))
+            : CardsRepeater.ActualWidth;
+        if (hostWidth <= 0 && Root.ActualWidth > 0)
+            hostWidth = Math.Min(CardsRepeater.MaxWidth, Math.Max(0, Root.ActualWidth - 36));
+        // RootBorder has BorderThickness(1) + Padding(11, 8, 11, 8) = 24 DIP horizontal inset.
+        return Math.Max(820, hostWidth - 24);
     }
 
     // Child rows participate in the same StackLayout as their parent.
@@ -357,7 +378,7 @@ public sealed partial class BilibiliHarvestWindow
         yield return item;
         if (!_expandedCompilations.Contains(item.Key) || ResolveCardTemplate(item) != BilibiliCardTemplateKind.Compilation)
             yield break;
-        int count = Math.Max(item.Candidates.Count, item.ParsedCompilationItems.Length);
+        int count = item.Candidates.Count > 0 ? item.Candidates.Count : item.ParsedCompilationItems.Length;
         for (int i = 0; i < count; i += 3) yield return new CompilationGroup(item, i);
     }
 
@@ -366,7 +387,8 @@ public sealed partial class BilibiliHarvestWindow
         int parent = _activeRows.IndexOf(item);
         if (parent < 0) return;
         int pos = parent + 1;
-        while (pos < _activeRows.Count && _activeRows[pos] is CompilationGroup) _activeRows.RemoveAt(pos);
+        while (pos < _activeRows.Count && _activeRows[pos] is CompilationGroup g && ReferenceEquals(g.Item, item))
+            _activeRows.RemoveAt(pos);
         foreach (object group in ExpandedRows(item).Skip(1)) _activeRows.Insert(pos++, group);
     }
 
@@ -383,13 +405,25 @@ public sealed partial class BilibiliHarvestWindow
         var actions = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         var header = Columns(4, 0, -1);
         ctrl.ExpandToggleBtn = ActionButton("");
-        ctrl.ExpandToggleBtn.Click += (_, _) => ToggleCompilationExpansion(ctrl);
+        ctrl.ExpandToggleBtn.Click += (_, _) => OnCompilationActionClicked(ctrl);
         Place(header, ctrl.ExpandToggleBtn, 0);
         Place(header, MoreActions(ctrl), 1);
         actions.Children.Add(header);
         actions.Children.Add(Cleanup(ctrl));
         Place(row, actions, 2);
         return ctrl;
+    }
+
+    private void OnCompilationActionClicked(RowController ctrl)
+    {
+        var item = ctrl.BoundItem;
+        if (item is null) return;
+        if (item.NeedsCompilationResolution)
+        {
+            PrioritizeCompilationItem(item);
+            return;
+        }
+        ToggleCompilationExpansion(ctrl);
     }
 
     private RowController CreateGroupRow()
@@ -553,10 +587,65 @@ public sealed partial class BilibiliHarvestWindow
                 ? Visibility.Visible : Visibility.Collapsed;
         if (ctrl.ExpandToggleBtn is { } expand)
         {
-            expand.Content = _expandedCompilations.Contains(item.Key) ? UiText.Get("收起") : UiText.Get("查看全部");
-            ctrl.Summary!.Text = UiText.Format($"合集 · {item.Candidates.Count} 个候选 · 已选 {item.SelectedWorkshopIds.Count} 项");
-            if (item.ParsedCompilationItems.Length > 0)
-                ctrl.Summary.Text += "   " + string.Join(" · ", item.ParsedCompilationItems.Take(3));
+            var defaultBtnStyle = (Style)Application.Current.Resources["DefaultButtonStyle"];
+            var accentBtnStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+            int parsedCount = item.ParsedCompilationItems.Length;
+            int candCount = item.Candidates.Count;
+            string previewSuffix = parsedCount > 0 ? "   " + string.Join(" · ", item.ParsedCompilationItems.Take(3)) : "";
+            string fullTooltip = parsedCount > 0 ? string.Join("\n", item.ParsedCompilationItems) : "";
+
+            if (item.NeedsCompilationResolution)
+            {
+                var resolveState = _compilationQueue.GetState(item.Key, item);
+                bool prioritizedNext = _compilationQueue.IsPrioritizedNext(item.Key);
+                expand.Visibility = Visibility.Visible;
+
+                if (resolveState == CompilationResolveState.Resolving)
+                {
+                    ctrl.Summary!.Text = UiText.Format($"正在搜索 {parsedCount} 张壁纸…") + previewSuffix;
+                    expand.Content = UiText.Get("正在搜索…");
+                    expand.IsEnabled = false;
+                    expand.Style = defaultBtnStyle;
+                }
+                else if (resolveState == CompilationResolveState.Queued && prioritizedNext)
+                {
+                    ctrl.Summary!.Text = UiText.Format($"已置顶，即将优先搜索 {parsedCount} 张壁纸…") + previewSuffix;
+                    expand.Content = UiText.Get("已置顶优先");
+                    expand.IsEnabled = false;
+                    expand.Style = defaultBtnStyle;
+                }
+                else
+                {
+                    ctrl.Summary!.Text = UiText.Format($"等待后台搜索 {parsedCount} 张壁纸…") + previewSuffix;
+                    expand.Content = resolveState == CompilationResolveState.Queued
+                        ? UiText.Get("优先搜索")
+                        : UiText.Get("立即搜索");
+                    expand.IsEnabled = !_isScanning && !_isExecuting;
+                    expand.Style = expand.IsEnabled ? accentBtnStyle : defaultBtnStyle;
+                }
+            }
+            else if (candCount > 0)
+            {
+                expand.Visibility = Visibility.Visible;
+                expand.IsEnabled = true;
+                expand.Style = defaultBtnStyle;
+                expand.Content = _expandedCompilations.Contains(item.Key)
+                    ? UiText.Get("收起")
+                    : UiText.Format($"展开 {candCount} 张壁纸");
+                ctrl.Summary!.Text = UiText.Format($"合集 · {candCount} 张壁纸 · 已选 {item.SelectedWorkshopIds.Count} 项") + previewSuffix;
+            }
+            else
+            {
+                ctrl.Summary!.Text = UiText.Get("未在工坊找到匹配条目") + previewSuffix;
+                expand.Visibility = parsedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+                expand.IsEnabled = parsedCount > 0;
+                expand.Style = defaultBtnStyle;
+                expand.Content = _expandedCompilations.Contains(item.Key)
+                    ? UiText.Get("收起")
+                    : UiText.Get("查看清单");
+            }
+
+            ToolTipService.SetToolTip(ctrl.Summary!, string.IsNullOrEmpty(fullTooltip) ? ctrl.Summary!.Text : fullTooltip);
         }
         else if (ctrl.Summary is { } summary)
         {

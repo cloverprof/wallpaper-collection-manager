@@ -120,6 +120,9 @@ public sealed partial class BilibiliHarvestWindow : Window
     private DispatcherTimer? _qrPollTimer;
     private CancellationTokenSource? _qrCts;
     private CancellationTokenSource? _scanCts;
+    private readonly BilibiliCompilationPriorityQueue _compilationQueue = new();
+    private CancellationTokenSource? _compilationQueueCts;
+    private bool _isCompilationQueueRunning;
     private readonly CancellationTokenSource _windowCts = new();
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
@@ -1329,6 +1332,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         });
 
         var scanToken = _scanCts!.Token;
+        bool shouldStartCompQueue = false;
         try
         {
             var summary = await _coordinator.ScanSelectedSourcesAsync(
@@ -1343,6 +1347,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             if (_isClosed || epoch != _scanEpoch) return;
             FlushPendingScanItems();
             _scanCompletedCleanly = true;
+            shouldStartCompQueue = true;
             _lastSummary = summary;
             if (!_userSwitchedTab)
                 _activeTab = PickBestInitialTab(summary);
@@ -1388,7 +1393,11 @@ public sealed partial class BilibiliHarvestWindow : Window
         finally
         {
             if (epoch == _scanEpoch)
+            {
                 EndScanUi();
+                if (shouldStartCompQueue && !_isClosed)
+                    StartBackgroundCompilationQueue();
+            }
         }
     }
 
@@ -1537,11 +1546,145 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private void CancelScan()
     {
+        CancelBackgroundCompilationQueue();
         if (_scanCts is not null)
         {
             try { _scanCts.Cancel(); } catch (ObjectDisposedException) { }
             _scanCts.Dispose();
             _scanCts = null;
+        }
+    }
+
+    // ─── Stage 3 Background Steam-Only Compilation Resolver Queue ────────────
+
+    private void CancelBackgroundCompilationQueue()
+    {
+        _compilationQueue.Clear();
+        _isCompilationQueueRunning = false;
+        if (_compilationQueueCts is not null)
+        {
+            try { _compilationQueueCts.Cancel(); } catch (ObjectDisposedException) { }
+            _compilationQueueCts.Dispose();
+            _compilationQueueCts = null;
+        }
+    }
+
+    private void PrioritizeCompilationItem(BilibiliHarvestItem item)
+    {
+        if (_isClosed || _isScanning || _isExecuting || !item.NeedsCompilationResolution)
+            return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        StartBackgroundCompilationQueue(prioritizeKey: item.Key);
+    }
+
+    private void StartBackgroundCompilationQueue(string? prioritizeKey = null)
+    {
+        if (_isClosed || _isScanning)
+            return;
+
+        string[] unresolved = _coordinator.GetUnresolvedCompilationKeys();
+        if (unresolved.Length > 0)
+            _compilationQueue.EnqueueRange(unresolved);
+
+        if (!string.IsNullOrWhiteSpace(prioritizeKey))
+            _compilationQueue.Prioritize(prioritizeKey);
+
+        RefreshRealizedCompilationRows();
+
+        if (_isCompilationQueueRunning || _compilationQueue.PendingCount == 0)
+            return;
+
+        if (_compilationQueueCts is not null)
+        {
+            try { _compilationQueueCts.Cancel(); } catch (ObjectDisposedException) { }
+            _compilationQueueCts.Dispose();
+            _compilationQueueCts = null;
+        }
+
+        _isCompilationQueueRunning = true;
+        var localCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        _compilationQueueCts = localCts;
+        int epoch = _scanEpoch;
+        _ = RunCompilationQueueLoopAsync(epoch, localCts);
+    }
+
+    private async Task RunCompilationQueueLoopAsync(int epoch, CancellationTokenSource localCts)
+    {
+        var ct = localCts.Token;
+        try
+        {
+            while (!_isClosed && !ct.IsCancellationRequested && epoch == _scanEpoch && _compilationQueue.PendingCount > 0)
+            {
+                var options = BuildHarvestOptions(isDryRun: true);
+                await Task.Run(() => _coordinator.RunBackgroundCompilationQueueAsync(
+                    _compilationQueue,
+                    options,
+                    onItemStateChanged: (item, state) =>
+                    {
+                        DispatcherQueue.TryEnqueue(() => OnCompilationItemStateChangedOnUi(item, state, epoch));
+                    },
+                    ct), ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Background compilation queue stopped cleanly: {ex.GetType().Name}");
+        }
+        finally
+        {
+            if (ReferenceEquals(_compilationQueueCts, localCts))
+            {
+                _compilationQueueCts = null;
+                try { localCts.Dispose(); } catch (ObjectDisposedException) { }
+            }
+            _isCompilationQueueRunning = false;
+            if (!_isClosed && !ct.IsCancellationRequested && epoch == _scanEpoch)
+            {
+                RefreshRealizedCompilationRows();
+                if (_compilationQueue.PendingCount > 0)
+                    StartBackgroundCompilationQueue();
+            }
+        }
+    }
+
+    private void OnCompilationItemStateChangedOnUi(BilibiliHarvestItem item, CompilationResolveState state, int epoch)
+    {
+        if (_isClosed || epoch != _scanEpoch)
+            return;
+
+        foreach (var ctrl in _realizedControllers.ToArray())
+        {
+            if (ReferenceEquals(ctrl.BoundItem, item))
+                UpdateSelection(ctrl, item);
+        }
+
+        if (state == CompilationResolveState.Resolved)
+        {
+            if (_expandedCompilations.Contains(item.Key))
+            {
+                SyncGroups(item);
+                foreach (var ctrl in _realizedControllers.ToArray())
+                {
+                    if (ctrl.Group is not null && ReferenceEquals(ctrl.BoundItem, item))
+                        BindItemRow(ctrl, item);
+                }
+            }
+
+            // Refresh other visible compilation rows in case the next prioritized item changed
+            RefreshRealizedCompilationRows();
+
+            if (!_isScanning && !_isExecuting)
+                ScheduleBackgroundCheckpointFlush(isComplete: _scanCompletedCleanly);
+        }
+    }
+
+    private void RefreshRealizedCompilationRows()
+    {
+        foreach (var ctrl in _realizedControllers.ToArray())
+        {
+            if (ctrl.TemplateId == "Compilation" && ctrl.BoundItem is { } item)
+                UpdateSelection(ctrl, item);
         }
     }
 
@@ -1643,6 +1786,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         });
 
         var scanToken = _scanCts!.Token;
+        bool shouldStartCompQueue = false;
         try
         {
             var (importInfo, summary) = await _coordinator.ImportAiHarvestJsonAsync(
@@ -1655,6 +1799,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             if (_isClosed || epoch != _scanEpoch) return;
             FlushPendingScanItems();
             _scanCompletedCleanly = true;
+            shouldStartCompQueue = true;
             _lastSummary = summary;
             if (!_userSwitchedTab)
                 _activeTab = PickBestInitialTab(summary);
@@ -1694,7 +1839,11 @@ public sealed partial class BilibiliHarvestWindow : Window
         finally
         {
             if (epoch == _scanEpoch)
+            {
                 EndScanUi();
+                if (shouldStartCompQueue && !_isClosed)
+                    StartBackgroundCompilationQueue();
+            }
         }
     }
 
@@ -1971,6 +2120,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         _isClosed = true;
         try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }
         StopQrPolling();
+        CancelBackgroundCompilationQueue();
         CancelScan();
 
         // Synchronously save checkpoint BEFORE _coordinator.Clear() so zero progress or edits are ever lost on close!
@@ -2206,6 +2356,7 @@ public sealed partial class BilibiliHarvestWindow : Window
     {
         if (_isScanning || _isExecuting) return;
         UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+        CancelBackgroundCompilationQueue();
         Interlocked.Increment(ref _checkpointWriteEpoch);
         _checkpointStore.Delete();
         _activeRestoredCheckpoint = null;
@@ -2256,6 +2407,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         });
 
         var scanToken = _scanCts!.Token;
+        bool shouldStartCompQueue = false;
         try
         {
             var summary = await _coordinator.ResumeScanAsync(
@@ -2268,6 +2420,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             if (_isClosed || epoch != _scanEpoch) return;
             FlushPendingScanItems();
             _scanCompletedCleanly = true;
+            shouldStartCompQueue = true;
             _lastSummary = summary;
             if (!_userSwitchedTab && _activeRows.Count == 0)
                 _activeTab = PickBestInitialTab(summary);
@@ -2313,7 +2466,11 @@ public sealed partial class BilibiliHarvestWindow : Window
         finally
         {
             if (epoch == _scanEpoch)
+            {
                 EndScanUi();
+                if (shouldStartCompQueue && !_isClosed)
+                    StartBackgroundCompilationQueue();
+            }
         }
     }
 
@@ -2439,6 +2596,8 @@ public sealed partial class BilibiliHarvestWindow : Window
         RenderActiveTab();
         UpdateFooterSummary(summary);
         ShowRestoreBanner(cp);
+        if (!_isScanning && !_isExecuting)
+            StartBackgroundCompilationQueue();
     }
 
     private void CaptureCurrentFilterState()

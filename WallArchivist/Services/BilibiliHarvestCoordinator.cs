@@ -39,12 +39,19 @@ internal sealed class BilibiliHarvestItem
     public List<ulong> SelectedWorkshopIds { get; } = [];
     public ulong[] AlreadyOwnedWorkshopIds { get; set; } = [];
     public string[] ParsedCompilationItems { get; set; } = [];
+    public bool CompilationResolved { get; set; }
     public bool ShouldSubscribe { get; set; }
     public bool ShouldCleanup { get; set; }
     public string StatusNote { get; set; } = "";
     public string? ErrorMessage { get; set; }
     public bool SubscribedInSession { get; set; }
     public bool CleanedInSession { get; set; }
+
+    public bool NeedsCompilationResolution =>
+        Bucket == BilibiliHarvestBucket.SuspectedCompilation
+        && ParsedCompilationItems.Length > 0
+        && !CompilationResolved
+        && Candidates.Count == 0;
 
     public bool IsDirectIdHighConfidence =>
         Bucket == BilibiliHarvestBucket.HighConfidence
@@ -206,6 +213,151 @@ internal sealed class BilibiliImageByteLruCache
     }
 }
 
+internal enum CompilationResolveState
+{
+    Idle,
+    Queued,
+    Resolving,
+    Resolved
+}
+
+/// <summary>
+/// Thread-safe FIFO + promote-to-front priority queue for Stage 3 background Steam compilation resolution.
+/// Ensures each unresolved compilation key is queued at most once and allows instant click-to-prioritize
+/// promotion without duplicating or dropping pending items.
+/// </summary>
+internal sealed class BilibiliCompilationPriorityQueue
+{
+    private readonly object _sync = new();
+    private readonly List<string> _pending = [];
+    private string? _currentKey;
+    private string? _prioritizedKey;
+
+    public int PendingCount
+    {
+        get { lock (_sync) return _pending.Count; }
+    }
+
+    public string? CurrentKey
+    {
+        get { lock (_sync) return _currentKey; }
+    }
+
+    public string? PrioritizedKey
+    {
+        get { lock (_sync) return _prioritizedKey; }
+    }
+
+    public string[] SnapshotPendingKeys()
+    {
+        lock (_sync) return _pending.ToArray();
+    }
+
+    public int EnqueueRange(IEnumerable<string> keys)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        int added = 0;
+        lock (_sync)
+        {
+            foreach (string raw in keys)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                if (string.Equals(_currentKey, raw, StringComparison.Ordinal)) continue;
+                if (_pending.Contains(raw, StringComparer.Ordinal)) continue;
+                _pending.Add(raw);
+                added++;
+            }
+        }
+        return added;
+    }
+
+    /// <summary>
+    /// Promotes <paramref name="key"/> to the very front of the queue (index 0) so it resolves next.
+    /// Returns false only if <paramref name="key"/> is invalid or already actively resolving.
+    /// </summary>
+    public bool Prioritize(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return false;
+        lock (_sync)
+        {
+            if (string.Equals(_currentKey, key, StringComparison.Ordinal))
+                return false;
+            int idx = _pending.FindIndex(k => string.Equals(k, key, StringComparison.Ordinal));
+            if (idx > 0)
+                _pending.RemoveAt(idx);
+            if (idx != 0)
+                _pending.Insert(0, key);
+            _prioritizedKey = key;
+            return true;
+        }
+    }
+
+    public bool TryDequeue(out string? key)
+    {
+        lock (_sync)
+        {
+            if (_pending.Count == 0)
+            {
+                _currentKey = null;
+                key = null;
+                return false;
+            }
+            key = _pending[0];
+            _pending.RemoveAt(0);
+            _currentKey = key;
+            if (string.Equals(_prioritizedKey, key, StringComparison.Ordinal))
+                _prioritizedKey = null;
+            return true;
+        }
+    }
+
+    public void CompleteCurrent(string key)
+    {
+        lock (_sync)
+        {
+            if (string.Equals(_currentKey, key, StringComparison.Ordinal))
+                _currentKey = null;
+        }
+    }
+
+    public bool IsPrioritizedNext(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return false;
+        lock (_sync)
+        {
+            return string.Equals(_prioritizedKey, key, StringComparison.Ordinal)
+                && _pending.Count > 0
+                && string.Equals(_pending[0], key, StringComparison.Ordinal);
+        }
+    }
+
+    public CompilationResolveState GetState(string key, BilibiliHarvestItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (item.CompilationResolved || item.Candidates.Count > 0)
+            return CompilationResolveState.Resolved;
+
+        lock (_sync)
+        {
+            if (string.Equals(_currentKey, key, StringComparison.Ordinal))
+                return CompilationResolveState.Resolving;
+            if (_pending.Contains(key, StringComparer.Ordinal))
+                return CompilationResolveState.Queued;
+            return CompilationResolveState.Idle;
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_sync)
+        {
+            _pending.Clear();
+            _currentKey = null;
+            _prioritizedKey = null;
+        }
+    }
+}
+
 internal sealed class BilibiliHarvestCoordinator : IDisposable
 {
     private const uint WallpaperEngineAppId = 431960u;
@@ -220,6 +372,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
     private const int MaxVisualCandidatesPerVideo = 6;
     private const int MaxTotalVisualDownloadsPerVideo = 8;
     private const int MaxVoteHydrationIds = 50;
+    internal const int MaxCompilationItemsPerVideo = 12;
     internal const float FakeShareVisualSkipTitleThreshold = 0.30f;
     private const float Tier2EarlyStopVisualThreshold = 0.75f;
     private const float Tier3SkipVisualThreshold = 0.72f;
@@ -1324,6 +1477,314 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             IsOwned);
 
         ApplyDefaultSelections(item, directResolved);
+    }
+
+    public string[] GetUnresolvedCompilationKeys()
+    {
+        lock (_itemsSync)
+        {
+            return _items
+                .Where(i => i.NeedsCompilationResolution)
+                .Select(i => i.Key)
+                .ToArray();
+        }
+    }
+
+    public BilibiliHarvestItem? FindItemByKey(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        lock (_itemsSync)
+        {
+            for (int i = 0; i < _items.Count; i++)
+            {
+                if (string.Equals(_items[i].Key, key, StringComparison.Ordinal))
+                    return _items[i];
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Stage 3 Steam-only compilation resolver (ZERO Bilibili API requests!):
+    /// deduplicates &amp; caps parsed compilation titles (up to 12), runs a single batched Steam Workshop SSR search
+    /// via <see cref="IWorkshopSearchGateway.BatchSearchGroupedAsync"/>, picks the best unique Steam candidate per title,
+    /// detects already-owned IDs, preserves <c>ShouldCleanup = false</c>, hydrates vote counts in one batch if Steam is running,
+    /// and marks <see cref="BilibiliHarvestItem.CompilationResolved"/> = true.
+    /// </summary>
+    public Task<bool> ResolveCompilationItemAsync(BilibiliHarvestItem item, CancellationToken ct) =>
+        ResolveCompilationItemAsync(item, options: null, ct);
+
+    public async Task<bool> ResolveCompilationItemAsync(
+        BilibiliHarvestItem item,
+        BilibiliHarvestOptions? options,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        ct.ThrowIfCancellationRequested();
+
+        if (item.ParsedCompilationItems is not { Length: > 0 })
+        {
+            item.ShouldCleanup = false;
+            item.CompilationResolved = true;
+            if (item.Candidates.Count == 0)
+                item.StatusNote = UiText.Get("未在工坊找到匹配条目");
+            return false;
+        }
+
+        options ??= new BilibiliHarvestOptions();
+        string? requiredTypeTag = _activeFilter.SingleRequiredTypeTag;
+
+        var parsedEntries = new List<(string RawTitle, string Query)>(Math.Min(item.ParsedCompilationItems.Length, MaxCompilationItemsPerVideo));
+        var seenRawTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var uncachedQueries = new List<string>();
+        var seenUncachedQueries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string raw in item.ParsedCompilationItems)
+        {
+            string trimmed = (raw ?? "").Trim();
+            if (trimmed.Length < 2 || !seenRawTitles.Add(trimmed))
+                continue;
+
+            string cleaned = BilibiliTitleCleaner.Clean(trimmed).CleanedQuery;
+            string query = cleaned.Length >= 2 ? cleaned : trimmed;
+            parsedEntries.Add((trimmed, query));
+
+            string cacheKey = $"{options.Sort}|{requiredTypeTag ?? ""}|{(int)options.RatingFilter}|{query}";
+            if (!_searchCache.ContainsKey(cacheKey) && seenUncachedQueries.Add(query))
+                uncachedQueries.Add(query);
+
+            if (parsedEntries.Count >= MaxCompilationItemsPerVideo)
+                break;
+        }
+
+        if (parsedEntries.Count == 0)
+        {
+            item.ShouldCleanup = false;
+            item.CompilationResolved = true;
+            if (item.Candidates.Count == 0)
+                item.StatusNote = UiText.Get("未在工坊找到匹配条目");
+            return false;
+        }
+
+        var localBatchResults = new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>(StringComparer.OrdinalIgnoreCase);
+        if (uncachedQueries.Count > 0)
+        {
+            try
+            {
+                using var batchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                if (NetworkStepTimeout > TimeSpan.Zero)
+                {
+                    double batchSecs = Math.Clamp(uncachedQueries.Count * 2.0, Math.Max(12.0, NetworkStepTimeout.TotalSeconds), 35.0);
+                    batchCts.CancelAfter(TimeSpan.FromSeconds(batchSecs));
+                }
+
+                var grouped = await _workshopGateway.BatchSearchGroupedAsync(
+                    uncachedQueries,
+                    maxPerQuery: 5,
+                    options.Sort,
+                    requiredTypeTag,
+                    options.RatingFilter,
+                    progress: null,
+                    batchCts.Token);
+
+                foreach (var (term, rawHits) in grouped)
+                {
+                    var filtered = rawHits.Where(IsWallpaperEngineItem).Take(5).ToArray();
+                    localBatchResults[term] = filtered;
+                    string cacheKey = $"{options.Sort}|{requiredTypeTag ?? ""}|{(int)options.RatingFilter}|{term}";
+                    if (_searchCache.Count < MaxCachedSearchEntries)
+                        _searchCache[cacheKey] = filtered;
+                    foreach (var it in filtered)
+                        _idCache[it.Id] = it;
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Compilation batch search degraded cleanly for {item.Key}: {ex.GetType().Name}");
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        var resolvedCandidates = new List<RankedCandidateResult>(parsedEntries.Count);
+        var seenWorkshopIds = new HashSet<ulong>();
+
+        foreach (var (rawTitle, query) in parsedEntries)
+        {
+            string cacheKey = $"{options.Sort}|{requiredTypeTag ?? ""}|{(int)options.RatingFilter}|{query}";
+            if (!_searchCache.TryGetValue(cacheKey, out var hits)
+                && !localBatchResults.TryGetValue(query, out hits))
+            {
+                continue;
+            }
+
+            if (hits is not { Count: > 0 })
+                continue;
+
+            var titleAnalysis = ScreenshotTitleCleaner.Analyze(query);
+            WorkshopRemoteItem? best = null;
+            float bestTitleSim = 0f;
+            float bestScore = float.NegativeInfinity;
+
+            for (int i = 0; i < hits.Count; i++)
+            {
+                var cand = hits[i];
+                if (!IsWallpaperEngineItem(cand) || seenWorkshopIds.Contains(cand.Id))
+                    continue;
+
+                float titleSim = ScreenshotVisualScorer.ComputeBestTitleSimilarity(
+                    query, titleAnalysis.NormalizedText, rawTitle, cand.Title);
+                float rankBonus = 0.08f * MathF.Max(0f, 1f - i / 5f);
+                float popBonus = MathF.Log10(cand.Subscriptions + 1f) * 0.01f;
+                float totalScore = titleSim * 0.85f + rankBonus + popBonus;
+
+                if (totalScore > bestScore)
+                {
+                    bestScore = totalScore;
+                    bestTitleSim = titleSim;
+                    best = cand;
+                }
+            }
+
+            if (best is not null && seenWorkshopIds.Add(best.Id))
+            {
+                resolvedCandidates.Add(new RankedCandidateResult(
+                    Item: best,
+                    CombinedScore: bestTitleSim,
+                    TitleScore: bestTitleSim,
+                    VisualScore: null,
+                    IsExactIdMatch: false,
+                    HasTitleConflict: false,
+                    PassedSimilarMatcher: bestTitleSim >= 0.45f,
+                    Confidence: bestTitleSim >= 0.65f ? ScreenshotMatchConfidence.High : ScreenshotMatchConfidence.Review,
+                    EvidenceSummary: UiText.Format($"合集条目「{rawTitle}」工坊匹配")));
+            }
+        }
+
+        // Single-batch vote hydration for newly matched compilation wallpapers when Steam is running
+        if (resolvedCandidates.Count > 0
+            && EnableNativeVoteHydration
+            && !ct.IsCancellationRequested
+            && WorkshopSubscriptions.CanAttemptNativeVoteHydration)
+        {
+            var idsToHydrate = resolvedCandidates
+                .Where(c => c.Item.Id != 0 && c.Item.HasVoteCounts != true)
+                .Select(c => c.Item.Id)
+                .Distinct()
+                .Take(MaxVoteHydrationIds)
+                .ToArray();
+
+            if (idsToHydrate.Length > 0)
+            {
+                try
+                {
+                    var hydrated = await WorkshopSubscriptions.TryHydrateVoteCountsNativeAsync(
+                        executable: null,
+                        idsToHydrate,
+                        ct);
+
+                    if (hydrated.Count > 0)
+                    {
+                        for (int i = 0; i < resolvedCandidates.Count; i++)
+                        {
+                            var rc = resolvedCandidates[i];
+                            if (rc.Item.HasVoteCounts != true && hydrated.TryGetValue(rc.Item.Id, out var votes))
+                            {
+                                var patched = rc.Item with
+                                {
+                                    VotesUp = votes.VotesUp,
+                                    VotesDown = votes.VotesDown,
+                                    Score = votes.Score,
+                                    HasVoteCounts = true
+                                };
+                                resolvedCandidates[i] = rc with { Item = patched };
+                                _idCache[patched.Id] = patched;
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Compilation vote hydration skipped for {item.Key}: {ex.GetType().Name}");
+                }
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        var ownedIds = new HashSet<ulong>(item.AlreadyOwnedWorkshopIds ?? []);
+        foreach (var rc in resolvedCandidates)
+        {
+            if (IsOwned(rc.Item))
+                ownedIds.Add(rc.Item.Id);
+        }
+
+        item.Candidates = resolvedCandidates.ToArray();
+        item.AlreadyOwnedWorkshopIds = ownedIds.ToArray();
+        item.ShouldCleanup = false;
+        item.CompilationResolved = true;
+        item.StatusNote = resolvedCandidates.Count > 0
+            ? UiText.Format($"已匹配 {resolvedCandidates.Count} 张工坊壁纸（可展开勾选订阅）")
+            : UiText.Get("未在工坊找到匹配条目");
+
+        return resolvedCandidates.Count > 0;
+    }
+
+    /// <summary>
+    /// Drains unresolved compilation items sequentially from <paramref name="queue"/> using Steam-only searches.
+    /// Respects live click-to-prioritize promotions on every iteration and stops immediately on cancellation.
+    /// </summary>
+    public async Task RunBackgroundCompilationQueueAsync(
+        BilibiliCompilationPriorityQueue queue,
+        BilibiliHarvestOptions? options,
+        Action<BilibiliHarvestItem, CompilationResolveState>? onItemStateChanged,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(queue);
+        options ??= new BilibiliHarvestOptions();
+
+        while (!ct.IsCancellationRequested && queue.TryDequeue(out string? key) && key is not null)
+        {
+            var item = FindItemByKey(key);
+            if (item is null || !item.NeedsCompilationResolution)
+            {
+                queue.CompleteCurrent(key);
+                continue;
+            }
+
+            onItemStateChanged?.Invoke(item, CompilationResolveState.Resolving);
+            try
+            {
+                await ResolveCompilationItemAsync(item, options, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                queue.CompleteCurrent(key);
+                throw;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Background compilation resolve skipped for {key}: {ex.GetType().Name}");
+                item.ShouldCleanup = false;
+                item.CompilationResolved = true;
+                if (item.Candidates.Count == 0)
+                    item.StatusNote = UiText.Get("未在工坊找到匹配条目");
+            }
+            finally
+            {
+                queue.CompleteCurrent(key);
+            }
+
+            onItemStateChanged?.Invoke(item, CompilationResolveState.Resolved);
+        }
     }
 
     public IReadOnlyList<BilibiliVideoItem> GetPendingVideosForAiExport()
