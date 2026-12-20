@@ -385,7 +385,7 @@ namespace WallArchivist
                     _normalWindowBounds = new RectInt32(savedBounds.X, savedBounds.Y, savedBounds.Width, savedBounds.Height);
                 _windowedMaximized = savedSession?.IsMaximized == true;
                 var launchMode = SessionStateStore.ResolveLaunchWindowMode(args, savedSession);
-                SetWindowMode(launchMode, activate: false, persistChange: false);
+                SetWindowMode(launchMode, activate: false, persistChange: false, deferMaximize: trayStart);
                 if (savedSession is null)
                     _sessionStateStore.SeedInitialWindowState(launchMode, CurrentNormalBounds(), _windowedMaximized);
 
@@ -565,13 +565,21 @@ namespace WallArchivist
 
                 if (result == ContentDialogResult.Primary)
                 {
-                    SaveCloseBehavior(CloseBehavior.MinimizeToTray);
+                    try { SaveCloseBehavior(CloseBehavior.MinimizeToTray); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"SaveCloseBehavior(MinimizeToTray) skipped: {ex.Message}");
+                    }
                     FlushSessionState();
                     MinimizeMainWindowToTray();
                 }
                 else if (result == ContentDialogResult.Secondary)
                 {
-                    SaveCloseBehavior(CloseBehavior.Exit);
+                    try { SaveCloseBehavior(CloseBehavior.Exit); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"SaveCloseBehavior(Exit) skipped: {ex.Message}");
+                    }
                     RequestExit();
                 }
             }
@@ -600,7 +608,7 @@ namespace WallArchivist
             });
         }
 
-        private void SetWindowMode(SessionWindowMode mode, bool activate = true, bool persistChange = true)
+        private void SetWindowMode(SessionWindowMode mode, bool activate = true, bool persistChange = true, bool deferMaximize = false)
         {
             bool changed = _windowMode != mode;
             if (changed || mode == SessionWindowMode.Dock)
@@ -629,7 +637,7 @@ namespace WallArchivist
                             _autoHideService?.Start();
                             break;
                         case SessionWindowMode.Windowed:
-                            ConfigureWindowAsWindowed();
+                            ConfigureWindowAsWindowed(deferMaximize);
                             break;
                         case SessionWindowMode.Fullscreen:
                             window.AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
@@ -652,6 +660,10 @@ namespace WallArchivist
             if (window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
                 presenter.Restore();
             window.AppWindow.Show();
+            if (mode == SessionWindowMode.Windowed && _windowedMaximized
+                && window.AppWindow.Presenter is OverlappedPresenter maxPresenter
+                && maxPresenter.State != OverlappedPresenterState.Maximized)
+                maxPresenter.Maximize();
             window.Activate();
             if (_backdropDeferred)
             {
@@ -756,7 +768,7 @@ namespace WallArchivist
             window.Title = UiText.Format($"{AppIdentity.Name} · 分类侧栏");
         }
 
-        private void ConfigureWindowAsWindowed()
+        private void ConfigureWindowAsWindowed(bool deferMaximize = false)
         {
             var area = _normalWindowBounds is { } saved
                 ? DisplayArea.GetFromRect(saved, DisplayAreaFallback.Nearest)
@@ -783,7 +795,7 @@ namespace WallArchivist
             window.Title = AppIdentity.Name;
             window.AppWindow.MoveAndResize(new RectInt32(relative.X, relative.Y, relative.Width, relative.Height), area);
             _normalWindowBounds = new RectInt32(global.X, global.Y, global.Width, global.Height);
-            if (_windowedMaximized) presenter?.Maximize();
+            if (_windowedMaximized && !deferMaximize) presenter?.Maximize();
         }
 
         /// <summary>
