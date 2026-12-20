@@ -1349,7 +1349,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             UpdateTabVisuals();
             UpdateTabCounts(summary);
-            RenderActiveTab();
+            RenderActiveTab(rebindRealized: true);
             UpdateFooterSummary(summary);
             ProgressStatusText.Text = UiText.Format($"扫描完成 · 共 {summary.TotalScanned} 条");
             PersistCheckpointSync(isComplete: true);
@@ -1661,7 +1661,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             UpdateTabVisuals();
             UpdateTabCounts(summary);
-            RenderActiveTab();
+            RenderActiveTab(rebindRealized: true);
             UpdateFooterSummary(summary);
             ProgressStatusText.Text = UiText.Format($"导入完成 · 共 {summary.TotalScanned} 条");
             PersistCheckpointSync(isComplete: true);
