@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
@@ -28,6 +29,7 @@ public sealed partial class MainPage
     private List<(TextBlock Element, bool Secondary)>? _railInkTargets;
     private List<(FontIcon Element, bool Secondary)>? _railIconTargets;
     private bool _railInkOverridden;
+    private bool _compactFilterButton, _overflowSearchHelpers, _overflowSecondaryActions;
 
     private void Shell_SizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -45,7 +47,7 @@ public sealed partial class MainPage
             Shell.IsPaneOpen = inline;
             if (IsLoaded) PaintWindow(ThemeService.Active);
         }
-        Shell.OpenPaneLength = UiText.IsEnglish ? 221 : 187;
+        Shell.OpenPaneLength = UiText.IsEnglish ? (width >= 1200 ? 232 : 221) : 187;
         MenuButton.Visibility = inline ? Visibility.Collapsed : Visibility.Visible;
         UpdateToolbarLayout();
     }
@@ -490,8 +492,13 @@ public sealed partial class MainPage
         bool sets = WallpaperSetsToggle.IsChecked == true;
         bool folders = ClassificationPanel.Visibility == Visibility.Visible;
         bool scenery = ViewModel.GeneralSceneryOnly;
-        bool filtered = ViewModel.AgeRatings != WallpaperRatingFilter.All || ViewModel.MissingCharacterOnly
-            || ViewModel.UnclassifiedOnly || ViewModel.WorkshopFavoriteFilter is not null || ViewModel.ThemeCachedOnly;
+        int activeFilterCount = scenery ? 0
+            : (ViewModel.AgeRatings != WallpaperRatingFilter.All ? 1 : 0)
+            + (ViewModel.MissingCharacterOnly ? 1 : 0)
+            + (ViewModel.UnclassifiedOnly ? 1 : 0)
+            + (ViewModel.WorkshopFavoriteFilter is not null ? 1 : 0)
+            + (ViewModel.ThemeCachedOnly ? 1 : 0);
+        bool filtered = activeFilterCount > 0;
         if (WorkshopFavoritesToggle is not null)
             WorkshopFavoritesToggle.IsChecked = ViewModel.WorkshopFavoriteFilter is not null;
         if (UnclassifiedOnlyToggle is not null)
@@ -499,7 +506,21 @@ public sealed partial class MainPage
         if (ThemeCachedOnlyToggle is not null)
             ThemeCachedOnlyToggle.IsChecked = ViewModel.ThemeCachedOnly;
         string filter = scenery ? UiText.Get("风景") : UiText.Get("筛选");
-        AgeRatingButton.Content = !scenery && filtered ? filter + " •" : filter;
+        if (_compactFilterButton)
+        {
+            AgeRatingIcon.Visibility = Visibility.Visible;
+            AgeRatingLabel.Visibility = Visibility.Collapsed;
+            AgeRatingCount.Text = scenery ? UiText.Get("风景")
+                : activeFilterCount > 0 ? activeFilterCount.ToString(CultureInfo.CurrentCulture) : "";
+            AgeRatingCount.Visibility = AgeRatingCount.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else
+        {
+            AgeRatingIcon.Visibility = Visibility.Collapsed;
+            AgeRatingLabel.Visibility = Visibility.Visible;
+            AgeRatingLabel.Text = !scenery && filtered ? filter + " •" : filter;
+            AgeRatingCount.Visibility = Visibility.Collapsed;
+        }
         AgeRatingButton.Foreground = ThemeService.Brush(scenery || filtered ? "PrimaryBrush" : "TextPrimaryBrush");
         bool browsing = !sets && !_showingPendingReviews && !scenery;
         ClassificationToggle.IsChecked = browsing && folders;
@@ -579,8 +600,8 @@ public sealed partial class MainPage
         CacheExpandedHeaderHeights();
         double width = Workspace.ActualWidth;
         bool dock = App.Current.IsDockMode;
-        bool small = dock || width is > 0 and < 530;
-        bool compact = small || width is > 0 and < 660 && UiText.IsEnglish;
+        bool small = dock || width is > 0 and < 520;
+        double barWidth = CategoryBar.ActualWidth > 0 ? CategoryBar.ActualWidth : width;
         bool sets = WallpaperSetsToggle.IsChecked == true;
         bool scenery = ViewModel.GeneralSceneryOnly;
         var themes = ThemeService.Active;
@@ -588,6 +609,12 @@ public sealed partial class MainPage
         bool scene = themes.ShowScene;
         bool headerCollapsed = _headerCollapse.IsCollapsed;
         int inset = small ? 12 : 20;
+        double innerToolbarWidth = Math.Max(0, barWidth - inset * 2);
+        bool stackedToolbar = dock || width is > 0 and < 520;
+        bool compact = stackedToolbar || (innerToolbarWidth > 0 && innerToolbarWidth < (UiText.IsEnglish ? 680 : 620));
+        _compactFilterButton = stackedToolbar ? innerToolbarWidth is > 0 and < 390 : innerToolbarWidth is > 0 and < 560;
+        _overflowSearchHelpers = stackedToolbar ? innerToolbarWidth is > 0 and < 300 : innerToolbarWidth is > 0 and < 560;
+        _overflowSecondaryActions = stackedToolbar ? innerToolbarWidth is > 0 and < 340 : innerToolbarWidth is > 0 and < 515;
         double expandedMasthead = ComputeExpandedMastheadHeight(width, small, scene, prefs);
         double collapsedMasthead = ComputeCollapsedMastheadHeight(small);
         Masthead.Height = headerCollapsed ? collapsedMasthead : expandedMasthead;
@@ -618,8 +645,8 @@ public sealed partial class MainPage
         double leadingGap = headerCollapsed ? (small ? 6 : 8) : (small ? 7 : 10);
         double actionsGap = headerCollapsed ? (small ? 8 : 12) : (small ? 7 : 10);
         MastheadTitleGrid.Margin = new Thickness(hasLeading ? leadingGap : 0, 0, actionsGap, 0);
-        MastheadLeadingActions.Spacing = headerCollapsed ? (small ? 3 : 4) : 6;
-        WindowActions.Spacing = headerCollapsed ? (small ? 3 : 4) : small ? 4 : 6;
+        MastheadLeadingActions.Spacing = headerCollapsed ? (small ? 6 : 8) : 6;
+        WindowActions.Spacing = headerCollapsed ? (small ? 6 : 8) : small ? 4 : 6;
         WindowActions.VerticalAlignment = headerCollapsed || small || (!integrated && (!scene || prefs.CompactHeader))
             ? VerticalAlignment.Center : VerticalAlignment.Top;
         bool showInlineCaption = !headerCollapsed || (!small && width >= 640);
@@ -634,7 +661,7 @@ public sealed partial class MainPage
             Grid.SetRow(LibraryCaption, 0);
             Grid.SetColumn(LibraryCaption, 1);
             Grid.SetColumnSpan(LibraryCaption, 1);
-            LibraryCaption.Margin = new Thickness(10, 1, 0, 0);
+            LibraryCaption.Margin = new Thickness(10, 0, 0, 0);
             LibraryCaption.VerticalAlignment = VerticalAlignment.Center;
             LibraryCaption.Visibility = showInlineCaption ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -655,7 +682,7 @@ public sealed partial class MainPage
         }
         LibraryHeading.FontSize = headerCollapsed ? (small ? 15 : 16)
             : small ? 19 : scene && !prefs.CompactHeader ? 30 : 23;
-        LibraryCaption.FontSize = headerCollapsed ? 12 : (small ? 11 : 13);
+        LibraryCaption.FontSize = headerCollapsed ? 12 : (small ? 12 : 13);
         ApplyHeaderTypography(headerCollapsed);
         // Show the action label "主题外观" when expanded; collapsed bars keep the palette icon and put both action + active theme in tooltip.
         bool hideThemeName = headerCollapsed || small || (integrated && width < 650);
@@ -668,7 +695,22 @@ public sealed partial class MainPage
         AppearanceButton.Visibility = showAppearance ? Visibility.Visible : Visibility.Collapsed;
         CloseSidebarButton.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
         CategoryBar.Padding = new Thickness(inset, 4, inset, 8);
-        CategoryBar.ColumnSpacing = small ? 4 : 8;
+        CategoryBar.ColumnSpacing = stackedToolbar ? 0 : (small ? 4 : 8);
+        CategoryBar.RowSpacing = stackedToolbar ? 6 : 0;
+        Grid.SetRow(SearchBar, 0);
+        Grid.SetColumn(SearchBar, 0);
+        Grid.SetColumnSpan(SearchBar, stackedToolbar ? 2 : 1);
+        Grid.SetRow(BrowseOptions, stackedToolbar ? 1 : 0);
+        Grid.SetColumn(BrowseOptions, stackedToolbar ? 0 : 1);
+        Grid.SetColumnSpan(BrowseOptions, stackedToolbar ? 2 : 1);
+        BrowseOptions.HorizontalAlignment = stackedToolbar ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        SearchBox.MinWidth = stackedToolbar ? 140 : 180;
+        SearchSyntaxButton.Visibility = _overflowSearchHelpers ? Visibility.Collapsed : Visibility.Visible;
+        MicrophoneButton.Visibility = _overflowSearchHelpers && !_isListening ? Visibility.Collapsed : Visibility.Visible;
+        QuickRandomButton.Visibility = _overflowSecondaryActions ? Visibility.Collapsed : Visibility.Visible;
+        RandomDeckButton.Visibility = _overflowSecondaryActions ? Visibility.Collapsed : Visibility.Visible;
+        ToolbarOverflowButton.Visibility = _overflowSearchHelpers || _overflowSecondaryActions
+            ? Visibility.Visible : Visibility.Collapsed;
         var focusRegion = headerCollapsed ? GetHeaderFocusRegion() : HeaderFocusRegion.None;
         bool hideCategoryBar = sets || (headerCollapsed && !KeepCategoryBarVisibleWhileCollapsed(focusRegion));
         CategoryBar.Visibility = hideCategoryBar ? Visibility.Collapsed : Visibility.Visible;
@@ -684,7 +726,8 @@ public sealed partial class MainPage
             ? Visibility.Visible : Visibility.Collapsed;
         ApplyHeaderButtonChrome(headerCollapsed, small);
         UpdateCaptionLayout();
-        BrowseOptions.Spacing = small ? 3 : 6;
+        BrowseOptions.Spacing = small || _compactFilterButton ? 4 : 6;
+        AgeRatingButton.Padding = _compactFilterButton ? new Thickness(7, 0, 7, 0) : new Thickness(8, 0, 8, 0);
         MissingCharacterToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
         UnclassifiedOnlyToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
         WorkshopFavoritesToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
@@ -704,6 +747,52 @@ public sealed partial class MainPage
         RefreshPinnedSavedViews();
         UpdateBatchToolbarLayout(width);
         UpdateCoverTimer();
+    }
+
+    private void ToolbarOverflowFlyout_Opening(object sender, object e)
+    {
+        ToolbarOverflowFlyout.Items.Clear();
+        if (_overflowSearchHelpers)
+        {
+            var syntaxItem = new MenuFlyoutItem
+            {
+                Text = UiText.Get("搜索语法说明"),
+                Icon = new FontIcon { Glyph = "\uE897" }
+            };
+            syntaxItem.Click += (_, _) => SearchSyntaxButton_Click(ToolbarOverflowButton, new RoutedEventArgs());
+            ToolbarOverflowFlyout.Items.Add(syntaxItem);
+
+            var voiceItem = new MenuFlyoutItem
+            {
+                Text = _isListening ? UiText.Get("停止语音搜索") : UiText.Get("语音搜索"),
+                Icon = new SymbolIcon(Symbol.Microphone)
+            };
+            voiceItem.Click += (_, _) => MicrophoneButton_Click(MicrophoneButton, new RoutedEventArgs());
+            ToolbarOverflowFlyout.Items.Add(voiceItem);
+        }
+        if (_overflowSecondaryActions)
+        {
+            if (ToolbarOverflowFlyout.Items.Count > 0)
+                ToolbarOverflowFlyout.Items.Add(new MenuFlyoutSeparator());
+
+            var randomItem = new MenuFlyoutItem
+            {
+                Text = UiText.Get("随机换一张壁纸"),
+                Icon = new FontIcon { Glyph = "\uE8B1" },
+                IsEnabled = QuickRandomButton.IsEnabled
+            };
+            randomItem.Click += (_, _) => QuickRandomButton_Click(QuickRandomButton, new RoutedEventArgs());
+            ToolbarOverflowFlyout.Items.Add(randomItem);
+
+            var deckItem = new MenuFlyoutItem
+            {
+                Text = UiText.Get("随机抽选"),
+                Icon = new FontIcon { Glyph = "\uE8A9" },
+                IsEnabled = RandomDeckButton.IsEnabled
+            };
+            deckItem.Click += (_, _) => RandomDeckButton_Click(RandomDeckButton, new RoutedEventArgs());
+            ToolbarOverflowFlyout.Items.Add(deckItem);
+        }
     }
 
     private int _directCount;

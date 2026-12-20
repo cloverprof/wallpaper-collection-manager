@@ -36,8 +36,13 @@ internal sealed class WallpaperConfigWindow : Window
     private readonly Border _panelHost;
     private readonly Border _collapsedPill;
     private readonly TextBlock _pillTitleText;
+    private readonly SolidColorBrush _pillForegroundBrush = new(Colors.White);
+    private readonly SolidColorBrush _expandedBorderBrush = new(Color.FromArgb(62, 255, 255, 255));
+    private readonly SolidColorBrush _pillBackgroundBrush = new(Color.FromArgb(148, 16, 20, 30));
+    private readonly SolidColorBrush _pillBorderBrush = new(Color.FromArgb(90, 255, 255, 255));
     private readonly DispatcherTimer _hoverTimer;
     private DispatcherTimer? _opacitySaveTimer;
+    private SystemBackdrop? _backdrop;
 
     private WallpaperConfigPanel? _attachedPanel;
     private double _opacity = 0.78;
@@ -56,13 +61,6 @@ internal sealed class WallpaperConfigWindow : Window
     {
         _store = store;
         Title = UiText.Get("WallArchivist · 壁纸配置");
-
-        // Transparent acrylic backdrop combined with WS_EX_LAYERED whole-window opacity
-        try { SystemBackdrop = new DesktopAcrylicBackdrop(); }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException)
-        {
-            SystemBackdrop = new GlassUnderlay();
-        }
 
         _hwnd = WindowNative.GetWindowHandle(this);
         _presenter = OverlappedPresenter.Create();
@@ -84,8 +82,8 @@ internal sealed class WallpaperConfigWindow : Window
         {
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(62, 255, 255, 255)),
-            Background = new SolidColorBrush(Color.FromArgb(148, 16, 20, 30)),
+            BorderBrush = _expandedBorderBrush,
+            Background = new SolidColorBrush(Colors.Transparent),
             Child = _panelHost
         };
 
@@ -99,7 +97,7 @@ internal sealed class WallpaperConfigWindow : Window
         {
             Glyph = "\uE9E9",
             FontSize = 13,
-            Foreground = new SolidColorBrush(Colors.White),
+            Foreground = _pillForegroundBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
         pillStack.Children.Add(pillIcon);
@@ -109,7 +107,7 @@ internal sealed class WallpaperConfigWindow : Window
             Text = UiText.Get("壁纸配置"),
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Colors.White),
+            Foreground = _pillForegroundBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -121,7 +119,7 @@ internal sealed class WallpaperConfigWindow : Window
             Glyph = "\uE740",
             FontSize = 11,
             Opacity = 0.78,
-            Foreground = new SolidColorBrush(Colors.White),
+            Foreground = _pillForegroundBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(expandGlyph, 2);
@@ -131,8 +129,8 @@ internal sealed class WallpaperConfigWindow : Window
         {
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
-            Background = new SolidColorBrush(Color.FromArgb(145, 16, 20, 30)),
+            BorderBrush = _pillBorderBrush,
+            Background = _pillBackgroundBrush,
             Visibility = Visibility.Collapsed,
             Child = pillStack
         };
@@ -263,24 +261,28 @@ internal sealed class WallpaperConfigWindow : Window
 
     private void ApplyThemeSurface()
     {
+        WindowMaterialHelper.Sync(this, _root, ref _backdrop);
         var theme = ThemeService.Active;
         bool light = theme.Mode == ElementTheme.Light;
-        _root.RequestedTheme = theme.Mode;
+        bool translucent = theme.Finish != WindowFinish.Solid && theme.Translucent;
+        var canvas = theme.CanvasColor;
         if (light)
         {
-            _expandedFrame.Background = new SolidColorBrush(Color.FromArgb(165, 246, 248, 252));
-            _expandedFrame.BorderBrush = new SolidColorBrush(Color.FromArgb(72, 20, 30, 50));
-            _collapsedPill.Background = new SolidColorBrush(Color.FromArgb(170, 240, 244, 250));
-            _collapsedPill.BorderBrush = new SolidColorBrush(Color.FromArgb(90, 20, 30, 50));
-            _pillTitleText.Foreground = new SolidColorBrush(Color.FromArgb(255, 20, 26, 36));
+            _expandedBorderBrush.Color = Color.FromArgb(72, 20, 30, 50);
+            _pillBackgroundBrush.Color = translucent
+                ? Color.FromArgb(196, 240, 244, 250)
+                : Color.FromArgb(255, canvas.R, canvas.G, canvas.B);
+            _pillBorderBrush.Color = Color.FromArgb(90, 20, 30, 50);
+            _pillForegroundBrush.Color = Color.FromArgb(255, 20, 26, 36);
         }
         else
         {
-            _expandedFrame.Background = new SolidColorBrush(Color.FromArgb(148, 16, 20, 30));
-            _expandedFrame.BorderBrush = new SolidColorBrush(Color.FromArgb(62, 255, 255, 255));
-            _collapsedPill.Background = new SolidColorBrush(Color.FromArgb(148, 16, 20, 30));
-            _collapsedPill.BorderBrush = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255));
-            _pillTitleText.Foreground = new SolidColorBrush(Colors.White);
+            _expandedBorderBrush.Color = Color.FromArgb(62, 255, 255, 255);
+            _pillBackgroundBrush.Color = translucent
+                ? Color.FromArgb(186, 16, 20, 30)
+                : Color.FromArgb(255, canvas.R, canvas.G, canvas.B);
+            _pillBorderBrush.Color = Color.FromArgb(90, 255, 255, 255);
+            _pillForegroundBrush.Color = Colors.White;
         }
     }
 

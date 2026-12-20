@@ -931,8 +931,20 @@ namespace WallArchivist.Views
             UpdateToolbarLayout();
         }
 
-        private string SearchPlaceholder() => CategoryBar.ActualWidth is > 0 and < 480
-            ? UiText.Get("搜索壁纸") : UiText.Get("搜索壁纸名称或标签");
+        private void SearchBox_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (e.PreviousSize.Width == e.NewSize.Width || _isListening) return;
+            SearchBox.PlaceholderText = SearchPlaceholder();
+        }
+
+        private string SearchPlaceholder()
+        {
+            double width = SearchBox.ActualWidth;
+            if (width <= 0) width = Math.Max(0, Workspace.ActualWidth - 260);
+            return width < (UiText.IsEnglish ? 220 : 200)
+                ? UiText.Get("搜索壁纸")
+                : UiText.Get("搜索壁纸名称或标签");
+        }
 
         private static void SetCompactCommand(Control button, TextBlock label, bool compact)
         {

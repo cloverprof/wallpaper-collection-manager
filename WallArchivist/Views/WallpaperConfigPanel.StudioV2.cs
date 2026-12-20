@@ -102,7 +102,7 @@ internal sealed partial class WallpaperConfigPanel
         _studioCardBorderBrush.Color = light ? Color.FromArgb(42, 15, 23, 42) : Color.FromArgb(34, 255, 255, 255);
         _studioChipBgBrush.Color = light ? Color.FromArgb(95, 226, 232, 240) : Color.FromArgb(34, 255, 255, 255);
         _studioTagBgBrush.Color = light ? Color.FromArgb(140, 226, 232, 240) : Color.FromArgb(46, 255, 255, 255);
-        _studioMutedFgBrush.Color = light ? Color.FromArgb(190, 51, 65, 85) : Color.FromArgb(190, 226, 232, 240);
+        _studioMutedFgBrush.Color = light ? Color.FromArgb(220, 41, 55, 75) : Color.FromArgb(225, 226, 232, 240);
         _studioAccentTintBrush.Color = Color.FromArgb(light ? (byte)34 : (byte)48, accent.R, accent.G, accent.B);
         _studioAccentBorderBrush.Color = Color.FromArgb(light ? (byte)130 : (byte)145, accent.R, accent.G, accent.B);
 
@@ -214,8 +214,8 @@ internal sealed partial class WallpaperConfigPanel
 
         _framingMonitorBadgeText = new TextBlock
         {
-            FontSize = 10.5,
-            Opacity = 0.85,
+            FontSize = 12,
+            Opacity = 0.88,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -223,7 +223,7 @@ internal sealed partial class WallpaperConfigPanel
 
         _framingWallpaperBadgeText = new TextBlock
         {
-            FontSize = 10.5,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = _studioMutedFgBrush,
             VerticalAlignment = VerticalAlignment.Center
@@ -232,7 +232,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             Background = _studioTagBgBrush,
             CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(6, 1, 6, 1),
+            Padding = new Thickness(6, 2, 6, 2),
             Child = _framingWallpaperBadgeText
         };
         SetColumn(wpBadge, 1);
@@ -244,12 +244,14 @@ internal sealed partial class WallpaperConfigPanel
         _framingCanvas.FramingChanged += OnCanvasFramingChanged;
         root.Children.Add(_framingCanvas);
 
-        // 5 One-Click Smart Fit Buttons (compact wrapped grid)
-        var smartFitGrid = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
+        // 5 One-Click Smart Fit Buttons: 3 equal columns on row 1, 2 equal (50%/50%) columns on row 2
+        var smartFitHost = new StackPanel { Spacing = 4 };
+        var smartFitRow1 = new Grid { ColumnSpacing = 4 };
         for (int c = 0; c < 3; c++)
-            smartFitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        smartFitGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        smartFitGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            smartFitRow1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var smartFitRow2 = new Grid { ColumnSpacing = 4 };
+        for (int c = 0; c < 2; c++)
+            smartFitRow2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var fillBtn = MakeSmartFitButton("\uE740", UiText.Get("满屏居中"), SmartFitMode.FillCenter);
         var topBtn = MakeSmartFitButton("\uE74A", UiText.Get("贴顶"), SmartFitMode.FillTop);
@@ -263,12 +265,14 @@ internal sealed partial class WallpaperConfigPanel
         ToolTipService.SetToolTip(taskbarBtn, UiText.Get("避开真实任务栏区域，内容不被遮挡"));
         ToolTipService.SetToolTip(faceBtn, UiText.Get("使用本地 ONNX 模型识别人脸并置于视觉黄金区域"));
 
-        SetColumn(fillBtn, 0); SetRow(fillBtn, 0); smartFitGrid.Children.Add(fillBtn);
-        SetColumn(topBtn, 1); SetRow(topBtn, 0); smartFitGrid.Children.Add(topBtn);
-        SetColumn(bottomBtn, 2); SetRow(bottomBtn, 0); smartFitGrid.Children.Add(bottomBtn);
-        SetColumn(taskbarBtn, 0); SetRow(taskbarBtn, 1); smartFitGrid.Children.Add(taskbarBtn);
-        SetColumn(faceBtn, 1); SetRow(faceBtn, 1); SetColumnSpan(faceBtn, 2); smartFitGrid.Children.Add(faceBtn);
-        root.Children.Add(smartFitGrid);
+        SetColumn(fillBtn, 0); smartFitRow1.Children.Add(fillBtn);
+        SetColumn(topBtn, 1); smartFitRow1.Children.Add(topBtn);
+        SetColumn(bottomBtn, 2); smartFitRow1.Children.Add(bottomBtn);
+        SetColumn(taskbarBtn, 0); smartFitRow2.Children.Add(taskbarBtn);
+        SetColumn(faceBtn, 1); smartFitRow2.Children.Add(faceBtn);
+        smartFitHost.Children.Add(smartFitRow1);
+        smartFitHost.Children.Add(smartFitRow2);
+        root.Children.Add(smartFitHost);
 
         // Smooth Zoom slider + flip toggle
         var zoomCard = new Border
@@ -286,7 +290,7 @@ internal sealed partial class WallpaperConfigPanel
 
         _framingReadoutText = new TextBlock
         {
-            FontSize = 11,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
@@ -295,9 +299,9 @@ internal sealed partial class WallpaperConfigPanel
 
         _framingFlipToggle = new ToggleButton
         {
-            Height = 22,
-            Padding = new Thickness(6, 0, 6, 0),
-            FontSize = 10.5,
+            Height = 26,
+            Padding = new Thickness(7, 0, 7, 0),
+            FontSize = 12,
             CornerRadius = new CornerRadius(4),
             Content = UiText.Get("镜像")
         };
@@ -342,8 +346,8 @@ internal sealed partial class WallpaperConfigPanel
         nudgeRow.Children.Add(new TextBlock
         {
             Text = UiText.Get("微调"),
-            FontSize = 11,
-            Opacity = 0.78,
+            FontSize = 12,
+            Opacity = 0.85,
             VerticalAlignment = VerticalAlignment.Center
         });
 
@@ -363,10 +367,10 @@ internal sealed partial class WallpaperConfigPanel
 
         _framingStepToggle = new ToggleButton
         {
-            Height = 24,
-            MinWidth = 44,
+            Height = 26,
+            MinWidth = 48,
             Padding = new Thickness(6, 0, 6, 0),
-            FontSize = 10.5,
+            FontSize = 12,
             CornerRadius = new CornerRadius(5),
             Content = "0.5%",
             IsChecked = _framingMicroStep
@@ -398,19 +402,25 @@ internal sealed partial class WallpaperConfigPanel
 
     private Button MakeSmartFitButton(string glyph, string label, SmartFitMode mode)
     {
-        var row = new StackPanel
+        var row = new Grid { ColumnSpacing = 4, HorizontalAlignment = HorizontalAlignment.Center };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var icon = new FontIcon { Glyph = glyph, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var text = new TextBlock
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 4,
-            HorizontalAlignment = HorizontalAlignment.Center
+            Text = label,
+            FontSize = 12,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
         };
-        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 11 });
-        row.Children.Add(new TextBlock { Text = label, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
+        SetColumn(text, 1);
+        row.Children.Add(icon);
+        row.Children.Add(text);
 
         var btn = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Height = 28,
+            Height = 30,
             Padding = new Thickness(6, 0, 6, 0),
             CornerRadius = new CornerRadius(6),
             Content = row
@@ -614,6 +624,7 @@ internal sealed partial class WallpaperConfigPanel
             _framingMonitorBadgeText.Text = string.IsNullOrEmpty(tbLabel)
                 ? $"{FormatAspectShort(_activeMonitorGeom.AspectRatio)} · {_activeMonitorGeom.MonitorWidth}×{_activeMonitorGeom.MonitorHeight}"
                 : $"{FormatAspectShort(_activeMonitorGeom.AspectRatio)} · {_activeMonitorGeom.MonitorWidth}×{_activeMonitorGeom.MonitorHeight} · {tbLabel}";
+            ToolTipService.SetToolTip(_framingMonitorBadgeText, _framingMonitorBadgeText.Text);
         }
         if (_framingWallpaperBadgeText is not null)
         {
@@ -691,7 +702,7 @@ internal sealed partial class WallpaperConfigPanel
         recipeHeader.Children.Add(new TextBlock
         {
             Text = UiText.Get("自定义滤镜"),
-            FontSize = 11.5,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
         });
@@ -699,9 +710,9 @@ internal sealed partial class WallpaperConfigPanel
         var importRecipeBtn = new Button
         {
             Content = UiText.Get("导入"),
-            Height = 24,
+            Height = 26,
             Padding = new Thickness(8, 0, 8, 0),
-            FontSize = 11,
+            FontSize = 12,
             CornerRadius = new CornerRadius(5)
         };
         importRecipeBtn.Click += async (_, _) => await OpenImportFilterRecipeDialogAsync();
@@ -711,9 +722,9 @@ internal sealed partial class WallpaperConfigPanel
         var saveRecipeBtn = new Button
         {
             Content = UiText.Get("保存为自定义滤镜…"),
-            Height = 24,
+            Height = 26,
             Padding = new Thickness(8, 0, 8, 0),
-            FontSize = 11,
+            FontSize = 12,
             CornerRadius = new CornerRadius(5)
         };
         saveRecipeBtn.Click += async (_, _) => await OpenSaveFilterRecipeDialogAsync();
@@ -739,8 +750,8 @@ internal sealed partial class WallpaperConfigPanel
         _recipeEmptyText = new TextBlock
         {
             Text = UiText.Get("暂无自定义滤镜，调整参数后可保存以便复用。"),
-            FontSize = 11,
-            Opacity = 0.68,
+            FontSize = 12,
+            Opacity = 0.80,
             TextWrapping = TextWrapping.Wrap
         };
         root.Children.Add(_recipeEmptyText);
@@ -763,7 +774,7 @@ internal sealed partial class WallpaperConfigPanel
         moodTop.Children.Add(new TextBlock
         {
             Text = UiText.Get("暗部氛围"),
-            FontSize = 11.5,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
         });
@@ -789,8 +800,8 @@ internal sealed partial class WallpaperConfigPanel
         _shadowMoodValueText = new TextBlock
         {
             Text = UiText.Get("均衡"),
-            FontSize = 11,
-            Opacity = 0.85,
+            FontSize = 12,
+            Opacity = 0.88,
             VerticalAlignment = VerticalAlignment.Center
         };
         SetColumn(_shadowMoodValueText, 2);
@@ -817,8 +828,8 @@ internal sealed partial class WallpaperConfigPanel
         var moodLegend = new Grid();
         moodLegend.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         moodLegend.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        moodLegend.Children.Add(new TextBlock { Text = UiText.Get("深邃压暗"), FontSize = 10, Opacity = 0.6 });
-        var airyText = new TextBlock { Text = UiText.Get("通透提亮"), FontSize = 10, Opacity = 0.6 };
+        moodLegend.Children.Add(new TextBlock { Text = UiText.Get("深邃压暗"), FontSize = 12, Opacity = 0.88 });
+        var airyText = new TextBlock { Text = UiText.Get("通透提亮"), FontSize = 12, Opacity = 0.88 };
         SetColumn(airyText, 1);
         moodLegend.Children.Add(airyText);
         moodStack.Children.Add(moodLegend);
@@ -946,8 +957,8 @@ internal sealed partial class WallpaperConfigPanel
 
         _activeLutDesc = new TextBlock
         {
-            FontSize = 10.5,
-            Opacity = 0.78,
+            FontSize = 12,
+            Opacity = 0.85,
             TextWrapping = TextWrapping.Wrap
         };
         summaryText.Children.Add(_activeLutDesc);
@@ -956,9 +967,9 @@ internal sealed partial class WallpaperConfigPanel
 
         _lutBrowserToggle = new ToggleButton
         {
-            Height = 26,
+            Height = 28,
             Padding = new Thickness(8, 0, 8, 0),
-            FontSize = 11,
+            FontSize = 12,
             CornerRadius = new CornerRadius(5),
             VerticalAlignment = VerticalAlignment.Center,
             Content = UiText.Get("浏览 25 款")
@@ -982,8 +993,8 @@ internal sealed partial class WallpaperConfigPanel
         _lutSearchBox = new TextBox
         {
             PlaceholderText = UiText.Get("搜索滤镜名称、氛围或标签…"),
-            Height = 28,
-            FontSize = 11.5,
+            Height = 30,
+            FontSize = 12,
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(8, 3, 8, 3)
         };
@@ -998,9 +1009,9 @@ internal sealed partial class WallpaperConfigPanel
             var chip = new ToggleButton
             {
                 Content = label,
-                Height = 24,
+                Height = 26,
                 Padding = new Thickness(8, 0, 8, 0),
-                FontSize = 10.5,
+                FontSize = 12,
                 CornerRadius = new CornerRadius(12),
                 IsChecked = cat == _selectedLutCategory
             };
@@ -1091,8 +1102,8 @@ internal sealed partial class WallpaperConfigPanel
             {
                 Background = _studioTagBgBrush,
                 CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(4, 0, 4, 0),
-                Child = new TextBlock { Text = tag, FontSize = 9.5, Opacity = 0.88 }
+                Padding = new Thickness(5, 1, 5, 1),
+                Child = new TextBlock { Text = tag, FontSize = 11.5, Opacity = 0.90 }
             });
         }
     }
@@ -1109,8 +1120,8 @@ internal sealed partial class WallpaperConfigPanel
             _lutListHost.Children.Add(new TextBlock
             {
                 Text = UiText.Get("没有匹配的滤镜，试试其他关键词或分类。"),
-                FontSize = 11,
-                Opacity = 0.7,
+                FontSize = 12,
+                Opacity = 0.82,
                 Margin = new Thickness(4, 8, 4, 8)
             });
             return;
@@ -1140,7 +1151,7 @@ internal sealed partial class WallpaperConfigPanel
             head.Children.Add(new TextBlock
             {
                 Text = desc.GetDisplayName(),
-                FontSize = 11.5,
+                FontSize = 12,
                 FontWeight = isSelected ? FontWeights.Bold : FontWeights.SemiBold
             });
             foreach (string tag in desc.GetTags())
@@ -1149,16 +1160,16 @@ internal sealed partial class WallpaperConfigPanel
                 {
                     Background = _studioTagBgBrush,
                     CornerRadius = new CornerRadius(3),
-                    Padding = new Thickness(4, 0, 4, 0),
-                    Child = new TextBlock { Text = tag, FontSize = 9.5, Opacity = 0.85 }
+                    Padding = new Thickness(5, 1, 5, 1),
+                    Child = new TextBlock { Text = tag, FontSize = 11.5, Opacity = 0.90 }
                 });
             }
             textCol.Children.Add(head);
             textCol.Children.Add(new TextBlock
             {
                 Text = desc.GetDescription(),
-                FontSize = 10.5,
-                Opacity = 0.76,
+                FontSize = 12,
+                Opacity = 0.85,
                 TextWrapping = TextWrapping.Wrap
             });
             SetColumn(textCol, 1);
@@ -1222,7 +1233,7 @@ internal sealed partial class WallpaperConfigPanel
             chipContent.Children.Add(new TextBlock
             {
                 Text = recipe.Name,
-                FontSize = 11,
+                FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center
             });
 
@@ -1250,9 +1261,9 @@ internal sealed partial class WallpaperConfigPanel
 
             var chipBtn = new Button
             {
-                Height = 26,
-                Padding = new Thickness(8, 0, 8, 0),
-                CornerRadius = new CornerRadius(13),
+                Height = 28,
+                Padding = new Thickness(9, 0, 9, 0),
+                CornerRadius = new CornerRadius(14),
                 Background = _studioChipBgBrush,
                 BorderBrush = _studioCardBorderBrush,
                 BorderThickness = new Thickness(1),
@@ -1385,11 +1396,11 @@ internal sealed partial class WallpaperConfigPanel
             Height = 140,
             MinWidth = 340,
             FontFamily = new FontFamily("Consolas"),
-            FontSize = 11.5
+            FontSize = 12
         };
-        var feedback = new TextBlock { FontSize = 11, Opacity = 0.85, Visibility = Visibility.Collapsed };
+        var feedback = new TextBlock { FontSize = 12, Opacity = 0.85, Visibility = Visibility.Collapsed };
         var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var copyB64 = new Button { Content = UiText.Get("复制 Base64"), Height = 28, FontSize = 11.5 };
+        var copyB64 = new Button { Content = UiText.Get("复制 Base64"), Height = 28, FontSize = 12 };
         copyB64.Click += (_, _) =>
         {
             editor.Text = b64;
@@ -1397,7 +1408,7 @@ internal sealed partial class WallpaperConfigPanel
             feedback.Text = UiText.Get("已复制 Base64 分享字符串");
             feedback.Visibility = Visibility.Visible;
         };
-        var copyJson = new Button { Content = UiText.Get("复制 JSON"), Height = 28, FontSize = 11.5 };
+        var copyJson = new Button { Content = UiText.Get("复制 JSON"), Height = 28, FontSize = 12 };
         copyJson.Click += (_, _) =>
         {
             editor.Text = json;
@@ -1434,7 +1445,7 @@ internal sealed partial class WallpaperConfigPanel
             Height = 140,
             MinWidth = 340,
             FontFamily = new FontFamily("Consolas"),
-            FontSize = 11.5
+            FontSize = 12
         };
         var dialog = new ContentDialog
         {

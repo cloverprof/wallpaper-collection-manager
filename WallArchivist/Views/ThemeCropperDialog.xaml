@@ -10,9 +10,8 @@
 
     <Grid x:Name="Root">
         <Grid.Resources>
-            <Style x:Key="MockNav" TargetType="StackPanel">
-                <Setter Property="Orientation" Value="Horizontal" />
-                <Setter Property="Spacing" Value="12" />
+            <Style x:Key="MockNav" TargetType="Grid">
+                <Setter Property="ColumnSpacing" Value="12" />
                 <Setter Property="Height" Value="38" />
                 <Setter Property="Padding" Value="12,0" />
             </Style>
@@ -48,14 +47,18 @@
         </Grid.RowDefinitions>
 
         <!-- Custom title bar (drag region). Caption buttons sit in the right inset. -->
-        <Grid x:Name="TitleBarArea" Height="44" Padding="20,0,150,0" Background="Transparent">
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE7A8;" FontSize="16" Foreground="{StaticResource PrimaryBrush}" />
-                <TextBlock x:Name="TitleText" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
-                           Foreground="{StaticResource TextPrimaryBrush}" />
-                <TextBlock x:Name="SourceText" FontSize="12" VerticalAlignment="Center" Margin="6,1,0,0"
-                           Foreground="{StaticResource TextSecondaryBrush}" />
-            </StackPanel>
+        <Grid x:Name="TitleBarArea" Height="44" Padding="20,0,150,0" ColumnSpacing="10" Background="Transparent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <FontIcon Glyph="&#xE7A8;" FontSize="16" VerticalAlignment="Center" Foreground="{StaticResource PrimaryBrush}" />
+            <TextBlock x:Name="TitleText" Grid.Column="1" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
+                       Foreground="{StaticResource TextPrimaryBrush}" />
+            <TextBlock x:Name="SourceText" Grid.Column="2" FontSize="12" VerticalAlignment="Center" Margin="2,1,0,0"
+                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1"
+                       Foreground="{StaticResource TextSecondaryBrush}" />
         </Grid>
 
         <!-- Target switcher + gesture hint -->
@@ -124,48 +127,84 @@
                                         <Border.Background>
                                             <SolidColorBrush Color="{StaticResource SystemAccentColor}" Opacity=".22" />
                                         </Border.Background>
-                                        <StackPanel Style="{StaticResource MockNav}">
+                                        <Grid Style="{StaticResource MockNav}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="16" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
                                             <FontIcon Glyph="&#xE8B7;" Style="{StaticResource MockGlyph}" />
-                                            <TextBlock Text="{StaticResource Text_Folders}" Style="{StaticResource MockLabel}" />
-                                        </StackPanel>
+                                            <TextBlock Grid.Column="1" Text="{StaticResource Text_Folders}" Style="{StaticResource MockLabel}" />
+                                        </Grid>
                                     </Border>
-                                    <StackPanel Style="{StaticResource MockNav}">
+                                    <Grid Style="{StaticResource MockNav}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE91B;" Style="{StaticResource MockGlyph}" />
-                                        <TextBlock Text="{StaticResource Text_AllWallpapers}" Style="{StaticResource MockLabel}" />
-                                    </StackPanel>
-                                    <StackPanel Style="{StaticResource MockNav}">
+                                        <TextBlock Grid.Column="1" Text="{StaticResource Text_AllWallpapers}" Style="{StaticResource MockLabel}" />
+                                    </Grid>
+                                    <Grid Style="{StaticResource MockNav}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE8B9;" Style="{StaticResource MockGlyph}" />
-                                        <TextBlock Text="{StaticResource Text_WallpaperSets}" Style="{StaticResource MockLabel}" />
-                                    </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{StaticResource Text_WallpaperSets}" Style="{StaticResource MockLabel}" />
+                                    </Grid>
                                     <TextBlock Text="{StaticResource Text_Workshop}" Style="{StaticResource MockSection}" />
-                                    <StackPanel Style="{StaticResource MockNav}">
+                                    <Grid Style="{StaticResource MockNav}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE710;" Style="{StaticResource MockGlyph}" />
-                                        <TextBlock Text="{StaticResource Text_SubscribeFromWorkshop}" Style="{StaticResource MockLabel}" />
-                                    </StackPanel>
-                                    <StackPanel Style="{StaticResource MockNav}">
+                                        <TextBlock Grid.Column="1" Text="{StaticResource Text_SubscribeFromWorkshop}" Style="{StaticResource MockLabel}" />
+                                    </Grid>
+                                    <Grid Style="{StaticResource MockNav}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE72C;" Style="{StaticResource MockGlyph}" />
-                                        <TextBlock Text="{StaticResource Text_CheckSubscriptions}" Style="{StaticResource MockLabel}" />
-                                    </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{StaticResource Text_CheckSubscriptions}" Style="{StaticResource MockLabel}" />
+                                    </Grid>
                                     <TextBlock Text="{StaticResource Text_Organize}" Style="{StaticResource MockSection}" />
-                                    <StackPanel Style="{StaticResource MockNav}">
+                                    <Grid Style="{StaticResource MockNav}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE8AC;" Style="{StaticResource MockGlyph}" />
-                                        <TextBlock Text="{StaticResource Text_BatchRename}" Style="{StaticResource MockLabel}" />
-                                    </StackPanel>
-                                    <StackPanel Style="{StaticResource MockNav}">
+                                        <TextBlock Grid.Column="1" Text="{StaticResource Text_BatchRename}" Style="{StaticResource MockLabel}" />
+                                    </Grid>
+                                    <Grid Style="{StaticResource MockNav}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE768;" Style="{StaticResource MockGlyph}" />
-                                        <TextBlock Text="{StaticResource Text_Playlists}" Style="{StaticResource MockLabel}" />
-                                    </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{StaticResource Text_Playlists}" Style="{StaticResource MockLabel}" />
+                                    </Grid>
                                 </StackPanel>
                                 <StackPanel Grid.Row="2" Spacing="2" Margin="0,6,0,12">
                                     <Border Height="1" Background="{StaticResource BorderBrush}" Margin="8,0,8,6" />
-                                    <StackPanel Style="{StaticResource MockNav}">
+                                    <Grid Style="{StaticResource MockNav}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE8A7;" Style="{StaticResource MockGlyph}" />
-                                        <TextBlock Text="{StaticResource Text_Engine}" Style="{StaticResource MockLabel}" />
-                                    </StackPanel>
-                                    <StackPanel Style="{StaticResource MockNav}">
+                                        <TextBlock Grid.Column="1" Text="{StaticResource Text_Engine}" Style="{StaticResource MockLabel}" />
+                                    </Grid>
+                                    <Grid Style="{StaticResource MockNav}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE713;" Style="{StaticResource MockGlyph}" />
-                                        <TextBlock Text="{StaticResource Text_Settings}" Style="{StaticResource MockLabel}" />
-                                    </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{StaticResource Text_Settings}" Style="{StaticResource MockLabel}" />
+                                    </Grid>
                                 </StackPanel>
                             </Grid>
                         </Grid>
@@ -217,8 +256,8 @@
                         <Border x:Name="AutoChip" HorizontalAlignment="Left" CornerRadius="9" Padding="9,3"
                                 Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon x:Name="AutoChipGlyph" Glyph="&#xE945;" FontSize="11" Foreground="{StaticResource PrimaryBrush}" />
-                                <TextBlock x:Name="AutoChipText" FontSize="11" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <FontIcon x:Name="AutoChipGlyph" Glyph="&#xE945;" FontSize="11.5" Foreground="{StaticResource PrimaryBrush}" />
+                                <TextBlock x:Name="AutoChipText" FontSize="11.5" Foreground="{StaticResource TextPrimaryBrush}" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -272,7 +311,7 @@
                                   HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-4,-4" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                         </Grid>
                         <Border x:Name="SizeBadge" CornerRadius="7" Padding="8,3" Background="#D9101722" IsHitTestVisible="False">
-                            <TextBlock x:Name="SizeBadgeText" FontSize="11" Foreground="White" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" />
+                            <TextBlock x:Name="SizeBadgeText" FontSize="12" FontWeight="SemiBold" Foreground="White" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" />
                         </Border>
                     </Canvas>
                 </local:CropStageGrid>

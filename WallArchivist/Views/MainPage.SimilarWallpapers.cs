@@ -407,7 +407,7 @@ public sealed partial class MainPage
         "scene" => UiText.Get("场景"),
         "video" => UiText.Get("视频"),
         "web" => UiText.Get("网页"),
-        "application" => UiText.Get("应用"),
+        "application" => UiText.Get("应用程序"),
         "preset" => UiText.Get("预设"),
         "image" => UiText.Get("图片"),
         _ => ""

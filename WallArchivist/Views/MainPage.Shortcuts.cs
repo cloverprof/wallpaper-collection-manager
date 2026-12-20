@@ -21,7 +21,7 @@ public sealed partial class MainPage
         if (sender is not FrameworkElement anchor) return;
 
         var flyout = new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
-        var root = new StackPanel { Width = 344, Spacing = 10, Padding = new Thickness(2) };
+        var root = new StackPanel { Width = UiText.IsEnglish ? 420 : 356, Spacing = 10, Padding = new Thickness(2) };
 
         var header = new StackPanel { Spacing = 3 };
         header.Children.Add(new TextBlock
@@ -34,7 +34,7 @@ public sealed partial class MainPage
         header.Children.Add(new TextBlock
         {
             Text = UiText.Get("点击标签快速插入或移除，支持多词空格 AND 与 -排除词。"),
-            FontSize = 11.5,
+            FontSize = 12,
             Foreground = ThemeService.Brush("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap
         });
@@ -61,7 +61,7 @@ public sealed partial class MainPage
             section.Children.Add(new TextBlock
             {
                 Text = UiText.Get(title),
-                FontSize = 11.5,
+                FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeService.Brush("TextSecondaryBrush")
             });
@@ -79,18 +79,21 @@ public sealed partial class MainPage
                     var codeText = new TextBlock
                     {
                         Text = token,
-                        FontSize = 11.5,
+                        FontSize = 12,
                         FontWeight = FontWeights.SemiBold,
                         FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI")
                     };
                     var descText = new TextBlock
                     {
                         Text = UiText.Get(desc),
-                        FontSize = 11,
+                        FontSize = 12,
                         Foreground = ThemeService.Brush("TextSecondaryBrush"),
                         TextTrimming = TextTrimming.CharacterEllipsis
                     };
-                    var stack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                    var stack = new Grid { ColumnSpacing = 6 };
+                    stack.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    stack.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    Grid.SetColumn(descText, 1);
                     stack.Children.Add(codeText);
                     stack.Children.Add(descText);
 
@@ -148,28 +151,50 @@ public sealed partial class MainPage
             ("-web", "排除网页")
         ]);
 
+        bool en = UiText.IsEnglish;
         AddSection("视觉色调与氛围",
-        [
-            ("色调:蓝", "蓝调 / 青蓝"),
-            ("色调:黑白", "黑白单色"),
-            ("明暗:深色", "深色护眼"),
-            ("繁简:极简", "留白极简"),
-            ("繁简:华丽", "华丽繁复"),
-            ("氛围:忧郁", "忧郁静谧"),
-            ("场面:宏大", "宏大史诗"),
-            ("风格:厚涂", "厚涂华丽")
-        ]);
+        en
+            ? [
+                ("tone:blue", "蓝调 / 青蓝"),
+                ("tone:monochrome", "黑白单色"),
+                ("brightness:dark", "深色护眼"),
+                ("complexity:minimal", "留白极简"),
+                ("complexity:intricate", "华丽繁复"),
+                ("mood:melancholic", "忧郁静谧"),
+                ("style:epic", "宏大史诗"),
+                ("style:painterly", "厚涂华丽")
+            ]
+            : [
+                ("色调:蓝", "蓝调 / 青蓝"),
+                ("色调:黑白", "黑白单色"),
+                ("明暗:深色", "深色护眼"),
+                ("繁简:极简", "留白极简"),
+                ("繁简:华丽", "华丽繁复"),
+                ("氛围:忧郁", "忧郁静谧"),
+                ("场面:宏大", "宏大史诗"),
+                ("风格:厚涂", "厚涂华丽")
+            ]);
 
         AddSection("指定字段（点击后继续输入词）",
-        [
-            ("work:", "作品名"),
-            ("char:", "角色名"),
-            ("author:", "作者名"),
-            ("tag:", "原始标签"),
-            ("色调:", "主色调"),
-            ("氛围:", "情绪氛围"),
-            ("风格:", "场面与画风")
-        ]);
+        en
+            ? [
+                ("work:", "作品名"),
+                ("char:", "角色名"),
+                ("author:", "作者名"),
+                ("tag:", "原始标签"),
+                ("tone:", "主色调"),
+                ("mood:", "情绪氛围"),
+                ("style:", "场面与画风")
+            ]
+            : [
+                ("work:", "作品名"),
+                ("char:", "角色名"),
+                ("author:", "作者名"),
+                ("tag:", "原始标签"),
+                ("色调:", "主色调"),
+                ("氛围:", "情绪氛围"),
+                ("风格:", "场面与画风")
+            ]);
 
         var footer = new Grid { ColumnSpacing = 8, Padding = new Thickness(0, 2, 0, 0) };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -177,7 +202,7 @@ public sealed partial class MainPage
         footer.Children.Add(new TextBlock
         {
             Text = UiText.Get("也可直接粘贴工坊链接或数字 ID（如 2948102345）。"),
-            FontSize = 11,
+            FontSize = 12,
             Foreground = ThemeService.Brush("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
@@ -187,7 +212,7 @@ public sealed partial class MainPage
             var clearBtn = new Button
             {
                 Content = UiText.Get("清空"),
-                FontSize = 11.5,
+                FontSize = 12,
                 Padding = new Thickness(10, 4, 10, 4),
                 CornerRadius = new CornerRadius(6)
             };

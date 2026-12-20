@@ -65,7 +65,7 @@ internal sealed partial class WallpaperConfigPanel
 
         return new Expander
         {
-            Header = new TextBlock { Text = header, FontSize = 12.5, FontWeight = FontWeights.SemiBold },
+            Header = new TextBlock { Text = header, FontSize = 13, FontWeight = FontWeights.SemiBold },
             IsExpanded = true,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -107,7 +107,7 @@ internal sealed partial class WallpaperConfigPanel
             Margin = new Thickness(0, 4, 0, 0),
             Child = new TextBlock
             {
-                Text = def.Label, FontSize = 12, FontWeight = FontWeights.SemiBold,
+                Text = def.Label, FontSize = 13, FontWeight = FontWeights.SemiBold,
                 Opacity = 0.92, TextWrapping = TextWrapping.Wrap
             }
         }, _ => { }, null);
@@ -119,11 +119,11 @@ internal sealed partial class WallpaperConfigPanel
     {
         var stack = new StackPanel { Spacing = 4 };
         if (!string.IsNullOrWhiteSpace(def.Label))
-            stack.Children.Add(new TextBlock { Text = def.Label, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Opacity = 0.85 });
+            stack.Children.Add(new TextBlock { Text = def.Label, FontSize = 12, TextWrapping = TextWrapping.Wrap, Opacity = 0.85 });
 
         foreach (var link in def.Links)
         {
-            var btn = new HyperlinkButton { Content = link.Label, Padding = new Thickness(0, 2, 0, 2), FontSize = 11.5 };
+            var btn = new HyperlinkButton { Content = link.Label, Padding = new Thickness(0, 2, 0, 2), FontSize = 12 };
             string url = link.Url;
             btn.Click += async (_, _) =>
             {
@@ -210,7 +210,7 @@ internal sealed partial class WallpaperConfigPanel
             editBox = new TextBox
             {
                 Text = FormatNumber(startVal, def), Width = 66, MinHeight = 24, Height = 26,
-                FontSize = 11.5, Padding = new Thickness(6, 2, 6, 2),
+                FontSize = 12, Padding = new Thickness(6, 2, 6, 2),
                 CornerRadius = new CornerRadius(5), TextAlignment = TextAlignment.Right
             };
             valueDisplay = editBox;
@@ -221,7 +221,7 @@ internal sealed partial class WallpaperConfigPanel
             var readText = new TextBlock
             {
                 Text = FormatNumber(startVal, def) + (def.ValueSuffix ?? ""),
-                FontSize = 11.5, Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center
+                FontSize = 12, Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center
             };
             valueDisplay = readText;
             updateDisplay = v => readText.Text = FormatNumber(v, def) + (def.ValueSuffix ?? "");
@@ -315,7 +315,7 @@ internal sealed partial class WallpaperConfigPanel
             BorderThickness = new Thickness(1), BorderBrush = SwatchBorderBrush,
             Background = new SolidColorBrush(currentColor)
         };
-        var hexLabel = new TextBlock { Text = WallpaperColorMath.ToHex(r0, g0, b0), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+        var hexLabel = new TextBlock { Text = WallpaperColorMath.ToHex(r0, g0, b0), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         var swatchContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         swatchContent.Children.Add(swatchRect);
         swatchContent.Children.Add(hexLabel);
@@ -444,7 +444,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             Text = ReadString(initial, ReadString(def.DefaultValue, "")),
             PlaceholderText = isDirectory ? UiText.Get("未选择文件夹") : UiText.Get("未选择文件"),
-            FontSize = 11.5, Height = 30, CornerRadius = new CornerRadius(6)
+            FontSize = 12, Height = 30, CornerRadius = new CornerRadius(6)
         };
         pathBox.LostFocus += (_, _) => { if (!_suppressEvents) OnPropertyEdited(def, JsonValue.Create(pathBox.Text.Trim()), immediate: true); };
         row.Children.Add(pathBox);
@@ -452,7 +452,7 @@ internal sealed partial class WallpaperConfigPanel
         var browseBtn = new Button
         {
             Content = UiText.Get("选择"), Height = 30, Padding = new Thickness(8, 0, 8, 0),
-            FontSize = 11.5, CornerRadius = new CornerRadius(6)
+            FontSize = 12, CornerRadius = new CornerRadius(6)
         };
         browseBtn.Click += async (_, _) =>
         {
@@ -494,14 +494,14 @@ internal sealed partial class WallpaperConfigPanel
         {
             Text = FormatShortcutDisplay(ReadString(initial, "")),
             PlaceholderText = UiText.Get("未绑定程序或链接"),
-            FontSize = 11.5, Height = 30, IsReadOnly = true, CornerRadius = new CornerRadius(6)
+            FontSize = 12, Height = 30, IsReadOnly = true, CornerRadius = new CornerRadius(6)
         };
         row.Children.Add(displayBox);
 
         var pickBtn = new Button
         {
             Content = UiText.Get("绑定"), Height = 30, Padding = new Thickness(8, 0, 8, 0),
-            FontSize = 11.5, CornerRadius = new CornerRadius(6)
+            FontSize = 12, CornerRadius = new CornerRadius(6)
         };
         pickBtn.Click += async (_, _) =>
         {
@@ -602,7 +602,7 @@ internal sealed partial class WallpaperConfigPanel
         var presetsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         foreach (int pct in new[] { 35, 55, 78, 100 })
         {
-            var btn = new Button { Content = $"{pct}%", Height = 26, Padding = new Thickness(8, 0, 8, 0), FontSize = 11 };
+            var btn = new Button { Content = $"{pct}%", Height = 26, Padding = new Thickness(8, 0, 8, 0), FontSize = 12 };
             int captured = pct;
             btn.Click += (_, _) => _opacitySlider.Value = captured;
             presetsRow.Children.Add(btn);

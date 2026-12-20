@@ -213,7 +213,7 @@ public sealed partial class MainPage
 
     private sealed partial class AppearanceEditor
     {
-        private readonly StackPanel _materials = new() { Spacing = 7, Margin = new Thickness(0, 0, 12, 0) };
+        private readonly StackPanel _materials = new() { Spacing = 6, Margin = new Thickness(0, 0, 12, 0) };
         private readonly List<(WindowFinish Finish, Button Button)> _finishes = [];
         private readonly List<(FrameworkElement Row, Slider Slider, Func<AppearanceSettings, int> Get)> _mixers = [];
         private readonly ToggleSwitch _live = new() { OffContent = "", OnContent = "", MinWidth = 0, Width = 54 };
@@ -266,22 +266,56 @@ public sealed partial class MainPage
             dialog.Closed += (_, _) => themes.Glass.Changed -= SyncGlassMessage;
             _finishHint.Foreground = ThemeService.Brush("TextSecondaryBrush");
             _materials.Children.Add(_finishHint);
+            FrameworkElement BuildMixerRow(string label, Slider slider, NumberBox value)
+            {
+                bool stacked = column.Width < 360;
+                if (stacked)
+                {
+                    var stack = new StackPanel { Spacing = 4 };
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = UiText.Get(label),
+                        FontSize = 12.5,
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                    var controls = new Grid { ColumnSpacing = 6 };
+                    controls.ColumnDefinitions.Add(new ColumnDefinition());
+                    controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    Grid.SetColumn(slider, 0);
+                    Grid.SetColumn(value, 1);
+                    controls.Children.Add(slider);
+                    controls.Children.Add(value);
+                    stack.Children.Add(controls);
+                    return stack;
+                }
+
+                var row = new Grid { ColumnSpacing = 10 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(UiText.IsEnglish ? 144 : 112) });
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(new TextBlock
+                {
+                    Text = UiText.Get(label),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    FontSize = 13.5,
+                    TextWrapping = TextWrapping.Wrap
+                });
+                Grid.SetColumn(slider, 1);
+                Grid.SetColumn(value, 2);
+                row.Children.Add(slider);
+                row.Children.Add(value);
+                return row;
+            }
             void Mixer(string label, Func<AppearanceSettings, int> get, Func<int, AppearanceSettings> apply)
             {
                 var slider = new Slider { Minimum = 0, Maximum = 100, StepFrequency = 1, HorizontalAlignment = HorizontalAlignment.Stretch };
                 AutomationProperties.SetName(slider, UiText.Get(label));
                 var value = new NumberBox
                 {
-                    Minimum = 0, Maximum = 100, Value = 0, MinWidth = 0, Width = narrow ? 54 : 62,
+                    Minimum = 0, Maximum = 100, Value = 0, MinWidth = 0, Width = column.Width < 360 ? 54 : 62,
                     SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden
                 };
                 AutomationProperties.SetName(value, UiText.Get(label));
-                var row = new Grid { ColumnSpacing = narrow ? 4 : 10 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(narrow ? 79 : 112) });
-                row.ColumnDefinitions.Add(new ColumnDefinition());
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.Children.Add(new TextBlock { Text = UiText.Get(label), VerticalAlignment = VerticalAlignment.Center,
-                    FontSize = narrow ? 12 : 14, TextWrapping = TextWrapping.Wrap });
                 slider.ValueChanged += (_, _) =>
                 {
                     int n = (int)Math.Round(slider.Value);
@@ -294,11 +328,8 @@ public sealed partial class MainPage
                     slider.Value = n;
                     if (value.Value != n) value.Value = n;
                 };
-                Grid.SetColumn(slider, 1);
-                Grid.SetColumn(value, 2);
-                row.Children.Add(slider);
-                row.Children.Add(value);
-                _mixers.Add((row,slider,get));
+                var row = BuildMixerRow(label, slider, value);
+                _mixers.Add((row, slider, get));
                 _materials.Children.Add(row);
             }
             Mixer("表面不透明度", p => p.Surface, v => Current with { Surface = v });
@@ -317,16 +348,15 @@ public sealed partial class MainPage
 
         private void BuildRailMaterials()
         {
-            _materials.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush"), Margin = new Thickness(0, 6, 0, 2) });
+            bool wrapSegmented = column.Width < 300;
+            bool stackedSliders = column.Width < 360;
+            _materials.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush"), Margin = new Thickness(0, 10, 0, 2) });
             _materials.Children.Add(new TextBlock
             {
                 Text = UiText.Get("侧栏透明与配图"),
                 FontSize = 13,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             });
-            var modeRow = new Grid { ColumnSpacing = 7 };
-            modeRow.ColumnDefinitions.Add(new ColumnDefinition());
-            modeRow.ColumnDefinitions.Add(new ColumnDefinition());
             _railFollowBtn = new ToggleButton
             {
                 Content = UiText.Get("跟随整体窗口"),
@@ -353,12 +383,25 @@ public sealed partial class MainPage
                 UiSoundService.Shared.Play(UiSoundCue.Tap);
                 Preview(Current with { RailFollowWindowMaterial = false });
             };
-            Grid.SetColumn(_railCustomBtn, 1);
-            modeRow.Children.Add(_railFollowBtn);
-            modeRow.Children.Add(_railCustomBtn);
-            _materials.Children.Add(modeRow);
+            if (wrapSegmented)
+            {
+                var modeStack = new StackPanel { Spacing = 6 };
+                modeStack.Children.Add(_railFollowBtn);
+                modeStack.Children.Add(_railCustomBtn);
+                _materials.Children.Add(modeStack);
+            }
+            else
+            {
+                var modeRow = new Grid { ColumnSpacing = 7 };
+                modeRow.ColumnDefinitions.Add(new ColumnDefinition());
+                modeRow.ColumnDefinitions.Add(new ColumnDefinition());
+                Grid.SetColumn(_railCustomBtn, 1);
+                modeRow.Children.Add(_railFollowBtn);
+                modeRow.Children.Add(_railCustomBtn);
+                _materials.Children.Add(modeRow);
+            }
 
-            _railCustomPanel = new StackPanel { Spacing = 7 };
+            _railCustomPanel = new StackPanel { Spacing = 6 };
             AutomationProperties.SetName(_railTranslucent, UiText.Get("侧栏透明效果"));
             _railTranslucent.Toggled += (_, _) =>
             {
@@ -373,16 +416,10 @@ public sealed partial class MainPage
                 AutomationProperties.SetName(slider, UiText.Get(label));
                 var value = new NumberBox
                 {
-                    Minimum = 0, Maximum = 100, Value = 0, MinWidth = 0, Width = narrow ? 54 : 62,
+                    Minimum = 0, Maximum = 100, Value = 0, MinWidth = 0, Width = stackedSliders ? 54 : 62,
                     SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden
                 };
                 AutomationProperties.SetName(value, UiText.Get(label));
-                var row = new Grid { ColumnSpacing = narrow ? 4 : 10 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(narrow ? 79 : 112) });
-                row.ColumnDefinitions.Add(new ColumnDefinition());
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.Children.Add(new TextBlock { Text = UiText.Get(label), VerticalAlignment = VerticalAlignment.Center,
-                    FontSize = narrow ? 12 : 14, TextWrapping = TextWrapping.Wrap });
                 slider.ValueChanged += (_, _) =>
                 {
                     int n = (int)Math.Round(slider.Value);
@@ -395,6 +432,37 @@ public sealed partial class MainPage
                     slider.Value = n;
                     if (value.Value != n) value.Value = n;
                 };
+                if (stackedSliders)
+                {
+                    var stack = new StackPanel { Spacing = 4 };
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = UiText.Get(label),
+                        FontSize = 12.5,
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                    var controls = new Grid { ColumnSpacing = 6 };
+                    controls.ColumnDefinitions.Add(new ColumnDefinition());
+                    controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    Grid.SetColumn(slider, 0);
+                    Grid.SetColumn(value, 1);
+                    controls.Children.Add(slider);
+                    controls.Children.Add(value);
+                    stack.Children.Add(controls);
+                    return (stack, slider, value);
+                }
+
+                var row = new Grid { ColumnSpacing = 10 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(UiText.IsEnglish ? 144 : 112) });
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(new TextBlock
+                {
+                    Text = UiText.Get(label),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    FontSize = 13.5,
+                    TextWrapping = TextWrapping.Wrap
+                });
                 Grid.SetColumn(slider, 1);
                 Grid.SetColumn(value, 2);
                 row.Children.Add(slider);
@@ -415,7 +483,8 @@ public sealed partial class MainPage
 
         private void BuildTextReadability()
         {
-            _materials.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush"), Margin = new Thickness(0, 6, 0, 2) });
+            bool wrapSegmented = column.Width < 300;
+            _materials.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush"), Margin = new Thickness(0, 10, 0, 2) });
             _materials.Children.Add(new TextBlock
             {
                 Text = UiText.Get("文字可读性保护"),
@@ -423,12 +492,7 @@ public sealed partial class MainPage
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             });
 
-            var modeRow = new Grid { ColumnSpacing = 7 };
-            modeRow.ColumnDefinitions.Add(new ColumnDefinition());
-            modeRow.ColumnDefinitions.Add(new ColumnDefinition());
-            modeRow.ColumnDefinitions.Add(new ColumnDefinition());
-
-            ToggleButton MakeReadabilityOption(string label, TextReadabilityMode mode, int col)
+            ToggleButton MakeReadabilityOption(string label, TextReadabilityMode mode)
             {
                 var btn = new ToggleButton
                 {
@@ -444,15 +508,34 @@ public sealed partial class MainPage
                     UiSoundService.Shared.Play(UiSoundCue.Tap);
                     Preview(Current with { TextReadability = mode });
                 };
-                Grid.SetColumn(btn, col);
-                modeRow.Children.Add(btn);
                 return btn;
             }
 
-            _readabilityAutoBtn = MakeReadabilityOption(UiText.Get("自动"), TextReadabilityMode.Auto, 0);
-            _readabilityShadowBtn = MakeReadabilityOption(UiText.Get("始终加阴影"), TextReadabilityMode.AlwaysShadow, 1);
-            _readabilityOffBtn = MakeReadabilityOption(UiText.IsEnglish ? "Off" : UiText.Get("关闭"), TextReadabilityMode.Off, 2);
-            _materials.Children.Add(modeRow);
+            _readabilityAutoBtn = MakeReadabilityOption(UiText.Get("自动"), TextReadabilityMode.Auto);
+            _readabilityShadowBtn = MakeReadabilityOption(UiText.Get("始终加阴影"), TextReadabilityMode.AlwaysShadow);
+            _readabilityOffBtn = MakeReadabilityOption(UiText.IsEnglish ? "Off" : UiText.Get("关闭"), TextReadabilityMode.Off);
+            if (wrapSegmented)
+            {
+                var modeStack = new StackPanel { Spacing = 6 };
+                modeStack.Children.Add(_readabilityAutoBtn);
+                modeStack.Children.Add(_readabilityShadowBtn);
+                modeStack.Children.Add(_readabilityOffBtn);
+                _materials.Children.Add(modeStack);
+            }
+            else
+            {
+                var modeRow = new Grid { ColumnSpacing = 7 };
+                modeRow.ColumnDefinitions.Add(new ColumnDefinition());
+                modeRow.ColumnDefinitions.Add(new ColumnDefinition());
+                modeRow.ColumnDefinitions.Add(new ColumnDefinition());
+                Grid.SetColumn(_readabilityAutoBtn, 0);
+                Grid.SetColumn(_readabilityShadowBtn, 1);
+                Grid.SetColumn(_readabilityOffBtn, 2);
+                modeRow.Children.Add(_readabilityAutoBtn);
+                modeRow.Children.Add(_readabilityShadowBtn);
+                modeRow.Children.Add(_readabilityOffBtn);
+                _materials.Children.Add(modeRow);
+            }
 
             _readabilityHint.Foreground = ThemeService.Brush("TextSecondaryBrush");
             _materials.Children.Add(_readabilityHint);
@@ -554,7 +637,7 @@ public sealed partial class MainPage
                     {
                         TextReadabilityMode.AlwaysShadow => "始终为横幅与侧栏文字添加柔和阴影，并自动选择高对比字色。",
                         TextReadabilityMode.Off => "不添加文字阴影，保持当前主题默认字色。",
-                        _ => "按局部背景明暗自动切换字色，仅在灰阶或复杂区域加柔和阴影。"
+                        _ => "自动调整文字颜色，必要时添加柔和阴影。"
                     };
             _readabilityHint.Text = UiText.Get(hint);
         }

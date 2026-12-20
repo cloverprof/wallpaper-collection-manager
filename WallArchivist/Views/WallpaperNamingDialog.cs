@@ -447,21 +447,30 @@ internal sealed class WallpaperNamingDialog : ContentDialog
         {
             static string Describe(IReadOnlyList<FacetKind> kinds) =>
                 kinds.Count == 0 ? UiText.Get("无前缀") : string.Join(" + ", kinds.Select(MainPage.FacetName));
-            _prefixSlotOverview.Text = string.Join(" ｜ ",
-                $"{UiText.Get("根层单张")}：{Describe(settings.RootSingleKinds)}",
-                $"{UiText.Get("作品内单张")}：{Describe(settings.WorkSingleKinds)}",
-                $"{UiText.Get("角色夹内")}：{Describe(settings.InsideCharacterFolderKinds)}",
-                $"{UiText.Get("平铺视图")}：{Describe(settings.FlatViewKinds)}");
+            string sep = UiText.IsEnglish ? " | " : " ｜ ";
+            string colon = UiText.IsEnglish ? ": " : "：";
+            _prefixSlotOverview.Text = string.Join(sep,
+                $"{UiText.Get("根层单张")}{colon}{Describe(settings.RootSingleKinds)}",
+                $"{UiText.Get("作品内单张")}{colon}{Describe(settings.WorkSingleKinds)}",
+                $"{UiText.Get("角色夹内")}{colon}{Describe(settings.InsideCharacterFolderKinds)}",
+                $"{UiText.Get("平铺视图")}{colon}{Describe(settings.FlatViewKinds)}");
         }
 
         _prefixPreviewList.Children.Clear();
-        var sampleTags = new ClassificationTag[]
-        {
-            new(new(FacetKind.Work, "echocalypse"), "绯色回响", "", ["绯色回响", "echocalypse"]),
-            new(new(FacetKind.Character, "echocalypse/nightingale"), "绯色回响 › 夜莺", "", ["夜莺", "nightingale"], NameInWork: "夜莺")
-        };
-        var cleanSample = new WallpaperInfo { Title = "圣约奏章" };
-        var dupSample = new WallpaperInfo { Title = "夜莺_圣约奏章" };
+        bool enSample = UiText.IsEnglish;
+        var sampleTags = enSample
+            ? new ClassificationTag[]
+            {
+                new(new(FacetKind.Work, "echocalypse"), "Echocalypse", "", ["echocalypse", "绯色回响"]),
+                new(new(FacetKind.Character, "echocalypse/nightingale"), "Echocalypse › Nightingale", "", ["nightingale", "夜莺"], NameInWork: "Nightingale")
+            }
+            : new ClassificationTag[]
+            {
+                new(new(FacetKind.Work, "echocalypse"), "绯色回响", "", ["绯色回响", "echocalypse"]),
+                new(new(FacetKind.Character, "echocalypse/nightingale"), "绯色回响 › 夜莺", "", ["夜莺", "nightingale"], NameInWork: "夜莺")
+            };
+        var cleanSample = new WallpaperInfo { Title = enSample ? "Covenant Overture" : "圣约奏章" };
+        var dupSample = new WallpaperInfo { Title = enSample ? "Nightingale_Covenant Overture" : "夜莺_圣约奏章" };
         var workFilter = new FacetKey[] { new(FacetKind.Work, "echocalypse") };
         var charFilters = new FacetKey[] { new(FacetKind.Work, "echocalypse"), new(FacetKind.Character, "echocalypse/nightingale") };
 
