@@ -893,15 +893,16 @@ internal static class BilibiliHarvestV2Checks
                 new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: true, EnableCoverOcrFallback: false),
                 null, null, CancellationToken.None);
 
-            // Check Top-6 cap & 320x180 CDN resize URL & untouched original PreviewUrl
+            // Check Top-10 cap (R6 expanded from 6 to 10, still strictly < 12) & 320x180 CDN resize URL & untouched original PreviewUrl
             var capUrls = downloadedPreviewUrls.Where(u => u.Contains("/70000", StringComparison.Ordinal)).ToArray();
             var rCap = coord.Items.Single(x => x.Key == "BV1r5cap00001");
-            check(capUrls.Length <= 6
+            check(capUrls.Length <= BilibiliHarvestCoordinator.MaxRetainedCandidatesPerVideo
+                && capUrls.Length < 12
                 && capUrls.All(u => u.Contains("?imw=320&imh=180&ima=fit&impolicy=Letterbox", StringComparison.Ordinal))
                 && rCap.Bucket == BilibiliHarvestBucket.HighConfidence
                 && rCap.SelectedWorkshopIds.SequenceEqual([3870000010UL])
                 && rCap.Candidates[0].Item.PreviewUrl == "https://images.steamusercontent.com/ugc/7000010/HASH10/",
-                $"R5 caps visual downloads to Top 6 (actual={capUrls.Length}), requests 320x180 CDN resize, recalls rank-#10 exact title hit, and keeps full-res PreviewUrl untouched");
+                $"R5/R6 caps visual downloads to Top {BilibiliHarvestCoordinator.MaxRetainedCandidatesPerVideo} (actual={capUrls.Length}), requests 320x180 CDN resize, recalls rank-#10 exact title hit, and keeps full-res PreviewUrl untouched");
 
             // Check Quark-farm low-relevance visual skip (0 cover downloads + 0 preview downloads!)
             var rFarm = coord.Items.Single(x => x.Key == "BV1r5farm0001");

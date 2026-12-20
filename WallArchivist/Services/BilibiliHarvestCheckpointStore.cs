@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using WallArchivist.Classification;
 
 namespace WallArchivist.Services;
@@ -22,10 +23,16 @@ internal sealed record BilibiliCheckpointFilterState(
     int MaxVideosToScan,
     bool EnableCoverOcr);
 
+internal sealed record BilibiliCheckpointSaveResult(
+    bool Succeeded,
+    long PayloadBytes,
+    string? FailureReason = null);
+
 /// <summary>
-/// Serialized snapshot of an analyzed Bilibili harvest item.
-/// Stores metadata, scores, candidate rankings, user selections, and active candidate preview index only —
-/// NEVER raw cover bytes and NEVER login cookies.
+/// Serialized snapshot of an analyzed Bilibili harvest item (Checkpoint V2).
+/// Stores metadata, scores, raw candidate pool (up to 10 normal; uncapped for multi-ID compilations),
+/// per-candidate MatchOrigin, user selection/cleanup intents, and active preview Workshop ID —
+/// NEVER raw cover bytes, decoded images, derived sort arrays, or login cookies.
 /// </summary>
 internal sealed record BilibiliCheckpointItem(
     string Key,
@@ -49,7 +56,14 @@ internal sealed record BilibiliCheckpointItem(
     bool CleanedInSession,
     int ActiveCandidateIndex,
     string[]? ParsedCompilationItems = null,
-    bool CompilationResolved = false);
+    bool CompilationResolved = false,
+    CandidateSelectionIntent SelectionIntent = CandidateSelectionIntent.Auto,
+    ulong? ManualWorkshopId = null,
+    ulong? ActiveWorkshopId = null,
+    CleanupIntent CleanupIntent = CleanupIntent.None,
+    bool CleanupUserTouched = false,
+    bool IsManualPickFilteredOut = false,
+    Dictionary<ulong, CandidateMatchOrigin>? CandidateMatchOrigins = null);
 
 internal sealed record BilibiliHarvestCheckpoint(
     int Version,
@@ -63,18 +77,26 @@ internal sealed record BilibiliHarvestCheckpoint(
     BilibiliCheckpointFilterState FilterState,
     BilibiliTabKey ActiveTab,
     BilibiliVideoItem[] PendingVideoQueue,
-    BilibiliCheckpointItem[] AnalyzedItems);
+    BilibiliCheckpointItem[] AnalyzedItems,
+    BilibiliCandidatePreferences? PreferencesSnapshot = null);
 
 /// <summary>
 /// Atomic local checkpoint store (bilibili-harvest-checkpoint.json) enabling zero-loss reopen and
-/// mid-scan resume for Bilibili Harvest. Strictly scoped to non-secret AccountMid (0 for AI JSON mode)
-/// and guaranteed to NEVER persist cookies, session credentials, or raw cover image bytes.
+/// mid-scan resume for Bilibili Harvest. Supports seamless V1 -> V2 migration, candidate bloat trimming,
+/// and explicit oversize/write-failure reporting while preserving the last valid file on disk.
+/// Strictly scoped to non-secret AccountMid (0 for AI JSON mode) and guaranteed to NEVER persist
+/// cookies, session credentials, or raw cover image bytes.
 /// </summary>
 internal sealed class BilibiliHarvestCheckpointStore
 {
     public const string FileName = "bilibili-harvest-checkpoint.json";
-    public const int CurrentVersion = 1;
+    public const int MinSupportedVersion = 1;
+    public const int CurrentVersion = 2;
     public const long MaxFileBytes = 12L * 1024 * 1024;
+
+    private static readonly Regex ResolutionTagKeepPattern = new(
+        @"^\d{3,5}\s*[xX×]\s*\d{3,5}$",
+        RegexOptions.Compiled);
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -86,6 +108,7 @@ internal sealed class BilibiliHarvestCheckpointStore
     private readonly object _ioLock = new();
 
     public string CheckpointFilePath { get; }
+    public string? LastSaveWarning { get; private set; }
 
     public BilibiliHarvestCheckpointStore(string? profileDirectory = null)
     {
@@ -97,41 +120,57 @@ internal sealed class BilibiliHarvestCheckpointStore
 
     public bool Exists => File.Exists(CheckpointFilePath);
 
-    public void Save(BilibiliHarvestCheckpoint checkpoint, Func<bool>? shouldWrite = null)
+    public void Save(BilibiliHarvestCheckpoint checkpoint, Func<bool>? shouldWrite = null) =>
+        _ = TrySave(checkpoint, shouldWrite);
+
+    public BilibiliCheckpointSaveResult TrySave(BilibiliHarvestCheckpoint checkpoint, Func<bool>? shouldWrite = null)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
         if (shouldWrite is not null && !shouldWrite())
-            return;
+            return new BilibiliCheckpointSaveResult(false, 0, "Write cancelled by caller guard.");
 
-        var normalized = checkpoint with
-        {
-            Version = CurrentVersion,
-            AccountMid = checkpoint.Mode == BilibiliCheckpointMode.AiBridge ? 0 : Math.Max(0, checkpoint.AccountMid),
-            SelectedSources = checkpoint.SelectedSources ?? new BilibiliCheckpointSources(true, [], []),
-            FilterState = checkpoint.FilterState ?? new BilibiliCheckpointFilterState(null, null, 0, true),
-            PendingVideoQueue = checkpoint.PendingVideoQueue ?? [],
-            AnalyzedItems = checkpoint.AnalyzedItems ?? []
-        };
-
+        var normalized = NormalizeForSave(checkpoint);
         byte[] utf8 = JsonSerializer.SerializeToUtf8Bytes(normalized, JsonOptions);
         if (utf8.Length > MaxFileBytes)
         {
+            string warning = UiText.Format(
+                $"扫描缓存体积 ({BilibiliCompareViewModel.FormatFileSize(utf8.Length)}) 超过上限 ({BilibiliCompareViewModel.FormatFileSize(MaxFileBytes)})，已保留上一份有效进度。");
+            LastSaveWarning = warning;
             System.Diagnostics.Debug.WriteLine($"Bilibili checkpoint skipped: payload {utf8.Length} bytes exceeds {MaxFileBytes} byte limit.");
-            return;
+            return new BilibiliCheckpointSaveResult(false, utf8.Length, warning);
         }
 
         lock (_ioLock)
         {
             if (shouldWrite is not null && !shouldWrite())
-                return;
-
-            string? dir = Path.GetDirectoryName(CheckpointFilePath);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
+                return new BilibiliCheckpointSaveResult(false, utf8.Length, "Write cancelled by caller guard.");
 
             string tempPath = CheckpointFilePath + ".tmp";
-            File.WriteAllBytes(tempPath, utf8);
-            File.Move(tempPath, CheckpointFilePath, overwrite: true);
+            try
+            {
+                string? dir = Path.GetDirectoryName(CheckpointFilePath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+
+                File.WriteAllBytes(tempPath, utf8);
+                File.Move(tempPath, CheckpointFilePath, overwrite: true);
+                LastSaveWarning = null;
+                return new BilibiliCheckpointSaveResult(true, utf8.Length);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                try
+                {
+                    if (File.Exists(tempPath))
+                        File.Delete(tempPath);
+                }
+                catch { }
+
+                string warning = UiText.Format($"保存扫描进度失败（{ex.Message}），已保留上一份有效进度。");
+                LastSaveWarning = warning;
+                System.Diagnostics.Debug.WriteLine($"Failed saving Bilibili checkpoint: {ex.GetType().Name}");
+                return new BilibiliCheckpointSaveResult(false, utf8.Length, warning);
+            }
         }
     }
 
@@ -155,16 +194,21 @@ internal sealed class BilibiliHarvestCheckpointStore
                     FileShare.Read | FileShare.Delete);
 
                 var cp = JsonSerializer.Deserialize<BilibiliHarvestCheckpoint>(fs, JsonOptions);
-                if (cp is null || cp.Version != CurrentVersion)
+                if (cp is null || cp.Version < MinSupportedVersion || cp.Version > CurrentVersion)
                     return null;
 
-                return cp with
+                var hydrated = cp with
                 {
                     SelectedSources = cp.SelectedSources ?? new BilibiliCheckpointSources(true, [], []),
                     FilterState = cp.FilterState ?? new BilibiliCheckpointFilterState(null, null, 0, true),
                     PendingVideoQueue = cp.PendingVideoQueue ?? [],
-                    AnalyzedItems = cp.AnalyzedItems ?? []
+                    AnalyzedItems = cp.AnalyzedItems ?? [],
+                    PreferencesSnapshot = cp.PreferencesSnapshot?.Normalize()
                 };
+
+                return hydrated.Version == 1
+                    ? MigrateV1ToV2(hydrated)
+                    : hydrated;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
             {
@@ -208,12 +252,105 @@ internal sealed class BilibiliHarvestCheckpointStore
         }
     }
 
+    /// <summary>
+    /// Seamless V1 -> V2 migration: converts ActiveCandidateIndex to ActiveWorkshopId,
+    /// conservatively restores existing selections as ManualPick and empty selections as ManualNone
+    /// (never silently re-subscribing on restore!), reconstructs CleanupIntent, and infers per-candidate MatchOrigin.
+    /// </summary>
+    internal static BilibiliHarvestCheckpoint MigrateV1ToV2(BilibiliHarvestCheckpoint v1)
+    {
+        ArgumentNullException.ThrowIfNull(v1);
+        var migratedItems = new BilibiliCheckpointItem[v1.AnalyzedItems.Length];
+        for (int i = 0; i < v1.AnalyzedItems.Length; i++)
+        {
+            var snap = v1.AnalyzedItems[i];
+            var cands = snap.Candidates ?? [];
+            int clampedIdx = cands.Length == 0
+                ? 0
+                : Math.Clamp(snap.ActiveCandidateIndex, 0, cands.Length - 1);
+            ulong? activeWsId = cands.Length > 0 ? cands[clampedIdx].Item.Id : null;
+
+            bool hasExistingSelection = snap.ShouldSubscribe && snap.SelectedWorkshopIds is { Length: > 0 };
+            var selectionIntent = hasExistingSelection
+                ? CandidateSelectionIntent.ManualPick
+                : CandidateSelectionIntent.ManualNone;
+            ulong? manualWsId = hasExistingSelection ? snap.SelectedWorkshopIds[0] : null;
+
+            CleanupIntent cleanupIntent;
+            if (!snap.ShouldCleanup)
+            {
+                cleanupIntent = CleanupIntent.None;
+            }
+            else if (hasExistingSelection)
+            {
+                cleanupIntent = CleanupIntent.AfterSuccessfulSubscription;
+            }
+            else
+            {
+                cleanupIntent = CleanupIntent.ExplicitRemoval;
+            }
+
+            var origins = InferMatchOrigins(snap, cands);
+
+            migratedItems[i] = snap with
+            {
+                ActiveCandidateIndex = clampedIdx,
+                ActiveWorkshopId = snap.ActiveWorkshopId ?? activeWsId,
+                SelectionIntent = selectionIntent,
+                ManualWorkshopId = manualWsId,
+                CleanupIntent = cleanupIntent,
+                CleanupUserTouched = cleanupIntent == CleanupIntent.ExplicitRemoval,
+                IsManualPickFilteredOut = false,
+                CandidateMatchOrigins = origins.Count > 0 ? origins : null
+            };
+        }
+
+        return v1 with
+        {
+            Version = CurrentVersion,
+            AnalyzedItems = migratedItems
+        };
+    }
+
     public static BilibiliCheckpointItem ToSnapshot(BilibiliHarvestItem item, int activeCandidateIndex = 0)
     {
         ArgumentNullException.ThrowIfNull(item);
-        int clampedIdx = item.Candidates.Count == 0
+
+        bool preserveAllCandidates = IsCompilationOrMultiDirectItem(item);
+        int retainLimit = preserveAllCandidates
+            ? item.Candidates.Count
+            : Math.Min(item.Candidates.Count, BilibiliHarvestCoordinator.MaxRetainedCandidatesPerVideo);
+
+        var trimmedCandidates = new RankedCandidateResult[retainLimit];
+        for (int i = 0; i < retainLimit; i++)
+            trimmedCandidates[i] = CompactCandidateForCheckpoint(item.Candidates[i]);
+
+        int clampedIdx = trimmedCandidates.Length == 0
             ? 0
-            : Math.Clamp(activeCandidateIndex, 0, item.Candidates.Count - 1);
+            : Math.Clamp(activeCandidateIndex, 0, trimmedCandidates.Length - 1);
+
+        ulong? activeWorkshopId = item.ActiveWorkshopId;
+        if (activeWorkshopId.HasValue && !trimmedCandidates.Any(c => c.Item.Id == activeWorkshopId.Value))
+            activeWorkshopId = null;
+        if (!activeWorkshopId.HasValue && trimmedCandidates.Length > 0)
+            activeWorkshopId = trimmedCandidates[clampedIdx].Item.Id;
+        else if (activeWorkshopId.HasValue && trimmedCandidates.Length > 0)
+        {
+            int idxById = Array.FindIndex(trimmedCandidates, c => c.Item.Id == activeWorkshopId.Value);
+            if (idxById >= 0)
+                clampedIdx = idxById;
+        }
+
+        Dictionary<ulong, CandidateMatchOrigin>? origins = null;
+        if (trimmedCandidates.Length > 0)
+        {
+            origins = new Dictionary<ulong, CandidateMatchOrigin>(trimmedCandidates.Length);
+            for (int i = 0; i < trimmedCandidates.Length; i++)
+            {
+                var c = trimmedCandidates[i];
+                origins[c.Item.Id] = item.GetCandidateMatchOrigin(c);
+            }
+        }
 
         return new BilibiliCheckpointItem(
             Key: item.Key,
@@ -226,7 +363,7 @@ internal sealed class BilibiliHarvestCheckpointStore
             CleanedTitle: item.CleanedTitle,
             AliasQueriesUsed: item.AliasQueriesUsed ?? [],
             CoverOcrText: item.CoverOcrText,
-            Candidates: item.Candidates as RankedCandidateResult[] ?? item.Candidates.ToArray(),
+            Candidates: trimmedCandidates,
             SelectedWorkshopIds: item.SelectedWorkshopIds.ToArray(),
             AlreadyOwnedWorkshopIds: item.AlreadyOwnedWorkshopIds ?? [],
             ShouldSubscribe: item.ShouldSubscribe,
@@ -237,7 +374,14 @@ internal sealed class BilibiliHarvestCheckpointStore
             CleanedInSession: item.CleanedInSession,
             ActiveCandidateIndex: clampedIdx,
             ParsedCompilationItems: item.ParsedCompilationItems is { Length: > 0 } ? item.ParsedCompilationItems : null,
-            CompilationResolved: item.CompilationResolved);
+            CompilationResolved: item.CompilationResolved,
+            SelectionIntent: item.SelectionIntent,
+            ManualWorkshopId: item.ManualWorkshopId,
+            ActiveWorkshopId: activeWorkshopId,
+            CleanupIntent: item.CleanupIntent,
+            CleanupUserTouched: item.CleanupUserTouched,
+            IsManualPickFilteredOut: item.IsManualPickFilteredOut,
+            CandidateMatchOrigins: origins);
     }
 
     public static BilibiliHarvestItem FromSnapshot(BilibiliCheckpointItem snap)
@@ -248,6 +392,18 @@ internal sealed class BilibiliHarvestCheckpointStore
         string key = !string.IsNullOrWhiteSpace(snap.Key)
             ? snap.Key
             : (!string.IsNullOrWhiteSpace(video.Bvid) ? video.Bvid : $"av{video.Aid}");
+
+        var cands = snap.Candidates ?? [];
+        ulong? activeWsId = snap.ActiveWorkshopId;
+        if (!activeWsId.HasValue && cands.Length > 0)
+        {
+            int idx = Math.Clamp(snap.ActiveCandidateIndex, 0, cands.Length - 1);
+            activeWsId = cands[idx].Item.Id;
+        }
+
+        var origins = snap.CandidateMatchOrigins is { Count: > 0 }
+            ? new Dictionary<ulong, CandidateMatchOrigin>(snap.CandidateMatchOrigins)
+            : InferMatchOrigins(snap, cands);
 
         var item = new BilibiliHarvestItem
         {
@@ -261,7 +417,7 @@ internal sealed class BilibiliHarvestCheckpointStore
             CleanedTitle = snap.CleanedTitle ?? new BilibiliCleanedTitle(video.Title ?? "", video.Title ?? "", [], []),
             AliasQueriesUsed = snap.AliasQueriesUsed ?? [],
             CoverOcrText = snap.CoverOcrText,
-            Candidates = snap.Candidates ?? [],
+            Candidates = cands,
             AlreadyOwnedWorkshopIds = snap.AlreadyOwnedWorkshopIds ?? [],
             ShouldSubscribe = snap.ShouldSubscribe,
             ShouldCleanup = snap.ShouldCleanup,
@@ -271,7 +427,14 @@ internal sealed class BilibiliHarvestCheckpointStore
             CleanedInSession = snap.CleanedInSession,
             ParsedCompilationItems = snap.ParsedCompilationItems ?? [],
             CompilationResolved = snap.CompilationResolved
-                || (snap.Bucket == BilibiliHarvestBucket.SuspectedCompilation && snap.Candidates is { Length: > 0 })
+                || (snap.Bucket == BilibiliHarvestBucket.SuspectedCompilation && cands.Length > 0),
+            SelectionIntent = snap.SelectionIntent,
+            ManualWorkshopId = snap.ManualWorkshopId,
+            ActiveWorkshopId = activeWsId,
+            CleanupIntent = snap.CleanupIntent,
+            CleanupUserTouched = snap.CleanupUserTouched,
+            IsManualPickFilteredOut = snap.IsManualPickFilteredOut,
+            CandidateMatchOrigins = origins
         };
 
         if (snap.SelectedWorkshopIds is { Length: > 0 })
@@ -284,5 +447,137 @@ internal sealed class BilibiliHarvestCheckpointStore
         }
 
         return item;
+    }
+
+    private static BilibiliHarvestCheckpoint NormalizeForSave(BilibiliHarvestCheckpoint checkpoint)
+    {
+        var rawItems = checkpoint.AnalyzedItems ?? [];
+        var compactedItems = new BilibiliCheckpointItem[rawItems.Length];
+        for (int i = 0; i < rawItems.Length; i++)
+        {
+            var snap = rawItems[i];
+            var cands = snap.Candidates ?? [];
+            bool preserveAll = snap.Bucket == BilibiliHarvestBucket.SuspectedCompilation
+                || (snap.DirectIds?.ExplicitIds.Length ?? 0) >= 2
+                || (snap.ParsedCompilationItems?.Length ?? 0) > 0;
+            int cap = preserveAll
+                ? cands.Length
+                : Math.Min(cands.Length, BilibiliHarvestCoordinator.MaxRetainedCandidatesPerVideo);
+
+            var compactedCands = new RankedCandidateResult[cap];
+            for (int j = 0; j < cap; j++)
+                compactedCands[j] = CompactCandidateForCheckpoint(cands[j]);
+
+            int clampedIdx = compactedCands.Length == 0
+                ? 0
+                : Math.Clamp(snap.ActiveCandidateIndex, 0, compactedCands.Length - 1);
+            ulong? activeWsId = snap.ActiveWorkshopId;
+            if (!activeWsId.HasValue && compactedCands.Length > 0)
+                activeWsId = compactedCands[clampedIdx].Item.Id;
+
+            compactedItems[i] = snap with
+            {
+                Candidates = compactedCands,
+                ActiveCandidateIndex = clampedIdx,
+                ActiveWorkshopId = activeWsId
+            };
+        }
+
+        return checkpoint with
+        {
+            Version = CurrentVersion,
+            AccountMid = checkpoint.Mode == BilibiliCheckpointMode.AiBridge ? 0 : Math.Max(0, checkpoint.AccountMid),
+            SelectedSources = checkpoint.SelectedSources ?? new BilibiliCheckpointSources(true, [], []),
+            FilterState = checkpoint.FilterState ?? new BilibiliCheckpointFilterState(null, null, 0, true),
+            PendingVideoQueue = checkpoint.PendingVideoQueue ?? [],
+            AnalyzedItems = compactedItems,
+            PreferencesSnapshot = checkpoint.PreferencesSnapshot?.Normalize()
+        };
+    }
+
+    private static bool IsCompilationOrMultiDirectItem(BilibiliHarvestItem item) =>
+        item.Bucket == BilibiliHarvestBucket.SuspectedCompilation
+        || item.DirectIds.ExplicitIds.Length >= 2
+        || item.ParsedCompilationItems.Length > 0;
+
+    internal static RankedCandidateResult CompactCandidateForCheckpoint(RankedCandidateResult rc)
+    {
+        var ws = rc.Item;
+        string[] compactedTags = CompactWorkshopTags(ws.Tags);
+        var compactedWs = ws with
+        {
+            CleanDescription = "",
+            Tags = compactedTags
+        };
+        return rc with { Item = compactedWs };
+    }
+
+    private static string[] CompactWorkshopTags(string[]? tags)
+    {
+        if (tags is not { Length: > 0 })
+            return [];
+
+        var kept = new List<string>(Math.Min(tags.Length, 8));
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < tags.Length; i++)
+        {
+            string tag = (tags[i] ?? "").Trim();
+            if (tag.Length == 0 || !IsEssentialCheckpointTag(tag))
+                continue;
+            if (seen.Add(tag))
+                kept.Add(tag);
+        }
+        return kept.ToArray();
+    }
+
+    private static bool IsEssentialCheckpointTag(string tag)
+    {
+        string lower = tag.ToLowerInvariant();
+        if (lower is "scene" or "video" or "web" or "application" or "preset"
+            or "everyone" or "questionable" or "mature"
+            or "customizable" or "audio responsive" or "approved"
+            or "media integration" or "hdr" or "puppet warp"
+            or "corsair icue" or "razer chroma"
+            or "4k" or "2k" or "8k" or "1080p" or "720p" or "1440p" or "2160p"
+            or "dynamic" or "dynamic resolution" or "dual monitor" or "triple monitor"
+            or "portrait" or "ultrawide" or "standard" or "other resolution")
+        {
+            return true;
+        }
+        return ResolutionTagKeepPattern.IsMatch(tag);
+    }
+
+    private static Dictionary<ulong, CandidateMatchOrigin> InferMatchOrigins(
+        BilibiliCheckpointItem snap,
+        RankedCandidateResult[] candidates)
+    {
+        var map = new Dictionary<ulong, CandidateMatchOrigin>(candidates.Length);
+        var explicitSet = new HashSet<ulong>(snap.DirectIds?.ExplicitIds ?? []);
+        var bareSet = new HashSet<ulong>(snap.DirectIds?.ContextualBareIds ?? []);
+
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            var c = candidates[i];
+            CandidateMatchOrigin origin;
+            if (c.IsExactIdMatch)
+            {
+                if (snap.MatchedTier == BilibiliMatchTier.AiHint)
+                    origin = CandidateMatchOrigin.AiProvidedId;
+                else if (bareSet.Contains(c.Item.Id) && !explicitSet.Contains(c.Item.Id))
+                    origin = CandidateMatchOrigin.ContextualBareId;
+                else
+                    origin = CandidateMatchOrigin.TrustedDirectId;
+            }
+            else if (snap.Bucket == BilibiliHarvestBucket.SuspectedCompilation)
+            {
+                origin = CandidateMatchOrigin.CompilationItem;
+            }
+            else
+            {
+                origin = CandidateMatchOrigin.SearchMatch;
+            }
+            map[c.Item.Id] = origin;
+        }
+        return map;
     }
 }

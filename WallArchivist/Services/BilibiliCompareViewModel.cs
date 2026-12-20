@@ -452,4 +452,67 @@ internal static class BilibiliCompareViewModel
             : en ? $"{pct}% positive ({total:N0} votes)" : $"{pct}% 好评（共 {total:N0} 票）";
         return new WorkshopVoteSummary(compact, fullText, IsRated: true, ApprovalPercent: pct, TotalVotes: total);
     }
+
+    /// <summary>
+    /// Fixed-slot responsive pagination count per Astra Section 4.1:
+    /// 3 visible candidate slots when available candidate width >= 3 * 248 + 16 (760 DIP), else 2.
+    /// </summary>
+    public static int ResolveResponsiveCandidateSlots(double availableCandidateWidthDip) =>
+        availableCandidateWidthDip >= 3 * 248 + 16 ? 3 : 2;
+
+    /// <summary>
+    /// Formats a candidate's visual similarity percentage near the active threshold with 1 decimal place
+    /// (e.g. 59.6% vs 60% gate) so rounding never confuses the user.
+    /// </summary>
+    public static string FormatVisualScoreNearThreshold(float? visualScore, int minVisualPercent)
+    {
+        if (!visualScore.HasValue)
+            return UiText.Get("封面未验证");
+        return BilibiliCandidateRanker.FormatVisualPercentForGate(visualScore.Value, minVisualPercent);
+    }
+
+    /// <summary>
+    /// Formats a concise tooltip explaining why the top-ranked candidate won.
+    /// </summary>
+    public static string FormatRankReasonsTooltip(CandidateEvaluation? evaluation)
+    {
+        if (evaluation is null || evaluation.Reasons.Length == 0)
+            return "";
+        string sep = UiText.IsEnglish ? "; " : "；";
+        return string.Join(sep, evaluation.Reasons.Select(r => r.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
+    }
+
+    /// <summary>
+    /// Formats a 1-based candidate rank badge (e.g., "#1" / "第 1 项") and page range label (e.g., "1–3 / 10").
+    /// </summary>
+    public static string FormatCandidatePageRange(int pageStartIndex, int visibleCount, int totalCount)
+    {
+        if (totalCount <= 0 || visibleCount <= 0)
+            return "0 / 0";
+        int start = Math.Clamp(pageStartIndex, 0, totalCount - 1) + 1;
+        int end = Math.Min(totalCount, start + visibleCount - 1);
+        return start == end ? $"{start} / {totalCount}" : $"{start}–{end} / {totalCount}";
+    }
+
+    public static string FormatSelectionStatusLabel(BilibiliHarvestItem item, int? displayedOneBasedRank = null)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (item.SelectionIntent == CandidateSelectionIntent.ManualNone)
+            return UiText.Get("已取消选择");
+        if (item.SelectionIntent == CandidateSelectionIntent.ManualPick)
+        {
+            if (item.IsManualPickFilteredOut)
+                return UiText.Get("手选项不符合当前筛选");
+            if (displayedOneBasedRank is { } rank and > 0)
+                return UiText.Format($"手选 · 第 {rank} 项");
+            return UiText.Get("手动指定");
+        }
+        if (item.ShouldSubscribe && item.SelectedWorkshopIds.Count > 0)
+        {
+            if (displayedOneBasedRank is { } rank and > 0)
+                return UiText.Format($"自动 · 第 {rank} 项");
+            return UiText.Get("自动选择");
+        }
+        return UiText.Get("未选择");
+    }
 }

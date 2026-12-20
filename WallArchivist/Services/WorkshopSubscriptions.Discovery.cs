@@ -294,7 +294,20 @@ internal static partial class WorkshopSubscriptions
         return (type, resolution);
     }
 
-    public static string BuildResizedPreviewUrl(string? previewUrl, int width = 320, int height = 180)
+    public static string BuildResizedPreviewUrl(string? previewUrl, int width = 320, int height = 180) =>
+        BuildResizedPreviewUrl(previewUrl, width, height, letterbox: true);
+
+    /// <summary>
+    /// Builds a crisp UI card preview URL on Steam CDN without forcing <c>impolicy=Letterbox</c>
+    /// black sidebars on 1:1 square Wallpaper Engine previews (so WinUI UniformToFill crops cleanly).
+    /// </summary>
+    public static string BuildCardPreviewUrl(string? previewUrl, int maxDimension = 512)
+    {
+        int dim = Math.Clamp(maxDimension, 128, 1024);
+        return BuildResizedPreviewUrl(previewUrl, dim, dim, letterbox: false);
+    }
+
+    public static string BuildResizedPreviewUrl(string? previewUrl, int width, int height, bool letterbox)
     {
         if (string.IsNullOrWhiteSpace(previewUrl)) return "";
         string trimmed = previewUrl.Trim();
@@ -308,7 +321,9 @@ internal static partial class WorkshopSubscriptions
         if (isSteamCdn && !trimmed.Contains("imw=", StringComparison.OrdinalIgnoreCase))
         {
             string sep = trimmed.Contains('?') ? "&" : "?";
-            return $"{trimmed}{sep}imw={width}&imh={height}&ima=fit&impolicy=Letterbox";
+            return letterbox
+                ? $"{trimmed}{sep}imw={width}&imh={height}&ima=fit&impolicy=Letterbox"
+                : $"{trimmed}{sep}imw={width}&imh={height}&ima=fit";
         }
         return trimmed;
     }
