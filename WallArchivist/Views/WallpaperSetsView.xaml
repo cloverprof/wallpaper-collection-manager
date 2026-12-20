@@ -35,7 +35,7 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid Padding="12,8,12,10" RowSpacing="8">
+    <Grid x:Name="SetsRootGrid" Padding="12,8,12,10" RowSpacing="8" SizeChanged="SetsRootGrid_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -45,6 +45,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Button x:Name="SetBackButton" Width="36" Height="34" Padding="0" CornerRadius="8"
                     Click="Back_Click" AutomationProperties.Name="{StaticResource Text_UpOneLevel2}" ToolTipService.ToolTip="{StaticResource Text_GoToTheParentFolderOrPrevious}">
@@ -58,6 +59,7 @@
                     </DataTemplate>
                 </BreadcrumbBar.ItemTemplate>
             </BreadcrumbBar>
+            <Border x:Name="SetsTourChromeHost" Grid.Column="2" VerticalAlignment="Center" />
         </Grid>
 
         <Grid x:Name="DirectoryPanel" Grid.Row="1" RowSpacing="8" SizeChanged="DirectoryPanel_SizeChanged">

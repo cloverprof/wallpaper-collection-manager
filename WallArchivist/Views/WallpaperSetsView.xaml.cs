@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -59,6 +60,7 @@ public sealed partial class WallpaperSetsView : UserControl
     private bool _updatingPicker;
     private bool _syncingRatingChecks;
     private bool _busy;
+    private bool _pendingReloadFromDisk;
     private bool _restoringSessionState;
     private double? _pendingRestoredScrollOffset;
     private int _pendingScrollRestoreAttempts;
@@ -68,6 +70,10 @@ public sealed partial class WallpaperSetsView : UserControl
     private ScrollViewer? _pickerScrollViewer;
     private ScrollViewer? _sourceScrollViewer;
     private ScrollViewer? _rulesScrollViewer;
+    private InteractiveTourController? _tourController;
+    private TourEntryChrome? _tourChrome;
+    private bool _tourThemeSubscribed;
+    private bool _tourHintRequested;
 
     internal event Action<double, double>? ScrollOffsetChanged;
     internal event Action? ScrollResetRequested;
@@ -102,6 +108,7 @@ public sealed partial class WallpaperSetsView : UserControl
             UiText.Get("订阅时间最新")
         };
         SetSortMode.SelectedIndex = 0;
+        EnsureTourInitialized();
         Loaded += WallpaperSetsView_Loaded;
         Unloaded += WallpaperSetsView_Unloaded;
         SetDirectoryList.Loaded += ListScrollHost_Loaded;
@@ -112,12 +119,116 @@ public sealed partial class WallpaperSetsView : UserControl
     private void WallpaperSetsView_Loaded(object sender, RoutedEventArgs e)
     {
         EnsureScrollViewersAttached();
+        EnsureTourInitialized();
+        if (_tourHintRequested && Visibility == Visibility.Visible)
+            _tourChrome?.ScheduleFirstVisitHintIfUnseen();
     }
 
     private void WallpaperSetsView_Unloaded(object sender, RoutedEventArgs e)
     {
         CancelPendingSessionScrollRestore();
         DetachAllScrollViewers();
+        DetachTour();
+    }
+
+    private void EnsureTourInitialized()
+    {
+        _tourController ??= new InteractiveTourController(
+            SetsRootGrid,
+            tourId: "wallpaper-sets",
+            profileDirectory: LocalDataPaths.ProfileDirectory,
+            options: new InteractiveTourOptions(CaptionTopClearance: 8.0));
+
+        if (_tourChrome is null)
+        {
+            bool compact = SetsRootGrid.ActualWidth > 0 && SetsRootGrid.ActualWidth < 400;
+            _tourChrome = TourChromeHelper.CreateEntry(
+                "wallpaper-sets",
+                LocalDataPaths.ProfileDirectory,
+                StartWallpaperSetsTour,
+                interactionDismissScope: SetsRootGrid,
+                compact: compact);
+            SetsTourChromeHost.Child = _tourChrome.Root;
+        }
+
+        if (!_tourThemeSubscribed)
+        {
+            _tourThemeSubscribed = true;
+            ThemeService.Active.ThemeChanged += OnTourThemeChanged;
+        }
+    }
+
+    private void DetachTour()
+    {
+        if (_tourThemeSubscribed)
+        {
+            _tourThemeSubscribed = false;
+            ThemeService.Active.ThemeChanged -= OnTourThemeChanged;
+        }
+        _tourController?.Dispose();
+        _tourController = null;
+        _tourChrome?.Dispose();
+        _tourChrome = null;
+        SetsTourChromeHost.Child = null;
+    }
+
+    private void OnTourThemeChanged(object? sender, EventArgs e)
+    {
+        if (_tourChrome is null) return;
+        if (DispatcherQueue is { HasThreadAccess: false } queue)
+        {
+            queue.TryEnqueue(() => OnTourThemeChanged(sender, e));
+            return;
+        }
+        _tourChrome?.UpdateTheme(ThemeService.Brush("TextPrimaryBrush").Color, ThemeService.Brush("PrimaryBrush"));
+    }
+
+    private void SetsRootGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        _tourChrome?.UpdateCompactMode(e.NewSize.Width > 0 && e.NewSize.Width < 400);
+    }
+
+    private void StartWallpaperSetsTour()
+    {
+        if (_busy || !IsLoaded) return;
+        EnsureTourInitialized();
+        if (_tourController is null) return;
+
+        InteractiveTourStep[] steps =
+        [
+            new(
+                Id: "new-set",
+                Title: UiText.Get("新建壁纸集"),
+                Body: UiText.Get("把喜欢的壁纸放在一起，方便以后查找，也支持创建多级子文件夹。"),
+                ResolveTarget: () => NewSetButton.Visibility == Visibility.Visible ? NewSetButton : (FrameworkElement)FolderActions,
+                PreferredPlacement: TourPlacementSide.Bottom,
+                OnBeforeEnter: () =>
+                {
+                    if (_page != Page.Directory)
+                        ShowPage(Page.Directory);
+                },
+                SpotlightPadding: 6),
+            new(
+                Id: "set-list",
+                Title: UiText.Get("管理壁纸集内容"),
+                Body: UiText.Get("点击壁纸集进入整理，右键项目可移动、重命名、导出分享包或加入播放列表。"),
+                ResolveTarget: () =>
+                    (SetDirectoryList.Items.Count > 0 ? SetDirectoryList.ContainerFromIndex(0) as FrameworkElement : null)
+                    ?? (DirectoryEmptyCard.Visibility == Visibility.Visible ? DirectoryEmptyCard : (FrameworkElement)SetDirectoryList),
+                PreferredPlacement: TourPlacementSide.Bottom,
+                SpotlightPadding: 6),
+            new(
+                Id: "import-export",
+                Title: UiText.Get("导入分类与导出分享"),
+                Body: UiText.Get("进入壁纸集后可一键导入分类目录，右键壁纸集可导出分享包，也能多选加入播放列表。"),
+                ResolveTarget: () => FolderActions.Visibility == Visibility.Visible && ChooseImportButton.Visibility == Visibility.Visible
+                    ? ChooseImportButton
+                    : SelectSetRowsButton,
+                PreferredPlacement: TourPlacementSide.Bottom,
+                SpotlightPadding: TourSpotlightMath.DenseToolbarSpotlightPadding)
+        ];
+
+        _tourController.Start(steps, isDockMode: App.Current.IsDockMode);
     }
 
     private void ListScrollHost_Loaded(object sender, RoutedEventArgs e)
@@ -225,14 +336,35 @@ public sealed partial class WallpaperSetsView : UserControl
 
     internal void ReloadFromDisk()
     {
+        if (_busy)
+        {
+            _pendingReloadFromDisk = true;
+            return;
+        }
+        _pendingReloadFromDisk = false;
         _loaded = false;
         _folderId = null;
-        _page = Page.Directory;
-        Open();
+        _picked.Clear();
+        _sourcePath.Clear();
+        _importRules.Clear();
+        string? loadError = null;
+        try
+        {
+            _store.Load();
+            _loaded = true;
+        }
+        catch (Exception error) when (IsSetError(error))
+        {
+            loadError = UiText.Format($"无法读取壁纸集。{error.Message}");
+        }
+        ShowPage(Page.Directory, loadError);
+        RefreshLibrary();
     }
 
     internal void OnHidden()
     {
+        _tourController?.Skip();
+        _tourChrome?.DismissHint(markSeen: false);
         if (_busy) return;
         SetDirectoryList.ItemsSource = null;
         SetWallpaperPicker.ItemsSource = null;
@@ -347,6 +479,10 @@ public sealed partial class WallpaperSetsView : UserControl
         }
         RefreshNavigation();
         RefreshLibrary();
+        EnsureTourInitialized();
+        _tourHintRequested = true;
+        if (IsLoaded)
+            _tourChrome?.ScheduleFirstVisitHintIfUnseen();
     }
 
     internal void RefreshLibrary()
@@ -532,7 +668,7 @@ public sealed partial class WallpaperSetsView : UserControl
             _ => labels
         };
         SetBreadcrumb.ItemsSource = labels.ToArray();
-        SetBackButton.Visibility = path.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SetBackButton.Visibility = path.Length > 0 || _page != Page.Directory ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void Back_Click(object sender, RoutedEventArgs e)
@@ -668,13 +804,27 @@ public sealed partial class WallpaperSetsView : UserControl
         SelectSetRowsButton.Content = compact ? UiText.Get("选中") : UiText.Get("多选");
     }
 
-    private async void NewSet_Click(object sender, RoutedEventArgs e) => await NewFolderAsync(null);
+    private async void NewSet_Click(object sender, RoutedEventArgs e)
+    {
+        try { await NewFolderAsync(null); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"NewSet_Click failed: {ex.Message}");
+        }
+    }
 
-    private async void NewFolder_Click(object sender, RoutedEventArgs e) => await NewFolderAsync(_folderId);
+    private async void NewFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try { await NewFolderAsync(_folderId); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"NewFolder_Click failed: {ex.Message}");
+        }
+    }
 
     private async Task NewFolderAsync(Guid? parent)
     {
-        if (_busy || !_loaded) return;
+        if (_busy || !_loaded || XamlRoot is null) return;
         string? name = await AskNameAsync(parent is null ? UiText.Get("新建壁纸集") : UiText.Get("新建文件夹"), parent);
         if (name is null) return;
         ChangeDirectory(() =>
@@ -744,15 +894,30 @@ public sealed partial class WallpaperSetsView : UserControl
             {
                 var share = new MenuFlyoutItem { Text = UiText.Get("导出为壁纸分享包…"), Icon = new SymbolIcon(Symbol.Share) };
                 ToolTipService.SetToolTip(share, UiText.Get("将此壁纸集及其子文件夹结构导出为分享包。"));
-                share.Click += async (_, _) => await _exportSharePack(folder);
+                share.Click += async (_, _) =>
+                {
+                    if (_busy) return;
+                    try { await _exportSharePack(folder); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Export share pack from set failed: {ex.Message}");
+                    }
+                };
                 menu.Items.Add(share);
             }
             var rename = new MenuFlyoutItem { Text = UiText.Get("重命名"), Icon = new SymbolIcon(Symbol.Edit) };
             ToolTipService.SetToolTip(rename, UiText.Get("更改此壁纸集或文件夹的名称。"));
             rename.Click += async (_, _) =>
             {
-                var name = await AskNameAsync(UiText.Get("重命名"), folder.ParentId, folder);
-                if (name is not null) ChangeDirectory(() => _store.RenameFolder(folder.Id, name));
+                try
+                {
+                    var name = await AskNameAsync(UiText.Get("重命名"), folder.ParentId, folder);
+                    if (name is not null) ChangeDirectory(() => _store.RenameFolder(folder.Id, name));
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Rename set folder failed: {ex.Message}");
+                }
             };
             menu.Items.Add(rename);
             if (folder.ParentId is { } parent) menu.Items.Add(MoveAction(row, parent));
@@ -762,7 +927,14 @@ public sealed partial class WallpaperSetsView : UserControl
                 Icon = new SymbolIcon(Symbol.Delete)
             };
             ToolTipService.SetToolTip(remove, UiText.Get("删除此目录及其子文件夹和壁纸引用。"));
-            remove.Click += async (_, _) => await RemoveFolderAsync(folder);
+            remove.Click += async (_, _) =>
+            {
+                try { await RemoveFolderAsync(folder); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Remove set folder failed: {ex.Message}");
+                }
+            };
             menu.Items.Add(remove);
         }
         else if (_folderId is { } id && row.Item is { } item)
@@ -829,12 +1001,20 @@ public sealed partial class WallpaperSetsView : UserControl
     {
         var move = new MenuFlyoutItem { Text = UiText.Get("移到文件夹…"), Icon = new SymbolIcon(Symbol.MoveToFolder) };
         ToolTipService.SetToolTip(move, UiText.Get("选择目标文件夹，移动当前项目。"));
-        move.Click += async (_, _) => await MoveAsync(row, from);
+        move.Click += async (_, _) =>
+        {
+            try { await MoveAsync(row, from); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Move set item failed: {ex.Message}");
+            }
+        };
         return move;
     }
 
     private async Task MoveAsync(WallpaperSetRow row, Guid from)
     {
+        if (_busy || !_loaded || XamlRoot is null) return;
         var targets = _store.MoveTargets(from, row.Folder?.Id)
             .Select(folder => new MoveTarget(folder.Id, string.Join(" › ", _store.PathTo(folder.Id).Select(node => node.Name))))
             .OrderBy(target => target.Label, StringComparer.CurrentCultureIgnoreCase).ToArray();
@@ -851,22 +1031,24 @@ public sealed partial class WallpaperSetsView : UserControl
         var dialog = SetDialog(UiText.Get("移到文件夹"), chooser, UiText.Get("移动"));
         dialog.IsPrimaryButtonEnabled = false;
         chooser.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = chooser.SelectedItem is MoveTarget;
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || chooser.SelectedItem is not MoveTarget target) return;
+        if (await TryShowSetDialogAsync(dialog) != ContentDialogResult.Primary || chooser.SelectedItem is not MoveTarget target) return;
         if (row.Folder is { } folder) ChangeDirectory(() => _store.MoveFolder(folder.Id, target.Id));
         else if (row.Item is { } item) ChangeDirectory(() => _store.MoveWallpaper(from, target.Id, item.Key));
     }
 
     private async Task RemoveFolderAsync(WallpaperSetFolder folder)
     {
+        if (_busy || !_loaded || XamlRoot is null) return;
         var dialog = SetDialog(folder.ParentId is null ? UiText.Get("删除壁纸集") : UiText.Get("删除文件夹"),
             new TextBlock { Text = UiText.Format($"将删除「{folder.Name}」及其中的子文件夹和壁纸引用。"), TextWrapping = TextWrapping.Wrap },
             UiText.Get("删除"), ContentDialogButton.Close);
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await TryShowSetDialogAsync(dialog) == ContentDialogResult.Primary)
             ChangeDirectory(() => _store.RemoveFolder(folder.Id));
     }
 
     private async Task<string?> AskNameAsync(string title, Guid? parent, WallpaperSetFolder? folder = null)
     {
+        if (_busy || !_loaded || XamlRoot is null) return null;
         var input = new TextBox { Header = UiText.Get("名称"), Text = folder?.Name ?? "", MaxLength = 120 };
         var error = new TextBlock { Text = UiText.Get("这一层已有同名项目。"), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
         var content = new StackPanel { Spacing = 6, Children = { input, error } };
@@ -884,7 +1066,34 @@ public sealed partial class WallpaperSetsView : UserControl
             input.SelectAll();
         };
         Validate();
-        return await dialog.ShowAsync() == ContentDialogResult.Primary ? input.Text.Trim() : null;
+        return await TryShowSetDialogAsync(dialog) == ContentDialogResult.Primary ? input.Text.Trim() : null;
+    }
+
+    private async Task<ContentDialogResult?> TryShowSetDialogAsync(ContentDialog dialog)
+    {
+        if (_busy || XamlRoot is null) return null;
+        _busy = true;
+        ContentDialogResult? result = null;
+        bool reloadedDuringDialog = false;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"WallpaperSetsView dialog skipped: {ex.Message}");
+        }
+        finally
+        {
+            _busy = false;
+            if (_pendingReloadFromDisk)
+            {
+                _pendingReloadFromDisk = false;
+                reloadedDuringDialog = true;
+                ReloadFromDisk();
+            }
+        }
+        return reloadedDuringDialog ? null : result;
     }
 
     private ContentDialog SetDialog(string title, FrameworkElement content, string primary,
@@ -895,9 +1104,9 @@ public sealed partial class WallpaperSetsView : UserControl
             Title = title, Content = content, XamlRoot = XamlRoot, PrimaryButtonText = primary,
             CloseButtonText = UiText.Get("取消"), DefaultButton = defaultButton
         };
-        if (XamlRoot.Size.Width < 360)
+        if (XamlRoot is { } root && root.Size.Width < 360)
         {
-            dialog.Resources["ContentDialogMinWidth"] = Math.Max(210, XamlRoot.Size.Width - 12);
+            dialog.Resources["ContentDialogMinWidth"] = Math.Max(210, root.Size.Width - 12);
             dialog.Resources["ContentDialogPadding"] = new Thickness(12);
         }
         return dialog;

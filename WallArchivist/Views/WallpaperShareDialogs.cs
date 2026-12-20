@@ -234,14 +234,18 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
             if (SelectedScope is not { } scope) { args.Cancel = true; return; }
             string title = string.IsNullOrWhiteSpace(_titleBox.Text) ? scope.SuggestedTitle : _titleBox.Text.Trim();
             string? note = string.IsNullOrWhiteSpace(_noteBox.Text) ? null : _noteBox.Text.Trim();
+            var ratings = SelectedRatings();
+            bool includeRules = _includeRulesCheck.IsChecked == true;
+            bool includeNames = _includeNamesCheck.IsChecked == true;
+            bool includeSet = _includeSetCheck.IsChecked == true;
             var pack = await Task.Run(() => _viewModel.CreateSharePack(
                 scope,
                 title,
                 note,
-                SelectedRatings(),
-                _includeRulesCheck.IsChecked == true,
-                _includeNamesCheck.IsChecked == true,
-                _includeSetCheck.IsChecked == true));
+                ratings,
+                includeRules,
+                includeNames,
+                includeSet));
 
             string safeFileName = SanitizeFileName(pack.Title) + ".wallshare";
             var picker = new FileSavePicker { SuggestedFileName = safeFileName };
@@ -296,14 +300,18 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
             if (SelectedScope is not { } scope) { args.Cancel = true; return; }
             string title = string.IsNullOrWhiteSpace(_titleBox.Text) ? scope.SuggestedTitle : _titleBox.Text.Trim();
             string? note = string.IsNullOrWhiteSpace(_noteBox.Text) ? null : _noteBox.Text.Trim();
+            var ratings = SelectedRatings();
+            bool includeRules = _includeRulesCheck.IsChecked == true;
+            bool includeNames = _includeNamesCheck.IsChecked == true;
+            bool includeSet = _includeSetCheck.IsChecked == true;
             var pack = await Task.Run(() => _viewModel.CreateSharePack(
                 scope,
                 title,
                 note,
-                SelectedRatings(),
-                _includeRulesCheck.IsChecked == true,
-                _includeNamesCheck.IsChecked == true,
-                _includeSetCheck.IsChecked == true));
+                ratings,
+                includeRules,
+                includeNames,
+                includeSet));
 
             string json = pack.ToJson();
             var pkg = new DataPackage();
@@ -376,9 +384,11 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
     private readonly HashSet<ulong> _trackedDownloads = [];
     private readonly HashSet<ulong> _completedDownloads = [];
     private readonly DispatcherTimer _pollTimer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
+    private readonly CancellationTokenSource _dialogLifetimeCts = new();
     private CancellationTokenSource? _opCts;
     private bool _isRunning;
     private bool _polling;
+    private bool _dialogClosed;
 
     public bool LibraryRefreshed { get; private set; }
     public bool HasUnrefreshedDownloads { get; private set; }
@@ -626,10 +636,15 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         _pollTimer.Tick += async (_, _) => await PollDownloadsAsync();
         Closed += (_, _) =>
         {
+            _dialogClosed = true;
             _pollTimer.Stop();
             try { _opCts?.Cancel(); }
             catch (ObjectDisposedException ex) { System.Diagnostics.Debug.WriteLine($"Share dialog CTS already disposed: {ex.Message}"); }
             _opCts?.Dispose();
+            _opCts = null;
+            try { _dialogLifetimeCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            _dialogLifetimeCts.Dispose();
         };
     }
 
@@ -762,7 +777,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
 
     private async Task ExecuteImportAsync()
     {
-        if (_isRunning) return;
+        if (_isRunning || _dialogClosed) return;
         var selectedIds = CollectSelectedIds();
         if (selectedIds.Count == 0) return;
 
@@ -779,11 +794,13 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
             if (_mergeRulesCheck.IsChecked == true)
             {
                 string? patchJson = await Task.Run(() => _pack.BuildRulesPatchJsonForSelection(selectedIds), ct);
+                if (_dialogClosed || ct.IsCancellationRequested) return;
                 if (!string.IsNullOrEmpty(patchJson))
                 {
                     var mergeSummary = await _viewModel.MergeClassificationRulesAsync(patchJson);
                     LibraryRefreshed = true;
                     _onLibraryUpdated();
+                    if (_dialogClosed || ct.IsCancellationRequested) return;
                     int worksAdded = mergeSummary.AddedWorks;
                     int charsAdded = mergeSummary.AddedCharacters;
                     int itemsUpserted = mergeSummary.UpsertedItems;
@@ -796,10 +813,12 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
             {
                 string setName = string.IsNullOrWhiteSpace(_setNameBox.Text) ? _pack.Title : _setNameBox.Text.Trim();
                 var tree = await Task.Run(() => _pack.BuildWallpaperSetForSelection(selectedIds, setName), ct);
+                if (_dialogClosed || ct.IsCancellationRequested) return;
                 if (tree is not null)
                 {
                     var created = await Task.Run(() => _viewModel.ImportSharePackWallpaperSet(tree), ct);
                     _onWallpaperSetsUpdated();
+                    if (_dialogClosed || ct.IsCancellationRequested) return;
                     string createdName = created.Name;
                     summaryParts.Add(UiText.Format($"已创建壁纸集「{createdName}」"));
                 }
@@ -815,6 +834,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
                     _onLibraryUpdated();
                     summaryParts.Add(UiText.Format($"已同步 {renamed:N0} 个自定义显示名称"));
                 }
+                if (_dialogClosed || ct.IsCancellationRequested) return;
             }
 
             // 4. Subscribe missing wallpapers via Steam and trigger high-priority downloads
@@ -825,7 +845,8 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
                 ShowStatus(UiText.Format($"正在向 Steam 订阅 {missTotal:N0} 张缺失壁纸…"));
                 var progress = new Progress<int>(done =>
                 {
-                    ShowStatus(UiText.Format($"正在提交 Steam 订阅：已处理 {done:N0} / {missTotal:N0} 项…"));
+                    if (!_dialogClosed)
+                        ShowStatus(UiText.Format($"正在提交 Steam 订阅：已处理 {done:N0} / {missTotal:N0} 项…"));
                 });
                 var subResult = await WorkshopSubscriptions.SubscribeAsync(
                     _engineExecutable, missingIds, expandCollections: false, triggerDownload: true, progress, ct);
@@ -835,6 +856,12 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
                 {
                     _viewModel.UnmarkRemovedWorkshopIds(active);
                     foreach (ulong id in active) _trackedDownloads.Add(id);
+                }
+
+                if (_dialogClosed || ct.IsCancellationRequested)
+                {
+                    if (active.Length > 0) HasUnrefreshedDownloads = true;
+                    return;
                 }
 
                 int subOk = subResult.Succeeded.Count;
@@ -850,12 +877,14 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
                 }
             }
 
+            if (_dialogClosed || ct.IsCancellationRequested) return;
+
             string doneMsg = summaryParts.Count > 0
                 ? string.Join("，", summaryParts) + "。"
                 : UiText.Get("已完成导入处理。");
             ShowStatus(doneMsg);
 
-            if (_trackedDownloads.Count > _completedDownloads.Count)
+            if (!_dialogClosed && _trackedDownloads.Count > _completedDownloads.Count)
             {
                 CloseButtonText = UiText.Get("后台继续下载并关闭");
                 _pollTimer.Start();
@@ -865,22 +894,46 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            string msg = ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException
-                ? UiText.Get("无法加载 Wallpaper Engine 的 Steam 接口。请在 Steam 中验证 Wallpaper Engine 文件。")
-                : ex.Message;
-            ShowStatus(UiText.Format($"导入未完全完成。{msg}"));
+            if (!_dialogClosed)
+            {
+                string msg = ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException
+                    ? UiText.Get("无法加载 Wallpaper Engine 的 Steam 接口。请在 Steam 中验证 Wallpaper Engine 文件。")
+                    : ex.Message;
+                ShowStatus(UiText.Format($"导入未完全完成。{msg}"));
+            }
         }
         finally
         {
-            SetRunning(false);
+            if (_dialogClosed) _isRunning = false;
+            else SetRunning(false);
         }
     }
 
     private async Task PollDownloadsAsync()
     {
-        if (_polling) return;
+        if (_dialogClosed || _polling)
+        {
+            if (_dialogClosed) _pollTimer.Stop();
+            return;
+        }
         var pending = _trackedDownloads.Where(id => !_completedDownloads.Contains(id)).ToArray();
         if (pending.Length == 0)
+        {
+            _pollTimer.Stop();
+            return;
+        }
+
+        CancellationToken pollCt;
+        try
+        {
+            pollCt = _dialogLifetimeCts.Token;
+        }
+        catch (ObjectDisposedException)
+        {
+            _pollTimer.Stop();
+            return;
+        }
+        if (pollCt.IsCancellationRequested)
         {
             _pollTimer.Stop();
             return;
@@ -889,7 +942,12 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         _polling = true;
         try
         {
-            var statuses = await WorkshopSubscriptions.GetDownloadStatusesAsync(_engineExecutable, pending, CancellationToken.None);
+            var statuses = await WorkshopSubscriptions.GetDownloadStatusesAsync(_engineExecutable, pending, pollCt);
+            if (_dialogClosed || pollCt.IsCancellationRequested)
+            {
+                _pollTimer.Stop();
+                return;
+            }
             var newlyFinished = new List<ulong>();
             ulong activeDown = 0, activeTotal = 0;
 
@@ -909,7 +967,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
             if (newlyFinished.Count > 0)
             {
                 HasUnrefreshedDownloads = true;
-                if (_autoRefreshCheck.IsChecked == true && !_viewModel.IsLoading)
+                if (!_dialogClosed && _autoRefreshCheck.IsChecked == true && !_viewModel.IsLoading)
                 {
                     try
                     {
@@ -917,6 +975,11 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
                         await _viewModel.CheckNewSubscriptionsAsync();
                         LibraryRefreshed = true;
                         HasUnrefreshedDownloads = false;
+                        if (_dialogClosed)
+                        {
+                            _pollTimer.Stop();
+                            return;
+                        }
                         RefreshInstalledSet();
                         _onLibraryUpdated();
                         _onWallpaperSetsUpdated();
@@ -926,6 +989,12 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
                         System.Diagnostics.Debug.WriteLine($"Share pack auto-refresh failed: {ex.Message}");
                     }
                 }
+            }
+
+            if (_dialogClosed)
+            {
+                _pollTimer.Stop();
+                return;
             }
 
             int doneCount = _completedDownloads.Count;
@@ -948,6 +1017,10 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
             {
                 ShowStatus(UiText.Format($"Steam 正在队列下载：已完成 {doneCount:N0} / {allCount:N0} 项…"));
             }
+        }
+        catch (OperationCanceledException)
+        {
+            _pollTimer.Stop();
         }
         catch (Exception ex)
         {

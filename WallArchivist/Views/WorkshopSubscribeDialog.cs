@@ -51,6 +51,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         public required CheckBox SelectBox { get; init; }
         public required StackPanel ActionRow { get; init; }
         public required TextBlock TitleBlock { get; init; }
+        public Button? DownloadButton { get; set; }
+        public bool CanDownload { get; set; }
     }
 
     private readonly MainViewModel _viewModel;
@@ -178,10 +180,15 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private bool _suppressSelectionEvents;
     private ulong _autoApplyTargetId;
     private bool _hasUnrefreshedDownloads;
+    private readonly CancellationTokenSource _dialogLifetimeCts = new();
     private CancellationTokenSource? _activeOpCts;
     private CancellationTokenSource _previewCts = new();
     private readonly DispatcherTimer _downloadPollTimer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
     private bool _pollingDownloads;
+    private Grid? _dialogRootGrid;
+    private FrameworkElement? _modeTabsHost;
+    private InteractiveTourController? _tourController;
+    private TourEntryChrome? _tourChrome;
 
     public bool LibraryRefreshed { get; private set; }
     public bool HasUnrefreshedDownloads => _hasUnrefreshedDownloads;
@@ -195,7 +202,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _onLibraryUpdated = onLibraryUpdated;
         _ratingFilter = WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Questionable | WallpaperRatingFilter.Unknown;
 
-        Title = UiText.Get("Steam 工坊搜索与批量订阅");
+        Title = null;
+        AutomationProperties.SetName(this, UiText.Get("Steam 工坊搜索与批量订阅"));
         XamlRoot = root;
         CloseButtonText = UiText.Get("关闭");
         DefaultButton = ContentDialogButton.None;
@@ -309,13 +317,43 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         var container = new Grid
         {
             RowSpacing = 8,
-            Height = Math.Clamp(root.Size.Height - 230, 300, 620)
+            Height = Math.Clamp(root.Size.Height - 196, 330, 656)
         };
         container.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         container.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         container.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _dialogRootGrid = container;
+
+        _tourController = new InteractiveTourController(
+            container,
+            tourId: "workshop-subscribe",
+            profileDirectory: LocalDataPaths.ProfileDirectory,
+            options: new InteractiveTourOptions(CaptionTopClearance: 8.0));
+        _tourChrome = TourChromeHelper.CreateEntry(
+            "workshop-subscribe",
+            LocalDataPaths.ProfileDirectory,
+            StartWorkshopTour,
+            interactionDismissScope: container,
+            compact: narrow);
 
         var topStack = new StackPanel { Spacing = 8 };
+
+        // Dialog header row (Title + Astra-spec ? tour entry & one-time 6s pill)
+        var headerRow = new Grid { ColumnSpacing = 8 };
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var dialogTitleText = new TextBlock
+        {
+            Text = UiText.Get("Steam 工坊搜索与批量订阅"),
+            FontSize = 20,
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        headerRow.Children.Add(dialogTitleText);
+        Grid.SetColumn(_tourChrome.Root, 1);
+        headerRow.Children.Add(_tourChrome.Root);
+        topStack.Children.Add(headerRow);
 
         // Mode tabs (wrap onto 2 rows when narrow so English tab labels never clip)
         if (narrow)
@@ -328,6 +366,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             tabRow2.Children.Add(_screenshotTabButton);
             tabsStack.Children.Add(tabRow1);
             tabsStack.Children.Add(tabRow2);
+            _modeTabsHost = tabsStack;
             topStack.Children.Add(tabsStack);
         }
         else
@@ -336,6 +375,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             tabs.Children.Add(_searchTabButton);
             tabs.Children.Add(_linksTabButton);
             tabs.Children.Add(_screenshotTabButton);
+            _modeTabsHost = tabs;
             topStack.Children.Add(tabs);
         }
 
@@ -623,22 +663,84 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         };
 
         _downloadPollTimer.Tick += async (_, _) => await PollActiveDownloadsAsync();
+        Opened += (_, _) => _tourChrome?.ScheduleFirstVisitHintIfUnseen();
+        ThemeService.Active.ThemeChanged += OnTourThemeChanged;
         Closed += (_, _) => CleanupOnClose();
+    }
+
+    private void OnTourThemeChanged(object? sender, EventArgs e)
+    {
+        if (_dialogClosed) return;
+        if (DispatcherQueue is { HasThreadAccess: false } queue)
+        {
+            queue.TryEnqueue(() => OnTourThemeChanged(sender, e));
+            return;
+        }
+        _tourChrome?.UpdateTheme(ThemeService.Brush("TextPrimaryBrush").Color, ThemeService.Brush("PrimaryBrush"));
+    }
+
+    private void StartWorkshopTour()
+    {
+        if (_dialogClosed || _tourController is null || _dialogRootGrid is null) return;
+        InteractiveTourStep[] steps =
+        [
+            new(
+                Id: "mode-tabs",
+                Title: UiText.Get("切换订阅方式"),
+                Body: UiText.Get("支持按名称搜索工坊、批量粘贴链接或合集，以及粘贴截图识图找壁纸。"),
+                ResolveTarget: () => _modeTabsHost,
+                PreferredPlacement: TourPlacementSide.Bottom,
+                SpotlightPadding: TourSpotlightMath.DenseToolbarSpotlightPadding),
+            new(
+                Id: "active-input",
+                Title: UiText.Get("搜索或粘贴来源"),
+                Body: UiText.Get("输入壁纸关键词、粘贴工坊链接，或按 Ctrl+V 粘贴截图开始匹配。"),
+                ResolveTarget: () => _mode switch
+                {
+                    DialogMode.Links => _linksInput,
+                    DialogMode.Screenshot => _screenshotToolbarHost ?? _pasteScreenshotButton,
+                    _ => _searchInput
+                },
+                PreferredPlacement: TourPlacementSide.Bottom,
+                SpotlightPadding: 6),
+            new(
+                Id: "filters-subscribe",
+                Title: UiText.Get("筛选并批量订阅"),
+                Body: UiText.Get("可按类型、体积和分级筛选候选，核对封面后一键订阅并由 Steam 自动下载。"),
+                ResolveTarget: () => _subscribeSelectedButton,
+                PreferredPlacement: TourPlacementSide.Top,
+                SpotlightPadding: 6)
+        ];
+
+        _tourController.Start(steps);
     }
 
     private void CleanupOnClose()
     {
         _dialogClosed = true;
+        ThemeService.Active.ThemeChanged -= OnTourThemeChanged;
+        _tourController?.Dispose();
+        _tourController = null;
+        _tourChrome?.Dispose();
+        _tourChrome = null;
         _downloadPollTimer.Stop();
         try { _activeOpCts?.Cancel(); }
         catch (ObjectDisposedException ex) { System.Diagnostics.Debug.WriteLine($"Workshop op CTS already disposed: {ex.Message}"); }
         try { _previewCts.Cancel(); }
         catch (ObjectDisposedException ex) { System.Diagnostics.Debug.WriteLine($"Workshop preview CTS already disposed: {ex.Message}"); }
-        _activeOpCts?.Dispose();
-        _previewCts.Dispose();
-        ClearPreviewCache();
-        _cardBindings.Clear();
+        try { _dialogLifetimeCts.Cancel(); }
+        catch (ObjectDisposedException) { }
         CleanupScreenshotOnClose();
+        _activeOpCts?.Dispose();
+        _activeOpCts = null;
+        _previewCts.Dispose();
+        _dialogLifetimeCts.Dispose();
+        DetachAllBoundPreviewImages();
+        _cardsGrid.Children.Clear();
+        _screenshotGroupsHost.Children.Clear();
+        ClearPreviewCache();
+        DisposePreviewGate();
+        _cardBindings.Clear();
         DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
     }
@@ -731,6 +833,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private void SetBusy(bool busy, string? message = null)
     {
         _isBusy = busy;
+        if (_dialogClosed) return;
         _busyRing.IsActive = busy;
         _busyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         if (message is not null) ShowStatus(message);
@@ -743,6 +846,11 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _clearLinksButton.IsEnabled = !busy;
         _prevPageButton.IsEnabled = !busy && _isSearchPagination && _currentPage > 1;
         _nextPageButton.IsEnabled = !busy && _isSearchPagination && (_currentPage * 50u < _totalMatching);
+        foreach (var binding in _cardBindings.Values)
+        {
+            if (binding.DownloadButton is not null)
+                binding.DownloadButton.IsEnabled = binding.CanDownload && !busy;
+        }
         SetScreenshotBusy(busy);
         UpdateLinksSummary();
         UpdateSelectionSummary();
@@ -804,7 +912,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
     private async Task RunNameSearchAsync(uint page, bool autoSubscribeFirst, string? overrideQuery = null)
     {
-        if (_isBusy) return;
+        if (_isBusy || _dialogClosed) return;
         var sort = (_sortBox.SelectedItem as SortChoice)?.Sort ?? WorkshopSearchSort.Relevance;
         var filter = BuildActiveCandidateFilter();
         string? typeTag = (_typeBox.SelectedItem as TypeChoice)?.Tag ?? filter.SingleRequiredTypeTag;
@@ -812,8 +920,9 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
-        _activeOpCts = new CancellationTokenSource();
-        var ct = _activeOpCts.Token;
+        var localCts = new CancellationTokenSource();
+        _activeOpCts = localCts;
+        var ct = localCts.Token;
 
         try
         {
@@ -830,12 +939,13 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                     int perQuery = filter.HasRestrictions ? 4 : 1;
                     int queryCount = queries.Length;
                     SetBusy(true, UiText.Format($"正在批量搜索 {queryCount:N0} 个壁纸名称…"));
-                    var progress = new Progress<string>(msg => ShowStatus(msg));
+                    var progress = new Progress<string>(msg => { if (!_dialogClosed) ShowStatus(msg); });
 
                     if (filter.HasRestrictions)
                     {
                         var grouped = await WorkshopSubscriptions.BatchSearchGroupedAsync(
                             _engineExecutable, queries, perQuery, sort, typeTag, _ratingFilter, progress, ct);
+                        if (_dialogClosed || ct.IsCancellationRequested) return;
                         var batchPick = WorkshopCandidateSelection.SelectCompliantFirstPerQuery(
                             grouped, queries, filter,
                             id => _viewModel.FindInstalledWallpaperByWorkshopId(id) is not null,
@@ -857,7 +967,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                             return;
                         }
                         await ExecuteSubscribeIdsAsync(batchPick.EligibleIds, expandCollections: false, singleAutoApply: batchPick.EligibleIds.Length == 1, ct);
-                        if (batchPick.FilteredOutCount > 0)
+                        if (!_dialogClosed && batchPick.FilteredOutCount > 0)
                         {
                             int skipped = batchPick.FilteredOutCount;
                             ShowStatus($"{_statusText.Text} " + UiText.Format($"另有 {skipped:N0} 项因类型或体积超限被跳过。"));
@@ -867,6 +977,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                     {
                         var found = await WorkshopSubscriptions.BatchSearchByNamesAsync(
                             _engineExecutable, queries, candidatesPerQuery: 1, sort, typeTag, _ratingFilter, progress, ct);
+                        if (_dialogClosed || ct.IsCancellationRequested) return;
 
                         _isSearchPagination = false;
                         _paginationRow.Visibility = Visibility.Collapsed;
@@ -892,9 +1003,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                     int perQuery = 4;
                     int queryCount = queries.Length;
                     SetBusy(true, UiText.Format($"正在批量搜索 {queryCount:N0} 个壁纸名称…"));
-                    var progress = new Progress<string>(msg => ShowStatus(msg));
+                    var progress = new Progress<string>(msg => { if (!_dialogClosed) ShowStatus(msg); });
                     var found = await WorkshopSubscriptions.BatchSearchByNamesAsync(
                         _engineExecutable, queries, perQuery, sort, typeTag, _ratingFilter, progress, ct);
+                    if (_dialogClosed || ct.IsCancellationRequested) return;
 
                     _isSearchPagination = false;
                     _paginationRow.Visibility = Visibility.Collapsed;
@@ -920,6 +1032,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
                 var result = await WorkshopSubscriptions.SearchWorkshopAsync(
                     _engineExecutable, queryText, sort, typeTag, _ratingFilter, page, ct);
+                if (_dialogClosed || ct.IsCancellationRequested) return;
 
                 _currentPage = result.Page;
                 _totalMatching = result.TotalMatching;
@@ -966,17 +1079,19 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            ShowStatus(FormatSteamError(ex));
+            if (!_dialogClosed)
+                ShowStatus(FormatSteamError(ex));
         }
         finally
         {
-            SetBusy(false);
+            if (ReferenceEquals(_activeOpCts, localCts))
+                SetBusy(false);
         }
     }
 
     private async Task ParseAndPreviewLinksAsync()
     {
-        if (_isBusy) return;
+        if (_isBusy || _dialogClosed) return;
         var parsed = WorkshopSubscriptions.ParseWorkshopIds(_linksInput.Text);
         if (parsed.Ids.Length == 0)
         {
@@ -986,15 +1101,17 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
-        _activeOpCts = new CancellationTokenSource();
-        var ct = _activeOpCts.Token;
+        var localCts = new CancellationTokenSource();
+        _activeOpCts = localCts;
+        var ct = localCts.Token;
 
         try
         {
             int count = parsed.Ids.Length;
             SetBusy(true, UiText.Format($"正在从 Steam 解析 {count:N0} 个链接的封面与详情（合集会自动展开）…"));
-            var progress = new Progress<string>(msg => ShowStatus(msg));
+            var progress = new Progress<string>(msg => { if (!_dialogClosed) ShowStatus(msg); });
             var lookup = await WorkshopSubscriptions.QueryItemsByIdsAsync(_engineExecutable, parsed.Ids, expandCollections: true, progress, ct);
+            if (_dialogClosed || ct.IsCancellationRequested) return;
 
             _isSearchPagination = false;
             _paginationRow.Visibility = Visibility.Collapsed;
@@ -1023,17 +1140,19 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            ShowStatus(FormatSteamError(ex));
+            if (!_dialogClosed)
+                ShowStatus(FormatSteamError(ex));
         }
         finally
         {
-            SetBusy(false);
+            if (ReferenceEquals(_activeOpCts, localCts))
+                SetBusy(false);
         }
     }
 
     private async Task DirectSubscribeLinksAsync()
     {
-        if (_isBusy) return;
+        if (_isBusy || _dialogClosed) return;
         var parsed = WorkshopSubscriptions.ParseWorkshopIds(_linksInput.Text);
         if (parsed.Ids.Length == 0)
         {
@@ -1043,8 +1162,9 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
-        _activeOpCts = new CancellationTokenSource();
-        var ct = _activeOpCts.Token;
+        var localCts = new CancellationTokenSource();
+        _activeOpCts = localCts;
+        var ct = localCts.Token;
 
         try
         {
@@ -1052,9 +1172,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             if (filter.HasRestrictions)
             {
                 SetBusy(true, UiText.Get("正在展开合集并按类型与体积上限校验候选…"));
-                var progress = new Progress<string>(msg => ShowStatus(msg));
+                var progress = new Progress<string>(msg => { if (!_dialogClosed) ShowStatus(msg); });
                 var lookup = await WorkshopSubscriptions.QueryItemsByIdsAsync(
                     _engineExecutable, parsed.Ids, expandCollections: true, progress, ct);
+                if (_dialogClosed || ct.IsCancellationRequested) return;
 
                 _isSearchPagination = false;
                 _paginationRow.Visibility = Visibility.Collapsed;
@@ -1080,7 +1201,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                 }
 
                 await ExecuteSubscribeIdsAsync(selection.EligibleIds, expandCollections: false, singleAutoApply: selection.EligibleIds.Length == 1, ct);
-                if (selection.FilteredOutCount > 0)
+                if (!_dialogClosed && selection.FilteredOutCount > 0)
                 {
                     int skipped = selection.FilteredOutCount;
                     ShowStatus($"{_statusText.Text} " + UiText.Format($"另有 {skipped:N0} 项因类型或体积超限被跳过。"));
@@ -1095,23 +1216,26 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            ShowStatus(FormatSteamError(ex));
+            if (!_dialogClosed)
+                ShowStatus(FormatSteamError(ex));
         }
         finally
         {
-            SetBusy(false);
+            if (ReferenceEquals(_activeOpCts, localCts))
+                SetBusy(false);
         }
     }
 
     private async Task SubscribeSelectedAsync()
     {
-        if (_isBusy || _selectedIds.Count == 0) return;
+        if (_isBusy || _dialogClosed || _selectedIds.Count == 0) return;
         var targets = _selectedIds.ToArray();
 
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
-        _activeOpCts = new CancellationTokenSource();
-        var ct = _activeOpCts.Token;
+        var localCts = new CancellationTokenSource();
+        _activeOpCts = localCts;
+        var ct = localCts.Token;
 
         try
         {
@@ -1121,21 +1245,24 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            ShowStatus(FormatSteamError(ex));
+            if (!_dialogClosed)
+                ShowStatus(FormatSteamError(ex));
         }
         finally
         {
-            SetBusy(false);
+            if (ReferenceEquals(_activeOpCts, localCts))
+                SetBusy(false);
         }
     }
 
     private async Task SubscribeSingleCardAsync(WorkshopRemoteItem item)
     {
-        if (_isBusy) return;
+        if (_isBusy || _dialogClosed) return;
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
-        _activeOpCts = new CancellationTokenSource();
-        var ct = _activeOpCts.Token;
+        var localCts = new CancellationTokenSource();
+        _activeOpCts = localCts;
+        var ct = localCts.Token;
 
         try
         {
@@ -1146,11 +1273,13 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            ShowStatus(FormatSteamError(ex));
+            if (!_dialogClosed)
+                ShowStatus(FormatSteamError(ex));
         }
         finally
         {
-            SetBusy(false);
+            if (ReferenceEquals(_activeOpCts, localCts))
+                SetBusy(false);
         }
     }
 
@@ -1159,7 +1288,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         int totalCount = ids.Length;
         var progress = new Progress<int>(done =>
         {
-            ShowStatus(UiText.Format($"正在提交 Steam 订阅：已处理 {done:N0} / {totalCount:N0} 项…"));
+            if (!_dialogClosed)
+                ShowStatus(UiText.Format($"正在提交 Steam 订阅：已处理 {done:N0} / {totalCount:N0} 项…"));
         });
 
         var result = await WorkshopSubscriptions.SubscribeAsync(
@@ -1174,8 +1304,14 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                 _trackedDownloads.Add(id);
                 _selectedIds.Remove(id);
             }
-            if (singleAutoApply && _autoApplySingleCheck.IsChecked == true && activeIds.Length == 1)
+            if (!_dialogClosed && singleAutoApply && _autoApplySingleCheck.IsChecked == true && activeIds.Length == 1)
                 _autoApplyTargetId = activeIds[0];
+        }
+
+        if (_dialogClosed || ct.IsCancellationRequested)
+        {
+            if (activeIds.Length > 0) _hasUnrefreshedDownloads = true;
+            return;
         }
 
         // Update cards immediately
@@ -1220,7 +1356,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             : UiText.Get("未提交任何新的订阅请求。");
         ShowStatus(summaryMsg);
 
-        if (_trackedDownloads.Count > _completedDownloads.Count && !_downloadPollTimer.IsEnabled)
+        if (!_dialogClosed && !ct.IsCancellationRequested && _trackedDownloads.Count > _completedDownloads.Count && !_downloadPollTimer.IsEnabled)
         {
             _downloadPollTimer.Start();
             await PollActiveDownloadsAsync();
@@ -1229,9 +1365,29 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
     private async Task PollActiveDownloadsAsync()
     {
-        if (_pollingDownloads) return;
+        if (_dialogClosed || _pollingDownloads)
+        {
+            if (_dialogClosed) _downloadPollTimer.Stop();
+            return;
+        }
         var pending = _trackedDownloads.Where(id => !_completedDownloads.Contains(id)).ToArray();
         if (pending.Length == 0)
+        {
+            _downloadPollTimer.Stop();
+            return;
+        }
+
+        CancellationToken pollCt;
+        try
+        {
+            pollCt = _dialogLifetimeCts.Token;
+        }
+        catch (ObjectDisposedException)
+        {
+            _downloadPollTimer.Stop();
+            return;
+        }
+        if (pollCt.IsCancellationRequested)
         {
             _downloadPollTimer.Stop();
             return;
@@ -1240,7 +1396,12 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _pollingDownloads = true;
         try
         {
-            var statuses = await WorkshopSubscriptions.GetDownloadStatusesAsync(_engineExecutable, pending, CancellationToken.None);
+            var statuses = await WorkshopSubscriptions.GetDownloadStatusesAsync(_engineExecutable, pending, pollCt);
+            if (_dialogClosed || pollCt.IsCancellationRequested)
+            {
+                _downloadPollTimer.Stop();
+                return;
+            }
             var newlyFinished = new List<ulong>();
             ulong activeBytesDown = 0;
             ulong activeBytesTotal = 0;
@@ -1266,7 +1427,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             if (newlyFinished.Count > 0)
             {
                 _hasUnrefreshedDownloads = true;
-                if (_autoRefreshCheck.IsChecked == true && !_viewModel.IsLoading)
+                if (!_dialogClosed && _autoRefreshCheck.IsChecked == true && !_viewModel.IsLoading)
                 {
                     try
                     {
@@ -1274,6 +1435,11 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                         await _viewModel.CheckNewSubscriptionsAsync();
                         LibraryRefreshed = true;
                         _hasUnrefreshedDownloads = false;
+                        if (_dialogClosed)
+                        {
+                            _downloadPollTimer.Stop();
+                            return;
+                        }
                         _onLibraryUpdated();
                         foreach (ulong id in newlyFinished) RefreshSingleCardState(id);
 
@@ -1290,6 +1456,12 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                         System.Diagnostics.Debug.WriteLine($"Auto-refresh after download failed: {ex.Message}");
                     }
                 }
+            }
+
+            if (_dialogClosed)
+            {
+                _downloadPollTimer.Stop();
+                return;
             }
 
             int doneCount = _completedDownloads.Count;
@@ -1311,6 +1483,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             {
                 ShowStatus(UiText.Format($"Steam 正在队列下载：已完成 {doneCount:N0} / {allCount:N0} 项…"));
             }
+        }
+        catch (OperationCanceledException)
+        {
+            _downloadPollTimer.Stop();
         }
         catch (Exception ex)
         {
@@ -1411,7 +1587,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             VerticalAlignment = VerticalAlignment.Center
         };
         if (TryGetCachedBitmap(item.Id, out var cachedImg))
-            coverImage.Source = cachedImg;
+            AttachCachedBitmap(item.Id, coverImage, cachedImg);
 
         var coverBox = new Grid
         {
@@ -1645,6 +1821,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         binding.ActionRow.Children.Clear();
         if (installedWp?.ProjectJsonPath is { Length: > 0 } projectPath)
         {
+            binding.DownloadButton = null;
+            binding.CanDownload = false;
             var applyBtn = new Button { Content = UiText.Get("设为壁纸"), Padding = new Thickness(8, 3, 8, 3), FontSize = 11, CornerRadius = new CornerRadius(5) };
             ToolTipService.SetToolTip(applyBtn, UiText.Get("立即将这张已下载的壁纸设为桌面壁纸。"));
             applyBtn.Click += (_, _) => _wallpaperService?.SwitchWallpaper(projectPath);
@@ -1665,6 +1843,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                 CornerRadius = new CornerRadius(5),
                 IsEnabled = !subscribed && !_isBusy
             };
+            binding.DownloadButton = dlBtn;
+            binding.CanDownload = !subscribed;
             ToolTipService.SetToolTip(dlBtn, subscribed
                 ? UiText.Get("已向 Steam 提交订阅并排队下载，请等待下载完成。")
                 : UiText.Get("订阅这张壁纸并立即触发 Steam 高优先级下载。"));

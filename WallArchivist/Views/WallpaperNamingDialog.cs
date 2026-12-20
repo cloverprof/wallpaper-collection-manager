@@ -39,8 +39,15 @@ internal sealed class WallpaperNamingDialog : ContentDialog
     private static readonly TagChoice[] TagChoices =
     [
         new(FacetKind.Character), new(FacetKind.Work), new(FacetKind.Author), new(FacetKind.Type),
-        new(FacetKind.Scenery), new(FacetKind.Custom), new(FacetKind.WorkshopTag), new(FacetKind.Preference)
+        new(FacetKind.Scenery), new(FacetKind.Custom), new(FacetKind.WorkshopTag), new(FacetKind.Preference),
+        new(FacetKind.TitleKeyword), new(FacetKind.ColorTone), new(FacetKind.Brightness),
+        new(FacetKind.Complexity), new(FacetKind.Mood), new(FacetKind.StyleScale)
     ];
+
+    internal static List<FacetKind> FilterSupportedKinds(IEnumerable<FacetKind> kinds) =>
+        kinds.Where(k => Enum.IsDefined(k) && Array.Exists(TagChoices, choice => choice.Kind == k))
+            .Distinct()
+            .ToList();
     private static readonly SeparatorChoice[] Separators =
     [
         new(UiText.Get("中点（ · ）"), " · "), new(UiText.Get("短横线（ - ）"), " - "), new(UiText.Get("斜线（ / ）"), " / "),
@@ -133,12 +140,12 @@ internal sealed class WallpaperNamingDialog : ContentDialog
         var current = WallpaperDisplayPrefixSettings.Normalize(_viewModel.DisplayPrefixSettings);
         _contextKinds = new()
         {
-            [WallpaperDisplayContext.RootSingle] = [.. current.RootSingleKinds],
-            [WallpaperDisplayContext.WorkSingle] = [.. current.WorkSingleKinds],
-            [WallpaperDisplayContext.InsideCharacterFolder] = [.. current.InsideCharacterFolderKinds],
-            [WallpaperDisplayContext.FlatView] = [.. current.FlatViewKinds]
+            [WallpaperDisplayContext.RootSingle] = FilterSupportedKinds(current.RootSingleKinds),
+            [WallpaperDisplayContext.WorkSingle] = FilterSupportedKinds(current.WorkSingleKinds),
+            [WallpaperDisplayContext.InsideCharacterFolder] = FilterSupportedKinds(current.InsideCharacterFolderKinds),
+            [WallpaperDisplayContext.FlatView] = FilterSupportedKinds(current.FlatViewKinds)
         };
-        _uniformKinds = [.. current.UniformKinds];
+        _uniformKinds = FilterSupportedKinds(current.UniformKinds);
 
         _section.ItemsSource = new[]
         {
@@ -341,9 +348,11 @@ internal sealed class WallpaperNamingDialog : ContentDialog
                 int index = i;
                 var kind = list[index];
                 var available = TagChoices.Where(choice => choice.Kind == kind || !list.Contains(choice.Kind)).ToArray();
+                var selectedChoice = available.FirstOrDefault(choice => choice.Kind == kind) ?? available.FirstOrDefault();
+                if (selectedChoice is null) continue;
                 var picker = Picker(null);
                 picker.ItemsSource = available;
-                picker.SelectedItem = available.First(choice => choice.Kind == kind);
+                picker.SelectedItem = selectedChoice;
                 AutomationProperties.SetName(picker, UiText.Format($"第 {index + 1} 个前缀标签"));
                 picker.SelectionChanged += (_, _) =>
                 {
@@ -560,9 +569,11 @@ internal sealed class WallpaperNamingDialog : ContentDialog
             int index = i;
             var kind = _kinds[index];
             var available = TagChoices.Where(choice => choice.Kind == kind || !_kinds.Contains(choice.Kind)).ToArray();
+            var selectedChoice = available.FirstOrDefault(choice => choice.Kind == kind) ?? available.FirstOrDefault();
+            if (selectedChoice is null) continue;
             var picker = Picker(null);
             picker.ItemsSource = available;
-            picker.SelectedItem = available.First(choice => choice.Kind == kind);
+            picker.SelectedItem = selectedChoice;
             AutomationProperties.SetName(picker, UiText.Format($"第 {index + 1} 个标签类别"));
             picker.SelectionChanged += (_, _) =>
             {

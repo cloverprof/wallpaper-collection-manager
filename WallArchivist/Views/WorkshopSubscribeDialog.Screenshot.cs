@@ -93,9 +93,12 @@ internal sealed partial class WorkshopSubscribeDialog
     private ScreenshotImportCoordinator? _screenshotCoordinator;
     private readonly Dictionary<string, BitmapImage> _sourceCoverBitmaps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<(WallpaperInfo Wallpaper, float VisualScore)>> _localMatchResults = new(StringComparer.Ordinal);
+    private readonly List<(Control Control, bool CanEnableWhenIdle)> _screenshotRowControls = [];
+    private FrameworkElement? _screenshotToolbarHost;
     private CancellationTokenSource _screenshotRenderCts = new();
     private DispatcherTimer? _screenshotRedrawTimer;
     private bool _screenshotRedrawPending;
+    private bool _screenshotInputBusy;
     private bool _ocrProbed;
 
     private ScreenshotImportCoordinator EnsureScreenshotCoordinator()
@@ -152,13 +155,6 @@ internal sealed partial class WorkshopSubscribeDialog
 
     private void BuildScreenshotPanel(bool narrow)
     {
-        var toolRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        toolRow.Children.Add(_pasteScreenshotButton);
-        toolRow.Children.Add(_pickScreenshotsButton);
-        toolRow.Children.Add(_batchSearchScreenshotsButton);
-        toolRow.Children.Add(_cancelScreenshotOpButton);
-        toolRow.Children.Add(_clearScreenshotsButton);
-
         if (Application.Current.Resources.TryGetValue("PrimaryBrush", out var primary) && primary is Brush primaryBrush)
             _batchSearchScreenshotsButton.Background = primaryBrush;
         if (Application.Current.Resources.TryGetValue("PrimaryActionForegroundBrush", out var primaryFg) && primaryFg is Brush primaryFgBrush)
@@ -166,6 +162,7 @@ internal sealed partial class WorkshopSubscribeDialog
 
         if (narrow)
         {
+            var rowsStack = new StackPanel { Spacing = 6 };
             var row1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             row1.Children.Add(_pasteScreenshotButton);
             row1.Children.Add(_pickScreenshotsButton);
@@ -173,11 +170,20 @@ internal sealed partial class WorkshopSubscribeDialog
             row2.Children.Add(_batchSearchScreenshotsButton);
             row2.Children.Add(_cancelScreenshotOpButton);
             row2.Children.Add(_clearScreenshotsButton);
-            _screenshotPanel.Children.Add(row1);
-            _screenshotPanel.Children.Add(row2);
+            rowsStack.Children.Add(row1);
+            rowsStack.Children.Add(row2);
+            _screenshotToolbarHost = rowsStack;
+            _screenshotPanel.Children.Add(rowsStack);
         }
         else
         {
+            var toolRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            toolRow.Children.Add(_pasteScreenshotButton);
+            toolRow.Children.Add(_pickScreenshotsButton);
+            toolRow.Children.Add(_batchSearchScreenshotsButton);
+            toolRow.Children.Add(_cancelScreenshotOpButton);
+            toolRow.Children.Add(_clearScreenshotsButton);
+            _screenshotToolbarHost = toolRow;
             _screenshotPanel.Children.Add(toolRow);
         }
 
@@ -210,6 +216,7 @@ internal sealed partial class WorkshopSubscribeDialog
         try { _screenshotRenderCts.Cancel(); }
         catch (ObjectDisposedException) { }
         _screenshotRenderCts.Dispose();
+        _screenshotRowControls.Clear();
         _sourceCoverBitmaps.Clear();
         _localMatchResults.Clear();
     }
@@ -236,6 +243,7 @@ internal sealed partial class WorkshopSubscribeDialog
 
     private void SetScreenshotBusy(bool busy)
     {
+        if (_dialogClosed) return;
         int activeCount = _screenshotCoordinator?.Cards.Count(c => !c.IsSkipped) ?? 0;
         bool hasCards = (_screenshotCoordinator?.Cards.Count ?? 0) > 0;
         _pasteScreenshotButton.IsEnabled = !busy;
@@ -247,6 +255,8 @@ internal sealed partial class WorkshopSubscribeDialog
         _copyUnmatchedTextButton.IsEnabled = !busy;
         _cancelScreenshotOpButton.Visibility = busy && _isScreenshotMode ? Visibility.Visible : Visibility.Collapsed;
         _cancelScreenshotOpButton.IsEnabled = busy;
+        foreach (var (control, canEnableWhenIdle) in _screenshotRowControls)
+            control.IsEnabled = !busy && canEnableWhenIdle;
     }
 
     private void CancelActiveScreenshotOperation()
@@ -305,15 +315,19 @@ internal sealed partial class WorkshopSubscribeDialog
 
     private async Task PasteScreenshotFromClipboardAsync(bool invokedFromShortcut)
     {
-        if (_isBusy) return;
+        if (_isBusy || _screenshotInputBusy || _dialogClosed) return;
+        _screenshotInputBusy = true;
         try
         {
             var data = Clipboard.GetContent();
             if (data.Contains(StandardDataFormats.Bitmap))
             {
                 var streamRef = await data.GetBitmapAsync();
+                if (_dialogClosed) return;
                 using var stream = await streamRef.OpenReadAsync();
+                if (_dialogClosed) return;
                 var decoded = await ScreenshotOcrService.DecodeImageStreamAsync(stream, CancellationToken.None);
+                if (_dialogClosed) return;
                 if (decoded is null)
                 {
                     ShowStatus(UiText.Get("无法读取剪贴板中的图片内容，请重新截图后再试。"));
@@ -326,6 +340,7 @@ internal sealed partial class WorkshopSubscribeDialog
             if (data.Contains(StandardDataFormats.StorageItems))
             {
                 var items = await data.GetStorageItemsAsync();
+                if (_dialogClosed) return;
                 var imageFiles = items.OfType<StorageFile>()
                     .Where(f => SupportedImageExtensions.Contains(Path.GetExtension(f.Name)))
                     .ToArray();
@@ -336,7 +351,7 @@ internal sealed partial class WorkshopSubscribeDialog
                 }
             }
 
-            if (!invokedFromShortcut)
+            if (!invokedFromShortcut && !_dialogClosed)
             {
                 ShowStatus(data.Contains(StandardDataFormats.Text)
                     ? UiText.Get("剪贴板当前为文本而非图片。请截图后再粘贴，或切到“批量链接 / 合集订阅”粘贴文本。")
@@ -345,13 +360,19 @@ internal sealed partial class WorkshopSubscribeDialog
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException)
         {
-            ShowStatus(UiText.Format($"无法读取剪贴板图片。{ex.Message}"));
+            if (!_dialogClosed)
+                ShowStatus(UiText.Format($"无法读取剪贴板图片。{ex.Message}"));
+        }
+        finally
+        {
+            _screenshotInputBusy = false;
         }
     }
 
     private async Task PickScreenshotFilesAsync()
     {
-        if (_isBusy) return;
+        if (_isBusy || _screenshotInputBusy || _dialogClosed) return;
+        _screenshotInputBusy = true;
         try
         {
             var picker = new FileOpenPicker();
@@ -359,12 +380,17 @@ internal sealed partial class WorkshopSubscribeDialog
                 picker.FileTypeFilter.Add(ext);
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
             var files = await picker.PickMultipleFilesAsync();
-            if (files is null || files.Count == 0) return;
+            if (_dialogClosed || files is null || files.Count == 0) return;
             await LoadImageFilesAsync(files.ToArray());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
         {
-            ShowStatus(UiText.Format($"选择本地图片失败。{ex.Message}"));
+            if (!_dialogClosed)
+                ShowStatus(UiText.Format($"选择本地图片失败。{ex.Message}"));
+        }
+        finally
+        {
+            _screenshotInputBusy = false;
         }
     }
 
@@ -373,11 +399,14 @@ internal sealed partial class WorkshopSubscribeDialog
         var decodedList = new List<(string Label, DecodedImageBuffer Image)>();
         foreach (var file in files)
         {
+            if (_dialogClosed) return;
             var decoded = await ScreenshotOcrService.DecodeImageFileAsync(file.Path, CancellationToken.None);
+            if (_dialogClosed) return;
             if (decoded is not null)
                 decodedList.Add((file.Name, decoded));
         }
 
+        if (_dialogClosed) return;
         if (decodedList.Count == 0)
         {
             ShowStatus(UiText.Get("所选文件均无法作为图片读取。"));
@@ -389,10 +418,12 @@ internal sealed partial class WorkshopSubscribeDialog
 
     private async Task ProcessDecodedScreenshotsAsync(IReadOnlyList<(string Label, DecodedImageBuffer Image)> images)
     {
+        if (_dialogClosed) return;
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
-        _activeOpCts = new CancellationTokenSource();
-        var ct = _activeOpCts.Token;
+        var localCts = new CancellationTokenSource();
+        _activeOpCts = localCts;
+        var ct = localCts.Token;
 
         var coord = EnsureScreenshotCoordinator();
         try
@@ -407,6 +438,7 @@ internal sealed partial class WorkshopSubscribeDialog
             {
                 ct.ThrowIfCancellationRequested();
                 var recognized = await Task.Run(() => ScreenshotOcrService.RecognizeScreenshotAsync(image, label, ct), ct);
+                if (_dialogClosed || ct.IsCancellationRequested) return;
                 latestOcrStatus = recognized.OcrStatus;
 
                 var added = coord.AppendRecognizedBatch(label, recognized.Cards);
@@ -415,21 +447,25 @@ internal sealed partial class WorkshopSubscribeDialog
                 // Encode cropped covers into BitmapImages for smooth UI display
                 foreach (var card in added)
                 {
+                    if (_dialogClosed || ct.IsCancellationRequested) return;
                     if (card.CoverBgra.Length > 0 && card.CoverWidth > 0 && card.CoverHeight > 0)
                     {
                         byte[] pngBytes = await ScreenshotOcrService.EncodeBgraToPngBytesAsync(card.CoverBgra, card.CoverWidth, card.CoverHeight);
+                        if (_dialogClosed || ct.IsCancellationRequested) return;
                         if (pngBytes.Length > 0)
                         {
                             var bmp = new BitmapImage { DecodePixelHeight = 140, DecodePixelType = DecodePixelType.Physical };
                             using var ms = new MemoryStream(pngBytes);
                             using var ras = ms.AsRandomAccessStream();
                             await bmp.SetSourceAsync(ras);
+                            if (_dialogClosed || ct.IsCancellationRequested) return;
                             _sourceCoverBitmaps[card.Key] = bmp;
                         }
                     }
                 }
             }
 
+            if (_dialogClosed || ct.IsCancellationRequested) return;
             if (latestOcrStatus is not null)
                 UpdateOcrBanner(latestOcrStatus);
 
@@ -444,11 +480,13 @@ internal sealed partial class WorkshopSubscribeDialog
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            ShowStatus(UiText.Format($"本地识别截图失败。{ex.Message}"));
+            if (!_dialogClosed)
+                ShowStatus(UiText.Format($"本地识别截图失败。{ex.Message}"));
         }
         finally
         {
-            SetBusy(false);
+            if (ReferenceEquals(_activeOpCts, localCts))
+                SetBusy(false);
         }
     }
 
@@ -488,8 +526,9 @@ internal sealed partial class WorkshopSubscribeDialog
 
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
-        _activeOpCts = new CancellationTokenSource();
-        var ct = _activeOpCts.Token;
+        var localCts = new CancellationTokenSource();
+        _activeOpCts = localCts;
+        var ct = localCts.Token;
 
         var filter = BuildActiveCandidateFilter();
         _screenshotCoordinator.SetFilter(filter);
@@ -500,7 +539,7 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             int count = targets.Length;
             SetBusy(true, UiText.Format($"正在为 {count:N0} 张卡片搜索工坊并比对封面…"));
-            var progress = new Progress<string>(msg => ShowStatus(msg));
+            var progress = new Progress<string>(msg => { if (!_dialogClosed) ShowStatus(msg); });
 
             await _screenshotCoordinator.SearchCardsAsync(
                 targets,
@@ -512,6 +551,7 @@ internal sealed partial class WorkshopSubscribeDialog
                 onCardUpdated: _ => DispatcherQueue.TryEnqueue(ScheduleScreenshotRedraw),
                 ct);
 
+            if (_dialogClosed || ct.IsCancellationRequested) return;
             _screenshotRedrawTimer?.Stop();
             _screenshotRedrawPending = false;
             RenderScreenshotGroups();
@@ -524,26 +564,32 @@ internal sealed partial class WorkshopSubscribeDialog
         }
         catch (OperationCanceledException)
         {
-            RenderScreenshotGroups();
-            UpdateSelectionSummary();
+            if (!_dialogClosed)
+            {
+                RenderScreenshotGroups();
+                UpdateSelectionSummary();
+            }
         }
         catch (Exception ex)
         {
-            ShowStatus(FormatSteamError(ex));
+            if (!_dialogClosed)
+                ShowStatus(FormatSteamError(ex));
         }
         finally
         {
-            SetBusy(false);
+            if (ReferenceEquals(_activeOpCts, localCts))
+                SetBusy(false);
         }
     }
 
     private async Task RetrySingleScreenshotCardAsync(ScreenshotSourceCard card)
     {
-        if (_isBusy || _screenshotCoordinator is null) return;
+        if (_isBusy || _dialogClosed || _screenshotCoordinator is null) return;
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
-        _activeOpCts = new CancellationTokenSource();
-        var ct = _activeOpCts.Token;
+        var localCts = new CancellationTokenSource();
+        _activeOpCts = localCts;
+        var ct = localCts.Token;
 
         var filter = BuildActiveCandidateFilter();
         _screenshotCoordinator.SetFilter(filter);
@@ -558,6 +604,7 @@ internal sealed partial class WorkshopSubscribeDialog
                 ? UiText.Get("正在重搜当前卡片…")
                 : UiText.Format($"正在重搜「{term}」并比对封面…"));
             await _screenshotCoordinator.SearchSingleCardAsync(card, sort, typeTag, _ratingFilter, maxCandidatesPerCard: 5, ct);
+            if (_dialogClosed || ct.IsCancellationRequested) return;
             RenderScreenshotGroups();
             UpdateSelectionSummary();
 
@@ -568,22 +615,27 @@ internal sealed partial class WorkshopSubscribeDialog
         }
         catch (OperationCanceledException)
         {
-            RenderScreenshotGroups();
-            UpdateSelectionSummary();
+            if (!_dialogClosed)
+            {
+                RenderScreenshotGroups();
+                UpdateSelectionSummary();
+            }
         }
         catch (Exception ex)
         {
-            ShowStatus(FormatSteamError(ex));
+            if (!_dialogClosed)
+                ShowStatus(FormatSteamError(ex));
         }
         finally
         {
-            SetBusy(false);
+            if (ReferenceEquals(_activeOpCts, localCts))
+                SetBusy(false);
         }
     }
 
     private async Task MatchCardAgainstLocalLibraryAsync(ScreenshotSourceCard card)
     {
-        if (_isBusy || _screenshotCoordinator is null) return;
+        if (_isBusy || _dialogClosed || _screenshotCoordinator is null) return;
         if (card.CoverProfile is null)
         {
             ShowStatus(UiText.Get("该卡片缺少有效封面，无法与本地壁纸库预览比对。"));
@@ -592,8 +644,9 @@ internal sealed partial class WorkshopSubscribeDialog
 
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
-        _activeOpCts = new CancellationTokenSource();
-        var ct = _activeOpCts.Token;
+        var localCts = new CancellationTokenSource();
+        _activeOpCts = localCts;
+        var ct = localCts.Token;
 
         try
         {
@@ -605,6 +658,7 @@ internal sealed partial class WorkshopSubscribeDialog
                 (path, token) => ScreenshotOcrService.DecodeImageFileAsync(path, token),
                 maxMatches: 4,
                 ct);
+            if (_dialogClosed || ct.IsCancellationRequested) return;
             _localMatchResults[card.Key] = matches;
             RenderScreenshotGroups();
             int hitCount = matches.Count;
@@ -615,11 +669,13 @@ internal sealed partial class WorkshopSubscribeDialog
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            ShowStatus(UiText.Format($"本地预览比对失败。{ex.Message}"));
+            if (!_dialogClosed)
+                ShowStatus(UiText.Format($"本地预览比对失败。{ex.Message}"));
         }
         finally
         {
-            SetBusy(false);
+            if (ReferenceEquals(_activeOpCts, localCts))
+                SetBusy(false);
         }
     }
 
@@ -643,7 +699,7 @@ internal sealed partial class WorkshopSubscribeDialog
 
     private async Task SubscribeScreenshotSelectedAsync()
     {
-        if (_isBusy || _screenshotCoordinator is null) return;
+        if (_isBusy || _dialogClosed || _screenshotCoordinator is null) return;
         var summary = _screenshotCoordinator.BuildSummary();
         if (summary.WillSubscribeIds.Length == 0)
         {
@@ -653,25 +709,29 @@ internal sealed partial class WorkshopSubscribeDialog
 
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
-        _activeOpCts = new CancellationTokenSource();
-        var ct = _activeOpCts.Token;
+        var localCts = new CancellationTokenSource();
+        _activeOpCts = localCts;
+        var ct = localCts.Token;
 
         try
         {
             int count = summary.WillSubscribeIds.Length;
             SetBusy(true, UiText.Format($"正在提交 {count:N0} 张去重后的工坊订阅并触发下载…"));
             await ExecuteSubscribeIdsAsync(summary.WillSubscribeIds, expandCollections: false, singleAutoApply: false, ct);
+            if (_dialogClosed || ct.IsCancellationRequested) return;
             RefreshScreenshotCandidateStates();
             UpdateSelectionSummary();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            ShowStatus(FormatSteamError(ex));
+            if (!_dialogClosed)
+                ShowStatus(FormatSteamError(ex));
         }
         finally
         {
-            SetBusy(false);
+            if (ReferenceEquals(_activeOpCts, localCts))
+                SetBusy(false);
         }
     }
 
@@ -732,6 +792,7 @@ internal sealed partial class WorkshopSubscribeDialog
             UpdateOcrBanner(ScreenshotOcrService.ProbeOcrAvailability());
 
         _screenshotGroupsHost.Children.Clear();
+        _screenshotRowControls.Clear();
         var cards = _screenshotCoordinator?.Cards;
         if (cards is null || cards.Count == 0)
         {
@@ -879,6 +940,7 @@ internal sealed partial class WorkshopSubscribeDialog
             IsEnabled = !_isBusy && !card.IsSkipped
         };
         retryBtn.Click += async (_, _) => await RetrySingleScreenshotCardAsync(card);
+        _screenshotRowControls.Add((retryBtn, !card.IsSkipped));
         leftActions.Children.Add(retryBtn);
 
         var skipBtn = new Button
@@ -896,6 +958,7 @@ internal sealed partial class WorkshopSubscribeDialog
             RenderScreenshotGroups();
             UpdateSelectionSummary();
         };
+        _screenshotRowControls.Add((skipBtn, true));
         leftActions.Children.Add(skipBtn);
 
         if (card.CoverProfile is not null && (card.Analysis.Suitability == ScreenshotCardSuitability.ImageOnlyNoTitle || card.Candidates.Count == 0))
@@ -910,6 +973,7 @@ internal sealed partial class WorkshopSubscribeDialog
             };
             ToolTipService.SetToolTip(localBtn, UiText.Get("与本地已入库壁纸预览图比对（不会上传图片，也不能以图反搜整个工坊）。"));
             localBtn.Click += async (_, _) => await MatchCardAgainstLocalLibraryAsync(card);
+            _screenshotRowControls.Add((localBtn, true));
             leftActions.Children.Add(localBtn);
         }
 
@@ -929,6 +993,7 @@ internal sealed partial class WorkshopSubscribeDialog
             RenderScreenshotGroups();
             UpdateSelectionSummary();
         };
+        _screenshotRowControls.Add((delBtn, true));
         leftActions.Children.Add(delBtn);
         leftPanel.Children.Add(leftActions);
 
@@ -1085,14 +1150,16 @@ internal sealed partial class WorkshopSubscribeDialog
         bool typeExcluded = activeFilter.IsTypeExcluded(item);
         bool blockedByFilter = overSize || typeExcluded;
 
+        bool canSelectCandidate = !alreadyOwned && !blockedByFilter;
         var selectCheck = new CheckBox
         {
             MinWidth = 0,
             Padding = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
             IsChecked = isSelected,
-            IsEnabled = !alreadyOwned && !blockedByFilter && !_isBusy
+            IsEnabled = canSelectCandidate && !_isBusy
         };
+        _screenshotRowControls.Add((selectCheck, canSelectCandidate));
         ToolTipService.SetToolTip(selectCheck, alreadyOwned
             ? UiText.Get("该壁纸已入库或已订阅，批量下载会自动跳过。")
             : overSize
@@ -1116,7 +1183,7 @@ internal sealed partial class WorkshopSubscribeDialog
         };
         if (TryGetCachedBitmap(item.Id, out var cachedBmp))
         {
-            thumbImg.Source = cachedBmp;
+            AttachCachedBitmap(item.Id, thumbImg, cachedBmp);
         }
         else
         {
@@ -1309,7 +1376,7 @@ internal sealed partial class WorkshopSubscribeDialog
             });
             var candImg = new Image { Width = 340, Height = 192, Stretch = Stretch.Uniform };
             if (TryGetCachedBitmap(candidate.Item.Id, out var cBmp))
-                candImg.Source = cBmp;
+                AttachCachedBitmap(candidate.Item.Id, candImg, cBmp);
             else
             {
                 byte[]? preloaded = _screenshotCoordinator is not null &&
@@ -1380,12 +1447,19 @@ internal sealed partial class WorkshopSubscribeDialog
             return;
         }
 
-        string text = ScreenshotUnmatchedCollageExporter.BuildUnmatchedReportText(unmatched);
-        var pkg = new DataPackage();
-        pkg.SetText(text);
-        Clipboard.SetContent(pkg);
-        int cnt = unmatched.Count;
-        ShowStatus(UiText.Format($"已复制 {cnt:N0} 张未匹配卡片的文字清单与 AI 提示词到剪贴板。"));
+        try
+        {
+            string text = ScreenshotUnmatchedCollageExporter.BuildUnmatchedReportText(unmatched);
+            var pkg = new DataPackage();
+            pkg.SetText(text);
+            Clipboard.SetContent(pkg);
+            int cnt = unmatched.Count;
+            ShowStatus(UiText.Format($"已复制 {cnt:N0} 张未匹配卡片的文字清单与 AI 提示词到剪贴板。"));
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            ShowStatus(UiText.Format($"复制失败。{ex.Message}"));
+        }
     }
 
     private async Task CopyUnmatchedCollageToClipboardAsync()

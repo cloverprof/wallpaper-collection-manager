@@ -242,6 +242,9 @@ internal static partial class WorkshopSubscriptions
         return trimmed;
     }
 
+    internal static bool IsAppCollection(uint consumerApp, int fileType, uint numChildren) =>
+        consumerApp == AppId && fileType == 2 && numChildren > 0;
+
     public static Task<WorkshopDetailsLookupResult> QueryItemsByIdsAsync(
         string? executable,
         IReadOnlyList<ulong> ids,
@@ -481,7 +484,7 @@ internal static partial class WorkshopSubscriptions
                     uint numChildren = (uint)Marshal.ReadInt32(detailsBuf, 9768);
                     if (parsed.Id == 0) return;
 
-                    if (expandCollections && fileType == WorkshopFileTypeCollection && numChildren > 0)
+                    if (expandCollections && IsAppCollection(consumerApp, fileType, numChildren))
                     {
                         batchFound.Add(parsed.Id);
                         uint max = Math.Min(numChildren, 500u);
@@ -557,6 +560,7 @@ internal static partial class WorkshopSubscriptions
 
             var resolved = new List<ulong>();
             var seen = new HashSet<ulong>();
+            var pendingChildren = new List<ulong>();
             int expandedCollections = 0;
 
             foreach (var chunk in distinct.Chunk((int)ResultsPerPage))
@@ -578,7 +582,7 @@ internal static partial class WorkshopSubscriptions
                     if (parsed.Id == 0) return;
                     handled.Add(parsed.Id);
 
-                    if (fileType == WorkshopFileTypeCollection && numChildren > 0)
+                    if (IsAppCollection(consumerApp, fileType, numChildren))
                     {
                         uint max = Math.Min(numChildren, 500u);
                         var kids = new ulong[max];
@@ -586,10 +590,10 @@ internal static partial class WorkshopSubscriptions
                         {
                             expandedCollections++;
                             foreach (ulong kid in kids)
-                                if (kid != 0 && seen.Add(kid)) resolved.Add(kid);
+                                if (kid != 0) pendingChildren.Add(kid);
                         }
                     }
-                    else if (consumerApp == AppId && seen.Add(parsed.Id))
+                    else if (consumerApp == AppId && fileType != WorkshopFileTypeCollection && seen.Add(parsed.Id))
                     {
                         resolved.Add(parsed.Id);
                     }
@@ -601,6 +605,25 @@ internal static partial class WorkshopSubscriptions
                         resolved.Add(id);
                 }
             }
+
+            if (pendingChildren.Count > 0)
+            {
+                var dedupKids = pendingChildren.Where(id => !seen.Contains(id)).Distinct().ToArray();
+                foreach (var chunk in dedupKids.Chunk((int)ResultsPerPage))
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    ulong query = createDetails(_ugc, chunk, (uint)chunk.Length);
+                    if (query is 0 or ulong.MaxValue) continue;
+                    ExecuteQuery(query, setup: () => setChildren(_ugc, query, false), onEntry: (_, detailsBuf, parsed) =>
+                    {
+                        int fileType = Marshal.ReadInt32(detailsBuf, 12);
+                        uint consumerApp = (uint)Marshal.ReadInt32(detailsBuf, 20);
+                        if (parsed.Id != 0 && consumerApp == AppId && fileType != WorkshopFileTypeCollection && seen.Add(parsed.Id))
+                            resolved.Add(parsed.Id);
+                    }, cancellation);
+                }
+            }
+
             return (resolved.ToArray(), expandedCollections);
         }
 

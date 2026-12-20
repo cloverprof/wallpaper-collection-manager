@@ -264,6 +264,16 @@ internal static class WallpaperNamingChecks
                 && mergedWork.Items!["102"].WorkEvidence!["echo"] == "wev"
                 && mergedWork.Items!["102"].Characters!.Single() is { WorkId: "echo", CharacterId: "extra" },
                 "Merging two works transfers characters, aliases, workIds, workEvidence, and item references cleanly");
+
+            // All 14 FacetKind values round-trip safely in DisplayPrefixSettings
+            var all14Kinds = Enum.GetValues<FacetKind>();
+            var allKindsSettings = WallpaperDisplayPrefixSettings.Normalize(defaults with
+            {
+                Mode = WallpaperDisplayPrefixMode.Uniform,
+                UniformKinds = all14Kinds
+            });
+            check(all14Kinds.Length == 14 && allKindsSettings.UniformKinds.SequenceEqual(all14Kinds),
+                "WallpaperDisplayPrefixSettings preserves all 14 FacetKind values cleanly");
         }
         finally
         {
