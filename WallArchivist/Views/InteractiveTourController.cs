@@ -258,6 +258,9 @@ internal sealed class InteractiveTourController : IDisposable
         var previousCutout = _lastCutout;
         UpdateLayoutAndGeometry(force: true, isStepTransition: true, isFirstEnter: isFirstEnter, previousCutout: previousCutout);
 
+        if (isFirstEnter)
+            _nextButton?.Focus(FocusState.Programmatic);
+
         // Polite screen-reader live announcement
         if (_titleText is not null)
         {
@@ -903,7 +906,12 @@ internal sealed class InteractiveTourController : IDisposable
             _cardTintLayer.CornerRadius = new CornerRadius(metrics.CornerRadius);
 
         if (_cardShadowVisual is not null)
-            _cardShadowVisual.Size = new Vector2((float)cardW, (float)cardH);
+        {
+            float sw = MathF.Max(0f, (float)cardW - 8f);
+            float sh = MathF.Max(0f, (float)cardH - 8f);
+            _cardShadowVisual.Offset = new Vector3(4f, 4f, 0f);
+            _cardShadowVisual.Size = new Vector2(sw, sh);
+        }
 
         // 5. Micro-animations on enter / step transition (disabled in LowMemory / HighContrast / reduced motion)
         if (isStepTransition && !reduceMotion)
@@ -1300,18 +1308,21 @@ internal sealed class InteractiveTourController : IDisposable
         }
     }
 
-    private static BitmapImage GetSharedMascotImage()
+    private static BitmapImage? GetSharedMascotImage()
     {
         string path = App.BrandImagePath;
         if (s_sharedMascotImage is not null && string.Equals(s_sharedMascotPath, path, StringComparison.OrdinalIgnoreCase))
             return s_sharedMascotImage;
+
+        if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path) || !Uri.TryCreate(path, UriKind.Absolute, out var uri))
+            return null;
 
         s_sharedMascotPath = path;
         s_sharedMascotImage = new BitmapImage
         {
             DecodePixelWidth = 128,
             DecodePixelType = DecodePixelType.Physical,
-            UriSource = new Uri(path)
+            UriSource = uri
         };
         return s_sharedMascotImage;
     }
@@ -1480,7 +1491,12 @@ internal sealed class InteractiveTourController : IDisposable
 
     private void Theme_Changed(object? sender, EventArgs e)
     {
-        if (!IsActive) return;
+        if (_disposed || _ending || !IsActive) return;
+        if (_hostPanel.DispatcherQueue is { HasThreadAccess: false } queue)
+        {
+            queue.TryEnqueue(() => Theme_Changed(sender, e));
+            return;
+        }
         ApplyThemeStyling(ThemeService.Active);
         UpdateLayoutAndGeometry(force: true, isStepTransition: false, isFirstEnter: false, previousCutout: default);
     }
@@ -1720,6 +1736,7 @@ internal sealed class TourEntryChrome : IDisposable
             return;
 
         StopTimers();
+        DetachInteractionScope();
         _delayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
         _delayTimer.Tick += DelayTimer_Tick;
         _delayTimer.Start();
@@ -1815,14 +1832,17 @@ internal sealed class TourEntryChrome : IDisposable
 
     private void InteractionScope_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (_disposed || !_hintVisible) return;
+        if (_disposed) return;
 
         // If user clicked directly inside our pill or help button, let those button handlers manage it
         var pt = e.GetCurrentPoint(_root).Position;
         if (pt.X >= 0 && pt.Y >= 0 && pt.X <= _root.ActualWidth && pt.Y <= _root.ActualHeight)
             return;
 
-        DismissHint(markSeen: true);
+        if (_hintVisible)
+            DismissHint(markSeen: true);
+        else if (_delayTimer is not null)
+            DismissHint(markSeen: false);
     }
 
     private void HelpButton_Click(object sender, RoutedEventArgs e)
