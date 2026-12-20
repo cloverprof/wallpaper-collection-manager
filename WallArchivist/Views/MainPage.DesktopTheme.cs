@@ -28,7 +28,7 @@ public sealed partial class MainPage
     private int _desktopRevision;
     private int _desktopEnqueuePending;
     private bool _following, _readingDesktop, _configuringDesktop, _forceDesktop, _needsOverride;
-    private bool _pendingOverrideUpgrade, _adoptInitialSelection, _windowHooked, _desktopActive = true;
+    private bool _pendingOverrideUpgrade, _adoptInitialSelection, _windowHooked, _desktopUnloadHooked, _desktopActive = true;
 
     private readonly SemaphoreSlim _cacheWriteGate = new(1, 1);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _inflightCacheKeys = new(StringComparer.OrdinalIgnoreCase);
@@ -74,7 +74,8 @@ public sealed partial class MainPage
         double aspect,
         int limitMb,
         int? videoFramePercent = null,
-        string? displayTitle = null)
+        string? displayTitle = null,
+        ThemeArtwork? targetArtwork = null)
     {
         if (!_inflightCacheKeys.TryAdd(wallpaperKey, 0)) return;
         var cache = ThemeCache;
@@ -107,9 +108,11 @@ public sealed partial class MainPage
                 }
 
                 double outAspect = dims.outH > 0 ? (double)dims.outW / dims.outH : aspect;
-                cache.PutImageFromTempFile(wallpaperKey, normType, tempFile, dims.outW, dims.outH, outAspect,
+                var cachedEntry = cache.PutImageFromTempFile(wallpaperKey, normType, tempFile, dims.outW, dims.outH, outAspect,
                     palette, framing, limitMb, sourceFilePath, videoFramePercent, displayTitle);
                 tempFile = null;
+                if (cachedEntry is not null && cache.ResolveImagePath(cachedEntry) is { Length: > 0 } cachedImgPath)
+                    targetArtwork?.AttachCachedSourcePath(cachedImgPath);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -182,6 +185,11 @@ public sealed partial class MainPage
             App.Current.MainWindow.Activated += MainWindow_DesktopFollowActivated;
             _windowHooked = true;
         }
+        if (!_desktopUnloadHooked)
+        {
+            Unloaded += MainPage_DesktopFollowUnloaded;
+            _desktopUnloadHooked = true;
+        }
         _engine = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
         if (_engine is not null) _engine.WallpaperSwitched += WallpaperSwitched;
         try
@@ -234,6 +242,11 @@ public sealed partial class MainPage
             App.Current.MainWindow.Activated -= MainWindow_DesktopFollowActivated;
             _windowHooked = false;
         }
+        if (_desktopUnloadHooked)
+        {
+            Unloaded -= MainPage_DesktopFollowUnloaded;
+            _desktopUnloadHooked = false;
+        }
         if (_engine is not null) _engine.WallpaperSwitched -= WallpaperSwitched;
         foreach (var watcher in _desktopWatchers) watcher.Dispose();
         _desktopWatchers.Clear();
@@ -269,6 +282,8 @@ public sealed partial class MainPage
         if (!_following || args.WindowActivationState == WindowActivationState.Deactivated) return;
         CheckDesktopChangesLightweight();
     }
+
+    private void MainPage_DesktopFollowUnloaded(object sender, RoutedEventArgs e) => StopFollowingWallpaper();
 
     private void DesktopHeartbeat_Tick(object? sender, object e) => CheckDesktopChangesLightweight();
 
@@ -401,11 +416,9 @@ public sealed partial class MainPage
             var configStamp = DesktopWallpaperResolver.ReadFileStamp(_engineSettings.ConfigPath);
             var state = await Task.Run(_engineSettings.DesktopState);
             if (!Valid()) return;
-            _seenConfig = configStamp;
 
             var latestOverride = ReadCurrentOverride();
             string? hintedProject = _hintedProjectPath;
-            _hintedProjectPath = null;
 
             if (_adoptInitialSelection)
             {
@@ -443,12 +456,16 @@ public sealed partial class MainPage
                 StringComparer.OrdinalIgnoreCase.Equals(
                     Path.GetDirectoryName(state.Files[0].Replace('/', Path.DirectorySeparatorChar)), _appliedSourceDir))
             {
+                _seenConfig = configStamp;
                 _seenSelection = state.Signature;
                 return;
             }
 
             if (!_forceDesktop && !selectionChanged && !hintedSwitch && !overrideChanged)
+            {
+                _seenConfig = configStamp;
                 return;
+            }
 
             // Resolve the active wallpaper source & canonical key first so Layer A (manual overrides)
             // and Layer B (type-aware theme cache) can short-circuit slow WE override / video decoding.
@@ -481,6 +498,7 @@ public sealed partial class MainPage
                 && string.Equals(wallpaperKey, themes.FollowedWallpaperKey, StringComparison.OrdinalIgnoreCase)
                 && (resolvedType == "image" || (resolvedType == "video" && manualOverride?.VideoFramePercent is not null)))
             {
+                _seenConfig = configStamp;
                 _seenOverride = latestOverride;
                 return;
             }
@@ -531,7 +549,6 @@ public sealed partial class MainPage
                     ThemeCache.Touch(wallpaperKey);
                     useOverride = false;
                     needsUpgrade = false;
-                    if (latestOverride.Exists) _seenOverride = latestOverride;
                 }
             }
 
@@ -598,6 +615,9 @@ public sealed partial class MainPage
             if (!Valid()) return;
             if (artwork is null && palette is null) return;
 
+            if (artwork is not null && wallpaperKey is not null)
+                artwork.SetCacheWallpaperKey(wallpaperKey);
+
             themes.DesktopPalette = artwork?.Palette ?? palette;
             themes.Followed = artwork;
             themes.FollowedWallpaperKey = wallpaperKey;
@@ -656,7 +676,7 @@ public sealed partial class MainPage
                 {
                     QueueThemeCacheWrite(wallpaperKey, "video", source?.VideoPath, null, videoBytesForCache,
                         artPalette, artFraming, artwork.SourceWidth, artwork.SourceHeight, artwork.Aspect,
-                        cacheLimitMb, videoFramePercent: videoPercent, displayTitle: displayTitle);
+                        cacheLimitMb, videoFramePercent: videoPercent, displayTitle: displayTitle, targetArtwork: artwork);
                 }
                 else if (useOverride && latestOverride.Exists)
                 {
@@ -664,10 +684,14 @@ public sealed partial class MainPage
                     QueueThemeCacheWrite(wallpaperKey, resolvedType == "other" ? "scene" : resolvedType,
                         projectFile, latestOverride.Path, null,
                         artPalette, artFraming, artwork.SourceWidth, artwork.SourceHeight, artwork.Aspect,
-                        cacheLimitMb, videoFramePercent: resolvedType == "video" ? videoPercent : null, displayTitle: displayTitle);
+                        cacheLimitMb, videoFramePercent: resolvedType == "video" ? videoPercent : null, displayTitle: displayTitle, targetArtwork: artwork);
                 }
             }
             videoBytesForCache = null;
+
+            _seenConfig = configStamp;
+            if (ReferenceEquals(_hintedProjectPath, hintedProject))
+                _hintedProjectPath = null;
 
             if (useOverride)
             {
@@ -677,6 +701,8 @@ public sealed partial class MainPage
             }
             else
             {
+                if (cacheHit && latestOverride.Exists)
+                    _seenOverride = latestOverride;
                 _pendingOverrideUpgrade = needsUpgrade;
                 _appliedSourceDir = resolvedSourceDir;
             }

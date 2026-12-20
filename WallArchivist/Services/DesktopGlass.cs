@@ -42,7 +42,7 @@ internal sealed class DesktopGlass
     private bool _failed;
     private int _checks;
     internal event Action? Changed;
-    internal bool Attached => _window != 0;
+    internal bool Attached => _window != 0 && !_failed && _status > 0;
     internal int Status => _failed ? -1 : _status;
 
     internal bool Apply(Window window, AppearanceSettings settings, bool day)
@@ -54,7 +54,7 @@ internal sealed class DesktopGlass
             if (wa_glass_apply(handle, day ? 0 : 1, settings.Frost, settings.Tint, settings.Refraction,
                 settings.Saturation, settings.FreezeBehind && _status > 0 ? 1 : 0) < 0)
             {
-                _failed = true;
+                Stop(true);
                 return false;
             }
             if (_window == handle) return true;
@@ -73,14 +73,14 @@ internal sealed class DesktopGlass
         catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
         {
             System.Diagnostics.Debug.WriteLine(e);
-            _failed = true;
+            Stop(true);
             return false;
         }
     }
 
     private void Check()
     {
-        if (!Attached) return;
+        if (_window == 0) return;
         int state = wa_glass_status(_window);
         // rf-glass parks capture while fully covered. Only count timeouts while
         // the user can actually see this window in the foreground.
@@ -106,7 +106,14 @@ internal sealed class DesktopGlass
     internal void Stop(bool failed = false)
     {
         _watch?.Stop();
-        if (_window != 0) wa_glass_detach(_window);
+        if (_window != 0)
+        {
+            try { wa_glass_detach(_window); }
+            catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+            {
+                System.Diagnostics.Debug.WriteLine(e);
+            }
+        }
         _window = 0;
         _status = 0;
         _failed = failed;

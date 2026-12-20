@@ -26,8 +26,14 @@ internal sealed class TextShadowHelper : IDisposable
     private TextReadabilityDecision _decision;
     private bool _active;
     private bool _scrollHooked;
+    private bool _scrollContentHooked;
+    private FrameworkElement? _scrollContentElement;
     private bool _hostSizeHooked;
+    private bool _hostUnloadedHooked;
+    private bool _resyncQueued;
     private bool _disposed;
+    private readonly List<(UIElement Element, long Token)> _ancestorVisibilityHooks = [];
+    private readonly List<FrameworkElement> _ancestorSizeHooks = [];
 
     private sealed class ShadowEntry
     {
@@ -168,12 +174,25 @@ internal sealed class TextShadowHelper : IDisposable
                     _scrollViewer.SizeChanged += ScrollViewer_SizeChanged;
                     _scrollHooked = true;
                 }
+
+                if (!_scrollContentHooked && _scrollViewer.Content is FrameworkElement contentElement)
+                {
+                    _scrollContentElement = contentElement;
+                    _scrollContentElement.SizeChanged += ScrollContent_SizeChanged;
+                    _scrollContentHooked = true;
+                }
             }
 
             if (!_hostSizeHooked)
             {
                 _host.SizeChanged += Host_SizeChanged;
                 _hostSizeHooked = true;
+            }
+
+            if (!_hostUnloadedHooked)
+            {
+                _host.Unloaded += Host_Unloaded;
+                _hostUnloadedHooked = true;
             }
 
             var shadowColor = ToOpaqueColor(_decision.ShadowColor);
@@ -185,6 +204,8 @@ internal sealed class TextShadowHelper : IDisposable
                 foreach (var tb in scrolledTargets)
                     AddEntry(compositor, _scrollContentRoot, tb, inScrollViewer: true, shadowColor);
             }
+
+            HookAncestorLayoutObservers();
 
             ElementCompositionPreview.SetElementChildVisual(_host, _root);
             _active = true;
@@ -304,15 +325,88 @@ internal sealed class TextShadowHelper : IDisposable
     private void Host_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (!_active || _disposed) return;
-        UpdateHostSize();
-        foreach (var entry in _entries)
-            SyncEntry(entry, refreshMask: false);
-        UpdateScrollClip();
+        ResyncAllEntries();
+    }
+
+    private void Host_Unloaded(object sender, RoutedEventArgs e)
+    {
+        if (_disposed) return;
+        Clear();
     }
 
     private void ScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (!_active || _disposed) return;
+        ScheduleLayoutResync();
+    }
+
+    private void ScrollContent_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_active || _disposed) return;
+        ScheduleLayoutResync();
+    }
+
+    private void Ancestor_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_active || _disposed) return;
+        ScheduleLayoutResync();
+    }
+
+    private void HookAncestorLayoutObservers()
+    {
+        var seenVisibility = new HashSet<DependencyObject>();
+        var seenSize = new HashSet<FrameworkElement>();
+        foreach (var entry in _entries)
+        {
+            DependencyObject? current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(entry.Target);
+            while (current is not null)
+            {
+                if (current is UIElement ui && seenVisibility.Add(ui))
+                {
+                    long token = ui.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => ScheduleLayoutResync());
+                    _ancestorVisibilityHooks.Add((ui, token));
+                }
+
+                if (current is FrameworkElement fe
+                    && !ReferenceEquals(fe, _host)
+                    && !ReferenceEquals(fe, _scrollViewer)
+                    && !ReferenceEquals(fe, _scrollContentElement)
+                    && seenSize.Add(fe))
+                {
+                    fe.SizeChanged += Ancestor_SizeChanged;
+                    _ancestorSizeHooks.Add(fe);
+                }
+
+                if (ReferenceEquals(current, _host.Parent))
+                    break;
+                current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current);
+            }
+        }
+    }
+
+    private void ScheduleLayoutResync()
+    {
+        if (!_active || _disposed || _resyncQueued) return;
+        _resyncQueued = true;
+        var dq = _host.DispatcherQueue;
+        if (dq is not null && dq.TryEnqueue(() =>
+        {
+            _resyncQueued = false;
+            if (!_active || _disposed) return;
+            ResyncAllEntries();
+        }))
+        {
+            return;
+        }
+        _resyncQueued = false;
+        ResyncAllEntries();
+    }
+
+    private void ResyncAllEntries()
+    {
+        UpdateHostSize();
+        foreach (var entry in _entries)
+            SyncEntry(entry, refreshMask: false);
         UpdateScrollClip();
     }
 
@@ -361,6 +455,7 @@ internal sealed class TextShadowHelper : IDisposable
     internal void Clear()
     {
         _active = false;
+        _resyncQueued = false;
 
         if (_scrollHooked && _scrollViewer is not null)
         {
@@ -369,11 +464,32 @@ internal sealed class TextShadowHelper : IDisposable
             _scrollHooked = false;
         }
 
+        if (_scrollContentHooked && _scrollContentElement is not null)
+        {
+            _scrollContentElement.SizeChanged -= ScrollContent_SizeChanged;
+            _scrollContentElement = null;
+            _scrollContentHooked = false;
+        }
+
         if (_hostSizeHooked)
         {
             _host.SizeChanged -= Host_SizeChanged;
             _hostSizeHooked = false;
         }
+
+        if (_hostUnloadedHooked)
+        {
+            _host.Unloaded -= Host_Unloaded;
+            _hostUnloadedHooked = false;
+        }
+
+        foreach (var (element, token) in _ancestorVisibilityHooks)
+            element.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, token);
+        _ancestorVisibilityHooks.Clear();
+
+        foreach (var fe in _ancestorSizeHooks)
+            fe.SizeChanged -= Ancestor_SizeChanged;
+        _ancestorSizeHooks.Clear();
 
         foreach (var entry in _entries)
         {

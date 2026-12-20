@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml.Automation;
 using WallArchivist.Classification;
@@ -515,7 +516,11 @@ public sealed partial class MainPage
             };
 
             RefreshView();
-            await dialog.ShowAsync();
+            try { await dialog.ShowAsync(); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            {
+                System.Diagnostics.Debug.WriteLine($"ThemeCacheManager dialog skipped: {ex.Message}");
+            }
         }
         finally
         {

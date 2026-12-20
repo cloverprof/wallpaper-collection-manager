@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
@@ -32,16 +33,20 @@ internal sealed class RailBackdrop
         bool FollowWindow, bool RailTranslucent, int RailSurface, int RailArtOpacity,
         bool DarkInk, bool UseShadow)? _look;
     private float _x, _y;
+    private int _loadGeneration;
 
     internal RailBackdrop(FrameworkElement host)
     {
         _host = host;
         host.SizeChanged += (_, _) => Layout();
+        host.Unloaded += (_, _) => Release();
     }
 
     internal void Release()
     {
-        ElementCompositionPreview.SetElementChildVisual(_host, null);
+        _loadGeneration++;
+        try { ElementCompositionPreview.SetElementChildVisual(_host, null); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         _root?.Children.RemoveAll();
         _art?.Dispose();
         _art = null;
@@ -81,7 +86,8 @@ internal sealed class RailBackdrop
     internal void Show(AppearanceSettings prefs, string? atlas, ThemeArtwork? draft, bool enabled, bool translucent = false)
     {
         string? key = enabled && prefs.RailVisible ? prefs.Personal ? prefs.ArtworkId : atlas : null;
-        if (key is null) draft?.ClearRailBytes();
+        if (key is null && draft is not null && draft.EffectiveSourcePath is not null)
+            draft.ClearRailBytes();
         if (_key != key)
         {
             Release();
@@ -89,68 +95,162 @@ internal sealed class RailBackdrop
             if (key is null) return;
             _full = prefs.Personal;
             var maxSize = _full ? FullHeightDecodeSize(prefs.ArtworkAspect) : new Windows.Foundation.Size(512, 512);
-            if (draft?.Id == key && draft.Png is { } png)
+            bool loaded = false;
+            if (draft?.Id == key && draft.Png is { Length: > 0 } png)
             {
-                _stream = new MemoryStream(png, writable: false).AsRandomAccessStream();
-                _surface = LoadedImageSurface.StartLoadFromStream(_stream, maxSize);
-                _surface.LoadCompleted += Surface_LoadCompleted;
+                loaded = TryStartStreamFromBytes(png, maxSize);
             }
-            else if (draft?.Id == key && draft.TakeRailBytes() is { } railBytes)
+            else if (draft?.Id == key && draft.TakeRailBytes() is { Length: > 0 } railBytes)
             {
                 // Always stream transient desktop-follow frames instead of StartLoadFromUri so WinUI's
                 // process-wide URI bitmap cache never pins an older WallpaperEngineOverride.jpg.
-                _stream = new MemoryStream(railBytes, writable: false).AsRandomAccessStream();
-                _surface = LoadedImageSurface.StartLoadFromStream(_stream, maxSize);
-                _surface.LoadCompleted += Surface_LoadCompleted;
+                loaded = TryStartStreamFromBytes(railBytes, maxSize);
             }
-            else if (draft?.Id == key && draft.SourcePath is { } srcPath)
+            else if (draft?.Id == key && (draft.EffectiveSourcePath ?? draft.ResolveCachedImagePath()) is { Length: > 0 } srcPath)
             {
-                if (!TryStartStreamFromFile(srcPath, maxSize))
-                {
-                    _key = null;
-                    return;
-                }
+                loaded = TryStartStreamFromFile(srcPath, maxSize);
+            }
+            else if (draft?.Id == key && draft.HasVideoSource)
+            {
+                _ = LoadVideoFrameFallbackAsync(draft, key, maxSize, prefs, translucent, _loadGeneration);
+                return;
             }
             else
             {
                 var file = prefs.Personal ? AppearanceSettings.ArtworkPath(LocalDataPaths.ProfileDirectory, key)
                     : Path.Combine(AppContext.BaseDirectory, "Assets", "Themes", key + ".png");
-                _surface = LoadedImageSurface.StartLoadFromUri(new Uri(file), maxSize);
+                loaded = TryStartFromUri(file, maxSize);
             }
-            var compositor = ElementCompositionPreview.GetElementVisual(_host).Compositor;
-            _paint = compositor.CreateSurfaceBrush(_surface);
-            _paint.Stretch = CompositionStretch.UniformToFill;
-            _root = compositor.CreateContainerVisual();
-            _art = compositor.CreateSpriteVisual();
-            if (_full)
+
+            if (!loaded || _surface is null)
             {
-                _art.Brush = _paint;
-                _scrimBrush = compositor.CreateLinearGradientBrush();
-                _scrimBrush.StartPoint = new(.5f, 0);
-                _scrimBrush.EndPoint = new(.5f, 1);
-                _scrim = compositor.CreateSpriteVisual();
-                _scrim.Brush = _scrimBrush;
+                _key = null;
+                return;
             }
-            else
-            {
-                _ramp = compositor.CreateLinearGradientBrush();
-                _ramp.StartPoint = new(.5f, 0);
-                _ramp.EndPoint = new(.5f, 1);
-                _mask = compositor.CreateMaskBrush();
-                _mask.Source = _paint;
-                _mask.Mask = _ramp;
-                _art.Brush = _mask;
-            }
-            _root.Children.InsertAtTop(_art);
-            if (_scrim is not null) _root.Children.InsertAtTop(_scrim);
-            ElementCompositionPreview.SetElementChildVisual(_host, _root);
+            BuildVisualTree();
         }
+        if (_paint is null) return;
+        ApplyLookAndLayout(prefs, translucent);
+    }
+
+    private void BuildVisualTree()
+    {
+        if (_surface is null) return;
+        var compositor = ElementCompositionPreview.GetElementVisual(_host).Compositor;
+        _paint = compositor.CreateSurfaceBrush(_surface);
+        _paint.Stretch = CompositionStretch.UniformToFill;
+        _root = compositor.CreateContainerVisual();
+        _art = compositor.CreateSpriteVisual();
+        if (_full)
+        {
+            _art.Brush = _paint;
+            _scrimBrush = compositor.CreateLinearGradientBrush();
+            _scrimBrush.StartPoint = new(.5f, 0);
+            _scrimBrush.EndPoint = new(.5f, 1);
+            _scrim = compositor.CreateSpriteVisual();
+            _scrim.Brush = _scrimBrush;
+        }
+        else
+        {
+            _ramp = compositor.CreateLinearGradientBrush();
+            _ramp.StartPoint = new(.5f, 0);
+            _ramp.EndPoint = new(.5f, 1);
+            _mask = compositor.CreateMaskBrush();
+            _mask.Source = _paint;
+            _mask.Mask = _ramp;
+            _art.Brush = _mask;
+        }
+        _root.Children.InsertAtTop(_art);
+        if (_scrim is not null) _root.Children.InsertAtTop(_scrim);
+        ElementCompositionPreview.SetElementChildVisual(_host, _root);
+    }
+
+    private void ApplyLookAndLayout(AppearanceSettings prefs, bool translucent)
+    {
         if (_paint is null) return;
         ApplyLook(prefs, translucent);
         _paint.HorizontalAlignmentRatio = _x = prefs.Personal ? prefs.RailX / 100f : .5f;
         _paint.VerticalAlignmentRatio = _y = prefs.Personal ? prefs.RailY / 100f : .5f;
         _paint.Scale = new(prefs.Personal ? prefs.RailZoom / 100f : 1);
         Layout();
+    }
+
+    private async Task LoadVideoFrameFallbackAsync(
+        ThemeArtwork artwork,
+        string key,
+        Windows.Foundation.Size maxSize,
+        AppearanceSettings prefs,
+        bool translucent,
+        int generation)
+    {
+        try
+        {
+            string? cachedPath = artwork.EffectiveSourcePath ?? artwork.ResolveCachedImagePath();
+            byte[]? bytes = null;
+            if (string.IsNullOrWhiteSpace(cachedPath))
+                bytes = await artwork.ExtractVideoFrameBytesAsync();
+
+            if (generation != _loadGeneration || _key != key || _host.XamlRoot is null)
+                return;
+
+            bool started = !string.IsNullOrWhiteSpace(cachedPath)
+                ? TryStartStreamFromFile(cachedPath, maxSize)
+                : (bytes is { Length: > 0 } && TryStartStreamFromBytes(bytes, maxSize));
+            if (!started || _surface is null)
+            {
+                _key = null;
+                return;
+            }
+
+            BuildVisualTree();
+            ApplyLookAndLayout(prefs, translucent);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"RailBackdrop video fallback skipped: {ex.Message}");
+            if (generation == _loadGeneration && _key == key)
+                _key = null;
+        }
+    }
+
+    private bool TryStartStreamFromBytes(byte[] bytes, Windows.Foundation.Size maxSize)
+    {
+        try
+        {
+            _stream = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
+            _surface = LoadedImageSurface.StartLoadFromStream(_stream, maxSize);
+            _surface.LoadCompleted += Surface_LoadCompleted;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or COMException)
+        {
+            if (_surface is not null)
+            {
+                _surface.LoadCompleted -= Surface_LoadCompleted;
+                _surface.Dispose();
+                _surface = null;
+            }
+            _stream?.Dispose();
+            _stream = null;
+            System.Diagnostics.Debug.WriteLine($"RailBackdrop memory stream load failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    private bool TryStartFromUri(string file, Windows.Foundation.Size maxSize)
+    {
+        try
+        {
+            _surface = LoadedImageSurface.StartLoadFromUri(new Uri(file), maxSize);
+            return true;
+        }
+        catch (Exception ex) when (ex is UriFormatException or IOException or UnauthorizedAccessException or NotSupportedException or COMException)
+        {
+            _surface?.Dispose();
+            _surface = null;
+            System.Diagnostics.Debug.WriteLine($"RailBackdrop URI load failed for {file}: {ex.Message}");
+            return false;
+        }
     }
 
     // Decode just tall enough for the sidebar (window height at ~0.8× physical pixels; the scrim hides the
@@ -185,9 +285,15 @@ internal sealed class RailBackdrop
             _surface.LoadCompleted += Surface_LoadCompleted;
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or COMException)
         {
             fileStream?.Dispose();
+            if (_surface is not null)
+            {
+                _surface.LoadCompleted -= Surface_LoadCompleted;
+                _surface.Dispose();
+                _surface = null;
+            }
             _stream?.Dispose();
             _stream = null;
             System.Diagnostics.Debug.WriteLine($"RailBackdrop stream read failed for {srcPath}: {ex.Message}");

@@ -82,7 +82,17 @@ internal sealed class CoverCrossfadeStateMachine
 
             if (HasDisplayedCover && string.Equals(ActiveCoverKey, normalizedKey, StringComparison.OrdinalIgnoreCase))
             {
-                // Same item, same cover already visible — leave it untouched (no blank frame/reload).
+                // Same item, same cover already visible — leave live frame untouched,
+                // but cancel any in-flight/pending crossfade so an ItemsSource refresh mid-crossfade
+                // never leaves IsAnimating stuck true or a stale standby layer on screen.
+                if (PendingGeneration != 0 || IsAnimating)
+                {
+                    var clearLayer = StandbyLayer;
+                    Generation++;
+                    ClearPending();
+                    return new(CoverTransitionKind.None, Generation, ActiveLayer, clearLayer,
+                        BoundItemIdentity, ActiveCoverKey, PreserveCurrent: true);
+                }
                 return new(CoverTransitionKind.None, Generation, ActiveLayer, null, BoundItemIdentity, ActiveCoverKey, PreserveCurrent: true);
             }
         }

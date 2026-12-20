@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml.Hosting;
@@ -47,6 +48,7 @@ internal sealed class SceneBackdrop : Grid
     private readonly DispatcherTimer _resize = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private XamlRoot? _root;
     private bool _suspended;
+    private bool _layersDisposedOnUnload;
 
     internal SceneBackdrop(bool swatch = false)
     {
@@ -60,8 +62,18 @@ internal sealed class SceneBackdrop : Grid
         {
             Loaded += (_, _) =>
             {
-                _root = XamlRoot;
-                _root.Changed += RootChanged;
+                if (XamlRoot is { } root)
+                {
+                    if (_root is not null) _root.Changed -= RootChanged;
+                    _root = root;
+                    _root.Changed += RootChanged;
+                }
+                if (_layersDisposedOnUnload && !_suspended && _theme is { } theme)
+                {
+                    _layersDisposedOnUnload = false;
+                    Show(theme, (int)Math.Round(_strength * 100), _art.Source as BitmapImage, _custom);
+                    return;
+                }
                 LayoutArt();
             };
             Unloaded += (_, _) =>
@@ -69,6 +81,10 @@ internal sealed class SceneBackdrop : Grid
                 if (_root is not null) _root.Changed -= RootChanged;
                 _root = null;
                 _resize.Stop();
+                _ink.Source = null;
+                _rendered = default;
+                if (_panels.Count > 0) _layersDisposedOnUnload = true;
+                DisposeLayers();
             };
             _resize.Tick += (_, _) => { _resize.Stop(); RenderInk(); };
         }
@@ -92,7 +108,8 @@ internal sealed class SceneBackdrop : Grid
         _panels.Clear();
         if (_collage is not null)
         {
-            ElementCompositionPreview.SetElementChildVisual(_viewport, null);
+            try { ElementCompositionPreview.SetElementChildVisual(_viewport, null); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
             _collage.Dispose();
             _collage = null;
         }
@@ -106,6 +123,7 @@ internal sealed class SceneBackdrop : Grid
         _rendered = default;
         _theme = null;
         _custom = null;
+        _layersDisposedOnUnload = false;
         DisposeLayers();
     }
 
@@ -119,6 +137,7 @@ internal sealed class SceneBackdrop : Grid
     internal void Show(SceneTheme? theme, int texture = 0, BitmapImage? thumbnail = null, AppearanceSettings? custom = null)
     {
         if (_suspended) return;
+        _layersDisposedOnUnload = false;
         _custom = custom;
         _shade.Opacity = custom?.Shade / 100d ?? 0;
         if (custom?.Ink == "none") texture = 0;
@@ -175,40 +194,55 @@ internal sealed class SceneBackdrop : Grid
 
     private void AddLayer(string name, float left, float right, float feather, bool fill = false, bool sky = false)
     {
-        var compositor = ElementCompositionPreview.GetElementVisual(_viewport).Compositor;
-        if (_collage is null)
-        {
-            _collage = compositor.CreateContainerVisual();
-            ElementCompositionPreview.SetElementChildVisual(_viewport, _collage);
-        }
-        var file = new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "Themes", name + ".png"));
-        var source = LoadedImageSurface.StartLoadFromUri(file, new Size(1600, 720));
-        var paint = compositor.CreateSurfaceBrush(source);
-        paint.Stretch = fill ? CompositionStretch.Fill : CompositionStretch.UniformToFill;
-        paint.VerticalAlignmentRatio = name switch { "Towers" => .89f, "Prism" => .68f, "Moor" => .7f, _ => .53f };
-        var visual = compositor.CreateSpriteVisual();
+        LoadedImageSurface? source = null;
+        CompositionSurfaceBrush? paint = null;
         CompositionLinearGradientBrush? ramp = null;
         CompositionMaskBrush? mask = null;
-        if (feather > 0)
+        SpriteVisual? visual = null;
+        try
         {
-            ramp = compositor.CreateLinearGradientBrush();
-            ramp.StartPoint = new(0, .5f);
-            ramp.EndPoint = new(1, .5f);
-            if (sky)
+            var compositor = ElementCompositionPreview.GetElementVisual(_viewport).Compositor;
+            if (_collage is null)
             {
-                ramp.StartPoint = new(.5f, .63f);
-                ramp.EndPoint = new(.5f, 0);
+                _collage = compositor.CreateContainerVisual();
+                ElementCompositionPreview.SetElementChildVisual(_viewport, _collage);
             }
-            ramp.ColorStops.Add(compositor.CreateColorGradientStop(0, Microsoft.UI.Colors.Transparent));
-            ramp.ColorStops.Add(compositor.CreateColorGradientStop(feather, Microsoft.UI.Colors.White));
-            mask = compositor.CreateMaskBrush();
-            mask.Source = paint;
-            mask.Mask = ramp;
-            visual.Brush = mask;
+            var file = new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "Themes", name + ".png"));
+            source = LoadedImageSurface.StartLoadFromUri(file, new Size(1600, 720));
+            paint = compositor.CreateSurfaceBrush(source);
+            paint.Stretch = fill ? CompositionStretch.Fill : CompositionStretch.UniformToFill;
+            paint.VerticalAlignmentRatio = name switch { "Towers" => .89f, "Prism" => .68f, "Moor" => .7f, _ => .53f };
+            visual = compositor.CreateSpriteVisual();
+            if (feather > 0)
+            {
+                ramp = compositor.CreateLinearGradientBrush();
+                ramp.StartPoint = new(0, .5f);
+                ramp.EndPoint = new(1, .5f);
+                if (sky)
+                {
+                    ramp.StartPoint = new(.5f, .63f);
+                    ramp.EndPoint = new(.5f, 0);
+                }
+                ramp.ColorStops.Add(compositor.CreateColorGradientStop(0, Microsoft.UI.Colors.Transparent));
+                ramp.ColorStops.Add(compositor.CreateColorGradientStop(feather, Microsoft.UI.Colors.White));
+                mask = compositor.CreateMaskBrush();
+                mask.Source = paint;
+                mask.Mask = ramp;
+                visual.Brush = mask;
+            }
+            else visual.Brush = paint;
+            _collage.Children.InsertAtTop(visual);
+            _panels.Add(new Layer(source, paint, ramp, mask, visual, left, right));
         }
-        else visual.Brush = paint;
-        _collage.Children.InsertAtTop(visual);
-        _panels.Add(new Layer(source, paint, ramp, mask, visual, left, right));
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException or UriFormatException)
+        {
+            visual?.Dispose();
+            mask?.Dispose();
+            ramp?.Dispose();
+            paint?.Dispose();
+            source?.Dispose();
+            System.Diagnostics.Debug.WriteLine($"SceneBackdrop layer '{name}' skipped: {ex.Message}");
+        }
     }
 
     private void LayoutArt()

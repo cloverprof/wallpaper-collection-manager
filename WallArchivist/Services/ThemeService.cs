@@ -21,7 +21,9 @@ public sealed class ThemeService : IThemeService
 {
     private readonly UISettings _ui = new();
     private readonly AccessibilitySettings _accessibility = new();
-    private FrameworkElement? _root;
+    private volatile FrameworkElement? _root;
+    private volatile Microsoft.UI.Dispatching.DispatcherQueue? _dispatcher;
+    private volatile bool _disposed;
     internal AppearanceSettings Persisted { get; private set; }
     internal AppearanceSettings Current { get; private set; }
     internal static ThemeService Active => (ThemeService)App.Current.Services.GetService(typeof(IThemeService))!;
@@ -62,6 +64,7 @@ public sealed class ThemeService : IThemeService
     private readonly Queue<ReadabilityCacheKey> _statsOrder = new();
     private readonly Dictionary<string, SampleBuffer> _sampleCache = new(StringComparer.Ordinal);
     private readonly Queue<string> _sampleOrder = new();
+    private readonly HashSet<string> _inflightSampleKeys = new(StringComparer.Ordinal);
     private int _statsGeneration;
     private SystemBackdrop? _backdrop;
     internal DesktopGlass Glass { get; } = new();
@@ -90,7 +93,7 @@ public sealed class ThemeService : IThemeService
 
     private void ApplyFinish(bool highContrast, bool day)
     {
-        if (_root is null || !_ready) return;
+        if (_disposed || _root is null || !_ready) return;
         var window = App.Current.MainWindow;
         var finish = highContrast || Current.LowMemory || !_ui.AdvancedEffectsEnabled ? WindowFinish.Solid : Current.Finish;
         bool railOnlyBackdrop = false;
@@ -218,6 +221,9 @@ public sealed class ThemeService : IThemeService
         else
         {
             var key = BuildReadabilityKey(prefs, assetKey);
+            ThemeArtwork? inlineArtwork = prefs.Personal && prefs.ArtworkId is { } id
+                ? (Draft?.Id == id ? Draft : Followed?.Id == id ? Followed : null)
+                : null;
             lock (_statsLock)
             {
                 if (_statsCache.TryGetValue(key, out stats))
@@ -227,6 +233,14 @@ public sealed class ThemeService : IThemeService
                 else if (_sampleCache.TryGetValue(assetKey, out var sample))
                 {
                     stats = ComputeStatsFromSample(sample, prefs);
+                    StoreStatsLocked(key, stats);
+                    cacheHit = true;
+                }
+                else if (inlineArtwork?.ReadabilitySample is { } inlineSample)
+                {
+                    var sampleBuf = new SampleBuffer(inlineSample.Width, inlineSample.Height, inlineSample.Bgra);
+                    StoreSampleLocked(assetKey, sampleBuf);
+                    stats = ComputeStatsFromSample(sampleBuf, prefs);
                     StoreStatsLocked(key, stats);
                     cacheHit = true;
                 }
@@ -363,7 +377,8 @@ public sealed class ThemeService : IThemeService
 
     private void ScheduleRegionSampling(AppearanceSettings prefs, string assetKey)
     {
-        int generation = Interlocked.Increment(ref _statsGeneration);
+        if (_disposed) return;
+
         var key = BuildReadabilityKey(prefs, assetKey);
         string? filePath = null;
         byte[]? inlineBytes = null;
@@ -373,9 +388,9 @@ public sealed class ThemeService : IThemeService
             if (Draft?.Id == id)
             {
                 if (Draft.Png is { Length: > 0 } draftPng) inlineBytes = draftPng;
-                else if (Draft.SourcePath is { } draftPath) filePath = draftPath;
+                else if ((Draft.EffectiveSourcePath ?? Draft.ResolveCachedImagePath()) is { Length: > 0 } draftPath) filePath = draftPath;
             }
-            else if (Followed?.Id == id && Followed.SourcePath is { } followedPath)
+            else if (Followed?.Id == id && (Followed.EffectiveSourcePath ?? Followed.ResolveCachedImagePath()) is { Length: > 0 } followedPath)
             {
                 filePath = followedPath;
             }
@@ -399,45 +414,60 @@ public sealed class ThemeService : IThemeService
 
         if (inlineBytes is null && (filePath is null || !File.Exists(filePath))) return;
 
-        var dispatcher = _root?.DispatcherQueue;
+        lock (_statsLock)
+        {
+            if (_sampleCache.ContainsKey(assetKey) || !_inflightSampleKeys.Add(assetKey))
+                return;
+        }
+
+        int generation = Interlocked.Increment(ref _statsGeneration);
+        var dispatcher = _dispatcher ?? _root?.DispatcherQueue;
         _ = Task.Run(async () =>
         {
-            var sample = await DecodeTinySampleAsync(filePath, inlineBytes).ConfigureAwait(false);
-            if (sample is null) return;
-
-            var computed = ComputeStatsFromSample(sample.Value, prefs);
-            lock (_statsLock)
+            try
             {
-                StoreSampleLocked(assetKey, sample.Value);
-                StoreStatsLocked(key, computed);
+                if (_disposed) return;
+                var sample = await DecodeTinySampleAsync(filePath, inlineBytes).ConfigureAwait(false);
+                if (sample is null || _disposed) return;
+
+                var computed = ComputeStatsFromSample(sample.Value, prefs);
+                lock (_statsLock)
+                {
+                    StoreSampleLocked(assetKey, sample.Value);
+                    StoreStatsLocked(key, computed);
+                }
+
+                if (_disposed || Volatile.Read(ref _statsGeneration) != generation || dispatcher is null) return;
+                dispatcher.TryEnqueue(() =>
+                {
+                    if (_disposed || _root is null || Volatile.Read(ref _statsGeneration) != generation) return;
+                    var livePrefs = Current;
+                    if (ActiveReadabilityAssetKey(livePrefs) != assetKey) return;
+
+                    var liveKey = BuildReadabilityKey(livePrefs, assetKey);
+                    var finalStats = liveKey == key ? computed : ComputeStatsFromSample(sample.Value, livePrefs);
+                    if (liveKey != key)
+                    {
+                        lock (_statsLock) StoreStatsLocked(liveKey, finalStats);
+                    }
+                    if (CurrentReadabilityStats == finalStats) return;
+
+                    var prevTitle = BannerTitleReadability;
+                    var prevCaption = BannerCaptionReadability;
+                    var prevRail = RailReadability;
+                    CurrentReadabilityStats = finalStats;
+                    RecomputeReadabilityDecisions(_accessibility.HighContrast);
+                    if (prevTitle != BannerTitleReadability || prevCaption != BannerCaptionReadability || prevRail != RailReadability)
+                    {
+                        UpdateCaption();
+                        ReadabilityChanged?.Invoke(this, EventArgs.Empty);
+                    }
+                });
             }
-
-            if (Volatile.Read(ref _statsGeneration) != generation || dispatcher is null) return;
-            dispatcher.TryEnqueue(() =>
+            finally
             {
-                if (Volatile.Read(ref _statsGeneration) != generation) return;
-                var livePrefs = Current;
-                if (ActiveReadabilityAssetKey(livePrefs) != assetKey) return;
-
-                var liveKey = BuildReadabilityKey(livePrefs, assetKey);
-                var finalStats = liveKey == key ? computed : ComputeStatsFromSample(sample.Value, livePrefs);
-                if (liveKey != key)
-                {
-                    lock (_statsLock) StoreStatsLocked(liveKey, finalStats);
-                }
-                if (CurrentReadabilityStats == finalStats) return;
-
-                var prevTitle = BannerTitleReadability;
-                var prevCaption = BannerCaptionReadability;
-                var prevRail = RailReadability;
-                CurrentReadabilityStats = finalStats;
-                RecomputeReadabilityDecisions(_accessibility.HighContrast);
-                if (prevTitle != BannerTitleReadability || prevCaption != BannerCaptionReadability || prevRail != RailReadability)
-                {
-                    UpdateCaption();
-                    ReadabilityChanged?.Invoke(this, EventArgs.Empty);
-                }
-            });
+                lock (_statsLock) _inflightSampleKeys.Remove(assetKey);
+            }
         });
     }
 
@@ -518,12 +548,15 @@ public sealed class ThemeService : IThemeService
         Glass.Changed += GlassChanged;
         _ui.ColorValuesChanged += ColorsChanged;
         _ui.AdvancedEffectsEnabledChanged += EffectsChanged;
+        _accessibility.HighContrastChanged += HighContrastChanged;
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) _ui.AnimationsEnabledChanged += MotionChanged;
     }
 
     public void ApplyThemeTo(FrameworkElement root)
     {
+        if (_disposed) return;
         _root = root;
+        _dispatcher = root.DispatcherQueue;
         Apply(Current);
     }
 
@@ -533,7 +566,18 @@ public sealed class ThemeService : IThemeService
     private void ColorsChanged(UISettings sender, object args) => Refresh();
     private void EffectsChanged(UISettings sender, object args) => Refresh();
     private void MotionChanged(UISettings sender, object args) => Refresh();
-    private void Refresh() => _root?.DispatcherQueue.TryEnqueue(() => Apply(Current));
+    private void HighContrastChanged(AccessibilitySettings sender, object args) => Refresh();
+    private void Refresh()
+    {
+        if (_disposed) return;
+        var dispatcher = _dispatcher;
+        if (dispatcher is null) return;
+        dispatcher.TryEnqueue(() =>
+        {
+            if (_disposed || _root is null) return;
+            Apply(Current);
+        });
+    }
 
     internal static SolidColorBrush Brush(string key) => (SolidColorBrush)App.Current.Resources[key];
     internal static Color Parse(string hex)
@@ -570,6 +614,7 @@ public sealed class ThemeService : IThemeService
 
     internal void Apply(AppearanceSettings settings)
     {
+        if (_disposed) return;
         Current = settings.Normalize();
         UiSoundService.Shared.Configure(Current);
         var theme = Current.Theme;
@@ -649,34 +694,47 @@ public sealed class ThemeService : IThemeService
 
     internal void UpdateCaption()
     {
-        if (!AppWindowTitleBar.IsCustomizationSupported() || App.Current.IsDockMode ||
-            App.Current.MainWindow.AppWindow.Presenter is not OverlappedPresenter) return;
-        var title = App.Current.MainWindow.AppWindow.TitleBar;
-        // Let the same glass and wallpaper reach the native hover and snap buttons.
-        bool extended = App.Current.MainWindow.ExtendsContentIntoTitleBar;
-        bool darkCaptionInk = extended && CaptionUseDarkInk();
-        var bg = extended ? Microsoft.UI.Colors.Transparent : Brush("SideBrush").Color;
-        var fg = extended && ShowScene
-            ? (darkCaptionInk
-                ? Color.FromArgb(TextReadabilityMath.DarkInkHeading.A, TextReadabilityMath.DarkInkHeading.R,
-                    TextReadabilityMath.DarkInkHeading.G, TextReadabilityMath.DarkInkHeading.B)
-                : Microsoft.UI.Colors.White)
-            : Brush("TextPrimaryBrush").Color;
-        title.BackgroundColor = title.ButtonBackgroundColor = title.InactiveBackgroundColor = title.ButtonInactiveBackgroundColor = bg;
-        title.ForegroundColor = title.ButtonForegroundColor = title.ButtonHoverForegroundColor = title.ButtonPressedForegroundColor = fg;
-        title.InactiveForegroundColor = title.ButtonInactiveForegroundColor = Color.FromArgb(196, fg.R, fg.G, fg.B);
-        title.ButtonHoverBackgroundColor = darkCaptionInk ? Color.FromArgb(28, 0, 0, 0) : Color.FromArgb(40, fg.R, fg.G, fg.B);
-        title.ButtonPressedBackgroundColor = darkCaptionInk ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(66, fg.R, fg.G, fg.B);
+        if (_disposed || _root is null) return;
+        try
+        {
+            if (!AppWindowTitleBar.IsCustomizationSupported() || App.Current.IsDockMode ||
+                App.Current.MainWindow.AppWindow.Presenter is not OverlappedPresenter) return;
+            var title = App.Current.MainWindow.AppWindow.TitleBar;
+            // Let the same glass and wallpaper reach the native hover and snap buttons.
+            bool extended = App.Current.MainWindow.ExtendsContentIntoTitleBar;
+            bool darkCaptionInk = extended && CaptionUseDarkInk();
+            var bg = extended ? Microsoft.UI.Colors.Transparent : Brush("SideBrush").Color;
+            var fg = extended && ShowScene
+                ? (darkCaptionInk
+                    ? Color.FromArgb(TextReadabilityMath.DarkInkHeading.A, TextReadabilityMath.DarkInkHeading.R,
+                        TextReadabilityMath.DarkInkHeading.G, TextReadabilityMath.DarkInkHeading.B)
+                    : Microsoft.UI.Colors.White)
+                : Brush("TextPrimaryBrush").Color;
+            title.BackgroundColor = title.ButtonBackgroundColor = title.InactiveBackgroundColor = title.ButtonInactiveBackgroundColor = bg;
+            title.ForegroundColor = title.ButtonForegroundColor = title.ButtonHoverForegroundColor = title.ButtonPressedForegroundColor = fg;
+            title.InactiveForegroundColor = title.ButtonInactiveForegroundColor = Color.FromArgb(196, fg.R, fg.G, fg.B);
+            title.ButtonHoverBackgroundColor = darkCaptionInk ? Color.FromArgb(28, 0, 0, 0) : Color.FromArgb(40, fg.R, fg.G, fg.B);
+            title.ButtonPressedBackgroundColor = darkCaptionInk ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(66, fg.R, fg.G, fg.B);
+        }
+        catch (Exception ex) when (ex is COMException or ObjectDisposedException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"UpdateCaption skipped: {ex.Message}");
+        }
     }
 
     public void Dispose()
     {
+        _disposed = true;
+        Interlocked.Increment(ref _statsGeneration);
         Glass.Changed -= GlassChanged;
         Glass.Stop();
         _ui.ColorValuesChanged -= ColorsChanged;
         _ui.AdvancedEffectsEnabledChanged -= EffectsChanged;
+        _accessibility.HighContrastChanged -= HighContrastChanged;
         _backdrop = null;
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) _ui.AnimationsEnabledChanged -= MotionChanged;
+        _dispatcher = null;
         _root = null;
+        lock (_statsLock) _inflightSampleKeys.Clear();
     }
 }

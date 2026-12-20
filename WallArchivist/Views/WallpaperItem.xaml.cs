@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.UI.Composition;
@@ -58,6 +59,12 @@ public sealed partial class WallpaperItem : UserControl
         InitializeComponent();
         _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
         ElementCompositionPreview.GetElementVisual(StandbyImage).Opacity = 0f;
+
+        Loaded += (_, _) =>
+        {
+            if (Entry is not null && !_crossfade.HasDisplayedCover && _previewCts is null)
+                RefreshPreview();
+        };
 
         Unloaded += (_, _) =>
         {
@@ -239,11 +246,13 @@ public sealed partial class WallpaperItem : UserControl
 
     internal async void AdvanceCover()
     {
-        if (_hovered || _crossfade.IsAnimating
-            || Entry?.Covers is not { Count: > 1 } covers || _imageCache is null || _imageCache.IsPaused)
+        if (_hovered || Entry?.Covers is not { Count: > 1 } covers || _imageCache is null || _imageCache.IsPaused)
             return;
 
-        if (_crossfade.PendingGeneration != 0)
+        if (_previewCts is not null)
+            return;
+
+        if (_crossfade.PendingGeneration != 0 || _crossfade.IsAnimating)
         {
             if (Environment.TickCount64 - _pendingStartedTick < 4000) return;
             CancelPendingPreview();
@@ -355,8 +364,13 @@ public sealed partial class WallpaperItem : UserControl
 
     private void BeginScheduledCrossfade(Image standby, int generation, WallpaperGalleryEntry? boundEntry)
     {
-        if (!IsLoaded || generation != _crossfade.PendingGeneration || !ReferenceEquals(Entry, boundEntry))
+        if (generation != _crossfade.PendingGeneration)
             return;
+        if (!IsLoaded || !ReferenceEquals(Entry, boundEntry))
+        {
+            CancelPendingPreview();
+            return;
+        }
 
         ApplyIncomingMetadata();
         StartCrossfadeAnimation(standby, generation, boundEntry);
@@ -417,6 +431,7 @@ public sealed partial class WallpaperItem : UserControl
     private void StartCrossfadeAnimation(Image standby, int generation, WallpaperGalleryEntry? boundEntry)
     {
         CancelActiveAnimation();
+        _pendingStartedTick = Environment.TickCount64;
 
         var visual = ElementCompositionPreview.GetElementVisual(standby);
         var outgoing = LayerElement(_crossfade.ActiveLayer);
@@ -458,8 +473,13 @@ public sealed partial class WallpaperItem : UserControl
             }
             batch.Dispose();
 
-            if (!IsLoaded || generation != _crossfade.PendingGeneration || !ReferenceEquals(Entry, boundEntry))
+            if (generation != _crossfade.PendingGeneration)
                 return;
+            if (!IsLoaded || !ReferenceEquals(Entry, boundEntry))
+            {
+                CancelPendingPreview();
+                return;
+            }
 
             var done = _crossfade.NotifyCrossfadeCompleted(generation);
             _pendingCoverInfo = null;
@@ -522,7 +542,18 @@ public sealed partial class WallpaperItem : UserControl
         {
             if (_crossfade.IsSameDisplayed(identity, path))
             {
-                // Same item & cover already displayed — keep live frame with zero flicker.
+                // Same item & cover already displayed — cancel any in-flight crossfade from an
+                // ItemsSource refresh so IsAnimating never gets stuck true, while keeping live frame flicker-free.
+                if (_crossfade.PendingGeneration != 0 || _crossfade.IsAnimating || _previewCts is not null)
+                {
+                    CancelPendingPreview();
+                    var activeLayer = LayerElement(_crossfade.ActiveLayer);
+                    var activeVisual = ElementCompositionPreview.GetElementVisual(activeLayer);
+                    activeVisual.StopAnimation("Opacity");
+                    activeVisual.Opacity = 1f;
+                    activeLayer.Visibility = Visibility.Visible;
+                    Canvas.SetZIndex(activeLayer, 0);
+                }
                 if (IsSourceDecoded(thumbnail))
                     PreviewPlaceholder.Visibility = Visibility.Collapsed;
                 return;
@@ -677,7 +708,14 @@ public sealed partial class WallpaperItem : UserControl
             ToolTipService.SetToolTip(edit, UiText.Get("给这张壁纸添加或移除标签。"));
             edit.Click += async (_, _) =>
             {
-                if (XamlRoot is { } root) await new ClassificationTagEditor(viewModel, wallpaper, root).ShowAsync();
+                if (XamlRoot is { } root)
+                {
+                    try { await new ClassificationTagEditor(viewModel, wallpaper, root).ShowAsync(); }
+                    catch (Exception error) when (error is COMException or InvalidOperationException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"ClassificationTagEditor skipped: {error.Message}");
+                    }
+                }
             };
             menu.Items.Add(edit);
         }
@@ -775,7 +813,17 @@ public sealed partial class WallpaperItem : UserControl
             CloseButtonText = UiText.Get("关闭"),
             DefaultButton = ContentDialogButton.Close
         };
-        await dialog.ShowAsync();
+        await ShowContentDialogSafeAsync(dialog);
+    }
+
+    private static async Task<ContentDialogResult> ShowContentDialogSafeAsync(ContentDialog dialog)
+    {
+        try { return await dialog.ShowAsync(); }
+        catch (Exception error) when (error is COMException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ContentDialog skipped: {error.Message}");
+            return ContentDialogResult.None;
+        }
     }
 
     private async Task ShowNewGroupDialogAsync(WallpaperInfo wallpaper, IFavoritesService? favorites, MainViewModel? viewModel)
@@ -831,7 +879,7 @@ public sealed partial class WallpaperItem : UserControl
             },
             PrimaryButtonText = UiText.Get("删除"), CloseButtonText = UiText.Get("取消"), DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await ShowContentDialogSafeAsync(dialog) != ContentDialogResult.Primary) return;
 
         try
         {
