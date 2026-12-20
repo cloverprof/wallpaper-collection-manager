@@ -313,6 +313,11 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
         if (_disposed) return;
         _disposed = true;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        ClearPreview();
+    }
+
+    internal void ClearPreview()
+    {
         _wallpaperImage.Source = null;
         _loadedPreviewPath = null;
     }
