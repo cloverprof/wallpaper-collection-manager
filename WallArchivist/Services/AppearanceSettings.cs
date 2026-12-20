@@ -179,6 +179,7 @@ internal sealed record AppearanceSettings
         bool hasGlass = glassModuleAvailable ?? IsGlassModuleAvailable();
         return new AppearanceSettings
         {
+            Mode = ThemePreference.Dark,
             Finish = hasGlass ? WindowFinish.Glass : WindowFinish.Acrylic,
             Surface = 38,
             Frost = 31,
@@ -193,6 +194,14 @@ internal sealed record AppearanceSettings
             CloseBehavior = CloseBehavior.AskOnce,
             UiSoundsEnabled = false
         }.Normalize();
+    }
+
+    internal static AppearanceSettings PersistThemeMode(string directory, ThemePreference mode)
+    {
+        var safeMode = Enum.IsDefined(mode) ? mode : ThemePreference.Dark;
+        var updated = (Read(directory) with { Mode = safeMode, Background = null }).Normalize();
+        updated.Save(directory);
+        return updated;
     }
 
     internal static AppearanceSettings PersistCloseBehavior(string directory, CloseBehavior behavior)

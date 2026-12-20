@@ -123,6 +123,7 @@ internal static class RailTransparencyChecks
         var freshGlass = AppearanceSettings.CreateFreshInstallDefault(glassModuleAvailable: true);
         check(freshGlass is
               {
+                  Mode: ThemePreference.Dark,
                   Finish: WindowFinish.Glass,
                   Surface: 38,
                   Frost: 31,
@@ -137,11 +138,12 @@ internal static class RailTransparencyChecks
                   UiSoundsEnabled: false,
                   RealtimeGlass: false
               },
-            "CreateFreshInstallDefault(glassAvailable: true) uses flagship Glass preset with safe defaults");
+            "CreateFreshInstallDefault(glassAvailable: true) uses flagship Dark Glass preset with safe defaults");
 
         var freshAcrylic = AppearanceSettings.CreateFreshInstallDefault(glassModuleAvailable: false);
         check(freshAcrylic is
               {
+                  Mode: ThemePreference.Dark,
                   Finish: WindowFinish.Acrylic,
                   Surface: 38,
                   Frost: 31,
@@ -156,7 +158,7 @@ internal static class RailTransparencyChecks
                   UiSoundsEnabled: false,
                   RealtimeGlass: false
               },
-            "CreateFreshInstallDefault(glassAvailable: false) gracefully falls back to Acrylic with identical tuning");
+            "CreateFreshInstallDefault(glassAvailable: false) gracefully falls back to Dark Acrylic with identical tuning");
 
         string freshDir = Path.Combine(tempDirectory, "fresh-install-preset-" + Guid.NewGuid().ToString("N"));
         string existingDir = Path.Combine(tempDirectory, "existing-profile-preserve-" + Guid.NewGuid().ToString("N"));
@@ -172,7 +174,7 @@ internal static class RailTransparencyChecks
 
             // Existing user appearance.json -> NEVER altered or overwritten by Read()
             string existingFile = Path.Combine(existingDir, AppearanceSettings.FileName);
-            string originalJson = """{"scene":"camp","finish":0,"surface":64,"followWallpaper":false}""";
+            string originalJson = """{"scene":"camp","finish":0,"surface":64,"followWallpaper":false,"mode":1,"background":"181511"}""";
             File.WriteAllText(existingFile, originalJson);
             var readExisting = AppearanceSettings.Read(existingDir);
             check(readExisting is
@@ -181,10 +183,52 @@ internal static class RailTransparencyChecks
                       Finish: WindowFinish.Solid,
                       Surface: 64,
                       FollowWallpaper: false,
+                      Mode: ThemePreference.Light,
+                      Background: "181511",
                       CloseBehavior: CloseBehavior.AskOnce
                   }
                   && File.ReadAllText(existingFile) == originalJson,
-                "Read() preserves existing user appearance.json untouched and defaults legacy CloseBehavior to AskOnce");
+                "Read() preserves existing user appearance.json (including Mode) untouched and defaults legacy CloseBehavior to AskOnce");
+
+            // Legacy appearance.json without explicit mode stays FollowSystem without overwriting file
+            string legacyJson = """{"scene":"camp","finish":0,"surface":64,"followWallpaper":false}""";
+            File.WriteAllText(existingFile, legacyJson);
+            var readLegacy = AppearanceSettings.Read(existingDir);
+            check(readLegacy.Mode == ThemePreference.FollowSystem && File.ReadAllText(existingFile) == legacyJson,
+                "Legacy appearance.json without mode field stays FollowSystem untouched");
+
+            // PersistThemeMode updates Mode cleanly across Dark / Light / FollowSystem, clears Background, and preserves other fields
+            File.WriteAllText(existingFile, originalJson);
+            var afterDark = AppearanceSettings.PersistThemeMode(existingDir, ThemePreference.Dark);
+            var reloadDark = AppearanceSettings.Read(existingDir);
+            check(afterDark.Mode == ThemePreference.Dark
+                  && reloadDark is
+                  {
+                      Scene: "camp",
+                      Finish: WindowFinish.Solid,
+                      Surface: 64,
+                      FollowWallpaper: false,
+                      Mode: ThemePreference.Dark,
+                      Background: null
+                  },
+                "PersistThemeMode(Dark) persists immediately, clears manual Background, and preserves other fields");
+
+            var afterSystem = AppearanceSettings.PersistThemeMode(existingDir, ThemePreference.FollowSystem);
+            var reloadSystem = AppearanceSettings.Read(existingDir);
+            check(afterSystem.Mode == ThemePreference.FollowSystem && reloadSystem.Mode == ThemePreference.FollowSystem,
+                "PersistThemeMode(FollowSystem) round-trips cleanly");
+
+            var afterLight = AppearanceSettings.PersistThemeMode(existingDir, ThemePreference.Light);
+            var reloadLight = AppearanceSettings.Read(existingDir);
+            check(afterLight.Mode == ThemePreference.Light && reloadLight.Mode == ThemePreference.Light,
+                "PersistThemeMode(Light) round-trips cleanly");
+
+            var afterInvalidMode = AppearanceSettings.PersistThemeMode(existingDir, (ThemePreference)77);
+            check(afterInvalidMode.Mode == ThemePreference.Dark,
+                "PersistThemeMode() falls back safely to Dark for out-of-range ThemePreference");
+
+            // Restore legacy file for CloseBehavior assertions
+            File.WriteAllText(existingFile, legacyJson);
 
             // CloseBehavior state transitions persist immediately and preserve all other settings
             var afterTray = AppearanceSettings.PersistCloseBehavior(existingDir, CloseBehavior.MinimizeToTray);
