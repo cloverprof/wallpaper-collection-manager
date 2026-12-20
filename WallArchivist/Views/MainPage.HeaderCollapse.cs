@@ -717,8 +717,12 @@ public sealed partial class MainPage
         StopHeaderCollapseLockoutTimer();
         _lastObservedScrollOffset = 0;
         _lastObservedScrollableHeight = 0;
-        if (_headerCollapse.Reset() && refreshLayout)
-            UpdateToolbarLayout();
+        if (_headerCollapse.Reset())
+        {
+            ThemeService.Active.SetHeaderCollapsed(false);
+            if (refreshLayout)
+                UpdateToolbarLayout();
+        }
     }
 
     private void CompactExpandButton_Click(object sender, RoutedEventArgs e) => ExpandHeaderManually();

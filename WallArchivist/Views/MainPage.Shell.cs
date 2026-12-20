@@ -155,7 +155,9 @@ public sealed partial class MainPage
                 args.Handled = true;
                 return;
             }
-            if (!string.IsNullOrEmpty(ClassificationFolderSearch.Text))
+            if (ClassificationPanel.Visibility == Visibility.Visible
+                && ClassificationFolderSearch.Visibility == Visibility.Visible
+                && !string.IsNullOrEmpty(ClassificationFolderSearch.Text))
             {
                 ClassificationFolderSearch.Text = "";
                 WallpaperList.Focus(FocusState.Programmatic);
@@ -232,7 +234,14 @@ public sealed partial class MainPage
                     && FindParentOfType<TextBox>(focused) is not null)
                     return;
                 args.Handled = true;
-                await ApplySavedViewByShortcutIndexAsync(slotIndex);
+                try
+                {
+                    await ApplySavedViewByShortcutIndexAsync(slotIndex);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Saved view shortcut failed: {ex.Message}");
+                }
             };
             MainGrid.KeyboardAccelerators.Add(acc);
         }
@@ -436,6 +445,21 @@ public sealed partial class MainPage
         {
             ShowToastNotification(UiText.Get("临时轮播"), UiText.Get("当前壁纸集没有可切换的壁纸。"));
         }
+    }
+
+    internal void PickRandomWallpaperFromTray()
+    {
+        if (ViewModel.IsLoading) return;
+        var scope = CurrentFilteredPlaybackScope();
+        if (scope.Length == 0)
+            scope = ViewModel.GetWallpapersSnapshot();
+        var picked = ViewModel.PickRandomWallpaper(scope);
+        if (picked is null)
+        {
+            ShowToastNotification(UiText.Get("随机换壁纸"), UiText.Get("当前筛选范围内没有可切换的壁纸。"));
+            return;
+        }
+        ShowToastNotification(UiText.Get("已随机切换壁纸"), picked.DisplayName);
     }
 
     private void PickRandomFromCurrentScope(int monitorIndex = -1)

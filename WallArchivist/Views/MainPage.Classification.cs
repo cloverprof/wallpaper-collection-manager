@@ -99,16 +99,24 @@ public sealed partial class MainPage
 
     private async void WorkshopFavoritesToggle_Click(object sender, RoutedEventArgs e)
     {
-        bool wantOn = WorkshopFavoritesToggle.IsChecked == true;
-        AgeRatingFlyout.Hide();
-        if (!wantOn)
+        try
         {
-            ViewModel.SetWorkshopFavoriteFilter(null);
-            UpdateUI(resetScroll: true);
-            return;
+            bool wantOn = WorkshopFavoritesToggle.IsChecked == true;
+            AgeRatingFlyout.Hide();
+            if (!wantOn)
+            {
+                ViewModel.SetWorkshopFavoriteFilter(null);
+                UpdateUI(resetScroll: true);
+                return;
+            }
+            await LoadWorkshopFavoritesAsync(requireBatchMode: false);
+            WorkshopFavoritesToggle.IsChecked = ViewModel.WorkshopFavoriteFilter is not null;
         }
-        await LoadWorkshopFavoritesAsync(requireBatchMode: false);
-        WorkshopFavoritesToggle.IsChecked = ViewModel.WorkshopFavoriteFilter is not null;
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"WorkshopFavoritesToggle_Click failed: {ex.Message}");
+            ShowToastNotification(UiText.Get("无法读取我的收藏"), ex.Message);
+        }
     }
 
     private void SetClassificationPanelOpen(bool open)
@@ -252,11 +260,26 @@ public sealed partial class MainPage
     {
         int next = _folderHistoryIndex + delta;
         if (next < 0 || next >= _folderHistory.Count) return;
+
+        var current = _folderPath.Folders.Select(f => new SavedGalleryFolder(f.Key, f.Name)).ToArray();
+        SavedGalleryFolder[]? target = null;
+        int targetIndex = next;
+        while (next >= 0 && next < _folderHistory.Count)
+        {
+            var validated = ResolveRestorableClassificationFolders(_folderHistory[next]);
+            _folderHistory[next] = validated;
+            target = validated;
+            targetIndex = next;
+            if (!validated.SequenceEqual(current)) break;
+            next += delta;
+        }
+        if (target is null) return;
+
         _navigatingHistory = true;
         try
         {
-            _folderHistoryIndex = next;
-            _folderPath.RestoreFolders(_folderHistory[next]);
+            _folderHistoryIndex = targetIndex;
+            _folderPath.RestoreFolders(target);
             ApplyClassificationFolder();
         }
         finally { _navigatingHistory = false; }
@@ -377,20 +400,41 @@ public sealed partial class MainPage
             FacetKey[] folderScopePath = [.. parentPath, folder.Key];
             exportShareFolder.Click += async (_, _) =>
             {
-                var members = ViewModel.AllLibraryWallpapersInFolder(folderScopePath);
-                await OpenSharePackExportAsync(members, folder.Name);
+                try
+                {
+                    var members = ViewModel.AllLibraryWallpapersInFolder(folderScopePath);
+                    await OpenSharePackExportAsync(members, folder.Name);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    ShowToastNotification(UiText.Get("导出失败"), ex.Message);
+                }
             };
             menu.Items.Add(exportShareFolder);
             if (ClassificationRules.CanEditCategory(folder.Key))
             {
                 var renameFolder = new MenuFlyoutItem { Text = UiText.Get("重命名此分类…"), Icon = new SymbolIcon(Symbol.Edit) };
                 ToolTipService.SetToolTip(renameFolder, UiText.Get("修改这个作品或角色文件夹的名称并保存到分类规则。"));
-                renameFolder.Click += async (_, _) => await RenameClassificationFolderAsync(folder);
+                renameFolder.Click += async (_, _) =>
+                {
+                    try { await RenameClassificationFolderAsync(folder); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        ShowClassificationNotice(UiText.Format($"重命名分类失败。{ex.Message}"));
+                    }
+                };
                 menu.Items.Add(renameFolder);
 
                 var mergeFolder = new MenuFlyoutItem { Text = UiText.Get("合并到其他分类…"), Icon = new SymbolIcon(Symbol.Switch) };
                 ToolTipService.SetToolTip(mergeFolder, UiText.Get("把这个文件夹里的壁纸和别名合并到另一个同级分类中。"));
-                mergeFolder.Click += async (_, _) => await MergeClassificationFolderAsync(folder);
+                mergeFolder.Click += async (_, _) =>
+                {
+                    try { await MergeClassificationFolderAsync(folder); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        ShowClassificationNotice(UiText.Format($"合并分类失败。{ex.Message}"));
+                    }
+                };
                 menu.Items.Add(mergeFolder);
             }
             if (parentPath.Length > 0 && ((container.ContentTemplateRoot as WallpaperItem)?.Cover ?? entry.Wallpaper) is { } cover
@@ -413,12 +457,26 @@ public sealed partial class MainPage
             {
                 var theme = new MenuFlyoutItem { Text = UiText.Get("用作应用主题…"), Icon = new FontIcon { Glyph = "\uE790" } };
                 ToolTipService.SetToolTip(theme, UiText.Get("从壁纸本体提取高清画面。场景和网页会短暂运行，可能有声音。"));
-                theme.Click += async (_, _) => await EditAppearanceAsync(wallpaper);
+                theme.Click += async (_, _) =>
+                {
+                    try { await EditAppearanceAsync(wallpaper); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"EditAppearanceAsync failed: {ex.Message}");
+                    }
+                };
                 int insertAt = Math.Min(1, menu.Items.Count);
                 menu.Items.Insert(insertAt, theme);
                 var crop = new MenuFlyoutItem { Text = UiText.Get("裁剪为应用主题…"), Icon = new FontIcon { Glyph = "\uE7A8" } };
                 ToolTipService.SetToolTip(crop, UiText.Get("打开大窗口，在完整原图上分别裁剪侧栏背景与顶栏横幅。"));
-                crop.Click += async (_, _) => await EditAppearanceAsync(wallpaper, openCropper: true);
+                crop.Click += async (_, _) =>
+                {
+                    try { await EditAppearanceAsync(wallpaper, openCropper: true); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"EditAppearanceAsync(cropper) failed: {ex.Message}");
+                    }
+                };
                 menu.Items.Insert(++insertAt, crop);
 
                 if (CreateClearThemeCacheMenuItem(wallpaper) is { } clearCacheItem)
@@ -430,7 +488,14 @@ public sealed partial class MainPage
             {
                 var review = new MenuFlyoutItem { Text = UiText.Get("确认标签…"), IsEnabled = ViewModel.CanReviewClassification };
                 ToolTipService.SetToolTip(review, UiText.Get("查看分类依据，修改或确认这张壁纸的标签。"));
-                review.Click += async (_, _) => await OpenWallpaperReviewAsync(wallpaper);
+                review.Click += async (_, _) =>
+                {
+                    try { await OpenWallpaperReviewAsync(wallpaper); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"OpenWallpaperReviewAsync failed: {ex.Message}");
+                    }
+                };
                 menu.Items.Insert(0, review);
             }
         }
@@ -500,7 +565,14 @@ public sealed partial class MainPage
                 Text = includeName ? UiText.Format($"删除分组「{group}」…") : UiText.Get("删除分组…"),
                 Icon = new SymbolIcon(Symbol.Delete)
             };
-            delete.Click += async (_, _) => await DeleteManualGroupAsync(group);
+            delete.Click += async (_, _) =>
+            {
+                try { await DeleteManualGroupAsync(group); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    ShowClassificationNotice(UiText.Format($"删除分组失败。{ex.Message}"));
+                }
+            };
             return delete;
         }
 
@@ -545,7 +617,7 @@ public sealed partial class MainPage
 
     private async void ClassificationRestoreHidden_Click(object sender, RoutedEventArgs e)
     {
-        if (_editingClassification || ViewModel.HiddenClassificationFolders.Count == 0) return;
+        if (_editingClassification || ViewModel.HiddenClassificationFolders.Count == 0 || XamlRoot is null) return;
         _editingClassification = true;
         try
         {
@@ -566,7 +638,7 @@ public sealed partial class MainPage
             UpdateUI();
             ShowClassificationNotice(UiText.Get("已恢复所选分类。"));
         }
-        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"恢复失败。{ex.Message}")); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { ShowClassificationNotice(UiText.Format($"恢复失败。{ex.Message}")); }
         finally { _editingClassification = false; }
     }
 
@@ -599,7 +671,7 @@ public sealed partial class MainPage
 
     private async void ClassificationEdit_Click(object sender, RoutedEventArgs e)
     {
-        if (_editingClassification || _workshopLookup is not null || ViewModel.IsLoading) return;
+        if (_editingClassification || _workshopLookup is not null || ViewModel.IsLoading || XamlRoot is null) return;
         _editingClassification = true;
         try
         {
@@ -627,7 +699,7 @@ public sealed partial class MainPage
             {
                 var deferral = args.GetDeferral();
                 try { await ApplyImportedRulesAsync(editor.Text); }
-                catch (Exception ex) when (IsClassificationError(ex))
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     args.Cancel = true;
                     feedback.Text = ex.Message;
@@ -635,6 +707,10 @@ public sealed partial class MainPage
                 finally { deferral.Complete(); }
             };
             await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowClassificationNotice(UiText.Format($"无法打开分类规则。{ex.Message}"));
         }
         finally { _editingClassification = false; }
     }
@@ -717,7 +793,7 @@ public sealed partial class MainPage
                     await ApplyImportedRulesAsync(json);
             }
         }
-        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"导入失败。{ex.Message}")); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { ShowClassificationNotice(UiText.Format($"导入失败。{ex.Message}")); }
         finally { _editingClassification = false; }
     }
 
@@ -769,7 +845,7 @@ public sealed partial class MainPage
             if (await dialog.ShowAsync() == ContentDialogResult.Primary)
                 await ApplyMergedRulesAsync(rawText);
         }
-        catch (Exception ex) when (IsClassificationError(ex) || ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ShowClassificationNotice(UiText.Format($"合并失败。{ex.Message}"));
         }
@@ -800,11 +876,21 @@ public sealed partial class MainPage
 
     private async void ClassificationOpenTutorial_Click(object sender, RoutedEventArgs e)
     {
-        await OpenAiTutorialAsync();
+        try { await OpenAiTutorialAsync(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowClassificationNotice(UiText.Format($"无法打开教程文件。{ex.Message}"));
+        }
     }
 
-    private async void ClassificationProtocol_Click(object sender, RoutedEventArgs e) =>
-        await OpenGuideAsync("AI-Classification.md");
+    private async void ClassificationProtocol_Click(object sender, RoutedEventArgs e)
+    {
+        try { await OpenGuideAsync("AI-Classification.md"); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowClassificationNotice(UiText.Format($"无法打开教程文件。{ex.Message}"));
+        }
+    }
 
     private Task OpenAiTutorialAsync() => OpenGuideAsync("AI-Classification-Tutorial.md");
 
@@ -912,7 +998,14 @@ public sealed partial class MainPage
                 Foreground = ThemeService.Brush("PrimaryBrush"),
                 Padding = new Thickness(0, 2, 0, 0)
             };
-            tutorialLink.Click += async (_, _) => await OpenAiTutorialAsync();
+            tutorialLink.Click += async (_, _) =>
+            {
+                try { await OpenAiTutorialAsync(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    ShowClassificationNotice(UiText.Format($"无法打开教程文件。{ex.Message}"));
+                }
+            };
 
             var body = new StackPanel { Spacing = 10 };
             body.Children.Add(scopeBox);
@@ -980,7 +1073,7 @@ public sealed partial class MainPage
             ShowClassificationNotice(notice);
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"导出失败。{ex.Message}")); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { ShowClassificationNotice(UiText.Format($"导出失败。{ex.Message}")); }
     }
 
     private async void ClassificationAuthors_Click(object sender, RoutedEventArgs e)
@@ -990,27 +1083,45 @@ public sealed partial class MainPage
             active.Cancel();
             return;
         }
-        if (_editingClassification || ViewModel.IsLoading || ViewModel.LibraryCount == 0) return;
-        var direct = new CheckBox { Content = UiText.Get("直连 Steam（系统代理无法访问时）") };
-        var currentResults = new CheckBox
+        if (_editingClassification || ViewModel.IsLoading || ViewModel.LibraryCount == 0 || XamlRoot is null) return;
+
+        bool directSelected = false;
+        bool currentResultsSelected = false;
+        _editingClassification = true;
+        try
         {
-            Content = UiText.Get("只查询当前范围"),
-            IsEnabled = ViewModel.Wallpapers.Count > 0 && ViewModel.Wallpapers.Count < ViewModel.LibraryCount
-        };
-        var options = new StackPanel { Spacing = 8 };
-        options.Children.Add(new TextBlock
+            var direct = new CheckBox { Content = UiText.Get("直连 Steam（系统代理无法访问时）") };
+            var currentResults = new CheckBox
+            {
+                Content = UiText.Get("只查询当前范围"),
+                IsEnabled = ViewModel.Wallpapers.Count > 0 && ViewModel.Wallpapers.Count < ViewModel.LibraryCount
+            };
+            var options = new StackPanel { Spacing = 8 };
+            options.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("向 Steam 查询工坊项目的上传者和标签。分类规则和喜好留在本机。"),
+                TextWrapping = TextWrapping.Wrap
+            });
+            options.Children.Add(currentResults);
+            options.Children.Add(direct);
+            var route = new ContentDialog
+            {
+                Title = UiText.Get("补全工坊作者"), XamlRoot = XamlRoot, Content = options,
+                PrimaryButtonText = UiText.Get("开始查询"), CloseButtonText = UiText.Get("取消")
+            };
+            FitBatchDialog(route);
+            if (await route.ShowAsync() != ContentDialogResult.Primary) return;
+            directSelected = direct.IsChecked == true;
+            currentResultsSelected = currentResults.IsChecked == true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Text = UiText.Get("向 Steam 查询工坊项目的上传者和标签。分类规则和喜好留在本机。"),
-            TextWrapping = TextWrapping.Wrap
-        });
-        options.Children.Add(currentResults);
-        options.Children.Add(direct);
-        var route = new ContentDialog
-        {
-            Title = UiText.Get("补全工坊作者"), XamlRoot = XamlRoot, Content = options,
-            PrimaryButtonText = UiText.Get("开始查询"), CloseButtonText = UiText.Get("取消")
-        };
-        if (await route.ShowAsync() != ContentDialogResult.Primary) return;
+            ShowClassificationNotice(UiText.Get("Steam 查询未完成。已取得的作者仍可筛选，可以稍后重试。"));
+            System.Diagnostics.Debug.WriteLine($"ClassificationAuthors dialog failed: {ex.Message}");
+            return;
+        }
+        finally { _editingClassification = false; }
+
         using var cancellation = new CancellationTokenSource();
         _workshopLookup = cancellation;
         ClassificationAuthorsAction.Text = UiText.Get("停止查询作者");
@@ -1019,15 +1130,14 @@ public sealed partial class MainPage
         {
             var (known, named) = await ViewModel.RefreshWorkshopAuthorsAsync(
                 new Progress<string>(message => ShowClassificationNotice(message)), cancellation.Token,
-                direct.IsChecked == true, currentResults.IsChecked == true);
+                directSelected, currentResultsSelected);
             ShowClassificationNotice(UiText.Format($"识别到 {known:N0} 张的工坊作者，其中 {named:N0} 张显示作者名称。"));
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             ShowClassificationNotice(UiText.Get("已停止查询。完成的部分已保存。"));
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or KeyNotFoundException
-            or InvalidOperationException || IsClassificationError(ex))
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ShowClassificationNotice(UiText.Get("Steam 查询未完成。已取得的作者仍可筛选，可以稍后重试。"));
         }
@@ -1118,6 +1228,10 @@ public sealed partial class MainPage
                 UpdateUI();
                 ShowToastNotification(UiText.Get("分类已重命名"), UiText.Format($"{shortName} → {savedName}"));
             }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowClassificationNotice(UiText.Format($"重命名分类失败。{ex.Message}"));
         }
         finally { _editingClassification = false; }
     }
@@ -1223,6 +1337,10 @@ public sealed partial class MainPage
                 UpdateUI();
                 ShowToastNotification(UiText.Get("分类已合并"), UiText.Format($"{folder.Name} → {mergedInto.Name}"));
             }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowClassificationNotice(UiText.Format($"合并分类失败。{ex.Message}"));
         }
         finally { _editingClassification = false; }
     }

@@ -70,7 +70,14 @@ public sealed partial class MainPage
             IsEnabled = ViewModel.CanEditWallpaperTags
         };
         ToolTipService.SetToolTip(addTags, UiText.Get("给选中的壁纸加上同一组标签。"));
-        addTags.Click += async (_, _) => await RunBatchAddTagsAsync(selected);
+        addTags.Click += async (_, _) =>
+        {
+            try { await RunBatchAddTagsAsync(selected); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                ShowToastNotification(UiText.Get("批量补标签失败"), ex.Message);
+            }
+        };
         menu.Items.Add(addTags);
 
         var removeTags = new MenuFlyoutItem
@@ -80,7 +87,14 @@ public sealed partial class MainPage
             IsEnabled = ViewModel.CanEditWallpaperTags
         };
         ToolTipService.SetToolTip(removeTags, UiText.Get("从选中的壁纸中批量移除指定标签。"));
-        removeTags.Click += async (_, _) => await RunBatchRemoveTagsAsync(selected);
+        removeTags.Click += async (_, _) =>
+        {
+            try { await RunBatchRemoveTagsAsync(selected); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                ShowToastNotification(UiText.Get("批量移除标签失败"), ex.Message);
+            }
+        };
         menu.Items.Add(removeTags);
 
         int overrideCount = selected.Count(ViewModel.HasWallpaperTagOverrides);
@@ -118,7 +132,14 @@ public sealed partial class MainPage
             Icon = new SymbolIcon(Symbol.Delete)
         };
         ToolTipService.SetToolTip(clearCache, UiText.Get("清理所选壁纸的主题跟随缓存，默认保留手动取景与配色设置。"));
-        clearCache.Click += async (_, _) => await ClearSelectedThemeCacheAsync(selected);
+        clearCache.Click += async (_, _) =>
+        {
+            try { await ClearSelectedThemeCacheAsync(selected); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                ShowToastNotification(UiText.Get("错误"), ex.Message);
+            }
+        };
         menu.Items.Add(clearCache);
 
         menu.ShowAt(anchor);
@@ -138,6 +159,11 @@ public sealed partial class MainPage
                 UpdateUI();
                 ShowToastNotification(UiText.Get("已补标签"), UiText.Format($"已为 {editor.AddedToCount:N0} 张壁纸添加标签（Ctrl+Z 可撤销）。"));
             }
+        }
+        catch (Exception error) when (IsBatchError(error))
+        {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            ShowToastNotification(UiText.Get("批量补标签失败"), error.Message);
         }
         finally { _batchOperationRunning = false; }
     }
@@ -257,14 +283,14 @@ public sealed partial class MainPage
                 var rootItem = new MenuFlyoutItem { Text = root.Name };
                 Guid targetId = root.Id;
                 string targetName = root.Name;
-                rootItem.Click += (_, _) => AddWallpapersToSetFolder(store, targetId, targetName, selected);
+                rootItem.Click += (_, _) => AddWallpapersToSetFolder(targetId, targetName, selected);
                 items.Add(rootItem);
                 foreach (var child in store.Children(root.Id).OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
                 {
                     var childItem = new MenuFlyoutItem { Text = $"  └ {child.Name}" };
                     Guid childId = child.Id;
                     string childName = $"{root.Name} / {child.Name}";
-                    childItem.Click += (_, _) => AddWallpapersToSetFolder(store, childId, childName, selected);
+                    childItem.Click += (_, _) => AddWallpapersToSetFolder(childId, childName, selected);
                     items.Add(childItem);
                 }
             }
@@ -272,16 +298,19 @@ public sealed partial class MainPage
             var createSet = new MenuFlyoutItem { Text = UiText.Get("新建壁纸集…") };
             createSet.Click += async (_, _) =>
             {
-                var dlg = new InputDialog { TitleText = UiText.Get("新建壁纸集"), RequireNonEmpty = true };
-                if (!await dlg.ShowCenteredAsync()) return;
-                string name = dlg.Input?.Trim() ?? "";
-                if (name.Length == 0) return;
+                if (_batchOperationRunning || XamlRoot is null) return;
                 try
                 {
-                    Guid newId = store.CreateFolder(null, name);
-                    AddWallpapersToSetFolder(store, newId, name, selected);
+                    var dlg = new InputDialog { TitleText = UiText.Get("新建壁纸集"), RequireNonEmpty = true };
+                    if (!await dlg.ShowCenteredAsync()) return;
+                    string name = dlg.Input?.Trim() ?? "";
+                    if (name.Length == 0) return;
+                    var freshStore = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
+                    freshStore.Load();
+                    Guid newId = freshStore.CreateFolder(null, name);
+                    AddWallpapersToSetFolder(newId, name, selected, freshStore);
                 }
-                catch (Exception ex) when (IsBatchError(ex))
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     ShowToastNotification(UiText.Get("加入壁纸集失败"), ex.Message);
                 }
@@ -294,10 +323,16 @@ public sealed partial class MainPage
         }
     }
 
-    private void AddWallpapersToSetFolder(WallpaperSetStore store, Guid folderId, string folderName, WallpaperInfo[] selected)
+    private void AddWallpapersToSetFolder(Guid folderId, string folderName, WallpaperInfo[] selected, WallpaperSetStore? loadedStore = null)
     {
         try
         {
+            var store = loadedStore;
+            if (store is null)
+            {
+                store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
+                store.Load();
+            }
             var setItems = selected
                 .Select(w => (Key: ClassificationFolderCover.IdentityOf(w), Title: w.DisplayName))
                 .Where(x => !string.IsNullOrWhiteSpace(x.Key))
@@ -354,14 +389,28 @@ public sealed partial class MainPage
                     Text = playlist.CloudManaged ? UiText.Format($"{playlist.Name}（Steam 云同步）") : playlist.Name,
                     IsEnabled = !playlist.CloudManaged
                 };
-                target.Click += async (_, _) => await AddToEnginePlaylistAsync(store, playlist.Name, false, selection);
+                target.Click += async (_, _) =>
+                {
+                    try { await AddToEnginePlaylistAsync(store, playlist.Name, false, selection); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        ShowToastNotification(UiText.Get("Wallpaper Engine 列表保存失败"), ex.Message);
+                    }
+                };
                 engineMenu.Items.Add(target);
             }
             var create = new MenuFlyoutItem { Text = UiText.Get("新建本机播放列表…") };
             create.Click += async (_, _) =>
             {
-                string? name = await AskPlaylistNameAsync();
-                if (name is not null) await AddToEnginePlaylistAsync(store, name, true, selection);
+                try
+                {
+                    string? name = await AskPlaylistNameAsync();
+                    if (name is not null) await AddToEnginePlaylistAsync(store, name, true, selection);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    ShowToastNotification(UiText.Get("Wallpaper Engine 列表保存失败"), ex.Message);
+                }
             };
             if (engineMenu.Items.Count > 0) engineMenu.Items.Add(new MenuFlyoutSeparator());
             engineMenu.Items.Add(create);
@@ -382,8 +431,15 @@ public sealed partial class MainPage
         var createDock = new MenuFlyoutItem { Text = UiText.Get("新建播放列表…") };
         createDock.Click += async (_, _) =>
         {
-            string? name = await AskPlaylistNameAsync();
-            if (name is not null) AddToDockPlaylist(name, true, selection);
+            try
+            {
+                string? name = await AskPlaylistNameAsync();
+                if (name is not null) AddToDockPlaylist(name, true, selection);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                ShowToastNotification(UiText.Get("播放列表保存失败"), ex.Message);
+            }
         };
         if (dockMenu.Items.Count > 0) dockMenu.Items.Add(new MenuFlyoutSeparator());
         dockMenu.Items.Add(createDock);
@@ -392,6 +448,7 @@ public sealed partial class MainPage
 
     private async Task<string?> AskPlaylistNameAsync()
     {
+        if (XamlRoot is null) return null;
         var dialog = new InputDialog { TitleText = UiText.Get("新建播放列表"), RequireNonEmpty = true };
         return await dialog.ShowCenteredAsync() ? dialog.Input?.Trim() : null;
     }
@@ -412,10 +469,12 @@ public sealed partial class MainPage
     private async Task AddToEnginePlaylistAsync(WallpaperEnginePlaylists store, string name, bool create, PlaylistSelection selection)
     {
         if (_batchOperationRunning) return;
+        bool engineRunning = store.IsRunning();
+        if (engineRunning && XamlRoot is null) return;
         _batchOperationRunning = true;
         try
         {
-            var result = await (store.IsRunning()
+            var result = await (engineRunning
                 ? ShowBatchProgressAsync(UiText.Get("加入 Wallpaper Engine 播放列表"),
                     UiText.Format($"请从系统托盘退出 Wallpaper Engine。退出后会将可用壁纸加入「{name}」。"),
                     (_, cancellation) => Task.Run(async () =>
@@ -442,8 +501,14 @@ public sealed partial class MainPage
         ShowToastNotification(UiText.Get("播放列表"), string.Concat(message));
     }
 
-    private async void BatchUnsubscribeButton_Click(object sender, RoutedEventArgs e) =>
-        await UnsubscribeWallpapersAsync(ResolveSelectedBatchWallpapers());
+    private async void BatchUnsubscribeButton_Click(object sender, RoutedEventArgs e)
+    {
+        try { await UnsubscribeWallpapersAsync(ResolveSelectedBatchWallpapers()); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowToastNotification(UiText.Get("取消订阅未完成"), WorkshopErrorMessage(ex));
+        }
+    }
 
     private MenuFlyoutItem? CreateUnsubscribeAction(WallpaperInfo wallpaper)
     {
@@ -456,7 +521,14 @@ public sealed partial class MainPage
             IsEnabled = !_batchOperationRunning
         };
         ToolTipService.SetToolTip(action, UiText.Get("确认后从当前 Steam 账号取消这张壁纸的工坊订阅。"));
-        action.Click += async (_, _) => await UnsubscribeWallpapersAsync([wallpaper]);
+        action.Click += async (_, _) =>
+        {
+            try { await UnsubscribeWallpapersAsync([wallpaper]); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                ShowToastNotification(UiText.Get("取消订阅未完成"), WorkshopErrorMessage(ex));
+            }
+        };
         return action;
     }
 
@@ -511,6 +583,9 @@ public sealed partial class MainPage
     private async Task<T> ShowBatchProgressAsync<T>(string title, string message,
         Func<IProgress<string>, CancellationToken, Task<T>> operation)
     {
+        if (XamlRoot is null)
+            return await operation(new Progress<string>(_ => { }), CancellationToken.None);
+
         using var cancellation = new CancellationTokenSource();
         var text = BatchDialogText(message);
         var dialog = new ContentDialog
@@ -526,7 +601,16 @@ public sealed partial class MainPage
             cancellation.Cancel();
             text.Text = UiText.Get("正在结束当前操作…");
         };
-        var showing = dialog.ShowAsync();
+        Windows.Foundation.IAsyncOperation<ContentDialogResult>? showing = null;
+        try
+        {
+            showing = dialog.ShowAsync();
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // Another ContentDialog is already open; run the operation without crashing.
+            showing = null;
+        }
         var progress = new Progress<string>(status =>
         {
             if (!cancellation.IsCancellationRequested && !finished) text.Text = status;
@@ -535,8 +619,13 @@ public sealed partial class MainPage
         finally
         {
             finished = true;
-            dialog.Hide();
-            await showing;
+            if (showing is not null)
+            {
+                try { dialog.Hide(); }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException) { }
+                try { await showing; }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or OperationCanceledException) { }
+            }
         }
     }
 
@@ -548,7 +637,7 @@ public sealed partial class MainPage
     private void FitBatchDialog(ContentDialog dialog)
     {
         dialog.RequestedTheme = ThemeService.Active.Mode;
-        if (XamlRoot.Size.Width >= 360) return;
+        if (XamlRoot is null || XamlRoot.Size.Width >= 360) return;
         dialog.Resources["ContentDialogMinWidth"] = Math.Max(210, XamlRoot.Size.Width - 12);
         dialog.Resources["ContentDialogPadding"] = new Thickness(12);
     }
@@ -559,5 +648,5 @@ public sealed partial class MainPage
 
     private static bool IsBatchError(Exception error) => error is IOException or UnauthorizedAccessException or TimeoutException
         or InvalidOperationException or InvalidDataException or JsonException or DllNotFoundException or EntryPointNotFoundException
-        or BadImageFormatException or System.ComponentModel.Win32Exception;
+        or BadImageFormatException or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException;
 }

@@ -288,6 +288,8 @@
                                                 <MenuFlyoutItem Text="{StaticResource Text_ImportClassificationRules}" Click="ClassificationImport_Click" />
                                                 <MenuFlyoutItem Text="{StaticResource Text_PasteAndMergeAIRules}" Click="ClassificationPasteMerge_Click" />
                                                 <MenuFlyoutItem Text="{StaticResource Text_ExportAIClassificationData}" Click="ClassificationExport_Click" />
+                                                <MenuFlyoutItem Text="{StaticResource Text_RollbackSnapshots}" Click="RollbackSnapshots_Click" />
+                                                <MenuFlyoutSeparator />
                                                 <MenuFlyoutItem Text="{StaticResource Text_OpenAIClassificationTutorial}" Click="ClassificationOpenTutorial_Click" />
                                                 <MenuFlyoutItem Text="{StaticResource Text_AIProtocol}" Click="ClassificationProtocol_Click" />
                                             </MenuFlyoutSubItem>
