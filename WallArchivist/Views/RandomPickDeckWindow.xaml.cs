@@ -1678,6 +1678,9 @@ public sealed partial class RandomPickDeckWindow : Window
         _poolSearchOwnRow = null;
         _poolCatalog = null;
         _setMembersById = null;
+        try { SystemBackdrop = null; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        _backdrop = null;
     }
 
     #endregion

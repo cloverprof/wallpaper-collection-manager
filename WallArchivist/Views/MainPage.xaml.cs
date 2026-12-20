@@ -95,6 +95,7 @@ namespace WallArchivist.Views
             _searchDebounceTimer?.Stop();
             _coverTimer.Stop();
             ReleaseHeaderCollapse();
+            DisposeMainTourOnUnload();
             ReleaseWallpaperConfigHooks();
             ReleaseUiSoundHooks();
             ReleaseRandomDeckHooks();
@@ -861,7 +862,7 @@ namespace WallArchivist.Views
             try { recognizer.Dispose(); } catch { }
         }
 
-        private void ShowToastNotification(string title, string message, bool showSpeechLinks = false)
+        internal void ShowToastNotification(string title, string message, bool showSpeechLinks = false)
         {
             DispatcherQueue.TryEnqueue(() =>
             {
@@ -1105,10 +1106,12 @@ namespace WallArchivist.Views
 
         private void UpdateAfterWindowModeChange(object? sender, EventArgs args)
         {
+            DismissActiveTour();
             ConfigureCaption();
             ResetHeaderCollapse(refreshLayout: false);
             UpdateRail(MainGrid.ActualWidth);
             UpdateWindowModeButton();
+            HandleWallpaperConfigAfterWindowModeChange();
             PaintWindow(ThemeService.Active);
             ThemeService.Active.UpdateCaption();
             if (_modeChangeAnchor is not null) WallpaperList.LayoutUpdated += RestoreGalleryPosition;
@@ -1563,7 +1566,7 @@ namespace WallArchivist.Views
                     DefaultButton = ContentDialogButton.Close
                 };
                 FitBatchDialog(confirm);
-                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+                if (await TryShowContentDialogAsync(confirm) != ContentDialogResult.Primary) return;
 
                 WallpaperList.SelectedItems.Clear();
                 int count = ViewModel.RemoveWallpapers(selected, temporaryHide: true);
@@ -1608,14 +1611,14 @@ namespace WallArchivist.Views
                 FitBatchDialog(dialog);
 
                 // 显示对话框
-                await dialog.ShowAsync();
+                if (await TryShowContentDialogAsync(dialog) is null) return;
                 if (dialog.OpenEnginePlaylists && XamlRoot is not null)
                 {
                     var store = new WallpaperEnginePlaylists(WallpaperEngineExecutable());
                     var engineEditor = new EnginePlaylistEditorDialog(store, ViewModel.WallpaperSetLibrary) { XamlRoot = XamlRoot };
                     FitBatchDialog(engineEditor);
                     engineEditor.FitEntries(XamlRoot.Size.Height);
-                    await engineEditor.ShowAsync();
+                    await TryShowContentDialogAsync(engineEditor);
                 }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)

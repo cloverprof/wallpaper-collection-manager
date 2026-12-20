@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Xml;
+using WallArchivist.Services;
 
 namespace WallArchivist.Classification;
 
@@ -71,7 +72,7 @@ internal static class SteamWorkshopCatalog
             }
             checkpoint(cache);
             checkedCount += batch.Length;
-            progress?.Report($"查询工坊项目 {checkedCount:N0}/{stale.Length:N0}");
+            progress?.Report(UiText.Format($"查询工坊项目 {checkedCount:N0}/{stale.Length:N0}"));
             await Task.Delay(100, cancellationToken).ConfigureAwait(false);
         }
 
@@ -132,7 +133,7 @@ internal static class SteamWorkshopCatalog
                     done = ++profileCount;
                     if (done % 24 == 0) checkpoint(cache);
                 }
-                progress?.Report($"读取作者名称 {done:N0}/{authors.Length:N0}");
+                progress?.Report(UiText.Format($"读取作者名称 {done:N0}/{authors.Length:N0}"));
             }
             finally { gate.Release(); }
         }).ToArray();

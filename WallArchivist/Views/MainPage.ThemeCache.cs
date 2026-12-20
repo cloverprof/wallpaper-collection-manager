@@ -29,16 +29,29 @@ public sealed partial class MainPage
             IsEnabled = !_batchOperationRunning
         };
         ToolTipService.SetToolTip(item, UiText.Get("清理这张壁纸的主题跟随缓存，默认保留手动取景与配色设置。"));
-        item.Click += async (_, _) => await ClearSelectedThemeCacheAsync([wallpaper]);
+        item.Click += async (_, _) =>
+        {
+            try { await ClearSelectedThemeCacheAsync([wallpaper]); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"ClearSelectedThemeCacheAsync menu error: {ex.Message}");
+            }
+        };
         return item;
     }
 
-    private async void BatchClearThemeCacheButton_Click(object sender, RoutedEventArgs e) =>
-        await ClearSelectedThemeCacheAsync(ResolveSelectedBatchWallpapers());
+    private async void BatchClearThemeCacheButton_Click(object sender, RoutedEventArgs e)
+    {
+        try { await ClearSelectedThemeCacheAsync(ResolveSelectedBatchWallpapers()); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"BatchClearThemeCacheButton_Click error: {ex.Message}");
+        }
+    }
 
     private async Task ClearSelectedThemeCacheAsync(WallpaperInfo[] selected)
     {
-        if (_batchOperationRunning || XamlRoot is null || selected.Length == 0) return;
+        if (_batchOperationRunning || IsContentDialogOpen || XamlRoot is null || selected.Length == 0) return;
 
         var keys = selected
             .Select(WallpaperThemeKey.FromWallpaper)
@@ -102,7 +115,7 @@ public sealed partial class MainPage
                 resetOverridesCheck.Unchecked += (_, _) => SyncPrimary();
             }
 
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (await TryShowContentDialogAsync(dialog) != ContentDialogResult.Primary) return;
 
             var (removedCache, freedBytes) = ThemeCache.RemoveMany(keys);
             int removedOverrides = resetOverridesCheck?.IsChecked == true
@@ -157,12 +170,18 @@ public sealed partial class MainPage
         UpdateUI(resetScroll: true);
     }
 
-    private async void ThemeCacheManager_Click(object sender, RoutedEventArgs e) =>
-        await ShowThemeCacheManagerDialogAsync();
+    private async void ThemeCacheManager_Click(object sender, RoutedEventArgs e)
+    {
+        try { await ShowThemeCacheManagerDialogAsync(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ThemeCacheManager_Click error: {ex.Message}");
+        }
+    }
 
     private async Task ShowThemeCacheManagerDialogAsync()
     {
-        if (_themeCacheDialogOpen || _batchOperationRunning || _editingAppearance || XamlRoot is not { } root)
+        if (_themeCacheDialogOpen || _batchOperationRunning || _editingAppearance || IsContentDialogOpen || XamlRoot is not { } root)
             return;
 
         _themeCacheDialogOpen = true;
@@ -516,11 +535,7 @@ public sealed partial class MainPage
             };
 
             RefreshView();
-            try { await dialog.ShowAsync(); }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException)
-            {
-                System.Diagnostics.Debug.WriteLine($"ThemeCacheManager dialog skipped: {ex.Message}");
-            }
+            await TryShowContentDialogAsync(dialog);
         }
         finally
         {

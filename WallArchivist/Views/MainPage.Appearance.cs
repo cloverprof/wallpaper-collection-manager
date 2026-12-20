@@ -12,17 +12,25 @@ public sealed partial class MainPage
 {
     private bool _editingAppearance;
 
-    private async void AppearanceButton_Click(object sender, RoutedEventArgs e) => await EditAppearanceAsync();
+    private async void AppearanceButton_Click(object sender, RoutedEventArgs e)
+    {
+        try { await EditAppearanceAsync(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"AppearanceButton_Click error: {ex.Message}");
+        }
+    }
 
     private async Task EditAppearanceAsync(WallpaperInfo? initialImage = null, bool showIcon = false, bool openCropper = false)
     {
-        if (_editingAppearance || XamlRoot is null) return;
+        if (_editingAppearance || IsContentDialogOpen || XamlRoot is null) return;
         CloseNavigation();
         _editingAppearance = true;
         var themes = ThemeService.Active;
         var original = themes.Current;
         bool saved = false, themeEdited = false;
         bool openCacheManager = false, filterCached = false;
+        AppearanceEditor? form = null;
         try
         {
             double targetWidth = UiText.IsEnglish ? 468 : 426;
@@ -35,15 +43,22 @@ public sealed partial class MainPage
                 PrimaryButtonText = UiText.Get("保存"), CloseButtonText = UiText.Get("取消"), DefaultButton = ContentDialogButton.Primary
             };
             dialog.Resources["ContentDialogMaxWidth"] = Math.Max(548, contentWidth + 84);
-            var form = new AppearanceEditor(column, dialog, themes, narrow);
+            form = new AppearanceEditor(column, dialog, themes, narrow);
             form.Build();
             form.BuildPersonal(this);
             if (initialImage is not null || openCropper) dialog.Opened += async (_, _) =>
             {
-                if (initialImage is not null) await form.LoadImageAsync(initialImage);
-                // Right-click "Crop as app theme…" jumps straight into the large visual cropper.
-                if (openCropper && (initialImage is null || ReferenceEquals(form.ChosenWallpaper, initialImage)))
-                    await form.OpenCropperAsync();
+                try
+                {
+                    if (initialImage is not null) await form.LoadImageAsync(initialImage);
+                    // Right-click "Crop as app theme…" jumps straight into the large visual cropper.
+                    if (openCropper && (initialImage is null || ReferenceEquals(form.ChosenWallpaper, initialImage)))
+                        await form.OpenCropperAsync();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Appearance dialog opened action failed: {ex.Message}");
+                }
             };
             var error = new TextBlock { Foreground = ThemeService.Brush("ErrorBrush"), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
             dialog.Content = form.Sections(Math.Max(146, XamlRoot.Size.Height - 282), error, showIcon);
@@ -197,12 +212,14 @@ public sealed partial class MainPage
                 finally { form.SetSaving(false); }
             }
             dialog.Closed += (_, _) => form.ReleasePreviews();
-            await dialog.ShowAsync();
+            await TryShowContentDialogAsync(dialog);
             openCacheManager = form.OpenCacheManagerAfterClose;
             filterCached = form.FilterCachedAfterClose;
         }
         finally
         {
+            form?.DetachGlassSubscription();
+            form?.ReleasePreviews();
             _editingAppearance = false;
             themes.Draft = null;
             if (!saved)
@@ -225,6 +242,8 @@ public sealed partial class MainPage
     {
         private readonly StackPanel _performance = new() { Spacing = 10, Margin = new Thickness(0, 0, 12, 0), Visibility = Visibility.Collapsed };
         private readonly ScrollViewer _viewport = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+
+        internal void DetachGlassSubscription() => themes.Glass.Changed -= SyncGlassMessage;
 
         internal FrameworkElement Sections(double height, TextBlock error, bool showIcon)
         {

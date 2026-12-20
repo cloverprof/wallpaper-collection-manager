@@ -99,10 +99,13 @@ public sealed partial class MainPage
 
     private async Task OpenWallpaperReviewAsync(WallpaperInfo wallpaper)
     {
-        if (_editingClassification || !ViewModel.CanReviewClassification || XamlRoot is not { } root) return;
+        if (_editingClassification || IsContentDialogOpen || !ViewModel.CanReviewClassification || XamlRoot is not { } root) return;
         if (ViewModel.ReviewRevisionOf(wallpaper) is not { } revision) return;
         _editingClassification = true;
-        try { await new ClassificationTagEditor(ViewModel, wallpaper, root, revision).ShowAsync(); }
+        try
+        {
+            await TryRunContentDialogScopeAsync(() => new ClassificationTagEditor(ViewModel, wallpaper, root, revision).ShowAsync());
+        }
         finally
         {
             _editingClassification = false;
@@ -112,31 +115,31 @@ public sealed partial class MainPage
 
     private async void ConfirmAllVisiblePendingButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_editingClassification || _batchOperationRunning || !ViewModel.CanReviewClassification || XamlRoot is null) return;
+        if (_editingClassification || _batchOperationRunning || IsContentDialogOpen || !ViewModel.CanReviewClassification || XamlRoot is null) return;
         var visible = ViewModel.VisiblePendingReviews();
         if (visible.Count == 0) return;
 
-        if (visible.Count > 1)
-        {
-            var dialog = new ContentDialog
-            {
-                XamlRoot = XamlRoot,
-                Title = UiText.Get("确认批量通过"),
-                Content = new TextBlock
-                {
-                    Text = UiText.Format($"确定按当前标签结果批量确认这 {visible.Count:N0} 张待确认壁纸吗？"),
-                    TextWrapping = TextWrapping.Wrap
-                },
-                PrimaryButtonText = UiText.Get("确定"),
-                CloseButtonText = UiText.Get("取消"),
-                DefaultButton = ContentDialogButton.Primary
-            };
-            FitBatchDialog(dialog);
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        }
-
         try
         {
+            if (visible.Count > 1)
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = XamlRoot,
+                    Title = UiText.Get("确认批量通过"),
+                    Content = new TextBlock
+                    {
+                        Text = UiText.Format($"确定按当前标签结果批量确认这 {visible.Count:N0} 张待确认壁纸吗？"),
+                        TextWrapping = TextWrapping.Wrap
+                    },
+                    PrimaryButtonText = UiText.Get("确定"),
+                    CloseButtonText = UiText.Get("取消"),
+                    DefaultButton = ContentDialogButton.Primary
+                };
+                FitBatchDialog(dialog);
+                if (await TryShowContentDialogAsync(dialog) != ContentDialogResult.Primary) return;
+            }
+
             int confirmed = ViewModel.ConfirmPendingReviewsBatch(visible);
             if (confirmed > 0)
             {
@@ -147,6 +150,10 @@ public sealed partial class MainPage
         catch (Exception error) when (IsClassificationError(error) || error is InvalidOperationException)
         {
             ShowToastNotification(UiText.Get("确认批量通过"), error.Message);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ConfirmAllVisiblePendingButton_Click error: {ex.Message}");
         }
     }
 

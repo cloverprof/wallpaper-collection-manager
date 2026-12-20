@@ -152,7 +152,7 @@ internal interface IWorkshopSearchGateway
             foreach (string q in terms.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 token.ThrowIfCancellationRequested();
-                prog?.Report($"正在搜索：{q}");
+                prog?.Report(UiText.Format($"正在搜索：{q}"));
                 var page = await self.SearchAsync(q, s, tag, rf, 1, token);
                 map[q] = page.Items.Take(limit).ToArray();
             }
@@ -487,7 +487,7 @@ internal sealed class ScreenshotImportCoordinator
 
         if (uncachedTerms.Count > 1)
         {
-            progress?.Report($"正在批量向 Steam 查询 {uncachedTerms.Count} 个不重复标题…");
+            progress?.Report(UiText.Format($"正在批量向 Steam 查询 {uncachedTerms.Count} 个不重复标题…"));
             var batchMap = await _gateway.BatchSearchGroupedAsync(
                 uncachedTerms, fetchLimit, sort, requiredTypeTag, ratingFilter, progress, ct);
             foreach (var (term, items) in batchMap)
@@ -504,7 +504,7 @@ internal sealed class ScreenshotImportCoordinator
             ct.ThrowIfCancellationRequested();
             var card = activeTargets[i];
             int step = i + 1;
-            progress?.Report($"正在比对封面与排序 {step} / {total}…");
+            progress?.Report(UiText.Format($"正在比对封面与排序 {step} / {total}…"));
             await SearchSingleCardAsync(card, sort, requiredTypeTag, ratingFilter, maxCandidatesPerCard, ct);
             onCardUpdated?.Invoke(card);
         }
@@ -601,8 +601,8 @@ internal sealed class ScreenshotImportCoordinator
                 card.TopConfidence = ScreenshotMatchConfidence.None;
                 card.EffectiveQueryUsed = usedQuery ?? manualQuery;
                 card.ReviewNote = string.IsNullOrWhiteSpace(manualQuery) && idCandidates.Length == 0
-                    ? "未识别到标题或工坊 ID，可手动输入关键词后点“重搜”或对比本地库预览"
-                    : "工坊未返回匹配结果，可精简或修改搜索词后点击“重搜”";
+                    ? UiText.Get("未识别到标题或工坊 ID，可手动输入关键词后点“重搜”或对比本地库预览")
+                    : UiText.Get("工坊未返回匹配结果，可精简或修改搜索词后点击“重搜”");
                 card.SearchState = ScreenshotCardSearchState.Completed;
                 return;
             }
@@ -914,7 +914,7 @@ internal sealed class ScreenshotImportCoordinator
     private static string SanitizeErrorMessage(Exception ex)
     {
         string msg = ex.Message;
-        if (string.IsNullOrWhiteSpace(msg)) return "搜索失败，请稍后重试。";
+        if (string.IsNullOrWhiteSpace(msg)) return UiText.Get("搜索失败，请稍后重试。");
         // Keep logs and UI error text concise and free of sensitive local paths or raw dumps
         return msg.Length > 140 ? msg[..137] + "…" : msg;
     }

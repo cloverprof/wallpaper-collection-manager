@@ -75,10 +75,66 @@ public sealed partial class MainPage
         new() { Key = VirtualKey.Number9, Modifiers = VirtualKeyModifiers.Control }
     ];
 
+    private bool _contentDialogOpen;
+
+    internal bool IsContentDialogOpen =>
+        _contentDialogOpen || (XamlRoot is { } root && HasOpenContentDialogPopup(root));
+
+    private static bool HasOpenContentDialogPopup(XamlRoot root) =>
+        VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.IsOpen && p.Child is ContentDialog);
+
+    private bool NoModalPopup() =>
+        !_contentDialogOpen && !_editingAppearance && !_editingSceneryShortcut && !_batchOperationRunning
+        && XamlRoot is { } root && !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not ToolTip);
+
+    internal async Task<ContentDialogResult?> TryShowContentDialogAsync(ContentDialog dialog)
+    {
+        if (XamlRoot is not { } root || _contentDialogOpen || HasOpenContentDialogPopup(root))
+            return null;
+
+        DismissActiveTour();
+        dialog.XamlRoot ??= root;
+        _contentDialogOpen = true;
+        try
+        {
+            return await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ContentDialog skipped: {ex.Message}");
+            return null;
+        }
+        finally
+        {
+            _contentDialogOpen = false;
+        }
+    }
+
+    private async Task<bool> TryRunContentDialogScopeAsync(Func<Task> showAsync)
+    {
+        if (XamlRoot is not { } root || _contentDialogOpen || HasOpenContentDialogPopup(root))
+            return false;
+
+        DismissActiveTour();
+        _contentDialogOpen = true;
+        try
+        {
+            await showAsync();
+            return true;
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ContentDialog scope skipped: {ex.Message}");
+            return false;
+        }
+        finally
+        {
+            _contentDialogOpen = false;
+        }
+    }
+
     private void InitializeBrowsingKeys()
     {
-        bool NoModalPopup() => !_editingAppearance && !_editingSceneryShortcut && !_batchOperationRunning
-            && XamlRoot is { } root && !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not ToolTip);
         bool Available() => NoModalPopup() && WallpaperSetsToggle.IsChecked != true;
 
         void FocusSearch(KeyboardAcceleratorInvokedEventArgs args)
@@ -134,6 +190,12 @@ public sealed partial class MainPage
         _escapeShortcut.Invoked += (_, args) =>
         {
             if (!NoModalPopup()) return;
+            if (_mainTourController?.IsActive == true)
+            {
+                _mainTourController.Skip();
+                args.Handled = true;
+                return;
+            }
             if (Shell.DisplayMode == SplitViewDisplayMode.Overlay && Shell.IsPaneOpen)
             {
                 Shell.IsPaneOpen = false;

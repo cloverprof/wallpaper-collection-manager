@@ -9,28 +9,42 @@ public sealed partial class MainPage
 {
     private async void GalleryNamingButton_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.IsLoading || ViewModel.LibraryCount == 0) return;
-        var library = ViewModel.WallpapersForNaming([]);
-        var scopes = new List<WallpaperNamingScope>
+        try
         {
-            new(UiText.Get("整个壁纸库"), library, UiText.Get("包括当前筛选之外的壁纸。"))
-        };
-        if (_folderPath.Depth > 0)
-            scopes.Add(FolderNamingScope(_folderPath.Filters, UiText.Format($"当前文件夹 · {_folderPath.Folders[^1].Name}")));
-        var filtered = ViewModel.Wallpapers.Where(wallpaper => wallpaper.ProjectJsonPath is { Length: > 0 }).ToArray();
-        if (filtered.Length < library.Count)
-            scopes.Add(new(UiText.Get("当前筛选结果"), filtered));
-        if (_isBatchMode && SelectedGalleryWallpapers().ToArray() is { Length: > 0 } selected)
-            scopes.Add(new(UiText.Get("已选壁纸"), selected));
+            if (ViewModel.IsLoading || ViewModel.LibraryCount == 0) return;
+            var library = ViewModel.WallpapersForNaming([]);
+            var scopes = new List<WallpaperNamingScope>
+            {
+                new(UiText.Get("整个壁纸库"), library, UiText.Get("包括当前筛选之外的壁纸。"))
+            };
+            if (_folderPath.Depth > 0)
+                scopes.Add(FolderNamingScope(_folderPath.Filters, UiText.Format($"当前文件夹 · {_folderPath.Folders[^1].Name}")));
+            var filtered = ViewModel.Wallpapers.Where(wallpaper => wallpaper.ProjectJsonPath is { Length: > 0 }).ToArray();
+            if (filtered.Length < library.Count)
+                scopes.Add(new(UiText.Get("当前筛选结果"), filtered));
+            if (_isBatchMode && SelectedGalleryWallpapers().ToArray() is { Length: > 0 } selected)
+                scopes.Add(new(UiText.Get("已选壁纸"), selected));
 
-        await ShowNamingDialogAsync(UiText.Get("前缀与显示名设置"), scopes, startInBatchTab: false);
+            await ShowNamingDialogAsync(UiText.Get("前缀与显示名设置"), scopes, startInBatchTab: false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"GalleryNamingButton_Click error: {ex.Message}");
+        }
     }
 
     private MenuFlyoutItem CreateFolderNamingAction(FacetKey[] path, string name)
     {
         var item = new MenuFlyoutItem { Text = UiText.Get("批量改显示名…"), Icon = new SymbolIcon(Symbol.Rename) };
         ToolTipService.SetToolTip(item, UiText.Get("按标签为此分类及其子文件夹中的壁纸生成显示名。"));
-        item.Click += async (_, _) => await ShowNamingDialogAsync(UiText.Get("批量改此文件夹的显示名"), [FolderNamingScope(path, name)], startInBatchTab: true);
+        item.Click += async (_, _) =>
+        {
+            try { await ShowNamingDialogAsync(UiText.Get("批量改此文件夹的显示名"), [FolderNamingScope(path, name)], startInBatchTab: true); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Folder naming action error: {ex.Message}");
+            }
+        };
         return item;
     }
 
@@ -41,18 +55,25 @@ public sealed partial class MainPage
     {
         var item = new MenuFlyoutItem { Text = UiText.Get("编辑显示名称…"), Icon = new SymbolIcon(Symbol.Rename) };
         ToolTipService.SetToolTip(item, UiText.Get("更改这张壁纸在 WallArchivist 中显示的名称。"));
-        item.Click += async (_, _) => await EditWallpaperNameAsync(wallpaper);
+        item.Click += async (_, _) =>
+        {
+            try { await EditWallpaperNameAsync(wallpaper); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Wallpaper naming action error: {ex.Message}");
+            }
+        };
         return item;
     }
 
     private async Task ShowNamingDialogAsync(string title, IReadOnlyList<WallpaperNamingScope> scopes, bool startInBatchTab = true)
     {
-        if (XamlRoot is not { } root || ViewModel.IsLoading) return;
+        if (XamlRoot is not { } root || ViewModel.IsLoading || IsContentDialogOpen) return;
         try
         {
             var dialog = new WallpaperNamingDialog(ViewModel, root, title, scopes, startInBatchTab);
             FitBatchDialog(dialog);
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            if (await TryShowContentDialogAsync(dialog) == ContentDialogResult.Primary)
             {
                 if (dialog.SavedPrefixSettings)
                 {
@@ -71,7 +92,7 @@ public sealed partial class MainPage
 
     private async Task EditWallpaperNameAsync(WallpaperInfo wallpaper)
     {
-        if (XamlRoot is not { } root || ViewModel.IsLoading) return;
+        if (XamlRoot is not { } root || ViewModel.IsLoading || IsContentDialogOpen) return;
         var original = new TextBlock
         {
             Text = wallpaper.OriginalDisplayName, TextWrapping = TextWrapping.Wrap, MaxLines = 3,
@@ -140,7 +161,7 @@ public sealed partial class MainPage
 
         try
         {
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            if (await TryShowContentDialogAsync(dialog) == ContentDialogResult.Primary)
                 ShowToastNotification(UiText.Get("显示名称已保存"), wallpaper.DisplayName);
             if (generateName)
                 await ShowNamingDialogAsync(UiText.Get("按标签命名"), [new(wallpaper.DisplayName, [wallpaper])]);

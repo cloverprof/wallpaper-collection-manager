@@ -14,6 +14,7 @@ internal static class TourStateMachineChecks
         TestEmptyAndAllHiddenStepLists(check);
         TestSpotlightGeometryMath(check);
         TestCalloutMetricsAndSmartPlacement(check);
+        TestNarrowShortHighDpiClampResilience(check);
         TestInteractiveTourStatePersistence(check);
     }
 
@@ -242,6 +243,69 @@ internal static class TourStateMachineChecks
             && edgeDock.CardRect.X >= TourSpotlightMath.EdgeMargin - 0.5
             && edgeDock.CardRect.Right <= 310 - TourSpotlightMath.EdgeMargin + 0.5,
             "Ultra-tight 310x260 window degrades cleanly to edge-docked inline-mascot bar");
+    }
+
+    private static void TestNarrowShortHighDpiClampResilience(Action<bool, string> check)
+    {
+        // Regression for P0-2: TryEvaluateSide previously threw ArgumentException in Math.Clamp when:
+        // 1) Right/Left side had hostH < cardH + 2*EdgeMargin + topOverhang (short / High-DPI / compact window)
+        // 2) Bottom/Top side had hostW < cardW + 2*EdgeMargin (narrow transition / Dock resize)
+        var wideMetrics = TourSpotlightMath.ComputeCalloutMetrics(1200, isDockMode: false);
+        var compactMetrics = TourSpotlightMath.ComputeCalloutMetrics(310, isDockMode: false);
+
+        // Case 1: Short window where card fits vertically WITHOUT peeking mascot overhang (200 + 24 <= 230 < 200 + 24 + 22)
+        // Previously crashed in Right/Left TryEvaluateSide with minY=34 > maxY=18!
+        var leftTarget = new TourRect(12, 90, 80, 36);
+        var shortRight = TourSpotlightMath.ComputeCalloutPlacement(
+            leftTarget, cardWidth: 300, cardHeight: 200, hostWidth: 720, hostHeight: 230,
+            metrics: wideMetrics, preferredSide: TourPlacementSide.Right, allowMascot: true);
+        check(shortRight.Side == TourPlacementSide.Right && !shortRight.IsEdgeDocked
+            && shortRight.MascotMode == TourMascotPlacement.InlineHeader
+            && shortRight.CardRect.Y >= TourSpotlightMath.EdgeMargin - 0.5
+            && shortRight.CardRect.Bottom <= 230 - TourSpotlightMath.EdgeMargin + 0.5,
+            "Short window (hostH between cardH+2*margin and cardH+2*margin+topOverhang) falls back to inline mascot without Math.Clamp crash");
+
+        // Case 2: Very short High-DPI window (e.g. 150%-200% scale, hostH=180 < cardH=200 + 2*margin)
+        var veryShort = TourSpotlightMath.ComputeCalloutPlacement(
+            new TourRect(16, 40, 120, 36), cardWidth: 284, cardHeight: 200, hostWidth: 640, hostHeight: 180,
+            metrics: compactMetrics, preferredSide: TourPlacementSide.Right, allowMascot: true);
+        check(veryShort.IsEdgeDocked && double.IsFinite(veryShort.CardRect.X) && double.IsFinite(veryShort.CardRect.Y),
+            "Very short High-DPI window (hostH < cardH) never throws and degrades cleanly to edge-docked placement");
+
+        // Case 3: Ultra-narrow window during resize/transition (hostW=170 < 160 + 2*EdgeMargin=184)
+        var ultraNarrow = TourSpotlightMath.ComputeCalloutPlacement(
+            new TourRect(10, 40, 140, 36), cardWidth: 284, cardHeight: 170, hostWidth: 170, hostHeight: 480,
+            metrics: compactMetrics, preferredSide: TourPlacementSide.Bottom, allowMascot: true);
+        check(ultraNarrow.IsEdgeDocked && double.IsFinite(ultraNarrow.CardRect.X) && double.IsFinite(ultraNarrow.CardRect.Y),
+            "Ultra-narrow window (hostW < minCardW + 2*EdgeMargin) never throws in Bottom/Top Math.Clamp");
+
+        // Case 4: Left-side placement on short window with right-side target clearing caption buttons
+        var rightTarget = new TourRect(560, 80, 90, 36);
+        var shortLeft = TourSpotlightMath.ComputeCalloutPlacement(
+            rightTarget, cardWidth: 300, cardHeight: 190, hostWidth: 720, hostHeight: 220,
+            metrics: wideMetrics, preferredSide: TourPlacementSide.Left, allowMascot: true);
+        check(shortLeft.Side == TourPlacementSide.Left && !shortLeft.IsEdgeDocked
+            && shortLeft.MascotMode == TourMascotPlacement.InlineHeader,
+            "Left-side placement on short window degrades cleanly to inline mascot without throwing");
+
+        // Case 4b: Left-side target near top-right caption buttons on short window degrades to edge-dock without throwing
+        var captionNearTarget = new TourRect(600, 80, 90, 36);
+        var shortLeftCaption = TourSpotlightMath.ComputeCalloutPlacement(
+            captionNearTarget, cardWidth: 300, cardHeight: 190, hostWidth: 720, hostHeight: 220,
+            metrics: wideMetrics, preferredSide: TourPlacementSide.Left, allowMascot: true);
+        check(shortLeftCaption.IsEdgeDocked && double.IsFinite(shortLeftCaption.CardRect.X) && double.IsFinite(shortLeftCaption.CardRect.Y),
+            "Left-side placement colliding with top-right caption buttons on short window degrades cleanly without throwing");
+
+        // Case 5: Extreme / non-finite host and card inputs never throw
+        var extreme = TourSpotlightMath.ComputeCalloutPlacement(
+            new TourRect(10, 10, 40, 20), cardWidth: double.NaN, cardHeight: double.PositiveInfinity,
+            hostWidth: 80, hostHeight: 60, metrics: compactMetrics, preferredSide: TourPlacementSide.Auto);
+        check(double.IsFinite(extreme.CardRect.X) && double.IsFinite(extreme.CardRect.Y)
+            && extreme.CardRect.Width > 0 && extreme.CardRect.Height > 0,
+            "Extreme and non-finite tour placement inputs never throw and return finite geometry");
+
+        var nanCutout = TourSpotlightMath.ComputeCutout(new TourRect(10, 10, 50, 30), double.PositiveInfinity, 400);
+        check(!nanCutout.IsValid, "ComputeCutout rejects infinite host dimensions cleanly");
     }
 
     private static void TestInteractiveTourStatePersistence(Action<bool, string> check)

@@ -216,7 +216,7 @@ public sealed partial class MainPage
 
     private bool HasBlockingHeaderInteraction() =>
         _isListening || _ageRatingFlyoutOpen || _toolbarOverflowFlyoutOpen || _openHeaderFlyouts > 0 || ClassificationKind.IsDropDownOpen
-        || _editingAppearance || _editingSceneryShortcut;
+        || _editingAppearance || _editingSceneryShortcut || _mainTourController?.IsActive == true;
 
     private void ReconcileCollapsedChromeAfterInteraction()
     {

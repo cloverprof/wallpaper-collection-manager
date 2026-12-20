@@ -102,22 +102,23 @@ internal static class TourSpotlightMath
         double padding = DefaultSpotlightPadding,
         double baseCornerRadius = 8.0)
     {
-        if (!targetBounds.IsValid || hostWidth <= 0 || hostHeight <= 0
-            || double.IsNaN(hostWidth) || double.IsNaN(hostHeight))
+        if (!targetBounds.IsValid || !double.IsFinite(hostWidth) || !double.IsFinite(hostHeight)
+            || hostWidth <= 0 || hostHeight <= 0)
             return default;
 
-        double pad = Math.Max(0, padding);
-        double left = Math.Clamp(targetBounds.X - pad, 0, hostWidth);
-        double top = Math.Clamp(targetBounds.Y - pad, 0, hostHeight);
-        double right = Math.Clamp(targetBounds.Right + pad, left, hostWidth);
-        double bottom = Math.Clamp(targetBounds.Bottom + pad, top, hostHeight);
+        double pad = double.IsFinite(padding) ? Math.Max(0, padding) : 0;
+        double left = SafeClamp(targetBounds.X - pad, 0, hostWidth);
+        double top = SafeClamp(targetBounds.Y - pad, 0, hostHeight);
+        double right = SafeClamp(targetBounds.Right + pad, left, hostWidth);
+        double bottom = SafeClamp(targetBounds.Bottom + pad, top, hostHeight);
         double width = right - left;
         double height = bottom - top;
         if (width < 1 || height < 1)
             return default;
 
-        double desiredRadius = Math.Min(Math.Max(0, baseCornerRadius) + pad, MaxSpotlightCornerRadius);
-        double clampedRadius = Math.Clamp(desiredRadius, 0, Math.Min(width, height) * 0.5);
+        double safeBaseRadius = double.IsFinite(baseCornerRadius) ? Math.Max(0, baseCornerRadius) : 0;
+        double desiredRadius = Math.Min(safeBaseRadius + pad, MaxSpotlightCornerRadius);
+        double clampedRadius = SafeClamp(desiredRadius, 0, Math.Min(width, height) * 0.5);
         return new TourSpotlightCutout(new TourRect(left, top, width, height), clampedRadius);
     }
 
@@ -222,9 +223,16 @@ internal static class TourSpotlightMath
         double captionTopClearance = 40.0,
         bool allowMascot = true)
     {
-        double w = Math.Clamp(cardWidth, 160, Math.Max(160, hostWidth - EdgeMargin * 2));
-        double h = Math.Max(80, cardHeight);
-        double topOverhang = allowMascot ? metrics.MascotTopOverhang : 0;
+        double safeHostW = double.IsFinite(hostWidth) && hostWidth > 0 ? hostWidth : 900;
+        double safeHostH = double.IsFinite(hostHeight) && hostHeight > 0 ? hostHeight : 600;
+        double safeCardW = double.IsFinite(cardWidth) && cardWidth > 0 ? cardWidth : 284;
+        double safeCardH = double.IsFinite(cardHeight) && cardHeight > 0 ? cardHeight : 160;
+        double safeCaption = double.IsFinite(captionTopClearance) ? Math.Max(0, captionTopClearance) : 40.0;
+
+        double maxCardW = Math.Max(160, safeHostW - EdgeMargin * 2);
+        double w = SafeClamp(safeCardW, 160, maxCardW);
+        double h = Math.Max(80, safeCardH);
+        double topOverhang = allowMascot && double.IsFinite(metrics.MascotTopOverhang) ? Math.Max(0, metrics.MascotTopOverhang) : 0;
 
         TourPlacementSide[] order = BuildCandidateOrder(preferredSide, previousSide, metrics.PreferVertical);
 
@@ -234,7 +242,7 @@ internal static class TourSpotlightMath
         for (int i = 0; i < order.Length; i++)
         {
             var side = order[i];
-            if (!TryEvaluateSide(side, cutoutRect, w, h, hostWidth, hostHeight, metrics, captionTopClearance, allowMascot, topOverhang,
+            if (!TryEvaluateSide(side, cutoutRect, w, h, safeHostW, safeHostH, metrics, safeCaption, allowMascot, topOverhang,
                     out var candidate, out double freeSpace))
             {
                 continue;
@@ -261,16 +269,16 @@ internal static class TourSpotlightMath
 
         // Edge-dock fallback for tiny/short windows (down to 310 DIP): pick opposite vertical edge so card NEVER covers target.
         double spaceAbove = cutoutRect.Y - EdgeMargin;
-        double spaceBelow = hostHeight - cutoutRect.Bottom - EdgeMargin;
+        double spaceBelow = safeHostH - cutoutRect.Bottom - EdgeMargin;
         bool placeAtBottom = spaceBelow >= spaceAbove;
-        double dockX = Math.Clamp(cutoutRect.CenterX - w * 0.5, EdgeMargin, Math.Max(EdgeMargin, hostWidth - EdgeMargin - w));
+        double dockX = SafeClamp(cutoutRect.CenterX - w * 0.5, EdgeMargin, safeHostW - EdgeMargin - w);
         double dockY = placeAtBottom
-            ? Math.Max(EdgeMargin, hostHeight - EdgeMargin - h)
+            ? Math.Max(EdgeMargin, safeHostH - EdgeMargin - h)
             : EdgeMargin;
 
         // Avoid caption buttons on top-right when edge-docked at top
-        if (!placeAtBottom && dockX + w > hostWidth - CaptionButtonsWidth && dockY < captionTopClearance)
-            dockY = Math.Min(Math.Max(EdgeMargin, captionTopClearance), Math.Max(EdgeMargin, hostHeight - EdgeMargin - h));
+        if (!placeAtBottom && dockX + w > safeHostW - CaptionButtonsWidth && dockY < safeCaption)
+            dockY = Math.Min(Math.Max(EdgeMargin, safeCaption), Math.Max(EdgeMargin, safeHostH - EdgeMargin - h));
 
         var fallbackMascot = allowMascot ? TourMascotPlacement.InlineHeader : TourMascotPlacement.Hidden;
         return new TourCalloutPlacement(
@@ -383,30 +391,40 @@ internal static class TourSpotlightMath
         placement = default;
         freeSpace = 0;
 
+        double maxX = hostW - EdgeMargin - cardW;
+        double maxY = hostH - EdgeMargin - cardH;
+        // If peeking mascot overhang alone makes minY > maxY on a short/High-DPI window, fall back to inline mascot margin.
+        double minYWithMascot = EdgeMargin + topOverhang;
+        double clampMinY = maxY < minYWithMascot && maxY >= EdgeMargin ? EdgeMargin : minYWithMascot;
+
         double x, y;
         switch (side)
         {
             case TourPlacementSide.Bottom:
+                if (maxX < EdgeMargin - 0.5) return false;
                 y = cutout.Bottom + CardToRingGap;
-                x = Math.Clamp(cutout.CenterX - cardW * 0.5, EdgeMargin, hostW - EdgeMargin - cardW);
+                x = SafeClamp(cutout.CenterX - cardW * 0.5, EdgeMargin, maxX);
                 freeSpace = hostH - (y + cardH) - EdgeMargin;
                 break;
 
             case TourPlacementSide.Top:
+                if (maxX < EdgeMargin - 0.5) return false;
                 y = cutout.Y - CardToRingGap - cardH;
-                x = Math.Clamp(cutout.CenterX - cardW * 0.5, EdgeMargin, hostW - EdgeMargin - cardW);
+                x = SafeClamp(cutout.CenterX - cardW * 0.5, EdgeMargin, maxX);
                 freeSpace = (y - topOverhang) - EdgeMargin;
                 break;
 
             case TourPlacementSide.Right:
+                if (maxY < EdgeMargin - 0.5) return false;
                 x = cutout.Right + CardToRingGap;
-                y = Math.Clamp(cutout.CenterY - cardH * 0.5, EdgeMargin + topOverhang, hostH - EdgeMargin - cardH);
+                y = SafeClamp(cutout.CenterY - cardH * 0.5, clampMinY, maxY);
                 freeSpace = hostW - (x + cardW) - EdgeMargin;
                 break;
 
             case TourPlacementSide.Left:
+                if (maxY < EdgeMargin - 0.5) return false;
                 x = cutout.X - CardToRingGap - cardW;
-                y = Math.Clamp(cutout.CenterY - cardH * 0.5, EdgeMargin + topOverhang, hostH - EdgeMargin - cardH);
+                y = SafeClamp(cutout.CenterY - cardH * 0.5, clampMinY, maxY);
                 freeSpace = x - EdgeMargin;
                 break;
 
@@ -488,7 +506,7 @@ internal static class TourSpotlightMath
         }
 
         // Verify arrow can still accurately point at target (target center within card span + small tolerance)
-        double arrowOffset = Math.Clamp(rawTargetCenter, minArrowCenter, maxArrowCenter);
+        double arrowOffset = SafeClamp(rawTargetCenter, minArrowCenter, maxArrowCenter);
         double arrowWorldPos = (side is TourPlacementSide.Top or TourPlacementSide.Bottom ? x : y) + arrowOffset;
         double targetStart = side is TourPlacementSide.Top or TourPlacementSide.Bottom ? cutout.X : cutout.Y;
         double targetEnd = side is TourPlacementSide.Top or TourPlacementSide.Bottom ? cutout.Right : cutout.Bottom;
@@ -503,6 +521,14 @@ internal static class TourSpotlightMath
             MascotMode: mascotMode,
             IsEdgeDocked: false);
         return true;
+    }
+
+    private static double SafeClamp(double value, double min, double max)
+    {
+        if (!double.IsFinite(min)) min = 0;
+        if (!double.IsFinite(max) || max < min) return min;
+        if (!double.IsFinite(value)) return min;
+        return Math.Clamp(value, min, max);
     }
 
     private static bool RectsOverlap(TourRect a, TourRect b) =>

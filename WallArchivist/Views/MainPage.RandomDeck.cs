@@ -150,23 +150,53 @@ public sealed partial class MainPage
             return;
         }
 
-        // Fallback: if currently browsing folder cards, show flat wallpapers in this scope once.
-        if (IsShowingClassificationFolders)
+        // Fallback aligned with LocateWallpaperInGallery: clear blocking filters and switch to flat view
+        // so locating works cleanly from subfolders or filtered views without leaving _showFolderWallpapers dirty.
+        if (ViewModel.GeneralSceneryOnly)
+            SetGeneralSceneryOnly(false);
+        if (_showingPendingReviews)
+            SetPendingReviewsVisible(false);
+
+        ViewModel.AgeRatings = WallpaperRatingFilter.All;
+        ViewModel.MissingCharacterOnly = false;
+        ViewModel.UnclassifiedOnly = false;
+        ViewModel.SetWorkshopFavoriteFilter(null);
+        ViewModel.ThemeCachedOnly = false;
+        WorkshopFavoritesToggle.IsChecked = false;
+        ThemeCachedOnlyToggle.IsChecked = false;
+        MissingCharacterToggle.IsChecked = false;
+        UnclassifiedOnlyToggle.IsChecked = false;
+        RefreshAgeRatingFilters();
+
+        SetClassificationPanelOpen(false);
+
+        string searchTerm = !string.IsNullOrWhiteSpace(target.WorkshopId)
+            ? target.WorkshopId
+            : target.DisplayName;
+        _searchDebounceTimer?.Stop();
+        SearchBox.Text = searchTerm;
+        ViewModel.SearchText = searchTerm;
+        UpdateUI(resetScroll: true);
+
+        var revealed = WallpaperList.Items.OfType<WallpaperGalleryEntry>()
+            .FirstOrDefault(item => item.Folder is null
+                && item.Wallpaper?.ProjectJsonPath is { Length: > 0 } path
+                && string.Equals(path, targetPath, StringComparison.OrdinalIgnoreCase));
+        if (revealed is not null)
         {
-            _showFolderWallpapers = true;
-            UpdateUI(resetScroll: false);
-            var revealed = WallpaperList.Items.OfType<WallpaperGalleryEntry>()
-                .FirstOrDefault(item => item.Folder is null
-                    && item.Wallpaper?.ProjectJsonPath is { Length: > 0 } path
-                    && string.Equals(path, targetPath, StringComparison.OrdinalIgnoreCase));
-            if (revealed is not null)
+            ViewModel.SelectedWallpaper = revealed.Wallpaper;
+            WallpaperList.SelectedItem = revealed;
+            WallpaperList.ScrollIntoView(revealed, ScrollIntoViewAlignment.Leading);
+            DispatcherQueue.TryEnqueue(() =>
             {
-                ViewModel.SelectedWallpaper = revealed.Wallpaper;
-                WallpaperList.SelectedItem = revealed;
-                WallpaperList.ScrollIntoView(revealed, ScrollIntoViewAlignment.Leading);
-                ShowToastNotification(UiText.Get("已定位壁纸"), target.DisplayName);
-                return;
-            }
+                if (WallpaperList.Items.Contains(revealed))
+                {
+                    WallpaperList.SelectedItem = revealed;
+                    WallpaperList.ScrollIntoView(revealed, ScrollIntoViewAlignment.Leading);
+                }
+            });
+            ShowToastNotification(UiText.Get("已定位壁纸"), target.DisplayName);
+            return;
         }
 
         ShowToastNotification(UiText.Get("未在当前视图找到"), target.DisplayName);

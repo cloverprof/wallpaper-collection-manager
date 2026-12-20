@@ -224,21 +224,28 @@ namespace WallArchivist.Views
 
         private async void NewPlaylistButton_Click(object sender, RoutedEventArgs e)
         {
-            // 弹出新建播放列表对话框
-            var dlg = new InputDialog { TitleText = UiText.Get("新建播放列表"), Input = string.Empty };
-            dlg.RequireNonEmpty = true;
-
-            // 显示对话框
-            var result = await dlg.ShowCenteredAsync();
-            if (result)
+            try
             {
-                string playlistName = dlg.Input?.Trim() ?? string.Empty;
-                if (!string.IsNullOrWhiteSpace(playlistName) && _viewModel != null)
+                // 弹出新建播放列表对话框
+                var dlg = new InputDialog { TitleText = UiText.Get("新建播放列表"), Input = string.Empty };
+                dlg.RequireNonEmpty = true;
+
+                // 显示对话框
+                var result = await dlg.ShowCenteredAsync();
+                if (result)
                 {
-                    // 添加新播放列表
-                    _viewModel.AddPlaylist(playlistName);
-                    RefreshPlaylistSelector(playlistName);
+                    string playlistName = dlg.Input?.Trim() ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(playlistName) && _viewModel != null)
+                    {
+                        // 添加新播放列表
+                        _viewModel.AddPlaylist(playlistName);
+                        RefreshPlaylistSelector(playlistName);
+                    }
                 }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"NewPlaylistButton_Click failed: {ex.Message}");
             }
         }
 
@@ -255,31 +262,38 @@ namespace WallArchivist.Views
 
         private async void RenamePlaylistButton_Click(object sender, RoutedEventArgs e)
         {
-            // 重命名播放列表
-            if (_viewModel != null && PlaylistComboBox.SelectedItem is string selectedPlaylist)
+            try
             {
-                // 弹出重命名对话框
-                var dlg = new InputDialog { TitleText = UiText.Get("重命名播放列表"), Input = selectedPlaylist };
-                dlg.RequireNonEmpty = true;
-
-                bool ok = await dlg.ShowCenteredAsync();
-                if (ok)
+                // 重命名播放列表
+                if (_viewModel != null && PlaylistComboBox.SelectedItem is string selectedPlaylist)
                 {
-                    string newName = dlg.Input?.Trim() ?? string.Empty;
-                    if (!string.IsNullOrWhiteSpace(newName) && newName != selectedPlaylist)
+                    // 弹出重命名对话框
+                    var dlg = new InputDialog { TitleText = UiText.Get("重命名播放列表"), Input = selectedPlaylist };
+                    dlg.RequireNonEmpty = true;
+
+                    bool ok = await dlg.ShowCenteredAsync();
+                    if (ok)
                     {
-                        // 调用重命名方法
-                        _viewModel.RenamePlaylist(selectedPlaylist, newName);
-                        // 强制更新播放列表选择器
-                        // 先设为 null 再重新设置，确保UI刷新
-                        PlaylistComboBox.ItemsSource = null;
-                        PlaylistComboBox.ItemsSource = _viewModel.Playlists;
-                        PlaylistComboBox.SelectedItem = newName;
-                        _currentPlaylist = newName;
-                        // 重新加载播放列表内容
-                        LoadPlaylistContent(_currentPlaylist);
+                        string newName = dlg.Input?.Trim() ?? string.Empty;
+                        if (!string.IsNullOrWhiteSpace(newName) && newName != selectedPlaylist)
+                        {
+                            // 调用重命名方法
+                            _viewModel.RenamePlaylist(selectedPlaylist, newName);
+                            // 强制更新播放列表选择器
+                            // 先设为 null 再重新设置，确保UI刷新
+                            PlaylistComboBox.ItemsSource = null;
+                            PlaylistComboBox.ItemsSource = _viewModel.Playlists;
+                            PlaylistComboBox.SelectedItem = newName;
+                            _currentPlaylist = newName;
+                            // 重新加载播放列表内容
+                            LoadPlaylistContent(_currentPlaylist);
+                        }
                     }
                 }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"RenamePlaylistButton_Click failed: {ex.Message}");
             }
         }
 

@@ -51,10 +51,15 @@ public sealed partial class MainPage
         UpdateWallpaperConfigRailState();
     }
 
+    private bool ShouldFallbackConfigToFloating() =>
+        App.Current.IsDockMode || (ActualWidth > 0 && ActualWidth < 680);
+
     internal void UpdateWallpaperConfigRailState()
     {
         if (WallpaperConfigTrailingIcon is null || WallpaperConfigLeftIcon is null) return;
-        bool floating = ConfigStore.GetPreferences().DisplayMode == WallpaperConfigDisplayMode.Floating;
+        bool floating = _wallpaperConfigOpen
+            ? WallpaperConfigSidebarHost?.Visibility != Visibility.Visible
+            : ConfigStore.GetPreferences().DisplayMode == WallpaperConfigDisplayMode.Floating;
         // DockRight (E90D) for docked right panel, OpenInNewWindow (E8A7) for floating window.
         WallpaperConfigTrailingIcon.Glyph = floating ? "\uE8A7" : "\uE90D";
         WallpaperConfigTrailingIcon.FontSize = floating ? 11 : 12;
@@ -118,7 +123,7 @@ public sealed partial class MainPage
         var win = new WallpaperConfigWindow(ConfigStore);
         win.HiddenByUser += () =>
         {
-            if (ConfigStore.GetPreferences().DisplayMode == WallpaperConfigDisplayMode.Floating)
+            if (WallpaperConfigSidebarHost?.Visibility != Visibility.Visible)
             {
                 _wallpaperConfigOpen = false;
                 UpdateWallpaperConfigRailState();
@@ -226,6 +231,10 @@ public sealed partial class MainPage
 
     private WallpaperConfigPanel ShowConfigInSidebar(int sidebarWidth)
     {
+        // Auto-fallback to floating window in Dock mode or narrow widths (<680 DIP) without overwriting persisted DisplayMode.
+        if (ShouldFallbackConfigToFloating())
+            return ShowConfigInFloatingWindow();
+
         if (_wallpaperConfigWindow is not null)
         {
             _wallpaperConfigWindow.DetachPanel();
@@ -242,6 +251,28 @@ public sealed partial class MainPage
         UpdateSidebarGlassBrush();
         UpdateSidebarCaptionPadding();
         return panel;
+    }
+
+    internal void HandleWallpaperConfigAfterWindowModeChange()
+    {
+        if (WallpaperConfigSidebarHost is null) return;
+        if (_wallpaperConfigOpen && WallpaperConfigSidebarHost.Visibility == Visibility.Visible)
+        {
+            if (ShouldFallbackConfigToFloating())
+            {
+                var currentWallpaper = _wallpaperConfigPanel?.CurrentWallpaper ?? _lastConfiguredWallpaper;
+                var panel = ShowConfigInFloatingWindow();
+                if (currentWallpaper is not null)
+                    _ = panel.LoadWallpaperAsync(currentWallpaper);
+                return;
+            }
+            UpdateSidebarGlassBrush();
+            UpdateSidebarCaptionPadding();
+        }
+        else if (WallpaperConfigSidebarHost.Visibility == Visibility.Visible)
+        {
+            UpdateSidebarCaptionPadding();
+        }
     }
 
     private WallpaperConfigPanel ShowConfigInFloatingWindow()
@@ -308,10 +339,18 @@ public sealed partial class MainPage
     {
         if (WallpaperConfigSidebarHost is null) return;
         var theme = ThemeService.Active;
+        if (theme.IsHighContrast || !theme.Translucent)
+        {
+            WallpaperConfigSidebarHost.Background = ThemeService.Brush("SideBrush");
+            return;
+        }
+
         bool light = theme.Mode == ElementTheme.Light;
-        WallpaperConfigSidebarHost.Background = light
-            ? new SolidColorBrush(Color.FromArgb(205, 246, 248, 252))
-            : new SolidColorBrush(Color.FromArgb(195, 16, 20, 30));
+        Color target = light ? Color.FromArgb(205, 246, 248, 252) : Color.FromArgb(195, 16, 20, 30);
+        if (WallpaperConfigSidebarHost.Background is SolidColorBrush existing && !ReferenceEquals(existing, ThemeService.Brush("SideBrush")))
+            existing.Color = target;
+        else
+            WallpaperConfigSidebarHost.Background = new SolidColorBrush(target);
     }
 
     private void ConfigSidebarSplitter_PointerPressed(object sender, PointerRoutedEventArgs e)
