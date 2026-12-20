@@ -617,13 +617,16 @@ public sealed partial class MainPage
     }
 
     /// <summary>
-    /// Ensures native window caption buttons match the collapsed header's theme-mode surface
-    /// (dark ink on light frosted bar in Light Mode; white ink on dark bar in Dark Mode).
+    /// Ensures native window caption buttons match whichever theme-mode surface sits directly beneath
+    /// them (the docked right-hand Studio sidebar or the collapsed sticky header bar), preventing
+    /// white-on-light invisible caption glyphs when a dark scene banner is active in Light Mode.
     /// </summary>
-    private void SyncCollapsedCaptionButtons(bool collapsed)
+    private void SyncTitleBarCaptionForActiveSurface()
     {
         var themes = ThemeService.Active;
-        if (!collapsed || !themes.ShowScene)
+        bool sidebarDocked = WallpaperConfigSidebarHost?.Visibility == Visibility.Visible;
+        bool collapsedScene = _headerCollapse.IsCollapsed && themes.ShowScene;
+        if (!sidebarDocked && !collapsedScene)
             return;
         try
         {
@@ -636,17 +639,19 @@ public sealed partial class MainPage
                 return;
 
             var title = mainWindow.AppWindow.TitleBar;
-            bool useLightBar = themes.Mode == ElementTheme.Light;
-            var fg = useLightBar ? SceneCollapsedLightForegroundColor : Microsoft.UI.Colors.White;
+            bool useLightSurface = themes.Mode == ElementTheme.Light;
+            var fg = themes.IsHighContrast
+                ? ThemeService.Brush("TextPrimaryBrush").Color
+                : useLightSurface ? SceneCollapsedLightForegroundColor : Microsoft.UI.Colors.White;
             title.BackgroundColor = title.ButtonBackgroundColor = title.InactiveBackgroundColor = title.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
             title.ForegroundColor = title.ButtonForegroundColor = title.ButtonHoverForegroundColor = title.ButtonPressedForegroundColor = fg;
             title.InactiveForegroundColor = title.ButtonInactiveForegroundColor = Color.FromArgb(196, fg.R, fg.G, fg.B);
-            title.ButtonHoverBackgroundColor = useLightBar ? Color.FromArgb(28, 0, 0, 0) : Color.FromArgb(40, fg.R, fg.G, fg.B);
-            title.ButtonPressedBackgroundColor = useLightBar ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(66, fg.R, fg.G, fg.B);
+            title.ButtonHoverBackgroundColor = useLightSurface ? Color.FromArgb(28, 0, 0, 0) : Color.FromArgb(40, fg.R, fg.G, fg.B);
+            title.ButtonPressedBackgroundColor = useLightSurface ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(66, fg.R, fg.G, fg.B);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ObjectDisposedException or InvalidOperationException)
         {
-            System.Diagnostics.Debug.WriteLine($"SyncCollapsedCaptionButtons skipped: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"SyncTitleBarCaptionForActiveSurface skipped: {ex.Message}");
         }
     }
 
@@ -655,7 +660,7 @@ public sealed partial class MainPage
         // Single-shot layout swap; Masthead.Height is never frame-animated and the ScrollViewer is never
         // ChangeView()-compensated, so inertia, lockout and short-content guards stay authoritative.
         ThemeService.Active.SetHeaderCollapsed(collapsed);
-        SyncCollapsedCaptionButtons(collapsed);
+        SyncTitleBarCaptionForActiveSurface();
         UpdateToolbarLayout(headerTransitionOnly: true);
         if (!collapsed && ClassificationPanel.Visibility == Visibility.Visible)
         {

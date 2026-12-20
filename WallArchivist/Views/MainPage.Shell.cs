@@ -44,14 +44,23 @@ public sealed partial class MainPage
         var next = inline ? SplitViewDisplayMode.Inline : SplitViewDisplayMode.Overlay;
         if (Shell.DisplayMode != next)
         {
+            // Close the pane before switching Inline -> Overlay so WinUI SplitView never leaves
+            // the overlay drawer stuck open across initial layout or Windowed -> Dock transitions.
+            if (!inline && Shell.IsPaneOpen)
+                Shell.IsPaneOpen = false;
             Shell.DisplayMode = next;
             Shell.IsPaneOpen = inline;
             if (IsLoaded) PaintWindow(ThemeService.Active);
+        }
+        else if (!inline && App.Current.IsDockMode && !IsLoaded && Shell.IsPaneOpen)
+        {
+            Shell.IsPaneOpen = false;
         }
         Shell.OpenPaneLength = UiText.IsEnglish ? (width >= 1200 ? 232 : 221) : 187;
         MenuButton.Visibility = inline ? Visibility.Collapsed : Visibility.Visible;
         UpdateToolbarLayout();
         UpdateRailScrollFade();
+        HandleWallpaperConfigAfterWindowModeChange();
     }
 
     private void RailScrollViewer_OverflowChanged(object? sender, object e) => UpdateRailScrollFade();
@@ -744,8 +753,10 @@ public sealed partial class MainPage
         double collapsedMasthead = ComputeCollapsedMastheadHeight(small);
         Masthead.Height = headerCollapsed ? collapsedMasthead : expandedMasthead;
         bool integrated = CaptionDrag.Visibility == Visibility.Visible;
-        // Wide integrated windows share the masthead row with the native caption buttons.
-        bool captionBeside = integrated && !small;
+        bool sidebarDocked = WallpaperConfigSidebarHost?.Visibility == Visibility.Visible;
+        // Wide integrated windows share the masthead row with the native caption buttons unless the right
+        // Studio sidebar occupies the top-right corner beneath those caption buttons.
+        bool captionBeside = integrated && !small && !sidebarDocked;
         double top = integrated && small ? 48 : 0;
         Masthead.Margin = new Thickness(0, top, 0, 0);
         // Collapsed: no artwork bleed below the bar; the gallery starts right under the hairline.
@@ -753,7 +764,7 @@ public sealed partial class MainPage
         Sky.Visibility = scene ? Visibility.Visible : Visibility.Collapsed;
         Horizon.Visibility = headerCollapsed ? Visibility.Collapsed : Visibility.Visible;
         CaptionShade.Height = headerCollapsed ? Math.Max(48, top + collapsedMasthead) : 100;
-        CaptionShade.Visibility = !headerCollapsed && integrated && scene ? Visibility.Visible : Visibility.Collapsed;
+        CaptionShade.Visibility = !headerCollapsed && integrated && scene && !sidebarDocked ? Visibility.Visible : Visibility.Collapsed;
         WashTail.Margin = new Thickness(0, Sky.Height, 0, 0);
         WashTail.Visibility = scene && themes.Translucent && !headerCollapsed ? Visibility.Visible : Visibility.Collapsed;
         ApplyCollapsedSurface(headerCollapsed, top + collapsedMasthead);
@@ -1058,8 +1069,8 @@ public sealed partial class MainPage
             CollapsedSurface.Background = _collapsedSurfaceBrush;
             CollapsedSurface.BorderBrush = _collapsedHairlineBrush;
             ApplyHeaderButtonChrome(collapsed: true, App.Current.IsDockMode || Workspace.ActualWidth is > 0 and < 530);
-            SyncCollapsedCaptionButtons(collapsed: true);
         }
+        SyncTitleBarCaptionForActiveSurface();
         ApplyRailReadability(themes);
     }
 
@@ -1244,5 +1255,6 @@ public sealed partial class MainPage
         UpdateWallpaperConfigRailState();
         UpdateSidebarGlassBrush();
         UpdateSidebarCaptionPadding();
+        SyncTitleBarCaptionForActiveSurface();
     }
 }

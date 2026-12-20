@@ -59,7 +59,7 @@ public sealed partial class MainPage
         if (WallpaperConfigTrailingIcon is null || WallpaperConfigLeftIcon is null) return;
         bool floating = _wallpaperConfigOpen
             ? WallpaperConfigSidebarHost?.Visibility != Visibility.Visible
-            : ConfigStore.GetPreferences().DisplayMode == WallpaperConfigDisplayMode.Floating;
+            : ShouldFallbackConfigToFloating() || ConfigStore.GetPreferences().DisplayMode == WallpaperConfigDisplayMode.Floating;
         // DockRight (E90D) for docked right panel, OpenInNewWindow (E8A7) for floating window.
         WallpaperConfigTrailingIcon.Glyph = floating ? "\uE8A7" : "\uE90D";
         WallpaperConfigTrailingIcon.FontSize = floating ? 11 : 12;
@@ -99,6 +99,7 @@ public sealed partial class MainPage
             SelectedWallpapersProvider = () => SelectedGalleryWallpapers().ToArray()
         };
         panel.SetHostContext(isFloatingMode, hostProvider);
+        panel.SetSidebarDockAvailable(!ShouldFallbackConfigToFloating());
         panel.SyncPreferencesToUi(ConfigStore.GetPreferences());
         panel.RefreshMonitors();
         panel.DockModeToggleRequested += ToggleWallpaperConfigDockMode;
@@ -148,6 +149,7 @@ public sealed partial class MainPage
 
     private async void WallpaperConfigButton_Click(object sender, RoutedEventArgs e)
     {
+        CloseNavigation();
         try { await OpenCurrentWallpaperConfigAsync(); }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -211,9 +213,15 @@ public sealed partial class MainPage
         {
             var currentWallpaper = _wallpaperConfigPanel?.CurrentWallpaper ?? _lastConfiguredWallpaper;
             var prefs = ConfigStore.GetPreferences();
-            prefs.DisplayMode = prefs.DisplayMode == WallpaperConfigDisplayMode.Floating
-                ? WallpaperConfigDisplayMode.Sidebar
-                : WallpaperConfigDisplayMode.Floating;
+            bool currentlyInSidebar = WallpaperConfigSidebarHost?.Visibility == Visibility.Visible;
+            if (!currentlyInSidebar && ShouldFallbackConfigToFloating())
+            {
+                _wallpaperConfigPanel?.SetSidebarDockAvailable(false);
+                return;
+            }
+            prefs.DisplayMode = currentlyInSidebar
+                ? WallpaperConfigDisplayMode.Floating
+                : WallpaperConfigDisplayMode.Sidebar;
             ConfigStore.SavePreferences(prefs);
 
             var panel = prefs.DisplayMode == WallpaperConfigDisplayMode.Sidebar
@@ -247,18 +255,23 @@ public sealed partial class MainPage
 
         WallpaperConfigSidebarHost.Width = Math.Clamp(sidebarWidth, 300, 560);
         WallpaperConfigSidebarHost.Visibility = Visibility.Visible;
+        panel.SetSidebarDockAvailable(true);
         UpdateWallpaperConfigRailState();
         UpdateSidebarGlassBrush();
         UpdateSidebarCaptionPadding();
+        UpdateToolbarLayout();
+        SyncTitleBarCaptionForActiveSurface();
         return panel;
     }
 
     internal void HandleWallpaperConfigAfterWindowModeChange()
     {
         if (WallpaperConfigSidebarHost is null) return;
+        bool fallbackToFloating = ShouldFallbackConfigToFloating();
+        _wallpaperConfigPanel?.SetSidebarDockAvailable(!fallbackToFloating);
         if (_wallpaperConfigOpen && WallpaperConfigSidebarHost.Visibility == Visibility.Visible)
         {
-            if (ShouldFallbackConfigToFloating())
+            if (fallbackToFloating)
             {
                 var currentWallpaper = _wallpaperConfigPanel?.CurrentWallpaper ?? _lastConfiguredWallpaper;
                 var panel = ShowConfigInFloatingWindow();
@@ -268,11 +281,14 @@ public sealed partial class MainPage
             }
             UpdateSidebarGlassBrush();
             UpdateSidebarCaptionPadding();
+            DispatcherQueue.TryEnqueue(SyncTitleBarCaptionForActiveSurface);
         }
         else if (WallpaperConfigSidebarHost.Visibility == Visibility.Visible)
         {
             UpdateSidebarCaptionPadding();
+            DispatcherQueue.TryEnqueue(SyncTitleBarCaptionForActiveSurface);
         }
+        UpdateWallpaperConfigRailState();
     }
 
     private WallpaperConfigPanel ShowConfigInFloatingWindow()
@@ -284,23 +300,39 @@ public sealed partial class MainPage
         var win = EnsureWallpaperConfigWindow();
         bool reuse = !wasInSidebar && _wallpaperConfigPanel is not null && win.HasAttachedPanel(_wallpaperConfigPanel);
         var panel = reuse ? _wallpaperConfigPanel! : CreateFreshConfigPanel(isFloatingMode: true, () => _wallpaperConfigWindow);
+        panel.SetSidebarDockAvailable(!ShouldFallbackConfigToFloating());
         if (!reuse) win.AttachPanel(panel);
 
         win.ShowAndFocus();
         UpdateWallpaperConfigRailState();
+        if (wasInSidebar)
+        {
+            UpdateToolbarLayout();
+            ThemeService.Active.UpdateCaption();
+            SyncTitleBarCaptionForActiveSurface();
+        }
         return panel;
     }
 
     private void CloseWallpaperConfig()
     {
+        bool wasInSidebar = WallpaperConfigSidebarHost?.Visibility == Visibility.Visible;
         _wallpaperConfigOpen = false;
-        WallpaperConfigSidebarContent.Child = null;
-        WallpaperConfigSidebarHost.Visibility = Visibility.Collapsed;
+        if (WallpaperConfigSidebarContent is not null)
+            WallpaperConfigSidebarContent.Child = null;
+        if (WallpaperConfigSidebarHost is not null)
+            WallpaperConfigSidebarHost.Visibility = Visibility.Collapsed;
         _wallpaperConfigWindow?.DetachPanel();
         _wallpaperConfigWindow?.HideWindow();
         _wallpaperConfigPanel?.Dispose();
         _wallpaperConfigPanel = null;
         UpdateWallpaperConfigRailState();
+        if (wasInSidebar)
+        {
+            UpdateToolbarLayout();
+            ThemeService.Active.UpdateCaption();
+            SyncTitleBarCaptionForActiveSurface();
+        }
     }
 
     private void OnEngineWallpaperSwitchedForConfig(string projectJsonPath)
@@ -346,7 +378,7 @@ public sealed partial class MainPage
         }
 
         bool light = theme.Mode == ElementTheme.Light;
-        Color target = light ? Color.FromArgb(205, 246, 248, 252) : Color.FromArgb(195, 16, 20, 30);
+        Color target = light ? Color.FromArgb(232, 244, 246, 250) : Color.FromArgb(224, 18, 22, 31);
         if (WallpaperConfigSidebarHost.Background is SolidColorBrush existing && !ReferenceEquals(existing, ThemeService.Brush("SideBrush")))
             existing.Color = target;
         else

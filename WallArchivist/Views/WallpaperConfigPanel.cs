@@ -58,6 +58,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     private bool _isDialogOpen;
     private bool _tourHintScheduled;
     private bool _isFloatingMode;
+    private bool _sidebarDockAvailable = true;
     private Func<Window?>? _hostWindowProvider;
 
     private readonly Dictionary<string, JsonNode?> _pendingDelta = new(StringComparer.OrdinalIgnoreCase);
@@ -140,7 +141,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _headerBar = new Grid
         {
             Padding = new Thickness(12, 10, 10, 8),
-            ColumnSpacing = 8,
+            ColumnSpacing = 0,
             RowSpacing = 5,
             Background = TransparentBrush
         };
@@ -155,6 +156,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         {
             Width = 48,
             Height = 34,
+            Margin = new Thickness(0, 0, 8, 0),
             CornerRadius = new CornerRadius(5),
             Background = ThumbFallbackBrush,
             VerticalAlignment = VerticalAlignment.Center,
@@ -173,7 +175,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         SetColumn(_titleText, 1);
         _headerBar.Children.Add(_titleText);
 
-        var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
 
         _tourController = new InteractiveTourController(
             this,
@@ -189,12 +191,22 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         headerActions.Children.Add(_tourChrome.Root);
 
         _peekButton = MakeHeaderToggleButton("\uE7B3", UiText.Get("预览桌面，再点一次或按 Esc 返回"));
-        _peekButton.Click += (_, _) => PeekChanged?.Invoke(_peekButton.IsChecked == true ? _headerBar : null);
+        _peekButton.Visibility = Visibility.Collapsed;
+        _peekButton.IsEnabled = false;
+        _peekButton.Click += (_, _) =>
+        {
+            if (!_isFloatingMode)
+            {
+                _peekButton.IsChecked = false;
+                return;
+            }
+            PeekChanged?.Invoke(_peekButton.IsChecked == true ? _headerBar : null);
+        };
         headerActions.Children.Add(_peekButton);
         _surfaceBar = new StudioScrubberBar(UiText.Get("面板不透明度"), 94, 100, 1, 100, x => $"{x:0}%");
         _surfaceBar.Edited += (value, _) =>
         {
-            PaintSurface();
+            SyncHostSurfaceBackground();
             OpacityChanged?.Invoke(value / 100);
         };
 
@@ -202,6 +214,8 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _overflowAlwaysOnTopToggle = new ToggleSwitch { OnContent = "", OffContent = "", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
 
         _windowOptionsButton = MakeHeaderIconButton("\uE713", UiText.Get("浮窗选项（透明度 / 置顶 / 自动收起）"));
+        _windowOptionsButton.Visibility = Visibility.Collapsed;
+        _windowOptionsButton.IsEnabled = false;
         _windowOptionsButton.Flyout = BuildWindowOptionsOverflowFlyout();
         headerActions.Children.Add(_windowOptionsButton);
 
@@ -492,6 +506,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         RefreshMonitors();
         SyncPreferencesToUi(_store.GetPreferences());
         ApplyStudioV2ThemeBrushes();
+        SyncHostSurfaceBackground();
         ThemeService.Active.ThemeChanged += OnPanelThemeChanged;
         SizeChanged += (_, _) =>
         {
@@ -515,11 +530,16 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         {
             dq.TryEnqueue(() =>
             {
-                if (!_disposed) ApplyStudioV2ThemeBrushes();
+                if (!_disposed)
+                {
+                    ApplyStudioV2ThemeBrushes();
+                    SyncHostSurfaceBackground();
+                }
             });
             return;
         }
         ApplyStudioV2ThemeBrushes();
+        SyncHostSurfaceBackground();
     }
 
     public void SetFloatingCollapsed(bool collapsed)
@@ -623,19 +643,49 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
     public void SetHostContext(bool isFloatingMode, Func<Window?> hostWindowProvider)
     {
-        _isFloatingMode = isFloatingMode;
         _hostWindowProvider = hostWindowProvider;
-        UpdateHeaderChromeResponsiveness();
+        SetFloatingChromeAvailable(isFloatingMode);
         _dockToggleIcon.Glyph = isFloatingMode ? "\uE90C" : "\uE8A7";
         string dockTip = isFloatingMode ? UiText.Get("停靠为主窗右侧边栏") : UiText.Get("弹出为独立透明浮窗");
         ToolTipService.SetToolTip(_dockToggleButton, dockTip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_dockToggleButton, dockTip);
     }
 
+    public void SetFloatingChromeAvailable(bool isFloating)
+    {
+        _isFloatingMode = isFloating;
+        if (!isFloating)
+            EndPeek();
+        UpdateHeaderChromeResponsiveness();
+        SyncHostSurfaceBackground();
+    }
+
+    public void SetSidebarDockAvailable(bool canDockInSidebar)
+    {
+        _sidebarDockAvailable = canDockInSidebar;
+        UpdateHeaderChromeResponsiveness();
+    }
+
+    private void SyncHostSurfaceBackground()
+    {
+        if (_isFloatingMode)
+        {
+            PaintSurface();
+            return;
+        }
+        // When docked inside MainPage's right sidebar, let WallpaperConfigSidebarHost own one continuous
+        // theme/glass background from the caption bar (y=0) to bottom so there is no seam at y=44.
+        Background = TransparentBrush;
+    }
+
     private void UpdateHeaderChromeResponsiveness()
     {
-        _windowOptionsButton.Visibility = _peekButton.Visibility =
-            _isFloatingMode ? Visibility.Visible : Visibility.Collapsed;
+        var floatingChrome = _isFloatingMode ? Visibility.Visible : Visibility.Collapsed;
+        _windowOptionsButton.Visibility = _peekButton.Visibility = floatingChrome;
+        _windowOptionsButton.IsEnabled = _peekButton.IsEnabled = _isFloatingMode;
+        bool showDockToggle = !_isFloatingMode || _sidebarDockAvailable;
+        _dockToggleButton.Visibility = showDockToggle ? Visibility.Visible : Visibility.Collapsed;
+        _dockToggleButton.IsEnabled = showDockToggle;
         if (_thumbImage.Parent is Border thumbnail)
             thumbnail.Visibility = ActualWidth is > 0 and < 360 ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -681,7 +731,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         try
         {
             _surfaceBar.Value = prefs.SurfaceOpacity * 100;
-            PaintSurface();
+            SyncHostSurfaceBackground();
             _overflowAutoCollapseToggle.IsOn = prefs.AutoCollapse;
             _overflowAlwaysOnTopToggle.IsOn = prefs.AlwaysOnTop;
             _followButton.IsChecked = prefs.FollowSelection;

@@ -137,7 +137,9 @@ public sealed partial class MainPage
         else SearchBox.BorderBrush = ThemeService.Brush("BorderBrush");
         // Extend the bottom of the horizontal image into the translucent part of the window.
         bool extended = App.Current.MainWindow.ExtendsContentIntoTitleBar;
-        CaptionShade.Visibility = extended && theme.ShowScene ? Visibility.Visible : Visibility.Collapsed;
+        bool sidebarDocked = WallpaperConfigSidebarHost?.Visibility == Visibility.Visible;
+        CaptionShade.Visibility = extended && theme.ShowScene && !_headerCollapse.IsCollapsed && !sidebarDocked
+            ? Visibility.Visible : Visibility.Collapsed;
         WashTail.Background = theme.Translucent ? UpdateGlaze(ref _washTailBrush, bg, false, (0, 112), (.32, 50), (.74, 9), (1, 0)) : null;
         if (theme.Translucent)
             Horizon.Background = UpdateGlaze(ref _horizonBrush, bg, false, (0, 0), (.42, 61), (.68, 96), (1, 112));

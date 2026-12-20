@@ -120,7 +120,7 @@
     <Page.Content>
         <Grid x:Name="MainGrid" Background="{StaticResource BackgroundBrush}" SizeChanged="Shell_SizeChanged">
             <Border x:Name="GlassTrim" BorderThickness="1" IsHitTestVisible="False" Visibility="Collapsed" />
-            <SplitView x:Name="Shell" OpenPaneLength="184" DisplayMode="Inline" IsPaneOpen="True"
+            <SplitView x:Name="Shell" OpenPaneLength="184" DisplayMode="Overlay" IsPaneOpen="False"
                        PaneBackground="{StaticResource SideBrush}">
                 <SplitView.Pane>
                     <Grid x:Name="RailRoot" Padding="12,0" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
