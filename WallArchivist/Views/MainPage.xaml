@@ -661,7 +661,8 @@
                                                 FontSize="12" Click="FirstRunAppearance_Click" />
                                         <Button x:Name="FirstRunGuideButton" Height="30" Padding="10,0" CornerRadius="6"
                                                 Content="{StaticResource Text_FeatureTour}" Background="Transparent" BorderThickness="0"
-                                                FontSize="12" Click="FirstRunGuide_Click" />
+                                                FontSize="12" Click="FirstRunGuide_Click"
+                                                ToolTipService.ToolTip="{StaticResource Text_StartInteractiveTourTip}" />
                                     </StackPanel>
                                     <Button x:Name="FirstRunDismissButton" Grid.Column="2" Width="28" Height="28" Padding="0" CornerRadius="6"
                                             Background="Transparent" BorderThickness="0" VerticalAlignment="Center"

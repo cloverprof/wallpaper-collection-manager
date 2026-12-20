@@ -1,4 +1,3 @@
-using Microsoft.UI.Xaml.Automation;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 
@@ -6,8 +5,7 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
-    private sealed record GuideChapter(string Name, string Summary, string[] Steps, string? ActionLabel = null, string? ActionId = null);
-
+    private InteractiveTourController? _mainTourController;
     private bool _onboardingDialogOpen;
     private bool _firstRunBannerActive;
     private bool _firstRunUserInteracted;
@@ -207,151 +205,137 @@ public sealed partial class MainPage
         }
     }
 
-    internal async Task ShowOnboardingGuideAsync(bool isFirstRun, int initialModuleIndex = 0)
+    internal Task ShowOnboardingGuideAsync(bool isFirstRun, int initialModuleIndex = 0)
     {
-        if (_onboardingDialogOpen || XamlRoot is null) return;
+        if (_onboardingDialogOpen || _mainTourController?.IsActive == true || XamlRoot is null || !IsLoaded)
+            return Task.CompletedTask;
+
+        DismissFirstRunWelcomeBanner();
+        DismissRailHintImmediate();
+
         _onboardingDialogOpen = true;
-        string? followUpAction = null;
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        try
+        bool savedPaneOpen = Shell.IsPaneOpen;
+        var savedDisplayMode = Shell.DisplayMode;
+        bool touchedPane = false;
+
+        void EnsureSidebarOpen()
         {
-            var library = ViewModel.LibraryCount > 0
-                ? UiText.Format($"已找到 {ViewModel.LibraryCount:N0} 张壁纸，社区分类匹配 {ViewModel.GetCommunityCatalogStatus().LocalItemHitCount:N0} 项。")
-                : UiText.Get("还没有找到壁纸。在创意工坊订阅壁纸后，Steam 下载完成点「检查新订阅」。");
-            GuideChapter[] chapters =
-            [
-                new(UiText.Get("浏览与搜索"), library,
-                [
-                    UiText.Get("在「分类目录」按作品、角色、作者或色调浏览；按 Ctrl+F / Ctrl+K 搜索，点 ? 查看检索语法。"),
-                    UiText.Get("按 Alt+↑/←/→ 穿梭目录，按 F1 或 Ctrl+/ 查看全部快捷键。")
-                ], UiText.Get("打开快捷键一览"), "shortcuts"),
-                new(UiText.Get("工坊订阅与截图搜索"), UiText.Get("在「创意工坊 → 搜索与订阅」按关键词搜封面、粘贴链接或从截图找壁纸。"),
-                [
-                    UiText.Get("支持筛选类型与体积上限，也能在 B 站收藏导入窗口批量匹配收藏视频里的壁纸。"),
-                    UiText.Get("Steam 下载完成后点「检查新订阅」即可核对新入库壁纸。")
-                ], UiText.Get("打开工坊订阅"), "workshop"),
-                new(UiText.Get("外观与封面"), UiText.Get("点右上角「主题外观」换主题与配色；背景默认跟随当前桌面壁纸。"),
-                [
-                    UiText.Get("可在自选背景图时分别裁切顶部横幅和左栏配图，并在「窗口材质」调整玻璃效果。"),
-                    UiText.Get("在「轮播与性能」管理封面轮播与低占用模式；主题缓存管理位于此窗口内。")
-                ], UiText.Get("打开外观与性能"), "appearance"),
-                new(UiText.Get("筛选、视图与壁纸集"), UiText.Get("用「保存的视图」保存路径与筛选，用「壁纸集」和「播放列表」整理与轮播。"),
-                [
-                    UiText.Get("置顶到侧栏的视图可按 Ctrl+1..9 切换。"),
-                    UiText.Get("批量操作支持修改标签、分级与壁纸集，并可按 Ctrl+Z 撤销。")
-                ]),
-                new(UiText.Get("标签与分类规则"), UiText.Get("新壁纸可在「待确认标签」集中核对，少量错标直接右键「编辑标签…」。"),
-                [
-                    UiText.Get("手动标签优先于个人规则和社区分类库。"),
-                    UiText.Get("批量整理可在「规则与数据 → AI 分类与规则」导出待分类项并预览合并结果。")
-                ], UiText.Get("打开 AI 分类教程"), "ai"),
-                new(UiText.Get("社区分类与壁纸库维护"), UiText.Get("自带社区分类库支持更新与变动预览，并配有相似排查和健康检查。"),
-                [
-                    UiText.Get("「规则与数据 → 壁纸库检查」包含相似壁纸对比与只读健康检查。"),
-                    UiText.Get("修改前可在「设置 → 数据备份与迁移」或「配置备份与还原 → 回滚历史快照…」做好备份。")
-                ], UiText.Get("管理社区分类库"), "community")
-            ];
-
-            var selector = new ComboBox
+            if (!Shell.IsPaneOpen)
             {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                ItemsSource = chapters.Select((page, i) => $"{i + 1} / {chapters.Length}    {page.Name}").ToArray()
-            };
-            AutomationProperties.SetName(selector, UiText.Get("选择章节"));
-            var progress = new ProgressBar { Maximum = chapters.Length, Height = 3 };
-            var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
-            var steps = new StackPanel { Spacing = 10 };
-            var open = new Button { HorizontalAlignment = HorizontalAlignment.Left };
-            var body = new StackPanel { Spacing = 14, Margin = new Thickness(0, 0, 10, 2) };
-            body.Children.Add(summary);
-            body.Children.Add(steps);
-            body.Children.Add(open);
-            var scroll = new ScrollViewer
-            {
-                MaxHeight = Math.Clamp(XamlRoot.Size.Height - 320, 125, 352),
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = body
-            };
-            var panel = new StackPanel
-            {
-                Spacing = 12,
-                Width = Math.Clamp(XamlRoot.Size.Width - 100, 194, 460)
-            };
-            panel.Children.Add(selector);
-            panel.Children.Add(progress);
-            panel.Children.Add(scroll);
-            panel.Children.Add(new TextBlock { Text = UiText.Get("随时可在「设置」中重看。"), FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap });
-            var dialog = new ContentDialog
-            {
-                XamlRoot = XamlRoot,
-                Title = UiText.Get("功能指南"),
-                Content = panel,
-                SecondaryButtonText = UiText.Get("上一步"),
-                CloseButtonText = UiText.Get("关闭"),
-                DefaultButton = ContentDialogButton.Primary
-            };
-            FitBatchDialog(dialog);
-            progress.Foreground = ThemeService.Brush("PrimaryBrush");
-
-            void ShowChapter()
-            {
-                int index = selector.SelectedIndex;
-                if (index < 0) return;
-                var page = chapters[index];
-                progress.Value = index + 1;
-                summary.Text = page.Summary;
-                steps.Children.Clear();
-                for (var i = 0; i < page.Steps.Length; ++i)
-                {
-                    var row = new Grid { ColumnSpacing = 10 };
-                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    row.Children.Add(new TextBlock { Text = $"{i + 1}.", Foreground = ThemeService.Brush("PrimaryBrush") });
-                    var label = new TextBlock { Text = page.Steps[i], TextWrapping = TextWrapping.Wrap };
-                    Grid.SetColumn(label, 1);
-                    row.Children.Add(label);
-                    steps.Children.Add(row);
-                }
-                open.Content = page.ActionLabel;
-                open.Visibility = page.ActionId is null ? Visibility.Collapsed : Visibility.Visible;
-                dialog.IsSecondaryButtonEnabled = index > 0;
-                dialog.PrimaryButtonText = index == chapters.Length - 1 ? UiText.Get("完成") : UiText.Get("下一步");
-                scroll.ChangeView(null, 0, null, disableAnimation: true);
+                Shell.IsPaneOpen = true;
+                touchedPane = true;
             }
-            selector.SelectionChanged += (_, _) => ShowChapter();
-            selector.SelectedIndex = Math.Clamp(initialModuleIndex, 0, chapters.Length - 1);
-            ShowChapter();
-            open.Click += (_, _) =>
-            {
-                followUpAction = chapters[selector.SelectedIndex].ActionId;
-                dialog.Hide();
-            };
-            dialog.PrimaryButtonClick += (_, args) =>
-            {
-                if (selector.SelectedIndex == chapters.Length - 1) return;
-                args.Cancel = true;
-                selector.SelectedIndex++;
-            };
-            dialog.SecondaryButtonClick += (_, args) =>
-            {
-                args.Cancel = true;
-                if (selector.SelectedIndex > 0) selector.SelectedIndex--;
-            };
-            await dialog.ShowAsync();
-        }
-        finally
-        {
-            _onboardingDialogOpen = false;
         }
 
-        switch (followUpAction)
+        void EnsureWorkspaceClear()
         {
-            case "shortcuts": await ShowKeyboardShortcutsDialogAsync(); break;
-            case "workshop": SubscribeWorkshopButton_Click(this, new RoutedEventArgs()); break;
-            case "manual": await OpenUserGuideAsync(); break;
-            case "appearance": await EditAppearanceAsync(); break;
-            case "ai": await OpenAiTutorialAsync(); break;
-            case "community": CommunityCatalogUpdate_Click(this, new RoutedEventArgs()); break;
+            if (Shell.DisplayMode == SplitViewDisplayMode.Overlay && Shell.IsPaneOpen)
+            {
+                Shell.IsPaneOpen = false;
+                touchedPane = true;
+            }
         }
+
+        void EnsureHeaderExpanded()
+        {
+            if (_headerCollapse.IsCollapsed)
+                ExpandHeaderManually();
+        }
+
+        InteractiveTourStep[] steps =
+        [
+            new(
+                Id: "folders",
+                Title: UiText.Get("分类目录"),
+                Body: UiText.Get("按作品、角色、景色或视觉色调自动归类壁纸，点击任意文件夹即可逐层浏览。"),
+                ResolveTarget: () => FirstVisibleElement(ClassificationToggle, ClassificationKind, MenuButton),
+                PreferredPlacement: TourPlacementSide.Right,
+                OnBeforeEnter: EnsureSidebarOpen,
+                SpotlightPadding: 6),
+            new(
+                Id: "search",
+                Title: UiText.Get("搜索与语法"),
+                Body: UiText.Get("直接搜名称或标签，也可点击右侧“?”按色调、氛围或大小组合筛选。"),
+                ResolveTarget: () => FirstVisibleElement(SearchBox, CompactSearchButton),
+                PreferredPlacement: TourPlacementSide.Bottom,
+                OnBeforeEnter: () =>
+                {
+                    EnsureWorkspaceClear();
+                    EnsureHeaderExpanded();
+                },
+                SpotlightPadding: TourSpotlightMath.DenseToolbarSpotlightPadding,
+                ResolveHighlightTargets: () => [SearchBox, SearchSyntaxButton]),
+            new(
+                Id: "filters-random-sort",
+                Title: UiText.Get("筛选、随机抽选与排序"),
+                Body: UiText.Get("在这里切换分级过滤、打开随机抽选卡组，或按时间与体积重排列表。"),
+                ResolveTarget: () => FirstVisibleElement(AgeRatingButton, RandomDeckButton, GallerySortButton, ToolbarOverflowButton),
+                PreferredPlacement: TourPlacementSide.Bottom,
+                OnBeforeEnter: () =>
+                {
+                    EnsureWorkspaceClear();
+                    EnsureHeaderExpanded();
+                },
+                SpotlightPadding: TourSpotlightMath.DenseToolbarSpotlightPadding,
+                ResolveHighlightTargets: () => ToolbarOverflowButton.Visibility == Visibility.Visible
+                    ? [AgeRatingButton, RandomDeckButton, GallerySortButton, ToolbarOverflowButton]
+                    : [AgeRatingButton, RandomDeckButton, GallerySortButton]),
+            new(
+                Id: "workshop-bilibili",
+                Title: UiText.Get("创意工坊与 B 站导入"),
+                Body: UiText.Get("支持从 B 站“稍后再看”与收藏夹批量比对找图，也支持截图或链接导入创意工坊壁纸。"),
+                ResolveTarget: () => FirstVisibleElement(BilibiliHarvestButton, SubscribeWorkshopButton, MenuButton),
+                PreferredPlacement: TourPlacementSide.Right,
+                OnBeforeEnter: EnsureSidebarOpen,
+                SpotlightPadding: 6,
+                ResolveHighlightTargets: () => [SubscribeWorkshopButton, BilibiliHarvestButton]),
+            new(
+                Id: "appearance-config",
+                Title: UiText.Get("主题外观与壁纸配置"),
+                Body: UiText.Get("右上角切换壁纸主题、玻璃透明与文字可读性；左侧“壁纸配置”可直接微调 16:10 构图与滤镜。"),
+                ResolveTarget: () => FirstVisibleElement(AppearanceButton, WallpaperConfigButton),
+                PreferredPlacement: TourPlacementSide.Bottom,
+                OnBeforeEnter: EnsureWorkspaceClear,
+                SpotlightPadding: 6)
+        ];
+
+        _mainTourController ??= new InteractiveTourController(
+            MainGrid,
+            tourId: InteractiveTourState.MainWindowTourId,
+            profileDirectory: LocalDataPaths.ProfileDirectory);
+
+        bool started = _mainTourController.Start(
+            steps,
+            startIndex: Math.Clamp(initialModuleIndex, 0, steps.Length - 1),
+            onAfterEnd: () =>
+            {
+                if (touchedPane && Shell.DisplayMode == savedDisplayMode)
+                    Shell.IsPaneOpen = savedPaneOpen;
+                _onboardingDialogOpen = false;
+                completion.TrySetResult();
+            },
+            isDockMode: App.Current.IsDockMode);
+
+        if (!started)
+        {
+            if (touchedPane && Shell.DisplayMode == savedDisplayMode)
+                Shell.IsPaneOpen = savedPaneOpen;
+            _onboardingDialogOpen = false;
+            completion.TrySetResult();
+        }
+
+        return completion.Task;
+    }
+
+    private static FrameworkElement? FirstVisibleElement(params FrameworkElement?[] candidates)
+    {
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            if (candidates[i] is { Visibility: Visibility.Visible } element)
+                return element;
+        }
+        return null;
     }
 }
