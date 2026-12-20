@@ -604,6 +604,7 @@ WallArchivist.ClassificationChecks.InstallerUpdaterChecks.Run(Check);
 WallArchivist.ClassificationChecks.CoverCrossfadeChecks.Run(Check);
 WallArchivist.ClassificationChecks.HdExportChecks.Run(Check);
 WallArchivist.ClassificationChecks.SessionStateChecks.Run(Check);
+WallArchivist.ClassificationChecks.TourStateMachineChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");
