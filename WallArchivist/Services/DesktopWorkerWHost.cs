@@ -285,11 +285,11 @@ internal sealed class DesktopWorkerWHost : IDisposable
         }
     }
 
-    private void SignalWake()
+    private void SignalWake(bool allowWhenDisposing = false)
     {
         try
         {
-            if (!_disposed)
+            if (allowWhenDisposing || !_disposed)
                 _wakeEvent.Set();
         }
         catch (ObjectDisposedException) { }
@@ -298,10 +298,10 @@ internal sealed class DesktopWorkerWHost : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true;
         _stopRequested = true;
+        _disposed = true;
 
-        SignalWake();
+        SignalWake(allowWhenDisposing: true);
 
         Thread? thread;
         lock (_stateGate)
@@ -321,8 +321,11 @@ internal sealed class DesktopWorkerWHost : IDisposable
 
     private void HostThreadMain()
     {
+        bool wakeRefAdded = false;
+        var wakeSafeHandle = _wakeEvent.SafeWaitHandle;
         try
         {
+            wakeSafeHandle.DangerousAddRef(ref wakeRefAdded);
             _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
             if (!RegisterOverlayWindowClass())
                 return;
@@ -336,7 +339,7 @@ internal sealed class DesktopWorkerWHost : IDisposable
             RECT cachedFgRect = default;
             bool cachedFgValid = false;
             var snapshot = new Dictionary<int, WallpaperFxProfile>();
-            nint[] wakeHandles = [_wakeEvent.SafeWaitHandle.DangerousGetHandle()];
+            nint[] wakeHandles = [wakeSafeHandle.DangerousGetHandle()];
 
             while (!_stopRequested)
             {
@@ -460,6 +463,8 @@ internal sealed class DesktopWorkerWHost : IDisposable
         finally
         {
             TeardownAllOnHostThread();
+            if (wakeRefAdded)
+                wakeSafeHandle.DangerousRelease();
         }
     }
 

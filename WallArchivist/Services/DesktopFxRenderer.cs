@@ -462,6 +462,18 @@ float4 PSMain(VSOut input) : SV_Target
                 diagnostic = $"IDCompositionDevice::CreateVisual failed (0x{hr:X8}).";
                 return false;
             }
+            hr = ComCall.DCompVisualSetContent(visual, 0);
+            if (hr < 0)
+            {
+                diagnostic = $"IDCompositionVisual::SetContent(null) failed (0x{hr:X8}).";
+                return false;
+            }
+            hr = ComCall.DCompCommit(renderer._dcompDevice);
+            if (hr < 0)
+            {
+                diagnostic = $"IDCompositionDevice::Commit failed (0x{hr:X8}).";
+                return false;
+            }
             diagnostic = null;
             return true;
         }
