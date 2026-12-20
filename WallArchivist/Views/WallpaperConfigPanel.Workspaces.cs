@@ -128,6 +128,7 @@ internal sealed partial class WallpaperConfigPanel
             {
                 _dragBar = null;
                 _nativeScrub = false;
+                _peekButton.IsChecked = false;
                 PeekChanged?.Invoke(null);
                 if (fx) UpdateFxChromeState();
                 else

@@ -172,6 +172,7 @@ internal sealed class WallpaperConfigWindow : Window
 
         AppWindow.Changed += AppWindow_Changed;
         AppWindow.Closing += AppWindow_Closing;
+        Closed += (_, _) => SetPeek(null);
 
         _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
         _hoverTimer.Tick += HoverTimer_Tick;
@@ -273,6 +274,7 @@ internal sealed class WallpaperConfigWindow : Window
         _opacitySaveTimer?.Stop();
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         DetachPanel();
+        SetPeek(null);
         SystemBackdrop = null;
         _backdrop = null;
         try { Close(); }
