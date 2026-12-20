@@ -450,35 +450,38 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             return true;
         }
 
-        var chosen = item.Candidates.FirstOrDefault(c => c.Item.Id == workshopId.Value);
-        if (chosen is null || !_activeFilter.Allows(chosen.Item))
+        if (!CanSelectCandidate(item, workshopId.Value))
             return false;
 
         item.SelectedWorkshopIds.Clear();
-        item.SelectedWorkshopIds.Add(chosen.Item.Id);
-        item.ShouldSubscribe = !IsOwned(chosen.Item);
+        item.SelectedWorkshopIds.Add(workshopId.Value);
+        item.ShouldSubscribe = true;
+        item.SubscribedInSession = false;
         return true;
     }
 
-    public void SelectCandidate(BilibiliHarvestItem item, ulong? workshopId)
+    public void SelectCandidate(BilibiliHarvestItem item, ulong? workshopId) =>
+        TrySelectCandidate(item, workshopId);
+
+    private bool CanSelectCandidate(BilibiliHarvestItem item, ulong id) =>
+        id != 0 && !item.AlreadyOwnedWorkshopIds.Contains(id)
+        && item.Candidates.FirstOrDefault(c => c.Item.Id == id) is { } candidate
+        && _activeFilter.Allows(candidate.Item) && !IsOwned(candidate.Item);
+
+    public bool TryToggleCandidate(BilibiliHarvestItem item, ulong id)
     {
-        ArgumentNullException.ThrowIfNull(item);
-        if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
-            return;
-
-        item.SelectedWorkshopIds.Clear();
-        if (workshopId is null)
+        var template = BilibiliCompareViewModel.ResolveCardTemplate(item);
+        if (template == BilibiliCardTemplateKind.Comparison)
         {
-            item.ShouldSubscribe = false;
-            return;
+            if (!item.SelectedWorkshopIds.Contains(id)) return TrySelectCandidate(item, id);
+            return CanSelectCandidate(item, id) && TrySelectCandidate(item, null);
         }
+        if (template != BilibiliCardTemplateKind.Compilation || !CanSelectCandidate(item, id)) return false;
 
-        var chosen = item.Candidates.FirstOrDefault(c => c.Item.Id == workshopId.Value);
-        if (chosen is null || !_activeFilter.Allows(chosen.Item))
-            return;
-
-        item.SelectedWorkshopIds.Add(chosen.Item.Id);
-        item.ShouldSubscribe = !IsOwned(chosen.Item);
+        if (!item.SelectedWorkshopIds.Remove(id)) item.SelectedWorkshopIds.Add(id);
+        item.ShouldSubscribe = item.SelectedWorkshopIds.Count > 0;
+        item.SubscribedInSession = false;
+        return true;
     }
 
     public void SetItemCleanup(BilibiliHarvestItem item, bool enabled)

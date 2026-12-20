@@ -26,8 +26,6 @@ namespace WallArchivist.Views;
 public sealed partial class BilibiliHarvestWindow
 {
     private const int CoverDecodeWidth = 320;
-    private const int InlineThumbDecodeWidth = 160;
-    private const int ZoomCoverDecodeWidth = 640;
 
     private static readonly BilibiliTabKey[] TabOrder =
     [
@@ -53,6 +51,7 @@ public sealed partial class BilibiliHarvestWindow
     {
         public required Image Image { get; init; }
         public required Border Frame { get; init; }
+        public TextBlock? Badge { get; init; }
         public TextBlock? Placeholder { get; init; }
         public CancellationTokenSource? Cts { get; set; }
         public int Generation { get; set; }
@@ -83,41 +82,23 @@ public sealed partial class BilibiliHarvestWindow
 
         // Cover slots
         public ImageSlot? BiliCover { get; set; }
-        public ImageSlot? WsCover { get; set; }
+
         public readonly List<ImageSlot> ExtraImageSlots = [];
 
         // Titles
         public HyperlinkButton? BiliTitleBtn { get; set; }
         public TextBlock? BiliTitleText { get; set; }
         public TextBlock? BiliSourceTag { get; set; }
-        public HyperlinkButton? WsTitleBtn { get; set; }
-        public TextBlock? WsTitleText { get; set; }
-        public TextBlock? WsSourceTag { get; set; }
-
-        // Elevated 5-column Spec Strip
-        public Border? SpecStripBorder { get; set; }
-        public TextBlock? SpecTypeText { get; set; }
-        public TextBlock? SpecSizeText { get; set; }
-        public TextBlock? SpecResText { get; set; }
-        public TextBlock? SpecRatingText { get; set; }
-        public Ellipse? SpecBasisDot { get; set; }
-        public TextBlock? SpecBasisText { get; set; }
-
-        // Action column
-        public StackPanel? SwitcherPanel { get; set; }
-        public Button? PrevCandBtn { get; set; }
-        public TextBlock? CandCounterText { get; set; }
-        public Button? NextCandBtn { get; set; }
-        public Button? MoreBtn { get; set; }
-        public CheckBox? SubscribeCheck { get; set; }
-        public TextBlock? SelectionStatusHint { get; set; }
+        public readonly List<CandidateCell> Cells = [];
+        public TextBlock? Warning { get; set; }
+        public TextBlock? Summary { get; set; }
+        public CompilationGroup? Group { get; set; }
+        public bool InViewport { get; set; }
         public CheckBox? CleanupCheck { get; set; }
 
         // Expandable / Variant areas
         public StackPanel? ExpansionHost { get; set; }
         public Button? ExpandToggleBtn { get; set; }
-        public TextBlock? ExpandToggleLabel { get; set; }
-        public FontIcon? ExpandToggleIcon { get; set; }
         public StackPanel? CloudLinksHost { get; set; }
         public TextBox? SearchQueryBox { get; set; }
         public Button? SearchRunBtn { get; set; }
@@ -135,14 +116,14 @@ public sealed partial class BilibiliHarvestWindow
         public TextBlock? HistoryIdsText { get; set; }
         public StackPanel? HistoryExpandedIdsHost { get; set; }
 
-        public bool SuppressCheckEvents { get; set; }
-
         public void Recycle()
         {
             BoundItem = null;
             BoundHistory = null;
             BiliCover?.CancelAndClear();
-            WsCover?.CancelAndClear();
+            Group = null;
+            InViewport = false;
+            foreach (var cell in Cells) cell.Clear();
             foreach (var slot in ExtraImageSlots)
                 slot.CancelAndClear();
             ExtraImageSlots.Clear();
@@ -194,11 +175,13 @@ public sealed partial class BilibiliHarvestWindow
             {
                 var created = templateId switch
                 {
-                    "Comparison" => _owner.CreateComparisonRow(),
-                    "Compilation" => _owner.CreateCompilationRow(),
+                    "Compilation" => _owner.CreateSummaryRow(),
+                    "Group" => _owner.CreateGroupRow(),
+                    "Single" => _owner.CreateSingleRow(),
                     "SourceOnly" => _owner.CreateSourceOnlyRow(),
                     "History" => _owner.CreateHistoryRow(),
-                    _ => _owner.CreateIgnoredRow()
+                    "Ignored" => _owner.CreateIgnoredRow(),
+                    _ => _owner.CreateMatrix(templateId, ((BilibiliHarvestItem)args.Data).Candidates.Count)
                 };
                 created.RootBorder.Tag = created;
                 element = created.RootBorder;
@@ -212,6 +195,11 @@ public sealed partial class BilibiliHarvestWindow
             else if (args.Data is BilibiliHarvestItem harvestItem)
                 _owner.BindItemRow(ctrl, harvestItem);
 
+            else if (args.Data is CompilationGroup group)
+            {
+                ctrl.Group = group;
+                _owner.BindItemRow(ctrl, group.Item);
+            }
             return element;
         }
 
@@ -228,7 +216,13 @@ public sealed partial class BilibiliHarvestWindow
                 pool = new Stack<UIElement>();
                 _pools[ctrl.TemplateId] = pool;
             }
-            pool.Push(fe);
+            int limit = ctrl.TemplateId switch
+            {
+                "Single" => 10, "Ignored" => 16, "Multi2" or "Multi3" => 4,
+                "Multi4" or "Multi5" => 2, "Multi6" => 1, "Group" or "Compilation" => 3, _ => 6
+            };
+            if (!_owner._isClosed && pool.Count < limit && _pools.Values.Sum(p => p.Count) < 40)
+                pool.Push(fe);
         }
 
         public void ClearPools() => _pools.Clear();
@@ -260,19 +254,21 @@ public sealed partial class BilibiliHarvestWindow
 
     private static string ResolveTemplateId(object? data) => data switch
     {
+        CompilationGroup => "Group",
         BilibiliCleanupHistoryEntry => "History",
         BilibiliHarvestItem item => BilibiliCompareViewModel.ResolveCardTemplate(item) switch
         {
             BilibiliCardTemplateKind.Ignored => "Ignored",
             BilibiliCardTemplateKind.Compilation => "Compilation",
             BilibiliCardTemplateKind.SourceOnly => "SourceOnly",
-            _ => "Comparison"
+            _ => item.Candidates.Count == 1 ? "Single" : $"Multi{item.Candidates.Count}"
         },
         _ => "Ignored"
     };
 
     private static string ResolveRowSyncKey(object? row) => row switch
     {
+        CompilationGroup g => $"group:{g.Item.Key}:{g.Start}",
         BilibiliHarvestItem item => "item:" + item.Key,
         BilibiliCleanupHistoryEntry entry => $"hist:{entry.Bvid}:{entry.TimestampUtc.Ticks}",
         _ => ""
@@ -721,7 +717,8 @@ public sealed partial class BilibiliHarvestWindow
             return;
         }
 
-        ReconcileActiveRows(items, rebindRealized);
+        if (_expandedCompilations.Count == 0) ReconcileActiveRows(items, rebindRealized);
+        else ReconcileActiveRows(items.SelectMany(ExpandedRows).ToArray(), rebindRealized);
     }
 
     private void ReconcileActiveRows<T>(IReadOnlyList<T> targetItems, bool rebindRealized) where T : class
@@ -795,7 +792,7 @@ public sealed partial class BilibiliHarvestWindow
         foreach (var ctrl in _realizedControllers.ToArray())
         {
             if (ctrl.BoundItem is not { } item) continue;
-            string expectedTemplate = ResolveTemplateId(item);
+            string expectedTemplate = ResolveTemplateId((object?)ctrl.Group ?? item);
             if (!string.Equals(ctrl.TemplateId, expectedTemplate, StringComparison.Ordinal))
             {
                 int idx = _activeRows.IndexOf(item);
@@ -839,21 +836,7 @@ public sealed partial class BilibiliHarvestWindow
     private void UpdateRealizedCoverSizes(BilibiliCoverSize size)
     {
         foreach (var ctrl in _realizedControllers)
-        {
-            if (ctrl.TemplateId is "Comparison" or "Compilation")
-            {
-                if (ctrl.BiliCover is not null)
-                {
-                    ctrl.BiliCover.Frame.Width = size.Width;
-                    ctrl.BiliCover.Frame.Height = size.Height;
-                }
-                if (ctrl.WsCover is not null)
-                {
-                    ctrl.WsCover.Frame.Width = size.Width;
-                    ctrl.WsCover.Frame.Height = size.Height;
-                }
-            }
-        }
+            if (ctrl.TemplateId is "Single" or "Compilation") ResizeSingle(ctrl, size);
     }
 
     private void RefreshRealizedRowSelections()
@@ -861,14 +844,9 @@ public sealed partial class BilibiliHarvestWindow
         foreach (var ctrl in _realizedControllers)
         {
             if (ctrl.BoundItem is not { } item) continue;
-            UpdateActionColumn(ctrl, item, GetActiveCandidateIndex(item));
+            UpdateSelection(ctrl, item);
             if (ctrl.SearchRunBtn is not null)
                 ctrl.SearchRunBtn.IsEnabled = !_isScanning && !_isExecuting;
-            if (ctrl.TemplateId == "Compilation"
-                && (_expandedCompilations.Contains(item.Key) || _expandedSearchBars.Contains(item.Key)))
-            {
-                RenderCompilationChecklistIfExpanded(ctrl, item);
-            }
         }
     }
 
@@ -877,7 +855,7 @@ public sealed partial class BilibiliHarvestWindow
         if (item.Candidates.Count == 0) return -1;
         if (_activeCandidateIndex.TryGetValue(item.Key, out int saved))
             return Math.Clamp(saved, 0, item.Candidates.Count - 1);
-        return 0;
+        return Math.Max(0, BilibiliCompareViewModel.FindSingleSelectedCandidateIndex(item));
     }
 
     // ─── Shared Building Blocks ──────────────────────────────────────────────
@@ -933,73 +911,8 @@ public sealed partial class BilibiliHarvestWindow
         };
         ToolTipService.SetToolTip(frame, UiText.Get("点击并排放大对比封面"));
 
-        var slot = new ImageSlot { Image = img, Frame = frame, Placeholder = placeholder };
+        var slot = new ImageSlot { Image = img, Frame = frame, Badge = (TextBlock)badge.Child, Placeholder = placeholder };
         return (frame, slot);
-    }
-
-    private Border CreateSpecStrip(RowController ctrl)
-    {
-        var grid = new Grid();
-        // Fixed alignment 5 columns: Type (min 48), Size (min 90), Res (min 92), Rating (min 66), Basis (min 112)
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 48 });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star), MinWidth = 90 });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.5, GridUnitType.Star), MinWidth = 92 });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star), MinWidth = 66 });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.0, GridUnitType.Star), MinWidth = 112 });
-
-        var typeText = CreateSpecText(14, FontWeights.SemiBold);
-        var sizeText = CreateSpecText(15, FontWeights.SemiBold);
-        Typography.SetNumeralAlignment(sizeText, FontNumeralAlignment.Tabular);
-        var resText = CreateSpecText(14, FontWeights.SemiBold);
-        var ratingText = CreateSpecText(13, FontWeights.SemiBold);
-
-        var basisDot = new Ellipse
-        {
-            Width = 6,
-            Height = 6,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var basisText = CreateSpecText(14, FontWeights.SemiBold);
-        var basisPanel = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        basisPanel.Children.Add(basisDot);
-        basisPanel.Children.Add(basisText);
-
-        Grid.SetColumn(typeText, 0);
-        Grid.SetColumn(sizeText, 1);
-        Grid.SetColumn(resText, 2);
-        Grid.SetColumn(ratingText, 3);
-        Grid.SetColumn(basisPanel, 4);
-
-        grid.Children.Add(typeText);
-        grid.Children.Add(sizeText);
-        grid.Children.Add(resText);
-        grid.Children.Add(ratingText);
-        grid.Children.Add(basisPanel);
-
-        var strip = new Border
-        {
-            Height = 32,
-            MaxWidth = 520,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(8, 0, 8, 0),
-            CornerRadius = new CornerRadius(6),
-            Background = _specStripBrush,
-            Child = grid
-        };
-
-        ctrl.SpecStripBorder = strip;
-        ctrl.SpecTypeText = typeText;
-        ctrl.SpecSizeText = sizeText;
-        ctrl.SpecResText = resText;
-        ctrl.SpecRatingText = ratingText;
-        ctrl.SpecBasisDot = basisDot;
-        ctrl.SpecBasisText = basisText;
-        return strip;
     }
 
     private TextBlock CreateSpecText(double size, FontWeight weight) => new()
@@ -1036,328 +949,6 @@ public sealed partial class BilibiliHarvestWindow
         return (btn, text);
     }
 
-    private Grid CreateActionColumn(RowController ctrl, bool isCompilation)
-    {
-        var actionGrid = new Grid
-        {
-            Width = 152,
-            VerticalAlignment = VerticalAlignment.Center,
-            RowSpacing = 2
-        };
-        actionGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
-        actionGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
-        actionGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
-
-        // Row 1: Candidate switcher (◀ 1/3 ▶) + ⋯ menu
-        var topRow = new Grid();
-        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var prevBtn = new Button
-        {
-            Content = "◀",
-            Width = 28,
-            Height = 26,
-            Padding = new Thickness(0),
-            FontSize = 11,
-            CornerRadius = new CornerRadius(5),
-            Background = _transparentBrush,
-            BorderThickness = new Thickness(0)
-        };
-        var counterText = new TextBlock
-        {
-            FontSize = 12,
-            Foreground = _textSecondaryBrush,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            MinWidth = 30,
-            TextAlignment = TextAlignment.Center
-        };
-        Typography.SetNumeralAlignment(counterText, FontNumeralAlignment.Tabular);
-        var nextBtn = new Button
-        {
-            Content = "▶",
-            Width = 28,
-            Height = 26,
-            Padding = new Thickness(0),
-            FontSize = 11,
-            CornerRadius = new CornerRadius(5),
-            Background = _transparentBrush,
-            BorderThickness = new Thickness(0)
-        };
-        prevBtn.Click += (_, _) => StepPreviewCandidate(ctrl, -1);
-        nextBtn.Click += (_, _) => StepPreviewCandidate(ctrl, +1);
-
-        var switcher = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 2,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        switcher.Children.Add(prevBtn);
-        switcher.Children.Add(counterText);
-        switcher.Children.Add(nextBtn);
-        topRow.Children.Add(switcher);
-
-        var moreBtn = new Button
-        {
-            Content = new FontIcon { Glyph = "\uE712", FontSize = 13 },
-            Width = 28,
-            Height = 26,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(5),
-            Background = _transparentBrush,
-            BorderThickness = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        Grid.SetColumn(moreBtn, 1);
-        var moreFlyout = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
-        moreFlyout.Opening += (_, _) => PopulateCardMoreMenu(ctrl, moreFlyout);
-        moreBtn.Flyout = moreFlyout;
-        ToolTipService.SetToolTip(moreBtn, UiText.Get("更多操作"));
-        topRow.Children.Add(moreBtn);
-        Grid.SetRow(topRow, 0);
-        actionGrid.Children.Add(topRow);
-
-        if (isCompilation)
-        {
-            // Row 2: Selected count hint ("已选 N 项")
-            var selText = new TextBlock
-            {
-                FontSize = 12.5,
-                Foreground = _textPrimaryBrush,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetRow(selText, 1);
-            actionGrid.Children.Add(selText);
-            ctrl.SelectionStatusHint = selText;
-
-            // Row 3: Expand toggle ("查看全部 ﹀")
-            var toggleLabel = new TextBlock
-            {
-                Text = UiText.Get("查看全部"),
-                FontSize = 12.5,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var toggleIcon = new FontIcon { Glyph = "\uE70D", FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
-            var toggleContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-            toggleContent.Children.Add(toggleLabel);
-            toggleContent.Children.Add(toggleIcon);
-            var toggleBtn = new Button
-            {
-                Content = toggleContent,
-                Height = 26,
-                Padding = new Thickness(6, 0, 6, 0),
-                CornerRadius = new CornerRadius(5),
-                Background = _transparentBrush,
-                BorderThickness = new Thickness(0),
-                HorizontalAlignment = HorizontalAlignment.Left
-            };
-            toggleBtn.Click += (_, _) => ToggleCompilationExpansion(ctrl);
-            Grid.SetRow(toggleBtn, 2);
-            actionGrid.Children.Add(toggleBtn);
-            ctrl.ExpandToggleBtn = toggleBtn;
-            ctrl.ExpandToggleLabel = toggleLabel;
-            ctrl.ExpandToggleIcon = toggleIcon;
-        }
-        else
-        {
-            // Row 2: Subscribe checkbox
-            var subCheck = new CheckBox
-            {
-                Content = UiText.Get("订阅壁纸"),
-                MinWidth = 0,
-                Padding = new Thickness(6, 0, 0, 0),
-                FontSize = 13,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            subCheck.Click += (_, _) => OnSubscribeCheckClicked(ctrl);
-            Grid.SetRow(subCheck, 1);
-            actionGrid.Children.Add(subCheck);
-            ctrl.SubscribeCheck = subCheck;
-
-            // Row 3: Cleanup checkbox
-            var cleanCheck = new CheckBox
-            {
-                Content = UiText.Get("移出稍后再看"),
-                MinWidth = 0,
-                Padding = new Thickness(6, 0, 0, 0),
-                FontSize = 13,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            cleanCheck.Click += (_, _) => OnCleanupCheckClicked(ctrl);
-            Grid.SetRow(cleanCheck, 2);
-            actionGrid.Children.Add(cleanCheck);
-            ctrl.CleanupCheck = cleanCheck;
-        }
-
-        ctrl.SwitcherPanel = switcher;
-        ctrl.PrevCandBtn = prevBtn;
-        ctrl.CandCounterText = counterText;
-        ctrl.NextCandBtn = nextBtn;
-        ctrl.MoreBtn = moreBtn;
-        return actionGrid;
-    }
-
-    // ─── Template 1: Standard Comparison Card (104px) ────────────────────────
-
-    private RowController CreateComparisonRow()
-    {
-        var ctrl = new RowController
-        {
-            TemplateId = "Comparison",
-            RootBorder = CreateCardBorder(minHeight: 104, padding: new Thickness(12, 7, 12, 7))
-        };
-
-        var outerStack = new StackPanel { Spacing = 6 };
-        var mainGrid = new Grid { ColumnSpacing = 12 };
-        mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        // Col 0: Adjacent dual 16:9 covers (6px gap)
-        var (biliFrame, biliSlot) = CreateCoverPairSlot(UiText.Get("B站"), _currentCoverSize.Width, _currentCoverSize.Height, () => _ = OpenDualCoverZoomFromCtrlAsync(ctrl));
-        var (wsFrame, wsSlot) = CreateCoverPairSlot(UiText.Get("工坊"), _currentCoverSize.Width, _currentCoverSize.Height, () => _ = OpenDualCoverZoomFromCtrlAsync(ctrl));
-        ctrl.BiliCover = biliSlot;
-        ctrl.WsCover = wsSlot;
-
-        var coversPanel = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        coversPanel.Children.Add(biliFrame);
-        coversPanel.Children.Add(wsFrame);
-        Grid.SetColumn(coversPanel, 0);
-        mainGrid.Children.Add(coversPanel);
-
-        // Col 1: Stacked aligned dual titles + elevated 5-column spec strip
-        var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 7 };
-        var titlesGrid = new Grid { RowSpacing = 3 };
-        titlesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
-        titlesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        titlesGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(21) });
-        titlesGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(21) });
-
-        var biliTag = new TextBlock { Text = UiText.Get("B站"), FontSize = 12, FontWeight = FontWeights.Medium, Foreground = _textSecondaryBrush, VerticalAlignment = VerticalAlignment.Center };
-        var wsTag = new TextBlock { Text = UiText.Get("工坊"), FontSize = 12, FontWeight = FontWeights.Medium, Foreground = _textSecondaryBrush, VerticalAlignment = VerticalAlignment.Center };
-        var (biliBtn, biliText) = CreateSingleLineTitleLink(14, FontWeights.Normal);
-        var (wsBtn, wsText) = CreateSingleLineTitleLink(14.5, FontWeights.SemiBold);
-
-        Grid.SetRow(biliTag, 0); Grid.SetColumn(biliTag, 0);
-        Grid.SetRow(biliBtn, 0); Grid.SetColumn(biliBtn, 1);
-        Grid.SetRow(wsTag, 1); Grid.SetColumn(wsTag, 0);
-        Grid.SetRow(wsBtn, 1); Grid.SetColumn(wsBtn, 1);
-        titlesGrid.Children.Add(biliTag);
-        titlesGrid.Children.Add(biliBtn);
-        titlesGrid.Children.Add(wsTag);
-        titlesGrid.Children.Add(wsBtn);
-
-        infoStack.Children.Add(titlesGrid);
-        infoStack.Children.Add(CreateSpecStrip(ctrl));
-        Grid.SetColumn(infoStack, 1);
-        mainGrid.Children.Add(infoStack);
-
-        ctrl.BiliSourceTag = biliTag;
-        ctrl.WsSourceTag = wsTag;
-        ctrl.BiliTitleBtn = biliBtn;
-        ctrl.BiliTitleText = biliText;
-        ctrl.WsTitleBtn = wsBtn;
-        ctrl.WsTitleText = wsText;
-
-        // Col 2: Fixed 152px action column
-        var actionCol = CreateActionColumn(ctrl, isCompilation: false);
-        Grid.SetColumn(actionCol, 2);
-        mainGrid.Children.Add(actionCol);
-
-        // Optional expandable 40px inline re-search bar (opened from ⋯ menu)
-        var expansionHost = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
-        ctrl.ExpansionHost = expansionHost;
-
-        outerStack.Children.Add(mainGrid);
-        outerStack.Children.Add(expansionHost);
-        ctrl.RootBorder.Child = outerStack;
-        AttachRowKeyboardShortcuts(ctrl);
-        return ctrl;
-    }
-
-    // ─── Template 2: Multi-ID Compilation Card (104px collapsed + 52px rows) ──
-
-    private RowController CreateCompilationRow()
-    {
-        var ctrl = new RowController
-        {
-            TemplateId = "Compilation",
-            RootBorder = CreateCardBorder(minHeight: 104, padding: new Thickness(12, 7, 12, 7))
-        };
-
-        var outerStack = new StackPanel { Spacing = 6 };
-        var mainGrid = new Grid { ColumnSpacing = 12 };
-        mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var (biliFrame, biliSlot) = CreateCoverPairSlot(UiText.Get("B站"), _currentCoverSize.Width, _currentCoverSize.Height, () => _ = OpenDualCoverZoomFromCtrlAsync(ctrl));
-        var (wsFrame, wsSlot) = CreateCoverPairSlot(UiText.Get("工坊"), _currentCoverSize.Width, _currentCoverSize.Height, () => _ = OpenDualCoverZoomFromCtrlAsync(ctrl));
-        ctrl.BiliCover = biliSlot;
-        ctrl.WsCover = wsSlot;
-
-        var coversPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        coversPanel.Children.Add(biliFrame);
-        coversPanel.Children.Add(wsFrame);
-        Grid.SetColumn(coversPanel, 0);
-        mainGrid.Children.Add(coversPanel);
-
-        var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 7 };
-        var titlesGrid = new Grid { RowSpacing = 3 };
-        titlesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
-        titlesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        titlesGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(21) });
-        titlesGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(21) });
-
-        var biliTag = new TextBlock { Text = UiText.Get("B站"), FontSize = 12, FontWeight = FontWeights.Medium, Foreground = _textSecondaryBrush, VerticalAlignment = VerticalAlignment.Center };
-        var wsTag = new TextBlock { Text = UiText.Get("工坊"), FontSize = 12, FontWeight = FontWeights.Medium, Foreground = _textSecondaryBrush, VerticalAlignment = VerticalAlignment.Center };
-        var (biliBtn, biliText) = CreateSingleLineTitleLink(14, FontWeights.Normal);
-        var (wsBtn, wsText) = CreateSingleLineTitleLink(14.5, FontWeights.SemiBold);
-
-        Grid.SetRow(biliTag, 0); Grid.SetColumn(biliTag, 0);
-        Grid.SetRow(biliBtn, 0); Grid.SetColumn(biliBtn, 1);
-        Grid.SetRow(wsTag, 1); Grid.SetColumn(wsTag, 0);
-        Grid.SetRow(wsBtn, 1); Grid.SetColumn(wsBtn, 1);
-        titlesGrid.Children.Add(biliTag);
-        titlesGrid.Children.Add(biliBtn);
-        titlesGrid.Children.Add(wsTag);
-        titlesGrid.Children.Add(wsBtn);
-
-        infoStack.Children.Add(titlesGrid);
-        infoStack.Children.Add(CreateSpecStrip(ctrl));
-        Grid.SetColumn(infoStack, 1);
-        mainGrid.Children.Add(infoStack);
-
-        ctrl.BiliSourceTag = biliTag;
-        ctrl.WsSourceTag = wsTag;
-        ctrl.BiliTitleBtn = biliBtn;
-        ctrl.BiliTitleText = biliText;
-        ctrl.WsTitleBtn = wsBtn;
-        ctrl.WsTitleText = wsText;
-
-        var actionCol = CreateActionColumn(ctrl, isCompilation: true);
-        Grid.SetColumn(actionCol, 2);
-        mainGrid.Children.Add(actionCol);
-
-        var expansionHost = new StackPanel { Spacing = 4, Margin = new Thickness(0, 4, 0, 2), Visibility = Visibility.Collapsed };
-        ctrl.ExpansionHost = expansionHost;
-
-        outerStack.Children.Add(mainGrid);
-        outerStack.Children.Add(expansionHost);
-        ctrl.RootBorder.Child = outerStack;
-        AttachRowKeyboardShortcuts(ctrl);
-        return ctrl;
-    }
-
-    // ─── Template 3: Non-Workshop / Unmatched Compact Card (88px) ────────────
-
     private RowController CreateSourceOnlyRow()
     {
         var ctrl = new RowController
@@ -1371,7 +962,7 @@ public sealed partial class BilibiliHarvestWindow
         mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
         mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var (biliFrame, biliSlot) = CreateCoverPairSlot(UiText.Get("B站"), 120, 68, () => _ = OpenDualCoverZoomFromCtrlAsync(ctrl));
+        var (biliFrame, biliSlot) = CreateCoverPairSlot(UiText.Get("B站"), 120, 68, () => _ = InspectRowAsync(ctrl));
         ctrl.BiliCover = biliSlot;
         Grid.SetColumn(biliFrame, 0);
         mainGrid.Children.Add(biliFrame);
@@ -1412,7 +1003,10 @@ public sealed partial class BilibiliHarvestWindow
             TextTrimming = TextTrimming.CharacterEllipsis
         };
         var cloudLinksHost = new StackPanel { Spacing = 3 };
-        statusStack.Children.Add(statusText);
+        var statusRow = Columns(6, -1, 0);
+        Place(statusRow, RemovalWarning(ctrl), 0);
+        Place(statusRow, statusText, 1);
+        statusStack.Children.Add(statusRow);
         statusStack.Children.Add(cloudLinksHost);
         midRow.Children.Add(statusStack);
 
@@ -1659,242 +1253,23 @@ public sealed partial class BilibiliHarvestWindow
         // Load Bilibili cover once per bound item key
         if (ctrl.BiliCover is not null)
         {
-            if (ctrl.TemplateId is "Comparison" or "Compilation")
-            {
-                ctrl.BiliCover.Frame.Width = _currentCoverSize.Width;
-                ctrl.BiliCover.Frame.Height = _currentCoverSize.Height;
-                if (ctrl.WsCover is not null)
-                {
-                    ctrl.WsCover.Frame.Width = _currentCoverSize.Width;
-                    ctrl.WsCover.Frame.Height = _currentCoverSize.Height;
-                }
-            }
-            _coordinator.TryGetCachedCoverBytes(item.Video.CoverUrl, out byte[]? cachedCoverBytes);
-            AttachImageToSlot(ctrl.BiliCover, item.Key, cachedCoverBytes, item.Video.CoverUrl, isBiliCover: true, CoverDecodeWidth);
+            if (ctrl.TemplateId is "Single" or "Compilation") ResizeSingle(ctrl, _currentCoverSize);
+            _coordinator.TryGetCachedCoverBytes(item.Video.CoverUrl, out var bytes);
+            AttachImageToSlot(ctrl.BiliCover, item.Key, bytes, item.Video.CoverUrl, true, CoverDecodeWidth);
         }
 
         if (ctrl.TemplateId == "SourceOnly")
-        {
             BindSourceOnlyRow(ctrl, item);
-            return;
-        }
-
-        int idx = GetActiveCandidateIndex(item);
-        UpdateCandidateVisuals(ctrl, item, idx);
-
-        if (ctrl.TemplateId == "Compilation")
-            RenderCompilationChecklistIfExpanded(ctrl, item);
         else
+        {
+            BindComparison(ctrl, item);
             RenderInlineSearchIfExpanded(ctrl, item);
-    }
-
-    private void UpdateCandidateVisuals(RowController ctrl, BilibiliHarvestItem item, int idx)
-    {
-        if (idx >= 0 && idx < item.Candidates.Count)
-        {
-            var ranked = item.Candidates[idx];
-            var ws = ranked.Item;
-            string wsTitle = string.IsNullOrWhiteSpace(ws.Title) ? $"Workshop {ws.Id}" : ws.Title;
-            string wsUrl = $"https://steamcommunity.com/sharedfiles/filedetails/?id={ws.Id}";
-            if (ctrl.WsTitleBtn is not null && ctrl.WsTitleText is not null)
-                BindLinkButton(ctrl.WsTitleBtn, ctrl.WsTitleText, wsTitle, wsUrl);
-
-            if (ctrl.WsCover is not null)
-            {
-                _coordinator.TryGetCachedPreviewBytes(ws.Id, out byte[]? cachedBytes);
-                string resizedUrl = WorkshopSubscriptions.BuildResizedPreviewUrl(ws.PreviewUrl, 320, 200);
-                AttachImageToSlot(
-                    ctrl.WsCover,
-                    $"ws:{ws.Id}",
-                    cachedBytes,
-                    string.IsNullOrEmpty(resizedUrl) ? ws.PreviewUrl : resizedUrl,
-                    isBiliCover: false,
-                    CoverDecodeWidth,
-                    cacheWorkshopId: ws.Id);
-            }
         }
-        else
-        {
-            ctrl.WsCover?.CancelAndClear();
-            if (ctrl.WsTitleBtn is not null && ctrl.WsTitleText is not null)
-                BindLinkButton(ctrl.WsTitleBtn, ctrl.WsTitleText, "—", null);
-        }
-
-        UpdateSpecStripVisuals(ctrl, item, idx);
-        UpdateActionColumn(ctrl, item, idx);
-    }
-
-    private void UpdateSpecStripVisuals(RowController ctrl, BilibiliHarvestItem item, int idx)
-    {
-        if (ctrl.SpecTypeText is null || ctrl.SpecSizeText is null || ctrl.SpecResText is null
-            || ctrl.SpecRatingText is null || ctrl.SpecBasisDot is null || ctrl.SpecBasisText is null
-            || ctrl.SpecStripBorder is null)
-            return;
-
-        if (idx < 0 || idx >= item.Candidates.Count)
-        {
-            ctrl.SpecTypeText.Text = "—";
-            ctrl.SpecSizeText.Text = "—";
-            ctrl.SpecResText.Text = "—";
-            ctrl.SpecRatingText.Text = UiText.Get("未知");
-            ctrl.SpecBasisDot.Fill = _dotPendingBrush;
-            ctrl.SpecBasisText.Text = UiText.Get("待确认");
-            ToolTipService.SetToolTip(ctrl.SpecStripBorder, null);
-            return;
-        }
-
-        var ranked = item.Candidates[idx];
-        var ws = ranked.Item;
-
-        string typeKey = BilibiliCompareViewModel.LocalizeWallpaperType(ws.WallpaperType);
-        ctrl.SpecTypeText.Text = typeKey == "—" ? "—" : UiText.Get(typeKey);
-        ctrl.SpecSizeText.Text = BilibiliCompareViewModel.FormatFileSize(ws.FileSizeBytes);
-        string resKey = BilibiliCompareViewModel.NormalizeResolution(ws.Resolution);
-        ctrl.SpecResText.Text = resKey == "—" || resKey.Contains('×') ? resKey : UiText.Get(resKey);
-        string ratingKey = BilibiliCompareViewModel.FormatContentRating(ws.Rating);
-        ctrl.SpecRatingText.Text = ratingKey == "未知" ? UiText.Get("未知") : ratingKey;
-
-        var basis = BilibiliCompareViewModel.ResolveMatchBasis(ranked);
-        ctrl.SpecBasisText.Text = basis.Kind == BilibiliMatchBasisKind.VisualScore && basis.Percent is { } pct
-            ? UiText.Format($"封面 {pct}%")
-            : UiText.Get(basis.LabelKey);
-        ctrl.SpecBasisDot.Fill = basis.Kind switch
-        {
-            BilibiliMatchBasisKind.ExactId => _dotExactBrush,
-            BilibiliMatchBasisKind.TitleConflict => _dotConflictBrush,
-            _ => _dotPendingBrush
-        };
-
-        var tipParts = new List<string>();
-        if (ws.Subscriptions > 0)
-            tipParts.Add(UiText.Format($"订阅 {ws.Subscriptions:N0}"));
-        if (ws.VotesUp + ws.VotesDown > 0)
-        {
-            int approval = Math.Clamp((int)Math.Round(ws.VotesUp * 100.0 / (ws.VotesUp + ws.VotesDown)), 0, 100);
-            tipParts.Add(UiText.Format($"好评 {approval}%"));
-        }
-        if (!string.IsNullOrWhiteSpace(ws.Resolution))
-            tipParts.Add(UiText.Format($"原始分辨率 {ws.Resolution}"));
-        ToolTipService.SetToolTip(ctrl.SpecStripBorder, tipParts.Count > 0 ? string.Join(" · ", tipParts) : null);
-    }
-
-    private void UpdateActionColumn(RowController ctrl, BilibiliHarvestItem item, int idx)
-    {
-        ctrl.SuppressCheckEvents = true;
-        try
-        {
-            if (ctrl.SwitcherPanel is not null && ctrl.CandCounterText is not null)
-            {
-                bool multi = item.Candidates.Count > 1;
-                ctrl.SwitcherPanel.Visibility = multi ? Visibility.Visible : Visibility.Collapsed;
-                if (multi)
-                    ctrl.CandCounterText.Text = $"{idx + 1}/{item.Candidates.Count}";
-            }
-
-            if (ctrl.TemplateId == "Compilation")
-            {
-                if (ctrl.SelectionStatusHint is not null)
-                    ctrl.SelectionStatusHint.Text = UiText.Format($"已选 {item.SelectedWorkshopIds.Count} 项");
-                bool expanded = _expandedCompilations.Contains(item.Key);
-                if (ctrl.ExpandToggleLabel is not null)
-                    ctrl.ExpandToggleLabel.Text = expanded ? UiText.Get("收起") : UiText.Get("查看全部");
-                if (ctrl.ExpandToggleIcon is not null)
-                    ctrl.ExpandToggleIcon.Glyph = expanded ? "\uE70E" : "\uE70D";
-                return;
-            }
-
-            if (ctrl.SubscribeCheck is not null && idx >= 0 && idx < item.Candidates.Count)
-            {
-                var ws = item.Candidates[idx].Item;
-                bool isOwned = _options.IsOwnedLocally(ws.Id) || ws.IsInstalledOnSteam || ws.IsSubscribedOnSteam;
-                bool allowed = !isOwned
-                    && !item.SubscribedInSession
-                    && !_isScanning
-                    && !_isExecuting
-                    && item.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
-                    && _coordinator.ActiveFilter.Allows(ws);
-
-                bool isPreviewedSelected = BilibiliCompareViewModel.IsCandidateSelected(item, ws.Id);
-                int singleSelectedIdx = BilibiliCompareViewModel.FindSingleSelectedCandidateIndex(item);
-
-                if (item.SubscribedInSession)
-                {
-                    ctrl.SubscribeCheck.Content = UiText.Get("已订阅");
-                    ctrl.SubscribeCheck.IsChecked = true;
-                    ctrl.SubscribeCheck.IsEnabled = false;
-                }
-                else if (isOwned)
-                {
-                    ctrl.SubscribeCheck.Content = UiText.Get("✓ 已拥有");
-                    ctrl.SubscribeCheck.IsChecked = true;
-                    ctrl.SubscribeCheck.IsEnabled = false;
-                }
-                else if (!isPreviewedSelected && singleSelectedIdx >= 0)
-                {
-                    // Flipping candidates ONLY previews — clearly show which candidate stays selected!
-                    ctrl.SubscribeCheck.Content = UiText.Format($"已选第 {singleSelectedIdx + 1} 项");
-                    ctrl.SubscribeCheck.IsChecked = false;
-                    ctrl.SubscribeCheck.IsEnabled = allowed;
-                }
-                else
-                {
-                    ctrl.SubscribeCheck.Content = UiText.Get("订阅壁纸");
-                    ctrl.SubscribeCheck.IsChecked = isPreviewedSelected;
-                    ctrl.SubscribeCheck.IsEnabled = allowed;
-                }
-            }
-
-            if (ctrl.CleanupCheck is not null)
-            {
-                if (!item.CanCleanOnBilibili)
-                {
-                    ctrl.CleanupCheck.Visibility = Visibility.Collapsed;
-                }
-                else
-                {
-                    ctrl.CleanupCheck.Visibility = Visibility.Visible;
-                    if (item.CleanedInSession)
-                    {
-                        ctrl.CleanupCheck.Content = UiText.Get("已移出");
-                        ctrl.CleanupCheck.IsChecked = true;
-                        ctrl.CleanupCheck.IsEnabled = false;
-                    }
-                    else
-                    {
-                        ctrl.CleanupCheck.Content = UiText.Get(BilibiliCompareViewModel.GetCleanupLabelKey(item.Video.SourceKind));
-                        ctrl.CleanupCheck.IsChecked = item.ShouldCleanup;
-                        ctrl.CleanupCheck.IsEnabled = !_isScanning && !_isExecuting;
-                    }
-                }
-            }
-        }
-        finally
-        {
-            ctrl.SuppressCheckEvents = false;
-        }
+        UpdateSelection(ctrl, item);
     }
 
     private void BindSourceOnlyRow(RowController ctrl, BilibiliHarvestItem item)
     {
-        if (ctrl.CleanupCheck is not null)
-        {
-            if (!item.CanCleanOnBilibili)
-            {
-                ctrl.CleanupCheck.Visibility = Visibility.Collapsed;
-            }
-            else
-            {
-                ctrl.SuppressCheckEvents = true;
-                ctrl.CleanupCheck.Visibility = Visibility.Visible;
-                ctrl.CleanupCheck.Content = item.CleanedInSession
-                    ? UiText.Get("已移出")
-                    : UiText.Get(BilibiliCompareViewModel.GetCleanupLabelKey(item.Video.SourceKind));
-                ctrl.CleanupCheck.IsChecked = item.CleanedInSession || item.ShouldCleanup;
-                ctrl.CleanupCheck.IsEnabled = !item.CleanedInSession && !_isScanning && !_isExecuting;
-                ctrl.SuppressCheckEvents = false;
-            }
-        }
-
         if (ctrl.StatusLineText is not null)
         {
             if (item.FakeShare.HasCloudBait)
@@ -2013,59 +1388,16 @@ public sealed partial class BilibiliHarvestWindow
         RenderHistoryExpandedIds(ctrl, entry);
     }
 
-    // ─── Interaction Handlers (Candidate flip, checkboxes, expansions) ───────
-
-    private void StepPreviewCandidate(RowController ctrl, int delta)
-    {
-        var item = ctrl.BoundItem;
-        if (item is null || item.Candidates.Count <= 1) return;
-
-        int current = GetActiveCandidateIndex(item);
-        int next = (current + delta + item.Candidates.Count) % item.Candidates.Count;
-        UiSoundService.Shared.Play(UiSoundCue.Tap);
-        // Flipping ONLY previews — NEVER calls SelectCandidate or clears SelectedWorkshopIds!
-        _activeCandidateIndex[item.Key] = next;
-        UpdateCandidateVisuals(ctrl, item, next);
-        PersistCheckpointNowIfIdle();
-    }
-
-    private void OnSubscribeCheckClicked(RowController ctrl)
-    {
-        if (_isScanning || _isExecuting || ctrl.SuppressCheckEvents || ctrl.BoundItem is not { } item || ctrl.SubscribeCheck is null)
-            return;
-
-        int idx = GetActiveCandidateIndex(item);
-        if (idx < 0 || idx >= item.Candidates.Count) return;
-
-        var ws = item.Candidates[idx].Item;
-        bool on = ctrl.SubscribeCheck.IsChecked == true;
-        UiSoundService.Shared.Play(UiSoundCue.Tap);
-
-        if (item.SelectedWorkshopIds.Count <= 1)
-        {
-            _coordinator.SelectCandidate(item, on ? ws.Id : null);
-        }
-        else
-        {
-            if (on && !item.SelectedWorkshopIds.Contains(ws.Id))
-                item.SelectedWorkshopIds.Add(ws.Id);
-            else if (!on)
-                item.SelectedWorkshopIds.Remove(ws.Id);
-            item.ShouldSubscribe = item.SelectedWorkshopIds.Count > 0;
-        }
-
-        UpdateActionColumn(ctrl, item, idx);
-        UpdateFooterSummary();
-        PersistCheckpointNowIfIdle();
-    }
+    // ─── Interaction Handlers (Selection and expansion) ───────
 
     private void OnCleanupCheckClicked(RowController ctrl)
     {
-        if (_isScanning || _isExecuting || ctrl.SuppressCheckEvents || ctrl.BoundItem is not { } item || ctrl.CleanupCheck is null)
+        if (_isScanning || _isExecuting || ctrl.BoundItem is not { } item || ctrl.CleanupCheck is null)
             return;
 
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _coordinator.SetItemCleanup(item, ctrl.CleanupCheck.IsChecked == true);
+        UpdateSelection(ctrl, item);
         UpdateFooterSummary();
         PersistCheckpointNowIfIdle();
     }
@@ -2077,149 +1409,8 @@ public sealed partial class BilibiliHarvestWindow
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         if (!_expandedCompilations.Add(item.Key))
             _expandedCompilations.Remove(item.Key);
-        RenderCompilationChecklistIfExpanded(ctrl, item);
-        UpdateActionColumn(ctrl, item, GetActiveCandidateIndex(item));
-    }
-
-    private void RenderCompilationChecklistIfExpanded(RowController ctrl, BilibiliHarvestItem item)
-    {
-        if (ctrl.ExpansionHost is null) return;
-        foreach (var slot in ctrl.ExtraImageSlots)
-            slot.CancelAndClear();
-        ctrl.ExtraImageSlots.Clear();
-        ctrl.ExpansionHost.Children.Clear();
-
-        bool showChecklist = _expandedCompilations.Contains(item.Key);
-        bool showSearch = _expandedSearchBars.Contains(item.Key);
-        if (!showChecklist && !showSearch)
-        {
-            ctrl.ExpansionHost.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        ctrl.ExpansionHost.Visibility = Visibility.Visible;
-        if (showSearch)
-            ctrl.ExpansionHost.Children.Add(BuildInlineSearchBar(ctrl, item));
-
-        if (!showChecklist)
-            return;
-
-        var directIds = new HashSet<ulong>(BilibiliCompareViewModel.GetResolvedDirectCandidateIds(item));
-
-        foreach (var ranked in item.Candidates)
-        {
-            if (!directIds.Contains(ranked.Item.Id)) continue;
-            var ws = ranked.Item;
-            bool isOwned = _options.IsOwnedLocally(ws.Id) || ws.IsInstalledOnSteam || ws.IsSubscribedOnSteam;
-            bool allowed = !isOwned
-                && !item.SubscribedInSession
-                && !_isScanning
-                && !_isExecuting
-                && item.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
-                && _coordinator.ActiveFilter.Allows(ws);
-
-            var rowBorder = new Border
-            {
-                Height = 52,
-                Padding = new Thickness(8, 4, 10, 4),
-                CornerRadius = new CornerRadius(7),
-                Background = _specStripBrush
-            };
-            var rowGrid = new Grid { ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var thumbImg = new Image { Stretch = Stretch.UniformToFill };
-            var thumbFrame = new Border
-            {
-                Width = 76,
-                Height = 42,
-                CornerRadius = new CornerRadius(4),
-                Background = _coverFallbackBrush,
-                Child = thumbImg
-            };
-            var thumbSlot = new ImageSlot { Image = thumbImg, Frame = thumbFrame };
-            ctrl.ExtraImageSlots.Add(thumbSlot);
-            _coordinator.TryGetCachedPreviewBytes(ws.Id, out byte[]? cachedBytes);
-            string resized = WorkshopSubscriptions.BuildResizedPreviewUrl(ws.PreviewUrl, 160, 90);
-            AttachImageToSlot(thumbSlot, $"ws-mini:{ws.Id}", cachedBytes, string.IsNullOrEmpty(resized) ? ws.PreviewUrl : resized, false, InlineThumbDecodeWidth, cacheWorkshopId: ws.Id);
-
-            var (titleBtn, titleText) = CreateSingleLineTitleLink(13, FontWeights.Medium);
-            BindLinkButton(titleBtn, titleText, string.IsNullOrWhiteSpace(ws.Title) ? $"Workshop {ws.Id}" : ws.Title,
-                $"https://steamcommunity.com/sharedfiles/filedetails/?id={ws.Id}");
-
-            string typeStr = BilibiliCompareViewModel.LocalizeWallpaperType(ws.WallpaperType);
-            string sizeStr = BilibiliCompareViewModel.FormatFileSize(ws.FileSizeBytes);
-            string resStr = BilibiliCompareViewModel.NormalizeResolution(ws.Resolution);
-            string resDisplay = resStr == "—" || resStr.Contains('×') ? resStr : UiText.Get(resStr);
-            var specText = new TextBlock
-            {
-                Text = $"{(typeStr == "—" ? "—" : UiText.Get(typeStr))} · {sizeStr} · {resDisplay}",
-                FontSize = 12,
-                Foreground = _textSecondaryBrush,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-
-            var cb = new CheckBox
-            {
-                Content = isOwned ? UiText.Get("✓ 已拥有") : UiText.Get("订阅"),
-                IsChecked = isOwned || (item.ShouldSubscribe && item.SelectedWorkshopIds.Contains(ws.Id)),
-                IsEnabled = allowed,
-                MinWidth = 0,
-                FontSize = 12.5,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            cb.Click += (_, _) =>
-            {
-                if (_isScanning || _isExecuting) return;
-                bool on = cb.IsChecked == true;
-                if (on && !item.SelectedWorkshopIds.Contains(ws.Id))
-                    item.SelectedWorkshopIds.Add(ws.Id);
-                else if (!on)
-                    item.SelectedWorkshopIds.Remove(ws.Id);
-                item.ShouldSubscribe = item.SelectedWorkshopIds.Count > 0;
-                UpdateActionColumn(ctrl, item, GetActiveCandidateIndex(item));
-                UpdateFooterSummary();
-                PersistCheckpointNowIfIdle();
-            };
-
-            Grid.SetColumn(thumbFrame, 0);
-            Grid.SetColumn(titleBtn, 1);
-            Grid.SetColumn(specText, 2);
-            Grid.SetColumn(cb, 3);
-            rowGrid.Children.Add(thumbFrame);
-            rowGrid.Children.Add(titleBtn);
-            rowGrid.Children.Add(specText);
-            rowGrid.Children.Add(cb);
-            rowBorder.Child = rowGrid;
-            ctrl.ExpansionHost.Children.Add(rowBorder);
-        }
-
-        if (item.CanCleanOnBilibili)
-        {
-            var videoCleanCheck = new CheckBox
-            {
-                Content = item.CleanedInSession
-                    ? UiText.Get("已移出")
-                    : UiText.Get(BilibiliCompareViewModel.GetCleanupLabelKey(item.Video.SourceKind)),
-                IsChecked = item.CleanedInSession || item.ShouldCleanup,
-                IsEnabled = !item.CleanedInSession && !_isScanning && !_isExecuting,
-                MinWidth = 0,
-                FontSize = 12.5,
-                Margin = new Thickness(4, 2, 0, 0)
-            };
-            videoCleanCheck.Click += (_, _) =>
-            {
-                if (_isScanning || _isExecuting) return;
-                UiSoundService.Shared.Play(UiSoundCue.Tap);
-                _coordinator.SetItemCleanup(item, videoCleanCheck.IsChecked == true);
-                UpdateFooterSummary();
-                PersistCheckpointNowIfIdle();
-            };
-            ctrl.ExpansionHost.Children.Add(videoCleanCheck);
-        }
+        SyncGroups(item);
+        UpdateSelection(ctrl, item);
     }
 
     private void ToggleInlineSearchBar(RowController ctrl)
@@ -2228,15 +1419,12 @@ public sealed partial class BilibiliHarvestWindow
         if (item is null) return;
         if (!_expandedSearchBars.Add(item.Key))
             _expandedSearchBars.Remove(item.Key);
-        if (ctrl.TemplateId == "Compilation")
-            RenderCompilationChecklistIfExpanded(ctrl, item);
-        else
-            RenderInlineSearchIfExpanded(ctrl, item);
+        RenderInlineSearchIfExpanded(ctrl, item);
     }
 
     private void RenderInlineSearchIfExpanded(RowController ctrl, BilibiliHarvestItem item)
     {
-        if (ctrl.ExpansionHost is null || ctrl.TemplateId != "Comparison") return;
+        if (ctrl.ExpansionHost is null || ctrl.TemplateId is "Group" or "SourceOnly") return;
         ctrl.ExpansionHost.Children.Clear();
         if (!_expandedSearchBars.Contains(item.Key))
         {
@@ -2290,10 +1478,7 @@ public sealed partial class BilibiliHarvestWindow
         closeBtn.Click += (_, _) =>
         {
             _expandedSearchBars.Remove(item.Key);
-            if (ctrl.TemplateId == "Compilation")
-                RenderCompilationChecklistIfExpanded(ctrl, item);
-            else
-                RenderInlineSearchIfExpanded(ctrl, item);
+            RenderInlineSearchIfExpanded(ctrl, item);
         };
         queryBox.KeyDown += async (_, e) =>
         {
@@ -2546,7 +1731,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void AttachRowKeyboardShortcuts(RowController ctrl)
     {
-        ctrl.RootBorder.KeyDown += (sender, e) =>
+        ctrl.RootBorder.PreviewKeyDown += (sender, e) =>
         {
             var (isTextInput, isInteractiveChild) = InspectKeyOrigin(e.OriginalSource, ctrl.RootBorder);
             if (isTextInput)
@@ -2558,14 +1743,20 @@ public sealed partial class BilibiliHarvestWindow
             bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
                 .HasFlag(CoreVirtualKeyStates.Down);
 
+            int digit = (int)e.Key - (int)VirtualKey.Number1;
+            if (digit is >= 0 and < 6 && digit < ctrl.Cells.Count)
+            {
+                FocusCandidate(ctrl, digit);
+                e.Handled = true;
+                return;
+            }
             switch (e.Key)
             {
                 case VirtualKey.Left:
-                    StepPreviewCandidate(ctrl, -1);
-                    e.Handled = true;
-                    break;
                 case VirtualKey.Right:
-                    StepPreviewCandidate(ctrl, +1);
+                    if (ctrl.Cells.Count == 0) return;
+                    int current = ctrl.Cells.FindIndex(c => c.Index == GetActiveCandidateIndex(item));
+                    FocusCandidate(ctrl, Math.Clamp(current + (e.Key == VirtualKey.Left ? -1 : 1), 0, ctrl.Cells.Count - 1));
                     e.Handled = true;
                     break;
                 case VirtualKey.Space:
@@ -2580,22 +1771,28 @@ public sealed partial class BilibiliHarvestWindow
                             e.Handled = true;
                         }
                     }
-                    else if (ctrl.SubscribeCheck is { IsEnabled: true } sc)
+                    else if (ctrl.Cells.Count > 0)
                     {
-                        sc.IsChecked = sc.IsChecked != true;
-                        OnSubscribeCheckClicked(ctrl);
+                        var active = ctrl.Cells.FirstOrDefault(c => c.Index == GetActiveCandidateIndex(item)) ?? ctrl.Cells[0];
+                        ToggleSelection(item, active.Index);
                         e.Handled = true;
                     }
                     break;
                 case VirtualKey.Enter:
                     if (isInteractiveChild)
                         break;
-                    _ = OpenDualCoverZoomFromCtrlAsync(ctrl);
+                    _ = InspectRowAsync(ctrl);
                     e.Handled = true;
                     break;
                 case VirtualKey.Escape:
-                    if (_expandedCompilations.Remove(item.Key)
-                        || _expandedSearchBars.Remove(item.Key)
+                    if (_expandedCompilations.Remove(item.Key))
+                    {
+                        SyncGroups(item);
+                        foreach (var parent in _realizedControllers)
+                            if (parent.BoundItem == item && parent.TemplateId == "Compilation") UpdateSelection(parent, item);
+                        e.Handled = true;
+                    }
+                    else if (_expandedSearchBars.Remove(item.Key)
                         || _expandedSourceCandidates.Remove(item.Key)
                         || _expandedFakeLinks.Remove(item.Key))
                     {
@@ -2618,7 +1815,7 @@ public sealed partial class BilibiliHarvestWindow
     private void MoveFocusAdjacentRow(RowController ctrl, int delta)
     {
         if (ctrl.BoundItem is null) return;
-        int idx = _activeRows.IndexOf(ctrl.BoundItem);
+        int idx = _activeRows.IndexOf((object?)ctrl.Group ?? ctrl.BoundItem);
         if (idx < 0) return;
         int target = Math.Clamp(idx + delta, 0, _activeRows.Count - 1);
         if (target == idx) return;
@@ -2628,101 +1825,6 @@ public sealed partial class BilibiliHarvestWindow
         {
             el.StartBringIntoView();
             el.Focus(FocusState.Keyboard);
-        }
-    }
-
-    // ─── Dual-Cover Side-by-Side Zoom Lightbox & Match Details Dialogs ───────
-
-    private async Task OpenDualCoverZoomFromCtrlAsync(RowController ctrl)
-    {
-        if (ctrl.BoundItem is not { } item) return;
-        await ShowDualCoverZoomDialogAsync(item, GetActiveCandidateIndex(item));
-    }
-
-    private async Task ShowDualCoverZoomDialogAsync(BilibiliHarvestItem item, int candIdx)
-    {
-        if (_isClosed || _isDialogOpen) return;
-        using var dialogCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
-        var slots = new List<ImageSlot>();
-
-        try
-        {
-            double dialogContentWidth = Math.Clamp(Root.ActualWidth - 112, 560, 840);
-            var body = new StackPanel { Spacing = 10, Width = dialogContentWidth };
-            var covers = new Grid { ColumnSpacing = 12 };
-            covers.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            covers.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            var (biliFrame, biliSlot) = CreateCoverPairSlot(UiText.Get("B站"), 400, 225, () => { });
-            biliFrame.Width = double.NaN;
-            biliFrame.Height = 225;
-            biliFrame.HorizontalAlignment = HorizontalAlignment.Stretch;
-            ToolTipService.SetToolTip(biliFrame, null);
-            slots.Add(biliSlot);
-            covers.Children.Add(biliFrame);
-
-            _coordinator.TryGetCachedCoverBytes(item.Video.CoverUrl, out byte[]? cachedBiliCover);
-            AttachImageToSlot(biliSlot, $"zoom-bili:{item.Key}", cachedBiliCover, item.Video.CoverUrl, true, ZoomCoverDecodeWidth, dialogCts.Token);
-
-            var wsInfoText = new TextBlock { FontSize = 12.5, Foreground = _textSecondaryBrush, TextWrapping = TextWrapping.Wrap };
-            if (candIdx >= 0 && candIdx < item.Candidates.Count)
-            {
-                var ranked = item.Candidates[candIdx];
-                var ws = ranked.Item;
-                var (wsFrame, wsSlot) = CreateCoverPairSlot(UiText.Get("工坊"), 400, 225, () => { });
-                wsFrame.Width = double.NaN;
-                wsFrame.Height = 225;
-                wsFrame.HorizontalAlignment = HorizontalAlignment.Stretch;
-                ToolTipService.SetToolTip(wsFrame, null);
-                slots.Add(wsSlot);
-                Grid.SetColumn(wsFrame, 1);
-                covers.Children.Add(wsFrame);
-
-                _coordinator.TryGetCachedPreviewBytes(ws.Id, out byte[]? cachedBytes);
-                AttachImageToSlot(wsSlot, $"zoom-ws:{ws.Id}", cachedBytes, ws.PreviewUrl, false, ZoomCoverDecodeWidth, dialogCts.Token, cacheWorkshopId: ws.Id);
-
-                var basis = BilibiliCompareViewModel.ResolveMatchBasis(ranked);
-                string basisStr = basis.Kind == BilibiliMatchBasisKind.VisualScore && basis.Percent is { } pct
-                    ? UiText.Format($"封面 {pct}%")
-                    : UiText.Get(basis.LabelKey);
-                string typeKeyZoom = BilibiliCompareViewModel.LocalizeWallpaperType(ws.WallpaperType);
-                string resKeyZoom = BilibiliCompareViewModel.NormalizeResolution(ws.Resolution);
-                string resDisplayZoom = resKeyZoom == "—" || resKeyZoom.Contains('×') ? resKeyZoom : UiText.Get(resKeyZoom);
-                wsInfoText.Text = $"{ws.Title}  ·  {(typeKeyZoom == "—" ? "—" : UiText.Get(typeKeyZoom))}  ·  {BilibiliCompareViewModel.FormatFileSize(ws.FileSizeBytes)}  ·  {resDisplayZoom}  ·  {BilibiliCompareViewModel.FormatContentRating(ws.Rating)}  ·  {basisStr}";
-            }
-            else
-            {
-                var emptyBox = new Border
-                {
-                    Height = 225,
-                    CornerRadius = new CornerRadius(6),
-                    Background = _coverFallbackBrush,
-                    Child = new TextBlock { Text = UiText.Get("未找到匹配壁纸"), Foreground = _textSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
-                };
-                Grid.SetColumn(emptyBox, 1);
-                covers.Children.Add(emptyBox);
-            }
-
-            body.Children.Add(covers);
-            body.Children.Add(new TextBlock { Text = $"{UiText.Get("B站")}：{item.Video.Title}", FontSize = 13, TextWrapping = TextWrapping.Wrap });
-            if (!string.IsNullOrWhiteSpace(wsInfoText.Text))
-                body.Children.Add(wsInfoText);
-
-            var dialog = new ContentDialog
-            {
-                Title = UiText.Get("封面放大对比"),
-                Content = body,
-                CloseButtonText = UiText.Get("关闭"),
-                DefaultButton = ContentDialogButton.Close,
-                MaxWidth = 920
-            };
-            dialog.Resources["ContentDialogMaxWidth"] = 920.0;
-            await TryShowDialogAsync(dialog);
-        }
-        finally
-        {
-            dialogCts.Cancel();
-            foreach (var s in slots) s.CancelAndClear();
         }
     }
 
@@ -2762,13 +1864,10 @@ public sealed partial class BilibiliHarvestWindow
             AddLine(UiText.Get("判定依据"), r.EvidenceSummary);
             if (!string.IsNullOrWhiteSpace(ws.Resolution))
                 AddLine(UiText.Get("分辨率"), ws.Resolution);
-            if (ws.Subscriptions > 0 || ws.Favorites > 0)
-                AddLine(UiText.Get("订阅/收藏"), $"{ws.Subscriptions:N0} / {ws.Favorites:N0}");
-            if (ws.VotesUp + ws.VotesDown > 0)
-            {
-                int approval = Math.Clamp((int)Math.Round(ws.VotesUp * 100.0 / (ws.VotesUp + ws.VotesDown)), 0, 100);
-                AddLine(UiText.Get("好评率"), $"{approval}% ({ws.VotesUp} / {ws.VotesDown})");
-            }
+            string subs = BilibiliCompareViewModel.FormatCompactCount(ws.Subscriptions, ws.HasSubscriptionCount);
+            string favorites = BilibiliCompareViewModel.FormatCompactCount(ws.Favorites, ws.HasFavoriteCount);
+            AddLine(UiText.Get("订阅/收藏"), $"{subs} / {favorites}");
+            AddLine(UiText.Get("好评率"), BilibiliCompareViewModel.FormatVoteSummary(ws.VotesUp, ws.VotesDown, ws.HasVoteCounts).FullText);
         }
 
         var dialog = new ContentDialog
@@ -2783,6 +1882,9 @@ public sealed partial class BilibiliHarvestWindow
 
     // ─── Per-Row Async Image Lifecycle (zero stale swaps, single-frame WIC GIF decode) ──
 
+    private readonly SemaphoreSlim _decodeGate = new(2, 2);
+    private readonly SemaphoreSlim _downloadGate = new(4, 4);
+
     private void AttachImageToSlot(
         ImageSlot slot,
         string boundKey,
@@ -2793,6 +1895,7 @@ public sealed partial class BilibiliHarvestWindow
         CancellationToken externalCt = default,
         ulong? cacheWorkshopId = null)
     {
+        boundKey = $"{boundKey}:{decodeWidth}:{url}";
         if (slot.BoundKey == boundKey && (slot.Image.Source is not null || slot.Cts is not null))
             return;
 
@@ -2820,63 +1923,48 @@ public sealed partial class BilibiliHarvestWindow
     {
         try
         {
-            byte[]? bytes = preloadedBytes;
-            if (bytes is not { Length: > 0 } && !string.IsNullOrWhiteSpace(url))
+            bool hd = decodeWidth > 448;
+            bool Current() => !_isClosed && !ct.IsCancellationRequested && slot.Generation == expectedGen && slot.BoundKey == expectedKey;
+
+            async Task PaintAsync(byte[] bytes, int width)
             {
-                bytes = isBiliCover
-                    ? await _apiClient.DownloadCoverBytesAsync(url, ct)
+                await _decodeGate.WaitAsync(ct);
+                try
+                {
+                    var frame = await Task.Run(() => DecodeSingleFrameAsync(bytes, width, ct), ct);
+                    if (frame is null || !Current()) return;
+                    var (pixels, w, h) = frame.Value;
+                    var bitmap = new WriteableBitmap(w, h);
+                    using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(pixels);
+                    bitmap.Invalidate();
+                    slot.Image.Source = bitmap;
+                    if (slot.Placeholder is not null) slot.Placeholder.Visibility = Visibility.Collapsed;
+                }
+                finally { _decodeGate.Release(); }
+            }
+
+            if (preloadedBytes is { Length: > 0 })
+            {
+                await PaintAsync(preloadedBytes, Math.Min(decodeWidth, 448));
+                if (!hd) return;
+            }
+            if (!Current() || string.IsNullOrWhiteSpace(url)) return;
+            preloadedBytes = null;
+            await _downloadGate.WaitAsync(ct);
+            try
+            {
+                var bytes = isBiliCover
+                    ? await _apiClient.DownloadCoverBytesAsync(url, ct, compact: !hd)
                     : await _options.DownloadPreviewBytesAsync(url, ct);
-
-                if (bytes is { Length: > 0 } && !_isClosed)
+                if (bytes is not { Length: > 0 } || !Current()) return;
+                if (!hd)
                 {
-                    if (isBiliCover)
-                        _coordinator.CacheCoverBytes(url, bytes);
-                    else if (cacheWorkshopId is { } wsId and > 0)
-                        _coordinator.CachePreviewBytes(wsId, bytes);
+                    if (isBiliCover) _coordinator.CacheCoverBytes(url, bytes);
+                    else if (cacheWorkshopId is { } id and > 0) _coordinator.CachePreviewBytes(id, bytes);
                 }
+                await PaintAsync(bytes, decodeWidth);
             }
-
-            if (_isClosed || ct.IsCancellationRequested || slot.Generation != expectedGen || slot.BoundKey != expectedKey)
-                return;
-            if (bytes is not { Length: > 0 })
-                return;
-
-            ImageSource? source;
-            if (IsGifBytes(bytes))
-            {
-                // Single-frame WIC decode to WriteableBitmap at target width — zero retained stream, zero multi-frame GIF decoder!
-                var frame = await Task.Run(() => DecodeSingleGifFrameBgraAsync(bytes, decodeWidth, ct), ct);
-                if (frame is null || _isClosed || ct.IsCancellationRequested || slot.Generation != expectedGen || slot.BoundKey != expectedKey)
-                    return;
-
-                var wb = new WriteableBitmap(frame.Value.Width, frame.Value.Height);
-                using (var pixelStream = wb.PixelBuffer.AsStream())
-                {
-                    pixelStream.Write(frame.Value.BgraPixels, 0, frame.Value.BgraPixels.Length);
-                }
-                wb.Invalidate();
-                source = wb;
-            }
-            else
-            {
-                var bmp = new BitmapImage
-                {
-                    DecodePixelWidth = decodeWidth,
-                    DecodePixelType = DecodePixelType.Physical,
-                    AutoPlay = false
-                };
-                using var ms = new MemoryStream(bytes, writable: false);
-                using var ras = ms.AsRandomAccessStream();
-                await bmp.SetSourceAsync(ras);
-                source = bmp;
-            }
-
-            if (!_isClosed && !ct.IsCancellationRequested && slot.Generation == expectedGen && slot.BoundKey == expectedKey)
-            {
-                slot.Image.Source = source;
-                if (slot.Placeholder is not null)
-                    slot.Placeholder.Visibility = Visibility.Collapsed;
-            }
+            finally { _downloadGate.Release(); }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -2893,21 +1981,21 @@ public sealed partial class BilibiliHarvestWindow
         }
     }
 
-    private static async Task<(byte[] BgraPixels, int Width, int Height)?> DecodeSingleGifFrameBgraAsync(
-        byte[] gifBytes,
+    private static async Task<(byte[] BgraPixels, int Width, int Height)?> DecodeSingleFrameAsync(
+        byte[] imageBytes,
         int targetWidth,
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        using var ms = new MemoryStream(gifBytes, writable: false);
+        using var ms = new MemoryStream(imageBytes, writable: false);
         using var ras = ms.AsRandomAccessStream();
-        var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras);
+        var decoder = await BitmapDecoder.CreateAsync(ras);
         if (decoder.FrameCount == 0)
             return null;
 
         ct.ThrowIfCancellationRequested();
         var chosen = await decoder.GetFrameAsync(0);
-        if (decoder.FrameCount > 1 && await IsGifFrameNearlyBlankAsync(chosen))
+        if (IsGifBytes(imageBytes) && decoder.FrameCount > 1 && await IsGifFrameNearlyBlankAsync(chosen))
         {
             uint count = decoder.FrameCount;
             uint[] sampleFrames = [1, count / 8, count / 4, count / 2, count - 1];
@@ -2926,7 +2014,8 @@ public sealed partial class BilibiliHarvestWindow
         if (chosen.PixelWidth == 0 || chosen.PixelHeight == 0)
             return null;
 
-        double scale = Math.Min(1.0, Math.Max(32, targetWidth) / (double)chosen.PixelWidth);
+        double scale = Math.Min(1.0, Math.Min(targetWidth / (double)chosen.PixelWidth,
+            targetWidth * 9.0 / (16 * chosen.PixelHeight)));
         uint scaledW = (uint)Math.Max(1, Math.Round(chosen.PixelWidth * scale));
         uint scaledH = (uint)Math.Max(1, Math.Round(chosen.PixelHeight * scale));
         var transform = new BitmapTransform

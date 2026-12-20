@@ -20,14 +20,14 @@ internal static class BilibiliCompareUiChecks
 
     private static void TestCoverSizeBreakpoints(Action<bool, string> check)
     {
-        check(BilibiliCompareViewModel.ResolveCoverSize(920) == new BilibiliCoverSize(144, 81),
-            "Cover size below 1080 DIP is 144x81");
-        check(BilibiliCompareViewModel.ResolveCoverSize(1079) == new BilibiliCoverSize(144, 81),
-            "Cover size at 1079 DIP is 144x81");
-        check(BilibiliCompareViewModel.ResolveCoverSize(1080) == new BilibiliCoverSize(152, 86),
-            "Cover size at 1080 DIP is 152x86");
-        check(BilibiliCompareViewModel.ResolveCoverSize(1159) == new BilibiliCoverSize(152, 86),
-            "Cover size at 1159 DIP is 152x86");
+        check(BilibiliCompareViewModel.ResolveCoverSize(920) == new BilibiliCoverSize(128, 72),
+            "Cover size below 1080 DIP is 128x72");
+        check(BilibiliCompareViewModel.ResolveCoverSize(1079) == new BilibiliCoverSize(128, 72),
+            "Cover size at 1079 DIP is 128x72");
+        check(BilibiliCompareViewModel.ResolveCoverSize(1080) == new BilibiliCoverSize(144, 81),
+            "Cover size at 1080 DIP is 144x81");
+        check(BilibiliCompareViewModel.ResolveCoverSize(1159) == new BilibiliCoverSize(144, 81),
+            "Cover size at 1159 DIP is 144x81");
         check(BilibiliCompareViewModel.ResolveCoverSize(1160) == new BilibiliCoverSize(160, 90),
             "Cover size at 1160 DIP is 160x90");
         check(BilibiliCompareViewModel.ResolveCoverSize(1440) == new BilibiliCoverSize(160, 90),

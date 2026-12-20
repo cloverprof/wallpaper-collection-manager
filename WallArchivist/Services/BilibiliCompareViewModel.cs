@@ -127,17 +127,28 @@ internal static class BilibiliCompareViewModel
 
     /// <summary>
     /// Responsive equal 16:9 cover frame dimensions based on Root.ActualWidth DIP breakpoints:
-    ///   &lt; 1080      → 144 × 81
-    ///   1080–1159   → 152 × 86
+    ///   &lt; 1080      → 128 × 72
+    ///   1080–1159   → 144 × 81
     ///   ≥ 1160      → 160 × 90
     /// </summary>
     public static BilibiliCoverSize ResolveCoverSize(double rootWidthDip)
     {
         if (rootWidthDip < 1080)
-            return new BilibiliCoverSize(144, 81);
+            return new BilibiliCoverSize(128, 72);
         if (rootWidthDip < 1160)
-            return new BilibiliCoverSize(152, 86);
+            return new BilibiliCoverSize(144, 81);
         return new BilibiliCoverSize(160, 90);
+    }
+
+    // Allow for the source controls, column gutters and 152 DIP of data per candidate.
+    public static (bool Top, int Columns, int CoverHeight) ComparisonLayout(double innerWidth, int count)
+    {
+        int columns = Math.Clamp(count, 1, 6);
+        bool top = innerWidth < 216 + columns * 180;
+        if (top && innerWidth < columns * 164 - 8)
+            columns = (columns + 1) / 2;
+        double cell = (innerWidth - (top ? 0 : 216) + 8) / columns - 8;
+        return (top, columns, (int)Math.Clamp((cell - 12) * 9 / 16, 78, 126));
     }
 
     public static string LocalizeWallpaperType(string? rawType) => (rawType ?? "").Trim().ToLowerInvariant() switch
@@ -258,7 +269,7 @@ internal static class BilibiliCompareViewModel
     /// - IgnoredNonWallpaper → slim 36px single-line row (zero image decoding)
     /// - 2+ resolved direct Workshop IDs (even when bucketed as HighConfidence / AlreadyOwned) → Compilation card
     /// - SuspectedFakeCloudOnly / Unmatched / zero-candidate items / 0-1 candidate SuspectedCompilation → SourceOnly card
-    /// - Otherwise → Standard 104px Comparison card
+    /// - Otherwise → Single or multi-candidate comparison card
     /// </summary>
     public static BilibiliCardTemplateKind ResolveCardTemplate(BilibiliHarvestItem item)
     {
@@ -268,7 +279,9 @@ internal static class BilibiliCompareViewModel
         if (item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly)
             return BilibiliCardTemplateKind.SourceOnly;
 
-        if (GetResolvedDirectCandidateIds(item).Count >= 2)
+        if (GetResolvedDirectCandidateIds(item).Count >= 2
+            || (item.Bucket == BilibiliHarvestBucket.SuspectedCompilation
+                && (item.ParsedCompilationItems.Length > 0 || item.Candidates.Count >= 2)))
             return BilibiliCardTemplateKind.Compilation;
 
         if (item.Candidates.Count == 0)
@@ -293,7 +306,7 @@ internal static class BilibiliCompareViewModel
         var matched = new List<ulong>();
         foreach (var cand in item.Candidates)
         {
-            if (directSet.Contains(cand.Item.Id) && !matched.Contains(cand.Item.Id))
+            if (directSet.Remove(cand.Item.Id))
                 matched.Add(cand.Item.Id);
         }
         return matched.Count >= 2 ? matched : [];
@@ -302,8 +315,6 @@ internal static class BilibiliCompareViewModel
     /// <summary>
     /// Returns the 0-based candidate index currently selected for single-selection subscription,
     /// or -1 if nothing is selected or multiple Workshop IDs are selected.
-    /// Used so flipping candidates (◀ / ▶) only previews and shows "已选第 N 项" instead of
-    /// silently overwriting SelectedWorkshopIds.
     /// </summary>
     public static int FindSingleSelectedCandidateIndex(BilibiliHarvestItem item)
     {
@@ -422,7 +433,7 @@ internal static class BilibiliCompareViewModel
         ulong total = (ulong)votesUp + votesDown;
         if (hasVoteCounts == false || total == 0)
         {
-            string unrated = en ? "Unrated" : "暂无评价";
+            string unrated = englishOverride is null ? UiText.Get("暂无评价") : en ? "Unrated" : "暂无评价";
             return new WorkshopVoteSummary(unrated, unrated, IsRated: false, ApprovalPercent: null, TotalVotes: 0);
         }
 
@@ -430,15 +441,15 @@ internal static class BilibiliCompareViewModel
         if (total < 10)
         {
             string ratio = $"{votesUp}/{total}";
-            string full = en ? $"{votesUp}/{total} positive" : $"{votesUp}/{total} 好评";
+            string full = englishOverride is null ? UiText.Format($"{votesUp}/{total} 好评")
+                : en ? $"{votesUp}/{total} positive" : $"{votesUp}/{total} 好评";
             return new WorkshopVoteSummary(ratio, full, IsRated: true, ApprovalPercent: pct, TotalVotes: total);
         }
 
         string countStr = FormatCompactCount(total, hasCount: true, englishOverride: en);
         string compact = $"{pct}% ({countStr})";
-        string fullText = en
-            ? $"{pct}% positive ({total:N0} votes)"
-            : $"{pct}% 好评（共 {total:N0} 票）";
+        string fullText = englishOverride is null ? UiText.Format($"{pct}% 好评（共 {total:N0} 票）")
+            : en ? $"{pct}% positive ({total:N0} votes)" : $"{pct}% 好评（共 {total:N0} 票）";
         return new WorkshopVoteSummary(compact, fullText, IsRated: true, ApprovalPercent: pct, TotalVotes: total);
     }
 }

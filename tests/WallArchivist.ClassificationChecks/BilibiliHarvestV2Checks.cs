@@ -521,6 +521,37 @@ internal static class BilibiliHarvestV2Checks
             && !rComp.ShouldCleanup
             && rComp.ParsedCompilationItems.Length == 4,
             $"V2 hidden numbered compilation lands in SuspectedCompilation with 4 parsed items & ShouldCleanup=false (bucket={rComp.Bucket}, items={rComp.ParsedCompilationItems.Length})");
+
+        check(BilibiliCompareViewModel.ResolveCardTemplate(rComp) == BilibiliCardTemplateKind.Compilation,
+            "Parsed collection titles can be expanded even without a resolved Workshop ID");
+        var pair = new BilibiliHarvestItem
+        {
+            Key = "pair", Video = creatorReplyVideo, Bucket = BilibiliHarvestBucket.NeedsReview,
+            Candidates = [rCreator.Candidates[0], rTrunc.Candidates[0]], ShouldCleanup = true
+        };
+        ulong first = pair.Candidates[0].Item.Id, second = pair.Candidates[1].Item.Id;
+        check(coord.TryToggleCandidate(pair, first) && !coord.TryToggleCandidate(pair, 0)
+            && !coord.TrySelectCandidate(pair, 42) && pair.SelectedWorkshopIds.SequenceEqual([first])
+            && coord.TryToggleCandidate(pair, second) && pair.SelectedWorkshopIds.SequenceEqual([second])
+            && coord.TryToggleCandidate(pair, second) && pair.SelectedWorkshopIds.Count == 0
+            && !pair.ShouldSubscribe && pair.ShouldCleanup,
+            "Candidate toggles preserve a prior valid choice on rejection and expose removal only on deselection");
+        pair.DirectIds = new([first, second], [], false);
+        check(coord.TryToggleCandidate(pair, second) && coord.TryToggleCandidate(pair, first)
+            && pair.SelectedWorkshopIds.SequenceEqual([second, first]) && coord.TryToggleCandidate(pair, second)
+            && pair.SelectedWorkshopIds.SequenceEqual([first]) && pair.ShouldSubscribe,
+            "Collection choices toggle independently, including after returning to one selection");
+        foreach (int width in new[] { 920, 959, 1080, 1131, 1180, 1280, 1440, 1600 })
+        {
+            for (int n = 2; n <= 6; n++)
+            {
+                var (top, columns, height) = BilibiliCompareViewModel.ComparisonLayout(width - 72, n);
+                double cellWidth = (width - 72 - (top ? 0 : 216) + 8) / columns - 8;
+                check(cellWidth >= 156 && (n == 6 || columns == n) && height is >= 78 and <= 126
+                    && (width != 920 || n < 4 || top) && (width < 1280 || n > 5 || !top),
+                    $"Comparison fits {n} candidates at {width} DIP");
+            }
+        }
     }
 
     private static void RunV2RichMetadataAndCheckpointChecks(Action<bool, string> check)
