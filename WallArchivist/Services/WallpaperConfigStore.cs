@@ -23,13 +23,16 @@ internal sealed class WallpaperConfigWindowPreferences
 {
     public WallpaperConfigDisplayMode DisplayMode { get; set; } = WallpaperConfigDisplayMode.Floating;
     public double Opacity { get; set; } = 1.0;
+    // Keep legacy alpha round-trippable for imported backups. Only use it as a surface tint.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double SurfaceOpacity => Opacity is >= .94 and <= 1 ? Opacity : .97;
     public bool AutoCollapse { get; set; } = false;
     public bool AlwaysOnTop { get; set; } = true;
     public bool FollowSelection { get; set; } = true;
     public int WindowX { get; set; } = int.MinValue;
     public int WindowY { get; set; } = int.MinValue;
-    public int WindowWidth { get; set; } = 390;
-    public int WindowHeight { get; set; } = 680;
+    public int WindowWidth { get; set; } = 424;
+    public int WindowHeight { get; set; } = 780;
     public int SidebarWidth { get; set; } = 360;
 }
 
@@ -168,7 +171,7 @@ internal sealed class WallpaperConfigStore
             return new WallpaperConfigWindowPreferences
             {
                 DisplayMode = p.DisplayMode,
-                Opacity = Math.Clamp(p.Opacity, 0.25, 1.0),
+                Opacity = double.IsFinite(p.Opacity) ? Math.Clamp(p.Opacity, 0.25, 1.0) : 1,
                 AutoCollapse = p.AutoCollapse,
                 AlwaysOnTop = p.AlwaysOnTop,
                 FollowSelection = p.FollowSelection,
@@ -188,7 +191,7 @@ internal sealed class WallpaperConfigStore
             _state.Preferences = new WallpaperConfigWindowPreferences
             {
                 DisplayMode = prefs.DisplayMode,
-                Opacity = Math.Clamp(prefs.Opacity, 0.25, 1.0),
+                Opacity = double.IsFinite(prefs.Opacity) ? Math.Clamp(prefs.Opacity, 0.25, 1.0) : 1,
                 AutoCollapse = prefs.AutoCollapse,
                 AlwaysOnTop = prefs.AlwaysOnTop,
                 FollowSelection = prefs.FollowSelection,

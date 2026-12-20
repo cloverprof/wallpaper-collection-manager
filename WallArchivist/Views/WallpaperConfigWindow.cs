@@ -17,9 +17,10 @@ namespace WallArchivist.Views;
 
 internal sealed class WallpaperConfigWindow : Window
 {
-    private const int GwlExStyle = -20;
-    private const int WsExLayered = 0x00080000;
-    private const uint LwaAlpha = 0x00000002;
+    private const int DwmCloak = 13;
+    private const int DwmCloaked = 14;
+    private nint _cloakedMain;
+    private bool _peeking;
     private const uint WmNcLButtonDown = 0x00A1;
     private const nint HtCaption = 2;
     private const int VkLButton = 0x01;
@@ -76,7 +77,6 @@ internal sealed class WallpaperConfigWindow : Window
         try { AppWindow.SetIcon(App.AppIconPath); }
         catch (Exception ex) when (ex is System.IO.IOException or ArgumentException or COMException) { }
 
-        EnableLayeredWindowStyle();
 
         _panelHost = new Border();
         _expandedFrame = new Border
@@ -119,7 +119,6 @@ internal sealed class WallpaperConfigWindow : Window
         {
             Glyph = "\uE740",
             FontSize = 11,
-            Opacity = 0.78,
             Foreground = _pillForegroundBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -139,17 +138,34 @@ internal sealed class WallpaperConfigWindow : Window
         _collapsedPill.Tapped += (_, _) => ExpandIfCollapsed();
 
         _root = new Grid();
+        _root.KeyDown += (_, e) =>
+        {
+            if (_peeking && e.Key == Windows.System.VirtualKey.Escape)
+            {
+                _attachedPanel?.EndPeek();
+                e.Handled = true;
+            }
+        };
+        Activated += (_, e) =>
+        {
+            if (_peeking && e.WindowActivationState == WindowActivationState.Deactivated)
+                _attachedPanel?.EndPeek();
+        };
         _root.Children.Add(_expandedFrame);
         _root.Children.Add(_collapsedPill);
         Content = _root;
 
         var prefs = _store.GetPreferences();
-        _opacity = Math.Clamp(prefs.Opacity, 0.25, 1.0);
+        _opacity = prefs.SurfaceOpacity;
+        if (prefs.Opacity != _opacity)
+        {
+            prefs.Opacity = _opacity;
+            _store.SavePreferences(prefs);
+        }
         _autoCollapse = prefs.AutoCollapse;
         _alwaysOnTop = prefs.AlwaysOnTop;
         _presenter.IsAlwaysOnTop = _alwaysOnTop;
         RestoreInitialBounds(prefs);
-        ApplyWindowAlpha(_opacity);
 
         ApplyThemeSurface();
         ThemeService.Active.ThemeChanged += OnThemeChanged;
@@ -172,6 +188,7 @@ internal sealed class WallpaperConfigWindow : Window
         _panelHost.Child = panel;
         panel.DragRegionElement.PointerPressed += DragRegion_PointerPressed;
         panel.WallpaperLoaded += Panel_WallpaperLoaded;
+        panel.PeekChanged += SetPeek;
         UpdatePillTitle(panel.CurrentTitle);
     }
 
@@ -179,6 +196,8 @@ internal sealed class WallpaperConfigWindow : Window
     {
         if (_attachedPanel is null) return;
         _attachedPanel.DragRegionElement.PointerPressed -= DragRegion_PointerPressed;
+        _attachedPanel.EndPeek();
+        _attachedPanel.PeekChanged -= SetPeek;
         _attachedPanel.WallpaperLoaded -= Panel_WallpaperLoaded;
         _panelHost.Child = null;
         _attachedPanel = null;
@@ -199,6 +218,7 @@ internal sealed class WallpaperConfigWindow : Window
     public void HideWindow()
     {
         _hoverTimer.Stop();
+        SetPeek(null);
         ExpandIfCollapsed(showAfter: false);
         SaveBoundsToStore();
         _attachedPanel?.OnHostWindowHidden();
@@ -210,8 +230,8 @@ internal sealed class WallpaperConfigWindow : Window
 
     public void SetOpacity(double opacity)
     {
-        _opacity = Math.Clamp(opacity, 0.25, 1.0);
-        ApplyWindowAlpha(_isCollapsed ? CollapsedAlpha() : _opacity);
+        if (!double.IsFinite(opacity)) return;
+        _opacity = Math.Clamp(opacity, .94, 1.0);
         // Debounce disk write while dragging opacity slider so transparency stays 60fps
         if (_opacitySaveTimer is null)
         {
@@ -315,8 +335,8 @@ internal sealed class WallpaperConfigWindow : Window
         double scale = WindowScale();
         int maxW = Math.Max(200, work.Width - 32);
         int maxH = Math.Max(200, work.Height - 32);
-        int minW = Math.Min((int)Math.Round(310 * scale), maxW);
-        int minH = Math.Min((int)Math.Round(380 * scale), maxH);
+        int minW = Math.Min((int)Math.Round(360 * scale), maxW);
+        int minH = Math.Min((int)Math.Round(480 * scale), maxH);
         int width = Math.Clamp((int)Math.Round(prefs.WindowWidth * scale), minW, maxW);
         int height = Math.Clamp((int)Math.Round(prefs.WindowHeight * scale), minH, maxH);
 
@@ -357,7 +377,7 @@ internal sealed class WallpaperConfigWindow : Window
         var current = source;
         while (current is not null)
         {
-            if (current is ButtonBase or TextBox or Slider or ComboBox or ToggleSwitch)
+            if (current is ButtonBase or TextBox or StudioScrubberBar or ComboBox or ToggleSwitch)
                 return true;
             current = VisualTreeHelper.GetParent(current);
         }
@@ -367,6 +387,7 @@ internal sealed class WallpaperConfigWindow : Window
     private void HoverTimer_Tick(object? sender, object e)
     {
         if (!IsWindowVisible(_hwnd) || IsIconic(_hwnd)) return;
+        if (_peeking) return;
         if (!_autoCollapse)
         {
             if (_isCollapsed) ExpandIfCollapsed();
@@ -468,7 +489,6 @@ internal sealed class WallpaperConfigWindow : Window
         }
         finally { _suppressBoundsSave = false; }
 
-        ApplyWindowAlpha(CollapsedAlpha());
     }
 
     private void ExpandIfCollapsed(bool showAfter = true)
@@ -501,7 +521,6 @@ internal sealed class WallpaperConfigWindow : Window
         }
         finally { _suppressBoundsSave = false; }
 
-        ApplyWindowAlpha(_opacity);
         if (showAfter) AppWindow.Show();
     }
 
@@ -509,6 +528,7 @@ internal sealed class WallpaperConfigWindow : Window
     {
         if (_suppressBoundsSave || _isCollapsed) return;
         if (!args.DidPositionChange && !args.DidSizeChange) return;
+        if (_peeking) _attachedPanel?.EndPeek();
         var pos = sender.Position;
         var size = sender.Size;
         if (size.Width >= 260 && size.Height >= 260)
@@ -528,6 +548,7 @@ internal sealed class WallpaperConfigWindow : Window
         double scale = WindowScale();
         if (_expandedBounds.Width < 260 || _expandedBounds.Height < 260) return;
         var prefs = _store.GetPreferences();
+        prefs.Opacity = _opacity;
         prefs.WindowX = _expandedBounds.X;
         prefs.WindowY = _expandedBounds.Y;
         prefs.WindowWidth = (int)Math.Round(_expandedBounds.Width / scale);
@@ -546,18 +567,50 @@ internal sealed class WallpaperConfigWindow : Window
         return new RectInt32(x, y, w, h);
     }
 
-    private double CollapsedAlpha() => Math.Clamp(Math.Min(_opacity * 0.62, 0.48), 0.28, 0.52);
-
-    private void EnableLayeredWindowStyle()
+    // Clip the HWND, not the visual tree. Pointer capture, scroll offset and the bar's
+    // coordinate system survive the transition. Only this app's library is cloaked.
+    private void SetPeek(FrameworkElement? target)
     {
-        nint style = GetWindowLongPtr(_hwnd, GwlExStyle);
-        _ = SetWindowLongPtr(_hwnd, GwlExStyle, style | WsExLayered);
-    }
-
-    private void ApplyWindowAlpha(double unitOpacity)
-    {
-        byte alpha = (byte)Math.Clamp((int)Math.Round(unitOpacity * 255.0), 60, 255);
-        _ = SetLayeredWindowAttributes(_hwnd, 0, alpha, LwaAlpha);
+        if (target is null)
+        {
+            if (_cloakedMain != 0)
+            {
+                int off = 0;
+                DwmSetWindowAttribute(_cloakedMain, DwmCloak, ref off, sizeof(int));
+                _cloakedMain = 0;
+            }
+            if (_peeking) SetWindowRgn(_hwnd, 0, true);
+            _peeking = false;
+            return;
+        }
+        if (_peeking || _isCollapsed || target.XamlRoot is null || target.ActualWidth < 1 || target.ActualHeight < 1
+            || !GetWindowRect(_hwnd, out var window)) return;
+        POINT origin = default;
+        if (!ClientToScreen(_hwnd, ref origin)) return;
+        var bounds = target.TransformToVisual(_root).TransformBounds(
+            new Windows.Foundation.Rect(0, 0, target.ActualWidth, target.ActualHeight));
+        double scale = target.XamlRoot.RasterizationScale;
+        if (!double.IsFinite(bounds.X + bounds.Y + bounds.Width + bounds.Height + scale)) return;
+        int x = origin.X - window.Left + (int)Math.Round(bounds.X * scale);
+        int y = origin.Y - window.Top + (int)Math.Round(bounds.Y * scale);
+        int pad = (int)Math.Round(5 * scale);
+        int radius = (int)Math.Round(22 * scale);
+        nint region = CreateRoundRectRgn(x - pad, y - pad,
+            x + (int)Math.Ceiling(bounds.Width * scale) + pad,
+            y + (int)Math.Ceiling(bounds.Height * scale) + pad, radius, radius);
+        if (region == 0) return;
+        if (SetWindowRgn(_hwnd, region, true) == 0)
+        {
+            DeleteObject(region); // Windows takes ownership only on success.
+            return;
+        }
+        _peeking = true;
+        nint main = WindowNative.GetWindowHandle(App.Current.MainWindow);
+        int on = 1;
+        if (main != 0 && IsWindowVisible(main) && !IsIconic(main)
+            && DwmGetWindowAttribute(main, DwmCloaked, out int existing, sizeof(int)) == 0 && existing == 0
+            && DwmSetWindowAttribute(main, DwmCloak, ref on, sizeof(int)) == 0)
+            _cloakedMain = main;
     }
 
     private double WindowScale()
@@ -572,14 +625,18 @@ internal sealed class WallpaperConfigWindow : Window
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-    private static extern nint GetWindowLongPtr(nint hWnd, int nIndex);
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static extern nint SetWindowLongPtr(nint hWnd, int nIndex, nint dwNewLong);
-
     [DllImport("user32.dll")]
-    private static extern bool SetLayeredWindowAttributes(nint hwnd, uint crKey, byte bAlpha, uint dwFlags);
+    private static extern bool ClientToScreen(nint hwnd, ref POINT point);
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(nint handle);
+    [DllImport("user32.dll")]
+    private static extern int SetWindowRgn(nint hwnd, nint region, bool redraw);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();

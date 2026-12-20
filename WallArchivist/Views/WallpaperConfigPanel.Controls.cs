@@ -37,27 +37,34 @@ internal sealed partial class WallpaperConfigPanel
         var colorProps = _document.Properties.Where(p => p.Section == "color").ToList();
         var customProps = _document.Properties.Where(p => p.Section == "custom").ToList();
 
-        if (playbackProps.Count > 0)
-            _sectionsHost.Children.Add(BuildSectionCard(UiText.Get("播放与交互"), playbackProps));
-        if (alignmentProps.Count > 0)
-        {
-            _alignmentExpander = BuildSectionCard(UiText.Get("对齐与位置"), alignmentProps, BuildFramingStudioWidget());
-            _sectionsHost.Children.Add(_alignmentExpander);
-        }
-        if (colorProps.Count > 0)
-        {
-            _colorExpander = BuildSectionCard(UiText.Get("主题色、调色与滤镜"), colorProps, BuildColorFilterStudioWidget());
-            _sectionsHost.Children.Add(_colorExpander);
-        }
+        _pages.Clear();
+        _framingStudioRoot = BuildFramingStudioWidget();
+        _colorStudioRoot = BuildColorFilterStudioWidget();
+        var framing = BuildSectionCard(UiText.Get("对齐与位置"), alignmentProps);
+        var color = BuildSectionCard(UiText.Get("主题色、调色与滤镜"), colorProps);
+        var props = new StackPanel { Spacing = 14 };
         if (customProps.Count > 0)
-            _sectionsHost.Children.Add(BuildSectionCard(UiText.Format($"壁纸自定义属性 ({customProps.Count})"), customProps));
+            props.Children.Add(BuildSectionCard(UiText.Format($"壁纸自定义属性 ({customProps.Count})"), customProps));
+        if (playbackProps.Count > 0)
+            props.Children.Add(BuildSectionCard(UiText.Get("播放与交互"), playbackProps));
+
+        AddPage(Workspace.Frame, framing);
+        AddPage(Workspace.Color, color);
+        AddPage(Workspace.Fx, BuildDesktopGpuFxStudioCard());
+        AddPage(Workspace.Props, props);
+        _sectionsHost.Children.Insert(0, _framingStudioRoot);
+        _sectionsHost.Children.Insert(1, _colorStudioRoot);
+        _sectionsHost.Children.Add(BuildRecipeShelf());
+        SelectWorkspace(_workspace);
     }
 
-    private Expander BuildSectionCard(string header, List<WallpaperPropertyDefinition> defs, FrameworkElement? studioHeader = null)
+    private StackPanel BuildSectionCard(string header, List<WallpaperPropertyDefinition> defs)
     {
-        var panel = new StackPanel { Spacing = 8 };
-        if (studioHeader is not null)
-            panel.Children.Add(studioHeader);
+        var panel = new StackPanel { Spacing = 9 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = header, FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap
+        });
         foreach (var def in defs)
         {
             var binding = CreatePropertyControl(def);
@@ -69,18 +76,7 @@ internal sealed partial class WallpaperConfigPanel
             panel.Children.Add(binding.Container);
         }
 
-        return new Expander
-        {
-            Header = new TextBlock { Text = header, FontSize = 13, FontWeight = FontWeights.SemiBold },
-            IsExpanded = true,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(10, 8, 10, 10),
-            CornerRadius = new CornerRadius(8),
-            Background = SectionBgBrush,
-            BorderBrush = SectionBorderBrush,
-            Content = panel
-        };
+        return panel;
     }
 
     private PropertyBinding CreatePropertyControl(WallpaperPropertyDefinition def)
@@ -191,17 +187,7 @@ internal sealed partial class WallpaperConfigPanel
 
     private PropertyBinding CreateSliderControl(WallpaperPropertyDefinition def, JsonNode? initial)
     {
-        var root = new StackPanel { Spacing = 2 };
-        var topRow = new Grid { ColumnSpacing = 6 };
-        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        topRow.Children.Add(MakePropertyLabel(def.Label));
         var resetBtn = CreateInlineResetButton(def);
-        SetColumn(resetBtn, 1);
-        topRow.Children.Add(resetBtn);
-
         double safeDefMin = double.IsFinite(def.Min) ? def.Min : 0.0;
         double safeDefMax = double.IsFinite(def.Max) ? def.Max : 100.0;
         double startVal = ReadDouble(initial, ReadDouble(def.DefaultValue, safeDefMin));
@@ -211,89 +197,80 @@ internal sealed partial class WallpaperConfigPanel
         if (max <= min) max = min + 1;
         double step = double.IsFinite(def.Step) && def.Step > 0 ? def.Step : (def.Fraction ? 0.01 : 1);
 
-        FrameworkElement valueDisplay;
-        Action<double> updateDisplay;
-        TextBox? editBox = null;
+        var ramp = def.Key switch
+        {
+            "wec_brs" => StudioRamp.Light,
+            "wec_con" => StudioRamp.Contrast,
+            "wec_sa" => StudioRamp.Saturation,
+            "wec_hue" => StudioRamp.Hue,
+            _ => StudioRamp.Fill
+        };
+        double reset = ReadDouble(def.DefaultValue, safeDefMin);
+        var slider = MakeScrubber(def.Label, min, max, step, reset,
+            x => FormatNumber(x, def) + (def.ValueSuffix ?? ""), ramp);
+        slider.Value = startVal;
+        var root = WithReset(slider, resetBtn);
+        slider.Edited += (x, immediate) =>
+        {
+            if (_suppressEvents) return;
+            double v = RoundToPrecision(x, def);
+            if (!double.IsFinite(v)) return;
+            OnPropertyEdited(def, CreateNumericNode(v, def), immediate);
+        };
 
         if (def.Editable)
         {
-            editBox = new TextBox
+            var edit = new Button
             {
-                Text = FormatNumber(startVal, def), Width = 66, MinHeight = 24, Height = 26,
-                FontSize = 12, Padding = new Thickness(6, 2, 6, 2),
-                CornerRadius = new CornerRadius(5), TextAlignment = TextAlignment.Right
+                Width = 24, Height = 28, Padding = new Thickness(0),
+                Background = TransparentBrush, BorderThickness = new Thickness(0),
+                Content = new FontIcon { Glyph = "\uE70F", FontSize = 12 }
             };
-            valueDisplay = editBox;
-            updateDisplay = v => editBox.Text = FormatNumber(v, def);
-        }
-        else
-        {
-            var readText = new TextBlock
+            ToolTipService.SetToolTip(edit, UiText.Get("输入精确数值 (F2)"));
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            SetColumn(edit, 2);
+            root.Children.Add(edit);
+
+            // Create an editor only on demand. No TextBox.Text writes on the pointer path.
+            void OpenEditor()
             {
-                Text = FormatNumber(startVal, def) + (def.ValueSuffix ?? ""),
-                FontSize = 12, Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center
-            };
-            valueDisplay = readText;
-            updateDisplay = v => readText.Text = FormatNumber(v, def) + (def.ValueSuffix ?? "");
-        }
-
-        SetColumn(valueDisplay, 2);
-        topRow.Children.Add(valueDisplay);
-        root.Children.Add(topRow);
-
-        var slider = new Slider
-        {
-            Minimum = min, Maximum = max,
-            StepFrequency = step,
-            Value = startVal, IsThumbToolTipEnabled = false,
-            Margin = new Thickness(0, -4, 0, 0)
-        };
-        slider.ValueChanged += (_, e) =>
-        {
-            if (_suppressEvents || !double.IsFinite(e.NewValue)) return;
-            double v = RoundToPrecision(e.NewValue, def);
-            if (!double.IsFinite(v)) return;
-            _suppressEvents = true;
-            try { updateDisplay(v); }
-            finally { _suppressEvents = false; }
-            OnPropertyEdited(def, CreateNumericNode(v, def), immediate: false);
-        };
-
-        if (editBox is not null)
-        {
-            void CommitBox()
-            {
-                if (_suppressEvents) return;
-                string cleaned = editBox.Text.Trim().TrimEnd('%');
-                if (!double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
-                    || !double.IsFinite(parsed))
+                var input = new TextBox
                 {
-                    editBox.Text = FormatNumber(slider.Value, def);
-                    return;
-                }
-                double clamped = RoundToPrecision(parsed, def);
-                if (!double.IsFinite(clamped))
+                    Header = def.Label, Width = 180, Text = FormatNumber(slider.Value, def),
+                    FontSize = 14, FontFamily = new FontFamily("Consolas")
+                };
+                var flyout = new Flyout { Content = input };
+                bool cancel = false;
+                flyout.Opened += (_, _) => { input.Focus(FocusState.Programmatic); input.SelectAll(); };
+                input.KeyDown += (_, e) =>
                 {
-                    editBox.Text = FormatNumber(slider.Value, def);
-                    return;
-                }
-                _suppressEvents = true;
-                try
+                    if (e.Key is not (Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Escape)) return;
+                    cancel = e.Key == Windows.System.VirtualKey.Escape;
+                    e.Handled = true;
+                    flyout.Hide();
+                };
+                flyout.Closed += (_, _) =>
                 {
-                    if (clamped < slider.Minimum) slider.Minimum = clamped;
-                    if (clamped > slider.Maximum) slider.Maximum = clamped;
-                    slider.Value = clamped;
-                    editBox.Text = FormatNumber(clamped, def);
-                }
-                finally { _suppressEvents = false; }
-                OnPropertyEdited(def, CreateNumericNode(clamped, def), immediate: true);
+                    if (cancel || _disposed || _hidden || !_bindingByKey.TryGetValue(def.Key, out var binding)
+                        || binding.Container != root
+                        || !double.TryParse(input.Text.Trim().TrimEnd('%'), NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out double value) || !double.IsFinite(value)) return;
+                    value = RoundToPrecision(value, def);
+                    if (value == slider.Value || !double.IsFinite(value)) return;
+                    slider.Minimum = Math.Min(slider.Minimum, value);
+                    slider.Maximum = Math.Max(slider.Maximum, value);
+                    slider.Value = value;
+                    OnPropertyEdited(def, CreateNumericNode(value, def), immediate: true);
+                };
+                flyout.ShowAt(edit);
             }
 
-            editBox.LostFocus += (_, _) => CommitBox();
-            editBox.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { CommitBox(); e.Handled = true; } };
+            edit.Click += (_, _) => OpenEditor();
+            slider.KeyDown += (_, e) =>
+            {
+                if (e.Key == Windows.System.VirtualKey.F2) { OpenEditor(); e.Handled = true; }
+            };
         }
-
-        root.Children.Add(slider);
 
         void Refresh(JsonNode? node)
         {
@@ -302,7 +279,6 @@ internal sealed partial class WallpaperConfigPanel
             if (v < slider.Minimum) slider.Minimum = v;
             if (v > slider.Maximum) slider.Maximum = v;
             slider.Value = v;
-            updateDisplay(v);
             UpdateResetButtonVisibility(resetBtn, def, node);
         }
 
@@ -603,35 +579,11 @@ internal sealed partial class WallpaperConfigPanel
 
     private static TextBlock MakePropertyLabel(string text) => new()
     {
-        Text = text, FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
+        Text = text, FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
     };
 
     private static void UpdateResetButtonVisibility(Button resetBtn, WallpaperPropertyDefinition def, JsonNode? current) =>
         resetBtn.Visibility = JsonValuesRoughlyEqual(current, def.DefaultValue) ? Visibility.Collapsed : Visibility.Visible;
-
-    private Flyout BuildOpacityFlyout()
-    {
-        var panel = new StackPanel { Spacing = 8, MinWidth = 210 };
-        var header = new Grid();
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new TextBlock { Text = UiText.Get("窗口透明度"), FontSize = 12, FontWeight = FontWeights.SemiBold });
-        SetColumn(_opacityValueText, 1);
-        header.Children.Add(_opacityValueText);
-        panel.Children.Add(header);
-        panel.Children.Add(_opacitySlider);
-
-        var presetsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        foreach (int pct in new[] { 35, 55, 78, 100 })
-        {
-            var btn = new Button { Content = $"{pct}%", Height = 26, Padding = new Thickness(8, 0, 8, 0), FontSize = 12 };
-            int captured = pct;
-            btn.Click += (_, _) => _opacitySlider.Value = captured;
-            presetsRow.Children.Add(btn);
-        }
-        panel.Children.Add(presetsRow);
-        return new Flyout { Content = panel };
-    }
 
     private async Task<string?> PickFileAsync(string? fileType, bool isImage)
     {
@@ -711,7 +663,7 @@ internal sealed partial class WallpaperConfigPanel
 
     private static string FormatNumber(double value, WallpaperPropertyDefinition def) =>
         def.Fraction || def.Precision > 0
-            ? value.ToString($"F{Math.Min(def.Precision, 3)}", CultureInfo.InvariantCulture).TrimEnd('0').TrimEnd('.')
+            ? value.ToString($"F{Math.Clamp(def.Precision, 1, 6)}", CultureInfo.InvariantCulture).TrimEnd('0').TrimEnd('.')
             : ((long)Math.Round(value)).ToString(CultureInfo.InvariantCulture);
 
     private static bool JsonValuesRoughlyEqual(JsonNode? a, JsonNode? b)

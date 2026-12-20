@@ -215,6 +215,22 @@ internal static class WallpaperConfigChecks
         var prefs = store.GetPreferences();
         check(Math.Abs(prefs.Opacity - 1.0) < 1e-6 && !prefs.AutoCollapse,
             "WallpaperConfigWindowPreferences defaults to Opacity=1.0 and AutoCollapse=false");
+        prefs.Opacity = .78;
+        store.SavePreferences(prefs);
+        var legacy = new WallpaperConfigStore(profileDir.FullName).GetPreferences();
+        check(legacy.SurfaceOpacity == .97 && legacy.AlwaysOnTop == prefs.AlwaysOnTop,
+            "Studio legacy window alpha migrates to a readable surface without changing pin state");
+        foreach (double value in new[] { double.NaN, double.NegativeInfinity, double.PositiveInfinity, -1, 5 })
+        {
+            prefs.Opacity = value;
+            store.SavePreferences(prefs);
+            check(store.GetPreferences().SurfaceOpacity is >= .94 and <= 1,
+                "Studio never forwards non-finite or unsafe surface alpha");
+        }
+        prefs.Opacity = .95;
+        store.SavePreferences(prefs);
+        check(new WallpaperConfigStore(profileDir.FullName).GetPreferences().SurfaceOpacity == .95,
+            "Studio retains explicitly selected surface tint");
         prefs.Opacity = 0.1; // Should clamp to 0.25
         prefs.DisplayMode = WallpaperConfigDisplayMode.Sidebar;
         store.SavePreferences(prefs);
@@ -458,7 +474,23 @@ internal static class WallpaperConfigChecks
             "Astra P0-1/P0-3: Studio V2 keeps compact tour dot, >=120 DIP title width, and non-active draft safety");
 
         // 6. Astra P0-4/P1: Studio V2 removes directional copy bug, double-alpha helper text, and labels preview dimensions
+        string window = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigWindow.cs"));
+        string workspaces = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigPanel.Workspaces.cs"));
+        string controls = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigPanel.Controls.cs"));
+        string strip = File.ReadAllText(Path.Combine(viewsDir, "StudioScrubberBar.cs"));
         string studioV2Src = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigPanel.StudioV2.cs"));
+        check(!window.Contains("SetLayeredWindowAttributes") && window.Contains("SetWindowRgn(_hwnd, 0, true)")
+            && window.Contains("_attachedPanel.EndPeek()") && panelSrc.Contains("_framingCanvas?.ClearPreview()"),
+            "Studio clips only during peek and drops framing preview when hidden");
+        check(strip.Contains("PointerCaptureLost += End") && strip.Contains("PointerCanceled += End")
+            && strip.Contains("DoubleTapped") && controls.Contains("MakeScrubber(def.Label")
+            && studioV2Src.Contains("MakeScrubber(label") && studioV2Src.Contains("_framingZoomSlider = MakeScrubber")
+            && !(panelSrc + studioV2Src + controls).Contains("new Slider"),
+            "Studio uses one capture-safe scrubber for native values, framing and FX");
+        check(panelSrc.Contains("!_isLoadedWallpaperActiveOnTarget || _document is null")
+            && panelSrc.Contains("_applyGate.Wait(0)") && workspaces.Contains("FlushPendingDeltaAsync")
+            && panelSrc.Contains("OnBeforeEnter: () => SelectWorkspace(Workspace.Fx)"),
+            "Studio previews active wallpaper edits without queuing CLI calls and reveals tour targets");
         check(!studioV2Src.Contains("可与上方 WE", StringComparison.Ordinal)
             && !studioV2Src.Contains("Opacity = 0.74", StringComparison.Ordinal)
             && !studioV2Src.Contains("Opacity = 0.78", StringComparison.Ordinal)
