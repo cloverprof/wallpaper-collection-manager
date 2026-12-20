@@ -93,6 +93,7 @@ public sealed partial class BilibiliHarvestWindow : Window
     private int _itemsSinceLastCheckpointFlush;
     private long _lastCheckpointFlushTickMs;
     private int _checkpointFlushInFlight;
+    private long _checkpointWriteEpoch;
 
     private CheckBox? _watchLaterCheck;
     private BilibiliAccountInfo? _account;
@@ -1227,7 +1228,10 @@ public sealed partial class BilibiliHarvestWindow : Window
         // Clear any BuiltIn checkpoint belonging to the signed-out account
         var existingCp = _checkpointStore.Load();
         if (existingCp is { Mode: BilibiliCheckpointMode.BuiltIn })
+        {
+            Interlocked.Increment(ref _checkpointWriteEpoch);
             _checkpointStore.Delete();
+        }
 
         _activeRestoredCheckpoint = null;
         _scanCompletedCleanly = false;
@@ -2167,6 +2171,7 @@ public sealed partial class BilibiliHarvestWindow : Window
     {
         if (_isScanning || _isExecuting) return;
         UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+        Interlocked.Increment(ref _checkpointWriteEpoch);
         _checkpointStore.Delete();
         _activeRestoredCheckpoint = null;
         _scanCompletedCleanly = false;
@@ -2469,11 +2474,12 @@ public sealed partial class BilibiliHarvestWindow : Window
             return;
         }
 
+        long writeEpoch = Interlocked.Increment(ref _checkpointWriteEpoch);
         _ = Task.Run(() =>
         {
             try
             {
-                _checkpointStore.Save(snapshot);
+                _checkpointStore.Save(snapshot, () => Volatile.Read(ref _checkpointWriteEpoch) == writeEpoch);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -2495,9 +2501,10 @@ public sealed partial class BilibiliHarvestWindow : Window
         if (snapshot is null)
             return null;
 
+        long writeEpoch = Interlocked.Increment(ref _checkpointWriteEpoch);
         try
         {
-            _checkpointStore.Save(snapshot);
+            _checkpointStore.Save(snapshot, () => Volatile.Read(ref _checkpointWriteEpoch) == writeEpoch);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -2523,6 +2530,7 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         if (allHandled)
         {
+            Interlocked.Increment(ref _checkpointWriteEpoch);
             _checkpointStore.Delete();
             _activeRestoredCheckpoint = null;
             if (!_isClosed) HideRestoreBanner();

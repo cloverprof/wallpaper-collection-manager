@@ -95,9 +95,11 @@ internal sealed class BilibiliHarvestCheckpointStore
 
     public bool Exists => File.Exists(CheckpointFilePath);
 
-    public void Save(BilibiliHarvestCheckpoint checkpoint)
+    public void Save(BilibiliHarvestCheckpoint checkpoint, Func<bool>? shouldWrite = null)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
+        if (shouldWrite is not null && !shouldWrite())
+            return;
 
         var normalized = checkpoint with
         {
@@ -118,6 +120,9 @@ internal sealed class BilibiliHarvestCheckpointStore
 
         lock (_ioLock)
         {
+            if (shouldWrite is not null && !shouldWrite())
+                return;
+
             string? dir = Path.GetDirectoryName(CheckpointFilePath);
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
