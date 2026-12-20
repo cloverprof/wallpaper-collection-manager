@@ -519,19 +519,25 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             ct);
 
         if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"获取 B 站登录二维码失败（HTTP {(int)resp.StatusCode}）。");
+        {
+            int statusCode = (int)resp.StatusCode;
+            throw new HttpRequestException(UiText.Format($"获取 B 站登录二维码失败（HTTP {statusCode}）。"));
+        }
 
         string json = await resp.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         int code = ReadInt(root, "code", -1);
         if (code != 0 || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
-            throw new InvalidOperationException($"获取 B 站登录二维码失败（code={code}）：{ReadString(root, "message")}");
+        {
+            string apiMsg = ReadString(root, "message");
+            throw new InvalidOperationException(UiText.Format($"获取 B 站登录二维码失败（code={code}）：{apiMsg}"));
+        }
 
         string qrKey = ReadString(data, "qrcode_key");
         string url = ReadString(data, "url");
         if (string.IsNullOrWhiteSpace(qrKey) || string.IsNullOrWhiteSpace(url))
-            throw new InvalidOperationException("B 站二维码接口返回缺少 qrcode_key 或 url。");
+            throw new InvalidOperationException(UiText.Get("B 站二维码接口返回缺少 qrcode_key 或 url。"));
 
         var matrix = QrCodeEncoder.Encode(url);
         return new BilibiliQrGenerateResult(qrKey, url, matrix);
@@ -540,7 +546,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
     public async Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(qrcodeKey))
-            return new BilibiliQrPollResult(BilibiliQrPollState.Error, -1, "二维码凭证为空。");
+            return new BilibiliQrPollResult(BilibiliQrPollState.Error, -1, UiText.Get("二维码凭证为空。"));
 
         string endpoint = $"https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key={Uri.EscapeDataString(qrcodeKey.Trim())}";
         using var resp = await SendBiliRequestAsync(
@@ -558,7 +564,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         var root = doc.RootElement;
         int topCode = ReadInt(root, "code", -1);
         if (topCode != 0 || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
-            return new BilibiliQrPollResult(BilibiliQrPollState.Error, topCode, ReadString(root, "message", "轮询二维码状态失败"));
+            return new BilibiliQrPollResult(BilibiliQrPollState.Error, topCode, ReadString(root, "message", UiText.Get("轮询二维码状态失败")));
 
         int pollCode = ReadInt(data, "code", -1);
         string message = ReadString(data, "message");
@@ -566,23 +572,23 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         switch (pollCode)
         {
             case 86101:
-                return new BilibiliQrPollResult(BilibiliQrPollState.Waiting, pollCode, string.IsNullOrWhiteSpace(message) ? "等待扫码" : message);
+                return new BilibiliQrPollResult(BilibiliQrPollState.Waiting, pollCode, string.IsNullOrWhiteSpace(message) ? UiText.Get("等待扫码") : message);
             case 86090:
-                return new BilibiliQrPollResult(BilibiliQrPollState.Scanned, pollCode, string.IsNullOrWhiteSpace(message) ? "已扫码，请在手机端确认登录" : message);
+                return new BilibiliQrPollResult(BilibiliQrPollState.Scanned, pollCode, string.IsNullOrWhiteSpace(message) ? UiText.Get("已扫码，请在手机端确认登录") : message);
             case 86038:
-                return new BilibiliQrPollResult(BilibiliQrPollState.Expired, pollCode, string.IsNullOrWhiteSpace(message) ? "二维码已过期，请刷新" : message);
+                return new BilibiliQrPollResult(BilibiliQrPollState.Expired, pollCode, string.IsNullOrWhiteSpace(message) ? UiText.Get("二维码已过期，请刷新") : message);
             case 0:
             {
                 var cookies = ExtractCookiesFromPollResponse(resp, ReadString(data, "url"));
                 if (!cookies.IsValid)
-                    return new BilibiliQrPollResult(BilibiliQrPollState.Error, -2, "登录响应缺少必要的会话凭证（SESSDATA / bili_jct / DedeUserID）。");
+                    return new BilibiliQrPollResult(BilibiliQrPollState.Error, -2, UiText.Get("登录响应缺少必要的会话凭证（SESSDATA / bili_jct / DedeUserID）。"));
 
                 _session = cookies;
                 _sessionStore.Save(cookies);
-                return new BilibiliQrPollResult(BilibiliQrPollState.Success, 0, "登录成功", cookies);
+                return new BilibiliQrPollResult(BilibiliQrPollState.Success, 0, UiText.Get("登录成功"), cookies);
             }
             default:
-                return new BilibiliQrPollResult(BilibiliQrPollState.Error, pollCode, string.IsNullOrWhiteSpace(message) ? $"未知状态（code={pollCode}）" : message);
+                return new BilibiliQrPollResult(BilibiliQrPollState.Error, pollCode, string.IsNullOrWhiteSpace(message) ? UiText.Format($"未知状态（code={pollCode}）") : message);
         }
     }
 
@@ -601,7 +607,10 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             sessionOverride: session);
 
         if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"验证 B 站登录态失败（HTTP {(int)resp.StatusCode}）。");
+        {
+            int statusCode = (int)resp.StatusCode;
+            throw new HttpRequestException(UiText.Format($"验证 B 站登录态失败（HTTP {statusCode}）。"));
+        }
 
         string json = await resp.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(json);
@@ -633,14 +642,20 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             sessionOverride: session);
 
         if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"读取稍后再看列表失败（HTTP {(int)resp.StatusCode}）。");
+        {
+            int statusCode = (int)resp.StatusCode;
+            throw new HttpRequestException(UiText.Format($"读取稍后再看列表失败（HTTP {statusCode}）。"));
+        }
 
         string json = await resp.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         int code = ReadInt(root, "code", -1);
         if (code != 0)
-            throw new InvalidOperationException($"读取稍后再看列表失败（code={code}）：{ReadString(root, "message")}");
+        {
+            string apiMsg = ReadString(root, "message");
+            throw new InvalidOperationException(UiText.Format($"读取稍后再看列表失败（code={code}）：{apiMsg}"));
+        }
 
         var list = new List<BilibiliVideoItem>();
         if (root.TryGetProperty("data", out var data)
@@ -680,7 +695,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
                     OwnerMid: ownerMid,
                     DurationSeconds: duration,
                     SourceKind: BilibiliSourceKind.WatchLater,
-                    SourceName: "稍后再看",
+                    SourceName: UiText.Get("稍后再看"),
                     FavoriteMediaId: null));
             }
         }
@@ -702,14 +717,20 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             sessionOverride: session);
 
         if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"读取收藏夹列表失败（HTTP {(int)resp.StatusCode}）。");
+        {
+            int statusCode = (int)resp.StatusCode;
+            throw new HttpRequestException(UiText.Format($"读取收藏夹列表失败（HTTP {statusCode}）。"));
+        }
 
         string json = await resp.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         int code = ReadInt(root, "code", -1);
         if (code != 0)
-            throw new InvalidOperationException($"读取收藏夹列表失败（code={code}）：{ReadString(root, "message")}");
+        {
+            string apiMsg = ReadString(root, "message");
+            throw new InvalidOperationException(UiText.Format($"读取收藏夹列表失败（code={code}）：{apiMsg}"));
+        }
 
         var folders = new List<BilibiliFavoriteFolder>();
         if (root.TryGetProperty("data", out var data)
@@ -751,20 +772,26 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             sessionOverride: session);
 
         if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"读取收藏夹内容失败（HTTP {(int)resp.StatusCode}）。");
+        {
+            int statusCode = (int)resp.StatusCode;
+            throw new HttpRequestException(UiText.Format($"读取收藏夹内容失败（HTTP {statusCode}）。"));
+        }
 
         string json = await resp.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         int code = ReadInt(root, "code", -1);
         if (code != 0)
-            throw new InvalidOperationException($"读取收藏夹内容失败（code={code}）：{ReadString(root, "message")}");
+        {
+            string apiMsg = ReadString(root, "message");
+            throw new InvalidOperationException(UiText.Format($"读取收藏夹内容失败（code={code}）：{apiMsg}"));
+        }
 
         var items = new List<BilibiliVideoItem>();
         bool hasMore = false;
         int totalCount = 0;
         int rawCount = 0;
-        string folderName = $"收藏夹 {mediaId}";
+        string folderName = UiText.Format($"收藏夹 {mediaId}");
 
         if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
         {
@@ -983,7 +1010,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
     {
         var session = RequireSession();
         if (aid <= 0)
-            return new BilibiliCleanupResult(false, -400, "无效的视频 AID。");
+            return new BilibiliCleanupResult(false, -400, UiText.Get("无效的视频 AID。"));
 
         var form = new Dictionary<string, string>
         {
@@ -1006,7 +1033,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
     {
         var session = RequireSession();
         if (aid <= 0 || mediaId <= 0)
-            return new BilibiliCleanupResult(false, -400, "无效的视频 AID 或收藏夹 ID。");
+            return new BilibiliCleanupResult(false, -400, UiText.Get("无效的视频 AID 或收藏夹 ID。"));
 
         var form = new Dictionary<string, string>
         {
@@ -1044,7 +1071,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         BilibiliSessionData? sessionOverride = null)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
-            throw new InvalidOperationException("只允许访问受信任的 HTTPS 接口。");
+            throw new InvalidOperationException(UiText.Get("只允许访问受信任的 HTTPS 接口。"));
 
         await PaceRequestAsync(ct);
 
@@ -1192,7 +1219,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
     {
         var session = EnsureSessionLoaded();
         if (session is not { IsValid: true })
-            throw new InvalidOperationException("尚未登录 B 站账号，请先扫码登录。");
+            throw new InvalidOperationException(UiText.Get("尚未登录 B 站账号，请先扫码登录。"));
         return session;
     }
 
@@ -1284,7 +1311,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             var root = doc.RootElement;
             int code = ReadInt(root, "code", -1);
             string msg = ReadString(root, "message");
-            return new BilibiliCleanupResult(code == 0, code, code == 0 ? "已移除" : (string.IsNullOrWhiteSpace(msg) ? $"操作失败（code={code}）" : msg));
+            return new BilibiliCleanupResult(code == 0, code, code == 0 ? UiText.Get("已移除") : (string.IsNullOrWhiteSpace(msg) ? UiText.Format($"操作失败（code={code}）") : msg));
         }
         catch (JsonException)
         {

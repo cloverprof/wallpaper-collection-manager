@@ -19,6 +19,7 @@ internal static class BilibiliHarvestChecks
         RunTask14TimeoutAndRealDataRegressionChecks(check).GetAwaiter().GetResult();
         RunTask17SpeedConcurrencyAndPipelineOrderChecks(check).GetAwaiter().GetResult();
         RunWaveB1RegressionChecks(check).GetAwaiter().GetResult();
+        RunRound2CheckpointResumeAndLruChecks(check).GetAwaiter().GetResult();
         Console.WriteLine("Bilibili harvest checks passed.");
     }
 
@@ -1679,6 +1680,242 @@ internal static class BilibiliHarvestChecks
         {
             if (tempDir.Exists) tempDir.Delete(recursive: true);
         }
+    }
+
+    private static async Task RunRound2CheckpointResumeAndLruChecks(Action<bool, string> check)
+    {
+        var tempDir = Directory.CreateTempSubdirectory("wallarchivist-bili-r2-");
+        try
+        {
+            // 1. Verify BilibiliHarvestItem no longer retains raw CoverImageBytes
+            check(typeof(BilibiliHarvestItem).GetProperty("CoverImageBytes") is null,
+                "R2 Mem P0-4: BilibiliHarvestItem no longer retains raw CoverImageBytes property");
+
+            // 2. CheckpointStore round-trip, AccountMid scoping, atomic write & privacy zero-cookie check
+            var store = new BilibiliHarvestCheckpointStore(tempDir.FullName);
+            var v1 = MakeVideo(1001, "BV1r2cp00001", "【动态壁纸】初音未来 星空", cover: "https://i0.hdslb.com/1.jpg", desc: "工坊id 3920000001");
+            var v2 = MakeVideo(1002, "BV1r2cp00002", "【动态壁纸】赛博朋克 霓虹雨夜", cover: "https://i0.hdslb.com/2.jpg", desc: "工坊id 3920000002");
+            var v3 = MakeVideo(1003, "BV1r2cp00003", "日常做饭记录", cover: "https://i0.hdslb.com/3.jpg", desc: "家常菜");
+
+            var w1 = MakeWorkshopItem(3920000001, "Miku Starry Night", "https://steamusercontent.com/w1.jpg") with { FileSizeBytes = 42L * 1024 * 1024, WallpaperType = "Scene", Resolution = "3840 x 2160" };
+            var w1Alt = MakeWorkshopItem(3920000099, "Miku Alt", "https://steamusercontent.com/w1alt.jpg") with { FileSizeBytes = 18L * 1024 * 1024, WallpaperType = "Video", Resolution = "1920 x 1080" };
+            var w2 = MakeWorkshopItem(3920000002, "Cyberpunk Neon Rain", "https://steamusercontent.com/w2.jpg") with { FileSizeBytes = 55L * 1024 * 1024, WallpaperType = "Scene", Resolution = "2560 x 1440" };
+
+            var analyzed1 = new BilibiliHarvestItem
+            {
+                Key = v1.Bvid,
+                Video = v1,
+                SourceClassification = BilibiliVideoClassification.GenuineSingleWallpaper,
+                Bucket = BilibiliHarvestBucket.HighConfidence,
+                MatchedTier = BilibiliMatchTier.Tier1DirectId,
+                DirectIds = new DirectWorkshopIdExtraction([w1.Id], [], HasExplicitId: true),
+                CleanedTitle = new BilibiliCleanedTitle(v1.Title, "初音未来 星空", ["Miku"], ["4K"]),
+                Candidates =
+                [
+                    new RankedCandidateResult(w1, 0.98f, 0.92f, 0.95f, true, false, true, ScreenshotMatchConfidence.High, "Exact ID"),
+                    new RankedCandidateResult(w1Alt, 0.72f, 0.65f, 0.70f, false, false, false, ScreenshotMatchConfidence.Review, "Alt")
+                ],
+                ShouldSubscribe = true,
+                ShouldCleanup = false,
+                StatusNote = "工坊 ID 精确命中（100% 可信）",
+                SubscribedInSession = false,
+                CleanedInSession = false
+            };
+            analyzed1.SelectedWorkshopIds.Add(w1.Id);
+
+            var cp = new BilibiliHarvestCheckpoint(
+                Version: BilibiliHarvestCheckpointStore.CurrentVersion,
+                AccountMid: 888777666L,
+                Mode: BilibiliCheckpointMode.BuiltIn,
+                UpdatedUtc: new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.Zero),
+                IsComplete: false,
+                TotalQueuedVideos: 3,
+                CompletedVideoCount: 1,
+                SelectedSources: new BilibiliCheckpointSources(true, [42001L], ["壁纸收藏夹"]),
+                FilterState: new BilibiliCheckpointFilterState("Scene", 200L * 1024 * 1024, 300, true),
+                ActiveTab: BilibiliTabKey.HighConfidence,
+                PendingVideoQueue: [v1, v2, v3],
+                AnalyzedItems: [BilibiliHarvestCheckpointStore.ToSnapshot(analyzed1, activeCandidateIndex: 1)]);
+
+            store.Save(cp);
+            check(store.Exists && !File.Exists(store.CheckpointFilePath + ".tmp"),
+                "R2 CheckpointStore writes atomically with no lingering .tmp file");
+
+            // Privacy zero-cookie & zero-cover-bytes check
+            string rawJson = File.ReadAllText(store.CheckpointFilePath, Encoding.UTF8);
+            check(!rawJson.Contains("SESSDATA", StringComparison.OrdinalIgnoreCase)
+                && !rawJson.Contains("bili_jct", StringComparison.OrdinalIgnoreCase)
+                && !rawJson.Contains("DedeUserID", StringComparison.OrdinalIgnoreCase)
+                && !rawJson.Contains("CoverImageBytes", StringComparison.OrdinalIgnoreCase),
+                "R2 CheckpointStore privacy check: zero cookies and zero raw cover bytes serialized");
+
+            var loadedSame = store.LoadForAccount(888777666L);
+            var loadedOther = store.LoadForAccount(111222333L);
+            var loadedAi = store.LoadForAccount(0);
+            check(loadedSame is not null && loadedOther is null && loadedAi is null,
+                "R2 CheckpointStore scopes BuiltIn checkpoints strictly to AccountMid");
+
+            check(loadedSame is not null
+                && !loadedSame.IsComplete
+                && loadedSame.TotalQueuedVideos == 3
+                && loadedSame.CompletedVideoCount == 1
+                && loadedSame.PendingVideoQueue.Length == 3
+                && loadedSame.SelectedSources.IncludeWatchLater
+                && loadedSame.SelectedSources.FavoriteFolderIds.SequenceEqual([42001L])
+                && loadedSame.FilterState.TypeTag == "Scene"
+                && loadedSame.FilterState.MaxSizeBytes == 200L * 1024 * 1024
+                && loadedSame.FilterState.MaxVideosToScan == 300
+                && loadedSame.ActiveTab == BilibiliTabKey.HighConfidence
+                && loadedSame.AnalyzedItems.Length == 1
+                && loadedSame.AnalyzedItems[0].ActiveCandidateIndex == 1
+                && loadedSame.AnalyzedItems[0].SelectedWorkshopIds.SequenceEqual([w1.Id])
+                && loadedSame.AnalyzedItems[0].ShouldSubscribe
+                && !loadedSame.AnalyzedItems[0].ShouldCleanup
+                && loadedSame.AnalyzedItems[0].Candidates.Length == 2,
+                "R2 CheckpointStore full metadata, candidate, selection, filter, and ActiveCandidateIndex round-trip");
+
+            // AI Bridge checkpoint scoping (AccountMid == 0)
+            var aiStore = new BilibiliHarvestCheckpointStore(Path.Combine(tempDir.FullName, "ai-cp"));
+            var aiCp = cp with { Mode = BilibiliCheckpointMode.AiBridge, AccountMid = 9999L, IsComplete = true };
+            aiStore.Save(aiCp);
+            check(aiStore.LoadForAccount(0) is { AccountMid: 0, Mode: BilibiliCheckpointMode.AiBridge }
+                && aiStore.LoadForAccount(9999L) is null,
+                "R2 CheckpointStore normalizes AiBridge checkpoints to AccountMid=0");
+
+            // Corrupt JSON tolerance
+            File.WriteAllText(aiStore.CheckpointFilePath, "{corrupt json", Encoding.UTF8);
+            check(aiStore.Load() is null, "R2 CheckpointStore handles corrupted checkpoint JSON gracefully");
+
+            // 3. Resume filtering + end-to-end RestoreFromCheckpoint -> ResumeScanAsync
+            var remainingFiltered = BilibiliHarvestCoordinator.FilterRemainingVideos(
+                [v1, v2, v3],
+                [v1.Bvid]);
+            check(remainingFiltered.Length == 2
+                && remainingFiltered[0].Bvid == v2.Bvid
+                && remainingFiltered[1].Bvid == v3.Bvid,
+                "R2 FilterRemainingVideos excludes already-completed keys and preserves queue order");
+
+            var resumeBili = new MockBilibiliClient([], new(), new());
+            var resumeGw = new MockHarvestWorkshopGateway(
+                searchResponses: new(),
+                idResponses: new() { [w2.Id] = w2 },
+                decodedImages: new(),
+                installedIds: []);
+            using var resumeCoord = new BilibiliHarvestCoordinator(resumeBili, resumeGw, null, null, new BilibiliHarvestHistoryStore(tempDir.FullName));
+            resumeCoord.RestoreFromCheckpoint(loadedSame!);
+
+            // Verify restored user selection is preserved (ShouldCleanup was manually false on v1)
+            check(resumeCoord.Items.Count == 1
+                && resumeCoord.Items[0].Key == v1.Bvid
+                && resumeCoord.Items[0].ShouldSubscribe
+                && !resumeCoord.Items[0].ShouldCleanup,
+                "R2 RestoreFromCheckpoint hydrates prior items and manual selections intact");
+
+            var resumeSummary = await resumeCoord.ResumeScanAsync(
+                loadedSame!.PendingVideoQueue,
+                new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: false, EnableCoverOcrFallback: false),
+                progress: null,
+                onItemUpdated: null,
+                CancellationToken.None);
+
+            var resumedItems = resumeCoord.Items;
+            check(resumeSummary.TotalScanned == 3
+                && resumedItems.Count == 3
+                && resumedItems[0].Key == v1.Bvid && !resumedItems[0].ShouldCleanup
+                && resumedItems[1].Key == v2.Bvid && resumedItems[1].Bucket == BilibiliHarvestBucket.HighConfidence
+                && resumedItems[2].Key == v3.Bvid && resumedItems[2].Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper,
+                "R2 ResumeScanAsync appends remaining videos in deterministic order without losing prior selections or re-fetching pages");
+
+            // 4. Mid-execution close P0-2: onSubscribed callback fires even when cancelled during cleanup
+            var cancelBili = new CancellingCleanupBilibiliClient();
+            using var execCoord = new BilibiliHarvestCoordinator(cancelBili, resumeGw, null, null, new BilibiliHarvestHistoryStore(tempDir.FullName));
+            var execVideo = MakeVideo(2001, "BV1r2exec001", "【动态壁纸】执行取消测试", desc: "工坊id 3920000002");
+            await execCoord.AnalyzeVideosAsync([execVideo], new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: false, EnableCoverOcrFallback: false), null, null, CancellationToken.None);
+            execCoord.Items[0].ShouldCleanup = true;
+            using var midCts = new CancellationTokenSource();
+            cancelBili.CtsToCancel = midCts;
+            int reportedSubCount = 0;
+            bool threwCanceled = false;
+            try
+            {
+                await execCoord.ExecuteConfirmedActionsAsync(
+                    new BilibiliExecutionOptions(IsDryRun: false),
+                    progress: null,
+                    midCts.Token,
+                    onSubscribed: c => reportedSubCount += c);
+            }
+            catch (OperationCanceledException)
+            {
+                threwCanceled = true;
+            }
+            check(threwCanceled && reportedSubCount == 1,
+                "R2 P0-2: ExecuteConfirmedActionsAsync invokes onSubscribed before cleanup cancellation so MainPage still refreshes");
+
+            // 5. Byte-budgeted LRU cache eviction (byte cap, entry cap, MRU promotion, oversize skip)
+            var lru = new BilibiliImageByteLruCache(maxBytes: 100, maxEntries: 3);
+            lru.Set("a", new byte[40]);
+            lru.Set("b", new byte[40]);
+            check(lru.Count == 2 && lru.TotalBytes == 80, "R2 LRU tracks count and total bytes accurately");
+
+            // Promote 'a' to MRU so 'b' becomes LRU
+            check(lru.TryGet("a", out var gotA) && gotA?.Length == 40, "R2 LRU TryGet hits and promotes entry");
+
+            // Adding 40-byte 'c' exceeds 100-byte cap (80+40=120) -> must evict LRU 'b', keeping 'a' and 'c'
+            lru.Set("c", new byte[40]);
+            check(lru.Count == 2 && lru.TotalBytes == 80
+                && lru.TryGet("a", out _) && lru.TryGet("c", out _) && !lru.TryGet("b", out _),
+                "R2 LRU evicts least-recently-used entry on byte cap overflow");
+
+            // Entry-cap eviction (maxEntries = 3): add 10-byte 'd' (total 90, 3 entries), then 10-byte 'e' -> evicts oldest ('a')
+            lru.Set("d", new byte[10]);
+            lru.Set("e", new byte[10]);
+            check(lru.Count == 3 && lru.TotalBytes <= 100 && !lru.TryGet("a", out _) && lru.TryGet("e", out _),
+                "R2 LRU enforces maxEntries cap");
+
+            // Oversize entry (> maxBytes) is not cached and doesn't blow budget
+            lru.Set("huge", new byte[101]);
+            check(!lru.TryGet("huge", out _) && lru.TotalBytes <= 100,
+                "R2 LRU ignores single entries larger than MaxBytes");
+
+            lru.Clear();
+            check(lru.Count == 0 && lru.TotalBytes == 0, "R2 LRU Clear resets count and total bytes to zero");
+
+            // Coordinator unified cache API check
+            resumeCoord.CacheCoverBytes("https://i0.hdslb.com/x.jpg", [1, 2, 3, 4]);
+            resumeCoord.CachePreviewBytes(555UL, [5, 6, 7]);
+            check(resumeCoord.TryGetCachedCoverBytes("https://i0.hdslb.com/x.jpg", out var covBytes) && covBytes?.Length == 4
+                && resumeCoord.TryGetCachedPreviewBytes(555UL, out var prevBytes) && prevBytes?.Length == 3,
+                "R2 Coordinator shares unified byte-budgeted LRU cache across Bilibili covers and Workshop previews");
+        }
+        finally
+        {
+            if (tempDir.Exists) tempDir.Delete(recursive: true);
+        }
+    }
+
+    private sealed class CancellingCleanupBilibiliClient : IBilibiliApiClient
+    {
+        public CancellationTokenSource? CtsToCancel { get; set; }
+        public bool HasSavedSession => true;
+        public bool IsLoggedIn => true;
+        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) => throw new NotSupportedException();
+        public void Logout() { }
+        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) => Task.FromResult(new BilibiliAccountInfo(1, "Mock", "", true));
+        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<BilibiliVideoItem>>([]);
+        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) => Task.FromResult<IReadOnlyList<BilibiliFavoriteFolder>>([]);
+        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) => Task.FromResult(new BilibiliFavoritePage([], false, 0, 0));
+        public Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct) => Task.FromResult<BilibiliVideoDetail?>(null);
+        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) => Task.FromResult<string?>(null);
+        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
+        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct)
+        {
+            CtsToCancel?.Cancel();
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
+        }
+        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) =>
+            RemoveFromWatchLaterAsync(aid, ct);
     }
 
     private sealed class CleanupFaultBilibiliClient(IReadOnlyList<BilibiliVideoItem> videos, long throwOnRemoveAid) : IBilibiliApiClient

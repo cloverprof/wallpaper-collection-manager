@@ -55,13 +55,18 @@ public sealed partial class MainPage
                 }
                 DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (!IsLoaded) return;
                     UpdateUI();
                     ShowToastNotification(
                         UiText.Get("B 站收藏导入完成"),
                         UiText.Get("已触发 Steam 下载并刷新壁纸库。"));
                 });
             },
-            ShowToast = (title, body) => DispatcherQueue.TryEnqueue(() => ShowToastNotification(title, body))
+            ShowToast = (title, body) => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded) return;
+                ShowToastNotification(title, body);
+            })
         };
 
         var win = new BilibiliHarvestWindow(options);

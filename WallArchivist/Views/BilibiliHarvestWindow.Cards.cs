@@ -14,6 +14,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using WallArchivist.Services;
+using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 using Windows.System;
 using Windows.UI;
@@ -54,7 +55,6 @@ public sealed partial class BilibiliHarvestWindow
         public required Border Frame { get; init; }
         public TextBlock? Placeholder { get; init; }
         public CancellationTokenSource? Cts { get; set; }
-        public InMemoryRandomAccessStream? GifStream { get; set; }
         public int Generation { get; set; }
         public string? BoundKey { get; set; }
 
@@ -69,11 +69,6 @@ public sealed partial class BilibiliHarvestWindow
                 Cts = null;
             }
             try { Image.Source = null; } catch (Exception) { }
-            if (GifStream is not null)
-            {
-                try { GifStream.Dispose(); } catch (ObjectDisposedException) { }
-                GifStream = null;
-            }
             if (Placeholder is not null)
                 Placeholder.Visibility = Visibility.Visible;
         }
@@ -389,6 +384,7 @@ public sealed partial class BilibiliHarvestWindow
         UpdateTabVisuals();
         RenderActiveTab();
         UpdateFooterSummary(_lastSummary);
+        PersistCheckpointNowIfIdle();
     }
 
     private void UpdateTabLabels()
@@ -561,6 +557,7 @@ public sealed partial class BilibiliHarvestWindow
                 _coordinator.SetCleanupForBucket(bucket.Value, true);
                 RefreshRealizedRowSelections();
                 UpdateFooterSummary();
+                PersistCheckpointNowIfIdle();
             };
 
             var clearAll = new MenuFlyoutItem
@@ -574,6 +571,7 @@ public sealed partial class BilibiliHarvestWindow
                 _coordinator.SetCleanupForBucket(bucket.Value, false);
                 RefreshRealizedRowSelections();
                 UpdateFooterSummary();
+                PersistCheckpointNowIfIdle();
             };
 
             BatchActionsFlyout.Items.Add(selectAll);
@@ -1655,7 +1653,8 @@ public sealed partial class BilibiliHarvestWindow
                     ctrl.WsCover.Frame.Height = _currentCoverSize.Height;
                 }
             }
-            AttachImageToSlot(ctrl.BiliCover, item.Key, item.CoverImageBytes, item.Video.CoverUrl, isBiliCover: true, CoverDecodeWidth);
+            _coordinator.TryGetCachedCoverBytes(item.Video.CoverUrl, out byte[]? cachedCoverBytes);
+            AttachImageToSlot(ctrl.BiliCover, item.Key, cachedCoverBytes, item.Video.CoverUrl, isBiliCover: true, CoverDecodeWidth);
         }
 
         if (ctrl.TemplateId == "SourceOnly")
@@ -1694,7 +1693,8 @@ public sealed partial class BilibiliHarvestWindow
                     cachedBytes,
                     string.IsNullOrEmpty(resizedUrl) ? ws.PreviewUrl : resizedUrl,
                     isBiliCover: false,
-                    CoverDecodeWidth);
+                    CoverDecodeWidth,
+                    cacheWorkshopId: ws.Id);
             }
         }
         else
@@ -1885,7 +1885,10 @@ public sealed partial class BilibiliHarvestWindow
                 ctrl.StatusLineText.Text = UiText.Get("仅发现网盘链接");
             else if (item.Bucket == BilibiliHarvestBucket.SuspectedCompilation)
                 ctrl.StatusLineText.Text = UiText.Get("疑似合集，可手动输入 ID 或关键词重搜");
-            else if (!string.IsNullOrWhiteSpace(item.ErrorMessage) && item.ErrorMessage.Contains("超时", StringComparison.OrdinalIgnoreCase))
+            else if (!string.IsNullOrWhiteSpace(item.ErrorMessage)
+                && (item.ErrorMessage.Contains("超时", StringComparison.OrdinalIgnoreCase)
+                    || item.ErrorMessage.Contains("timeout", StringComparison.OrdinalIgnoreCase)
+                    || item.ErrorMessage.Contains("timed out", StringComparison.OrdinalIgnoreCase)))
                 ctrl.StatusLineText.Text = UiText.Get("部分请求超时");
             else
                 ctrl.StatusLineText.Text = UiText.Get("未找到匹配壁纸");
@@ -2007,6 +2010,7 @@ public sealed partial class BilibiliHarvestWindow
         // Flipping ONLY previews — NEVER calls SelectCandidate or clears SelectedWorkshopIds!
         _activeCandidateIndex[item.Key] = next;
         UpdateCandidateVisuals(ctrl, item, next);
+        PersistCheckpointNowIfIdle();
     }
 
     private void OnSubscribeCheckClicked(RowController ctrl)
@@ -2036,6 +2040,7 @@ public sealed partial class BilibiliHarvestWindow
 
         UpdateActionColumn(ctrl, item, idx);
         UpdateFooterSummary();
+        PersistCheckpointNowIfIdle();
     }
 
     private void OnCleanupCheckClicked(RowController ctrl)
@@ -2046,6 +2051,7 @@ public sealed partial class BilibiliHarvestWindow
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _coordinator.SetItemCleanup(item, ctrl.CleanupCheck.IsChecked == true);
         UpdateFooterSummary();
+        PersistCheckpointNowIfIdle();
     }
 
     private void ToggleCompilationExpansion(RowController ctrl)
@@ -2122,7 +2128,7 @@ public sealed partial class BilibiliHarvestWindow
             ctrl.ExtraImageSlots.Add(thumbSlot);
             _coordinator.TryGetCachedPreviewBytes(ws.Id, out byte[]? cachedBytes);
             string resized = WorkshopSubscriptions.BuildResizedPreviewUrl(ws.PreviewUrl, 160, 90);
-            AttachImageToSlot(thumbSlot, $"ws-mini:{ws.Id}", cachedBytes, string.IsNullOrEmpty(resized) ? ws.PreviewUrl : resized, false, InlineThumbDecodeWidth);
+            AttachImageToSlot(thumbSlot, $"ws-mini:{ws.Id}", cachedBytes, string.IsNullOrEmpty(resized) ? ws.PreviewUrl : resized, false, InlineThumbDecodeWidth, cacheWorkshopId: ws.Id);
 
             var (titleBtn, titleText) = CreateSingleLineTitleLink(13, FontWeights.Medium);
             BindLinkButton(titleBtn, titleText, string.IsNullOrWhiteSpace(ws.Title) ? $"Workshop {ws.Id}" : ws.Title,
@@ -2160,6 +2166,7 @@ public sealed partial class BilibiliHarvestWindow
                 item.ShouldSubscribe = item.SelectedWorkshopIds.Count > 0;
                 UpdateActionColumn(ctrl, item, GetActiveCandidateIndex(item));
                 UpdateFooterSummary();
+                PersistCheckpointNowIfIdle();
             };
 
             Grid.SetColumn(thumbFrame, 0);
@@ -2193,6 +2200,7 @@ public sealed partial class BilibiliHarvestWindow
                 UiSoundService.Shared.Play(UiSoundCue.Tap);
                 _coordinator.SetItemCleanup(item, videoCleanCheck.IsChecked == true);
                 UpdateFooterSummary();
+                PersistCheckpointNowIfIdle();
             };
             ctrl.ExpansionHost.Children.Add(videoCleanCheck);
         }
@@ -2336,7 +2344,7 @@ public sealed partial class BilibiliHarvestWindow
         ctrl.ExtraImageSlots.Add(slot);
         _coordinator.TryGetCachedPreviewBytes(ws.Id, out byte[]? cachedBytes);
         string resized = WorkshopSubscriptions.BuildResizedPreviewUrl(ws.PreviewUrl, 320, 200);
-        AttachImageToSlot(slot, $"ws-prev:{ws.Id}", cachedBytes, string.IsNullOrEmpty(resized) ? ws.PreviewUrl : resized, false, CoverDecodeWidth);
+        AttachImageToSlot(slot, $"ws-prev:{ws.Id}", cachedBytes, string.IsNullOrEmpty(resized) ? ws.PreviewUrl : resized, false, CoverDecodeWidth, cacheWorkshopId: ws.Id);
 
         var (titleBtn, titleText) = CreateSingleLineTitleLink(13, FontWeights.SemiBold);
         BindLinkButton(titleBtn, titleText, string.IsNullOrWhiteSpace(ws.Title) ? $"Workshop {ws.Id}" : ws.Title,
@@ -2489,6 +2497,7 @@ public sealed partial class BilibiliHarvestWindow
             UpdateTabCounts(summary);
             RenderActiveTab(rebindRealized: true);
             UpdateFooterSummary(summary);
+            PersistCheckpointNowIfIdle();
         }
         catch (OperationCanceledException) when (_windowCts.IsCancellationRequested || _isClosed) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -2636,7 +2645,8 @@ public sealed partial class BilibiliHarvestWindow
             slots.Add(biliSlot);
             covers.Children.Add(biliFrame);
 
-            AttachImageToSlot(biliSlot, $"zoom-bili:{item.Key}", item.CoverImageBytes, item.Video.CoverUrl, true, ZoomCoverDecodeWidth, dialogCts.Token);
+            _coordinator.TryGetCachedCoverBytes(item.Video.CoverUrl, out byte[]? cachedBiliCover);
+            AttachImageToSlot(biliSlot, $"zoom-bili:{item.Key}", cachedBiliCover, item.Video.CoverUrl, true, ZoomCoverDecodeWidth, dialogCts.Token);
 
             var wsInfoText = new TextBlock { FontSize = 12.5, Foreground = _textSecondaryBrush, TextWrapping = TextWrapping.Wrap };
             if (candIdx >= 0 && candIdx < item.Candidates.Count)
@@ -2653,7 +2663,7 @@ public sealed partial class BilibiliHarvestWindow
                 covers.Children.Add(wsFrame);
 
                 _coordinator.TryGetCachedPreviewBytes(ws.Id, out byte[]? cachedBytes);
-                AttachImageToSlot(wsSlot, $"zoom-ws:{ws.Id}", cachedBytes, ws.PreviewUrl, false, ZoomCoverDecodeWidth, dialogCts.Token);
+                AttachImageToSlot(wsSlot, $"zoom-ws:{ws.Id}", cachedBytes, ws.PreviewUrl, false, ZoomCoverDecodeWidth, dialogCts.Token, cacheWorkshopId: ws.Id);
 
                 var basis = BilibiliCompareViewModel.ResolveMatchBasis(ranked);
                 string basisStr = basis.Kind == BilibiliMatchBasisKind.VisualScore && basis.Percent is { } pct
@@ -2755,7 +2765,7 @@ public sealed partial class BilibiliHarvestWindow
         await TryShowDialogAsync(dialog);
     }
 
-    // ─── Per-Row Async Image Lifecycle (zero stale swaps, safe GIF streams) ──
+    // ─── Per-Row Async Image Lifecycle (zero stale swaps, single-frame WIC GIF decode) ──
 
     private void AttachImageToSlot(
         ImageSlot slot,
@@ -2764,7 +2774,8 @@ public sealed partial class BilibiliHarvestWindow
         string? url,
         bool isBiliCover,
         int decodeWidth,
-        CancellationToken externalCt = default)
+        CancellationToken externalCt = default,
+        ulong? cacheWorkshopId = null)
     {
         if (slot.BoundKey == boundKey && (slot.Image.Source is not null || slot.Cts is not null))
             return;
@@ -2777,7 +2788,7 @@ public sealed partial class BilibiliHarvestWindow
             : CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         slot.Cts = cts;
 
-        _ = LoadSlotImageAsync(slot, gen, boundKey, preloadedBytes, url, isBiliCover, decodeWidth, cts.Token);
+        _ = LoadSlotImageAsync(slot, gen, boundKey, preloadedBytes, url, isBiliCover, decodeWidth, cacheWorkshopId, cts.Token);
     }
 
     private async Task LoadSlotImageAsync(
@@ -2788,6 +2799,7 @@ public sealed partial class BilibiliHarvestWindow
         string? url,
         bool isBiliCover,
         int decodeWidth,
+        ulong? cacheWorkshopId,
         CancellationToken ct)
     {
         try
@@ -2798,6 +2810,14 @@ public sealed partial class BilibiliHarvestWindow
                 bytes = isBiliCover
                     ? await _apiClient.DownloadCoverBytesAsync(url, ct)
                     : await _options.DownloadPreviewBytesAsync(url, ct);
+
+                if (bytes is { Length: > 0 } && !_isClosed)
+                {
+                    if (isBiliCover)
+                        _coordinator.CacheCoverBytes(url, bytes);
+                    else if (cacheWorkshopId is { } wsId and > 0)
+                        _coordinator.CachePreviewBytes(wsId, bytes);
+                }
             }
 
             if (_isClosed || ct.IsCancellationRequested || slot.Generation != expectedGen || slot.BoundKey != expectedKey)
@@ -2805,52 +2825,39 @@ public sealed partial class BilibiliHarvestWindow
             if (bytes is not { Length: > 0 })
                 return;
 
-            var bmp = new BitmapImage
-            {
-                DecodePixelWidth = decodeWidth,
-                DecodePixelType = DecodePixelType.Physical,
-                AutoPlay = false
-            };
-
+            ImageSource? source;
             if (IsGifBytes(bytes))
             {
-                var ras = new InMemoryRandomAccessStream();
-                bool transferred = false;
-                try
+                // Single-frame WIC decode to WriteableBitmap at target width — zero retained stream, zero multi-frame GIF decoder!
+                var frame = await Task.Run(() => DecodeSingleGifFrameBgraAsync(bytes, decodeWidth, ct), ct);
+                if (frame is null || _isClosed || ct.IsCancellationRequested || slot.Generation != expectedGen || slot.BoundKey != expectedKey)
+                    return;
+
+                var wb = new WriteableBitmap(frame.Value.Width, frame.Value.Height);
+                using (var pixelStream = wb.PixelBuffer.AsStream())
                 {
-                    await ras.WriteAsync(bytes.AsBuffer());
-                    await ras.FlushAsync();
-                    ras.Seek(0);
-                    if (_isClosed || ct.IsCancellationRequested || slot.Generation != expectedGen || slot.BoundKey != expectedKey)
-                        return;
-                    await bmp.SetSourceAsync(ras);
-                    if (_isClosed || ct.IsCancellationRequested || slot.Generation != expectedGen || slot.BoundKey != expectedKey)
-                        return;
-                    if (slot.GifStream is not null)
-                    {
-                        try { slot.GifStream.Dispose(); } catch (ObjectDisposedException) { }
-                    }
-                    slot.GifStream = ras;
-                    transferred = true;
+                    pixelStream.Write(frame.Value.BgraPixels, 0, frame.Value.BgraPixels.Length);
                 }
-                finally
-                {
-                    if (!transferred)
-                    {
-                        try { ras.Dispose(); } catch (ObjectDisposedException) { }
-                    }
-                }
+                wb.Invalidate();
+                source = wb;
             }
             else
             {
+                var bmp = new BitmapImage
+                {
+                    DecodePixelWidth = decodeWidth,
+                    DecodePixelType = DecodePixelType.Physical,
+                    AutoPlay = false
+                };
                 using var ms = new MemoryStream(bytes, writable: false);
                 using var ras = ms.AsRandomAccessStream();
                 await bmp.SetSourceAsync(ras);
+                source = bmp;
             }
 
             if (!_isClosed && !ct.IsCancellationRequested && slot.Generation == expectedGen && slot.BoundKey == expectedKey)
             {
-                slot.Image.Source = bmp;
+                slot.Image.Source = source;
                 if (slot.Placeholder is not null)
                     slot.Placeholder.Visibility = Visibility.Collapsed;
             }
@@ -2868,6 +2875,88 @@ public sealed partial class BilibiliHarvestWindow
                 try { doneCts.Dispose(); } catch (ObjectDisposedException) { }
             }
         }
+    }
+
+    private static async Task<(byte[] BgraPixels, int Width, int Height)?> DecodeSingleGifFrameBgraAsync(
+        byte[] gifBytes,
+        int targetWidth,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var ms = new MemoryStream(gifBytes, writable: false);
+        using var ras = ms.AsRandomAccessStream();
+        var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras);
+        if (decoder.FrameCount == 0)
+            return null;
+
+        ct.ThrowIfCancellationRequested();
+        var chosen = await decoder.GetFrameAsync(0);
+        if (decoder.FrameCount > 1 && await IsGifFrameNearlyBlankAsync(chosen))
+        {
+            uint count = decoder.FrameCount;
+            uint[] sampleFrames = [1, count / 8, count / 4, count / 2, count - 1];
+            foreach (uint index in sampleFrames.Distinct().Where(idx => idx > 0))
+            {
+                ct.ThrowIfCancellationRequested();
+                var candidate = await decoder.GetFrameAsync(index);
+                if (candidate.PixelWidth != chosen.PixelWidth || candidate.PixelHeight != chosen.PixelHeight
+                    || await IsGifFrameNearlyBlankAsync(candidate))
+                    continue;
+                chosen = candidate;
+                break;
+            }
+        }
+
+        if (chosen.PixelWidth == 0 || chosen.PixelHeight == 0)
+            return null;
+
+        double scale = Math.Min(1.0, Math.Max(32, targetWidth) / (double)chosen.PixelWidth);
+        uint scaledW = (uint)Math.Max(1, Math.Round(chosen.PixelWidth * scale));
+        uint scaledH = (uint)Math.Max(1, Math.Round(chosen.PixelHeight * scale));
+        var transform = new BitmapTransform
+        {
+            ScaledWidth = scaledW,
+            ScaledHeight = scaledH,
+            InterpolationMode = BitmapInterpolationMode.Linear
+        };
+
+        ct.ThrowIfCancellationRequested();
+        var pixelData = await chosen.GetPixelDataAsync(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Premultiplied,
+            transform,
+            ExifOrientationMode.IgnoreExifOrientation,
+            ColorManagementMode.DoNotColorManage);
+
+        byte[] bgra = pixelData.DetachPixelData();
+        return bgra.Length == scaledW * scaledH * 4
+            ? (bgra, (int)scaledW, (int)scaledH)
+            : null;
+    }
+
+    private static async Task<bool> IsGifFrameNearlyBlankAsync(BitmapFrame frame)
+    {
+        if (frame.PixelWidth == 0 || frame.PixelHeight == 0) return true;
+        var sample = new BitmapTransform
+        {
+            ScaledWidth = Math.Min(16u, frame.PixelWidth),
+            ScaledHeight = Math.Min(16u, frame.PixelHeight)
+        };
+        var pixels = await frame.GetPixelDataAsync(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Straight,
+            sample,
+            ExifOrientationMode.IgnoreExifOrientation,
+            ColorManagementMode.DoNotColorManage);
+        byte[] data = pixels.DetachPixelData();
+        int required = Math.Max(1, data.Length / (4 * 20));
+        int visible = 0;
+        for (int i = 0; i < data.Length; i += 4)
+        {
+            if (data[i + 3] > 32 && (data[i] > 24 || data[i + 1] > 24 || data[i + 2] > 24) && ++visible >= required)
+                return false;
+        }
+        return true;
     }
 
     // ─── Link & URL Helpers ──────────────────────────────────────────────────

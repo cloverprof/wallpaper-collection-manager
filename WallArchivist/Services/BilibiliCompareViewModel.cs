@@ -101,11 +101,11 @@ internal static class BilibiliCompareViewModel
 
     public static string LocalizeWallpaperType(string? rawType) => (rawType ?? "").Trim().ToLowerInvariant() switch
     {
-        "scene" => "场景",
-        "video" => "视频",
-        "web" => "网页",
-        "application" => "应用程序",
-        "preset" => "预设",
+        "scene" => UiText.Get("场景"),
+        "video" => UiText.Get("视频"),
+        "web" => UiText.Get("网页"),
+        "application" => UiText.Get("应用程序"),
+        "preset" => UiText.Get("预设"),
         _ => "—"
     };
 
@@ -121,17 +121,17 @@ internal static class BilibiliCompareViewModel
         string lower = raw.ToLowerInvariant();
 
         if (lower.Contains("triple", StringComparison.Ordinal) || raw.Contains("三屏", StringComparison.Ordinal))
-            return "三屏";
+            return UiText.Get("三屏");
         if (lower.Contains("dual", StringComparison.Ordinal) || raw.Contains("双屏", StringComparison.Ordinal))
-            return "双屏";
+            return UiText.Get("双屏");
         if (lower.Contains("portrait", StringComparison.Ordinal) || raw.Contains("竖屏", StringComparison.Ordinal))
-            return "竖屏";
+            return UiText.Get("竖屏");
         if (lower.Contains("ultrawide", StringComparison.Ordinal) || raw.Contains("超宽", StringComparison.Ordinal))
-            return "超宽屏";
+            return UiText.Get("超宽屏");
         if (lower.Contains("dynamic", StringComparison.Ordinal) || raw.Contains("动态", StringComparison.Ordinal))
-            return "动态";
+            return UiText.Get("动态");
         if (lower == "other" || raw == "其他" || lower == "other resolution")
-            return "其他";
+            return UiText.Get("其他");
 
         var match = DimensionsPattern.Match(raw);
         if (match.Success
@@ -146,9 +146,9 @@ internal static class BilibiliCompareViewModel
             if (w == 1280 && h == 720) return "720p";
 
             double ratio = (double)w / h;
-            if (ratio >= 2.95) return "双屏";
-            if (ratio >= 2.15) return "超宽屏";
-            if (ratio <= 0.85) return "竖屏";
+            if (ratio >= 2.95) return UiText.Get("双屏");
+            if (ratio >= 2.15) return UiText.Get("超宽屏");
+            if (ratio <= 0.85) return UiText.Get("竖屏");
             return $"{w}×{h}";
         }
 
@@ -157,7 +157,7 @@ internal static class BilibiliCompareViewModel
         if (lower.Contains("2k", StringComparison.Ordinal) || lower.Contains("1440p", StringComparison.Ordinal)) return "2K";
         if (lower.Contains("1080p", StringComparison.Ordinal)) return "1080p";
         if (lower.Contains("720p", StringComparison.Ordinal)) return "720p";
-        if (lower.Contains("standard", StringComparison.Ordinal)) return "标准";
+        if (lower.Contains("standard", StringComparison.Ordinal)) return UiText.Get("标准");
 
         return raw.Length <= 12 ? raw : raw[..11] + "…";
     }
@@ -170,7 +170,7 @@ internal static class BilibiliCompareViewModel
         WallpaperContentRating.Everyone => "G",
         WallpaperContentRating.Questionable => "PG-13",
         WallpaperContentRating.Mature => "R-18",
-        _ => "未知"
+        _ => UiText.Get("未知")
     };
 
     public static string FormatFileSize(long bytes) => bytes <= 0 ? "—" : FormatFileSize((ulong)bytes);
@@ -293,7 +293,7 @@ internal static class BilibiliCompareViewModel
     {
         var parts = new List<string>();
         if (includeWatchLater)
-            parts.Add("稍后再看");
+            parts.Add(UiText.Get("稍后再看"));
         foreach (string name in selectedFolderNames)
         {
             if (!string.IsNullOrWhiteSpace(name))
@@ -301,12 +301,13 @@ internal static class BilibiliCompareViewModel
         }
 
         if (parts.Count == 0)
-            return ("未选择来源", "");
+            return (UiText.Get("未选择来源"), "");
         if (parts.Count == 1)
             return (parts[0], parts[0]);
 
         string first = parts[0].Length > 12 ? parts[0][..11] + "…" : parts[0];
-        return ($"{first} + {parts.Count - 1}", string.Join("、", parts));
+        string sep = UiText.IsEnglish ? ", " : "、";
+        return ($"{first} + {parts.Count - 1}", string.Join(sep, parts));
     }
 
     /// <summary>
