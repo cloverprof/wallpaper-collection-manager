@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
 Sync WallArchivist-Upload/ to Quark Drive /WallArchivist cleanly:
-Before uploading, automatically moves any older same-named files (and older WallArchivist-*.zip)
-out of /WallArchivist into the sibling archive folder /WallArchivist-旧版归档 so the permanent
-public share link always shows clean, single-copy latest files with zero "(1)" duplicates.
+Before uploading, automatically moves any older same-named files (and older WallArchivist release
+installers/ZIPs) out of /WallArchivist into the sibling archive folder /WallArchivist-旧版归档 so
+the permanent public share link always shows clean, single-copy latest files with zero "(1)" duplicates.
 """
 
 from __future__ import annotations
@@ -25,7 +25,10 @@ QUARK_CLI = next((p for p in QUARK_CLI_CANDIDATES if p.exists()), QUARK_CLI_CAND
 
 PUBLIC_FOLDER_NAME = "WallArchivist"
 ARCHIVE_FOLDER_NAME = "WallArchivist-旧版归档"
-OLD_ZIP_RE = re.compile(r"^WallArchivist-.*-win-x64.*\.zip(?:\.sha256)?$", re.IGNORECASE)
+OLD_RELEASE_RE = re.compile(
+    r"^WallArchivist-(?:Setup-.*-win-x64.*\.exe|.*-win-x64.*\.zip)(?:\.sha256)?$",
+    re.IGNORECASE,
+)
 
 
 def run_cli(*args: str) -> dict:
@@ -93,7 +96,7 @@ def main() -> int:
         return 0
 
     local_names = {p.name.lower() for p in local_files}
-    uploading_zip = any(OLD_ZIP_RE.match(p.name) for p in local_files)
+    uploading_release = any(OLD_RELEASE_RE.match(p.name) for p in local_files)
 
     with tempfile.TemporaryDirectory(prefix="wallarchivist-quark-sync-") as tmp:
         task_dir = Path(tmp)
@@ -107,7 +110,7 @@ def main() -> int:
             if str(item.get("file_type")) != "0"
             and (
                 (item.get("filename") or "").lower() in local_names
-                or (uploading_zip and OLD_ZIP_RE.match(item.get("filename") or ""))
+                or (uploading_release and OLD_RELEASE_RE.match(item.get("filename") or ""))
             )
         ]
 

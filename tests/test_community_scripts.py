@@ -108,6 +108,37 @@ class CommunityScripts(unittest.TestCase):
             self.assertIn("Archiving 1" if listing else "Would create", log.getvalue())
             cli.assert_not_called()
 
+    def test_quark_archives_both_old_setup_exe_and_portable_zip(self):
+        mod = runpy.run_path(str(SCRIPTS / "sync-quark-release.py"))
+        sync = mod["main"]
+        (self.root / "WallArchivist-Setup-1.0.0-win-x64.exe").write_bytes(b"exe")
+        (self.root / "WallArchivist-Setup-1.0.0-win-x64.exe.sha256").write_text("abc", encoding="utf-8")
+        (self.root / "WallArchivist-1.0.0-win-x64.zip").write_bytes(b"zip")
+        (self.root / "WallArchivist-1.0.0-win-x64.zip.sha256").write_text("def", encoding="utf-8")
+        cli = Mock(side_effect=AssertionError("unexpected write"))
+        sync.__globals__.update(QUARK_CLI=Path(__file__), run_cli=cli)
+        folders = [{"filename": name, "file_type": "0", "fid": name}
+                   for name in ("WallArchivist", "WallArchivist-旧版归档")]
+        remote_files = [
+            {"filename": "WallArchivist-Setup-0.9.0-win-x64.exe", "file_type": "1", "fid": "f1"},
+            {"filename": "WallArchivist-Setup-0.9.0-win-x64.exe.sha256", "file_type": "1", "fid": "f2"},
+            {"filename": "WallArchivist-0.7.0-win-x64.zip", "file_type": "1", "fid": "f3"},
+            {"filename": "WallArchivist-0.7.0-win-x64.zip.sha256", "file_type": "1", "fid": "f4"},
+            {"filename": "keep-unrelated.txt", "file_type": "1", "fid": "f5"},
+        ]
+        sync.__globals__["browse_dir"] = lambda fid, _: folders if fid == "0" else remote_files
+        with patch.object(sys, "argv", ["sync", "--source", str(self.root), "--dry-run"]):
+            with redirect_stdout(io.StringIO()) as log:
+                self.assertEqual(sync(), 0)
+        output = log.getvalue()
+        self.assertIn("Archiving 4 old file(s)", output)
+        self.assertIn("WallArchivist-Setup-0.9.0-win-x64.exe", output)
+        self.assertIn("WallArchivist-Setup-0.9.0-win-x64.exe.sha256", output)
+        self.assertIn("WallArchivist-0.7.0-win-x64.zip", output)
+        self.assertIn("WallArchivist-0.7.0-win-x64.zip.sha256", output)
+        self.assertNotIn("keep-unrelated.txt", output)
+        cli.assert_not_called()
+
     def test_gzip_bomb_attachment_rejected(self):
         import gzip
         mod = runpy.run_path(str(SCRIPTS / "fetch-community-mail.py"))

@@ -1,64 +1,67 @@
-# WallArchivist 开源许可与第三方组件声明
+# WallArchivist 开源许可与第三方组件声明 (Licenses & Third-Party Attributions)
 
-WallArchivist 是基于 MIT 许可发布的独立第三方开源项目，构建于 SpacervalLam 的 [WallpaperDock](https://github.com/SpacervalLam/wallpaperdock) 之上，保留其原始版权声明与 [MIT License](../LICENSE)。
+WallArchivist 是基于 MIT 许可发布的独立第三方开源项目，构建于 SpacervalLam 的 [WallpaperDock](https://github.com/SpacervalLam/wallpaperdock) 之上，完整保留其原始版权声明与 [MIT License](../LICENSE)。
 
-本文档记录项目所使用的开源基础库、离线视觉模型、可选原生渲染模块、文件格式规范参考、打包工具及内置图形资源的来源与许可信息。
+This document lists all open-source runtimes, bundled offline vision models, optional native rendering modules, format references, build/packaging tools, Windows platform APIs, and built-in visual assets used by WallArchivist.
 
----
+## 1. 上游基础与核心运行库 (Upstream Foundation & .NET Runtime / Packages)
 
-## 1. 核心框架与运行库
+以下上游项目、微软运行时与 NuGet 组件随自包含发布包分发或用于构建，各自遵循其原始许可条款：
 
-以下微软与开源组件随自包含发布包分发，各自遵循其原始许可条款：
-
-| 组件 | 版本 | 用途 | 许可协议 |
+| 组件 / Component | 版本 / Version | 用途 / Role | 许可协议 / License |
 | --- | --- | --- | --- |
-| [.NET 10 Runtime](https://github.com/dotnet/runtime) | 10.0 (`net10.0-windows10.0.19041.0`) | 应用运行时与基础类库 | MIT License |
-| [Microsoft.Extensions.DependencyInjection](https://github.com/dotnet/runtime) | 8.0.1 | 依赖注入容器 | MIT License |
-| [Windows App SDK / WinUI 3](https://github.com/microsoft/WindowsAppSDK) | 1.8（模块化引入 `Base`、`Foundation`、`InteractiveExperiences`、`WinUI`、`DWrite`、`Runtime`） | 桌面 UI 框架与系统材质，已裁剪未使用的 ML/AI/Widgets 模块 | MIT License / Microsoft Software License Terms |
-| [Microsoft.Windows.SDK.BuildTools](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools) | 10.0.28000.2957 | Windows WinRT 投影与构建工具 | Microsoft Software License Terms |
-| [Microsoft.Web.WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) | 1.0.4370.26 | 网页类型壁纸高清导出渲染及 WinUI 传递依赖 | Microsoft WebView2 SDK License |
-| [Microsoft.ML.OnnxRuntime](https://github.com/microsoft/onnxruntime) | 1.22.0 | 纯 CPU 离线 ONNX 推理运行时 | MIT License |
+| [SpacervalLam/wallpaperdock](https://github.com/SpacervalLam/wallpaperdock) | Upstream (Copyright © 2026 SpacervalLam) | 原始上游基础项目 / Original upstream foundation | MIT License |
+| [.NET 10 Runtime](https://github.com/dotnet/runtime) | `net10.0-windows10.0.19041.0` | 应用运行时与基础类库 / Application runtime and BCL | MIT License |
+| [Windows App SDK / WinUI 3](https://github.com/microsoft/WindowsAppSDK) | 1.8 (`Base`, `Foundation`, `InteractiveExperiences`, `WinUI`, `DWrite`, `Runtime`) | 桌面 UI 框架与系统材质（已裁剪未使用的 ML/AI/Widgets 模块）/ Desktop UI framework (unused ML/AI/Widgets trimmed) | MIT License / Microsoft Software License Terms |
+| [Microsoft.Extensions.DependencyInjection](https://github.com/dotnet/runtime) | 8.0.1 | 依赖注入容器 / Dependency injection container | MIT License |
+| [Microsoft.Windows.SDK.BuildTools](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools) | 10.0.28000.2957 | Windows WinRT 投影与构建工具 / WinRT projection & build tools | Microsoft Software License Terms |
+| [Microsoft.Web.WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) | 1.0.4370.26 | 网页类型壁纸高清导出渲染及 WinUI 传递依赖 / Web wallpaper HD export & WinUI dependency | Microsoft WebView2 SDK License |
+| [Microsoft.ML.OnnxRuntime](https://github.com/microsoft/onnxruntime) | 1.22.0 | 纯 CPU 离线 ONNX 推理运行时 / CPU-only offline ONNX inference runtime | MIT License |
 
----
-
-## 2. 内置离线视觉模型与预计算向量库
+## 2. 内置离线视觉模型与预计算向量库 (Bundled Offline Vision Models & Embedding Banks)
 
 以下模型与特征库位于 `WallArchivist/Assets/Models/`，全部在本地 CPU 按需懒加载，并在空闲 18 秒后自动释放会话，静置时零常驻内存占用、零网络上传。
 
-| 文件 | 大小（字节） | SHA-256 | 上游来源 | 用途 | 许可协议 |
+| 文件 / File | 大小（字节）/ Size | SHA-256 | 上游来源 / Upstream | 用途 / Role | 许可协议 / License |
 | --- | ---: | --- | --- | --- | --- |
-| `anime_face_v1.4_n.onnx` | 12,102,558 | `fd860b650a4377046842c3cd80d01b0b408bdfbdb4acee5759630f82c6ef04a9` | [deepghs/anime_face_detection](https://huggingface.co/deepghs/anime_face_detection) (`face_detect_v1.4_n`) | 二次元角色面部与头部取景定位 | MIT License |
-| `yunet_2023mar.onnx` | 232,589 | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` | [opencv/face_detection_yunet](https://huggingface.co/opencv/face_detection_yunet) (Copyright © 2020 Shiqi Yu) | 写实人像检测与眼部关键点定位 | MIT License |
-| `tinyclip_vit8m_uint8.onnx` | 24,281,512 | `10921310ddef06557ec1598d1260470a0a4db53f70ffe0deb60b946dcad6d27a` | [wkcn/TinyCLIP](https://github.com/wkcn/TinyCLIP) / [onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX](https://huggingface.co/onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX) | 离线多模态图像特征提取 | MIT License |
-| `visual-scenery-bank.json` | 35,223 | `d040231c8387a2fab72ea0fd4c3ce7b50772d2203b9eaa57126389964fde3f7d` | 基于上述 TinyCLIP-ViT-8M 预计算生成（512 维 FP16，24 组景色向量） | 离线本地景色初筛 | MIT License |
-| `visual-vibe-bank.json` | 38,210 | `28184467dc404b1fb7ea749dd4e76a89da6db6320228ab1243ef4b5c268280b6` | 基于上述 TinyCLIP-ViT-8M 预计算生成（512 维 FP16，12 组氛围 + 14 组场面画风向量） | 离线本地氛围与画风分类 | MIT License |
+| `anime_face_v1.4_n.onnx` | 12,102,558 | `fd860b650a4377046842c3cd80d01b0b408bdfbdb4acee5759630f82c6ef04a9` | [deepghs/anime_face_detection](https://huggingface.co/deepghs/anime_face_detection) (`face_detect_v1.4_n`) | 二次元角色面部与头部取景定位 / Anime/2D face & head-safe framing | MIT License |
+| `yunet_2023mar.onnx` | 232,589 | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` | [OpenCV Zoo / opencv/face_detection_yunet](https://huggingface.co/opencv/face_detection_yunet) (Copyright © 2020 Shiqi Yu) | 写实人像检测与眼部关键点定位 / Human/3D face & eye-landmark framing | MIT License |
+| `tinyclip_vit8m_uint8.onnx` | 24,281,512 | `10921310ddef06557ec1598d1260470a0a4db53f70ffe0deb60b946dcad6d27a` | [wkcn/TinyCLIP](https://github.com/wkcn/TinyCLIP) / [onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX](https://huggingface.co/onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX) | 离线多模态图像特征提取 / Offline image feature extraction | MIT License |
+| `visual-scenery-bank.json` | 35,223 | `d040231c8387a2fab72ea0fd4c3ce7b50772d2203b9eaa57126389964fde3f7d` | 基于 TinyCLIP-ViT-8M 预计算（512 维 FP16，24 组景色向量）/ Precomputed FP16 scenery vectors | 离线本地景色初筛 / Offline local scenery pre-classification | MIT License |
+| `visual-vibe-bank.json` | 38,210 | `28184467dc404b1fb7ea749dd4e76a89da6db6320228ab1243ef4b5c268280b6` | 基于 TinyCLIP-ViT-8M 预计算（512 维 FP16，12 组氛围 + 14 组场面画风向量）/ Precomputed FP16 mood & style vectors | 离线本地氛围与画风分类 / Offline mood & style classification | MIT License |
 
----
+## 3. 可选原生折射模块、格式标准与构建工具 (Optional Native Module, Format Standards & Tooling)
 
-## 3. 可选原生渲染模块、格式参考与打包工具
-
-| 项目 / 参考 | 来源 | 用途与说明 | 许可协议 |
+| 项目 / Project | 来源 / Source | 用途与说明 / Role & Notes | 许可协议 / License |
 | --- | --- | --- | --- |
-| **WallpaperDock** | [SpacervalLam/wallpaperdock](https://github.com/SpacervalLam/wallpaperdock) | 原始上游基础项目 | MIT License |
-| **rf-glass** (`wall_glass.dll`) | [gelenmedya/rustyfiles (`crates/rf-glass`, v1.2.1)](https://github.com/gelenmedya/rustyfiles/tree/b8cf0b581fc3df214bc77757a590cfe22c87eea3/crates/rf-glass)（光学模型与预设上游致谢 `tomacco/amazing-glass`） | 可选的 Windows 实时桌面折射原生模块（默认关闭）。完整源码来源、固定提交及 19 个 Rust 依赖 crate（含 `crossbeam-channel`、`crossbeam-utils`、`log`、`windows` 系列等）的许可正文见 [`native/WallGlass/NOTICES.txt`](../native/WallGlass/NOTICES.txt) 与随包分发的 `WallGlass-NOTICES.txt` | MIT License（依赖含 MIT / Apache-2.0 / BSD-3-Clause / CC-BY-3.0） |
-| **RePKG** & **RePKG.Neo** | [notscuffed/repkg](https://github.com/notscuffed/repkg) / [masterLazy/RePKG.Neo](https://github.com/masterLazy/RePKG.Neo) | 格式规范参考。`WallArchivist/Services/PkgTexUnpacker.cs` 为独立洁净室纯 C# 实现，零外部可执行文件依赖，其 `.pkg`/`.mpkg`（`PKGV0001`–`PKGV0022`）及 `.tex`（`TEXV`/`TEXI`/`TEXB` v1–v4、DXT1/3/5、RGBA8888、RG88、R8、LZ4 块与内嵌容器）二进制结构定义参考了上述项目的公开文档 | MIT License |
+| **RustyFiles `rf-glass`** (`wall_glass.dll`) | [gelenmedya/rustyfiles (`crates/rf-glass`, v1.2.1, pinned `b8cf0b58`)](https://github.com/gelenmedya/rustyfiles/tree/b8cf0b581fc3df214bc77757a590cfe22c87eea3/crates/rf-glass) · Copyright © 2026 Özer Güzel | 可选的 Windows 实时桌面折射原生模块（默认关闭）。完整许可正文与 18 个传递 Rust crate 依赖见 [`native/WallGlass/NOTICES.txt`](../native/WallGlass/NOTICES.txt) 与随包分发的 `WallGlass-NOTICES.txt` | MIT License |
+| **amazing-glass** | `tomacco/amazing-glass` (Ivan Tomac, 2026) | `rf-glass` 所致谢的上游光学折射模型与预设参考 / Upstream optical refraction model & presets acknowledged by `rf-glass` | MIT License |
+| **18 个传递 Rust Crates** | `crossbeam-channel` 0.5.17, `crossbeam-utils` 0.8.23, `log` 0.4.35, `proc-macro2` 1.0.107, `quote` 1.0.47, `syn` 2.0.119, `unicode-ident` 1.0.27, 以及 11 个 Microsoft `windows-rs` crate (`windows` 0.62.2 等) | `wall_glass.dll` 编译依赖，完整声明见 [`native/WallGlass/NOTICES.txt`](../native/WallGlass/NOTICES.txt) | MIT / Apache-2.0 / BSD-3-Clause / CC-BY-3.0 / Unicode |
+| **RePKG** & **RePKG.Neo** | [notscuffed/repkg](https://github.com/notscuffed/repkg) / [masterLazy/RePKG.Neo](https://github.com/masterLazy/RePKG.Neo) | 格式规范参考。`WallArchivist/Services/PkgTexUnpacker.cs` 为独立洁净室纯 C# 实现，零外部可执行文件依赖，其 `.pkg`/`.mpkg`（`PKGV0001`–`PKGV0022`）及 `.tex`（`TEXV`/`TEXI`/`TEXB` v1–v4、DXT1/3/5、RGBA8888/RG88/R8、LZ4 与内嵌容器）结构定义参考上述公开文档 | MIT License |
+| **QR Code Standard (ISO/IEC 18004)** | ISO/IEC 18004 | `WallArchivist/Services/QrCodeEncoder.cs` 为零外部依赖的洁净室纯 C# 二维码编码实现 / Clean-room pure C# QR encoder with zero external QR library | Public Standard |
+| **FFmpeg (`ffmpeg` / `ffprobe`)** | [ffmpeg.org](https://ffmpeg.org/) | **不随包分发**。仅在用户本机 `PATH` 中存在时由高清导出器可选调用以加速视频壁纸定位与抽帧，缺失时自动回退至 Windows 内置 `MediaComposition` / Not bundled; optionally invoked on user `PATH` for fast-seek video export with inbox `MediaComposition` fallback | LGPL / GPL |
 | **Inno Setup 6** | [jrsoftware/issrc](https://github.com/jrsoftware/issrc) | Windows 标准安装程序（`WallArchivist-Setup-*-win-x64.exe`）打包编译工具（`installer/WallArchivist.iss`） | Inno Setup License |
+| **Rust Toolchain** | [rust-lang/rust](https://github.com/rust-lang/rust) | 可选构建期工具链，用于编译 `native/WallGlass/Build.ps1` / Optional build-time toolchain for `wall_glass.dll` | MIT / Apache-2.0 |
+| **Python 3 Standard Library** | [python.org](https://www.python.org/) | 发布同步与社区投稿脚本（`scripts/fetch-community-mail.py`、`scripts/sync-quark-release.py`），零第三方 pip 依赖 / Release & community automation scripts (stdlib only) | PSF License |
 
----
+## 4. Windows 内置平台 API 与生态集成 (Windows Inbox APIs & Ecosystem Integrations)
 
-## 4. 内置视觉素材与主题资源
+- **Windows 10/11 内置平台 API**：本项目直接通过纯 C# P/Invoke 或 WinRT 调用 Windows 系统内置组件，不附带额外重量级运行时，包括 **Direct3D 11** (`d3d11.dll`)、**DirectComposition** (`dcomp.dll`)、**HLSL 着色器编译器** (`d3dcompiler_47.dll`)、**Windows Imaging Component (WIC)**、**Windows.Media.Ocr**、**Windows.Media.Editing.MediaComposition**、**Windows DPAPI** (`crypt32.dll`)、**Win32 `waveOut`** (`winmm.dll`) 及 **Desktop Window Manager** (`dwmapi.dll`)。
+- **第三方生态集成（无官方隶属关系 / Independent Third-Party Tool）**：
+  - **Wallpaper Engine** (Kristjan Skutta)：CLI 控制、`config.json` / `project.json` 结构、内置 LUT 目录、`WallpaperEngineOverride.jpg` 静态图同步及独立场景窗口渲染捕获。
+  - **Steam & Steam Workshop** (Valve Corporation)：本地创意工坊目录扫描、在线检索、合集与收藏解析及订阅管理。
+  - **Bilibili**：经用户主动授权的扫码登录、稍后再看与公开收藏夹 API 调用，用于壁纸条目检索与核对。
+  - Steam、Steam Workshop、Wallpaper Engine、Windows、Bilibili 以及各动漫/游戏作品名称与商标均归各自权利人所有。WallArchivist 为独立的第三方社区工具，与上述平台或厂商无官方隶属关系。
+
+## 5. 内置视觉素材、主题资源与社区贡献 (Bundled Visual Assets & Community Credits)
 
 - **主题图集**（`WallArchivist/Assets/Themes/`）：
   - **冬日雪岭、圣诞灯火、樱色暮春、哥特蔷薇**（`Seasons.png`）：由 AI 辅助生成。
-  - **东京晨雾**（`Tokyo.png`）、**荒原湖畔**（`Moor.png`）、**蓝晶光轨**（`Prism.png`）、**鎏金画廊**（`Orbit.png`）及配套肌理纹理（`Beacon.png`、`Dust.png`、`Fabric.png`、`Facet.png`、`Flare.png`、`Gold.png`、`Grate.png`、`Horizon.png`、`Lamp.png`、`Lights.png`、`Rail.png`、`Towers.png`）：使用项目提供方提供的壁纸画面局部与纹理。
+  - **东京晨雾**（`Tokyo.png`）、**荒原湖畔**（`Moor.png`）、**蓝晶光轨**（`Prism.png`）、**鎏金画廊**（`Orbit.png`）及 12 张配套肌理纹理（`Beacon.png`、`Dust.png`、`Fabric.png`、`Facet.png`、`Flare.png`、`Gold.png`、`Grate.png`、`Horizon.png`、`Lamp.png`、`Lights.png`、`Rail.png`、`Towers.png`）：使用项目提供方提供的壁纸画面局部与纹理。
   - **黑白留白**：使用纯色主题，不含背景图像。
-- **内置应用图标与头像**（`WallArchivist/Assets/Icons/`）：
-  - 内置头像参考《摇曳露营△》志摩凛的简笔图制作；主窗口与小尺寸图标使用各自优化的矢量轮廓（`WallArchivist.svg` / `WallArchivistCompact.svg`）。
-  - 内置图形资源按项目提供方确认的分发范围随本项目提供。本项目的代码开源许可不改变任何原作、角色、图像或商标的原有权利归属。
-
----
-
-## 5. 社区贡献与商标声明
-
-- 感谢为 [社区分类库](../community/manifest.json) 贡献作品、角色与景色标签的全体社区成员，以及每一位创作优秀壁纸的 Steam 创意工坊作者。社区分类库仅包含结构化标签词典与工坊 ID 映射，不包含任何用户的壁纸媒体文件。
-- Steam、Steam Workshop、Wallpaper Engine、Windows、Bilibili 以及各动漫/游戏作品名称与商标均归各自权利人所有。WallArchivist 为独立的第三方社区工具，与上述平台或厂商无官方隶属关系。
+- **内置应用图标与导览角色头像**（`WallArchivist/Assets/Icons/`）：
+  - 内置头像与聚光灯导览探头形象参考《摇曳露营△》（*Laid-Back Camp*, Afro）中**志摩凛（Shima Rin）**的简笔图制作；主窗口与小尺寸图标使用各自优化的矢量轮廓（`WallArchivist.svg` / `WallArchivistCompact.svg`）。
+  - 本项目的代码开源许可不改变任何原作、角色、图像或商标的原有权利归属。
+- **维护者、社区分类贡献者与创意工坊作者**：
+  - 感谢项目维护者与初始社区分类库种子整理者（`cloverprof`）、为 [社区分类库](../community/manifest.json) 贡献标签的全体社区成员，以及每一位创作优秀壁纸的 Steam 创意工坊作者。社区分类库仅包含结构化标签词典与工坊 ID 映射，不包含任何用户的壁纸媒体文件。
+  - 本项目在开发、测试与文档整理过程中采用了 AI 辅助工程协作。
