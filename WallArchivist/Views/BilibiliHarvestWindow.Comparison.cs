@@ -497,14 +497,16 @@ public sealed partial class BilibiliHarvestWindow
             var ws = item.Candidates[cell.Index].Item;
             if (cell.Author.Text == "—" && ws.OwnerSteamId != 0 && string.IsNullOrWhiteSpace(ws.CreatorName))
             {
-                cell.Lookup = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
-                _ = FillAuthorAsync(cell, ws, cell.Lookup.Token);
+                var lookup = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+                cell.Lookup = lookup;
+                _ = FillAuthorAsync(cell, ws, lookup);
             }
         }
     }
 
-    private async Task FillAuthorAsync(CandidateCell cell, WorkshopRemoteItem ws, CancellationToken token)
+    private async Task FillAuthorAsync(CandidateCell cell, WorkshopRemoteItem ws, CancellationTokenSource lookup)
     {
+        var token = lookup.Token;
         try
         {
             string? author = await _authors.ResolveAsync(ws, token);
@@ -516,6 +518,14 @@ public sealed partial class BilibiliHarvestWindow
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             System.Diagnostics.Debug.WriteLine(error.GetType().Name);
+        }
+        finally
+        {
+            if (ReferenceEquals(cell.Lookup, lookup))
+            {
+                cell.Lookup = null;
+                lookup.Dispose();
+            }
         }
     }
 

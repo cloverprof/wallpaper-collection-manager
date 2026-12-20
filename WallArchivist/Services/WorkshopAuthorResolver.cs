@@ -19,6 +19,7 @@ internal sealed class WorkshopAuthorResolver(IWorkshopSearchGateway gateway, Can
 
     public async Task<string?> ResolveAsync(WorkshopRemoteItem item, CancellationToken ct)
     {
+        if (lifetime.IsCancellationRequested || ct.IsCancellationRequested) return null;
         ulong owner = item.OwnerSteamId;
         if (owner == 0) return null;
         string? cached = gateway.GetCachedAuthorName(owner);
@@ -38,7 +39,7 @@ internal sealed class WorkshopAuthorResolver(IWorkshopSearchGateway gateway, Can
             if (--request.Readers == 0)
             {
                 _pending.Remove(owner);
-                request.Source.Cancel();
+                try { request.Source.Cancel(); } catch (ObjectDisposedException) { }
                 request.Source.Dispose();
             }
         }
@@ -46,15 +47,27 @@ internal sealed class WorkshopAuthorResolver(IWorkshopSearchGateway gateway, Can
 
     private async Task<string?> FetchAsync(ulong owner, CancellationToken ct)
     {
-        await Task.Delay(150, ct); // Skip rows passing through on a fast scroll.
-        await _pace.WaitAsync(ct);
         try
         {
-            long wait = _nextStart - Environment.TickCount64;
-            if (wait > 0) await Task.Delay((int)wait, ct);
-            _nextStart = Environment.TickCount64 + 300;
+            await Task.Delay(150, ct); // Skip rows passing through on a fast scroll.
+            await _pace.WaitAsync(ct);
+            try
+            {
+                long wait = _nextStart - Environment.TickCount64;
+                if (wait > 0) await Task.Delay((int)wait, ct);
+                _nextStart = Environment.TickCount64 + 300;
+            }
+            finally { _pace.Release(); }
+            return await SteamWorkshopCatalog.LookupAuthorNameAsync(owner, ct);
         }
-        finally { _pace.Release(); }
-        return await SteamWorkshopCatalog.LookupAuthorNameAsync(owner, ct);
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"WorkshopAuthorResolver skipped {owner}: {ex.GetType().Name}");
+            return null;
+        }
     }
 }

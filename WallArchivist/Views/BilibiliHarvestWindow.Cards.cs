@@ -181,7 +181,7 @@ public sealed partial class BilibiliHarvestWindow
                     "SourceOnly" => _owner.CreateSourceOnlyRow(),
                     "History" => _owner.CreateHistoryRow(),
                     "Ignored" => _owner.CreateIgnoredRow(),
-                    _ => _owner.CreateMatrix(templateId, ((BilibiliHarvestItem)args.Data).Candidates.Count)
+                    _ => _owner.CreateMatrix(templateId, Math.Clamp(((BilibiliHarvestItem)args.Data).Candidates.Count, 2, 6))
                 };
                 created.RootBorder.Tag = created;
                 element = created.RootBorder;
@@ -261,7 +261,7 @@ public sealed partial class BilibiliHarvestWindow
             BilibiliCardTemplateKind.Ignored => "Ignored",
             BilibiliCardTemplateKind.Compilation => "Compilation",
             BilibiliCardTemplateKind.SourceOnly => "SourceOnly",
-            _ => item.Candidates.Count == 1 ? "Single" : $"Multi{item.Candidates.Count}"
+            _ => item.Candidates.Count == 1 ? "Single" : $"Multi{Math.Clamp(item.Candidates.Count, 2, 6)}"
         },
         _ => "Ignored"
     };
