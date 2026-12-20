@@ -323,8 +323,8 @@ internal sealed class InteractiveTourController : IDisposable
         {
             IsHitTestVisible = false,
             Background = null,
-            BorderThickness = new Thickness(5),
-            Opacity = 0.22,
+            BorderThickness = new Thickness(3),
+            Opacity = 0.14,
             Visibility = Visibility.Collapsed
         };
 
@@ -332,7 +332,7 @@ internal sealed class InteractiveTourController : IDisposable
         {
             IsHitTestVisible = false,
             Background = null,
-            BorderThickness = new Thickness(2),
+            BorderThickness = new Thickness(1.5),
             Visibility = Visibility.Collapsed
         };
 
@@ -639,13 +639,15 @@ internal sealed class InteractiveTourController : IDisposable
 
         if (_spotlightRing is not null)
         {
-            _spotlightRing.BorderBrush = accentBrush;
-            _spotlightRing.BorderThickness = new Thickness(highContrast ? 3 : 2);
+            _spotlightRing.BorderBrush = highContrast
+                ? accentBrush
+                : new SolidColorBrush(Color.FromArgb(dark ? (byte)0xCC : (byte)0xD8, accentColor.R, accentColor.G, accentColor.B));
+            _spotlightRing.BorderThickness = new Thickness(highContrast ? 3 : 1.5);
         }
 
         if (_spotlightGlow is not null)
         {
-            _spotlightGlow.BorderBrush = new SolidColorBrush(accentColor);
+            _spotlightGlow.BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, accentColor.R, accentColor.G, accentColor.B));
             if (highContrast || lowMemory)
                 _spotlightGlow.Visibility = Visibility.Collapsed;
         }
@@ -809,7 +811,7 @@ internal sealed class InteractiveTourController : IDisposable
 
             if (!highContrast && !lowMemory)
             {
-                const double glowSpread = 4.0;
+                const double glowSpread = 2.5;
                 double gx = Math.Max(0, cutout.Rect.X - glowSpread);
                 double gy = Math.Max(0, cutout.Rect.Y - glowSpread);
                 double gr = Math.Min(hostWidth, cutout.Rect.Right + glowSpread);
@@ -1095,10 +1097,10 @@ internal sealed class InteractiveTourController : IDisposable
         var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0f), new Vector2(0f, 1f));
 
         var anim = compositor.CreateScalarKeyFrameAnimation();
-        anim.Duration = TimeSpan.FromMilliseconds(480);
-        anim.InsertKeyFrame(0f, 0.18f);
-        anim.InsertKeyFrame(0.42f, 0.38f, easing);
-        anim.InsertKeyFrame(1f, 0.22f, easing);
+        anim.Duration = TimeSpan.FromMilliseconds(460);
+        anim.InsertKeyFrame(0f, 0.10f);
+        anim.InsertKeyFrame(0.42f, 0.24f, easing);
+        anim.InsertKeyFrame(1f, 0.14f, easing);
         visual.StartAnimation("Opacity", anim);
     }
 
@@ -1602,6 +1604,7 @@ internal sealed class TourEntryChrome : IDisposable
     private DispatcherTimer? _autoHideTimer;
     private bool _compact;
     private bool _hintVisible;
+    private bool _tabStopRestored;
     private bool _disposed;
 
     internal TourEntryChrome(
@@ -1707,11 +1710,15 @@ internal sealed class TourEntryChrome : IDisposable
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
+            // Prevent initial window activation from auto-focusing the titlebar '?' button;
+            // restored on Loaded (low priority) so keyboard Tab navigation stays intact.
+            IsTabStop = false,
             Content = helpVisual
         };
         _helpButton.Click += HelpButton_Click;
         _helpButton.PointerEntered += HelpButton_PointerEntered;
         _helpButton.PointerExited += HelpButton_PointerExited;
+        _helpButton.GettingFocus += HelpButton_GettingFocus;
         ToolTipService.SetToolTip(_helpButton, UiText.Get("功能导览"));
         AutomationProperties.SetName(_helpButton, UiText.Get("功能导览"));
 
@@ -1721,6 +1728,7 @@ internal sealed class TourEntryChrome : IDisposable
             Spacing = 6,
             VerticalAlignment = VerticalAlignment.Center
         };
+        _root.Loaded += Root_Loaded;
         _root.Children.Add(_hintPill);
         _root.Children.Add(_helpButton);
 
@@ -1797,11 +1805,56 @@ internal sealed class TourEntryChrome : IDisposable
         _disposed = true;
         StopTimers();
         DetachInteractionScope();
+        _root.Loaded -= Root_Loaded;
         _helpButton.Click -= HelpButton_Click;
         _helpButton.PointerEntered -= HelpButton_PointerEntered;
         _helpButton.PointerExited -= HelpButton_PointerExited;
+        _helpButton.GettingFocus -= HelpButton_GettingFocus;
         _hintTextButton.Click -= HintTextButton_Click;
         _hintDismissButton.Click -= HintDismissButton_Click;
+    }
+
+    private void Root_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_disposed || _tabStopRestored) return;
+        _root.DispatcherQueue?.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (_disposed || _tabStopRestored) return;
+            _tabStopRestored = true;
+            _helpButton.IsTabStop = true;
+        });
+    }
+
+    private void HelpButton_GettingFocus(UIElement sender, GettingFocusEventArgs args)
+    {
+        if (_disposed) return;
+        if (args.OldFocusedElement is null
+            && args.Direction == FocusNavigationDirection.None
+            && args.InputDevice is FocusInputDeviceKind.None or FocusInputDeviceKind.Keyboard)
+        {
+            if (TryFindPrimaryWorkspaceControl() is { } primary && args.TrySetNewFocusedElement(primary))
+                return;
+            args.TryCancel();
+        }
+    }
+
+    private Control? TryFindPrimaryWorkspaceControl() =>
+        _interactionScope is null ? null : FindFirstWorkspaceTabStop(_interactionScope, _root);
+
+    private static Control? FindFirstWorkspaceTabStop(DependencyObject node, DependencyObject skipSubtree)
+    {
+        if (ReferenceEquals(node, skipSubtree)) return null;
+        if (node is UIElement ui && ui.Visibility != Visibility.Visible) return null;
+        if (node is Control ctrl && ctrl.IsTabStop && ctrl.IsEnabled && ctrl.ActualWidth > 0 && ctrl.ActualHeight > 0)
+            return ctrl;
+
+        int count = VisualTreeHelper.GetChildrenCount(node);
+        for (int i = 0; i < count; i++)
+        {
+            var found = FindFirstWorkspaceTabStop(VisualTreeHelper.GetChild(node, i), skipSubtree);
+            if (found is not null) return found;
+        }
+        return null;
     }
 
     private void DelayTimer_Tick(object? sender, object e)

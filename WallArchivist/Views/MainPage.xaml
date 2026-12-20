@@ -21,7 +21,7 @@
         <Style x:Key="NavButton" TargetType="Button">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Height" Value="37" />
+            <Setter Property="Height" Value="34" />
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
@@ -31,7 +31,7 @@
         <Style x:Key="NavTab" TargetType="ToggleButton">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Height" Value="37" />
+            <Setter Property="Height" Value="34" />
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
@@ -53,7 +53,7 @@
         <Style x:Key="RailSection" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="Margin" Value="12,16,0,5" />
+            <Setter Property="Margin" Value="12,11,0,4" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="CharacterSpacing" Value="60" />
         </Style>
@@ -137,8 +137,10 @@
                             </Button>
                             <TextBlock Text="WallArchivist" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
                         </StackPanel>
-                        <ScrollViewer x:Name="RailScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <StackPanel Spacing="2" Padding="0,0,0,12">
+                        <Grid Grid.Row="1">
+                            <ScrollViewer x:Name="RailScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                          ViewChanged="RailScrollViewer_OverflowChanged" SizeChanged="RailScrollViewer_OverflowChanged">
+                                <StackPanel x:Name="RailScrollContent" Spacing="2" Padding="0,0,0,8" SizeChanged="RailScrollViewer_OverflowChanged">
                                 <TextBlock Text="{StaticResource Text_Browse}" Style="{StaticResource RailSection}" />
                                 <ToggleButton x:Name="ClassificationToggle" Style="{StaticResource NavTab}" Click="ClassificationToggle_Click"
                                         AutomationProperties.Name="{StaticResource Text_Folders}">
@@ -342,12 +344,19 @@
                                 </Button>
                                 <TextBlock x:Name="PlaybackStatusText" Margin="40,0,6,2" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" TextTrimming="CharacterEllipsis" Visibility="Collapsed"
                                            Tapped="PlaybackStatusText_Tapped" ContextRequested="PlaybackStatusText_ContextRequested" />
-                            </StackPanel>
-                        </ScrollViewer>
-                        <StackPanel Grid.Row="2" Spacing="2" Margin="0,6,0,12">
-                            <Border Height="1" Background="{StaticResource BorderBrush}" Margin="8,0,8,6" />
+                                </StackPanel>
+                            </ScrollViewer>
+                            <Border x:Name="RailBottomFade" Height="28" VerticalAlignment="Bottom" Margin="-12,0"
+                                    IsHitTestVisible="False" Visibility="Collapsed">
+                                <FontIcon Glyph="&#xE70D;" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                          Margin="0,0,0,3" Foreground="{StaticResource TextSecondaryBrush}" Opacity="0.72"
+                                          IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
+                            </Border>
+                        </Grid>
+                        <StackPanel Grid.Row="2" Spacing="2" Margin="0,4,0,10">
+                            <Border Height="1" Background="{StaticResource BorderBrush}" Margin="8,0,8,4" />
                             <Button x:Name="OpenWallpaperEngineButton" Style="{StaticResource RailToolButton}" Click="OpenWallpaperEngineButton_Click"
-                                    AutomationProperties.Name="{StaticResource Text_Engine}">
+                                    AutomationProperties.Name="{StaticResource Text_Engine}" ToolTipService.ToolTip="{StaticResource Text_Engine}">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="16" />
@@ -355,7 +364,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <FontIcon Glyph="&#xE7F4;" FontSize="16" />
-                                    <TextBlock Grid.Column="1" Margin="12,0,4,0" FontSize="13" Text="{StaticResource Text_Engine}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_Engine}" />
+                                    <TextBlock Grid.Column="1" Margin="12,0,4,0" FontSize="13" Text="{StaticResource Text_OpenWe}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_Engine}" />
                                     <FontIcon x:Name="OpenWallpaperEngineTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Glyph="&#xE8A7;" FontSize="11" AutomationProperties.AccessibilityView="Raw" />
                                 </Grid>
                             </Button>
@@ -658,9 +667,6 @@
                                         <Button x:Name="FirstRunVisualActionButton" Height="30" Padding="10,0" CornerRadius="6"
                                                 Foreground="{ThemeResource PrimaryBrush}" Background="Transparent" BorderThickness="0"
                                                 FontSize="12" FontWeight="SemiBold" Click="FirstRunVisualAction_Click" />
-                                        <Button x:Name="FirstRunAppearanceButton" Height="30" Padding="10,0" CornerRadius="6"
-                                                Content="{StaticResource Text_Appearance}" Background="Transparent" BorderThickness="0"
-                                                FontSize="12" Click="FirstRunAppearance_Click" />
                                         <Button x:Name="FirstRunGuideButton" Height="30" Padding="10,0" CornerRadius="6"
                                                 Content="{StaticResource Text_FeatureTour}" Background="Transparent" BorderThickness="0"
                                                 FontSize="12" Click="FirstRunGuide_Click"

@@ -242,6 +242,7 @@ public sealed partial class MainPage
     {
         private readonly StackPanel _performance = new() { Spacing = 10, Margin = new Thickness(0, 0, 12, 0), Visibility = Visibility.Collapsed };
         private readonly ScrollViewer _viewport = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        private Action? _syncScrollFade;
 
         internal void DetachGlassSubscription() => themes.Glass.Changed -= SyncGlassMessage;
 
@@ -251,8 +252,40 @@ public sealed partial class MainPage
             var tabs = new Grid { ColumnSpacing = 5, Width = column.Width, HorizontalAlignment = HorizontalAlignment.Left };
             var panels = new[] { column, _materials, _performance, _iconPage };
             var labels = narrow ? new[] { "外观", "材质", "性能", "图标" } : new[] { "主题与配色", "窗口材质", "轮播与性能", "应用图标" };
-            var pages = new StackPanel();
+            var pages = new StackPanel { Padding = new Thickness(0, 0, 0, 8) };
             var buttons = new List<ToggleButton>();
+            var bottomFadeBrush = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1)
+            };
+            bottomFadeBrush.GradientStops.Add(new GradientStop { Offset = 0.0 });
+            bottomFadeBrush.GradientStops.Add(new GradientStop { Offset = 1.0 });
+            var bottomFade = new Border
+            {
+                Height = 24,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Background = bottomFadeBrush,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+            Color lastFadeBg = default;
+            void UpdateScrollFade()
+            {
+                bool hasMore = _viewport.ScrollableHeight > 2 && _viewport.VerticalOffset < _viewport.ScrollableHeight - 2;
+                if (hasMore)
+                {
+                    var bg = ThemeService.Brush("ContentDialogBackground").Color;
+                    if (bg != lastFadeBg)
+                    {
+                        lastFadeBg = bg;
+                        bottomFadeBrush.GradientStops[0].Color = Color.FromArgb(0, bg.R, bg.G, bg.B);
+                        bottomFadeBrush.GradientStops[1].Color = Color.FromArgb(230, bg.R, bg.G, bg.B);
+                    }
+                }
+                bottomFade.Visibility = hasMore ? Visibility.Visible : Visibility.Collapsed;
+            }
+            _syncScrollFade = UpdateScrollFade;
             void Select(int index)
             {
                 for (int j = 0; j < panels.Length; j++)
@@ -262,6 +295,7 @@ public sealed partial class MainPage
                 }
                 _viewport.ChangeView(null, 0, null, true);
                 if (index == 3) OpenIconPage();
+                _viewport.DispatcherQueue?.TryEnqueue(UpdateScrollFade);
             }
             for (int i = 0; i < panels.Length; i++)
             {
@@ -283,8 +317,14 @@ public sealed partial class MainPage
             pages.Children.Add(error);
             _viewport.Height = Math.Min(height, 555);
             _viewport.Content = pages;
+            _viewport.ViewChanged += (_, _) => UpdateScrollFade();
+            _viewport.SizeChanged += (_, _) => UpdateScrollFade();
+            pages.SizeChanged += (_, _) => UpdateScrollFade();
+            var viewportHost = new Grid();
+            viewportHost.Children.Add(_viewport);
+            viewportHost.Children.Add(bottomFade);
             root.Children.Add(tabs);
-            root.Children.Add(_viewport);
+            root.Children.Add(viewportHost);
             Select(showIcon ? 3 : 0);
             return root;
         }
@@ -499,6 +539,7 @@ public sealed partial class MainPage
                 _smartFaceFraming.IsEnabled = !Current.LowMemory;
                 _ink.IsEnabled = themes.ShowScene && Current.Ink != "none";
                 _ink.Value = Current.Texture;
+                _syncScrollFade?.Invoke();
             }
             finally { _syncing = false; }
         }

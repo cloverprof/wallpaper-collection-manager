@@ -34,8 +34,7 @@ public sealed partial class MainPage
         _onboardingDialogOpen = false;
     }
 
-    private bool IsFirstRunWelcomeBannerVisible() =>
-        _firstRunBannerActive && FirstRunWelcomeBanner is { Visibility: Visibility.Visible };
+    private bool IsFirstRunWelcomeBannerVisible() => _firstRunBannerActive;
 
     private void MarkFirstRunUserInteracted()
     {
@@ -89,8 +88,10 @@ public sealed partial class MainPage
 
         UpdateFirstRunVisualActionLabel();
         _firstRunBannerActive = true;
-        FirstRunWelcomeBanner.Visibility = Visibility.Visible;
-        UpdateFirstRunWelcomeLayout(Workspace.ActualWidth);
+        bool showNow = !_headerCollapse.IsCollapsed && WallpaperSetsToggle.IsChecked != true;
+        FirstRunWelcomeBanner.Visibility = showNow ? Visibility.Visible : Visibility.Collapsed;
+        if (showNow)
+            UpdateFirstRunWelcomeLayout(Workspace.ActualWidth);
     }
 
     private void UpdateFirstRunVisualActionLabel()
@@ -129,7 +130,6 @@ public sealed partial class MainPage
         _firstRunCompactMode = dock || narrow;
 
         FirstRunWelcomeText.Text = (dock || narrow || medium) ? _firstRunShortText : _firstRunFullText;
-        FirstRunAppearanceButton.Visibility = (dock || narrow || medium) ? Visibility.Collapsed : Visibility.Visible;
         FirstRunVisualActionButton.Visibility = dock ? Visibility.Collapsed : Visibility.Visible;
 
         if (narrow && !dock)
@@ -182,18 +182,6 @@ public sealed partial class MainPage
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             System.Diagnostics.Debug.WriteLine($"First-run visual action failed: {ex}");
-        }
-    }
-
-    private async void FirstRunAppearance_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            await EditAppearanceAsync();
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            System.Diagnostics.Debug.WriteLine($"First-run appearance failed: {ex}");
         }
     }
 

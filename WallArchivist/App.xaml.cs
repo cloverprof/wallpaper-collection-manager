@@ -513,16 +513,16 @@ namespace WallArchivist
                     TextWrapping = TextWrapping.Wrap
                 });
 
-                static Border BuildChoiceCard(string title, string subtitle)
+                static Border BuildOptionInfoRow(string title, string subtitle, bool recommended)
                 {
-                    var cardStack = new StackPanel { Spacing = 2 };
-                    cardStack.Children.Add(new TextBlock
+                    var rowStack = new StackPanel { Spacing = 2 };
+                    rowStack.Children.Add(new TextBlock
                     {
                         Text = title,
                         FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                         TextWrapping = TextWrapping.Wrap
                     });
-                    cardStack.Children.Add(new TextBlock
+                    rowStack.Children.Add(new TextBlock
                     {
                         Text = subtitle,
                         FontSize = 12,
@@ -531,21 +531,21 @@ namespace WallArchivist
                     });
                     return new Border
                     {
-                        CornerRadius = new CornerRadius(8),
-                        Padding = new Thickness(12, 8, 12, 8),
-                        Background = ThemeService.Brush("SurfaceBrush"),
-                        BorderBrush = ThemeService.Brush("BorderBrush"),
-                        BorderThickness = new Thickness(1),
-                        Child = cardStack
+                        Padding = new Thickness(10, 2, 0, 2),
+                        BorderBrush = ThemeService.Brush(recommended ? "PrimaryBrush" : "BorderBrush"),
+                        BorderThickness = new Thickness(2, 0, 0, 0),
+                        Child = rowStack
                     };
                 }
 
-                body.Children.Add(BuildChoiceCard(
+                body.Children.Add(BuildOptionInfoRow(
                     UiText.Get("最小化到系统托盘（推荐）"),
-                    UiText.Get("保持贴边唤醒、桌面滤镜与使用时长统计运行。")));
-                body.Children.Add(BuildChoiceCard(
+                    UiText.Get("保持贴边唤醒、桌面滤镜与使用时长统计运行。"),
+                    recommended: true));
+                body.Children.Add(BuildOptionInfoRow(
                     UiText.Get("直接退出程序"),
-                    UiText.Get("完全关闭后台进程。")));
+                    UiText.Get("完全关闭后台进程。"),
+                    recommended: false));
                 body.Children.Add(new TextBlock
                 {
                     Text = UiText.Get("之后可随时在「设置 → 关闭窗口时」修改。"),
@@ -560,7 +560,7 @@ namespace WallArchivist
                     XamlRoot = xamlRoot,
                     RequestedTheme = ThemeService.Active.Mode,
                     Content = body,
-                    PrimaryButtonText = UiText.Get("最小化到系统托盘（推荐）"),
+                    PrimaryButtonText = UiText.Get("最小化到托盘"),
                     SecondaryButtonText = UiText.Get("直接退出程序"),
                     CloseButtonText = UiText.Get("取消"),
                     DefaultButton = ContentDialogButton.Primary

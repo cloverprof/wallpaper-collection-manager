@@ -30,6 +30,7 @@ public sealed partial class MainPage
     private List<(FontIcon Element, bool Secondary)>? _railIconTargets;
     private bool _railInkOverridden;
     private bool _compactFilterButton, _overflowSearchHelpers, _overflowSecondaryActions;
+    private LinearGradientBrush? _railBottomFadeBrush;
 
     private void Shell_SizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -50,6 +51,44 @@ public sealed partial class MainPage
         Shell.OpenPaneLength = UiText.IsEnglish ? (width >= 1200 ? 232 : 221) : 187;
         MenuButton.Visibility = inline ? Visibility.Collapsed : Visibility.Visible;
         UpdateToolbarLayout();
+        UpdateRailScrollFade();
+    }
+
+    private void RailScrollViewer_OverflowChanged(object? sender, object e) => UpdateRailScrollFade();
+
+    private void UpdateRailScrollFade()
+    {
+        if (RailScrollViewer is null || RailBottomFade is null) return;
+        bool hasMoreBelow = RailScrollViewer.ScrollableHeight > 2
+            && RailScrollViewer.VerticalOffset < RailScrollViewer.ScrollableHeight - 2;
+        if (hasMoreBelow && RailBottomFade.Background is null)
+            RefreshRailScrollFadeBrush();
+        RailBottomFade.Visibility = hasMoreBelow ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void RefreshRailScrollFadeBrush()
+    {
+        if (RailBottomFade is null) return;
+        var side = ThemeService.Brush("SideBrush").Color;
+        byte bottomAlpha = ThemeService.Active.RailTranslucent ? (byte)205 : (byte)242;
+        if (_railBottomFadeBrush is null || _railBottomFadeBrush.GradientStops.Count != 3)
+        {
+            _railBottomFadeBrush = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1)
+            };
+            _railBottomFadeBrush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Color.FromArgb(0, side.R, side.G, side.B) });
+            _railBottomFadeBrush.GradientStops.Add(new GradientStop { Offset = 0.55, Color = Color.FromArgb((byte)(bottomAlpha / 2), side.R, side.G, side.B) });
+            _railBottomFadeBrush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Color.FromArgb(bottomAlpha, side.R, side.G, side.B) });
+        }
+        else
+        {
+            _railBottomFadeBrush.GradientStops[0].Color = Color.FromArgb(0, side.R, side.G, side.B);
+            _railBottomFadeBrush.GradientStops[1].Color = Color.FromArgb((byte)(bottomAlpha / 2), side.R, side.G, side.B);
+            _railBottomFadeBrush.GradientStops[2].Color = Color.FromArgb(bottomAlpha, side.R, side.G, side.B);
+        }
+        RailBottomFade.Background = _railBottomFadeBrush;
     }
 
     private readonly KeyboardAccelerator _searchShortcut = new() { Key = VirtualKey.F, Modifiers = VirtualKeyModifiers.Control };
@@ -714,6 +753,7 @@ public sealed partial class MainPage
         Sky.Visibility = scene ? Visibility.Visible : Visibility.Collapsed;
         Horizon.Visibility = headerCollapsed ? Visibility.Collapsed : Visibility.Visible;
         CaptionShade.Height = headerCollapsed ? Math.Max(48, top + collapsedMasthead) : 100;
+        CaptionShade.Visibility = !headerCollapsed && integrated && scene ? Visibility.Visible : Visibility.Collapsed;
         WashTail.Margin = new Thickness(0, Sky.Height, 0, 0);
         WashTail.Visibility = scene && themes.Translucent && !headerCollapsed ? Visibility.Visible : Visibility.Collapsed;
         ApplyCollapsedSurface(headerCollapsed, top + collapsedMasthead);
@@ -804,6 +844,13 @@ public sealed partial class MainPage
             ? Visibility.Collapsed : Visibility.Visible;
         LibraryFilterChrome.Visibility = headerCollapsed && !KeepFilterChromeVisibleWhileCollapsed(focusRegion)
             ? Visibility.Collapsed : Visibility.Visible;
+        if (_firstRunBannerActive && FirstRunWelcomeBanner is not null)
+        {
+            bool showFirstRun = !headerCollapsed && !sets;
+            FirstRunWelcomeBanner.Visibility = showFirstRun ? Visibility.Visible : Visibility.Collapsed;
+            if (showFirstRun)
+                UpdateFirstRunWelcomeLayout(width);
+        }
         CompactBackButton.Visibility = canShowCompactBack ? Visibility.Visible : Visibility.Collapsed;
         CompactSearchButton.Visibility = headerCollapsed && !sets && hideCategoryBar
             ? Visibility.Visible : Visibility.Collapsed;
@@ -1011,6 +1058,7 @@ public sealed partial class MainPage
             CollapsedSurface.Background = _collapsedSurfaceBrush;
             CollapsedSurface.BorderBrush = _collapsedHairlineBrush;
             ApplyHeaderButtonChrome(collapsed: true, App.Current.IsDockMode || Workspace.ActualWidth is > 0 and < 530);
+            SyncCollapsedCaptionButtons(collapsed: true);
         }
         ApplyRailReadability(themes);
     }
@@ -1050,7 +1098,7 @@ public sealed partial class MainPage
 
         void Walk(DependencyObject node, bool inScrollViewer)
         {
-            if (ReferenceEquals(node, RailArt) || ReferenceEquals(node, PinnedSavedViewsPanel)) return;
+            if (ReferenceEquals(node, RailArt) || ReferenceEquals(node, PinnedSavedViewsPanel) || ReferenceEquals(node, RailBottomFade)) return;
             if (node is Canvas { Name: "RailTextShadowHost" }) return;
 
             bool childInScroll = inScrollViewer || ReferenceEquals(node, RailScrollViewer);
@@ -1191,6 +1239,8 @@ public sealed partial class MainPage
         _lastScene = prefs.Scene;
         _lastFill = prefs.FillPreviews;
         UpdateToolbarLayout();
+        RefreshRailScrollFadeBrush();
+        UpdateRailScrollFade();
         UpdateWallpaperConfigRailState();
         UpdateSidebarGlassBrush();
         UpdateSidebarCaptionPadding();

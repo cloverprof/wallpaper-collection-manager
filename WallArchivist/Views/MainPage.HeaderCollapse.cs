@@ -32,14 +32,15 @@ public sealed partial class MainPage
         Sort
     }
 
-    // Scene bars stay dark (matching the white native caption buttons) unless the banner resolved to dark ink.
-    private static readonly Color SceneCollapsedSurfaceColor = Color.FromArgb(0xD9, 0x14, 0x18, 0x22);
+    // Collapsed sticky header surface/ink follows ThemeService.Mode (Light frosted + dark ink in Light Mode,
+    // Dark frosted + light ink in Dark Mode) so dark expanded banner art never forces a dark bar in Light Mode.
+    private static readonly Color SceneCollapsedSurfaceColor = Color.FromArgb(0xDC, 0x14, 0x18, 0x22);
     private static readonly Color SceneCollapsedHairlineColor = Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF);
     private static readonly Color SceneCollapsedCaptionColor = Color.FromArgb(0xFF, 0xE6, 0xEC, 0xF5);
-    private static readonly Color SceneCollapsedLightSurfaceColor = Color.FromArgb(0xE8, 0xF4, 0xF6, 0xFA);
-    private static readonly Color SceneCollapsedLightHairlineColor = Color.FromArgb(0x20, 0x00, 0x00, 0x00);
+    private static readonly Color SceneCollapsedLightSurfaceColor = Color.FromArgb(0xF0, 0xF4, 0xF6, 0xFA);
+    private static readonly Color SceneCollapsedLightHairlineColor = Color.FromArgb(0x22, 0x00, 0x00, 0x00);
     private static readonly Color SceneCollapsedLightForegroundColor = Color.FromArgb(0xFF, 0x14, 0x18, 0x1F);
-    private static readonly Color SceneCollapsedLightCaptionColor = Color.FromArgb(0xF0, 0x18, 0x20, 0x2B);
+    private static readonly Color SceneCollapsedLightCaptionColor = Color.FromArgb(0xF0, 0x2C, 0x35, 0x45);
     private const byte CompactAccentFillAlpha = 36; // ~14 %
 
     private readonly HeaderCollapseController _headerCollapse = new();
@@ -48,6 +49,7 @@ public sealed partial class MainPage
     private double _lastExpandedCategoryBarHeight = 48;
     private double _lastExpandedContextChromeHeight = 48;
     private double _lastExpandedFilterChromeHeight = 32;
+    private double _lastExpandedFirstRunBannerHeight = 46;
     private double _lastObservedScrollOffset;
     private double _lastObservedScrollableHeight;
     private bool _headerCollapseWired;
@@ -253,6 +255,8 @@ public sealed partial class MainPage
             _lastExpandedContextChromeHeight = LibraryContextChrome.ActualHeight;
         if (LibraryFilterChrome.Visibility == Visibility.Visible && ActiveFilterStrip.Visibility == Visibility.Visible && LibraryFilterChrome.ActualHeight > 0)
             _lastExpandedFilterChromeHeight = LibraryFilterChrome.ActualHeight;
+        if (_firstRunBannerActive && FirstRunWelcomeBanner.Visibility == Visibility.Visible && FirstRunWelcomeBanner.ActualHeight > 0)
+            _lastExpandedFirstRunBannerHeight = FirstRunWelcomeBanner.ActualHeight + 10;
     }
 
     private double EstimateCollapsibleHeaderDelta()
@@ -286,6 +290,10 @@ public sealed partial class MainPage
             delta += LibraryFilterChrome.Visibility == Visibility.Visible && LibraryFilterChrome.ActualHeight > 0
                 ? LibraryFilterChrome.ActualHeight : _lastExpandedFilterChromeHeight;
 
+        if (_firstRunBannerActive && FirstRunWelcomeBanner.Visibility == Visibility.Visible)
+            delta += FirstRunWelcomeBanner.ActualHeight > 0
+                ? FirstRunWelcomeBanner.ActualHeight + 10 : _lastExpandedFirstRunBannerHeight;
+
         return delta;
     }
 
@@ -303,7 +311,7 @@ public sealed partial class MainPage
         var themes = ThemeService.Active;
         if (themes.ShowScene)
         {
-            bool useLightBar = themes.BannerTitleReadability.UseDarkInk;
+            bool useLightBar = themes.Mode == ElementTheme.Light;
             _sceneSurfaceBrush ??= new SolidColorBrush();
             _sceneHairlineBrush ??= new SolidColorBrush();
             _sceneForegroundBrush ??= new SolidColorBrush();
@@ -608,11 +616,46 @@ public sealed partial class MainPage
         }
     }
 
+    /// <summary>
+    /// Ensures native window caption buttons match the collapsed header's theme-mode surface
+    /// (dark ink on light frosted bar in Light Mode; white ink on dark bar in Dark Mode).
+    /// </summary>
+    private void SyncCollapsedCaptionButtons(bool collapsed)
+    {
+        var themes = ThemeService.Active;
+        if (!collapsed || !themes.ShowScene)
+            return;
+        try
+        {
+            if (!Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported()
+                || App.Current.IsDockMode
+                || App.Current.MainWindow.AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter)
+                return;
+            var mainWindow = App.Current.MainWindow;
+            if (!mainWindow.ExtendsContentIntoTitleBar)
+                return;
+
+            var title = mainWindow.AppWindow.TitleBar;
+            bool useLightBar = themes.Mode == ElementTheme.Light;
+            var fg = useLightBar ? SceneCollapsedLightForegroundColor : Microsoft.UI.Colors.White;
+            title.BackgroundColor = title.ButtonBackgroundColor = title.InactiveBackgroundColor = title.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+            title.ForegroundColor = title.ButtonForegroundColor = title.ButtonHoverForegroundColor = title.ButtonPressedForegroundColor = fg;
+            title.InactiveForegroundColor = title.ButtonInactiveForegroundColor = Color.FromArgb(196, fg.R, fg.G, fg.B);
+            title.ButtonHoverBackgroundColor = useLightBar ? Color.FromArgb(28, 0, 0, 0) : Color.FromArgb(40, fg.R, fg.G, fg.B);
+            title.ButtonPressedBackgroundColor = useLightBar ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(66, fg.R, fg.G, fg.B);
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ObjectDisposedException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"SyncCollapsedCaptionButtons skipped: {ex.Message}");
+        }
+    }
+
     private void ApplyHeaderCollapseTransition(bool collapsed)
     {
         // Single-shot layout swap; Masthead.Height is never frame-animated and the ScrollViewer is never
         // ChangeView()-compensated, so inertia, lockout and short-content guards stay authoritative.
         ThemeService.Active.SetHeaderCollapsed(collapsed);
+        SyncCollapsedCaptionButtons(collapsed);
         UpdateToolbarLayout(headerTransitionOnly: true);
         if (!collapsed && ClassificationPanel.Visibility == Visibility.Visible)
         {
@@ -643,6 +686,8 @@ public sealed partial class MainPage
         AnimateHeaderElement(MastheadTitleGrid, fromOffsetY: -3f, fromOpacity: 0.90f, durationMs: 150);
         if (CategoryBar.Visibility == Visibility.Visible)
             AnimateHeaderElement(CategoryBar, -5f, 0.75f, 155);
+        if (FirstRunWelcomeBanner.Visibility == Visibility.Visible)
+            AnimateHeaderElement(FirstRunWelcomeBanner, -4f, 0.80f, 160);
         if (LibraryContextChrome.Visibility == Visibility.Visible)
             AnimateHeaderElement(LibraryContextChrome, -4f, 0.80f, 165);
         if (LibraryFilterChrome.Visibility == Visibility.Visible && ActiveFilterStrip.Visibility == Visibility.Visible)
@@ -681,6 +726,7 @@ public sealed partial class MainPage
         _headerMotionTouched = false;
         ResetHeaderVisual(MastheadTitleGrid, translated: true);
         ResetHeaderVisual(CategoryBar, translated: true);
+        ResetHeaderVisual(FirstRunWelcomeBanner, translated: true);
         ResetHeaderVisual(LibraryContextChrome, translated: true);
         ResetHeaderVisual(LibraryFilterChrome, translated: true);
         ResetHeaderVisual(CollapsedSurface, translated: false);

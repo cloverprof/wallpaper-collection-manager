@@ -254,14 +254,12 @@ public sealed partial class MainPage
 
             body.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
 
-            // Action buttons (2x2 clean grid)
+            // Action buttons (2x2 clean grid — single primary CTA stays on dialog's Close button)
             var checkUpdatesBtn = new Button
             {
                 Content = UiText.Get("检查更新"),
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? accentStyle) && accentStyle is Style style)
-                checkUpdatesBtn.Style = style;
 
             var openDataDirBtn = new Button
             {
@@ -298,12 +296,17 @@ public sealed partial class MainPage
             actionsGrid.Children.Add(githubIssuesBtn);
             body.Children.Add(actionsGrid);
 
+            var primaryBrush = ThemeService.Brush("PrimaryBrush");
             var diagLink = new HyperlinkButton
             {
                 Content = UiText.Get("问题诊断与日志…"),
-                Padding = new Thickness(0, 2, 0, 0),
+                Foreground = primaryBrush,
+                Padding = new Thickness(2, 4, 2, 4),
                 HorizontalAlignment = HorizontalAlignment.Left
             };
+            diagLink.Resources["HyperlinkButtonForeground"] = primaryBrush;
+            diagLink.Resources["HyperlinkButtonForegroundPointerOver"] = primaryBrush;
+            diagLink.Resources["HyperlinkButtonForegroundPressed"] = primaryBrush;
             body.Children.Add(diagLink);
 
             var dialog = new ContentDialog
