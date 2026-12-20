@@ -11,10 +11,11 @@ public sealed partial class MainPage
         bool openShareImport = false;
         try
         {
+            WorkshopSubscribeDialog? dialog = null;
             try
             {
                 var wallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
-                var dialog = new WorkshopSubscribeDialog(ViewModel, wallpaperService, root, () =>
+                dialog = new WorkshopSubscribeDialog(ViewModel, wallpaperService, root, () =>
                 {
                     DispatcherQueue.TryEnqueue(() => UpdateUI());
                 });
@@ -33,6 +34,7 @@ public sealed partial class MainPage
             }
             finally
             {
+                dialog?.CleanupOnClose();
                 _editingClassification = false;
             }
             if (openShareImport)

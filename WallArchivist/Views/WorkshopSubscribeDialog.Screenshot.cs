@@ -418,7 +418,7 @@ internal sealed partial class WorkshopSubscribeDialog
 
     private async Task ProcessDecodedScreenshotsAsync(IReadOnlyList<(string Label, DecodedImageBuffer Image)> images)
     {
-        if (_dialogClosed) return;
+        if (_isBusy || _dialogClosed) return;
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
         var localCts = new CancellationTokenSource();

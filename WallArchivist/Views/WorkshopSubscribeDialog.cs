@@ -189,6 +189,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private FrameworkElement? _modeTabsHost;
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
+    private bool _tourThemeSubscribed;
 
     public bool LibraryRefreshed { get; private set; }
     public bool HasUnrefreshedDownloads => _hasUnrefreshedDownloads;
@@ -663,8 +664,15 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         };
 
         _downloadPollTimer.Tick += async (_, _) => await PollActiveDownloadsAsync();
-        Opened += (_, _) => _tourChrome?.ScheduleFirstVisitHintIfUnseen();
-        ThemeService.Active.ThemeChanged += OnTourThemeChanged;
+        Opened += (_, _) =>
+        {
+            if (!_tourThemeSubscribed && !_dialogClosed)
+            {
+                _tourThemeSubscribed = true;
+                ThemeService.Active.ThemeChanged += OnTourThemeChanged;
+            }
+            _tourChrome?.ScheduleFirstVisitHintIfUnseen();
+        };
         Closed += (_, _) => CleanupOnClose();
     }
 
@@ -715,10 +723,15 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _tourController.Start(steps);
     }
 
-    private void CleanupOnClose()
+    internal void CleanupOnClose()
     {
+        if (_dialogClosed) return;
         _dialogClosed = true;
-        ThemeService.Active.ThemeChanged -= OnTourThemeChanged;
+        if (_tourThemeSubscribed)
+        {
+            _tourThemeSubscribed = false;
+            ThemeService.Active.ThemeChanged -= OnTourThemeChanged;
+        }
         _tourController?.Dispose();
         _tourController = null;
         _tourChrome?.Dispose();

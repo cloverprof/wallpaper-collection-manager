@@ -274,12 +274,22 @@ internal sealed partial class WorkshopSubscribeDialog
 
             if (_dialogClosed || ct.IsCancellationRequested)
             {
+                if (isGif)
+                {
+                    try { bitmap.AutoPlay = false; bitmap.Stop(); }
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+                }
                 retainedStream?.Dispose();
                 return null;
             }
 
             if (_previewCache.TryGetValue(item.Id, out var raced))
             {
+                if (isGif)
+                {
+                    try { bitmap.AutoPlay = false; bitmap.Stop(); }
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+                }
                 retainedStream?.Dispose();
                 return raced;
             }
