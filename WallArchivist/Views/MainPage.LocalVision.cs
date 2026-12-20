@@ -11,7 +11,7 @@ public sealed partial class MainPage
     private static bool IsLocalVisionError(Exception ex) =>
         IsClassificationError(ex)
         || ex is InvalidOperationException
-        || LazyOnnxSession.IsNativeLoadException(ex);
+        || LazyOnnxSession.IsRecoverableSessionException(ex);
 
     private static string FormatLocalVisionErrorDetail(Exception ex) =>
         ex is TypeInitializationException tie && tie.InnerException is { Message.Length: > 0 } inner

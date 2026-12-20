@@ -64,7 +64,7 @@ public sealed class ThemeService : IThemeService
     private readonly Queue<ReadabilityCacheKey> _statsOrder = new();
     private readonly Dictionary<string, SampleBuffer> _sampleCache = new(StringComparer.Ordinal);
     private readonly Queue<string> _sampleOrder = new();
-    private readonly HashSet<string> _inflightSampleKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _inflightSampleGenerations = new(StringComparer.Ordinal);
     private int _statsGeneration;
     private SystemBackdrop? _backdrop;
     internal DesktopGlass Glass { get; } = new();
@@ -414,13 +414,20 @@ public sealed class ThemeService : IThemeService
 
         if (inlineBytes is null && (filePath is null || !File.Exists(filePath))) return;
 
+        int generation;
         lock (_statsLock)
         {
-            if (_sampleCache.ContainsKey(assetKey) || !_inflightSampleKeys.Add(assetKey))
+            if (_sampleCache.ContainsKey(assetKey))
                 return;
+            generation = Interlocked.Increment(ref _statsGeneration);
+            if (_inflightSampleGenerations.ContainsKey(assetKey))
+            {
+                _inflightSampleGenerations[assetKey] = generation;
+                return;
+            }
+            _inflightSampleGenerations[assetKey] = generation;
         }
 
-        int generation = Interlocked.Increment(ref _statsGeneration);
         var dispatcher = _dispatcher ?? _root?.DispatcherQueue;
         _ = Task.Run(async () =>
         {
@@ -431,16 +438,20 @@ public sealed class ThemeService : IThemeService
                 if (sample is null || _disposed) return;
 
                 var computed = ComputeStatsFromSample(sample.Value, prefs);
+                int targetGeneration;
                 lock (_statsLock)
                 {
                     StoreSampleLocked(assetKey, sample.Value);
                     StoreStatsLocked(key, computed);
+                    targetGeneration = _inflightSampleGenerations.TryGetValue(assetKey, out int latestGen)
+                        ? latestGen
+                        : generation;
                 }
 
-                if (_disposed || Volatile.Read(ref _statsGeneration) != generation || dispatcher is null) return;
+                if (_disposed || Volatile.Read(ref _statsGeneration) != targetGeneration || dispatcher is null) return;
                 dispatcher.TryEnqueue(() =>
                 {
-                    if (_disposed || _root is null || Volatile.Read(ref _statsGeneration) != generation) return;
+                    if (_disposed || _root is null || Volatile.Read(ref _statsGeneration) != targetGeneration) return;
                     var livePrefs = Current;
                     if (ActiveReadabilityAssetKey(livePrefs) != assetKey) return;
 
@@ -466,7 +477,7 @@ public sealed class ThemeService : IThemeService
             }
             finally
             {
-                lock (_statsLock) _inflightSampleKeys.Remove(assetKey);
+                lock (_statsLock) _inflightSampleGenerations.Remove(assetKey);
             }
         });
     }
@@ -735,6 +746,6 @@ public sealed class ThemeService : IThemeService
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) _ui.AnimationsEnabledChanged -= MotionChanged;
         _dispatcher = null;
         _root = null;
-        lock (_statsLock) _inflightSampleKeys.Clear();
+        lock (_statsLock) _inflightSampleGenerations.Clear();
     }
 }

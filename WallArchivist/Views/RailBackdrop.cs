@@ -34,6 +34,7 @@ internal sealed class RailBackdrop
         bool DarkInk, bool UseShadow)? _look;
     private float _x, _y;
     private int _loadGeneration;
+    private (AppearanceSettings Prefs, bool Translucent)? _pendingLook;
 
     internal RailBackdrop(FrameworkElement host)
     {
@@ -72,6 +73,7 @@ internal sealed class RailBackdrop
         _stream = null;
         _key = null;
         _look = null;
+        _pendingLook = null;
     }
 
     private void Surface_LoadCompleted(LoadedImageSurface sender, LoadedImageSourceLoadCompletedEventArgs args)
@@ -112,6 +114,7 @@ internal sealed class RailBackdrop
             }
             else if (draft?.Id == key && draft.HasVideoSource)
             {
+                _pendingLook = (prefs, translucent);
                 _ = LoadVideoFrameFallbackAsync(draft, key, maxSize, prefs, translucent, _loadGeneration);
                 return;
             }
@@ -129,7 +132,12 @@ internal sealed class RailBackdrop
             }
             BuildVisualTree();
         }
-        if (_paint is null) return;
+        if (_paint is null)
+        {
+            if (_key is not null) _pendingLook = (prefs, translucent);
+            return;
+        }
+        _pendingLook = null;
         ApplyLookAndLayout(prefs, translucent);
     }
 
@@ -203,7 +211,9 @@ internal sealed class RailBackdrop
             }
 
             BuildVisualTree();
-            ApplyLookAndLayout(prefs, translucent);
+            var applied = _pendingLook ?? (prefs, translucent);
+            _pendingLook = null;
+            ApplyLookAndLayout(applied.Prefs, applied.Translucent);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
