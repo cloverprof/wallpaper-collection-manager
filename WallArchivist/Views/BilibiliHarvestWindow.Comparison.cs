@@ -720,8 +720,8 @@ public sealed partial class BilibiliHarvestWindow
                 : Array.IndexOf(page.Order, FindSingleSelectedCandidateIndex(item));
             summary.Text = item.SubscribedInSession && item.ShouldSubscribe
                 ? UiText.Get("✓ 已订阅") : FormatSelectionStatusLabel(item, rank >= 0 ? rank + 1 : null);
-            ToolTipService.SetToolTip(summary, rank >= 0 && page.Evaluation is not null
-                ? summary.Text + "\n" + page.Evaluation.Eligible[rank].Item.Title : summary.Text);
+            ToolTipService.SetToolTip(summary, rank >= 0 && page.Evaluation is { } ev && rank < ev.Eligible.Length
+                ? summary.Text + "\n" + ev.Eligible[rank].Item.Title : summary.Text);
             if (ctrl.CleanupCheck is { } cleanup && !item.CleanedInSession)
             {
                 string label = UiText.Get(GetCleanupLabelKey(item.Video.SourceKind));

@@ -191,6 +191,9 @@ public sealed partial class BilibiliHarvestWindow
 
     private void OpenFilter()
     {
+        if (_isClosed || _isScanning || _isExecuting
+            || _activeTab is not (BilibiliTabKey.HighConfidence or BilibiliTabKey.NeedsReview))
+            return;
         var bucket = CurrentBucket;
         var draft = CurrentPolicy;
         var rows = _coordinator.Items.Where(item => item.Bucket == bucket).ToArray();
@@ -289,6 +292,7 @@ public sealed partial class BilibiliHarvestWindow
         timer.Interval = TimeSpan.FromMilliseconds(120);
         timer.Tick += (_, _) =>
         {
+            if (_isClosed) { timer.Stop(); return; }
             int count = rows.Count(item => _coordinator.EvaluateItem(item, draft).Eligible.Length > 0);
             preview.Text = UiText.Format($"{count}/{rows.Length} 达标");
         };
