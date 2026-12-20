@@ -290,6 +290,190 @@ public sealed partial class BilibiliHarvestWindow
             _activeRows.Clear();
         _displayedRowKeys.Clear();
         SetListVisibility(hasItems: false);
+        UpdateTabCleanupBar();
+    }
+
+    private void InitializeTabCleanupBar()
+    {
+        if (CardsScrollViewer.Parent is not Grid listHost)
+            return;
+
+        if (listHost.RowDefinitions.Count == 0)
+        {
+            listHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            listHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        }
+        Grid.SetRow(EmptyStatePanel, 1);
+        Grid.SetRow(CardsScrollViewer, 1);
+
+        _tabCleanupBarIcon = new FontIcon
+        {
+            Glyph = "\uE946",
+            FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _tabCleanupBarText = new TextBlock
+        {
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        };
+
+        _tabMarkAllRemovalLabel = new TextBlock
+        {
+            Text = UiText.Get("全部标为移出"),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var markAllContent = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        markAllContent.Children.Add(new FontIcon
+        {
+            Glyph = "\uE73A",
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        markAllContent.Children.Add(_tabMarkAllRemovalLabel);
+        _tabMarkAllRemovalButton = new Button
+        {
+            Height = 28,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(6),
+            Content = markAllContent
+        };
+        _tabMarkAllRemovalButton.Click += (_, _) => ApplyInlineTabCleanup(markForRemoval: true);
+
+        _tabKeepAllLabel = new TextBlock
+        {
+            Text = UiText.Get("全部保留"),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var keepAllContent = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        keepAllContent.Children.Add(new FontIcon
+        {
+            Glyph = "\uE739",
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        keepAllContent.Children.Add(_tabKeepAllLabel);
+        _tabKeepAllButton = new Button
+        {
+            Height = 28,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Content = keepAllContent
+        };
+        _tabKeepAllButton.Click += (_, _) => ApplyInlineTabCleanup(markForRemoval: false);
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        actions.Children.Add(_tabMarkAllRemovalButton);
+        actions.Children.Add(_tabKeepAllButton);
+
+        var grid = new Grid { ColumnSpacing = 10 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_tabCleanupBarIcon, 0);
+        Grid.SetColumn(_tabCleanupBarText, 1);
+        Grid.SetColumn(actions, 2);
+        grid.Children.Add(_tabCleanupBarIcon);
+        grid.Children.Add(_tabCleanupBarText);
+        grid.Children.Add(actions);
+
+        _tabCleanupBarBorder = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 7, 10, 7),
+            Margin = new Thickness(0, 2, 0, 6),
+            Visibility = Visibility.Collapsed,
+            Child = grid
+        };
+        Grid.SetRow(_tabCleanupBarBorder, 0);
+        listHost.Children.Insert(0, _tabCleanupBarBorder);
+    }
+
+    private static bool SupportsInlineCleanupBar(BilibiliTabKey tab) =>
+        tab is BilibiliTabKey.SuspectedFakeCloudOnly or BilibiliTabKey.Unmatched;
+
+    private void UpdateTabCleanupBar()
+    {
+        if (_isClosed || _tabCleanupBarBorder is null || _tabCleanupBarText is null
+            || _tabMarkAllRemovalButton is null || _tabKeepAllButton is null)
+            return;
+
+        if (!SupportsInlineCleanupBar(_activeTab))
+        {
+            _tabCleanupBarBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var bucket = MapTabToBucket(_activeTab);
+        if (bucket is null)
+        {
+            _tabCleanupBarBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        int totalInTab = 0;
+        int cleanableInTab = 0;
+        int markedInTab = 0;
+        foreach (var item in _coordinator.Items)
+        {
+            if (item.Bucket != bucket.Value) continue;
+            totalInTab++;
+            if (item.CanCleanOnBilibili && !item.CleanedInSession)
+            {
+                cleanableInTab++;
+                if (item.ShouldCleanup)
+                    markedInTab++;
+            }
+        }
+
+        if (totalInTab == 0)
+        {
+            _tabCleanupBarBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _tabCleanupBarBorder.Visibility = Visibility.Visible;
+        _tabCleanupBarText.Text = UiText.Format(
+            $"本页共 {totalInTab} 条（已标移出 {markedInTab} 条）· 移出仅在点击「确认执行」后生效，可在「历史」中找回。");
+
+        bool interactive = !_isScanning && !_isExecuting && cleanableInTab > 0;
+        _tabMarkAllRemovalButton.IsEnabled = interactive && markedInTab < cleanableInTab;
+        _tabKeepAllButton.IsEnabled = interactive && markedInTab > 0;
+    }
+
+    private void ApplyInlineTabCleanup(bool markForRemoval)
+    {
+        if (_isClosed || _isScanning || _isExecuting || !SupportsInlineCleanupBar(_activeTab))
+            return;
+
+        var bucket = MapTabToBucket(_activeTab);
+        if (bucket is null) return;
+
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _coordinator.SetCleanupForBucket(bucket.Value, markForRemoval);
+        RefreshRealizedRowSelections();
+        UpdateFooterSummary();
+        PersistCheckpointNowIfIdle();
     }
 
     // ─── Unified 8-Tab Bar (created once, updated incrementally) ─────────────
@@ -517,6 +701,7 @@ public sealed partial class BilibiliHarvestWindow
             FooterSummaryText.Text = UiText.Get("扫描或导入后可在此确认操作");
             ExportReportButton.IsEnabled = false;
             ExecuteActionsButton.IsEnabled = false;
+            UpdateTabCleanupBar();
             return;
         }
 
@@ -524,6 +709,7 @@ public sealed partial class BilibiliHarvestWindow
         ExportReportButton.IsEnabled = !_isScanning && !_isExecuting;
         ExecuteActionsButton.IsEnabled = !_isScanning && !_isExecuting
             && (s.UniqueWorkshopIdsToSubscribe > 0 || s.SelectedToCleanupVideoCount > 0);
+        UpdateTabCleanupBar();
     }
 
     private void OnBatchActionsFlyoutOpening(object? sender, object e) => PopulateBatchActionsMenu();
@@ -676,6 +862,7 @@ public sealed partial class BilibiliHarvestWindow
     {
         if (_activeTab == BilibiliTabKey.History)
         {
+            UpdateTabCleanupBar();
             var entries = _coordinator.HistoryStore.LoadEntries();
             _cachedHistoryCount = entries.Count;
             if (entries.Count == 0)
@@ -694,6 +881,7 @@ public sealed partial class BilibiliHarvestWindow
 
         var bucket = MapTabToBucket(_activeTab)!.Value;
         var items = _coordinator.Items.Where(i => i.Bucket == bucket).ToArray();
+        UpdateTabCleanupBar();
         if (items.Length == 0)
         {
             if (_activeRows.Count > 0) _activeRows.Clear();
@@ -828,7 +1016,10 @@ public sealed partial class BilibiliHarvestWindow
         }
 
         if (appended > 0)
+        {
             SetListVisibility(hasItems: true);
+            UpdateTabCleanupBar();
+        }
     }
 
     // ─── In-place Realized Row Updaters (zero full-list rebuild!) ─────────────

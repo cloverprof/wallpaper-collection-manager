@@ -86,6 +86,14 @@ public sealed partial class BilibiliHarvestWindow : Window
     private Button? _restoreClearButton;
     private TextBlock? _restoreClearLabel;
 
+    private Border? _tabCleanupBarBorder;
+    private FontIcon? _tabCleanupBarIcon;
+    private TextBlock? _tabCleanupBarText;
+    private Button? _tabMarkAllRemovalButton;
+    private TextBlock? _tabMarkAllRemovalLabel;
+    private Button? _tabKeepAllButton;
+    private TextBlock? _tabKeepAllLabel;
+
     private BilibiliHarvestCheckpoint? _activeRestoredCheckpoint;
     private BilibiliCheckpointSources _lastSelectedSources = new(true, [], []);
     private BilibiliCheckpointFilterState _lastFilterState = new(null, null, 0, true);
@@ -168,6 +176,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         ConfigureWindowChrome();
         InitializeInteractiveTour();
         InitializeRestoreBanner();
+        InitializeTabCleanupBar();
         InitializeFilterPresets();
         InitializeCardsRepeater();
         CreateTabs();
@@ -443,6 +452,15 @@ public sealed partial class BilibiliHarvestWindow : Window
         ExecuteActionsLabel.Text = UiText.Get("确认执行");
 
         UpdateTabLabels();
+        if (_tabMarkAllRemovalLabel is not null)
+            _tabMarkAllRemovalLabel.Text = UiText.Get("全部标为移出");
+        if (_tabKeepAllLabel is not null)
+            _tabKeepAllLabel.Text = UiText.Get("全部保留");
+        if (_tabMarkAllRemovalButton is not null && _tabMarkAllRemovalLabel is not null)
+            AutomationProperties.SetName(_tabMarkAllRemovalButton, _tabMarkAllRemovalLabel.Text);
+        if (_tabKeepAllButton is not null && _tabKeepAllLabel is not null)
+            AutomationProperties.SetName(_tabKeepAllButton, _tabKeepAllLabel.Text);
+        UpdateTabCleanupBar();
 
         AutomationProperties.SetName(BuiltInModeButton, BuiltInModeLabel.Text);
         AutomationProperties.SetName(AiBridgeModeButton, AiBridgeModeLabel.Text);
@@ -567,6 +585,21 @@ public sealed partial class BilibiliHarvestWindow : Window
                 _restoreClearButton.BorderBrush = _borderHairlineBrush;
                 _restoreClearButton.Foreground = _textSecondaryBrush;
             }
+            if (_tabCleanupBarBorder is not null)
+            {
+                _tabCleanupBarBorder.Background = _panelSubtleBrush;
+                _tabCleanupBarBorder.BorderBrush = _borderHairlineBrush;
+            }
+            if (_tabCleanupBarIcon is not null)
+                _tabCleanupBarIcon.Foreground = _textSecondaryBrush;
+            if (_tabCleanupBarText is not null)
+                _tabCleanupBarText.Foreground = _textSecondaryBrush;
+            if (_tabKeepAllButton is not null)
+            {
+                _tabKeepAllButton.Background = _transparentBrush;
+                _tabKeepAllButton.BorderBrush = _borderHairlineBrush;
+                _tabKeepAllButton.Foreground = _textPrimaryBrush;
+            }
         }
 
         UpdateTitleBarCaptionColors();
@@ -665,6 +698,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         if (_watchLaterCheck is not null) _watchLaterCheck.IsEnabled = enabled;
         foreach (var cb in _folderCheckBoxes)
             cb.IsEnabled = enabled;
+        UpdateTabCleanupBar();
     }
 
     private void UpdateModeVisuals()

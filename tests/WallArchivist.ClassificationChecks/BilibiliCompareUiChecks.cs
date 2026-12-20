@@ -16,6 +16,7 @@ internal static class BilibiliCompareUiChecks
         TestPreviewVsSelectedPreservation(check);
         TestSourceSummaryAndCleanupLabel(check);
         TestTabCountsFromSummary(check);
+        TestSettingsColorModeAndInlineCleanupBarContracts(check);
     }
 
     private static void TestCoverSizeBreakpoints(Action<bool, string> check)
@@ -232,6 +233,58 @@ internal static class BilibiliCompareUiChecks
             && counts.Get(BilibiliTabKey.IgnoredNonWallpaper) == 49
             && counts.Get(BilibiliTabKey.History) == 12,
             "Tab counts map 1:1 from single BuildSummary pass plus cached history count");
+    }
+
+    private static void TestSettingsColorModeAndInlineCleanupBarContracts(Action<bool, string> check)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
+            dir = dir.Parent;
+        check(dir is not null, "Locate repository root for Settings color mode & inline cleanup bar contracts");
+        if (dir is null) return;
+
+        string settingsSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "MainPage.Settings.cs"));
+        check(settingsSrc.Contains("UiText.Get(\"颜色模式\")", StringComparison.Ordinal)
+            && settingsSrc.Contains("new ToggleMenuFlyoutItem", StringComparison.Ordinal)
+            && settingsSrc.Contains("UiText.Get(\"深色（默认）\")", StringComparison.Ordinal)
+            && settingsSrc.Contains("ThemePreference.Dark", StringComparison.Ordinal)
+            && settingsSrc.Contains("UiText.Get(\"浅色\")", StringComparison.Ordinal)
+            && settingsSrc.Contains("ThemePreference.Light", StringComparison.Ordinal)
+            && settingsSrc.Contains("UiText.Get(\"跟随系统\")", StringComparison.Ordinal)
+            && settingsSrc.Contains("ThemePreference.FollowSystem", StringComparison.Ordinal)
+            && settingsSrc.Contains("ThemeService.Active.GetPreference()", StringComparison.Ordinal)
+            && settingsSrc.Contains("themes.SetPreference(value)", StringComparison.Ordinal)
+            && settingsSrc.Contains("AppearanceSettings.PersistThemeMode(", StringComparison.Ordinal)
+            && settingsSrc.Contains("themes.RecordPersisted(", StringComparison.Ordinal),
+            "Settings flyout exposes Color mode submenu with 3 ToggleMenuFlyoutItem choices wired to ThemeService + appearance.json");
+
+        string cardsSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Cards.cs"));
+        check(cardsSrc.Contains("SupportsInlineCleanupBar(BilibiliTabKey tab)", StringComparison.Ordinal)
+            && cardsSrc.Contains("BilibiliTabKey.SuspectedFakeCloudOnly or BilibiliTabKey.Unmatched", StringComparison.Ordinal)
+            && cardsSrc.Contains("UiText.Get(\"全部标为移出\")", StringComparison.Ordinal)
+            && cardsSrc.Contains("UiText.Get(\"全部保留\")", StringComparison.Ordinal)
+            && cardsSrc.Contains("确认执行", StringComparison.Ordinal)
+            && cardsSrc.Contains("历史", StringComparison.Ordinal)
+            && cardsSrc.Contains("_coordinator.SetCleanupForBucket(bucket.Value, markForRemoval)", StringComparison.Ordinal)
+            && cardsSrc.Contains("UpdateFooterSummary();", StringComparison.Ordinal)
+            && cardsSrc.Contains("PersistCheckpointNowIfIdle();", StringComparison.Ordinal),
+            "BilibiliHarvestWindow inline cleanup bar targets SuspectedFakeCloudOnly & Unmatched with 1-click mark/keep and checkpoint sync");
+
+        // Verify UiText.json carries exact paired EN translations for new Settings & cleanup-bar labels
+        using var stream = typeof(UiText).Assembly.GetManifestResourceStream("WallArchivist.UiText.json");
+        check(stream is not null, "Embedded UiText.json resource is present for R4 theme/cleanup labels");
+        if (stream is not null)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(stream);
+            var en = doc.RootElement.GetProperty("English");
+            check(en.GetProperty("颜色模式").GetString() == "Color mode"
+                && en.GetProperty("深色（默认）").GetString() == "Dark (default)"
+                && en.GetProperty("浅色").GetString() == "Light"
+                && en.GetProperty("跟随系统").GetString() == "Follow system"
+                && en.GetProperty("全部标为移出").GetString() == "Mark all for removal"
+                && en.GetProperty("全部保留").GetString() == "Keep all",
+                "UiText.json has exact paired EN/ZH entries for Color mode submenu and Bilibili inline cleanup bar");
+        }
     }
 
     private static BilibiliHarvestItem MakeHarvestItem(string bvid, BilibiliHarvestBucket bucket) => new()

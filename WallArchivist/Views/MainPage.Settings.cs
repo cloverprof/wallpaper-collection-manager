@@ -27,6 +27,13 @@ public sealed partial class MainPage
         appearance.Click += AppearanceButton_Click;
         menu.Items.Add(appearance);
 
+        var colorModeSub = new MenuFlyoutSubItem { Text = UiText.Get("颜色模式"), Icon = new FontIcon { Glyph = "\uE793" } };
+        var currentColorMode = ThemeService.Active.GetPreference();
+        AddColorModeOption(colorModeSub, UiText.Get("深色（默认）"), ThemePreference.Dark, currentColorMode);
+        AddColorModeOption(colorModeSub, UiText.Get("浅色"), ThemePreference.Light, currentColorMode);
+        AddColorModeOption(colorModeSub, UiText.Get("跟随系统"), ThemePreference.FollowSystem, currentColorMode);
+        menu.Items.Add(colorModeSub);
+
         var languages = new MenuFlyoutSubItem { Text = UiText.Get("语言"), Icon = new FontIcon { Glyph = "\uE774" } };
         ToolTipService.SetToolTip(languages, UiText.Get("切换语言时会重新打开 WallArchivist。"));
         AddLanguage(languages, "中文", english: false);
@@ -130,6 +137,30 @@ public sealed partial class MainPage
         menu.Items.Add(about);
 
         menu.ShowAt(SettingsButton);
+    }
+
+    private void AddColorModeOption(MenuFlyoutSubItem parent, string label, ThemePreference value, ThemePreference current)
+    {
+        var option = new ToggleMenuFlyoutItem
+        {
+            Text = label,
+            IsChecked = current == value
+        };
+        option.Click += (_, _) =>
+        {
+            try
+            {
+                var themes = ThemeService.Active;
+                var persisted = AppearanceSettings.PersistThemeMode(LocalDataPaths.ProfileDirectory, value);
+                themes.RecordPersisted(persisted);
+                themes.SetPreference(value);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
+            {
+                ShowToastNotification(UiText.Get("保存设置失败"), ex.Message);
+            }
+        };
+        parent.Items.Add(option);
     }
 
     private void AddCloseBehaviorOption(MenuFlyoutSubItem parent, string label, CloseBehavior value, CloseBehavior current)
