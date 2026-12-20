@@ -121,6 +121,10 @@ internal static class BilibiliCompareViewModel
         @"(?<!\d)(\d{3,5})\s*[xX×]\s*(\d{3,5})(?!\d)",
         RegexOptions.Compiled);
 
+    private static readonly Regex MultiSpacePattern = new(
+        @"\s{2,}|\t",
+        RegexOptions.Compiled);
+
     /// <summary>
     /// Responsive equal 16:9 cover frame dimensions based on Root.ActualWidth DIP breakpoints:
     ///   &lt; 1080      → 144 × 81
@@ -364,8 +368,10 @@ internal static class BilibiliCompareViewModel
         WorkshopTrait result = WorkshopTrait.None;
         foreach (string raw in tags)
         {
-            string norm = Regex.Replace((raw ?? "").Trim(), @"\s{2,}", " ");
-            if (norm.Length == 0) continue;
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            string norm = raw.Trim();
+            if (norm.IndexOf("  ", StringComparison.Ordinal) >= 0 || norm.IndexOf('\t') >= 0)
+                norm = MultiSpacePattern.Replace(norm, " ");
             if (norm.Equals("Customizable", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.Customizable;
             else if (norm.Equals("Audio Responsive", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.AudioResponsive;
             else if (norm.Equals("Approved", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.Approved;

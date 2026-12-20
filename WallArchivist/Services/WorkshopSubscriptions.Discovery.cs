@@ -385,29 +385,28 @@ internal static partial class WorkshopSubscriptions
         return client;
     }
 
-    private static HttpClient[] GetWorkshopHttpClients()
-    {
-        if (HttpTestHandlerOverride is { } testHandler)
-        {
-            var testClient = new HttpClient(testHandler, disposeHandler: false)
-            {
-                Timeout = TimeSpan.FromSeconds(12)
-            };
-            return [testClient];
-        }
-        return [SystemWorkshopHttpClient.Value, DirectWorkshopHttpClient.Value];
-    }
-
     private static async Task<HttpResponseMessage> SendWithFallbackAsync(
         Func<HttpClient, Task<HttpResponseMessage>> sendAsync,
         CancellationToken cancellation)
     {
-        var clients = GetWorkshopHttpClients();
-        Exception? lastError = null;
-        for (int i = 0; i < clients.Length; i++)
+        if (HttpTestHandlerOverride is { } testHandler)
         {
-            var client = clients[i];
-            bool disposeClient = HttpTestHandlerOverride is not null;
+            using var testClient = new HttpClient(testHandler, disposeHandler: false)
+            {
+                Timeout = TimeSpan.FromSeconds(12)
+            };
+            var resp = await sendAsync(testClient).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode || (int)resp.StatusCode < 500)
+                return resp;
+            int code = (int)resp.StatusCode;
+            resp.Dispose();
+            throw new HttpRequestException($"Steam HTTP returned {code}");
+        }
+
+        Exception? lastError = null;
+        for (int i = 0; i < 2; i++)
+        {
+            var client = i == 0 ? SystemWorkshopHttpClient.Value : DirectWorkshopHttpClient.Value;
             try
             {
                 var resp = await sendAsync(client).ConfigureAwait(false);
@@ -424,10 +423,6 @@ internal static partial class WorkshopSubscriptions
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
             {
                 lastError = ex;
-            }
-            finally
-            {
-                if (disposeClient) client.Dispose();
             }
         }
         throw lastError ?? new HttpRequestException("Steam HTTP request failed.");

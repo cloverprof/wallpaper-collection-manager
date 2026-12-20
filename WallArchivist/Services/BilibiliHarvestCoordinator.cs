@@ -2777,7 +2777,8 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             }
             if (string.IsNullOrWhiteSpace(cand.PreviewUrl))
             {
-                _previewProfileCache[cand.Id] = null;
+                if (_previewProfileCache.Count < MaxCachedProfileEntries)
+                    _previewProfileCache[cand.Id] = null;
                 result[cand.Id] = null;
                 return;
             }

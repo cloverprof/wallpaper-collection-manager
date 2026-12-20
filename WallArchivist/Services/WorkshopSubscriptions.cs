@@ -73,13 +73,30 @@ internal static partial class WorkshopSubscriptions
     private static void TryDisposeIdleClient()
     {
         if (!Monitor.TryEnter(Gate))
+        {
+            // A native operation is currently holding Gate; re-arm so the persistent client
+            // still idles out once the active call finishes instead of staying alive forever.
+            if (Volatile.Read(ref _sharedClientIdleTimer) is { } busyTimer)
+            {
+                try { busyTimer.Change(PersistentClientIdleMs, Timeout.Infinite); }
+                catch (ObjectDisposedException) { }
+            }
             return;
+        }
         try
         {
-            if (_sharedClient is not null
-                && Environment.TickCount64 - _sharedClientLastUsedTickMs >= PersistentClientIdleMs - 1000)
+            if (_sharedClient is null)
+                return;
+
+            long remaining = PersistentClientIdleMs - (Environment.TickCount64 - _sharedClientLastUsedTickMs);
+            if (remaining <= 1000)
             {
                 DisposeSharedClientLocked();
+            }
+            else if (_sharedClientIdleTimer is { } timer)
+            {
+                try { timer.Change(remaining, Timeout.Infinite); }
+                catch (ObjectDisposedException) { }
             }
         }
         finally
