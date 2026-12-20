@@ -16,7 +16,7 @@
 
 <br />
 
-![WallArchivist v0.8.0 主界面：全高侧栏背景、静谧尾标导航、液态玻璃质感与分类目录](docs/media/v08-main-gallery.png)
+![WallArchivist v1.0.0 主界面：全高侧栏背景、静谧尾标导航、液态玻璃质感与分类目录](docs/media/v08-main-gallery.png)
 
 </div>
 

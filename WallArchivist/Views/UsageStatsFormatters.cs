@@ -7,10 +7,13 @@ namespace WallArchivist.Views;
 
 internal static class UsageStatsFormatters
 {
-    internal static string FormatDurationCompact(long totalSeconds)
+    internal static string FormatDurationCompact(long totalSeconds) =>
+        FormatDurationCompact(totalSeconds, UiText.IsEnglish);
+
+    internal static string FormatDurationCompact(long totalSeconds, bool english)
     {
         if (totalSeconds <= 0)
-            return UiText.IsEnglish ? "0s" : "0秒";
+            return english ? "0s" : "0秒";
 
         long days = totalSeconds / 86_400;
         long hours = (totalSeconds % 86_400) / 3_600;
@@ -19,23 +22,29 @@ internal static class UsageStatsFormatters
 
         if (days > 0)
         {
+            if (english)
+                return hours > 0 ? $"{days:N0}d {hours}h" : $"{days:N0}d";
             return hours > 0
                 ? UiText.Format($"{days:N0}天 {hours}小时")
                 : UiText.Format($"{days:N0}天");
         }
         if (hours > 0)
         {
+            if (english)
+                return minutes > 0 ? $"{hours}h {minutes}m" : $"{hours}h";
             return minutes > 0
                 ? UiText.Format($"{hours}小时 {minutes}分")
                 : UiText.Format($"{hours}小时");
         }
         if (minutes > 0)
         {
+            if (english)
+                return seconds > 0 && minutes < 10 ? $"{minutes}m {seconds}s" : $"{minutes}m";
             return seconds > 0 && minutes < 10
                 ? UiText.Format($"{minutes}分 {seconds}秒")
                 : UiText.Format($"{minutes}分");
         }
-        return UiText.Format($"{seconds}秒");
+        return english ? $"{seconds}s" : UiText.Format($"{seconds}秒");
     }
 
     internal static string FormatDurationShort(long totalSeconds)
@@ -65,12 +74,27 @@ internal static class UsageStatsFormatters
         _ => UiText.Get("综合排行")
     };
 
+    internal static string FormatLeaderboardStatsLine(long activeScreenSeconds, long calendarSpanSeconds, int switchCount) =>
+        FormatLeaderboardStatsLine(activeScreenSeconds, calendarSpanSeconds, switchCount, UiText.IsEnglish);
+
+    internal static string FormatLeaderboardStatsLine(long activeScreenSeconds, long calendarSpanSeconds, int switchCount, bool english)
+    {
+        string active = FormatDurationCompact(activeScreenSeconds, english);
+        string span = FormatDurationCompact(calendarSpanSeconds, english);
+        if (english)
+        {
+            string switchWord = switchCount == 1 ? "switch" : "switches";
+            return $"Active {active} · Total {span} · {switchCount:N0} {switchWord}";
+        }
+        return $"亮屏 {active} · 显示 {span} · 切换 {switchCount:N0} 次";
+    }
+
     internal static string FormatWallpaperType(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
     {
         "video" => UiText.Get("视频"),
         "scene" => UiText.Get("场景"),
         "web" => UiText.Get("网页"),
-        "application" => UiText.Get("应用"),
+        "application" => UiText.Get("应用程序"),
         "image" => UiText.Get("图片"),
         _ => UiText.Get("壁纸")
     };

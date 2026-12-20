@@ -16,7 +16,7 @@
 
 <br />
 
-![WallArchivist v0.8.0 main gallery featuring full-height sidebar artwork, quiet trailing navigation glyphs, liquid-glass aesthetics, and categorized folders](media/v08-main-gallery.png)
+![WallArchivist v1.0.0 main gallery featuring full-height sidebar artwork, quiet trailing navigation glyphs, liquid-glass aesthetics, and categorized folders](media/v08-main-gallery.png)
 
 </div>
 

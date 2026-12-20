@@ -12,6 +12,50 @@ namespace WallArchivist.Views;
 
 internal sealed partial class UsageStatsWindow
 {
+    private Grid? _kpiGrid;
+    private Border[]? _kpiCards;
+    private bool? _kpiTwoByTwo;
+
+    private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed || e.NewSize.Width <= 0) return;
+        ApplyKpiGridLayout(e.NewSize.Width);
+    }
+
+    private void ApplyKpiGridLayout(double windowWidth)
+    {
+        if (_kpiGrid is null || _kpiCards is not { Length: 4 }) return;
+        bool twoByTwo = windowWidth < 840;
+        if (_kpiTwoByTwo == twoByTwo) return;
+        _kpiTwoByTwo = twoByTwo;
+
+        _kpiGrid.ColumnDefinitions.Clear();
+        _kpiGrid.RowDefinitions.Clear();
+        if (twoByTwo)
+        {
+            _kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _kpiGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            _kpiGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int i = 0; i < 4; i++)
+            {
+                Grid.SetRow(_kpiCards[i], i / 2);
+                Grid.SetColumn(_kpiCards[i], i % 2);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < 4; i++)
+                _kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _kpiGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int i = 0; i < 4; i++)
+            {
+                Grid.SetRow(_kpiCards[i], 0);
+                Grid.SetColumn(_kpiCards[i], i);
+            }
+        }
+    }
+
     private void RenderOverviewTab()
     {
         if (_insights is not { } ins)
@@ -23,26 +67,22 @@ internal sealed partial class UsageStatsWindow
 
         var token = BeginDecodeScope(out int gen);
 
-        // 1. Summary KPI Strip (4 top cards + active wallpaper hero card)
-        var kpiGrid = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
-        for (int i = 0; i < 4; i++)
-            kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // 1. Summary KPI Strip (4 top cards — 1x4 >= 840 DIP, 2x2 < 840 DIP)
+        var kpiGrid = new Grid { ColumnSpacing = 12, RowSpacing = 12 };
 
-        kpiGrid.Children.Add(BuildKpiCard(
+        var activeCard = BuildKpiCard(
             "\uE7E8",
             UiText.Get("亮屏使用总时长"),
             UsageStatsFormatters.FormatDurationCompact(ins.TotalActiveScreenSeconds),
             UiText.Get("仅在解锁亮屏时累计"),
-            _accentBrush));
+            _accentBrush);
 
         var spanCard = BuildKpiCard(
             "\uE787",
-            UiText.Get("挂图总时长"),
+            UiText.Get("壁纸显示总时长"),
             UsageStatsFormatters.FormatDurationCompact(ins.TotalCalendarSpanSeconds),
-            UiText.Get("跨重启连续计算日历跨度"),
+            UiText.Get("重启后继续累计"),
             _warningBrush);
-        Grid.SetColumn(spanCard, 1);
-        kpiGrid.Children.Add(spanCard);
 
         var switchCard = BuildKpiCard(
             "\uE8AB",
@@ -50,8 +90,6 @@ internal sealed partial class UsageStatsWindow
             UiText.Format($"{ins.TotalSwitches:N0} 次"),
             UiText.Format($"已使用 {ins.DistinctUsedCount:N0} / {ins.LibraryTotalCount:N0} 张"),
             _successBrush);
-        Grid.SetColumn(switchCard, 2);
-        kpiGrid.Children.Add(switchCard);
 
         var unusedCard = BuildKpiCard(
             "\uE734",
@@ -67,8 +105,15 @@ internal sealed partial class UsageStatsWindow
                 SelectTab(UsageStatsTab.Unused);
             };
         }
-        Grid.SetColumn(unusedCard, 3);
-        kpiGrid.Children.Add(unusedCard);
+
+        Border[] cards = [activeCard, spanCard, switchCard, unusedCard];
+        foreach (var card in cards)
+            kpiGrid.Children.Add(card);
+
+        _kpiGrid = kpiGrid;
+        _kpiCards = cards;
+        _kpiTwoByTwo = null;
+        ApplyKpiGridLayout(_root.ActualWidth > 0 ? _root.ActualWidth : DefaultWidthDip);
 
         _contentHost.Children.Add(kpiGrid);
 
@@ -114,9 +159,10 @@ internal sealed partial class UsageStatsWindow
             var pill = new Button
             {
                 Content = UsageStatsFormatters.FormatRankBy(mode),
-                FontSize = 11.5,
-                Padding = new Thickness(10, 4, 10, 4),
-                CornerRadius = new CornerRadius(999),
+                FontSize = 12,
+                Height = 28,
+                Padding = new Thickness(10, 0, 10, 0),
+                CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1),
                 Background = active ? _accentSoftBrush : _cardSubtleBrush,
                 BorderBrush = active ? _borderStrongBrush : _borderBrush,
@@ -168,18 +214,32 @@ internal sealed partial class UsageStatsWindow
 
     private Border BuildKpiCard(string glyph, string label, string value, string sub, SolidColorBrush accent)
     {
-        var stack = new StackPanel { Spacing = 4 };
-        var topRow = new StackPanel
+        var stack = new StackPanel { Spacing = 5 };
+        var topRow = new Grid { ColumnSpacing = 6 };
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var icon = new FontIcon
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Children =
-            {
-                new FontIcon { Glyph = glyph, FontSize = 13, Foreground = accent },
-                new TextBlock { Text = label, FontSize = 11.5, Foreground = _textSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis }
-            }
+            Glyph = glyph,
+            FontSize = 13,
+            Foreground = accent,
+            VerticalAlignment = VerticalAlignment.Center
         };
+        var titleBlock = new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            Foreground = _textSecondaryBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(icon, 0);
+        Grid.SetColumn(titleBlock, 1);
+        topRow.Children.Add(icon);
+        topRow.Children.Add(titleBlock);
         stack.Children.Add(topRow);
+
         stack.Children.Add(new TextBlock
         {
             Text = value,
@@ -191,11 +251,16 @@ internal sealed partial class UsageStatsWindow
         stack.Children.Add(new TextBlock
         {
             Text = sub,
-            FontSize = 11,
+            FontSize = 12,
             Foreground = _textSecondaryBrush,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
-        return CreateCard(stack, new Thickness(14, 11, 14, 11));
+        var card = CreateCard(stack, new Thickness(14, 12, 14, 12));
+        card.VerticalAlignment = VerticalAlignment.Stretch;
+        card.MinHeight = 108;
+        return card;
     }
 
     private Border BuildCurrentWallpaperCard(WallpaperUsageInsights ins, int gen, CancellationToken token)
@@ -229,7 +294,7 @@ internal sealed partial class UsageStatsWindow
             Spacing = 6,
             Children =
             {
-                new TextBlock { Text = UiText.Get("当前桌面壁纸"), FontSize = 11, Foreground = _textSecondaryBrush },
+                new TextBlock { Text = UiText.Get("当前桌面壁纸"), FontSize = 12, Foreground = _textSecondaryBrush },
                 new Border
                 {
                     CornerRadius = new CornerRadius(999),
@@ -238,7 +303,7 @@ internal sealed partial class UsageStatsWindow
                     Child = new TextBlock
                     {
                         Text = ins.IsCurrentlyViewing ? UiText.Get("进行中") : UiText.Get("已暂停"),
-                        FontSize = 10,
+                        FontSize = 11.5,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = ins.IsCurrentlyViewing ? _successBrush : _warningBrush
                     }
@@ -257,7 +322,7 @@ internal sealed partial class UsageStatsWindow
         info.Children.Add(new TextBlock
         {
             Text = UiText.Format($"本次连续挂图 {UsageStatsFormatters.FormatDurationCompact(ins.CurrentStreakSeconds)} · 亮屏 {UsageStatsFormatters.FormatDurationCompact(ins.CurrentSessionActiveSeconds)}"),
-            FontSize = 11.5,
+            FontSize = 12,
             Foreground = _textSecondaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
@@ -285,7 +350,7 @@ internal sealed partial class UsageStatsWindow
             Children =
             {
                 new FontIcon { Glyph = "\uE7C1", FontSize = 12.5, Foreground = _goldBrush },
-                new TextBlock { Text = UiText.Get("最长连续使用"), FontSize = 11, Foreground = _textSecondaryBrush }
+                new TextBlock { Text = UiText.Get("最长连续使用"), FontSize = 12, Foreground = _textSecondaryBrush }
             }
         });
         if (ins.LongestStreakSeconds > 0 && !string.IsNullOrWhiteSpace(ins.LongestStreakTitle))
@@ -300,7 +365,7 @@ internal sealed partial class UsageStatsWindow
             stack.Children.Add(new TextBlock
             {
                 Text = ins.LongestStreakTitle,
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = _textSecondaryBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
@@ -379,17 +444,18 @@ internal sealed partial class UsageStatsWindow
                 Padding = new Thickness(7, 1, 7, 1),
                 Background = _successSoftBrush,
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = UiText.Get("当前使用中"), FontSize = 10, Foreground = _successBrush, FontWeight = FontWeights.SemiBold }
+                Child = new TextBlock { Text = UiText.Get("当前使用中"), FontSize = 11.5, Foreground = _successBrush, FontWeight = FontWeights.SemiBold }
             });
         }
         details.Children.Add(titleRow);
 
         string tagsLine = string.Join(" · ", item.Works.Take(2).Concat(item.Characters.Take(2)));
-        string statsLine = UiText.Format($"亮屏 {UsageStatsFormatters.FormatDurationCompact(item.ActiveScreenSeconds)} · 挂图 {UsageStatsFormatters.FormatDurationCompact(item.CalendarSpanSeconds)} · 切换 {item.SwitchCount:N0} 次");
+        string statsLine = UsageStatsFormatters.FormatLeaderboardStatsLine(
+            item.ActiveScreenSeconds, item.CalendarSpanSeconds, item.SwitchCount);
         details.Children.Add(new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(tagsLine) ? statsLine : $"{statsLine}  |  {tagsLine}",
-            FontSize = 11.5,
+            FontSize = 12,
             Foreground = _textSecondaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
@@ -510,7 +576,7 @@ internal sealed partial class UsageStatsWindow
             var right = new TextBlock
             {
                 Text = UiText.Format($"{UsageStatsFormatters.FormatDurationShort(f.TotalActiveScreenSeconds)} · {f.TotalSwitchCount:N0} 次"),
-                FontSize = 11,
+                FontSize = 12,
                 Foreground = _textSecondaryBrush
             };
             Grid.SetColumn(right, 1);
@@ -525,7 +591,7 @@ internal sealed partial class UsageStatsWindow
             item.Children.Add(new TextBlock
             {
                 Text = meta,
-                FontSize = 10.5,
+                FontSize = 12,
                 Foreground = _textSecondaryBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
@@ -587,7 +653,7 @@ internal sealed partial class UsageStatsWindow
                 Child = new TextBlock
                 {
                     Text = UsageStatsFormatters.FormatSwitchSource(session.Source),
-                    FontSize = 10,
+                    FontSize = 11.5,
                     Foreground = _accentBrush
                 }
             });
@@ -599,7 +665,7 @@ internal sealed partial class UsageStatsWindow
             {
                 Text = $"{startStr} → {endStr}  ·  "
                     + UiText.Format($"挂图 {UsageStatsFormatters.FormatDurationCompact(session.CalendarSpanSeconds)} · 亮屏 {UsageStatsFormatters.FormatDurationCompact(session.ActiveScreenSeconds)}"),
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = _textSecondaryBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
@@ -726,7 +792,7 @@ internal sealed partial class UsageStatsWindow
             {
                 Text = UsageStatsFormatters.FormatWallpaperType(wp.WallpaperType)
                     + (wp.EffectiveRating == WallpaperContentRating.Mature ? " · R-18" : ""),
-                FontSize = 11,
+                FontSize = 12,
                 Foreground = _textSecondaryBrush
             });
             var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };

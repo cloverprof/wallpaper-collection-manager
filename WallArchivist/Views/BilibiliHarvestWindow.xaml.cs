@@ -269,7 +269,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         ToolTipService.SetToolTip(SizeCapCombo, UiText.Get("可选择预设或直接输入 MB 数值，0 或留空为不限。"));
         ToolTipService.SetToolTip(MaxScanCombo, UiText.Get("可选择预设或直接输入扫描数量，0 或留空为不限。"));
 
-        QrLoginHeading.Text = UiText.Get("使用 B 站手机客户端扫码登录");
+        QrLoginHeading.Text = UiText.Get("使用哔哩哔哩 App 扫码登录");
         QrStatusText.Text = UiText.Get("正在生成登录二维码…");
         QrPrivacyHint.Text = UiText.Get("登录凭证仅加密保存在本地。");
         RefreshQrLabel.Text = UiText.Get("刷新二维码");
@@ -735,7 +735,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             if (_isClosed || ct.IsCancellationRequested) return;
 
             RenderQrBitmap(result.QrMatrix);
-            SetQrStatus(UiText.Get("等待扫码：请打开 B 站 App 扫一扫上方二维码"));
+            SetQrStatus(UiText.Get("等待扫码"));
             StartQrPolling(result.QrcodeKey);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed) { }
@@ -815,7 +815,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             switch (poll.State)
             {
                 case BilibiliQrPollState.Waiting:
-                    SetQrStatus(UiText.Get("等待扫码：请打开 B 站 App 扫一扫上方二维码"));
+                    SetQrStatus(UiText.Get("等待扫码"));
                     _qrPollTimer?.Start();
                     break;
                 case BilibiliQrPollState.Scanned:

@@ -3,7 +3,7 @@
 ; Build via: powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.7.0"
+  #define MyAppVersion "1.0.0"
 #endif
 
 #ifndef MyAppNumericVersion

@@ -45,6 +45,7 @@
     <Compile Include="..\..\WallArchivist\Services\ThemeCropMath.cs" Link="ThemeCropMath.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperThemeCacheStore.cs" Link="WallpaperThemeCacheStore.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperUsageTracker.cs" Link="WallpaperUsageTracker.cs" />
+    <Compile Include="..\..\WallArchivist\Views\UsageStatsFormatters.cs" Link="UsageStatsFormatters.cs" />
     <Compile Include="..\..\WallArchivist\Services\PersonalDataVaultService.cs" Link="PersonalDataVaultService.cs" />
     <Compile Include="..\..\WallArchivist\Services\SessionStateStore.cs" Link="SessionStateStore.cs" />
     <Compile Include="..\..\WallArchivist\Services\LibraryBackupStore.cs" Link="LibraryBackupStore.cs" />

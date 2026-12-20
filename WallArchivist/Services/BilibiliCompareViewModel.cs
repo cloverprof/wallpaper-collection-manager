@@ -104,7 +104,7 @@ internal static class BilibiliCompareViewModel
         "scene" => "场景",
         "video" => "视频",
         "web" => "网页",
-        "application" => "应用",
+        "application" => "应用程序",
         "preset" => "预设",
         _ => "—"
     };

@@ -1495,11 +1495,11 @@ public sealed class PersonalDataVaultService : IDisposable
                 int plus = info.IndexOf('+');
                 return plus > 0 ? info[..plus] : info;
             }
-            return asm.GetName().Version?.ToString(3) ?? "0.7.0";
+            return asm.GetName().Version?.ToString(3) ?? "1.0.0";
         }
         catch
         {
-            return "0.7.0";
+            return "1.0.0";
         }
     }
 

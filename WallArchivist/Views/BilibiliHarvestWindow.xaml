@@ -161,7 +161,7 @@
                                     <TextBlock x:Name="QrLoginHeading" FontSize="15" FontWeight="SemiBold" />
                                     <TextBlock x:Name="QrStatusText" FontSize="12.5" TextWrapping="Wrap"
                                                Foreground="{StaticResource PrimaryBrush}" />
-                                    <TextBlock x:Name="QrPrivacyHint" FontSize="11.5" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="QrPrivacyHint" FontSize="12" TextWrapping="Wrap" />
                                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
                                         <Button x:Name="RefreshQrButton" Height="30" Padding="12,0" CornerRadius="7"
                                                 Click="RefreshQrButton_Click">
@@ -198,9 +198,9 @@
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <TextBlock x:Name="AccountNicknameText" FontSize="13" FontWeight="SemiBold" />
-                                        <TextBlock x:Name="AccountUidText" FontSize="11.5" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="AccountUidText" FontSize="12" VerticalAlignment="Center" />
                                     </StackPanel>
-                                    <TextBlock x:Name="SourceSelectionHint" FontSize="11.5" />
+                                    <TextBlock x:Name="SourceSelectionHint" FontSize="12" />
                                 </StackPanel>
 
                                 <Button x:Name="RefreshSourcesButton" Grid.Column="2" Height="30" Padding="10,0" CornerRadius="7"
@@ -255,7 +255,7 @@
                                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                             <StackPanel Spacing="6">
                                 <TextBlock x:Name="AiStep1Title" FontSize="12.5" FontWeight="SemiBold" />
-                                <TextBlock x:Name="AiStep1Desc" FontSize="11.5" TextWrapping="Wrap" />
+                                <TextBlock x:Name="AiStep1Desc" FontSize="12" TextWrapping="Wrap" />
                                 <Button x:Name="CopyAiPromptButton" Height="30" Padding="12,0" CornerRadius="7"
                                         Click="CopyAiPromptButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
@@ -270,7 +270,7 @@
                                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                             <StackPanel Spacing="6">
                                 <TextBlock x:Name="AiStep2Title" FontSize="12.5" FontWeight="SemiBold" />
-                                <TextBlock x:Name="AiStep2Desc" FontSize="11.5" TextWrapping="Wrap" />
+                                <TextBlock x:Name="AiStep2Desc" FontSize="12" TextWrapping="Wrap" />
                                 <Button x:Name="ExportPendingJsonButton" Height="30" Padding="12,0" CornerRadius="7"
                                         Click="ExportPendingJsonButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
@@ -285,7 +285,7 @@
                                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                             <StackPanel Spacing="6">
                                 <TextBlock x:Name="AiStep3Title" FontSize="12.5" FontWeight="SemiBold" />
-                                <TextBlock x:Name="AiStep3Desc" FontSize="11.5" TextWrapping="Wrap" />
+                                <TextBlock x:Name="AiStep3Desc" FontSize="12" TextWrapping="Wrap" />
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <Button x:Name="ImportAiClipboardButton" Height="30" Padding="12,0" CornerRadius="7"
                                             Style="{StaticResource AccentButtonStyle}"
@@ -347,8 +347,8 @@
             </ScrollViewer>
         </Grid>
 
-        <!-- Row 4: Compact 48 DIP Bottom Action Footer -->
-        <Border x:Name="FooterCard" Grid.Row="4" Height="48" Margin="16,4,16,12" Padding="12,0" CornerRadius="10"
+        <!-- Row 4: Compact Bottom Action Footer (48 DIP default, grows up to 64 DIP if wrapped) -->
+        <Border x:Name="FooterCard" Grid.Row="4" MinHeight="48" MaxHeight="64" Margin="16,4,16,12" Padding="12,8" CornerRadius="10"
                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
@@ -359,7 +359,7 @@
                 </Grid.ColumnDefinitions>
 
                 <TextBlock x:Name="FooterSummaryText" Grid.Column="0" FontSize="12.5" FontWeight="Medium"
-                           VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                           VerticalAlignment="Center" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
 
                 <Button x:Name="BatchActionsButton" Grid.Column="1" Height="32" Padding="12,0" CornerRadius="7"
                         IsEnabled="False">

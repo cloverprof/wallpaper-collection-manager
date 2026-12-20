@@ -49,10 +49,10 @@
         <Grid x:Name="TitleBarArea" Grid.Row="0" Height="44" Padding="18,0,150,0" Background="Transparent">
             <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
                 <FontIcon Glyph="&#xE896;" FontSize="14.5" Foreground="{StaticResource PrimaryBrush}" />
-                <TextBlock x:Name="WindowTitleText" FontSize="13.5" FontWeight="SemiBold"
+                <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
                            VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
                 <TextBlock x:Name="HeaderWallpaperTitle" FontSize="12.5" MaxWidth="360"
-                           TextTrimming="CharacterEllipsis" Opacity="0.72"
+                           TextTrimming="CharacterEllipsis" Opacity="0.82"
                            VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
             </StackPanel>
         </Grid>
@@ -87,21 +87,21 @@
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Border x:Name="TypeBadgeBorder" Padding="8,2" CornerRadius="6" BorderThickness="1">
-                        <TextBlock x:Name="TypeBadgeText" FontSize="11.5" FontWeight="SemiBold"
+                        <TextBlock x:Name="TypeBadgeText" FontSize="12" FontWeight="SemiBold"
                                    Foreground="{StaticResource PrimaryBrush}" />
                     </Border>
                     <Border x:Name="SourceResBadgeBorder" Padding="8,2" CornerRadius="6" BorderThickness="1">
-                        <TextBlock x:Name="SourceResBadgeText" FontSize="11.5"
+                        <TextBlock x:Name="SourceResBadgeText" FontSize="12"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
                     </Border>
                     <Border x:Name="UpscaleBadgeBorder" Padding="8,2" CornerRadius="6" BorderThickness="1"
                             Visibility="Collapsed">
-                        <TextBlock x:Name="UpscaleBadgeText" FontSize="11.5"
+                        <TextBlock x:Name="UpscaleBadgeText" FontSize="12"
                                    Foreground="{StaticResource PrimaryBrush}" />
                     </Border>
                 </StackPanel>
 
-                <TextBlock x:Name="PkgAvailabilityText" Grid.Column="2" FontSize="11.5"
+                <TextBlock x:Name="PkgAvailabilityText" Grid.Column="2" FontSize="12"
                            VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
             </Grid>
         </Border>
@@ -122,21 +122,33 @@
                             <Grid>
                                 <TextBlock x:Name="ResolutionHeadingText" FontSize="12" FontWeight="SemiBold"
                                            Foreground="{StaticResource TextPrimaryBrush}" />
-                                <TextBlock x:Name="OutputSizeReadout" FontSize="11.5" HorizontalAlignment="Right"
+                                <TextBlock x:Name="OutputSizeReadout" FontSize="12" HorizontalAlignment="Right"
                                            Foreground="{StaticResource TextSecondaryBrush}" />
                             </Grid>
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                <ToggleButton x:Name="ResOriginalButton" Style="{StaticResource CompactPillToggleStyle}"
+                            <Grid ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ToggleButton x:Name="ResOriginalButton" Grid.Column="0" Style="{StaticResource CompactPillToggleStyle}"
+                                              MinWidth="0" Padding="7,0" CornerRadius="8" HorizontalAlignment="Stretch"
                                               Tag="Original" Click="ResolutionPresetButton_Click" />
-                                <ToggleButton x:Name="Res1080Button" Style="{StaticResource CompactPillToggleStyle}"
+                                <ToggleButton x:Name="Res1080Button" Grid.Column="1" Style="{StaticResource CompactPillToggleStyle}"
+                                              MinWidth="0" Padding="7,0" CornerRadius="8" HorizontalAlignment="Stretch"
                                               Content="1080p" Tag="Fhd1080p" Click="ResolutionPresetButton_Click" />
-                                <ToggleButton x:Name="Res1440Button" Style="{StaticResource CompactPillToggleStyle}"
+                                <ToggleButton x:Name="Res1440Button" Grid.Column="2" Style="{StaticResource CompactPillToggleStyle}"
+                                              MinWidth="0" Padding="7,0" CornerRadius="8" HorizontalAlignment="Stretch"
                                               Content="2K" Tag="Qhd1440p" Click="ResolutionPresetButton_Click" />
-                                <ToggleButton x:Name="Res4kButton" Style="{StaticResource CompactPillToggleStyle}"
+                                <ToggleButton x:Name="Res4kButton" Grid.Column="3" Style="{StaticResource CompactPillToggleStyle}"
+                                              MinWidth="0" Padding="7,0" CornerRadius="8" HorizontalAlignment="Stretch"
                                               Content="4K" Tag="Uhd4k" Click="ResolutionPresetButton_Click" />
-                                <ToggleButton x:Name="ResCustomButton" Style="{StaticResource CompactPillToggleStyle}"
+                                <ToggleButton x:Name="ResCustomButton" Grid.Column="4" Style="{StaticResource CompactPillToggleStyle}"
+                                              MinWidth="0" Padding="7,0" CornerRadius="8" HorizontalAlignment="Stretch"
                                               Tag="Custom" Click="ResolutionPresetButton_Click" />
-                            </StackPanel>
+                            </Grid>
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -182,7 +194,7 @@
                             </Grid>
                             <Slider x:Name="VideoTimestampSlider" Minimum="0" Maximum="60" StepFrequency="0.1"
                                     ValueChanged="VideoTimestampSlider_ValueChanged" />
-                            <TextBlock x:Name="VideoDurationText" FontSize="11"
+                            <TextBlock x:Name="VideoDurationText" FontSize="12"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                                 <StackPanel x:Name="FilmstripPanel" Orientation="Horizontal" Spacing="6" Padding="0,2,0,4" />
@@ -212,24 +224,28 @@
                                 <ToggleButton x:Name="Delay10Button" Style="{StaticResource CompactPillToggleStyle}"
                                               Content="10s" Tag="10" Click="DelayPresetButton_Click" />
                             </StackPanel>
-                            <TextBlock x:Name="RenderNoteText" FontSize="11.5" TextWrapping="Wrap"
+                            <TextBlock x:Name="RenderNoteText" FontSize="12" TextWrapping="Wrap"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
 
                         <!-- Progress + Cancel -->
                         <StackPanel x:Name="ExportProgressPanel" Spacing="6" Visibility="Collapsed">
                             <Grid ColumnSpacing="8">
-                                <TextBlock x:Name="ExportProgressText" FontSize="11.5" TextTrimming="CharacterEllipsis"
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="ExportProgressText" Grid.Column="0" FontSize="12" TextTrimming="CharacterEllipsis"
                                            VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
-                                <Button x:Name="CancelCaptureButton" Grid.Column="1" Padding="10,3" FontSize="11.5"
-                                        HorizontalAlignment="Right" CornerRadius="6"
+                                <Button x:Name="CancelCaptureButton" Grid.Column="1" MinWidth="72" Padding="10,4" FontSize="12"
+                                        HorizontalAlignment="Right" CornerRadius="8"
                                         Click="CancelCaptureButton_Click" />
                             </Grid>
                             <ProgressBar x:Name="ExportProgressBar" Minimum="0" Maximum="100" IsIndeterminate="True" />
                         </StackPanel>
 
                         <!-- Status line -->
-                        <TextBlock x:Name="ExportStatusText" FontSize="11.5" TextWrapping="Wrap"
+                        <TextBlock x:Name="ExportStatusText" FontSize="12" TextWrapping="Wrap"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
                     </StackPanel>
                 </ScrollViewer>
@@ -255,7 +271,7 @@
                         </StackPanel>
                         <Border x:Name="PreviewMetaPill" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                 Padding="8,3" CornerRadius="6" BorderThickness="1" Visibility="Collapsed">
-                            <TextBlock x:Name="PreviewMetaText" FontSize="11"
+                            <TextBlock x:Name="PreviewMetaText" FontSize="12"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </Border>
                     </Grid>
@@ -305,14 +321,19 @@
             </Grid.RowDefinitions>
 
             <!-- Filter + Quick Select Strip -->
-            <Border x:Name="UnpackToolbarCard" Grid.Row="0" CornerRadius="11" BorderThickness="1" Padding="12,8">
-                <Grid ColumnSpacing="8">
+            <Border x:Name="UnpackToolbarCard" Grid.Row="0" CornerRadius="11" BorderThickness="1" Padding="12,8"
+                    SizeChanged="UnpackToolbarCard_SizeChanged">
+                <Grid x:Name="UnpackToolbarGrid" ColumnSpacing="8" RowSpacing="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="5">
+                    <StackPanel x:Name="UnpackFilterPanel" Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="5">
                         <ToggleButton x:Name="FilterAllButton" Style="{StaticResource CompactPillToggleStyle}"
                                       Tag="All" Click="UnpackFilterButton_Click" />
                         <ToggleButton x:Name="FilterVisualButton" Style="{StaticResource CompactPillToggleStyle}"
@@ -322,16 +343,17 @@
                         <ToggleButton x:Name="FilterVideoButton" Style="{StaticResource CompactPillToggleStyle}"
                                       Tag="Video" Click="UnpackFilterButton_Click" />
                     </StackPanel>
-                    <TextBlock x:Name="UnpackPackageSummaryText" Grid.Column="1" FontSize="11.5"
+                    <TextBlock x:Name="UnpackPackageSummaryText" Grid.Row="0" Grid.Column="1" FontSize="12"
                                VerticalAlignment="Center" Margin="8,0,0,0" TextTrimming="CharacterEllipsis"
                                Foreground="{StaticResource TextSecondaryBrush}" />
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                    <StackPanel x:Name="UnpackSelectPanel" Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Spacing="6"
+                                HorizontalAlignment="Right">
                         <Button x:Name="SelectHighResButton" Height="30" Padding="10,0" FontSize="12"
-                                CornerRadius="7" Click="SelectHighResButton_Click" />
+                                CornerRadius="8" Click="SelectHighResButton_Click" />
                         <Button x:Name="SelectVisibleButton" Height="30" Padding="10,0" FontSize="12"
-                                CornerRadius="7" Click="SelectVisibleButton_Click" />
+                                CornerRadius="8" Click="SelectVisibleButton_Click" />
                         <Button x:Name="ClearSelectionButton" Height="30" Padding="10,0" FontSize="12"
-                                CornerRadius="7" Click="ClearSelectionButton_Click" />
+                                CornerRadius="8" Click="ClearSelectionButton_Click" />
                     </StackPanel>
                 </Grid>
             </Border>
@@ -364,21 +386,21 @@
                                             <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
                                         </Grid>
                                     </Border>
-                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="1">
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
                                         <TextBlock Text="{Binding FileName}" FontSize="12.5" FontWeight="SemiBold"
                                                    TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding RelativePath}" FontSize="11" Opacity="0.65"
+                                        <TextBlock Text="{Binding RelativePath}" FontSize="12" Opacity="0.85"
                                                    TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
-                                    <TextBlock Grid.Column="3" Text="{Binding DimensionsText}" FontSize="11.5"
-                                               Opacity="0.78" VerticalAlignment="Center" MinWidth="92"
+                                    <TextBlock Grid.Column="3" Text="{Binding DimensionsText}" FontSize="12"
+                                               Opacity="0.85" VerticalAlignment="Center" MinWidth="96"
                                                TextAlignment="Right" />
                                     <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8"
-                                                VerticalAlignment="Center" MinWidth="116" HorizontalAlignment="Right">
-                                        <TextBlock Text="{Binding CategoryLabel}" FontSize="11" Opacity="0.72"
+                                                VerticalAlignment="Center" MinWidth="124" HorizontalAlignment="Right">
+                                        <TextBlock Text="{Binding CategoryLabel}" FontSize="12" Opacity="0.85"
                                                    VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding SizeText}" FontSize="11.5" Opacity="0.82"
-                                                   VerticalAlignment="Center" MinWidth="62" TextAlignment="Right" />
+                                        <TextBlock Text="{Binding SizeText}" FontSize="12" Opacity="0.88"
+                                                   VerticalAlignment="Center" MinWidth="66" TextAlignment="Right" />
                                     </StackPanel>
                                 </Grid>
                             </DataTemplate>
@@ -414,7 +436,7 @@
                                VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                     <StackPanel x:Name="UnpackProgressPanel" Grid.Column="2" Spacing="3" VerticalAlignment="Center"
                                 Visibility="Collapsed">
-                        <TextBlock x:Name="UnpackProgressText" FontSize="11" TextTrimming="CharacterEllipsis"
+                        <TextBlock x:Name="UnpackProgressText" FontSize="12" TextTrimming="CharacterEllipsis"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
                         <ProgressBar x:Name="UnpackProgressBar" Minimum="0" Maximum="100" Value="0" />
                     </StackPanel>

@@ -59,9 +59,11 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     // Shared backdrop/surface brushes updated on ThemeChanged
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
+    private SystemBackdrop? _backdrop;
     private SolidColorBrush? _cardBrush;
     private SolidColorBrush? _cardBorderBrush;
     private SolidColorBrush? _subtleBrush;
+    private bool? _isUnpackToolbarTwoRows;
 
     public WallpaperHdExportWindow(WallpaperInfo wallpaper, string? wallpaperEnginePath = null)
     {
@@ -121,53 +123,17 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private void ApplyWindowMaterialAndTheme()
     {
         var theme = ThemeService.Active;
-        var settings = theme.Current;
-        bool useGlass = !settings.LowMemory && theme.Translucent;
+        WindowMaterialHelper.Sync(this, Root, ref _backdrop);
+        bool translucent = theme.Translucent && theme.Finish != WindowFinish.Solid;
+        bool isLight = theme.Mode == ElementTheme.Light;
 
-        Root.RequestedTheme = theme.Mode;
-
-        if (useGlass)
-        {
-            if (SystemBackdrop is null)
-            {
-                try { SystemBackdrop = new DesktopAcrylicBackdrop(); }
-                catch (Exception ex) when (ex is COMException or InvalidOperationException)
-                {
-                    try { SystemBackdrop = new GlassUnderlay(); }
-                    catch (Exception fallbackEx) when (fallbackEx is COMException or InvalidOperationException) { }
-                }
-            }
-
-            var bg = theme.CanvasColor;
-            int body = theme.Finish switch
-            {
-                WindowFinish.Blur => 75,
-                WindowFinish.Glass => 58,
-                _ => 92
-            };
-            int opacity = body + (int)((248 - body) * settings.Surface / 100d);
-            if (theme.Mode == ElementTheme.Light) opacity = Math.Max(134, opacity);
-            Root.Background = new SolidColorBrush(Color.FromArgb((byte)opacity, bg.R, bg.G, bg.B));
-
-            bool isLight = theme.Mode == ElementTheme.Light;
-            _cardBrush = new SolidColorBrush(isLight
-                ? Color.FromArgb(148, 255, 255, 255)
-                : Color.FromArgb(26, 255, 255, 255));
-            _subtleBrush = new SolidColorBrush(isLight
-                ? Color.FromArgb(90, 255, 255, 255)
-                : Color.FromArgb(18, 255, 255, 255));
-            _cardBorderBrush = new SolidColorBrush(isLight
+        _cardBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: false);
+        _subtleBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: true);
+        _cardBorderBrush = translucent
+            ? new SolidColorBrush(isLight
                 ? Color.FromArgb(36, 0, 0, 0)
-                : Color.FromArgb(44, 255, 255, 255));
-        }
-        else
-        {
-            SystemBackdrop = null;
-            Root.Background = ThemeService.Brush("BackgroundBrush");
-            _cardBrush = ThemeService.Brush("SurfaceBrush");
-            _subtleBrush = ThemeService.Brush("SideBrush");
-            _cardBorderBrush = ThemeService.Brush("BorderBrush");
-        }
+                : Color.FromArgb(44, 255, 255, 255))
+            : ThemeService.Brush("BorderBrush");
 
         Border[] cards =
         [
@@ -196,19 +162,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
         UpdateUnpackFilterStyles();
     }
 
-    private void UpdateTitleBarCaptionColors()
-    {
-        try
-        {
-            var bar = AppWindow.TitleBar;
-            var ink = ThemeService.Brush("TextPrimaryBrush").Color;
-            bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
-            bar.ButtonForegroundColor = ink;
-            bar.ButtonHoverBackgroundColor = Color.FromArgb(34, ink.R, ink.G, ink.B);
-            bar.ButtonPressedBackgroundColor = Color.FromArgb(56, ink.R, ink.G, ink.B);
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-    }
+    private void UpdateTitleBarCaptionColors() =>
+        WindowMaterialHelper.ApplyTitleBarColors(this, ThemeService.Brush("TextPrimaryBrush").Color);
 
     private void OnThemeChanged(object? sender, EventArgs e)
     {
@@ -247,8 +202,10 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
         FilterAllButton.Content = UiText.Get("全部");
         FilterVisualButton.Content = UiText.Get("贴图与图片");
+        ToolTipService.SetToolTip(FilterVisualButton, UiText.Get("筛选贴图与图片资源（TEX、PNG、JPG、WebP 等）"));
         FilterAudioButton.Content = UiText.Get("音频");
         FilterVideoButton.Content = UiText.Get("内嵌视频");
+        ToolTipService.SetToolTip(FilterVideoButton, UiText.Get("筛选资源包内嵌视频文件"));
         SelectHighResButton.Content = UiText.Get("全选高分辨率");
         SelectVisibleButton.Content = UiText.Get("全选当前");
         ClearSelectionButton.Content = UiText.Get("清空");
@@ -417,7 +374,57 @@ internal sealed partial class WallpaperHdExportWindow : Window
         UpdateToggleStyles();
 
         if (toUnpack)
+        {
+            if (UnpackToolbarCard.ActualWidth > 0)
+                UpdateUnpackToolbarLayout(UnpackToolbarCard.ActualWidth);
             _ = EnsurePackageInspectedAsync();
+        }
+    }
+
+    private void UnpackToolbarCard_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed || e.NewSize.Width <= 0) return;
+        UpdateUnpackToolbarLayout(e.NewSize.Width);
+    }
+
+    private void UpdateUnpackToolbarLayout(double availableWidth)
+    {
+        bool twoRows = availableWidth < 900;
+        if (_isUnpackToolbarTwoRows == twoRows) return;
+        _isUnpackToolbarTwoRows = twoRows;
+
+        if (twoRows)
+        {
+            UnpackToolbarGrid.RowSpacing = 8;
+            Grid.SetRow(UnpackFilterPanel, 0);
+            Grid.SetColumn(UnpackFilterPanel, 0);
+            Grid.SetColumnSpan(UnpackFilterPanel, 3);
+
+            Grid.SetRow(UnpackPackageSummaryText, 1);
+            Grid.SetColumn(UnpackPackageSummaryText, 0);
+            Grid.SetColumnSpan(UnpackPackageSummaryText, 2);
+            UnpackPackageSummaryText.Margin = new Thickness(2, 0, 8, 0);
+
+            Grid.SetRow(UnpackSelectPanel, 1);
+            Grid.SetColumn(UnpackSelectPanel, 2);
+            Grid.SetColumnSpan(UnpackSelectPanel, 1);
+        }
+        else
+        {
+            UnpackToolbarGrid.RowSpacing = 0;
+            Grid.SetRow(UnpackFilterPanel, 0);
+            Grid.SetColumn(UnpackFilterPanel, 0);
+            Grid.SetColumnSpan(UnpackFilterPanel, 1);
+
+            Grid.SetRow(UnpackPackageSummaryText, 0);
+            Grid.SetColumn(UnpackPackageSummaryText, 1);
+            Grid.SetColumnSpan(UnpackPackageSummaryText, 1);
+            UnpackPackageSummaryText.Margin = new Thickness(8, 0, 0, 0);
+
+            Grid.SetRow(UnpackSelectPanel, 0);
+            Grid.SetColumn(UnpackSelectPanel, 2);
+            Grid.SetColumnSpan(UnpackSelectPanel, 1);
+        }
     }
 
     private void ResolutionPresetButton_Click(object sender, RoutedEventArgs e)
@@ -626,7 +633,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
                 Child = new TextBlock
                 {
                     Text = $"{t:0.#}s",
-                    FontSize = 10,
+                    FontSize = 11.5,
                     Foreground = new SolidColorBrush(Colors.White)
                 }
             };
@@ -1133,6 +1140,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         FilmstripPanel.Children.Clear();
         _previewBgra = null;
         _previewPngBytes = null;
+        _backdrop = null;
         ClearUnpackResources();
     }
 

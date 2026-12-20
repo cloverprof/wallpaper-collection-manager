@@ -296,26 +296,30 @@ public sealed partial class BilibiliHarvestWindow
             var tab = TabOrder[i];
             var labelText = new TextBlock
             {
-                FontSize = 13,
+                FontSize = 12.5,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.NoWrap,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             var countText = new TextBlock
             {
-                FontSize = 12.5,
+                FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.NoWrap,
                 Text = "0"
             };
             Typography.SetNumeralAlignment(countText, FontNumeralAlignment.Tabular);
 
-            var content = new StackPanel
+            var content = new Grid
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 5,
+                ColumnSpacing = 4,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(labelText, 0);
+            Grid.SetColumn(countText, 1);
             content.Children.Add(labelText);
             content.Children.Add(countText);
 
@@ -442,7 +446,7 @@ public sealed partial class BilibiliHarvestWindow
         foreach (var (tab, tc) in _tabControls)
         {
             int c = counts.Get(tab);
-            tc.CountText.Text = c.ToString(CultureInfo.InvariantCulture);
+            tc.CountText.Text = c.ToString("N0", CultureInfo.InvariantCulture);
             AutomationProperties.SetName(tc.Button, $"{tc.LabelText.Text} {c}");
         }
     }
@@ -485,7 +489,7 @@ public sealed partial class BilibiliHarvestWindow
 
         if (s.TotalScanned == 0)
         {
-            FooterSummaryText.Text = UiText.Get("扫描收藏来源或导入 JSON 后，在此确认订阅与移出。");
+            FooterSummaryText.Text = UiText.Get("扫描或导入后可在此确认操作");
             ExportReportButton.IsEnabled = false;
             ExecuteActionsButton.IsEnabled = false;
             return;
@@ -788,15 +792,15 @@ public sealed partial class BilibiliHarvestWindow
         var placeholder = new TextBlock
         {
             Text = UiText.Get("暂无封面"),
-            FontSize = 11,
+            FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = _textSecondaryBrush
         };
         var badge = new Border
         {
-            Height = 18,
-            Padding = new Thickness(5, 0, 5, 0),
+            Height = 20,
+            Padding = new Thickness(6, 0, 6, 0),
             Margin = new Thickness(5, 5, 0, 0),
             CornerRadius = new CornerRadius(4),
             Background = _badgeOverlayBrush,
@@ -805,8 +809,8 @@ public sealed partial class BilibiliHarvestWindow
             Child = new TextBlock
             {
                 Text = badgeLabel,
-                FontSize = 11,
-                FontWeight = FontWeights.Medium,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
                 Foreground = _whiteBrush,
                 VerticalAlignment = VerticalAlignment.Center
             }

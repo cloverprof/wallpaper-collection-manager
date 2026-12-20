@@ -79,6 +79,7 @@ public sealed partial class RandomPickDeckWindow : Window
     private int _batchSize = RandomPickDeckService.DefaultBatchSize;
     private bool _isClosed;
     private bool _suppressPkHoverAnimation;
+    private bool? _isTopStripTwoRows;
     private string _appliedFeedbackText = "";
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
@@ -1186,7 +1187,7 @@ public sealed partial class RandomPickDeckWindow : Window
         Child = new TextBlock
         {
             Text = text,
-            FontSize = 10.5,
+            FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = fg
         }
@@ -1197,7 +1198,7 @@ public sealed partial class RandomPickDeckWindow : Window
         "video" => UiText.Get("视频"),
         "scene" => UiText.Get("场景"),
         "web" => UiText.Get("网页"),
-        "application" => UiText.Get("应用"),
+        "application" => UiText.Get("应用程序"),
         _ => ""
     };
 
@@ -1256,6 +1257,48 @@ public sealed partial class RandomPickDeckWindow : Window
     }
 
     private void DeckGridHost_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateAspectFrames();
+
+    private void TopStripCard_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed || e.NewSize.Width <= 0) return;
+        UpdateTopStripLayout(e.NewSize.Width);
+    }
+
+    private void UpdateTopStripLayout(double availableWidth)
+    {
+        bool twoRows = availableWidth < 980;
+        if (_isTopStripTwoRows == twoRows) return;
+        _isTopStripTwoRows = twoRows;
+
+        if (twoRows)
+        {
+            TopStripGrid.RowSpacing = 8;
+            Grid.SetRow(TopStripGroup1, 0);
+            Grid.SetColumn(TopStripGroup1, 0);
+            Grid.SetColumnSpan(TopStripGroup1, 2);
+
+            Grid.SetRow(TopStripGroup2, 1);
+            Grid.SetColumn(TopStripGroup2, 0);
+            Grid.SetColumnSpan(TopStripGroup2, 2);
+
+            TopStripSpacerLeft.Width = new GridLength(0);
+            TopStripSpacerBetween.Width = new GridLength(1, GridUnitType.Star);
+        }
+        else
+        {
+            TopStripGrid.RowSpacing = 0;
+            Grid.SetRow(TopStripGroup1, 0);
+            Grid.SetColumn(TopStripGroup1, 0);
+            Grid.SetColumnSpan(TopStripGroup1, 1);
+
+            Grid.SetRow(TopStripGroup2, 0);
+            Grid.SetColumn(TopStripGroup2, 1);
+            Grid.SetColumnSpan(TopStripGroup2, 1);
+
+            TopStripSpacerLeft.Width = new GridLength(1, GridUnitType.Star);
+            TopStripSpacerBetween.Width = new GridLength(0);
+        }
+    }
 
     private void UpdateAspectFrames()
     {
@@ -1453,6 +1496,8 @@ public sealed partial class RandomPickDeckWindow : Window
         PoolDrawerHost.Child = null;
         _poolContentHost = null;
         _poolSearchBox = null;
+        _poolTabRow = null;
+        _poolSearchOwnRow = null;
         _poolCatalog = null;
         _setMembersById = null;
     }

@@ -95,7 +95,7 @@ internal sealed partial class UsageStatsWindow
                             Child = new TextBlock
                             {
                                 Text = prefs.AutoBackupEnabled ? UiText.Get("已开启") : UiText.Get("已关闭"),
-                                FontSize = 10,
+                                FontSize = 11.5,
                                 FontWeight = FontWeights.SemiBold,
                                 Foreground = prefs.AutoBackupEnabled ? _successBrush : _warningBrush
                             }
@@ -105,7 +105,7 @@ internal sealed partial class UsageStatsWindow
                 new TextBlock
                 {
                     Text = UiText.Get("将统计、规则、标签、壁纸集、视图与主题设置保存为本地 JSON 快照。"),
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Foreground = _textSecondaryBrush,
                     TextWrapping = TextWrapping.Wrap
                 }
@@ -145,7 +145,7 @@ internal sealed partial class UsageStatsWindow
                 Children =
                 {
                     new TextBlock { Text = latestInfo, FontSize = 12, Foreground = _textPrimaryBrush, TextWrapping = TextWrapping.Wrap },
-                    new TextBlock { Text = vault.AutoBackupDirectory, FontSize = 11, Foreground = _textSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis }
+                    new TextBlock { Text = vault.AutoBackupDirectory, FontSize = 12, Foreground = _textSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis }
                 }
             }
         });
@@ -191,7 +191,7 @@ internal sealed partial class UsageStatsWindow
                 new TextBlock
                 {
                     Text = UiText.Get("导出为带校验清单的 .wallarchivist-backup.zip 文件，可用于跨设备迁移。"),
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Foreground = _textSecondaryBrush,
                     TextWrapping = TextWrapping.Wrap
                 }
@@ -254,7 +254,7 @@ internal sealed partial class UsageStatsWindow
                     Spacing = 2,
                     Children =
                     {
-                        new TextBlock { Text = metrics[i].Label, FontSize = 10.5, Foreground = _textSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis },
+                        new TextBlock { Text = metrics[i].Label, FontSize = 12, Foreground = _textSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis },
                         new TextBlock { Text = metrics[i].Value, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, TextTrimming = TextTrimming.CharacterEllipsis }
                     }
                 }
@@ -288,7 +288,7 @@ internal sealed partial class UsageStatsWindow
         body.Children.Add(new TextBlock
         {
             Text = UiText.Get("导入前会自动保存当前配置快照。"),
-            FontSize = 11,
+            FontSize = 12,
             Foreground = _successBrush,
             TextWrapping = TextWrapping.Wrap
         });
@@ -333,7 +333,7 @@ internal sealed partial class UsageStatsWindow
                 new TextBlock
                 {
                     Text = UiText.Get("指定 OneDrive 等本地同步文件夹，自动复制最新备份包。"),
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Foreground = _textSecondaryBrush,
                     TextWrapping = TextWrapping.Wrap
                 }
@@ -405,7 +405,7 @@ internal sealed partial class UsageStatsWindow
             row.Children.Add(new TextBlock
             {
                 Text = $"{snap.LastWriteUtc.ToLocalTime():yyyy-MM-dd HH:mm}  ·  {UsageStatsFormatters.FormatBytes(snap.SizeBytes)}  ·  {snap.FileName}",
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = _textSecondaryBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
@@ -424,7 +424,7 @@ internal sealed partial class UsageStatsWindow
     private Button CreateActionButton(string glyph, string label, bool primary, bool enabled) => new()
     {
         IsEnabled = enabled,
-        CornerRadius = new CornerRadius(7),
+        CornerRadius = new CornerRadius(8),
         Padding = new Thickness(12, 6, 12, 6),
         BorderThickness = new Thickness(1),
         Background = primary ? _accentSoftBrush : _cardSubtleBrush,

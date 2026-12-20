@@ -101,6 +101,8 @@ public sealed partial class RandomPickDeckWindow
     private bool _isPoolDrawerOpen;
     private string _poolSearchText = "";
     private TextBox? _poolSearchBox;
+    private Grid? _poolTabRow;
+    private bool? _poolSearchOwnRow;
     private StackPanel? _poolContentHost;
     private TextBlock? _poolMatchCountText;
     private Button? _poolClearButton;
@@ -172,9 +174,55 @@ public sealed partial class RandomPickDeckWindow
             if (PoolDrawerHost.Child is null)
                 PoolDrawerHost.Child = BuildPoolDrawerVisual();
             RefreshPoolDrawerContent();
+            if (PoolDrawerHost.ActualWidth > 0)
+                UpdatePoolDrawerLayout(PoolDrawerHost.ActualWidth);
         }
         UpdateScopeButtonVisual();
     }
+
+    private void PoolDrawerHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed || e.NewSize.Width <= 0) return;
+        UpdatePoolDrawerLayout(e.NewSize.Width);
+    }
+
+    private void UpdatePoolDrawerLayout(double availableWidth)
+    {
+        if (_poolTabRow is null || _poolSearchBox is null) return;
+        bool ownRow = availableWidth < 860;
+        if (_poolSearchOwnRow == ownRow) return;
+        _poolSearchOwnRow = ownRow;
+
+        if (ownRow)
+        {
+            _poolTabRow.RowSpacing = 6;
+            Grid.SetRow(_poolSearchBox, 1);
+            Grid.SetColumn(_poolSearchBox, 0);
+            Grid.SetColumnSpan(_poolSearchBox, 2);
+            _poolSearchBox.Width = double.NaN;
+            _poolSearchBox.MinWidth = 220;
+            _poolSearchBox.HorizontalAlignment = HorizontalAlignment.Stretch;
+        }
+        else
+        {
+            _poolTabRow.RowSpacing = 0;
+            Grid.SetRow(_poolSearchBox, 0);
+            Grid.SetColumn(_poolSearchBox, 1);
+            Grid.SetColumnSpan(_poolSearchBox, 1);
+            _poolSearchBox.Width = 220;
+            _poolSearchBox.MinWidth = 220;
+            _poolSearchBox.HorizontalAlignment = HorizontalAlignment.Right;
+        }
+    }
+
+    private static string GetPoolTabLabel(PoolBuilderTab tab) => tab switch
+    {
+        PoolBuilderTab.Works => UiText.Get("作品 / 游戏"),
+        PoolBuilderTab.Characters => UiText.IsEnglish ? "Characters" : "角色",
+        PoolBuilderTab.SetsAndGroups => UiText.Get("壁纸集 / 分组"),
+        PoolBuilderTab.ToneAndBrightness => UiText.Get("色调与明暗"),
+        _ => UiText.Get("氛围与场景风格")
+    };
 
     private void UpdateScopeButtonVisual()
     {
@@ -244,7 +292,7 @@ public sealed partial class RandomPickDeckWindow
         };
         _poolMatchCountText = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = ThemeService.Brush("PrimaryBrush")
         };
@@ -254,10 +302,10 @@ public sealed partial class RandomPickDeckWindow
 
         _poolClearButton = new Button
         {
-            Height = 28,
+            Height = 30,
             Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(7),
-            FontSize = 11.5,
+            CornerRadius = new CornerRadius(8),
+            FontSize = 12,
             Content = UiText.Get("清空已选")
         };
         _poolClearButton.Click += (_, _) =>
@@ -286,24 +334,26 @@ public sealed partial class RandomPickDeckWindow
 
         root.Children.Add(headerRow);
 
-        // Row 2: Dimension Tabs + Search Box
-        var tabRow = new Grid { ColumnSpacing = 8 };
-        tabRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        tabRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // Row 2: Dimension Tabs (wrapping via DeckChipWrapPanel) + Responsive Search Box
+        _poolTabRow = new Grid { ColumnSpacing = 8, RowSpacing = 0 };
+        _poolTabRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _poolTabRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _poolTabRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _poolTabRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var tabsPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        (PoolBuilderTab Tab, string Label)[] tabs =
+        var tabsPanel = new DeckChipWrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
+        PoolBuilderTab[] tabs =
         [
-            (PoolBuilderTab.Works, UiText.Get("作品 / 游戏")),
-            (PoolBuilderTab.Characters, UiText.Get("角色")),
-            (PoolBuilderTab.SetsAndGroups, UiText.Get("壁纸集 / 分组")),
-            (PoolBuilderTab.ToneAndBrightness, UiText.Get("色调与明暗")),
-            (PoolBuilderTab.MoodAndStyle, UiText.Get("氛围与场景风格"))
+            PoolBuilderTab.Works,
+            PoolBuilderTab.Characters,
+            PoolBuilderTab.SetsAndGroups,
+            PoolBuilderTab.ToneAndBrightness,
+            PoolBuilderTab.MoodAndStyle
         ];
-        foreach (var (tab, label) in tabs)
+        foreach (var tab in tabs)
         {
             var captured = tab;
-            var btn = MakeCompactToggle(label, () =>
+            var btn = MakeCompactToggle(GetPoolTabLabel(tab), () =>
             {
                 if (_activePoolTab == captured) return;
                 UiSoundService.Shared.Play(UiSoundCue.Tap);
@@ -314,24 +364,32 @@ public sealed partial class RandomPickDeckWindow
             _poolTabButtons[(int)tab] = btn;
             tabsPanel.Children.Add(btn);
         }
-        tabRow.Children.Add(tabsPanel);
+        Grid.SetRow(tabsPanel, 0);
+        Grid.SetColumn(tabsPanel, 0);
+        _poolTabRow.Children.Add(tabsPanel);
 
         _poolSearchBox = new TextBox
         {
-            Width = 190,
-            Height = 28,
-            Padding = new Thickness(8, 3, 8, 3),
-            FontSize = 11.5,
-            PlaceholderText = UiText.Get("搜索作品、角色或分组…")
+            Width = 220,
+            MinWidth = 220,
+            Height = 30,
+            Padding = new Thickness(8, 4, 8, 4),
+            FontSize = 12,
+            CornerRadius = new CornerRadius(8),
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            PlaceholderText = UiText.Get("搜索抽取范围…")
         };
         _poolSearchBox.TextChanged += (_, _) =>
         {
             _poolSearchText = (_poolSearchBox.Text ?? "").Trim();
             RefreshPoolDrawerChips();
         };
+        Grid.SetRow(_poolSearchBox, 0);
         Grid.SetColumn(_poolSearchBox, 1);
-        tabRow.Children.Add(_poolSearchBox);
-        root.Children.Add(tabRow);
+        _poolTabRow.Children.Add(_poolSearchBox);
+        _poolSearchOwnRow = null;
+        root.Children.Add(_poolTabRow);
 
         // Row 3: Scrollable Chip Host
         _poolContentHost = new StackPanel { Spacing = 8 };
@@ -352,10 +410,10 @@ public sealed partial class RandomPickDeckWindow
     {
         var btn = new ToggleButton
         {
-            Height = 28,
+            Height = 30,
             Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(7),
-            FontSize = 11.5,
+            CornerRadius = new CornerRadius(8),
+            FontSize = 12,
             BorderThickness = new Thickness(0),
             Background = _transparentBrush,
             Content = label
@@ -466,11 +524,11 @@ public sealed partial class RandomPickDeckWindow
         // Tab badges
         (PoolBuilderTab Tab, string Label, int Count)[] meta =
         [
-            (PoolBuilderTab.Works, UiText.Get("作品 / 游戏"), _poolFilter.SelectedWorks.Count),
-            (PoolBuilderTab.Characters, UiText.Get("角色"), _poolFilter.SelectedCharacters.Count),
-            (PoolBuilderTab.SetsAndGroups, UiText.Get("壁纸集 / 分组"), _poolFilter.SetsAndGroupsSelectedCount),
-            (PoolBuilderTab.ToneAndBrightness, UiText.Get("色调与明暗"), _poolFilter.SelectedTones.Count + _poolFilter.SelectedBrightness.Count + _poolFilter.SelectedComplexity.Count),
-            (PoolBuilderTab.MoodAndStyle, UiText.Get("氛围与场景风格"), _poolFilter.SelectedMoods.Count + _poolFilter.SelectedStyles.Count)
+            (PoolBuilderTab.Works, GetPoolTabLabel(PoolBuilderTab.Works), _poolFilter.SelectedWorks.Count),
+            (PoolBuilderTab.Characters, GetPoolTabLabel(PoolBuilderTab.Characters), _poolFilter.SelectedCharacters.Count),
+            (PoolBuilderTab.SetsAndGroups, GetPoolTabLabel(PoolBuilderTab.SetsAndGroups), _poolFilter.SetsAndGroupsSelectedCount),
+            (PoolBuilderTab.ToneAndBrightness, GetPoolTabLabel(PoolBuilderTab.ToneAndBrightness), _poolFilter.SelectedTones.Count + _poolFilter.SelectedBrightness.Count + _poolFilter.SelectedComplexity.Count),
+            (PoolBuilderTab.MoodAndStyle, GetPoolTabLabel(PoolBuilderTab.MoodAndStyle), _poolFilter.SelectedMoods.Count + _poolFilter.SelectedStyles.Count)
         ];
         foreach (var (tab, label, count) in meta)
         {
@@ -502,11 +560,11 @@ public sealed partial class RandomPickDeckWindow
         switch (_activePoolTab)
         {
             case PoolBuilderTab.Works:
-                AddChipSection(UiText.Get("作品 / 游戏"), catalog.Works, _poolFilter.SelectedWorks, _poolSearchText,
+                AddChipSection(GetPoolTabLabel(PoolBuilderTab.Works), catalog.Works, _poolFilter.SelectedWorks, _poolSearchText,
                     UiText.Get("未找到匹配的作品。"));
                 break;
             case PoolBuilderTab.Characters:
-                AddChipSection(UiText.Get("角色"), catalog.Characters, _poolFilter.SelectedCharacters, _poolSearchText,
+                AddChipSection(GetPoolTabLabel(PoolBuilderTab.Characters), catalog.Characters, _poolFilter.SelectedCharacters, _poolSearchText,
                     UiText.Get("未找到匹配的角色。"));
                 break;
             case PoolBuilderTab.SetsAndGroups:
@@ -557,7 +615,7 @@ public sealed partial class RandomPickDeckWindow
                     new TextBlock
                     {
                         Text = UiText.Get("尚未建立视觉色调与氛围索引：请先在主界面「规则与数据 → 扫描色调与氛围…」执行一次扫描。"),
-                        FontSize = 11.5,
+                        FontSize = 12,
                         TextWrapping = TextWrapping.Wrap,
                         Foreground = ThemeService.Brush("TextPrimaryBrush")
                     }
@@ -592,11 +650,11 @@ public sealed partial class RandomPickDeckWindow
                 item.Label.Contains(filterText, StringComparison.OrdinalIgnoreCase)
                 || item.Id.Contains(filterText, StringComparison.OrdinalIgnoreCase)).ToArray();
 
-        var section = new StackPanel { Spacing = 5 };
+        var section = new StackPanel { Spacing = 6 };
         section.Children.Add(new TextBlock
         {
             Text = heading,
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = ThemeService.Brush("TextSecondaryBrush")
         });
@@ -608,7 +666,7 @@ public sealed partial class RandomPickDeckWindow
                 section.Children.Add(new TextBlock
                 {
                     Text = emptyMessage,
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Foreground = ThemeService.Brush("TextSecondaryBrush")
                 });
             }
@@ -644,8 +702,7 @@ public sealed partial class RandomPickDeckWindow
 
             var chip = new ToggleButton
             {
-                Height = 27,
-                Padding = new Thickness(9, 0, 9, 0),
+                Padding = new Thickness(10, 5, 10, 5),
                 CornerRadius = new CornerRadius(14),
                 BorderThickness = new Thickness(1),
                 IsChecked = isSelected,
@@ -660,14 +717,14 @@ public sealed partial class RandomPickDeckWindow
                         new TextBlock
                         {
                             Text = item.Label,
-                            FontSize = 11.5,
+                            FontSize = 12,
                             FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Normal,
                             Foreground = isSelected ? primaryBrush : textPrimary
                         },
                         new TextBlock
                         {
                             Text = item.Count.ToString("N0"),
-                            FontSize = 10.5,
+                            FontSize = 11.5,
                             Foreground = isSelected ? primaryBrush : textSecondary
                         }
                     }
@@ -689,7 +746,7 @@ public sealed partial class RandomPickDeckWindow
             section.Children.Add(new TextBlock
             {
                 Text = UiText.Format($"另有 {hiddenCount:N0} 项未展开，请使用右上角搜索框快速查找。"),
-                FontSize = 11,
+                FontSize = 12,
                 Foreground = textSecondary
             });
         }

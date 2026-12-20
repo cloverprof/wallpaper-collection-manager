@@ -46,7 +46,7 @@
                         Background="{StaticResource SelectionBrush}"
                         BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
                         VerticalAlignment="Center">
-                    <TextBlock x:Name="ScopeBadgeText" FontSize="11.5" FontWeight="SemiBold"
+                    <TextBlock x:Name="ScopeBadgeText" FontSize="12" FontWeight="SemiBold"
                                Foreground="{StaticResource PrimaryBrush}" />
                 </Border>
             </StackPanel>
@@ -55,99 +55,117 @@
         <!-- Top Control Strip -->
         <Border x:Name="TopStripCard" Grid.Row="1" Margin="20,0,20,10" Padding="10,8" CornerRadius="12"
                 Background="{StaticResource SurfaceBrush}"
-                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
-            <Grid ColumnSpacing="10">
+                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                SizeChanged="TopStripCard_SizeChanged">
+            <Grid x:Name="TopStripGrid" ColumnSpacing="10" RowSpacing="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Mode Switch -->
-                <Border x:Name="ModeSwitchCard" Grid.Column="0" Padding="3" CornerRadius="10"
-                        Background="{StaticResource SideBrush}"
-                        BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
-                    <StackPanel Orientation="Horizontal" Spacing="2">
-                        <ToggleButton x:Name="DeckModeButton" Style="{StaticResource SegmentToggleStyle}"
-                                      Click="DeckModeButton_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE8A9;" FontSize="13" />
-                                <TextBlock x:Name="DeckModeLabel" />
-                            </StackPanel>
-                        </ToggleButton>
-                        <ToggleButton x:Name="PkModeButton" Style="{StaticResource SegmentToggleStyle}"
-                                      Click="PkModeButton_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE7EE;" FontSize="13" />
-                                <TextBlock x:Name="PkModeLabel" />
-                            </StackPanel>
-                        </ToggleButton>
-                    </StackPanel>
-                </Border>
-
-                <!-- Batch Size Selector (Deck mode only) -->
-                <StackPanel x:Name="BatchSizePanel" Grid.Column="1" Orientation="Horizontal"
-                            Spacing="4" VerticalAlignment="Center">
-                    <TextBlock x:Name="BatchSizeLabel" FontSize="12" Margin="4,0,4,0"
-                               VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                    <ToggleButton x:Name="Batch3Button" Style="{StaticResource BatchPillStyle}" Content="3" Tag="3" Click="BatchSizeButton_Click" />
-                    <ToggleButton x:Name="Batch6Button" Style="{StaticResource BatchPillStyle}" Content="6" Tag="6" Click="BatchSizeButton_Click" />
-                    <ToggleButton x:Name="Batch9Button" Style="{StaticResource BatchPillStyle}" Content="9" Tag="9" Click="BatchSizeButton_Click" />
-                    <ToggleButton x:Name="Batch12Button" Style="{StaticResource BatchPillStyle}" Content="12" Tag="12" Click="BatchSizeButton_Click" />
-                    <TextBox x:Name="CustomBatchSizeBox" Width="54" Height="30" Padding="6,2"
-                             FontSize="12" VerticalAlignment="Center"
-                             TextAlignment="Center"
-                             PlaceholderText="1-48"
-                             KeyDown="CustomBatchSizeBox_KeyDown"
-                             LostFocus="CustomBatchSizeBox_LostFocus" />
-                </StackPanel>
-
-                <!-- PK Progress Summary (PK mode only) -->
-                <StackPanel x:Name="PkHeaderStatus" Grid.Column="1" Orientation="Horizontal"
-                            Spacing="8" VerticalAlignment="Center" Visibility="Collapsed">
-                    <Border Padding="10,4" CornerRadius="8" Background="{StaticResource SelectionBrush}">
-                        <TextBlock x:Name="PkProgressBadgeText" FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{StaticResource PrimaryBrush}" />
+                <!-- Group 1: Mode Switch + Batch Size / PK Progress -->
+                <StackPanel x:Name="TopStripGroup1" Grid.Row="0" Grid.Column="0"
+                            Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <!-- Mode Switch -->
+                    <Border x:Name="ModeSwitchCard" Padding="3" CornerRadius="10"
+                            Background="{StaticResource SideBrush}"
+                            BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <ToggleButton x:Name="DeckModeButton" Style="{StaticResource SegmentToggleStyle}"
+                                          Click="DeckModeButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE8A9;" FontSize="13" />
+                                    <TextBlock x:Name="DeckModeLabel" />
+                                </StackPanel>
+                            </ToggleButton>
+                            <ToggleButton x:Name="PkModeButton" Style="{StaticResource SegmentToggleStyle}"
+                                          Click="PkModeButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE7EE;" FontSize="13" />
+                                    <TextBlock x:Name="PkModeLabel" />
+                                </StackPanel>
+                            </ToggleButton>
+                        </StackPanel>
                     </Border>
-                    <TextBlock x:Name="PkSubtitleText" FontSize="12" VerticalAlignment="Center"
-                               Foreground="{StaticResource TextSecondaryBrush}" />
+
+                    <!-- Batch Size Selector (Deck mode only) -->
+                    <StackPanel x:Name="BatchSizePanel" Orientation="Horizontal"
+                                Spacing="4" VerticalAlignment="Center">
+                        <TextBlock x:Name="BatchSizeLabel" FontSize="12" Margin="4,0,4,0"
+                                   VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                        <ToggleButton x:Name="Batch3Button" Style="{StaticResource BatchPillStyle}" Content="3" Tag="3" Click="BatchSizeButton_Click" />
+                        <ToggleButton x:Name="Batch6Button" Style="{StaticResource BatchPillStyle}" Content="6" Tag="6" Click="BatchSizeButton_Click" />
+                        <ToggleButton x:Name="Batch9Button" Style="{StaticResource BatchPillStyle}" Content="9" Tag="9" Click="BatchSizeButton_Click" />
+                        <ToggleButton x:Name="Batch12Button" Style="{StaticResource BatchPillStyle}" Content="12" Tag="12" Click="BatchSizeButton_Click" />
+                        <TextBox x:Name="CustomBatchSizeBox" Width="54" Height="30" Padding="6,2"
+                                 FontSize="12" VerticalAlignment="Center"
+                                 TextAlignment="Center"
+                                 PlaceholderText="1-48"
+                                 KeyDown="CustomBatchSizeBox_KeyDown"
+                                 LostFocus="CustomBatchSizeBox_LostFocus" />
+                    </StackPanel>
+
+                    <!-- PK Progress Summary (PK mode only) -->
+                    <StackPanel x:Name="PkHeaderStatus" Orientation="Horizontal"
+                                Spacing="8" VerticalAlignment="Center" Visibility="Collapsed">
+                        <Border Padding="10,4" CornerRadius="8" Background="{StaticResource SelectionBrush}">
+                            <TextBlock x:Name="PkProgressBadgeText" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource PrimaryBrush}" />
+                        </Border>
+                        <TextBlock x:Name="PkSubtitleText" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                    </StackPanel>
                 </StackPanel>
 
-                <!-- Custom Pool Scope Drawer Toggle -->
-                <ToggleButton x:Name="ScopeDrawerButton" Grid.Column="3" Height="34" Padding="11,0"
-                              CornerRadius="8" BorderThickness="1"
-                              BorderBrush="{StaticResource BorderBrush}"
-                              Click="ScopeDrawerButton_Click">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE71C;" FontSize="12.5" />
-                        <TextBlock x:Name="ScopeDrawerButtonLabel" FontSize="12" FontWeight="SemiBold" />
-                        <FontIcon x:Name="ScopeDrawerChevron" Glyph="&#xE70D;" FontSize="10" Opacity="0.75" />
-                    </StackPanel>
-                </ToggleButton>
+                <!-- Group 2: Pool Scope + Unplayed-First + Primary CTA (anchored right, never clips) -->
+                <Grid x:Name="TopStripGroup2" Grid.Row="0" Grid.Column="1" ColumnSpacing="8"
+                      VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="TopStripSpacerLeft" Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition x:Name="TopStripSpacerBetween" Width="0" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                <!-- Unplayed-First Toggle -->
-                <ToggleButton x:Name="UnplayedFirstToggle" Grid.Column="4" Height="34" Padding="12,0"
-                              CornerRadius="8" BorderThickness="1"
-                              BorderBrush="{StaticResource BorderBrush}"
-                              Click="UnplayedFirstToggle_Click">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE734;" FontSize="13" />
-                        <TextBlock x:Name="UnplayedFirstLabel" FontSize="12" />
-                    </StackPanel>
-                </ToggleButton>
+                    <!-- Custom Pool Scope Drawer Toggle -->
+                    <ToggleButton x:Name="ScopeDrawerButton" Grid.Column="1" Height="34" Padding="11,0"
+                                  CornerRadius="8" BorderThickness="1"
+                                  BorderBrush="{StaticResource BorderBrush}"
+                                  Click="ScopeDrawerButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE71C;" FontSize="12.5" />
+                            <TextBlock x:Name="ScopeDrawerButtonLabel" FontSize="12" FontWeight="SemiBold" />
+                            <FontIcon x:Name="ScopeDrawerChevron" Glyph="&#xE70D;" FontSize="10" Opacity="0.75" />
+                        </StackPanel>
+                    </ToggleButton>
 
-                <!-- Primary Reroll / Restart Action -->
-                <Button x:Name="PrimaryActionButton" Grid.Column="5" Height="34" Padding="14,0"
-                        CornerRadius="8" Style="{StaticResource AccentButtonStyle}"
-                        Click="PrimaryActionButton_Click">
-                    <StackPanel Orientation="Horizontal" Spacing="7">
-                        <FontIcon x:Name="PrimaryActionGlyph" Glyph="&#xE8B1;" FontSize="13.5" />
-                        <TextBlock x:Name="PrimaryActionLabel" FontSize="12.5" FontWeight="SemiBold" />
-                    </StackPanel>
-                </Button>
+                    <!-- Unplayed-First Toggle -->
+                    <ToggleButton x:Name="UnplayedFirstToggle" Grid.Column="2" Height="34" Padding="12,0"
+                                  CornerRadius="8" BorderThickness="1"
+                                  BorderBrush="{StaticResource BorderBrush}"
+                                  Click="UnplayedFirstToggle_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE734;" FontSize="13" />
+                            <TextBlock x:Name="UnplayedFirstLabel" FontSize="12" />
+                        </StackPanel>
+                    </ToggleButton>
+
+                    <!-- Primary Reroll / Restart Action -->
+                    <Button x:Name="PrimaryActionButton" Grid.Column="4" Height="34" MinWidth="112" Padding="14,0"
+                            HorizontalAlignment="Right"
+                            CornerRadius="8" Style="{StaticResource AccentButtonStyle}"
+                            Click="PrimaryActionButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <FontIcon x:Name="PrimaryActionGlyph" Glyph="&#xE8B1;" FontSize="13.5" />
+                            <TextBlock x:Name="PrimaryActionLabel" FontSize="12.5" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
             </Grid>
         </Border>
 
@@ -155,6 +173,7 @@
         <Border x:Name="PoolDrawerHost" Grid.Row="2" Margin="20,0,20,10" Padding="14,10" CornerRadius="12"
                 Background="{StaticResource SurfaceBrush}"
                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                SizeChanged="PoolDrawerHost_SizeChanged"
                 Visibility="Collapsed" />
 
         <!-- Main Stage -->
@@ -280,10 +299,10 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="FooterHintText" FontSize="11.5"
+                <TextBlock x:Name="FooterHintText" FontSize="12"
                            Foreground="{StaticResource TextSecondaryBrush}"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                <TextBlock x:Name="FooterStatsText" Grid.Column="1" FontSize="11.5"
+                <TextBlock x:Name="FooterStatsText" Grid.Column="1" FontSize="12"
                            Foreground="{StaticResource TextSecondaryBrush}"
                            VerticalAlignment="Center" />
             </Grid>

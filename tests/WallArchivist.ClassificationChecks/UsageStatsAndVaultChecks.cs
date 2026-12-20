@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using WallArchivist.Classification;
 using WallArchivist.Services;
+using WallArchivist.Views;
 
 namespace WallArchivist.ClassificationChecks;
 
@@ -23,6 +24,7 @@ internal static class UsageStatsAndVaultChecks
             TestLayer1RollingRetentionRecoverableAndLayer3Mirror(root.FullName, check);
             TestAppearanceBackupSettingsNormalization(root.FullName, check);
             TestWin32SystemHooksLifecycleSmoke(root.FullName, check);
+            TestFormattersAndLocalization(root.FullName, check);
         }
         finally
         {
@@ -719,5 +721,36 @@ internal static class UsageStatsAndVaultChecks
         string mergedCfg = File.ReadAllText(Path.Combine(cfgA, "wallpaper-config.json"));
         check(mergedCfg.Contains("\"Fast\"", StringComparison.Ordinal) && mergedCfg.Contains("\"speed\": 2", StringComparison.Ordinal),
             "Merge updates newer PascalCase wallpaper-config.json presets and unions distinct presets");
+    }
+
+    private static void TestFormattersAndLocalization(string root, Action<bool, string> check)
+    {
+        // Pure ZH/EN leaderboard formatter checks (singular vs plural)
+        check(UsageStatsFormatters.FormatLeaderboardStatsLine(22, 22, 1, english: false) == "亮屏 22秒 · 显示 22秒 · 切换 1 次",
+            "Leaderboard stats line formats cleanly in zh-CN");
+        check(UsageStatsFormatters.FormatLeaderboardStatsLine(22, 22, 1, english: true) == "Active 22s · Total 22s · 1 switch",
+            "Leaderboard stats line uses singular '1 switch' in en-US");
+        check(UsageStatsFormatters.FormatLeaderboardStatsLine(22, 22, 2, english: true) == "Active 22s · Total 22s · 2 switches"
+            && UsageStatsFormatters.FormatLeaderboardStatsLine(0, 0, 0, english: true) == "Active 0s · Total 0s · 0 switches",
+            "Leaderboard stats line uses plural 'switches' for 0 and >=2 in en-US");
+
+        // Verify UiText.json disambiguates Application wallpaper type vs Apply action verb
+        check(UsageStatsFormatters.FormatWallpaperType("application") == "应用程序",
+            "Application wallpaper type uses 应用程序 key instead of action verb 应用");
+        using var stream = typeof(UiText).Assembly.GetManifestResourceStream("WallArchivist.UiText.json");
+        check(stream is not null, "Embedded UiText.json resource is present");
+        using var doc = JsonDocument.Parse(stream!);
+        var en = doc.RootElement.GetProperty("English");
+        check(en.GetProperty("应用程序").GetString() == "Application"
+            && en.GetProperty("应用").GetString() == "Apply",
+            "UiText.json translates 应用程序 -> Application while preserving 应用 -> Apply");
+        check(en.GetProperty("换一批").GetString() == "Draw"
+            && en.GetProperty("换掉未锁定 ({0})").GetString() == "Redraw ({0})"
+            && en.GetProperty("总览与排行").GetString() == "Overview"
+            && en.GetProperty("壁纸显示总时长").GetString() == "Wallpaper duration"
+            && en.GetProperty("使用哔哩哔哩 App 扫码登录").GetString() == "Sign in with the Bilibili app"
+            && en.GetProperty("等待扫码").GetString() == "Waiting for scan"
+            && en.GetProperty("确认执行").GetString() == "Confirm actions",
+            "UiText.json carries all refined v1.0.0 secondary tool English labels");
     }
 }

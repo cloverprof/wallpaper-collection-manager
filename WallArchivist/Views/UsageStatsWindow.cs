@@ -99,7 +99,7 @@ internal sealed partial class UsageStatsWindow : Window
     private SolidColorBrush _borderBrush = new(Color.FromArgb(52, 255, 255, 255));
     private SolidColorBrush _borderStrongBrush = new(Color.FromArgb(110, 122, 162, 247));
     private SolidColorBrush _textPrimaryBrush = new(Color.FromArgb(255, 240, 244, 255));
-    private SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(190, 196, 208, 232));
+    private SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(225, 200, 212, 232));
     private SolidColorBrush _accentBrush = new(Color.FromArgb(255, 122, 162, 247));
     private SolidColorBrush _accentSoftBrush = new(Color.FromArgb(52, 122, 162, 247));
     private SolidColorBrush _successBrush = new(Color.FromArgb(255, 74, 222, 128));
@@ -149,8 +149,8 @@ internal sealed partial class UsageStatsWindow : Window
         // Custom title bar drag region
         _titleDragRegion = new Grid
         {
-            Height = 46,
-            Padding = new Thickness(18, 0, 146, 0),
+            Height = 44,
+            Padding = new Thickness(20, 0, 146, 0),
             ColumnSpacing = 10
         };
         _titleDragRegion.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -162,7 +162,7 @@ internal sealed partial class UsageStatsWindow : Window
         var headerIcon = new FontIcon
         {
             Glyph = "\uE9D9",
-            FontSize = 16,
+            FontSize = 15,
             VerticalAlignment = VerticalAlignment.Center
         };
         _titleDragRegion.Children.Add(headerIcon);
@@ -170,7 +170,7 @@ internal sealed partial class UsageStatsWindow : Window
         _titleText = new TextBlock
         {
             Text = UiText.Get("使用统计与备份"),
-            FontSize = 14.5,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -185,7 +185,7 @@ internal sealed partial class UsageStatsWindow : Window
         };
         _livePillText = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = FontWeights.Medium,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -238,7 +238,7 @@ internal sealed partial class UsageStatsWindow : Window
         {
             Orientation = Orientation.Horizontal,
             Spacing = 6,
-            Margin = new Thickness(18, 2, 18, 10)
+            Margin = new Thickness(20, 2, 20, 10)
         };
         AddTabButton(UsageStatsTab.Overview, "\uE9D9", UiText.Get("总览与排行"));
         AddTabButton(UsageStatsTab.Facets, "\uE8EC", UiText.Get("作品与角色"));
@@ -258,7 +258,7 @@ internal sealed partial class UsageStatsWindow : Window
         _contentHost = new StackPanel
         {
             Spacing = 14,
-            Padding = new Thickness(18, 14, 18, 20)
+            Padding = new Thickness(20, 14, 20, 20)
         };
         _contentScroll = new ScrollViewer
         {
@@ -272,13 +272,13 @@ internal sealed partial class UsageStatsWindow : Window
         // Footer status bar
         _statusText = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
         _statusBar = new Border
         {
-            Padding = new Thickness(18, 8, 18, 8),
+            Padding = new Thickness(20, 8, 20, 8),
             BorderThickness = new Thickness(0, 1, 0, 0),
             Child = _statusText
         };
@@ -294,6 +294,7 @@ internal sealed partial class UsageStatsWindow : Window
         _headerIcon = headerIcon;
 
         ApplyTheme(ThemeService.Active);
+        _root.SizeChanged += OnRootSizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
         Closed += OnWindowClosed;
 
@@ -333,8 +334,9 @@ internal sealed partial class UsageStatsWindow : Window
     {
         var btn = new Button
         {
-            CornerRadius = new CornerRadius(999),
-            Padding = new Thickness(12, 6, 12, 6),
+            Height = 32,
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 0, 12, 0),
             BorderThickness = new Thickness(1),
             Content = new StackPanel
             {
@@ -395,7 +397,7 @@ internal sealed partial class UsageStatsWindow : Window
             _borderBrush.Color = Color.FromArgb(34, 15, 23, 42);
             _borderStrongBrush.Color = Color.FromArgb(135, accent.R, accent.G, accent.B);
             _textPrimaryBrush.Color = Color.FromArgb(255, 22, 28, 42);
-            _textSecondaryBrush.Color = Color.FromArgb(182, 64, 76, 98);
+            _textSecondaryBrush.Color = Color.FromArgb(215, 64, 76, 98);
             _accentBrush.Color = Color.FromArgb(255, accent.R, accent.G, accent.B);
             _accentSoftBrush.Color = Color.FromArgb(34, accent.R, accent.G, accent.B);
             _successBrush.Color = Color.FromArgb(255, 21, 128, 61);
@@ -414,7 +416,7 @@ internal sealed partial class UsageStatsWindow : Window
             _borderBrush.Color = Color.FromArgb(46, 255, 255, 255);
             _borderStrongBrush.Color = Color.FromArgb(140, accent.R, accent.G, accent.B);
             _textPrimaryBrush.Color = Color.FromArgb(255, 241, 245, 255);
-            _textSecondaryBrush.Color = Color.FromArgb(190, 184, 196, 222);
+            _textSecondaryBrush.Color = Color.FromArgb(225, 200, 212, 232);
             _accentBrush.Color = Color.FromArgb(255, accent.R, accent.G, accent.B);
             _accentSoftBrush.Color = Color.FromArgb(48, accent.R, accent.G, accent.B);
             _successBrush.Color = Color.FromArgb(255, 74, 222, 128);
@@ -505,6 +507,9 @@ internal sealed partial class UsageStatsWindow : Window
 
         CancelDecodes();
         ClearTrackedImages();
+        _kpiGrid = null;
+        _kpiCards = null;
+        _kpiTwoByTwo = null;
         _contentHost.Children.Clear();
 
         switch (_activeTab)
@@ -802,11 +807,15 @@ internal sealed partial class UsageStatsWindow : Window
         if (_isClosed) return;
         _isClosed = true;
         _liveRefreshTimer.Stop();
+        _root.SizeChanged -= OnRootSizeChanged;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         if (_options.UsageTracker is not null)
             _options.UsageTracker.Changed -= OnTrackerChanged;
         CancelDecodes();
         ClearTrackedImages();
+        _kpiGrid = null;
+        _kpiCards = null;
+        _kpiTwoByTwo = null;
         _contentHost.Children.Clear();
     }
 }

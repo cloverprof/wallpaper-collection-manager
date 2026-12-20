@@ -39,7 +39,7 @@ internal static class BilibiliCompareUiChecks
         check(BilibiliCompareViewModel.LocalizeWallpaperType("scene") == "场景", "scene localizes to 场景");
         check(BilibiliCompareViewModel.LocalizeWallpaperType("Video") == "视频", "Video localizes to 视频");
         check(BilibiliCompareViewModel.LocalizeWallpaperType("WEB") == "网页", "WEB localizes to 网页");
-        check(BilibiliCompareViewModel.LocalizeWallpaperType("application") == "应用", "application localizes to 应用");
+        check(BilibiliCompareViewModel.LocalizeWallpaperType("application") == "应用程序", "application localizes to 应用程序");
         check(BilibiliCompareViewModel.LocalizeWallpaperType("preset") == "预设", "preset localizes to 预设");
         check(BilibiliCompareViewModel.LocalizeWallpaperType(null) == "—", "null type renders em dash");
         check(BilibiliCompareViewModel.LocalizeWallpaperType("unknown_type") == "—", "unknown type renders em dash");
