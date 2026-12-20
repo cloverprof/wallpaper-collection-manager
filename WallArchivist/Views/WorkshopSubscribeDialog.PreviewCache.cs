@@ -22,6 +22,20 @@ internal sealed partial class WorkshopSubscribeDialog
             BackingStream = backingStream;
         }
 
+        public void StopAndDispose()
+        {
+            if (IsAnimatedGif)
+            {
+                try
+                {
+                    Bitmap.AutoPlay = false;
+                    Bitmap.Stop();
+                }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+            }
+            Dispose();
+        }
+
         public void Dispose()
         {
             if (BackingStream is null) return;
@@ -37,9 +51,89 @@ internal sealed partial class WorkshopSubscribeDialog
     private const int MaxPreviewCacheCount = 80;
     private readonly Dictionary<ulong, CachedPreviewEntry> _previewCache = new();
     private readonly Dictionary<ulong, Task<CachedPreviewEntry?>> _inflightPreviews = new();
+    private readonly Dictionary<ulong, List<WeakReference<Image>>> _boundPreviewImages = new();
     private readonly HashSet<ulong> _animatedPreviewIds = new();
     private readonly Queue<ulong> _previewCacheOrder = new();
     private readonly SemaphoreSlim _previewGate = new(6);
+    private bool _previewGateDisposed;
+
+    private void AttachCachedBitmap(ulong itemId, Image target, BitmapImage bitmap)
+    {
+        if (_dialogClosed) return;
+        target.Source = bitmap;
+        if (!_boundPreviewImages.TryGetValue(itemId, out var list))
+        {
+            list = new List<WeakReference<Image>>(2);
+            _boundPreviewImages[itemId] = list;
+        }
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            if (!list[i].TryGetTarget(out var existing) || ReferenceEquals(existing, target))
+                list.RemoveAt(i);
+        }
+        list.Add(new WeakReference<Image>(target));
+    }
+
+    private bool IsPreviewLiveBound(ulong itemId, BitmapImage bitmap)
+    {
+        if (!_boundPreviewImages.TryGetValue(itemId, out var list)) return false;
+        bool live = false;
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            if (!list[i].TryGetTarget(out var img))
+            {
+                list.RemoveAt(i);
+                continue;
+            }
+            if (ReferenceEquals(img.Source, bitmap))
+                live = true;
+            else
+                list.RemoveAt(i);
+        }
+        if (list.Count == 0) _boundPreviewImages.Remove(itemId);
+        return live;
+    }
+
+    private void DetachAllBoundPreviewImages()
+    {
+        foreach (var entry in _previewCache.Values)
+        {
+            if (!entry.IsAnimatedGif) continue;
+            try
+            {
+                entry.Bitmap.AutoPlay = false;
+                entry.Bitmap.Stop();
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        }
+
+        foreach (var list in _boundPreviewImages.Values)
+        {
+            foreach (var weak in list)
+            {
+                if (weak.TryGetTarget(out var img))
+                {
+                    try { img.Source = null; }
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+                }
+            }
+        }
+        _boundPreviewImages.Clear();
+
+        foreach (var binding in _cardBindings.Values)
+        {
+            try { binding.Cover.Source = null; }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        }
+    }
+
+    private void DisposePreviewGate()
+    {
+        if (_previewGateDisposed) return;
+        _previewGateDisposed = true;
+        try { _previewGate.Dispose(); }
+        catch (ObjectDisposedException) { }
+    }
 
     private bool TryGetCachedBitmap(ulong itemId, out BitmapImage bitmap)
     {
@@ -69,13 +163,13 @@ internal sealed partial class WorkshopSubscribeDialog
             if (TryGetCachedBitmap(item.Id, out var existing))
             {
                 if (!_dialogClosed && !ct.IsCancellationRequested && !targetDetached)
-                    target.Source = existing;
+                    AttachCachedBitmap(item.Id, target, existing);
                 return;
             }
 
             if (!_inflightPreviews.TryGetValue(item.Id, out var task))
             {
-                task = DecodeAndCachePreviewAsync(item, decodeHeight, preloadedBytes);
+                task = DecodeAndCachePreviewAsync(item, decodeHeight, preloadedBytes, ct);
                 _inflightPreviews[item.Id] = task;
             }
 
@@ -91,7 +185,7 @@ internal sealed partial class WorkshopSubscribeDialog
             }
 
             if (entry is null || _dialogClosed || ct.IsCancellationRequested || targetDetached) return;
-            target.Source = entry.Bitmap;
+            AttachCachedBitmap(item.Id, target, entry.Bitmap);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -107,9 +201,10 @@ internal sealed partial class WorkshopSubscribeDialog
     private async Task<CachedPreviewEntry?> DecodeAndCachePreviewAsync(
         WorkshopRemoteItem item,
         int decodeHeight,
-        byte[]? preloadedBytes)
+        byte[]? preloadedBytes,
+        CancellationToken ct)
     {
-        if (_dialogClosed) return null;
+        if (_dialogClosed || ct.IsCancellationRequested) return null;
         if (_previewCache.TryGetValue(item.Id, out var existing)) return existing;
 
         byte[]? data = preloadedBytes is { Length: > 0 } ? preloadedBytes : null;
@@ -118,19 +213,34 @@ internal sealed partial class WorkshopSubscribeDialog
             string url = WorkshopSubscriptions.BuildResizedPreviewUrl(item.PreviewUrl, 320, 200);
             if (string.IsNullOrEmpty(url)) return null;
 
-            await _previewGate.WaitAsync();
+            bool acquired = false;
             try
             {
-                if (_dialogClosed) return null;
-                data = await DownloadPreviewBytesAsync(url, CancellationToken.None);
+                if (_previewGateDisposed) return null;
+                await _previewGate.WaitAsync(ct);
+                acquired = true;
+                if (_dialogClosed || ct.IsCancellationRequested) return null;
+                data = await DownloadPreviewBytesAsync(url, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
+            catch (ObjectDisposedException)
+            {
+                return null;
             }
             finally
             {
-                _previewGate.Release();
+                if (acquired)
+                {
+                    try { _previewGate.Release(); }
+                    catch (ObjectDisposedException) { }
+                }
             }
         }
 
-        if (_dialogClosed || data is null || data.Length == 0) return null;
+        if (_dialogClosed || ct.IsCancellationRequested || data is null || data.Length == 0) return null;
 
         bool isGif = IsGifBytes(data);
         if (isGif) _animatedPreviewIds.Add(item.Id);
@@ -162,23 +272,44 @@ internal sealed partial class WorkshopSubscribeDialog
                 await bitmap.SetSourceAsync(ras);
             }
 
-            if (_dialogClosed)
+            if (_dialogClosed || ct.IsCancellationRequested)
             {
+                if (isGif)
+                {
+                    try { bitmap.AutoPlay = false; bitmap.Stop(); }
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+                }
                 retainedStream?.Dispose();
                 return null;
             }
 
             if (_previewCache.TryGetValue(item.Id, out var raced))
             {
+                if (isGif)
+                {
+                    try { bitmap.AutoPlay = false; bitmap.Stop(); }
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+                }
                 retainedStream?.Dispose();
                 return raced;
             }
 
-            while (_previewCache.Count >= MaxPreviewCacheCount && _previewCacheOrder.TryDequeue(out ulong evictedId))
+            int scanLimit = _previewCacheOrder.Count;
+            int scanned = 0;
+            while (_previewCache.Count >= MaxPreviewCacheCount && scanned < scanLimit && _previewCacheOrder.TryDequeue(out ulong evictedId))
             {
-                if (_previewCache.Remove(evictedId, out var evicted))
-                    evicted.Dispose();
+                scanned++;
+                if (!_previewCache.TryGetValue(evictedId, out var evicted))
+                    continue;
+                if (evicted.IsAnimatedGif && IsPreviewLiveBound(evictedId, evicted.Bitmap))
+                {
+                    _previewCacheOrder.Enqueue(evictedId);
+                    continue;
+                }
+                _previewCache.Remove(evictedId);
+                evicted.StopAndDispose();
                 _animatedPreviewIds.Remove(evictedId);
+                _boundPreviewImages.Remove(evictedId);
             }
 
             var entry = new CachedPreviewEntry(retainedStream)
@@ -224,8 +355,9 @@ internal sealed partial class WorkshopSubscribeDialog
     {
         _inflightPreviews.Clear();
         foreach (var entry in _previewCache.Values)
-            entry.Dispose();
+            entry.StopAndDispose();
         _previewCache.Clear();
+        _boundPreviewImages.Clear();
         _animatedPreviewIds.Clear();
         _previewCacheOrder.Clear();
     }

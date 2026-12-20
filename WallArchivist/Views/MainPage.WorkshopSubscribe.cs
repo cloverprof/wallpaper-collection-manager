@@ -11,29 +11,38 @@ public sealed partial class MainPage
         bool openShareImport = false;
         try
         {
-            var wallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
-            var dialog = new WorkshopSubscribeDialog(ViewModel, wallpaperService, root, () =>
+            WorkshopSubscribeDialog? dialog = null;
+            try
             {
-                DispatcherQueue.TryEnqueue(() => UpdateUI());
-            });
-            await dialog.ShowAsync();
-            openShareImport = dialog.RequestedSharePackImport;
-            if (dialog.HasUnrefreshedDownloads && !ViewModel.IsLoading)
-            {
-                try { await ViewModel.CheckNewSubscriptionsAsync(); }
-                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Post-dialog refresh skipped: {ex.Message}"); }
-                UpdateUI();
+                var wallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
+                dialog = new WorkshopSubscribeDialog(ViewModel, wallpaperService, root, () =>
+                {
+                    DispatcherQueue.TryEnqueue(() => UpdateUI());
+                });
+                await dialog.ShowAsync();
+                openShareImport = dialog.RequestedSharePackImport;
+                if (dialog.HasUnrefreshedDownloads && !ViewModel.IsLoading)
+                {
+                    try { await ViewModel.CheckNewSubscriptionsAsync(); }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Post-dialog refresh skipped: {ex.Message}"); }
+                    UpdateUI();
+                }
+                else if (dialog.LibraryRefreshed)
+                {
+                    UpdateUI();
+                }
             }
-            else if (dialog.LibraryRefreshed)
+            finally
             {
-                UpdateUI();
+                dialog?.CleanupOnClose();
+                _editingClassification = false;
             }
+            if (openShareImport)
+                await OpenSharePackImportPickerAsync();
         }
-        finally
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _editingClassification = false;
+            System.Diagnostics.Debug.WriteLine($"Workshop subscribe dialog failed: {ex}");
         }
-        if (openShareImport)
-            await OpenSharePackImportPickerAsync();
     }
 }

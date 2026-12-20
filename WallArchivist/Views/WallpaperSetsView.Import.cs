@@ -150,7 +150,15 @@ public sealed partial class WallpaperSetsView
             _busy = false;
             SetImportButtonsEnabled(true);
             ImportIntoSetButton.Content = UiText.Format($"导入 {source.Wallpapers.Length:N0} 张");
-            RefreshLibrary();
+            if (_pendingReloadFromDisk)
+            {
+                _pendingReloadFromDisk = false;
+                ReloadFromDisk();
+            }
+            else
+            {
+                RefreshLibrary();
+            }
         }
     }
 

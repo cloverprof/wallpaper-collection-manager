@@ -96,6 +96,13 @@ internal static class WorkshopDiscoveryChecks
             grouped, ["q1", "q2"], capFilter, _ => false, out var chosenForUi);
         check(perQueryPick.EligibleIds.SequenceEqual([1004UL]) && perQueryPick.FilteredOutCount == 1 && chosenForUi.Count == 2,
             "SelectCompliantFirstPerQuery picks first compliant fallback within query and counts skipped query");
+
+        // 7. IsAppCollection: requires consumerApp == 431960 (Wallpaper Engine) before expanding Steam Workshop collections
+        check(WorkshopSubscriptions.IsAppCollection(431960u, 2, 5)
+            && !WorkshopSubscriptions.IsAppCollection(730u, 2, 5)
+            && !WorkshopSubscriptions.IsAppCollection(431960u, 0, 5)
+            && !WorkshopSubscriptions.IsAppCollection(431960u, 2, 0),
+            "IsAppCollection only expands non-empty collections belonging to Wallpaper Engine (AppId 431960)");
     }
 
     private static WorkshopRemoteItem MakeRemoteItem(ulong id, string type, long bytes, bool subscribed) =>
