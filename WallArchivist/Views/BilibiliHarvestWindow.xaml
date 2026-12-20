@@ -27,13 +27,21 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Compact 36 DIP Custom Title Bar (drag region; keep interactive controls outside) -->
-        <Grid x:Name="TitleBarArea" Grid.Row="0" Height="36" Padding="16,0,144,0" Background="Transparent">
-            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE714;" FontSize="14" Foreground="{StaticResource PrimaryBrush}" />
-                <TextBlock x:Name="WindowTitleText" FontSize="13.5" FontWeight="SemiBold"
-                           VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
-            </StackPanel>
+        <!-- Row 0: Compact 36 DIP Custom Title Bar (TitleBarArea = drag region; TitleBarTourHost outside drag region) -->
+        <Grid Grid.Row="0" Height="36" Background="Transparent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="144" />
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="TitleBarArea" Grid.Column="0" Padding="16,0,8,0" Background="Transparent">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE714;" FontSize="14" Foreground="{StaticResource PrimaryBrush}" />
+                    <TextBlock x:Name="WindowTitleText" FontSize="13.5" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
+                </StackPanel>
+            </Grid>
+            <Grid x:Name="TitleBarTourHost" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0" />
         </Grid>
 
         <!-- Row 1: Collapsible 40 DIP Source Summary / Live Progress Bar + Expandable Setup Controls -->

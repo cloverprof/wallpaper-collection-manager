@@ -224,14 +224,16 @@ internal static class BilibiliCompareViewModel
         if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
             return BilibiliCardTemplateKind.Ignored;
 
+        if (item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly)
+            return BilibiliCardTemplateKind.SourceOnly;
+
         if (GetResolvedDirectCandidateIds(item).Count >= 2)
             return BilibiliCardTemplateKind.Compilation;
 
         if (item.Candidates.Count == 0)
             return BilibiliCardTemplateKind.SourceOnly;
 
-        if (item.Bucket is BilibiliHarvestBucket.SuspectedFakeCloudOnly
-            or BilibiliHarvestBucket.Unmatched
+        if (item.Bucket is BilibiliHarvestBucket.Unmatched
             or BilibiliHarvestBucket.SuspectedCompilation)
         {
             return BilibiliCardTemplateKind.SourceOnly;
@@ -242,7 +244,7 @@ internal static class BilibiliCompareViewModel
 
     public static IReadOnlyList<ulong> GetResolvedDirectCandidateIds(BilibiliHarvestItem item)
     {
-        var directIds = item.DirectIds.AllIds;
+        var directIds = item.DirectIds.ExplicitIds;
         if (directIds.Length < 2 || item.Candidates.Count < 2)
             return [];
 

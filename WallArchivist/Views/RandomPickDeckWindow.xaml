@@ -36,20 +36,28 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Custom Title Bar (drag region) -->
-        <Grid x:Name="TitleBarArea" Grid.Row="0" Height="44" Padding="20,0,150,0" Background="Transparent">
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE8A9;" FontSize="15" Foreground="{StaticResource PrimaryBrush}" />
-                <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
-                           VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
-                <Border x:Name="ScopeBadge" Padding="8,2" CornerRadius="10"
-                        Background="{StaticResource SelectionBrush}"
-                        BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
-                        VerticalAlignment="Center">
-                    <TextBlock x:Name="ScopeBadgeText" FontSize="12" FontWeight="SemiBold"
-                               Foreground="{StaticResource PrimaryBrush}" />
-                </Border>
-            </StackPanel>
+        <!-- Custom Title Bar (TitleBarArea = drag region; TitleBarTourHost outside drag region) -->
+        <Grid Grid.Row="0" Height="44" Background="Transparent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="150" />
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="TitleBarArea" Grid.Column="0" Padding="20,0,8,0" Background="Transparent">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE8A9;" FontSize="15" Foreground="{StaticResource PrimaryBrush}" />
+                    <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
+                    <Border x:Name="ScopeBadge" Padding="8,2" CornerRadius="10"
+                            Background="{StaticResource SelectionBrush}"
+                            BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                            VerticalAlignment="Center">
+                        <TextBlock x:Name="ScopeBadgeText" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource PrimaryBrush}" />
+                    </Border>
+                </StackPanel>
+            </Grid>
+            <Grid x:Name="TitleBarTourHost" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0" />
         </Grid>
 
         <!-- Top Control Strip -->
@@ -197,7 +205,8 @@
             </ScrollViewer>
 
             <!-- Quick 1v1 PK Arena -->
-            <Grid x:Name="PkArenaPanel" Visibility="Collapsed" Padding="0,4,0,10">
+            <Grid x:Name="PkArenaPanel" Visibility="Collapsed" Padding="0,4,0,10"
+                  SizeChanged="PkArenaPanel_SizeChanged">
                 <!-- Active Match Stage -->
                 <Grid x:Name="PkMatchStage" RowSpacing="14">
                     <Grid.RowDefinitions>
@@ -253,7 +262,8 @@
 
                 <!-- Champion / Winner Stage -->
                 <Grid x:Name="PkWinnerStage" Visibility="Collapsed" HorizontalAlignment="Center"
-                      VerticalAlignment="Center" MaxWidth="760" RowSpacing="12">
+                      VerticalAlignment="Center" MaxWidth="760" RowSpacing="12"
+                      SizeChanged="PkArenaPanel_SizeChanged">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />

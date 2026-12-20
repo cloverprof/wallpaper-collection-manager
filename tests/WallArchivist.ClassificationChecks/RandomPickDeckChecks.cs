@@ -22,6 +22,7 @@ internal static class RandomPickDeckChecks
         CheckQuickPkSmallPoolsAndSkipReset(check);
         CheckCustomPoolBuilderFiltering(check);
         CheckPruneSlotsOutsidePool(check);
+        CheckQuickPkPoolConsistencyAndClear(check);
     }
 
     private static List<WallpaperInfo> MakePool(int count, string prefix = "C:\\Workshop\\Item")
@@ -507,5 +508,21 @@ internal static class RandomPickDeckChecks
               && after.Any(s => s.IsPinned && s.Wallpaper.ProjectJsonPath == keptPin.ProjectJsonPath)
               && after.All(s => s.Wallpaper.ProjectJsonPath != droppedPin.ProjectJsonPath),
             "Rerolling after pool switch keeps matching pinned card and excludes dropped card");
+    }
+
+    private static void CheckQuickPkPoolConsistencyAndClear(Action<bool, string> check)
+    {
+        var poolA = MakePool(8, "C:\\Pool\\PkA");
+        var poolB = MakePool(8, "C:\\Pool\\PkB");
+        var pk = new QuickPkSession(new RandomPickDeckService());
+
+        check(!pk.IsConsistentWithPool(poolA), "Empty PK session is not consistent with a pool");
+        pk.Start(poolA, nextDouble: SeededRng(911));
+        check(pk.IsConsistentWithPool(poolA), "Active PK bracket is consistent with its source pool");
+        check(!pk.IsConsistentWithPool(poolB), "P1-23: Active PK bracket detects stale contenders when pool changes");
+
+        pk.Clear();
+        check(pk.IsEmpty && pk.BracketSize == 0 && pk.CurrentLeft is null && pk.Winner is null,
+            "P1-23: QuickPkSession.Clear resets bracket cleanly on empty pool");
     }
 }

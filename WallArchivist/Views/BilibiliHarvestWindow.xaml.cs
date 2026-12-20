@@ -3,7 +3,9 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Text.Json;
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -85,10 +87,13 @@ public sealed partial class BilibiliHarvestWindow : Window
     private string _latestProgressMessage = "";
 
     private string? _activeQrKey;
+    private int _qrRequestEpoch;
     private DispatcherTimer? _qrPollTimer;
     private CancellationTokenSource? _qrCts;
     private CancellationTokenSource? _scanCts;
     private readonly CancellationTokenSource _windowCts = new();
+    private InteractiveTourController? _tourController;
+    private TourEntryChrome? _tourChrome;
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
     private readonly SolidColorBrush _whiteBrush = new(Colors.White);
     private SystemBackdrop? _backdrop;
@@ -117,6 +122,8 @@ public sealed partial class BilibiliHarvestWindow : Window
     private int _liveProgressQueued;
     private bool _isScanning;
     private bool _isExecuting;
+    private bool _isDialogOpen;
+    private bool _disposeDeferredUntilExecutionEnds;
     private bool _isClosed;
     private bool _suppressFilterEvents;
 
@@ -136,6 +143,7 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         InitializeComponent();
         ConfigureWindowChrome();
+        InitializeInteractiveTour();
         InitializeFilterPresets();
         InitializeCardsRepeater();
         CreateTabs();
@@ -150,7 +158,9 @@ public sealed partial class BilibiliHarvestWindow : Window
         UpdateFooterSummary();
 
         BatchActionsFlyout.Opening += OnBatchActionsFlyoutOpening;
+        Root.Loaded += Root_Loaded;
         Root.SizeChanged += Root_SizeChanged;
+        TitleBarTourHost.SizeChanged += TitleBarTourHost_SizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
         Closed += Window_Closed;
 
@@ -190,9 +200,107 @@ public sealed partial class BilibiliHarvestWindow : Window
         _currentCoverSize = BilibiliCompareViewModel.ResolveCoverSize(1180);
     }
 
+    private void InitializeInteractiveTour()
+    {
+        _tourController = new InteractiveTourController(
+            Root,
+            tourId: "bilibili-import",
+            profileDirectory: LocalDataPaths.ProfileDirectory,
+            options: new InteractiveTourOptions(CaptionTopClearance: 36.0));
+        _tourChrome = TourChromeHelper.CreateEntry(
+            tourId: "bilibili-import",
+            profileDirectory: LocalDataPaths.ProfileDirectory,
+            startTourAction: StartInteractiveTour,
+            interactionDismissScope: Root,
+            compact: false);
+        _tourChrome.HintPill.SizeChanged += TitleBarTourHost_SizeChanged;
+        TitleBarTourHost.Children.Add(_tourChrome.Root);
+    }
+
+    private void Root_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed) return;
+        UpdateTitleBarPassthroughRects();
+        _tourChrome?.ScheduleFirstVisitHintIfUnseen();
+    }
+
+    private void TitleBarTourHost_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        UpdateTitleBarPassthroughRects();
+
+    private void UpdateTitleBarPassthroughRects()
+    {
+        if (_isClosed || _tourChrome is null || !Root.IsLoaded || Root.XamlRoot is null)
+            return;
+        try
+        {
+            var nonClient = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+            var rects = TourChromeHelper.ComputePassthroughRects(
+                Root,
+                Root.XamlRoot.RasterizationScale,
+                _tourChrome.Root);
+            nonClient.SetRegionRects(NonClientRegionKind.Passthrough, rects);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException)
+        {
+            // Ignore transient window teardown or DPI transition errors
+        }
+    }
+
+    private void StartInteractiveTour()
+    {
+        if (_isClosed || _tourController is null) return;
+        _tourChrome?.DismissHint(markSeen: true);
+
+        var steps = new InteractiveTourStep[]
+        {
+            new(
+                Id: "bili-source",
+                Title: UiText.Get("选择扫描来源"),
+                Body: UiText.Get("扫码后勾选稍后再看或收藏夹，扫描只读不删。"),
+                ResolveTarget: () => ToggleSourcePanelButton),
+            new(
+                Id: "bili-scan",
+                Title: UiText.Get("开始扫描匹配"),
+                Body: UiText.Get("自动识别壁纸视频并前往工坊比对封面。"),
+                ResolveTarget: ResolveScanTourTarget),
+            new(
+                Id: "bili-compare",
+                Title: UiText.Get("分桶核对结果"),
+                Body: UiText.Get("点击任意封面可双图放大对比，翻候选只切换预览。"),
+                ResolveTarget: () => TabBarBorder),
+            new(
+                Id: "bili-execute",
+                Title: UiText.Get("确认执行操作"),
+                Body: UiText.Get("核对勾选后点击这里，订阅壁纸并移出对应视频。"),
+                ResolveTarget: () => ExecuteActionsButton)
+        };
+
+        _tourController.Start(steps);
+    }
+
+    private FrameworkElement ResolveScanTourTarget()
+    {
+        if (SourceDetailPanel.Visibility == Visibility.Visible)
+        {
+            if (BuiltInModePanel.Visibility == Visibility.Visible)
+            {
+                if (LoggedInSourcePanel.Visibility == Visibility.Visible && StartScanButton.Visibility == Visibility.Visible)
+                    return StartScanButton;
+                if (QrLoginCard.Visibility == Visibility.Visible)
+                    return QrLoginCard;
+            }
+            if (AiBridgeModePanel.Visibility == Visibility.Visible && ImportAiClipboardButton.Visibility == Visibility.Visible)
+                return ImportAiClipboardButton;
+        }
+        if (CompactRescanButton.Visibility == Visibility.Visible)
+            return CompactRescanButton;
+        return TopSummaryBar;
+    }
+
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (_isClosed) return;
+        UpdateTitleBarPassthroughRects();
         var next = BilibiliCompareViewModel.ResolveCoverSize(e.NewSize.Width);
         if (Math.Abs(next.Width - _currentCoverSize.Width) < 0.5
             && Math.Abs(next.Height - _currentCoverSize.Height) < 0.5)
@@ -416,6 +524,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         }
 
         UpdateTitleBarCaptionColors();
+        _tourChrome?.UpdateTheme(_textPrimaryBrush.Color, _tabAccentLineBrush);
         UpdateModeVisuals();
         UpdateTabVisuals();
     }
@@ -717,7 +826,7 @@ public sealed partial class BilibiliHarvestWindow : Window
                 }
             }
             catch (OperationCanceledException) when (_windowCts.IsCancellationRequested || _isClosed) { return; }
-            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidOperationException or ObjectDisposedException)
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidOperationException or ObjectDisposedException or JsonException)
             {
                 System.Diagnostics.Debug.WriteLine($"Bilibili saved session validation skipped: {ex.GetType().Name}");
             }
@@ -729,8 +838,16 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private async void RefreshQrButton_Click(object sender, RoutedEventArgs e)
     {
-        UiSoundService.Shared.Play(UiSoundCue.Tap);
-        await RefreshQrCodeAsync();
+        try
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            await RefreshQrCodeAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed)
+                SetQrStatus(UiText.Format($"获取二维码失败：{ex.Message}"));
+        }
     }
 
     private async Task RefreshQrCodeAsync()
@@ -738,6 +855,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         if (_isClosed) return;
         StopQrPolling();
 
+        int qrEpoch = Interlocked.Increment(ref _qrRequestEpoch);
         _qrCts = new CancellationTokenSource();
         var ct = _qrCts.Token;
 
@@ -749,21 +867,21 @@ public sealed partial class BilibiliHarvestWindow : Window
         try
         {
             var result = await _apiClient.GenerateQrCodeAsync(ct);
-            if (_isClosed || ct.IsCancellationRequested) return;
+            if (_isClosed || ct.IsCancellationRequested || qrEpoch != _qrRequestEpoch) return;
 
             RenderQrBitmap(result.QrMatrix);
             SetQrStatus(UiText.Get("等待扫码"));
             StartQrPolling(result.QrcodeKey);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed) { }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed || qrEpoch != _qrRequestEpoch) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed)
+            if (!_isClosed && qrEpoch == _qrRequestEpoch)
                 SetQrStatus(UiText.Format($"获取二维码失败：{ex.Message}"));
         }
         finally
         {
-            if (!_isClosed)
+            if (!_isClosed && qrEpoch == _qrRequestEpoch)
             {
                 QrLoadingRing.IsActive = false;
                 QrLoadingRing.Visibility = Visibility.Collapsed;
@@ -845,11 +963,33 @@ public sealed partial class BilibiliHarvestWindow : Window
                     break;
                 case BilibiliQrPollState.Success:
                     StopQrPolling();
+                    Interlocked.Increment(ref _qrRequestEpoch);
                     QrCodeImage.Source = null;
                     UiSoundService.Shared.Play(UiSoundCue.Confirm);
-                    var info = await _apiClient.GetAccountInfoAsync(_windowCts.Token);
-                    if (!_isClosed)
-                        await OnLoginSucceededAsync(info);
+                    SetQrStatus(UiText.Get("正在验证已保存的 B 站登录态…"));
+                    try
+                    {
+                        var info = await _apiClient.GetAccountInfoAsync(_windowCts.Token);
+                        if (_isClosed) return;
+                        if (info.IsLoggedIn)
+                        {
+                            await OnLoginSucceededAsync(info);
+                        }
+                        else
+                        {
+                            SetQrStatus(UiText.Get("登录态验证失败，请点击「刷新二维码」重试。"));
+                            RefreshQrButton.IsEnabled = true;
+                        }
+                    }
+                    catch (OperationCanceledException) when (_windowCts.IsCancellationRequested || _isClosed) { }
+                    catch (Exception navEx) when (navEx is not OutOfMemoryException)
+                    {
+                        if (!_isClosed)
+                        {
+                            SetQrStatus(UiText.Format($"登录验证失败：{navEx.Message}"));
+                            RefreshQrButton.IsEnabled = true;
+                        }
+                    }
                     break;
                 default:
                     StopQrPolling();
@@ -858,9 +998,9 @@ public sealed partial class BilibiliHarvestWindow : Window
             }
         }
         catch (OperationCanceledException) when (pollCt.IsCancellationRequested || _windowCts.IsCancellationRequested || _isClosed) { }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed)
+            if (!_isClosed && _activeQrKey == key)
             {
                 SetQrStatus(UiText.Format($"轮询状态失败：{ex.Message}"));
                 _qrPollTimer?.Start();
@@ -875,6 +1015,8 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private async Task OnLoginSucceededAsync(BilibiliAccountInfo info)
     {
+        StopQrPolling();
+        Interlocked.Increment(ref _qrRequestEpoch);
         _account = info;
         QrLoginCard.Visibility = Visibility.Collapsed;
         LoggedInSourcePanel.Visibility = Visibility.Visible;
@@ -912,8 +1054,16 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private async void RefreshSourcesButton_Click(object sender, RoutedEventArgs e)
     {
-        UiSoundService.Shared.Play(UiSoundCue.Tap);
-        await LoadSourcesAsync();
+        try
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            await LoadSourcesAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed)
+                SourceSelectionHint.Text = UiText.Format($"读取收藏夹失败：{ex.Message}");
+        }
     }
 
     private async Task LoadSourcesAsync()
@@ -931,10 +1081,18 @@ public sealed partial class BilibiliHarvestWindow : Window
             SourceSelectionHint.Text = UiText.Get("选择要扫描的来源，扫描不会修改收藏内容。");
         }
         catch (OperationCanceledException) when (_windowCts.IsCancellationRequested || _isClosed) { }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!_isClosed)
+            {
+                if (_watchLaterCheck is null)
+                {
+                    _folders = [];
+                    BuildSourceChecklist();
+                }
+                UpdateSourceSummaryHeader();
                 SourceSelectionHint.Text = UiText.Format($"读取收藏夹失败：{ex.Message}");
+            }
         }
         finally
         {
@@ -1217,6 +1375,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         UpdateSourcePanelVisibility();
         UpdateSourceSummaryHeader();
         UpdateFooterSummary(_lastSummary);
+        RefreshRealizedRowSelections();
     }
 
     private void CancelScanButton_Click(object sender, RoutedEventArgs e)
@@ -1245,24 +1404,32 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private async void ExportPendingJsonButton_Click(object sender, RoutedEventArgs e)
     {
-        UiSoundService.Shared.Play(UiSoundCue.Tap);
-        var pending = _coordinator.GetPendingVideosForAiExport();
-        if (pending.Count == 0)
-            pending = _coordinator.Items.Select(i => i.Video).ToArray();
-
-        if (pending.Count == 0)
+        try
         {
-            _options.ShowToast(UiText.Get("暂无可导出视频"), UiText.Get("请先在「扫码导入」执行扫描。"));
-            return;
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            var pending = _coordinator.GetPendingVideosForAiExport();
+            if (pending.Count == 0)
+                pending = _coordinator.Items.Select(i => i.Video).ToArray();
+
+            if (pending.Count == 0)
+            {
+                _options.ShowToast(UiText.Get("暂无可导出视频"), UiText.Get("请先在「扫码导入」执行扫描。"));
+                return;
+            }
+
+            string json = BilibiliAiBridge.ExportPendingForAiJson(pending);
+            string? savedPath = await SaveJsonWithPickerAsync($"bilibili-pending-{DateTime.Now:yyyyMMdd-HHmm}.json", json);
+            if (savedPath is null || _isClosed) return;
+
+            string prompt = BilibiliAiBridge.GenerateAiAgentPrompt(savedPath);
+            CopyTextToClipboard(prompt);
+            _options.ShowToast(UiText.Get("已导出并复制提示词"), UiText.Format($"已保存 {pending.Count} 条视频清单，配套 AI 提示词已复制到剪贴板。"));
         }
-
-        string json = BilibiliAiBridge.ExportPendingForAiJson(pending);
-        string? savedPath = await SaveJsonWithPickerAsync($"bilibili-pending-{DateTime.Now:yyyyMMdd-HHmm}.json", json);
-        if (savedPath is null || _isClosed) return;
-
-        string prompt = BilibiliAiBridge.GenerateAiAgentPrompt(savedPath);
-        CopyTextToClipboard(prompt);
-        _options.ShowToast(UiText.Get("已导出并复制提示词"), UiText.Format($"已保存 {pending.Count} 条视频清单，配套 AI 提示词已复制到剪贴板。"));
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed)
+                _options.ShowToast(UiText.Get("导出失败"), ex.Message);
+        }
     }
 
     private async void ImportAiClipboardButton_Click(object sender, RoutedEventArgs e)
@@ -1278,9 +1445,10 @@ public sealed partial class BilibiliHarvestWindow : Window
                 return;
             }
             string raw = await data.GetTextAsync();
+            if (_isClosed || _isScanning || _isExecuting) return;
             await RunAiImportAsync(raw);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!_isClosed)
                 _options.ShowToast(UiText.Get("导入失败"), ex.Message);
@@ -1298,11 +1466,12 @@ public sealed partial class BilibiliHarvestWindow : Window
             picker.FileTypeFilter.Add(".json");
             picker.FileTypeFilter.Add(".txt");
             var file = await picker.PickSingleFileAsync();
-            if (file is null || _isClosed) return;
+            if (file is null || _isClosed || _isScanning || _isExecuting) return;
             string raw = await FileIO.ReadTextAsync(file, Windows.Storage.Streams.UnicodeEncoding.Utf8);
+            if (_isClosed || _isScanning || _isExecuting) return;
             await RunAiImportAsync(raw);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!_isClosed)
                 _options.ShowToast(UiText.Get("读取文件失败"), ex.Message);
@@ -1373,147 +1542,192 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private async void ExportReportButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_coordinator.Items.Count == 0) return;
-        UiSoundService.Shared.Play(UiSoundCue.Tap);
-        string report = _coordinator.ExportAnalysisReportJson(isDryRunOverride: true);
-        string? saved = await SaveJsonWithPickerAsync($"bilibili-dryrun-report-{DateTime.Now:yyyyMMdd-HHmm}.json", report);
-        if (saved is not null && !_isClosed)
-            _options.ShowToast(UiText.Get("已导出报告"), Path.GetFileName(saved));
+        try
+        {
+            if (_coordinator.Items.Count == 0) return;
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            string report = _coordinator.ExportAnalysisReportJson(isDryRunOverride: true);
+            string? saved = await SaveJsonWithPickerAsync($"bilibili-dryrun-report-{DateTime.Now:yyyyMMdd-HHmm}.json", report);
+            if (saved is not null && !_isClosed)
+                _options.ShowToast(UiText.Get("已导出报告"), Path.GetFileName(saved));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed)
+                _options.ShowToast(UiText.Get("导出失败"), ex.Message);
+        }
+    }
+
+    private async Task<ContentDialogResult?> TryShowDialogAsync(ContentDialog dialog)
+    {
+        if (_isClosed || _isDialogOpen || Root.XamlRoot is null)
+            return null;
+        _isDialogOpen = true;
+        try
+        {
+            dialog.XamlRoot = Root.XamlRoot;
+            return await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"BilibiliHarvestWindow dialog suppressed: {ex.GetType().Name}");
+            return null;
+        }
+        finally
+        {
+            _isDialogOpen = false;
+        }
     }
 
     private async void ExecuteActionsButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isScanning || _isExecuting || _coordinator.Items.Count == 0) return;
-        var summary = _coordinator.BuildSummary(isDryRunOverride: false);
-        if (summary.UniqueWorkshopIdsToSubscribe == 0 && summary.SelectedToCleanupVideoCount == 0)
-        {
-            _options.ShowToast(UiText.Get("没有待执行操作"), UiText.Get("请至少勾选一项要订阅的壁纸或要清理的视频。"));
-            return;
-        }
-
-        var snapshot = _coordinator.Items;
-        int wlCleanCount = snapshot.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && i.Video.SourceKind == BilibiliSourceKind.WatchLater);
-        int favCleanCount = snapshot.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && i.Video.SourceKind == BilibiliSourceKind.FavoriteFolder);
-        int fakeCleanCount = snapshot.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && i.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly);
-        int ownedCleanCount = snapshot.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && i.Bucket == BilibiliHarvestBucket.AlreadyOwned);
-        int cleanupWithoutSubscribeCount = snapshot.Count(i => i.ShouldCleanup && i.CanCleanOnBilibili && !i.ShouldSubscribe);
-        int keptCount = Math.Max(0, snapshot.Count - summary.SelectedToCleanupVideoCount);
-
-        var dialogBody = new StackPanel { Spacing = 8 };
-        dialogBody.Children.Add(new TextBlock
-        {
-            Text = UiText.Format($"将向 Steam 订阅 {summary.UniqueWorkshopIdsToSubscribe} 张不重复壁纸，并触发自动下载。"),
-            TextWrapping = TextWrapping.Wrap
-        });
-        dialogBody.Children.Add(new TextBlock
-        {
-            Text = UiText.Format($"成功后将从 B 站移出 {summary.SelectedToCleanupVideoCount} 条视频（稍后再看 {wlCleanCount} 条 · 收藏夹 {favCleanCount} 条）。"),
-            TextWrapping = TextWrapping.Wrap
-        });
-        if (cleanupWithoutSubscribeCount > 0)
-        {
-            dialogBody.Children.Add(new TextBlock
-            {
-                Text = UiText.Format($"注意：有 {cleanupWithoutSubscribeCount} 条仅勾选了移出、未勾选订阅，将直接移出。"),
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = _dotPendingBrush
-            });
-        }
-        if (fakeCleanCount > 0 || ownedCleanCount > 0)
-        {
-            dialogBody.Children.Add(new TextBlock
-            {
-                Text = UiText.Format($"其中包含：已拥有 {ownedCleanCount} 条，非工坊来源 {fakeCleanCount} 条。"),
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = _dotPendingBrush
-            });
-        }
-        dialogBody.Children.Add(new TextBlock
-        {
-            Text = UiText.Format($"其余 {keptCount} 条视频保持不变。已移出的视频记录在「历史」中。"),
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = 12,
-            Foreground = _textSecondaryBrush
-        });
-
-        var confirm = new ContentDialog
-        {
-            XamlRoot = Root.XamlRoot,
-            Title = UiText.Get("确认订阅并清理"),
-            Content = dialogBody,
-            PrimaryButtonText = UiText.Get("确认执行"),
-            CloseButtonText = UiText.Get("取消"),
-            DefaultButton = ContentDialogButton.Close
-        };
-
-        var answer = await confirm.ShowAsync();
-        if (answer != ContentDialogResult.Primary || _isClosed) return;
-
-        UiSoundService.Shared.Play(UiSoundCue.Tap);
-        _isExecuting = true;
-        ScanProgressBar.Visibility = Visibility.Visible;
-        ScanProgressBar.IsIndeterminate = true;
-        ProgressStatusText.Text = UiText.Get("正在订阅并清理所选视频…");
-        SetScanControlsEnabled(false);
-        ExecuteActionsButton.IsEnabled = false;
-        ExportReportButton.IsEnabled = false;
-        BatchActionsButton.IsEnabled = false;
-        CancelScanButton.Visibility = Visibility.Collapsed;
-
-        var progress = new Progress<string>(msg =>
-        {
-            if (!_isClosed) ProgressStatusText.Text = msg;
-        });
-
         try
         {
-            var execResult = await _coordinator.ExecuteConfirmedActionsAsync(
-                new BilibiliExecutionOptions(
-                    IsDryRun: false,
-                    AllowCleanupWatchLater: true,
-                    AllowCleanupFavorites: true,
-                    AllowCleanupSuspectedFakeCloudOnly: fakeCleanCount > 0,
-                    AllowCleanupAlreadyOwned: ownedCleanCount > 0,
-                    TriggerSteamDownload: true),
-                progress,
-                CancellationToken.None);
+            if (_isScanning || _isExecuting || _isDialogOpen || _coordinator.Items.Count == 0) return;
+            var summary = _coordinator.BuildSummary(isDryRunOverride: false);
+            if (summary.UniqueWorkshopIdsToSubscribe == 0 && summary.SelectedToCleanupVideoCount == 0)
+            {
+                _options.ShowToast(UiText.Get("没有待执行操作"), UiText.Get("请至少勾选一项要订阅的壁纸或要清理的视频。"));
+                return;
+            }
 
-            if (_isClosed) return;
-            UiSoundService.Shared.Play(UiSoundCue.Confirm);
+            var snapshot = _coordinator.Items;
+            int wlCleanCount = snapshot.Count(i => i.ShouldCleanup && !i.CleanedInSession && i.CanCleanOnBilibili && i.Video.SourceKind == BilibiliSourceKind.WatchLater);
+            int favCleanCount = snapshot.Count(i => i.ShouldCleanup && !i.CleanedInSession && i.CanCleanOnBilibili && i.Video.SourceKind == BilibiliSourceKind.FavoriteFolder);
+            int fakeCleanCount = snapshot.Count(i => i.ShouldCleanup && !i.CleanedInSession && i.CanCleanOnBilibili && i.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly);
+            int ownedCleanCount = snapshot.Count(i => i.ShouldCleanup && !i.CleanedInSession && i.CanCleanOnBilibili && i.Bucket == BilibiliHarvestBucket.AlreadyOwned);
+            int cleanupWithoutSubscribeCount = snapshot.Count(i => i.ShouldCleanup && !i.CleanedInSession && i.CanCleanOnBilibili && !i.ShouldSubscribe);
+            int keptCount = Math.Max(0, snapshot.Count - summary.SelectedToCleanupVideoCount);
 
-            int subCount = execResult.SubscribeResult.Succeeded.Count + execResult.SubscribeResult.DownloadTriggered.Count;
-            string resultMsg = UiText.Format($"订阅成功 {subCount} 张 · 移出稍后再看 {execResult.CleanedWatchLaterCount} 条 · 移出收藏夹 {execResult.CleanedFavoriteCount} 条");
-            if (execResult.CleanupFailedCount > 0)
-                resultMsg += " · " + UiText.Format($"移出失败 {execResult.CleanupFailedCount} 条");
-            _options.ShowToast(UiText.Get("执行完成"), resultMsg);
+            var dialogBody = new StackPanel { Spacing = 8 };
+            dialogBody.Children.Add(new TextBlock
+            {
+                Text = UiText.Format($"将向 Steam 订阅 {summary.UniqueWorkshopIdsToSubscribe} 张不重复壁纸，并触发自动下载。"),
+                TextWrapping = TextWrapping.Wrap
+            });
+            dialogBody.Children.Add(new TextBlock
+            {
+                Text = UiText.Format($"成功后将从 B 站移出 {summary.SelectedToCleanupVideoCount} 条视频（稍后再看 {wlCleanCount} 条 · 收藏夹 {favCleanCount} 条）。"),
+                TextWrapping = TextWrapping.Wrap
+            });
+            if (cleanupWithoutSubscribeCount > 0)
+            {
+                dialogBody.Children.Add(new TextBlock
+                {
+                    Text = UiText.Format($"注意：有 {cleanupWithoutSubscribeCount} 条仅勾选了移出、未勾选订阅，将直接移出。"),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = _dotPendingBrush
+                });
+            }
+            if (fakeCleanCount > 0 || ownedCleanCount > 0)
+            {
+                dialogBody.Children.Add(new TextBlock
+                {
+                    Text = UiText.Format($"其中包含：已拥有 {ownedCleanCount} 条，非工坊来源 {fakeCleanCount} 条。"),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = _dotPendingBrush
+                });
+            }
+            dialogBody.Children.Add(new TextBlock
+            {
+                Text = UiText.Format($"其余 {keptCount} 条视频保持不变。已移出的视频记录在「历史」中。"),
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12,
+                Foreground = _textSecondaryBrush
+            });
 
-            RefreshHistoryCountCache();
-            var updated = _coordinator.BuildSummary(isDryRunOverride: true);
-            _lastSummary = updated;
-            UpdateTabCounts(updated);
-            RenderActiveTab(rebindRealized: true);
-            UpdateFooterSummary(updated);
-            ProgressStatusText.Text = resultMsg;
+            var confirm = new ContentDialog
+            {
+                Title = UiText.Get("确认订阅并清理"),
+                Content = dialogBody,
+                PrimaryButtonText = UiText.Get("确认执行"),
+                CloseButtonText = UiText.Get("取消"),
+                DefaultButton = ContentDialogButton.Close
+            };
 
-            if (subCount > 0)
-                await _options.OnSubscribedRefreshAsync(CancellationToken.None);
+            var answer = await TryShowDialogAsync(confirm);
+            if (answer != ContentDialogResult.Primary || _isClosed || _isScanning || _isExecuting) return;
+
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            _isExecuting = true;
+            ScanProgressBar.Visibility = Visibility.Visible;
+            ScanProgressBar.IsIndeterminate = true;
+            ProgressStatusText.Text = UiText.Get("正在订阅并清理所选视频…");
+            SetScanControlsEnabled(false);
+            ExecuteActionsButton.IsEnabled = false;
+            ExportReportButton.IsEnabled = false;
+            BatchActionsButton.IsEnabled = false;
+            CancelScanButton.Visibility = Visibility.Collapsed;
+            RefreshRealizedRowSelections();
+
+            var progress = new Progress<string>(msg =>
+            {
+                if (!_isClosed) ProgressStatusText.Text = msg;
+            });
+
+            try
+            {
+                var execResult = await _coordinator.ExecuteConfirmedActionsAsync(
+                    new BilibiliExecutionOptions(
+                        IsDryRun: false,
+                        AllowCleanupWatchLater: true,
+                        AllowCleanupFavorites: true,
+                        AllowCleanupSuspectedFakeCloudOnly: fakeCleanCount > 0,
+                        AllowCleanupAlreadyOwned: ownedCleanCount > 0,
+                        TriggerSteamDownload: true),
+                    progress,
+                    _windowCts.Token);
+
+                if (_isClosed) return;
+                UiSoundService.Shared.Play(UiSoundCue.Confirm);
+
+                int subCount = execResult.SubscribeResult.Succeeded
+                    .Union(execResult.SubscribeResult.DownloadTriggered)
+                    .Count();
+                string resultMsg = UiText.Format($"订阅成功 {subCount} 张 · 移出稍后再看 {execResult.CleanedWatchLaterCount} 条 · 移出收藏夹 {execResult.CleanedFavoriteCount} 条");
+                if (execResult.CleanupFailedCount > 0)
+                    resultMsg += " · " + UiText.Format($"移出失败 {execResult.CleanupFailedCount} 条");
+                _options.ShowToast(UiText.Get("执行完成"), resultMsg);
+
+                RefreshHistoryCountCache();
+                var updated = _coordinator.BuildSummary(isDryRunOverride: true);
+                _lastSummary = updated;
+                UpdateTabCounts(updated);
+                RenderActiveTab(rebindRealized: true);
+                UpdateFooterSummary(updated);
+                ProgressStatusText.Text = resultMsg;
+
+                if (subCount > 0)
+                    await _options.OnSubscribedRefreshAsync(CancellationToken.None);
+            }
+            catch (OperationCanceledException) when (_windowCts.IsCancellationRequested || _isClosed) { }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (!_isClosed)
+                    _options.ShowToast(UiText.Get("执行出错"), ex.Message);
+            }
+            finally
+            {
+                _isExecuting = false;
+                if (_disposeDeferredUntilExecutionEnds)
+                {
+                    DisposeCoordinatorAndClients();
+                }
+                else if (!_isClosed)
+                {
+                    ScanProgressBar.IsIndeterminate = false;
+                    ScanProgressBar.Visibility = Visibility.Collapsed;
+                    SetScanControlsEnabled(true);
+                    UpdateSourcePanelVisibility();
+                    UpdateFooterSummary(_lastSummary);
+                    RefreshRealizedRowSelections();
+                }
+            }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!_isClosed)
                 _options.ShowToast(UiText.Get("执行出错"), ex.Message);
-        }
-        finally
-        {
-            _isExecuting = false;
-            if (!_isClosed)
-            {
-                ScanProgressBar.IsIndeterminate = false;
-                ScanProgressBar.Visibility = Visibility.Collapsed;
-                SetScanControlsEnabled(true);
-                UpdateSourcePanelVisibility();
-                UpdateFooterSummary(_lastSummary);
-            }
         }
     }
 
@@ -1533,12 +1747,29 @@ public sealed partial class BilibiliHarvestWindow : Window
         return file.Path;
     }
 
-    private static void CopyTextToClipboard(string text)
+    private static bool CopyTextToClipboard(string text)
     {
-        var package = new DataPackage();
-        package.SetText(text ?? "");
-        Clipboard.SetContent(package);
-        Clipboard.Flush();
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(text ?? "");
+            Clipboard.SetContent(package);
+            Clipboard.Flush();
+            return true;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Clipboard copy skipped: {ex.GetType().Name}");
+            return false;
+        }
+    }
+
+    private void DisposeCoordinatorAndClients()
+    {
+        try { _coordinator.Clear(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        try { _coordinator.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        try { _apiClient.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        try { _windowCts.Dispose(); } catch (ObjectDisposedException) { }
     }
 
     private void Window_Closed(object sender, WindowEventArgs args)
@@ -1547,15 +1778,37 @@ public sealed partial class BilibiliHarvestWindow : Window
         try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }
         StopQrPolling();
         CancelScan();
-        DisposeAllRealizedRows();
-        QrCodeImage.Source = null;
-        AccountAvatarImage.Source = null;
+
+        try { _tourController?.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        _tourController = null;
+        if (_tourChrome is not null)
+        {
+            try { _tourChrome.HintPill.SizeChanged -= TitleBarTourHost_SizeChanged; } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            try { _tourChrome.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            _tourChrome = null;
+        }
+
+        try { DisposeAllRealizedRows(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"BilibiliHarvestWindow row teardown warning: {ex.GetType().Name}");
+        }
+
+        try { QrCodeImage.Source = null; } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        try { AccountAvatarImage.Source = null; } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        Root.Loaded -= Root_Loaded;
         Root.SizeChanged -= Root_SizeChanged;
+        TitleBarTourHost.SizeChanged -= TitleBarTourHost_SizeChanged;
         BatchActionsFlyout.Opening -= OnBatchActionsFlyoutOpening;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
-        _coordinator.Clear();
-        _coordinator.Dispose();
-        _apiClient.Dispose();
-        _windowCts.Dispose();
+
+        if (_isExecuting)
+        {
+            _disposeDeferredUntilExecutionEnds = true;
+        }
+        else
+        {
+            DisposeCoordinatorAndClients();
+        }
     }
 }

@@ -130,14 +130,22 @@ internal static class BilibiliCompareUiChecks
         check(BilibiliCompareViewModel.ResolveCardTemplate(fakeComp) == BilibiliCardTemplateKind.SourceOnly,
             "SuspectedCompilation with <2 direct IDs uses SourceOnly template");
 
-        // Cloud-only stays SourceOnly even with low-score candidates
+        // Cloud-only stays SourceOnly even with low-score candidates or 2+ contextual bare IDs (P1-19)
         var cloudOnly = MakeHarvestItem("BV4", BilibiliHarvestBucket.SuspectedFakeCloudOnly);
+        cloudOnly.DirectIds = new DirectWorkshopIdExtraction([], [301, 302], false);
         cloudOnly.Candidates =
         [
-            new RankedCandidateResult(MakeWorkshopItem(301), 0.4f, 0.4f, 0.4f, false, false, false, ScreenshotMatchConfidence.Review, "")
+            new RankedCandidateResult(MakeWorkshopItem(301), 0.4f, 0.4f, 0.4f, false, false, false, ScreenshotMatchConfidence.Review, ""),
+            new RankedCandidateResult(MakeWorkshopItem(302), 0.35f, 0.35f, 0.35f, false, false, false, ScreenshotMatchConfidence.Review, "")
         ];
+        check(BilibiliCompareViewModel.GetResolvedDirectCandidateIds(cloudOnly).Count == 0
+            && BilibiliCompareViewModel.ResolveCardTemplate(cloudOnly) == BilibiliCardTemplateKind.SourceOnly,
+            "P1-19: SuspectedFakeCloudOnly with 2+ contextual bare IDs stays SourceOnly (never Compilation)");
+
+        // Even with 2+ explicit IDs, SuspectedFakeCloudOnly stays SourceOnly before Compilation
+        cloudOnly.DirectIds = new DirectWorkshopIdExtraction([301, 302], [], true);
         check(BilibiliCompareViewModel.ResolveCardTemplate(cloudOnly) == BilibiliCardTemplateKind.SourceOnly,
-            "SuspectedFakeCloudOnly uses SourceOnly template");
+            "P1-19: SuspectedFakeCloudOnly takes precedence over Compilation template");
 
         // Standard video with multiple search candidates stays Comparison (single-select)
         var normalMulti = MakeHarvestItem("BV5", BilibiliHarvestBucket.NeedsReview);
