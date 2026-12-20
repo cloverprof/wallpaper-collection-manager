@@ -64,6 +64,114 @@ internal static class TextReadabilityChecks
         check(!preferWhite.UseDarkInk && preferWhite.UseShadow,
             "preferWhiteOnDarkGlass keeps white ink with dark shadow above 0.56");
 
+        var preferWhiteNearWhite = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, new RegionVisualStats(0.95, 0.02), preferWhiteOnDarkGlass: true);
+        check(!preferWhiteNearWhite.UseDarkInk && preferWhiteNearWhite.UseShadow
+              && preferWhiteNearWhite.ShadowColor == TextReadabilityMath.DarkShadowColor,
+            "preferWhiteOnDarkGlass never flips Zone 2 to dark ink even on near-white art");
+
+        // 6b. Task 25 regressions: Dark Mode translucent sidebar & warm peach banner vs pure white snow
+        var darkGlassPeachPrefs = defaults with { Finish = WindowFinish.Glass, Surface = 38 };
+        var darkGlassRail = RailTransparencyMath.Compute(true, WindowFinish.Glass, darkGlassPeachPrefs);
+        double darkPeachMidScrim = RailTransparencyMath.ScrimProfile(light: false, RailTransparencyMath.ArtworkLuma("E8B8A8"),
+            darkGlassRail.IsTranslucent, darkGlassRail.ScrimScale)[2].Alpha;
+        var darkGlassPeachRail = TextReadabilityMath.EvaluateRail(
+            TextReadabilityMode.Auto,
+            new RegionVisualStats(0.65, 0.10),
+            hasPersonalArt: true,
+            darkGlassRail,
+            panePerceptualLuma: 0.12,
+            midScrimAlpha: darkPeachMidScrim,
+            darkMode: true);
+        check(darkGlassRail.IsTranslucent && Math.Abs(darkGlassRail.ArtOpacity - 0.4328f) < 0.01f
+              && !darkGlassPeachRail.UseDarkInk && darkGlassPeachRail.UseShadow
+              && darkGlassPeachRail.ShadowColor == TextReadabilityMath.DarkShadowColor,
+            "Dark Mode + translucent glass + peach wallpaper (luma=0.65, artOpacity~0.43) keeps white ink with soft dark shadow");
+
+        var darkGlassWhiteHighSurface = RailTransparencyMath.Compute(true, WindowFinish.Glass, defaults with { Finish = WindowFinish.Glass, Surface = 85 });
+        var darkGlassWhiteRail = TextReadabilityMath.EvaluateRail(
+            TextReadabilityMode.Auto,
+            new RegionVisualStats(0.92, 0.04),
+            hasPersonalArt: true,
+            darkGlassWhiteHighSurface,
+            panePerceptualLuma: 0.14,
+            midScrimAlpha: 0.50,
+            darkMode: true);
+        check(!darkGlassWhiteRail.UseDarkInk && darkGlassWhiteRail.UseShadow
+              && darkGlassWhiteRail.ShadowColor == TextReadabilityMath.DarkShadowColor,
+            "Dark Mode + translucent glass + pure white wallpaper NEVER flips sidebar text to black ink");
+
+        var darkGlassCalmDarkRail = TextReadabilityMath.EvaluateRail(
+            TextReadabilityMode.Auto,
+            new RegionVisualStats(0.15, 0.06),
+            hasPersonalArt: true,
+            darkGlassWhiteHighSurface,
+            panePerceptualLuma: 0.12,
+            midScrimAlpha: 0.40,
+            darkMode: true);
+        check(!darkGlassCalmDarkRail.UseDarkInk && !darkGlassCalmDarkRail.UseShadow,
+            "Dark Mode + high-opacity glass + dark calm wallpaper stays white ink with zero shadow");
+
+        var darkBannerPeach = TextReadabilityMath.Evaluate(
+            TextReadabilityMode.Auto,
+            new RegionVisualStats(0.65, 0.10),
+            darkMode: true);
+        check(!darkBannerPeach.UseDarkInk && darkBannerPeach.UseShadow
+              && darkBannerPeach.ShadowColor == TextReadabilityMath.DarkShadowColor,
+            "Dark Mode + top banner warm peach (luma=0.65) stays crisp white ink with soft dark shadow");
+
+        var darkBannerPastel = TextReadabilityMath.Evaluate(
+            TextReadabilityMode.Auto,
+            new RegionVisualStats(0.76, 0.10),
+            darkMode: true);
+        check(!darkBannerPastel.UseDarkInk && darkBannerPastel.UseShadow
+              && darkBannerPastel.ShadowColor == TextReadabilityMath.DarkShadowColor,
+            "Dark Mode + top banner pastel (luma=0.76 < 0.78) stays crisp white ink with soft dark shadow");
+
+        var darkBannerSnow = TextReadabilityMath.Evaluate(
+            TextReadabilityMode.Auto,
+            new RegionVisualStats(0.86, 0.08),
+            darkMode: true);
+        check(darkBannerSnow.UseDarkInk && !darkBannerSnow.UseShadow,
+            "Dark Mode + top banner pure white snow (luma=0.86, stddev=0.08) uses dark charcoal ink with zero shadow");
+
+        var darkBannerBusySnow = TextReadabilityMath.Evaluate(
+            TextReadabilityMode.Auto,
+            new RegionVisualStats(0.86, 0.25),
+            darkMode: true);
+        check(!darkBannerBusySnow.UseDarkInk && darkBannerBusySnow.UseShadow
+              && darkBannerBusySnow.ShadowColor == TextReadabilityMath.DarkShadowColor,
+            "Dark Mode + busy white snow (stddev=0.25 >= 0.18) keeps white ink with soft dark shadow");
+
+        var darkSolidSnowRail = TextReadabilityMath.EvaluateRail(
+            TextReadabilityMode.Auto,
+            new RegionVisualStats(0.86, 0.08),
+            hasPersonalArt: true,
+            RailTransparencyMath.Compute(false, WindowFinish.Solid, defaults),
+            panePerceptualLuma: 0.14,
+            midScrimAlpha: 0.50,
+            darkMode: true);
+        check(darkSolidSnowRail.UseDarkInk && !darkSolidSnowRail.UseShadow,
+            "Dark Mode + solid opaque sidebar + pure white snow uses dark charcoal ink with zero shadow");
+
+        var lightBannerPeach = TextReadabilityMath.Evaluate(
+            TextReadabilityMode.Auto,
+            new RegionVisualStats(0.65, 0.10),
+            defaultUseDarkInk: true,
+            darkMode: false);
+        check(lightBannerPeach.UseDarkInk && !lightBannerPeach.UseShadow,
+            "Light Mode + bright peach wallpaper (luma=0.65) keeps natural dark ink");
+
+        var lightGlassBrightRail = TextReadabilityMath.EvaluateRail(
+            TextReadabilityMode.Auto,
+            new RegionVisualStats(0.72, 0.08),
+            hasPersonalArt: true,
+            darkGlassRail,
+            panePerceptualLuma: 0.92,
+            midScrimAlpha: 0.30,
+            darkMode: false);
+        check(lightGlassBrightRail.UseDarkInk,
+            "Light Mode + translucent glass + bright wallpaper keeps natural dark ink");
+
         // 7. AlwaysShadow mode
         var alwaysDark = TextReadabilityMath.Evaluate(TextReadabilityMode.AlwaysShadow, new RegionVisualStats(0.10, 0.02));
         check(!alwaysDark.UseDarkInk && alwaysDark.UseShadow

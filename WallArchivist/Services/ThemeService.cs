@@ -267,7 +267,8 @@ public sealed class ThemeService : IThemeService
                 defaultUseDarkInk: false,
                 isLowOpacityTranslucent: bannerLowOpacity,
                 highContrast: highContrast,
-                lowMemory: prefs.LowMemory);
+                lowMemory: prefs.LowMemory,
+                darkMode: !light);
 
             BannerCaptionReadability = TextReadabilityMath.Evaluate(
                 prefs.TextReadability,
@@ -275,7 +276,8 @@ public sealed class ThemeService : IThemeService
                 defaultUseDarkInk: false,
                 isLowOpacityTranslucent: bannerLowOpacity,
                 highContrast: highContrast,
-                lowMemory: prefs.LowMemory);
+                lowMemory: prefs.LowMemory,
+                darkMode: !light);
         }
         else
         {
@@ -286,37 +288,28 @@ public sealed class ThemeService : IThemeService
                 defaultUseDarkInk: light,
                 isLowOpacityTranslucent: bannerLowOpacity,
                 highContrast: highContrast,
-                lowMemory: prefs.LowMemory);
+                lowMemory: prefs.LowMemory,
+                preferWhiteOnDarkGlass: !light && Translucent,
+                darkMode: !light);
             BannerTitleReadability = bannerDecision;
             BannerCaptionReadability = bannerDecision;
         }
 
-        // Sidebar rail decision: combine rail artwork crop stats with rail scrim & transparency.
+        // Sidebar rail decision: composite rail artwork over glass backing & pane glaze so translucent
+        // dark-mode sidebars never misclassify mid-bright art as pure white and flip labels to black ink.
         var rail = RailTransparencyMath.Compute(Translucent || RailBackdropActive, Finish, prefs);
         double sidePerceptual = TextReadabilityMath.LinearToPerceptualLuma(Luminance(Brush("SideBrush").Color));
         double estMidScrim = RailTransparencyMath.ScrimProfile(light, RailTransparencyMath.ArtworkLuma(prefs.ArtworkTint), rail.IsTranslucent, rail.ScrimScale)[2].Alpha;
-        bool railLowOpacity = TextReadabilityMath.IsRailLowOpacityTranslucent(rail, estMidScrim);
+        bool hasPersonalRailArt = showScene && prefs.Personal;
 
-        RegionVisualStats railStats;
-        if (showScene && prefs.Personal)
-        {
-            // When artwork is very translucent inside the rail, blend its crop stats with the pane glaze
-            // only if the pane dominates; otherwise let the artwork drive dark/light ink choice so a
-            // pure-white wallpaper in dark mode isn't artificially dragged down into muddy gray.
-            railStats = rail.IsTranslucent && rail.ArtOpacity < 0.20f
-                ? TextReadabilityMath.CompositeOver(CurrentReadabilityStats.Rail, sidePerceptual, 0.72)
-                : CurrentReadabilityStats.Rail;
-        }
-        else
-        {
-            railStats = new RegionVisualStats(sidePerceptual, 0.04);
-        }
-
-        RailReadability = TextReadabilityMath.Evaluate(
+        RailReadability = TextReadabilityMath.EvaluateRail(
             prefs.TextReadability,
-            railStats,
-            defaultUseDarkInk: light,
-            isLowOpacityTranslucent: railLowOpacity,
+            hasPersonalRailArt ? CurrentReadabilityStats.Rail : new RegionVisualStats(sidePerceptual, 0.04),
+            hasPersonalRailArt,
+            rail,
+            sidePerceptual,
+            estMidScrim,
+            darkMode: !light,
             highContrast: highContrast,
             lowMemory: prefs.LowMemory);
     }

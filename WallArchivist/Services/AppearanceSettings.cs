@@ -375,8 +375,12 @@ internal static class TextReadabilityMath
 {
     internal const double DarkZoneMaxLuma = 0.42;
     internal const double BrightZoneMinLuma = 0.62;
+    internal const double DarkModeBrightZoneMinLuma = 0.78;
+    internal const double DarkModeCalmMaxStdDev = 0.18;
     internal const double InkFlipThreshold = 0.56;
     internal const double CalmMaxStdDev = 0.22;
+    internal const double DarkGlassBackingLuma = 0.12;
+    internal const double LightGlassBackingLuma = 0.85;
     internal const float SoftShadowBlurRadius = 5f;
     internal const float SoftShadowOpacity = 0.52f;
     internal const float AlwaysShadowDarkOpacity = 0.60f;
@@ -418,6 +422,67 @@ internal static class TextReadabilityMath
     internal static bool IsRailLowOpacityTranslucent(RailTransparencyResult rail, double midScrimAlpha) =>
         rail.IsTranslucent && rail.CombinedOpacity(midScrimAlpha) < 0.65;
 
+    internal static RegionVisualStats CompositeRailStats(
+        RegionVisualStats rawArtStats,
+        RailTransparencyResult rail,
+        double panePerceptualLuma,
+        bool darkMode)
+    {
+        double fallbackPane = darkMode ? DarkGlassBackingLuma : LightGlassBackingLuma;
+        double pane = double.IsFinite(panePerceptualLuma) ? Math.Clamp(panePerceptualLuma, 0d, 1d) : fallbackPane;
+        double artMean = double.IsFinite(rawArtStats.MeanLuma) ? Math.Clamp(rawArtStats.MeanLuma, 0d, 1d) : 0.35;
+        double artStd = double.IsFinite(rawArtStats.LumaStdDev) ? Math.Clamp(rawArtStats.LumaStdDev, 0d, 1d) : 0.08;
+        double artAlpha = double.IsFinite(rail.ArtOpacity) ? Math.Clamp((double)rail.ArtOpacity, 0d, 1d) : 1d;
+
+        RegionVisualStats under = rail.IsTranslucent
+            ? CompositeOver(new RegionVisualStats(fallbackPane, 0.04), pane, Math.Clamp(rail.PaneMidOpacity, 0d, 1d))
+            : new RegionVisualStats(pane, 0.04);
+
+        double invArt = 1d - artAlpha;
+        return new RegionVisualStats(
+            under.MeanLuma * invArt + artMean * artAlpha,
+            under.LumaStdDev * invArt + artStd * artAlpha);
+    }
+
+    internal static TextReadabilityDecision EvaluateRail(
+        TextReadabilityMode mode,
+        RegionVisualStats rawStats,
+        bool hasPersonalArt,
+        RailTransparencyResult rail,
+        double panePerceptualLuma,
+        double midScrimAlpha,
+        bool darkMode,
+        bool highContrast = false,
+        bool lowMemory = false)
+    {
+        bool preferWhiteOnDarkGlass = darkMode && rail.IsTranslucent;
+        bool railLowOpacity = IsRailLowOpacityTranslucent(rail, midScrimAlpha);
+
+        RegionVisualStats effectiveStats = hasPersonalArt
+            ? CompositeRailStats(rawStats, rail, panePerceptualLuma, darkMode)
+            : new RegionVisualStats(
+                double.IsFinite(panePerceptualLuma) ? Math.Clamp(panePerceptualLuma, 0d, 1d) : (darkMode ? 0.14 : 0.92),
+                0.04);
+
+        // On a Dark Mode translucent sidebar, keep crisp white ink AND enable subtle dark GPU soft shadow
+        // whenever visible rail artwork is mid-bright, bright, or busy (even if compositing against a dark
+        // backing pulls the average luma below 0.42), because bright artwork highlights or a brighter window
+        // behind the glass would otherwise wash out unshadowed white labels.
+        bool translucentArtNeedsShadow = preferWhiteOnDarkGlass && hasPersonalArt && rail.ArtOpacity >= 0.10f
+            && ((double.IsFinite(rawStats.MeanLuma) && rawStats.MeanLuma >= DarkZoneMaxLuma)
+                || (double.IsFinite(rawStats.LumaStdDev) && rawStats.LumaStdDev >= CalmMaxStdDev));
+
+        return Evaluate(
+            mode,
+            effectiveStats,
+            defaultUseDarkInk: !darkMode,
+            isLowOpacityTranslucent: railLowOpacity || translucentArtNeedsShadow,
+            highContrast: highContrast,
+            lowMemory: lowMemory,
+            preferWhiteOnDarkGlass: preferWhiteOnDarkGlass,
+            darkMode: darkMode);
+    }
+
     internal static TextReadabilityDecision Evaluate(
         TextReadabilityMode mode,
         RegionVisualStats stats,
@@ -425,7 +490,8 @@ internal static class TextReadabilityMath
         bool isLowOpacityTranslucent = false,
         bool highContrast = false,
         bool lowMemory = false,
-        bool preferWhiteOnDarkGlass = false)
+        bool preferWhiteOnDarkGlass = false,
+        bool darkMode = false)
     {
         var normalizedMode = Enum.IsDefined(mode) ? mode : TextReadabilityMode.Auto;
         double mean = double.IsFinite(stats.MeanLuma)
@@ -443,10 +509,13 @@ internal static class TextReadabilityMath
             return new TextReadabilityDecision(defaultUseDarkInk, false, DarkShadowColor, 0f, 0f);
 
         bool allowShadow = !lowMemory;
+        double brightZoneMin = darkMode ? DarkModeBrightZoneMinLuma : BrightZoneMinLuma;
+        double brightZoneMaxStdDev = darkMode ? DarkModeCalmMaxStdDev : CalmMaxStdDev;
+        bool darkModeCalmNearWhite = mean > brightZoneMin && stddev < brightZoneMaxStdDev;
 
         if (normalizedMode == TextReadabilityMode.AlwaysShadow)
         {
-            bool useDarkInk = !preferWhiteOnDarkGlass && mean > InkFlipThreshold;
+            bool useDarkInk = !preferWhiteOnDarkGlass && (darkMode ? darkModeCalmNearWhite : mean > InkFlipThreshold);
             ArgbColor shadowColor = useDarkInk ? LightShadowColor : DarkShadowColor;
             float shadowOpacity = allowShadow ? (useDarkInk ? AlwaysShadowLightOpacity : AlwaysShadowDarkOpacity) : 0f;
             return new TextReadabilityDecision(
@@ -462,11 +531,12 @@ internal static class TextReadabilityMath
             return new TextReadabilityDecision(false, false, DarkShadowColor, 0f, 0f);
 
         // Zone 2: Uniform bright / white -> dark charcoal ink, zero shadow.
-        if (mean > BrightZoneMinLuma && stddev < CalmMaxStdDev && !isLowOpacityTranslucent)
+        // Never flip to dark ink when preferWhiteOnDarkGlass is set (Dark Mode translucent surfaces).
+        if (!preferWhiteOnDarkGlass && darkModeCalmNearWhite && !isLowOpacityTranslucent)
             return new TextReadabilityDecision(true, false, LightShadowColor, 0f, 0f);
 
-        // Zone 3: Mid-gray dead zone, high-contrast busy art, or low-opacity translucent glass.
-        bool zone3DarkInk = mean > InkFlipThreshold && !preferWhiteOnDarkGlass;
+        // Zone 3: Mid-gray dead zone, warm pastel in Dark Mode, high-contrast busy art, or low-opacity glass.
+        bool zone3DarkInk = !preferWhiteOnDarkGlass && (darkMode ? darkModeCalmNearWhite : mean > InkFlipThreshold);
         ArgbColor zone3Shadow = zone3DarkInk ? LightShadowColor : DarkShadowColor;
         return new TextReadabilityDecision(
             zone3DarkInk,

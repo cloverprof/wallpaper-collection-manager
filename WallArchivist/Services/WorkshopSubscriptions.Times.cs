@@ -44,6 +44,54 @@ internal static partial class WorkshopSubscriptions
     private const int StatsCacheVersion = 1;
     private sealed record StatsCachePayload(int Version, Dictionary<string, WorkshopSubscribedStats> Entries);
 
+    public static uint ResolveSubscriptionTime(
+        WallpaperInfo wallpaper,
+        IReadOnlyDictionary<ulong, WorkshopSubscribedStats> workshopStats,
+        IReadOnlyDictionary<ulong, uint>? subscriptionTimes = null)
+    {
+        ulong id = IdOf(wallpaper);
+        if (id != 0 && workshopStats.TryGetValue(id, out var st) && st.SubscribedUnix != 0)
+            return st.SubscribedUnix;
+        if (id != 0 && subscriptionTimes is not null && subscriptionTimes.TryGetValue(id, out uint time) && time != 0)
+            return time;
+        return wallpaper.LocalCreatedUnix != 0 ? wallpaper.LocalCreatedUnix : wallpaper.LocalModifiedUnix;
+    }
+
+    public static uint ResolveCreationTime(
+        WallpaperInfo wallpaper,
+        IReadOnlyDictionary<ulong, WorkshopSubscribedStats> workshopStats)
+    {
+        ulong id = IdOf(wallpaper);
+        if (id != 0 && workshopStats.TryGetValue(id, out var st) && st.CreatedUnix != 0)
+            return st.CreatedUnix;
+        return wallpaper.LocalCreatedUnix != 0 ? wallpaper.LocalCreatedUnix : wallpaper.LocalModifiedUnix;
+    }
+
+    public static uint ResolveUpdateTime(
+        WallpaperInfo wallpaper,
+        IReadOnlyDictionary<ulong, WorkshopSubscribedStats> workshopStats)
+    {
+        ulong id = IdOf(wallpaper);
+        if (id != 0 && workshopStats.TryGetValue(id, out var st) && st.UpdatedUnix != 0)
+            return st.UpdatedUnix;
+        return wallpaper.LocalModifiedUnix != 0 ? wallpaper.LocalModifiedUnix : wallpaper.LocalCreatedUnix;
+    }
+
+    public static string? FormatShortDate(uint unixSeconds, bool includeDay)
+    {
+        if (unixSeconds == 0) return null;
+        var dt = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).ToLocalTime();
+        return dt.ToString(includeDay ? "yyyy-MM-dd" : "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    public static int CompareUintMetric(uint left, uint right, bool descending)
+    {
+        if (left == right) return 0;
+        if (left == 0) return 1;
+        if (right == 0) return -1;
+        return descending ? right.CompareTo(left) : left.CompareTo(right);
+    }
+
     public static Task<IReadOnlyDictionary<ulong, uint>> ReadSubscriptionTimesAsync(string? executable) =>
         Task.Run<IReadOnlyDictionary<ulong, uint>>(() =>
         {
@@ -156,12 +204,18 @@ internal static partial class WorkshopSubscriptions
         public Dictionary<ulong, WorkshopSubscribedStats> ReadSubscribedStats()
         {
             var stats = new Dictionary<ulong, WorkshopSubscribedStats>();
-            var getStat = Export<ApiGetStatistic>("SteamAPI_ISteamUGC_GetQueryUGCStatistic");
+            var getStat = NativeLibrary.TryGetExport(_library, "SteamAPI_ISteamUGC_GetQueryUGCStatistic", out nint statExport)
+                ? Marshal.GetDelegateForFunctionPointer<ApiGetStatistic>(statExport)
+                : null;
             ReadUserItemsWithHandle(SubscribedList, SubscriptionDateDescending, "工坊统计", (query, index, item) =>
             {
-                getStat(_ugc, query, index, 0, out ulong subs);
-                getStat(_ugc, query, index, 1, out ulong favs);
-                getStat(_ugc, query, index, 3, out ulong uniqueSubs);
+                ulong subs = 0, favs = 0, uniqueSubs = 0;
+                if (getStat is not null)
+                {
+                    getStat(_ugc, query, index, 0, out subs);
+                    getStat(_ugc, query, index, 1, out favs);
+                    getStat(_ugc, query, index, 3, out uniqueSubs);
+                }
                 stats[item.Id] = new WorkshopSubscribedStats(
                     item.AddedToUserList,
                     item.CreatedUnix,
@@ -221,7 +275,7 @@ internal static partial class WorkshopSubscriptions
                     }
 
                     var elapsed = Stopwatch.StartNew();
-                    while (pending.Count > 0 && elapsed.Elapsed < TimeSpan.FromSeconds(10))
+                    while (pending.Count > 0 && elapsed.Elapsed < TimeSpan.FromSeconds(15))
                     {
                         cancellation.ThrowIfCancellationRequested();
                         _pump();

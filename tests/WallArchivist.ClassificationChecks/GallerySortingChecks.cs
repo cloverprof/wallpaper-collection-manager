@@ -149,6 +149,57 @@ internal static class GallerySortingChecks
                 && reloadedCache.TryGet(approvedProject, out var cachedApproved) && cachedApproved.IsApproved == true
                 && reloadedCache.TryGet(regularProject, out var cachedRegular) && cachedRegular.IsApproved == false,
                 "WallpaperEngineService reads approved:true, populates local timestamps, and backfills legacy null IsApproved cache entries");
+
+            // 5. Task 25 regression: SubscriptionTimeOf local fallback, ↓ vs ↑ inversion, and yyyy-MM-dd badge formatting.
+            var emptyStats = new Dictionary<ulong, WorkshopSubscribedStats>();
+            var emptyTimes = new Dictionary<ulong, uint>();
+            var wpOld = new WallpaperInfo { Title = "Old", WorkshopId = "101", LocalCreatedUnix = 1_680_000_000, LocalModifiedUnix = 1_680_001_000 };
+            var wpMid = new WallpaperInfo { Title = "Mid", WorkshopId = "102", LocalCreatedUnix = 1_700_000_000, LocalModifiedUnix = 1_700_002_000 };
+            var wpNew = new WallpaperInfo { Title = "New", WorkshopId = "103", LocalCreatedUnix = 1_720_000_000, LocalModifiedUnix = 1_720_003_000 };
+            var wpModOnly = new WallpaperInfo { Title = "ModOnly", WorkshopId = "104", LocalCreatedUnix = 0, LocalModifiedUnix = 1_710_000_000 };
+            var wpZero = new WallpaperInfo { Title = "Zero", WorkshopId = "105", LocalCreatedUnix = 0, LocalModifiedUnix = 0 };
+
+            uint tOld = WorkshopSubscriptions.ResolveSubscriptionTime(wpOld, emptyStats, emptyTimes);
+            uint tMid = WorkshopSubscriptions.ResolveSubscriptionTime(wpMid, emptyStats, emptyTimes);
+            uint tNew = WorkshopSubscriptions.ResolveSubscriptionTime(wpNew, emptyStats, emptyTimes);
+            uint tModOnly = WorkshopSubscriptions.ResolveSubscriptionTime(wpModOnly, emptyStats, emptyTimes);
+            uint tZero = WorkshopSubscriptions.ResolveSubscriptionTime(wpZero, emptyStats, emptyTimes);
+            check(tOld == 1_680_000_000 && tMid == 1_700_000_000 && tNew == 1_720_000_000
+                  && tModOnly == 1_710_000_000 && tZero == 0,
+                "ResolveSubscriptionTime falls back to LocalCreatedUnix (and LocalModifiedUnix if needed) when Steam stats are absent");
+
+            // Verify ↓ (descending) vs ↑ (ascending) actually invert the gallery order and keep 0-timestamp items last.
+            var allWallpapers = new[] { wpMid, wpZero, wpOld, wpNew, wpModOnly };
+            var descOrder = allWallpapers
+                .OrderBy(w => WorkshopSubscriptions.ResolveSubscriptionTime(w, emptyStats, emptyTimes),
+                    Comparer<uint>.Create((a, b) => WorkshopSubscriptions.CompareUintMetric(a, b, descending: true)))
+                .Select(w => w.Title)
+                .ToArray();
+            var ascOrder = allWallpapers
+                .OrderBy(w => WorkshopSubscriptions.ResolveSubscriptionTime(w, emptyStats, emptyTimes),
+                    Comparer<uint>.Create((a, b) => WorkshopSubscriptions.CompareUintMetric(a, b, descending: false)))
+                .Select(w => w.Title)
+                .ToArray();
+            check(descOrder.SequenceEqual(["New", "ModOnly", "Mid", "Old", "Zero"])
+                  && ascOrder.SequenceEqual(["Old", "Mid", "ModOnly", "New", "Zero"]),
+                "SubscriptionTime sorting with local fallback cleanly inverts ↓ vs ↑ order and keeps zero timestamps last");
+
+            // Verify Steam SubscribedUnix takes precedence once Steam stats arrive.
+            var steamStats = new Dictionary<ulong, WorkshopSubscribedStats>
+            {
+                [101UL] = new(SubscribedUnix: 1_740_000_000, CreatedUnix: 1_600_000_000, UpdatedUnix: 1_650_000_000,
+                    Subscribers: 100, LifetimeSubscribers: 120, Favorites: 10, VotesUp: 9, VotesDown: 1, Score: 0.9f, AcceptedForUse: false)
+            };
+            check(WorkshopSubscriptions.ResolveSubscriptionTime(wpOld, steamStats, emptyTimes) == 1_740_000_000
+                  && WorkshopSubscriptions.ResolveSubscriptionTime(wpNew, steamStats, emptyTimes) == 1_720_000_000,
+                "ResolveSubscriptionTime upgrades to exact Steam SubscribedUnix when available while keeping fallback for others");
+
+            // Verify date badge formatting renders yyyy-MM-dd for fallback subscription timestamps and null for 0.
+            string? fallbackBadge = WorkshopSubscriptions.FormatShortDate(tNew, includeDay: true);
+            string expectedBadge = DateTimeOffset.FromUnixTimeSeconds(tNew).ToLocalTime()
+                .ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            check(fallbackBadge == expectedBadge && WorkshopSubscriptions.FormatShortDate(0, includeDay: true) is null,
+                "FormatShortDate renders yyyy-MM-dd date badge from fallback subscription timestamps");
         }
         finally
         {
