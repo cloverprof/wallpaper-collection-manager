@@ -550,6 +550,15 @@ public sealed class WallpaperFxStore
 
     public string StorePath => _storePath;
 
+    public int Count
+    {
+        get
+        {
+            lock (_gate)
+                return _state.ProfilesByWallpaper.Count;
+        }
+    }
+
     public WallpaperFxStore(string? profileDirectory = null)
     {
         string dir = string.IsNullOrWhiteSpace(profileDirectory) ? LocalDataPaths.ProfileDirectory : profileDirectory;

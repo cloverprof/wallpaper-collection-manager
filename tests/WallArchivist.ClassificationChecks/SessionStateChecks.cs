@@ -468,6 +468,31 @@ internal static class SessionStateChecks
               && migrated.ClassificationFolders.Length == 1
               && migrated.ClassificationFolders[0].Name == "鸣潮",
             "Cross-PC vault migration restores session-state.json cleanly into destination profile");
+
+        // Verify PersonalDataVaultService auto-flushes debounced SessionStateStore before export
+        string flushProfile = Path.Combine(root, "vault-flush-src");
+        Directory.CreateDirectory(flushProfile);
+        File.WriteAllText(Path.Combine(flushProfile, "favorites.json"), """["workshop:777"]""");
+        using var liveSession = new SessionStateStore(flushProfile, debounceMs: 5000);
+        liveSession.UpdateWorkspaceState(s => s with { SearchText = "pending-debounced-flush" }, immediate: false);
+        check(!File.Exists(liveSession.FilePath), "Debounced session write is still buffered in memory before vault export");
+
+        using var flushVault = new PersonalDataVaultService(
+            flushProfile,
+            Path.Combine(root, "vault-flush-auto"),
+            sessionStateStore: liveSession);
+        string flushZip = Path.Combine(root, "flushed" + PersonalDataVaultService.BackupExtension);
+        var flushManifest = flushVault.ExportBackupPackage(flushProfile, flushZip);
+        check(File.Exists(liveSession.FilePath)
+              && flushManifest.Files.Any(f => f.RelativePath.Equals(SessionStateStore.FileName, StringComparison.OrdinalIgnoreCase)),
+            "PersonalDataVaultService automatically flushes live SessionStateStore before export");
+
+        // Verify SessionState.ContentEquals ignores UpdatedUtc while detecting real field differences
+        var baseState = new SessionState { SearchText = "abc", SortRules = [new GallerySortRule(GallerySortField.Name, false)] };
+        var sameContent = baseState with { UpdatedUtc = baseState.UpdatedUtc.AddMinutes(5) };
+        var diffContent = baseState with { SearchText = "xyz" };
+        check(SessionState.ContentEquals(baseState, sameContent) && !SessionState.ContentEquals(baseState, diffContent),
+            "SessionState.ContentEquals structurally diffs state ignoring UpdatedUtc without double JSON serialization");
     }
 
     private static void TestStartupRegistrationCommandLine(Action<bool, string> check)

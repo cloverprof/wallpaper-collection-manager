@@ -186,6 +186,8 @@ internal sealed class WallpaperConfigWindow : Window
 
     public void ShowAndFocus()
     {
+        ApplyThemeSurface();
+        _attachedPanel?.OnHostWindowShown();
         ExpandIfCollapsed();
         AppWindow.Show();
         Activate();
@@ -199,6 +201,10 @@ internal sealed class WallpaperConfigWindow : Window
         _hoverTimer.Stop();
         ExpandIfCollapsed(showAfter: false);
         SaveBoundsToStore();
+        _attachedPanel?.OnHostWindowHidden();
+        SystemBackdrop = null;
+        _backdrop = null;
+        _lastThemeSignature = null;
         AppWindow.Hide();
     }
 
@@ -247,6 +253,8 @@ internal sealed class WallpaperConfigWindow : Window
         _opacitySaveTimer?.Stop();
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         DetachPanel();
+        SystemBackdrop = null;
+        _backdrop = null;
         try { Close(); }
         catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
     }
@@ -258,7 +266,15 @@ internal sealed class WallpaperConfigWindow : Window
         _pillTitleText.Text = string.IsNullOrWhiteSpace(title) ? UiText.Get("壁纸配置") : title;
     }
 
-    private void OnThemeChanged(object? sender, EventArgs e) => ApplyThemeSurface();
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        if (!IsWindowVisible(_hwnd))
+        {
+            _lastThemeSignature = null;
+            return;
+        }
+        ApplyThemeSurface();
+    }
 
     private void ApplyThemeSurface()
     {

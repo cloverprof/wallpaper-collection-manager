@@ -38,6 +38,22 @@ public sealed class WallpaperFxCoordinator : IDisposable
 
     public WallpaperFxStore Store => _store;
 
+    public bool IsStarted
+    {
+        get
+        {
+            lock (_gate) return _started && !_disposed;
+        }
+    }
+
+    internal bool IsConfigPollTimerActive
+    {
+        get
+        {
+            lock (_gate) return _configPollTimer is not null;
+        }
+    }
+
     public event EventHandler? EffectiveProfilesChanged;
 
     public WallpaperFxCoordinator(WallpaperFxStore store, IWallpaperService? wallpaperService = null)
@@ -59,16 +75,24 @@ public sealed class WallpaperFxCoordinator : IDisposable
 
     public void Start()
     {
+        bool shouldPublish;
         lock (_gate)
         {
             if (_disposed || _started) return;
             _started = true;
+            _lastConfigWriteTicks = 0;
+            _lastConfigLength = 0;
 
             if (_wallpaperService is not null)
-                _wallpaperService.WallpaperSwitched += OnServiceWallpaperSwitched;
+                _wallpaperService.WallpaperSwitchedOnMonitor += OnServiceWallpaperSwitchedOnMonitor;
+            _store.Changed += OnStoreChanged;
 
-            _configPollTimer = new Timer(_ => PollEngineConfigSafe(), null, 0, ConfigPollIntervalMs);
+            _ = UpdateConfigPollTimerLocked(pollImmediatelyIfStarted: true);
+            shouldPublish = true;
         }
+
+        if (shouldPublish)
+            PublishEffectiveProfiles(forceNotify: true);
     }
 
     public void Stop()
@@ -80,7 +104,8 @@ public sealed class WallpaperFxCoordinator : IDisposable
             _started = false;
 
             if (_wallpaperService is not null)
-                _wallpaperService.WallpaperSwitched -= OnServiceWallpaperSwitched;
+                _wallpaperService.WallpaperSwitchedOnMonitor -= OnServiceWallpaperSwitchedOnMonitor;
+            _store.Changed -= OnStoreChanged;
 
             timerToDispose = _configPollTimer;
             _configPollTimer = null;
@@ -89,7 +114,9 @@ public sealed class WallpaperFxCoordinator : IDisposable
         }
 
         timerToDispose?.Dispose();
-        _host?.UpdateMonitorProfiles(new Dictionary<int, WallpaperFxProfile>());
+        var empty = new Dictionary<int, WallpaperFxProfile>();
+        _host?.UpdateMonitorProfiles(empty);
+        _testSink?.Invoke(empty);
     }
 
     public void SetLowMemoryMode(bool lowMemory)
@@ -135,6 +162,7 @@ public sealed class WallpaperFxCoordinator : IDisposable
         if (monitorIndex < 0) return;
 
         bool publishNeeded = false;
+        Timer? timerToDispose = null;
         lock (_gate)
         {
             if (_disposed) return;
@@ -151,8 +179,10 @@ public sealed class WallpaperFxCoordinator : IDisposable
                     publishNeeded = true;
                 }
             }
+            timerToDispose = UpdateConfigPollTimerLocked(pollImmediatelyIfStarted: false);
         }
 
+        timerToDispose?.Dispose();
         if (publishNeeded)
             PublishEffectiveProfiles();
     }
@@ -165,12 +195,15 @@ public sealed class WallpaperFxCoordinator : IDisposable
         if (monitorIndex < 0) return;
 
         bool removed;
+        Timer? timerToDispose;
         lock (_gate)
         {
             if (_disposed) return;
             removed = _livePreviewByMonitor.Remove(monitorIndex);
+            timerToDispose = UpdateConfigPollTimerLocked(pollImmediatelyIfStarted: false);
         }
 
+        timerToDispose?.Dispose();
         if (removed)
             PublishEffectiveProfiles();
     }
@@ -178,22 +211,25 @@ public sealed class WallpaperFxCoordinator : IDisposable
     public void ClearAllLivePreviews()
     {
         bool hadAny;
+        Timer? timerToDispose;
         lock (_gate)
         {
             if (_disposed) return;
             hadAny = _livePreviewByMonitor.Count > 0;
             _livePreviewByMonitor.Clear();
+            timerToDispose = UpdateConfigPollTimerLocked(pollImmediatelyIfStarted: false);
         }
 
+        timerToDispose?.Dispose();
         if (hadAny)
             PublishEffectiveProfiles();
     }
 
     /// <summary>
-    /// Persists <paramref name="profile"/> for <paramref name="wallpaperFileKey"/>, clears transient preview
+    /// Persists <paramref name="profile"/> for <paramref name="wallpaperFileKey"/>, optionally clears transient preview
     /// on <paramref name="monitorIndex"/>, and refreshes active monitors displaying that wallpaper.
     /// </summary>
-    public void SaveAndApply(string wallpaperFileKey, int monitorIndex, WallpaperFxProfile profile)
+    public void SaveAndApply(string wallpaperFileKey, int monitorIndex, WallpaperFxProfile profile, bool clearLivePreview = true)
     {
         if (_disposed) return;
         string key = WallpaperFxStore.NormalizeWallpaperKey(wallpaperFileKey);
@@ -201,16 +237,20 @@ public sealed class WallpaperFxCoordinator : IDisposable
 
         _store.SetProfile(key, profile);
 
+        Timer? timerToDispose;
         lock (_gate)
         {
             if (monitorIndex >= 0)
             {
-                _livePreviewByMonitor.Remove(monitorIndex);
+                if (clearLivePreview)
+                    _livePreviewByMonitor.Remove(monitorIndex);
                 if (!_activeWallpaperByMonitor.ContainsKey(monitorIndex))
                     _activeWallpaperByMonitor[monitorIndex] = key;
             }
+            timerToDispose = UpdateConfigPollTimerLocked(pollImmediatelyIfStarted: true);
         }
 
+        timerToDispose?.Dispose();
         PublishEffectiveProfiles(forceNotify: true);
     }
 
@@ -222,6 +262,10 @@ public sealed class WallpaperFxCoordinator : IDisposable
     {
         if (_disposed) return 0;
         int updated = _store.ApplyToKeys(wallpaperFileKeys, profile);
+        Timer? timerToDispose;
+        lock (_gate)
+            timerToDispose = UpdateConfigPollTimerLocked(pollImmediatelyIfStarted: true);
+        timerToDispose?.Dispose();
         if (updated > 0)
             PublishEffectiveProfiles(forceNotify: true);
         return updated;
@@ -320,6 +364,32 @@ public sealed class WallpaperFxCoordinator : IDisposable
 
     public void RefreshFromDesktopConfig() => PollEngineConfigSafe();
 
+    /// <summary>
+    /// Reloads persisted profiles from disk (e.g. after Data Vault restore/merge),
+    /// reconciles the lazy config poll timer, and force-refreshes active desktop overlays.
+    /// </summary>
+    public void ReloadStoreAndRefresh()
+    {
+        if (_disposed) return;
+        _store.ReloadFromDisk();
+
+        Timer? timerToDispose;
+        bool shouldPollNow;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _lastConfigWriteTicks = 0;
+            _lastConfigLength = 0;
+            timerToDispose = UpdateConfigPollTimerLocked(pollImmediatelyIfStarted: false);
+            shouldPollNow = _started && (_store.Count > 0 || _livePreviewByMonitor.Count > 0);
+        }
+
+        timerToDispose?.Dispose();
+        if (shouldPollNow)
+            PollEngineConfigSafe();
+        PublishEffectiveProfiles(forceNotify: true);
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -329,8 +399,44 @@ public sealed class WallpaperFxCoordinator : IDisposable
         _host?.Dispose();
     }
 
-    private void OnServiceWallpaperSwitched(string projectJsonPath) =>
-        NotifyWallpaperSwitched(projectJsonPath, monitorIndex: -1);
+    private void OnServiceWallpaperSwitchedOnMonitor(string projectJsonPath, int monitorIndex) =>
+        NotifyWallpaperSwitched(projectJsonPath, monitorIndex);
+
+    private void OnStoreChanged(object? sender, EventArgs e)
+    {
+        Timer? timerToDispose;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            timerToDispose = UpdateConfigPollTimerLocked(pollImmediatelyIfStarted: true);
+        }
+        timerToDispose?.Dispose();
+    }
+
+    private Timer? UpdateConfigPollTimerLocked(bool pollImmediatelyIfStarted)
+    {
+        bool shouldPoll = _started
+            && !_disposed
+            && _wallpaperService is not null
+            && (_store.Count > 0 || _livePreviewByMonitor.Count > 0);
+
+        if (shouldPoll)
+        {
+            if (_configPollTimer is null)
+            {
+                _configPollTimer = new Timer(
+                    _ => PollEngineConfigSafe(),
+                    null,
+                    pollImmediatelyIfStarted ? 0 : ConfigPollIntervalMs,
+                    ConfigPollIntervalMs);
+            }
+            return null;
+        }
+
+        Timer? existing = _configPollTimer;
+        _configPollTimer = null;
+        return existing;
+    }
 
     private void PollEngineConfigSafe()
     {
@@ -454,7 +560,7 @@ public sealed class WallpaperFxCoordinator : IDisposable
 
         lock (_gate)
         {
-            if (_disposed) return;
+            if (_disposed || !_started) return;
 
             effective = new Dictionary<int, WallpaperFxProfile>();
             var monitorIndices = new HashSet<int>();

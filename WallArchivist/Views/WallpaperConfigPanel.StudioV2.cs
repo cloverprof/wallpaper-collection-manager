@@ -115,6 +115,7 @@ internal sealed partial class WallpaperConfigPanel
     private string? _fxPendingCommitKey;
     private int _fxPendingCommitMonitor;
     private Border? _fxStudioCard;
+    private Border? _fxPausedNoticeBanner;
     private ToggleSwitch? _fxMasterToggle;
     private Border? _fxStatusBadge;
     private TextBlock? _fxStatusBadgeText;
@@ -206,6 +207,7 @@ internal sealed partial class WallpaperConfigPanel
         _lutAllCategoryChip = null;
 
         _fxStudioCard = null;
+        _fxPausedNoticeBanner = null;
         _fxMasterToggle = null;
         _fxStatusBadge = null;
         _fxStatusBadgeText = null;
@@ -1740,6 +1742,52 @@ internal sealed partial class WallpaperConfigPanel
         header.Children.Add(_fxMasterToggle);
         stack.Children.Add(header);
 
+        // Calm inline notice when global Desktop GPU FX is paused from the tray menu
+        var pausedRow = new Grid { ColumnSpacing = 8 };
+        pausedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        pausedRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        pausedRow.Children.Add(new TextBlock
+        {
+            Text = UiText.Get("桌面滤镜已从托盘暂停，当前调整会保存但暂不会显示在桌面上。"),
+            FontSize = 12,
+            Opacity = 0.88,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        var resumeFxBtn = new Button
+        {
+            Content = UiText.Get("恢复桌面滤镜"),
+            FontSize = 12,
+            Padding = new Thickness(10, 4, 10, 4),
+            CornerRadius = new CornerRadius(5),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        resumeFxBtn.Click += (_, _) =>
+        {
+            if (App.Current.IsDesktopFxPaused)
+                _ = App.Current.ToggleDesktopFxPaused();
+            UpdateFxPausedNotice();
+            if (_document is not null && _fxProfile.IsActive && !_isLoadedWallpaperActiveOnTarget)
+                PublishFxLivePreview(_fxProfile);
+            SetStatus(UiText.Get("已恢复桌面 GPU 氛围滤镜"));
+        };
+        SetColumn(resumeFxBtn, 1);
+        pausedRow.Children.Add(resumeFxBtn);
+
+        _fxPausedNoticeBanner = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            BorderBrush = _studioCardBorderBrush,
+            Background = AlertInfoBrush,
+            Padding = new Thickness(8, 6, 8, 6),
+            Visibility = App.Current.IsDesktopFxPaused ? Visibility.Visible : Visibility.Collapsed,
+            Child = pausedRow
+        };
+        stack.Children.Add(_fxPausedNoticeBanner);
+
         // Curated Built-in Presets (6 one-click presets in a responsive 2x3 grid)
         var presetSection = new StackPanel { Spacing = 5 };
         presetSection.Children.Add(new TextBlock
@@ -2426,6 +2474,7 @@ internal sealed partial class WallpaperConfigPanel
 
         _fxProfile = preset.CreateProfile();
         SyncFxStudioControlsFromProfile();
+        PublishFxLivePreview(_fxProfile);
         CommitFxProfileImmediately();
 
         // Auto-expand whichever FX group the preset activates so users can immediately see & tweak its sliders
@@ -2561,18 +2610,22 @@ internal sealed partial class WallpaperConfigPanel
         string key = _fxPendingCommitKey;
         int mon = _fxPendingCommitMonitor;
         _fxPendingCommitKey = null;
-        _fxCoordinator.SaveAndApply(key, mon, _fxProfile.CloneNormalized());
-        if (SelectedCliMonitorIndex() < 0)
+
+        bool clearPreview = _isLoadedWallpaperActiveOnTarget;
+        _fxCoordinator.SaveAndApply(key, mon, _fxProfile.CloneNormalized(), clearLivePreview: clearPreview);
+        if (clearPreview && SelectedCliMonitorIndex() < 0)
             _fxCoordinator.ClearAllLivePreviews();
     }
 
-    private void CommitFxProfileImmediately()
+    private void CommitFxProfileImmediately(bool forceClearLivePreview = false)
     {
         _fxCommitTimer?.Stop();
         _fxPendingCommitKey = null;
         if (_fxCoordinator is null || _document is null) return;
-        _fxCoordinator.SaveAndApply(_document.WallpaperFileKey, EffectiveMonitorIndex(), _fxProfile.CloneNormalized());
-        if (SelectedCliMonitorIndex() < 0)
+
+        bool clearPreview = forceClearLivePreview || _isLoadedWallpaperActiveOnTarget;
+        _fxCoordinator.SaveAndApply(_document.WallpaperFileKey, EffectiveMonitorIndex(), _fxProfile.CloneNormalized(), clearLivePreview: clearPreview);
+        if (clearPreview && (forceClearLivePreview || SelectedCliMonitorIndex() < 0))
             _fxCoordinator.ClearAllLivePreviews();
     }
 
@@ -2581,7 +2634,7 @@ internal sealed partial class WallpaperConfigPanel
         _fxProfile = WallpaperFxProfile.CreateDefault();
         SyncFxStudioControlsFromProfile();
         if (commitImmediately)
-            CommitFxProfileImmediately();
+            CommitFxProfileImmediately(forceClearLivePreview: true);
         else
             PublishFxLivePreview(_fxProfile);
     }
@@ -2610,8 +2663,17 @@ internal sealed partial class WallpaperConfigPanel
         UpdateFxChromeState();
     }
 
+    private void UpdateFxPausedNotice()
+    {
+        if (_fxPausedNoticeBanner is null) return;
+        _fxPausedNoticeBanner.Visibility = App.Current.IsDesktopFxPaused
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
     private void UpdateFxChromeState()
     {
+        UpdateFxPausedNotice();
         if (_fxMasterToggle is not null && _fxMasterToggle.IsOn != _fxProfile.Enabled)
         {
             _suppressFxEvents = true;
