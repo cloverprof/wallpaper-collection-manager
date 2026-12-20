@@ -27,6 +27,7 @@ namespace WallArchivist
         private WallpaperUsageTracker? _usageTracker;
         private PersonalDataVaultService? _dataVault;
         private WallpaperThemeOverrideStore? _themeOverrideStore;
+        private WallpaperFxCoordinator? _fxCoordinator;
         private SessionStateStore? _sessionStateStore;
         private DispatcherQueueTimer? _dockMemoryReleaseTimer;
 
@@ -175,6 +176,8 @@ namespace WallArchivist
             services.AddSingleton<ISteamLibraryService, SteamLibraryService>();
             services.AddSingleton<IWallpaperService, WallpaperEngineService>();
             services.AddSingleton<WallpaperConfigStore>();
+            services.AddSingleton<WallpaperFxStore>();
+            services.AddSingleton<WallpaperFxCoordinator>();
             services.AddSingleton<IAutoHideService, AutoHideService>();
             services.AddSingleton<IImageCacheService, ImageCacheService>();
             services.AddSingleton<IMonitorService, MonitorService>();
@@ -253,7 +256,11 @@ namespace WallArchivist
             // WinUI needs a connected root before attaching the desktop composition target.
             window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
             {
-                if (!_cleanedUp) ThemeService.Active.StartBackdrop();
+                if (!_cleanedUp)
+                {
+                    ThemeService.Active.StartBackdrop();
+                    _fxCoordinator?.Start();
+                }
             });
         }
 
@@ -543,6 +550,7 @@ namespace WallArchivist
             _usageTracker = Services.GetService<WallpaperUsageTracker>();
             _dataVault = Services.GetService<PersonalDataVaultService>();
             _themeOverrideStore = Services.GetService<WallpaperThemeOverrideStore>();
+            _fxCoordinator = Services.GetService<WallpaperFxCoordinator>();
 
             if (_usageTracker is not null && _usageWallpaperService is not null)
             {
@@ -554,6 +562,18 @@ namespace WallArchivist
                 _usageTracker.Changed += OnPersonalDataChangedForAutoBackup;
             if (_themeOverrideStore is not null)
                 _themeOverrideStore.Changed += OnPersonalDataChangedForAutoBackup;
+            if (_fxCoordinator is not null)
+            {
+                _fxCoordinator.Store.Changed += OnPersonalDataChangedForAutoBackup;
+                _fxCoordinator.SetLowMemoryMode(ThemeService.Active.Current.LowMemory);
+                ThemeService.Active.ThemeChanged += OnThemeChangedForDesktopFx;
+            }
+        }
+
+        private void OnThemeChangedForDesktopFx(object? sender, EventArgs e)
+        {
+            if (_cleanedUp || _fxCoordinator is null) return;
+            _fxCoordinator.SetLowMemoryMode(ThemeService.Active.Current.LowMemory);
         }
 
         private void ShutdownUsageAndVaultHooks(AppearanceSettings backupPrefs)
@@ -568,6 +588,13 @@ namespace WallArchivist
             }
             if (_themeOverrideStore is not null)
                 _themeOverrideStore.Changed -= OnPersonalDataChangedForAutoBackup;
+            if (_fxCoordinator is not null)
+            {
+                _fxCoordinator.Store.Changed -= OnPersonalDataChangedForAutoBackup;
+                ThemeService.Active.ThemeChanged -= OnThemeChangedForDesktopFx;
+                _fxCoordinator.Dispose();
+                _fxCoordinator = null;
+            }
             if (_dataVault is not null)
             {
                 try

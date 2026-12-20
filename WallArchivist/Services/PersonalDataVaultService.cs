@@ -131,6 +131,7 @@ public sealed class PersonalDataVaultService : IDisposable
         WallpaperSetStore.FileName,              // wallpaper-sets.json
         "saved-views.json",
         "wallpaper-config.json",
+        WallpaperFxStore.FileName,               // wallpaper-fx.json
         "workshop.json",
         "visual-style-index.json",
         LocalVisionModels.SceneryBankFile,       // visual-scenery-bank.json
@@ -829,6 +830,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 "classification.rules.json" => MergeClassificationRules(localBytes, importedBytes),
                 "classification.manual.json" or "classification.overrides.json" => MergeTagOverrides(localBytes, importedBytes),
                 "wallpaper-config.json" => MergeWallpaperConfig(localBytes, importedBytes),
+                "wallpaper-fx.json" => WallpaperFxStore.MergeJsonBytes(localBytes, importedBytes),
                 "favorites.json" or "groups.json" or "playlists.json" => MergeStringArrayJson(localBytes, importedBytes),
                 "metadata.json" or "categories.json" or "classification.history.json" or "classification.workshop.json" =>
                     MergeJsonObjectUnion(localBytes, importedBytes),
@@ -1348,7 +1350,19 @@ public sealed class PersonalDataVaultService : IDisposable
                         {
                             if ((root.TryGetProperty("PresetsByWallpaper", out var pEl) || root.TryGetProperty("presetsByWallpaper", out pEl))
                                 && pEl.ValueKind == JsonValueKind.Object)
-                                presets = pEl.EnumerateObject().Count();
+                                presets += pEl.EnumerateObject().Count();
+                        }
+                        break;
+
+                    case "wallpaper-fx.json":
+                        if (root.ValueKind == JsonValueKind.Object)
+                        {
+                            if ((root.TryGetProperty("profilesByWallpaper", out var fxEl) || root.TryGetProperty("ProfilesByWallpaper", out fxEl))
+                                && fxEl.ValueKind == JsonValueKind.Object)
+                                presets += fxEl.EnumerateObject().Count();
+                            if ((root.TryGetProperty("customFxRecipes", out var recEl) || root.TryGetProperty("CustomFxRecipes", out recEl))
+                                && recEl.ValueKind == JsonValueKind.Array)
+                                presets += recEl.GetArrayLength();
                         }
                         break;
                 }

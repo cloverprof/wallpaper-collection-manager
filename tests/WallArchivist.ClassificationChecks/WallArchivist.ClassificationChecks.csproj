@@ -14,6 +14,10 @@
     <Compile Include="..\..\WallArchivist\Services\WallpaperConfigSchema.cs" Link="WallpaperConfigSchema.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperConditionEvaluator.cs" Link="WallpaperConditionEvaluator.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperConfigStore.cs" Link="WallpaperConfigStore.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperFxProfile.cs" Link="WallpaperFxProfile.cs" />
+    <Compile Include="..\..\WallArchivist\Services\DesktopFxRenderer.cs" Link="DesktopFxRenderer.cs" />
+    <Compile Include="..\..\WallArchivist\Services\DesktopWorkerWHost.cs" Link="DesktopWorkerWHost.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperFxCoordinator.cs" Link="WallpaperFxCoordinator.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperFramingMath.cs" Link="WallpaperFramingMath.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperColorFilters.cs" Link="WallpaperColorFilters.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperAspectClassifier.cs" Link="WallpaperAspectClassifier.cs" />
