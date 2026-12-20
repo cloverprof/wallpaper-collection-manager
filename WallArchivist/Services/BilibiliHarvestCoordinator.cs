@@ -535,7 +535,15 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         return remaining.ToArray();
     }
 
+    // Keep display thumbnails separate from the 320px letterboxed scoring input, within the same LRU budget.
+    internal bool TryGetCardPreview(ulong workshopId, out byte[]? bytes) =>
+        _imageByteCache.TryGet($"card:{workshopId}", out bytes);
+
+    internal void CacheCardPreview(ulong workshopId, byte[] bytes) =>
+        _imageByteCache.Set($"card:{workshopId}", bytes);
+
     public bool TryGetCachedPreviewBytes(ulong workshopId, out byte[]? bytes) =>
+        TryGetCardPreview(workshopId, out bytes) ||
         _imageByteCache.TryGet($"ws:{workshopId}", out bytes);
 
     public bool TryGetCachedCoverBytes(string? coverUrl, out byte[]? bytes)
@@ -1108,6 +1116,17 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                 IsManualPickFilteredOut: it.IsManualPickFilteredOut);
         }
         return new BucketSelectionUndoSnapshot(bucket, entries);
+    }
+
+    internal bool ApplyActivePolicy(BilibiliHarvestItem item)
+    {
+        var preferences = _activePreferences;
+        // A completed subscription may still be waiting for its cleanup retry. Re-ranking
+        // must not replace its dependency with the next unowned wallpaper.
+        if (item.SubscribedInSession || item.CleanedInSession)
+            return EvaluateItem(item).Eligible.Length > 0;
+        ApplyPolicyToSingleItem(item, preferences.GetPolicyForBucket(item.Bucket), preferences.AutoCleanupOnSelect, out bool eligible);
+        return eligible;
     }
 
     private void ApplyPolicyToSingleItem(

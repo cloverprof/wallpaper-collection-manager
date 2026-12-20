@@ -46,16 +46,6 @@ public sealed partial class BilibiliHarvestWindow : Window
         AiBridge
     }
 
-    private sealed record TypePreset(string? Tag, string Label)
-    {
-        public override string ToString() => Label;
-    }
-
-    private sealed record SizePreset(long? MaxBytes, string Label)
-    {
-        public override string ToString() => Label;
-    }
-
     private sealed record MaxScanPreset(int Count, string Label)
     {
         public override string ToString() => Label;
@@ -354,27 +344,6 @@ public sealed partial class BilibiliHarvestWindow : Window
         _suppressFilterEvents = true;
         try
         {
-            TypeFilterCombo.ItemsSource = new[]
-            {
-                new TypePreset(null, UiText.Get("全部类型")),
-                new TypePreset("Scene", UiText.Get("场景 (Scene)")),
-                new TypePreset("Video", UiText.Get("视频 (Video)")),
-                new TypePreset("Web", UiText.Get("网页 (Web)")),
-                new TypePreset("Application", UiText.Get("应用 (App)"))
-            };
-            TypeFilterCombo.SelectedIndex = 0;
-
-            SizeCapCombo.ItemsSource = new[]
-            {
-                new SizePreset(null, UiText.Get("不限")),
-                new SizePreset(50L * 1024 * 1024, "50 MB"),
-                new SizePreset(100L * 1024 * 1024, "100 MB"),
-                new SizePreset(200L * 1024 * 1024, "200 MB"),
-                new SizePreset(500L * 1024 * 1024, "500 MB"),
-                new SizePreset(1024L * 1024 * 1024, "1 GB")
-            };
-            SizeCapCombo.SelectedIndex = 0;
-
             MaxScanCombo.ItemsSource = new[]
             {
                 new MaxScanPreset(0, UiText.Get("不限")),
@@ -417,12 +386,9 @@ public sealed partial class BilibiliHarvestWindow : Window
         BuiltInModeLabel.Text = UiText.Get("扫码导入");
         AiBridgeModeLabel.Text = UiText.Get("JSON 导入");
 
-        FilterTypeLabel.Text = UiText.Get("类型");
-        FilterSizeLabel.Text = UiText.Get("体积");
         MaxScanLabel.Text = UiText.Get("上限");
         CoverOcrCheck.Content = UiText.Get("识别封面文字");
         ToolTipService.SetToolTip(CoverOcrCheck, UiText.Get("标题无匹配时，识别封面中的工坊 ID 或文字。"));
-        ToolTipService.SetToolTip(SizeCapCombo, UiText.Get("可选择预设或直接输入 MB 数值，0 或留空为不限。"));
         ToolTipService.SetToolTip(MaxScanCombo, UiText.Get("可选择预设或直接输入扫描数量，0 或留空为不限。"));
 
         QrLoginHeading.Text = UiText.Get("使用哔哩哔哩 App 扫码登录");
@@ -557,8 +523,6 @@ public sealed partial class BilibiliHarvestWindow : Window
             SourceSummaryText.Foreground = _textPrimaryBrush;
             ToggleSourceChevron.Foreground = _textSecondaryBrush;
             ProgressStatusText.Foreground = _textSecondaryBrush;
-            FilterTypeLabel.Foreground = _textSecondaryBrush;
-            FilterSizeLabel.Foreground = _textSecondaryBrush;
             MaxScanLabel.Foreground = _textSecondaryBrush;
             QrLoginHeading.Foreground = _textPrimaryBrush;
             QrPrivacyHint.Foreground = _textSecondaryBrush;
@@ -686,8 +650,6 @@ public sealed partial class BilibiliHarvestWindow : Window
     {
         BuiltInModeButton.IsEnabled = enabled;
         AiBridgeModeButton.IsEnabled = enabled;
-        TypeFilterCombo.IsEnabled = enabled;
-        SizeCapCombo.IsEnabled = enabled;
         MaxScanCombo.IsEnabled = enabled;
         CoverOcrCheck.IsEnabled = enabled;
         RefreshSourcesButton.IsEnabled = enabled;
@@ -743,16 +705,6 @@ public sealed partial class BilibiliHarvestWindow : Window
         UpdateModeVisuals();
     }
 
-    private long? ResolveSizeCapBytes()
-    {
-        string raw = SizeCapCombo.Text?.Trim() ?? "";
-        if (TryParseSizeCapText(raw, out long? parsed))
-            return parsed;
-        if (SizeCapCombo.SelectedItem is SizePreset preset)
-            return preset.MaxBytes;
-        return null;
-    }
-
     private int ResolveMaxScanCount()
     {
         string raw = MaxScanCombo.Text?.Trim() ?? "";
@@ -781,54 +733,6 @@ public sealed partial class BilibiliHarvestWindow : Window
         return false;
     }
 
-    private static bool TryParseSizeCapText(string raw, out long? maxBytes)
-    {
-        maxBytes = null;
-        if (string.IsNullOrWhiteSpace(raw)
-            || string.Equals(raw, "0", StringComparison.Ordinal)
-            || string.Equals(raw, "不限", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(raw, "不限体积", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(raw, "Unlimited", StringComparison.OrdinalIgnoreCase))
-        {
-            maxBytes = null;
-            return true;
-        }
-
-        string cleaned = raw.Replace("≤", "", StringComparison.Ordinal).Replace("<=", "", StringComparison.Ordinal).Trim();
-        double multiplier = 1024d * 1024d;
-        if (cleaned.EndsWith("GB", StringComparison.OrdinalIgnoreCase))
-        {
-            multiplier = 1024d * 1024d * 1024d;
-            cleaned = cleaned[..^2].Trim();
-        }
-        else if (cleaned.EndsWith("MB", StringComparison.OrdinalIgnoreCase))
-        {
-            cleaned = cleaned[..^2].Trim();
-        }
-        else if (cleaned.EndsWith("KB", StringComparison.OrdinalIgnoreCase))
-        {
-            multiplier = 1024d;
-            cleaned = cleaned[..^2].Trim();
-        }
-
-        if (double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out double num) && num >= 0)
-        {
-            maxBytes = num == 0 ? null : (long)Math.Round(num * multiplier);
-            return true;
-        }
-        return false;
-    }
-
-    private WorkshopCandidateFilter BuildActiveCandidateFilter()
-    {
-        var type = (TypeFilterCombo.SelectedItem as TypePreset)?.Tag;
-        var maxBytes = ResolveSizeCapBytes();
-        HashSet<string>? types = string.IsNullOrWhiteSpace(type)
-            ? null
-            : new HashSet<string>(StringComparer.OrdinalIgnoreCase) { type };
-        return new WorkshopCandidateFilter(types, maxBytes);
-    }
-
     private BilibiliHarvestOptions BuildHarvestOptions(bool isDryRun = true)
     {
         int maxScan = ResolveMaxScanCount();
@@ -836,40 +740,13 @@ public sealed partial class BilibiliHarvestWindow : Window
             IsDryRun: isDryRun,
             FetchDetailsAndPinnedComments: true,
             EnableCoverOcrFallback: CoverOcrCheck.IsChecked == true,
-            MaxCandidatesPerVideo: 3,
+            MaxCandidatesPerVideo: BilibiliHarvestCoordinator.MaxRetainedCandidatesPerVideo,
             MaxVideosToScan: maxScan,
             Sort: WorkshopSearchSort.Relevance,
             RatingFilter: WallpaperRatingFilter.All,
-            CandidateFilter: BuildActiveCandidateFilter());
+            CandidateFilter: WorkshopCandidateFilter.Default);
     }
 
-    private void FilterPreset_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (_suppressFilterEvents || _isClosed) return;
-        if (ReferenceEquals(sender, SizeCapCombo) && SizeCapCombo.SelectedItem is SizePreset preset)
-        {
-            _suppressFilterEvents = true;
-            SizeCapCombo.Text = preset.Label;
-            _suppressFilterEvents = false;
-        }
-        ApplyActiveCandidateFilter();
-    }
-
-    private void SizeCapCombo_TextSubmitted(ComboBox sender, ComboBoxTextSubmittedEventArgs args)
-    {
-        if (_isClosed) return;
-        if (!TryParseSizeCapText(args.Text?.Trim() ?? "", out long? maxBytes))
-        {
-            args.Handled = true;
-            return;
-        }
-        _suppressFilterEvents = true;
-        sender.SelectedIndex = -1;
-        sender.Text = maxBytes is null ? UiText.Get("不限") : FormatSizeCapLabel(maxBytes.Value);
-        _suppressFilterEvents = false;
-        args.Handled = true;
-        ApplyActiveCandidateFilter();
-    }
 
     private void MaxScanCombo_TextSubmitted(ComboBox sender, ComboBoxTextSubmittedEventArgs args)
     {
@@ -885,25 +762,6 @@ public sealed partial class BilibiliHarvestWindow : Window
         _suppressFilterEvents = false;
         args.Handled = true;
         CaptureCurrentFilterState();
-        PersistCheckpointNowIfIdle();
-    }
-
-    private static string FormatSizeCapLabel(long bytes)
-    {
-        if (bytes >= 1024L * 1024 * 1024 && bytes % (1024L * 1024 * 1024) == 0)
-            return $"{bytes / (1024L * 1024 * 1024)} GB";
-        return $"{Math.Max(1L, (long)Math.Round(bytes / (1024d * 1024d)))} MB";
-    }
-
-    private void ApplyActiveCandidateFilter()
-    {
-        CaptureCurrentFilterState();
-        _coordinator.SetCandidateFilter(BuildActiveCandidateFilter());
-        var summary = _coordinator.BuildSummary(isDryRunOverride: true);
-        _lastSummary = summary;
-        UpdateTabCounts(summary);
-        UpdateFooterSummary(summary);
-        RefreshRealizedRowSelections();
         PersistCheckpointNowIfIdle();
     }
 
@@ -1275,6 +1133,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         _scanCompletedCleanly = false;
         HideRestoreBanner();
         _coordinator.Clear();
+        ResetCandidateState();
         _activeCandidateIndex.Clear();
         ClearDisplayedRows();
         var emptySummary = _coordinator.BuildSummary(isDryRunOverride: true);
@@ -1403,6 +1262,7 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private int BeginScanUi(bool preserveExisting = false)
     {
+        ResetCandidateState();
         CancelScan();
         _scanCts = new CancellationTokenSource();
         int epoch = Interlocked.Increment(ref _scanEpoch);
@@ -1462,6 +1322,7 @@ public sealed partial class BilibiliHarvestWindow : Window
     private void EnqueueScannedItem(BilibiliHarvestItem item, int epoch)
     {
         if (_isClosed || epoch != _scanEpoch) return;
+        ApplyRowPolicy(item);
         _pendingScanItems.Enqueue(item);
 
         int sinceFlush = Interlocked.Increment(ref _itemsSinceLastCheckpointFlush);
@@ -1957,6 +1818,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             if (answer != ContentDialogResult.Primary || _isClosed || _isScanning || _isExecuting) return;
 
             UiSoundService.Shared.Play(UiSoundCue.Tap);
+            ResetCandidateState();
             _isExecuting = true;
             ScanProgressBar.Visibility = Visibility.Visible;
             ScanProgressBar.IsIndeterminate = true;
@@ -2049,6 +1911,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             finally
             {
                 _isExecuting = false;
+                _qualifying.Clear();
                 if (_disposeDeferredUntilExecutionEnds)
                 {
                     DisposeCoordinatorAndClients();
@@ -2365,6 +2228,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         HideRestoreBanner();
 
         _coordinator.Clear();
+        ResetCandidateState();
         _activeCandidateIndex.Clear();
         _expandedFakeLinks.Clear();
         _expandedCompilations.Clear();
@@ -2508,40 +2372,6 @@ public sealed partial class BilibiliHarvestWindow : Window
         _suppressFilterEvents = true;
         try
         {
-            if (TypeFilterCombo.ItemsSource is TypePreset[] typePresets)
-            {
-                int typeIdx = 0;
-                if (!string.IsNullOrWhiteSpace(filterState.TypeTag))
-                {
-                    for (int i = 0; i < typePresets.Length; i++)
-                    {
-                        if (string.Equals(typePresets[i].Tag, filterState.TypeTag, StringComparison.OrdinalIgnoreCase))
-                        {
-                            typeIdx = i;
-                            break;
-                        }
-                    }
-                }
-                TypeFilterCombo.SelectedIndex = typeIdx;
-            }
-
-            if (SizeCapCombo.ItemsSource is SizePreset[] sizePresets)
-            {
-                int matchedIdx = -1;
-                for (int i = 0; i < sizePresets.Length; i++)
-                {
-                    if (sizePresets[i].MaxBytes == filterState.MaxSizeBytes)
-                    {
-                        matchedIdx = i;
-                        break;
-                    }
-                }
-                SizeCapCombo.SelectedIndex = matchedIdx;
-                SizeCapCombo.Text = filterState.MaxSizeBytes is null
-                    ? UiText.Get("不限")
-                    : FormatSizeCapLabel(filterState.MaxSizeBytes.Value);
-            }
-
             if (MaxScanCombo.ItemsSource is MaxScanPreset[] maxPresets)
             {
                 int matchedIdx = -1;
@@ -2566,14 +2396,29 @@ public sealed partial class BilibiliHarvestWindow : Window
             _suppressFilterEvents = false;
         }
 
-        _lastFilterState = filterState;
+        CaptureCurrentFilterState();
     }
 
     private void ApplyRestoredCheckpointToUi(BilibiliHarvestCheckpoint cp)
     {
         ApplyRestoredFilterStateToUi(cp.FilterState);
-        _coordinator.SetCandidateFilter(BuildActiveCandidateFilter());
+        if (cp.PreferencesSnapshot is null && (cp.FilterState.TypeTag is not null || cp.FilterState.MaxSizeBytes.HasValue))
+        {
+            var legacy = BilibiliCandidatePreferences.Default;
+            foreach (var bucket in RankedBuckets)
+            {
+                var policy = legacy.GetPolicyForBucket(bucket);
+                legacy = legacy.WithUpdatedPolicy(bucket, policy with
+                {
+                    AllowedTypes = cp.FilterState.TypeTag is { Length: > 0 } tag ? [tag] : policy.AllowedTypes,
+                    SizeRules = BilibiliCandidatePolicy.AllWallpaperTypes.ToDictionary(t => t, _ => new CandidateSizeRule(null, cp.FilterState.MaxSizeBytes))
+                });
+            }
+            cp = cp with { PreferencesSnapshot = legacy };
+        }
         _coordinator.RestoreFromCheckpoint(cp);
+        ResetCandidateState();
+        foreach (var item in _coordinator.Items) ApplyRowPolicy(item);
 
         _activeCandidateIndex.Clear();
         foreach (var snap in cp.AnalyzedItems)
@@ -2604,8 +2449,8 @@ public sealed partial class BilibiliHarvestWindow : Window
     private void CaptureCurrentFilterState()
     {
         _lastFilterState = new BilibiliCheckpointFilterState(
-            TypeTag: (TypeFilterCombo.SelectedItem as TypePreset)?.Tag,
-            MaxSizeBytes: ResolveSizeCapBytes(),
+            TypeTag: null,
+            MaxSizeBytes: null,
             MaxVideosToScan: ResolveMaxScanCount(),
             EnableCoverOcr: CoverOcrCheck.IsChecked == true);
     }
@@ -2651,7 +2496,8 @@ public sealed partial class BilibiliHarvestWindow : Window
             FilterState: _lastFilterState,
             ActiveTab: _activeTab,
             PendingVideoQueue: queueArr,
-            AnalyzedItems: analyzed);
+            AnalyzedItems: analyzed,
+            PreferencesSnapshot: _coordinator.ActivePreferences);
     }
 
     private void ScheduleBackgroundCheckpointFlush(bool isComplete)

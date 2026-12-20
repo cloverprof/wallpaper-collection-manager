@@ -933,6 +933,24 @@ internal static class BilibiliCandidateRankerChecks
             && WorkshopSubscriptions.BuildCardPreviewUrl("https://example.com/a.jpg") == "https://example.com/a.jpg",
             $"BuildCardPreviewUrl produces crisp 512px fit URL without impolicy=Letterbox (got '{cardUrl}')");
 
+        using var coordinator = CreateMockCoordinator([]);
+        coordinator.CachePreviewBytes(123, [1]);
+        check(!coordinator.TryGetCardPreview(123, out _), "A scoring thumbnail cannot satisfy a 512px card request");
+        coordinator.CacheCardPreview(123, [2]);
+        check(coordinator.TryGetCachedPreviewBytes(123, out var preview) && preview is [2],
+            "Card and inspector prefer the clean display thumbnail");
+
+        var row = MakeHarvestItem("BVpolicy", BilibiliHarvestBucket.NeedsReview, [
+            MakeRanked(MakeWs(123, "A", "scene", "3840 x 2160", 5000000, 500), .90f),
+            MakeRanked(MakeWs(124, "B", "video", "3840 x 2160", 5000000, 100), .75f)]);
+        check(coordinator.ApplyActivePolicy(row) && row.SelectedWorkshopIds is [123]
+            && row.CleanupIntent == CleanupIntent.AfterSuccessfulSubscription,
+            "Incremental review results select the top candidate and link removal");
+        row.SubscribedInSession = true;
+        row.AlreadyOwnedWorkshopIds = [123];
+        check(coordinator.ApplyActivePolicy(row) && row.SelectedWorkshopIds is [123] && row.SubscribedInSession,
+            "Re-ranking cannot replace a successful subscription during cleanup retry");
+
         // Responsive slots breakpoint (Astra Section 4.1: >= 3*248+16 = 760 -> 3, else 2)
         check(BilibiliCompareViewModel.ResolveResponsiveCandidateSlots(760) == 3
             && BilibiliCompareViewModel.ResolveResponsiveCandidateSlots(759) == 2

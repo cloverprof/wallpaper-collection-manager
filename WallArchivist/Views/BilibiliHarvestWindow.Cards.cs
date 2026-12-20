@@ -93,6 +93,8 @@ public sealed partial class BilibiliHarvestWindow
         public TextBlock? Warning { get; set; }
         public TextBlock? Summary { get; set; }
         public CompilationGroup? Group { get; set; }
+        public CandidatePage? Page;
+        public bool DeferredFetch;
         public bool InViewport { get; set; }
         public CheckBox? CleanupCheck { get; set; }
 
@@ -122,7 +124,8 @@ public sealed partial class BilibiliHarvestWindow
             BoundHistory = null;
             BiliCover?.CancelAndClear();
             Group = null;
-            InViewport = false;
+            Page?.Clear();
+            InViewport = DeferredFetch = false;
             foreach (var cell in Cells) cell.Clear();
             foreach (var slot in ExtraImageSlots)
                 slot.CancelAndClear();
@@ -181,7 +184,7 @@ public sealed partial class BilibiliHarvestWindow
                     "SourceOnly" => _owner.CreateSourceOnlyRow(),
                     "History" => _owner.CreateHistoryRow(),
                     "Ignored" => _owner.CreateIgnoredRow(),
-                    _ => _owner.CreateMatrix(templateId, Math.Clamp(((BilibiliHarvestItem)args.Data).Candidates.Count, 2, 6))
+                    _ => _owner.CreateMatrix()
                 };
                 created.RootBorder.Tag = created;
                 element = created.RootBorder;
@@ -218,8 +221,7 @@ public sealed partial class BilibiliHarvestWindow
             }
             int limit = ctrl.TemplateId switch
             {
-                "Single" => 10, "Ignored" => 16, "Multi2" or "Multi3" => 4,
-                "Multi4" or "Multi5" => 2, "Multi6" => 1, "Group" or "Compilation" => 3, _ => 6
+                "Single" => 10, "Ignored" => 16, "Matrix" => 4, "Group" or "Compilation" => 3, _ => 6
             };
             if (!_owner._isClosed && pool.Count < limit && _pools.Values.Sum(p => p.Count) < 40)
                 pool.Push(fe);
@@ -238,6 +240,15 @@ public sealed partial class BilibiliHarvestWindow
         _rowFactory = new HarvestRowFactory(this);
         CardsRepeater.ItemTemplate = _rowFactory;
         CardsRepeater.ItemsSource = _activeRows;
+        double previousOffset = 0;
+        CardsScrollViewer.ViewChanged += (_, _) =>
+        {
+            double offset = CardsScrollViewer.VerticalOffset;
+            if (Math.Abs(offset - previousOffset) < 2) return;
+            previousOffset = offset;
+            foreach (var row in _realizedControllers)
+                if (row.InViewport && row.DeferredFetch) UpdateAuthorRequests(row);
+        };
     }
 
     private void DisposeAllRealizedRows()
@@ -261,7 +272,7 @@ public sealed partial class BilibiliHarvestWindow
             BilibiliCardTemplateKind.Ignored => "Ignored",
             BilibiliCardTemplateKind.Compilation => "Compilation",
             BilibiliCardTemplateKind.SourceOnly => "SourceOnly",
-            _ => item.Candidates.Count == 1 ? "Single" : $"Multi{Math.Clamp(item.Candidates.Count, 2, 6)}"
+            _ => item.Candidates.Count == 1 ? "Single" : "Matrix"
         },
         _ => "Ignored"
     };
@@ -295,8 +306,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void InitializeTabCleanupBar()
     {
-        if (CardsScrollViewer.Parent is not Grid listHost)
-            return;
+        var listHost = ResultListHost;
 
         if (listHost.RowDefinitions.Count == 0)
         {
@@ -407,6 +417,7 @@ public sealed partial class BilibiliHarvestWindow
         };
         Grid.SetRow(_tabCleanupBarBorder, 0);
         listHost.Children.Insert(0, _tabCleanupBarBorder);
+        InitializeCandidateBar(listHost);
     }
 
     private static bool SupportsInlineCleanupBar(BilibiliTabKey tab) =>
@@ -414,6 +425,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void UpdateTabCleanupBar()
     {
+        UpdateCandidateBar();
         if (_isClosed || _tabCleanupBarBorder is null || _tabCleanupBarText is null
             || _tabMarkAllRemovalButton is null || _tabKeepAllButton is null)
             return;
@@ -470,6 +482,7 @@ public sealed partial class BilibiliHarvestWindow
         if (bucket is null) return;
 
         UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _undoSnapshot = null;
         _coordinator.SetCleanupForBucket(bucket.Value, markForRemoval);
         RefreshRealizedRowSelections();
         UpdateFooterSummary();
@@ -752,6 +765,7 @@ public sealed partial class BilibiliHarvestWindow
             };
             selectAll.Click += (_, _) =>
             {
+                _undoSnapshot = null;
                 _coordinator.SetCleanupForBucket(bucket.Value, true);
                 RefreshRealizedRowSelections();
                 UpdateFooterSummary();
@@ -766,6 +780,7 @@ public sealed partial class BilibiliHarvestWindow
             };
             clearAll.Click += (_, _) =>
             {
+                _undoSnapshot = null;
                 _coordinator.SetCleanupForBucket(bucket.Value, false);
                 RefreshRealizedRowSelections();
                 UpdateFooterSummary();
@@ -1046,6 +1061,9 @@ public sealed partial class BilibiliHarvestWindow
         if (item.Candidates.Count == 0) return -1;
         if (_activeCandidateIndex.TryGetValue(item.Key, out int saved))
             return Math.Clamp(saved, 0, item.Candidates.Count - 1);
+        if (item.ActiveWorkshopId is { } active)
+            for (int i = 0; i < item.Candidates.Count; i++)
+                if (item.Candidates[i].Item.Id == active) return i;
         return Math.Max(0, BilibiliCompareViewModel.FindSingleSelectedCandidateIndex(item));
     }
 
@@ -1594,6 +1612,7 @@ public sealed partial class BilibiliHarvestWindow
             return;
 
         UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _undoSnapshot = null;
         _coordinator.SetItemCleanup(item, ctrl.CleanupCheck.IsChecked == true);
         UpdateSelection(ctrl, item);
         UpdateFooterSummary();
@@ -1889,7 +1908,9 @@ public sealed partial class BilibiliHarvestWindow
         {
             await _coordinator.ReSearchItemAsync(item, q, BuildHarvestOptions(isDryRun: true), _windowCts.Token);
             if (_isClosed || epoch != _scanEpoch || _isScanning || _isExecuting) return;
-            _activeCandidateIndex[item.Key] = 0;
+            _undoSnapshot = null;
+            ApplyRowPolicy(item);
+            _activeCandidateIndex.TryRemove(item.Key, out _);
             _expandedSearchBars.Remove(item.Key);
             var summary = _coordinator.BuildSummary(isDryRunOverride: true);
             _lastSummary = summary;
@@ -1941,7 +1962,13 @@ public sealed partial class BilibiliHarvestWindow
             bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
                 .HasFlag(CoreVirtualKeyStates.Down);
 
-            int digit = (int)e.Key - (int)VirtualKey.Number1;
+            int digit = e.Key == VirtualKey.Number0 ? 9 : (int)e.Key - (int)VirtualKey.Number1;
+            if (ctrl.Page is { } page && digit is >= 0 and < 10 && digit < page.Order.Length)
+            {
+                MovePageFocus(ctrl, digit);
+                e.Handled = true;
+                return;
+            }
             if (digit is >= 0 and < 6 && digit < ctrl.Cells.Count)
             {
                 FocusCandidate(ctrl, digit);
@@ -1953,6 +1980,13 @@ public sealed partial class BilibiliHarvestWindow
                 case VirtualKey.Left:
                 case VirtualKey.Right:
                     if (ctrl.Cells.Count == 0) return;
+                    if (ctrl.Page is { } paging)
+                    {
+                        int rank = Array.IndexOf(paging.Order, GetActiveCandidateIndex(item));
+                        MovePageFocus(ctrl, rank + (e.Key == VirtualKey.Left ? -1 : 1));
+                        e.Handled = true;
+                        return;
+                    }
                     int current = ctrl.Cells.FindIndex(c => c.Index == GetActiveCandidateIndex(item));
                     FocusCandidate(ctrl, Math.Clamp(current + (e.Key == VirtualKey.Left ? -1 : 1), 0, ctrl.Cells.Count - 1));
                     e.Handled = true;
@@ -2091,13 +2125,15 @@ public sealed partial class BilibiliHarvestWindow
         bool isBiliCover,
         int decodeWidth,
         CancellationToken externalCt = default,
-        ulong? cacheWorkshopId = null)
+        ulong? cacheWorkshopId = null,
+        CandidateBindMode mode = CandidateBindMode.AllowVisibleFetch)
     {
         boundKey = $"{boundKey}:{decodeWidth}:{url}";
         if (slot.BoundKey == boundKey && (slot.Image.Source is not null || slot.Cts is not null))
             return;
 
         slot.CancelAndClear();
+        if (mode == CandidateBindMode.CacheOnly && preloadedBytes is not { Length: > 0 }) return;
         slot.BoundKey = boundKey;
         int gen = ++slot.Generation;
         var cts = externalCt.CanBeCanceled
@@ -2105,7 +2141,7 @@ public sealed partial class BilibiliHarvestWindow
             : CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         slot.Cts = cts;
 
-        _ = LoadSlotImageAsync(slot, gen, boundKey, preloadedBytes, url, isBiliCover, decodeWidth, cacheWorkshopId, cts.Token);
+        _ = LoadSlotImageAsync(slot, gen, boundKey, preloadedBytes, url, isBiliCover, decodeWidth, cacheWorkshopId, cts.Token, mode);
     }
 
     private async Task LoadSlotImageAsync(
@@ -2117,11 +2153,12 @@ public sealed partial class BilibiliHarvestWindow
         bool isBiliCover,
         int decodeWidth,
         ulong? cacheWorkshopId,
-        CancellationToken ct)
+        CancellationToken ct,
+        CandidateBindMode mode)
     {
         try
         {
-            bool hd = decodeWidth > 448;
+            bool hd = decodeWidth > 512;
             bool Current() => !_isClosed && !ct.IsCancellationRequested && slot.Generation == expectedGen && slot.BoundKey == expectedKey;
 
             async Task PaintAsync(byte[] bytes, int width)
@@ -2143,8 +2180,8 @@ public sealed partial class BilibiliHarvestWindow
 
             if (preloadedBytes is { Length: > 0 })
             {
-                await PaintAsync(preloadedBytes, Math.Min(decodeWidth, 448));
-                if (!hd) return;
+                await PaintAsync(preloadedBytes, Math.Min(decodeWidth, 512));
+                if (!hd || mode == CandidateBindMode.CacheOnly) return;
             }
             if (!Current() || string.IsNullOrWhiteSpace(url)) return;
             preloadedBytes = null;
@@ -2158,7 +2195,11 @@ public sealed partial class BilibiliHarvestWindow
                 if (!hd)
                 {
                     if (isBiliCover) _coordinator.CacheCoverBytes(url, bytes);
-                    else if (cacheWorkshopId is { } id and > 0) _coordinator.CachePreviewBytes(id, bytes);
+                    else if (cacheWorkshopId is { } id and > 0)
+                    {
+                        if (decodeWidth == 512) _coordinator.CacheCardPreview(id, bytes);
+                        else _coordinator.CachePreviewBytes(id, bytes);
+                    }
                 }
                 await PaintAsync(bytes, decodeWidth);
             }

@@ -11,17 +11,24 @@ public sealed partial class BilibiliHarvestWindow
     {
         if (ctrl.BoundItem is not { } item || _isDialogOpen || _isClosed) return;
         int index = position >= 0 ? ctrl.Cells[position].Index : GetActiveCandidateIndex(item);
-        try { await ShowComparisonInspectorAsync(item, index); }
+        try
+        {
+            var order = ctrl.Page?.Order ?? Enumerable.Range(0, item.Candidates.Count).ToArray();
+            await ShowComparisonInspectorAsync(item, order, index, ctrl.Page?.Excluded == true);
+        }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             if (!_isClosed) _options.ShowToast(UiText.Get("封面放大对比"), error.Message);
         }
     }
 
-    private async Task ShowComparisonInspectorAsync(BilibiliHarvestItem item, int active)
+    private async Task ShowComparisonInspectorAsync(BilibiliHarvestItem item, int[] order, int indexInPool, bool excluded)
     {
-        var candidates = item.Candidates;
-        int count = candidates.Count;
+        var pool = item.Candidates;
+        if (order.Any(i => i >= pool.Count)) return;
+        var candidates = order.Select(i => pool[i]).ToArray();
+        int count = candidates.Length;
+        int active = count == 0 ? -1 : Math.Max(0, Array.IndexOf(order, indexInPool));
         int pinned = -1;
         double width = Math.Clamp(Root.ActualWidth - 128, 520, 1450);
         double height = Math.Min(width * 0.285, Math.Max(170, Root.ActualHeight - 390));
@@ -117,12 +124,12 @@ public sealed partial class BilibiliHarvestWindow
             ShowCandidate(current, active);
             pin.Content = pinned < 0 ? UiText.Get("固定对照") : UiText.Get("取消固定");
             if (active < 0) return;
-            int start = Math.Clamp(active - 2, 0, Math.Max(0, count - 6));
+            int start = Math.Clamp(active - 4, 0, Math.Max(0, count - 10));
             if (firstButton != start)
             {
                 firstButton = start;
                 buttons.Children.Clear();
-                for (int i = start; i < Math.Min(start + 6, count); i++)
+                for (int i = start; i < Math.Min(start + 10, count); i++)
                 {
                     int index = i;
                     var button = ActionButton((i + 1).ToString());
@@ -139,7 +146,8 @@ public sealed partial class BilibiliHarvestWindow
             }
             var ws = candidates[active].Item;
             dialog.PrimaryButtonText = UiText.Get("选择并关闭");
-            dialog.IsPrimaryButtonEnabled = Availability(item, ws) == CandidateAvailability.Available
+            dialog.IsPrimaryButtonEnabled = !excluded && Availability(item, ws) == CandidateAvailability.Available
+                && (!IsRanked(item) || _coordinator.EvaluateItem(item).Eligible.Any(c => c.Item.Id == ws.Id))
                 && BilibiliCompareViewModel.ResolveCardTemplate(item) is BilibiliCardTemplateKind.Comparison or BilibiliCardTemplateKind.Compilation;
         }
 
@@ -158,8 +166,8 @@ public sealed partial class BilibiliHarvestWindow
         };
         dialog.PreviewKeyDown += (_, e) =>
         {
-            int digit = (int)e.Key - (int)VirtualKey.Number1;
-            if (digit >= 0 && digit < Math.Min(count, 6)) Switch(digit);
+            int digit = e.Key == VirtualKey.Number0 ? 9 : (int)e.Key - (int)VirtualKey.Number1;
+            if (digit >= 0 && digit < Math.Min(count, 10)) Switch(digit);
             else if (count > 1 && e.Key is VirtualKey.Left or VirtualKey.Right)
                 Switch((active + count + (e.Key == VirtualKey.Left ? -1 : 1)) % count);
             else return;
@@ -169,8 +177,12 @@ public sealed partial class BilibiliHarvestWindow
         {
             Switch(active);
             if (await TryShowDialogAsync(dialog) == ContentDialogResult.Primary && active >= 0
-                && ReferenceEquals(item.Candidates, candidates) && !item.SelectedWorkshopIds.Contains(candidates[active].Item.Id))
-                ToggleSelection(item, active);
+                && !excluded && ReferenceEquals(item.Candidates, pool) && !item.SelectedWorkshopIds.Contains(candidates[active].Item.Id))
+            {
+                ToggleSelection(item, order[active]);
+                foreach (var row in _realizedControllers)
+                    if (row.BoundItem == item && row.Page is not null) MovePageFocus(row, active);
+            }
         }
         finally
         {

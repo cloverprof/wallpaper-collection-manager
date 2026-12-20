@@ -1,4 +1,5 @@
 using Microsoft.UI.Text;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -13,7 +14,11 @@ public sealed partial class BilibiliHarvestWindow
 
     private sealed class CandidateCell
     {
-        public int Index;
+        public int Index = -1;
+        public int Rank;
+        public string? Exclusion;
+        public required TextBlock Resolution, Rating;
+        public readonly Border Meter = new() { CornerRadius = new CornerRadius(3), RenderTransform = new ScaleTransform() };
         public required ImageSlot Cover;
         public required HyperlinkButton Title;
         public required TextBlock TitleText, Author, Subs, Votes, Specs, Size, Trait, Basis;
@@ -145,7 +150,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private CandidateCell NewCell(RowController ctrl, int number)
     {
-        var (link, title) = CreateSingleLineTitleLink(number == 0 ? 14 : 13, FontWeights.SemiBold);
+        var (link, title) = CreateSingleLineTitleLink(14, FontWeights.SemiBold);
         var select = ActionButton("");
         var cell = new CandidateCell
         {
@@ -153,15 +158,18 @@ public sealed partial class BilibiliHarvestWindow
             Status = CreateSpecText(12.5, FontWeights.SemiBold),
             Cover = CreateCoverPairSlot(number == 0 ? UiText.Get("工坊") : $"{number}", 160, 90,
                 () => _ = InspectRowAsync(ctrl, number - 1)).Slot,
-            Author = Caption("", 12.5), Subs = CreateSpecText(12, FontWeights.SemiBold),
-            Votes = CreateSpecText(12, FontWeights.SemiBold), Basis = CreateSpecText(12, FontWeights.SemiBold),
-            Specs = Caption(), Size = Caption(), Trait = CreateSpecText(12, FontWeights.SemiBold),
+            Author = Caption("", 12.5), Subs = CreateSpecText(17, FontWeights.SemiBold),
+            Votes = CreateSpecText(12.5, FontWeights.SemiBold), Basis = CreateSpecText(13, FontWeights.SemiBold),
+            Specs = CreateSpecText(12.5, FontWeights.SemiBold), Size = CreateSpecText(16, FontWeights.SemiBold),
+            Resolution = CreateSpecText(12.5, FontWeights.SemiBold), Rating = CreateSpecText(12.5, FontWeights.SemiBold), Trait = CreateSpecText(12, FontWeights.SemiBold),
             Frame = new Border { IsTabStop = true, UseSystemFocusVisuals = true, BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(5), Background = _panelSubtleBrush }
         };
+        Typography.SetNumeralAlignment(cell.Subs, Microsoft.UI.Xaml.FontNumeralAlignment.Tabular);
+        Typography.SetNumeralAlignment(cell.Size, Microsoft.UI.Xaml.FontNumeralAlignment.Tabular);
         select.Click += (_, _) =>
         {
-            if (ctrl.BoundItem is { } item) ToggleSelection(item, cell.Index);
+            if (ctrl.BoundItem is { } item && cell.Exclusion is null) ToggleSelection(item, cell.Index);
         };
         cell.Frame.GotFocus += (_, _) =>
         {
@@ -193,7 +201,8 @@ public sealed partial class BilibiliHarvestWindow
             Place(grid, pair, column);
         }
         Metric("\uE716", cell.Subs, single ? 1 : 0);
-        Metric("\uE8E1", cell.Votes, single ? 2 : 1);
+        if (single) Metric("\uE8E1", cell.Votes, 2);
+        else Place(grid, cell.Size, 1);
         grid.MinHeight = 20;
         return grid;
     }
@@ -211,144 +220,139 @@ public sealed partial class BilibiliHarvestWindow
 
     private RowController CreateSingleRow()
     {
-        var row = Columns(12, -1, 0, 200);
+        var row = Columns(10, -1, 0, 190);
+        row.MinHeight = 128;
         var ctrl = ComparisonShell("Single", row);
         var cell = NewCell(ctrl, 0);
-        var pair = Columns(6, -1, -1);
-        Place(pair, SourceCover(ctrl), 0);
-        Place(pair, cell.Cover.Frame, 1);
-        Place(row, pair, 0);
-
+        Place(row, SourceCover(ctrl), 0);
+        var cards = Columns(10, -1, 0);
+        Place(row, cards, 1);
+        Place(cards, cell.Cover.Frame, 0);
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var source = Columns(6, 0, -1);
-        Place(source, SourceLink(ctrl, false), 0);
-        Place(source, RemovalWarning(ctrl), 1);
-        info.Children.Add(source);
+        info.Children.Add(SourceLink(ctrl, false));
         info.Children.Add(cell.Title);
         info.Children.Add(Metrics(cell, true));
-        var strip = Columns(12, -1, -1, 0);
-        Place(strip, cell.Specs, 0);
+        var strip = Columns(6, -1, -1, 0);
+        Place(strip, Badges(cell), 0);
         Place(strip, cell.Size, 1);
         Place(strip, cell.Trait, 2);
-        info.Children.Add(new Border { Background = _specStripBrush, CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(8, 3, 8, 3), MinHeight = 26, Margin = new Thickness(0, 3, 0, 0), Child = strip });
-        Place(row, info, 1);
-
-        var actions = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        info.Children.Add(strip);
+        Place(cards, info, 1);
+        var page = CreatePage(ctrl, cards, row, 1, 1);
+        var actions = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         var header = Columns(4, 0, -1);
         Place(header, cell.Basis, 0);
         Place(header, MoreActions(ctrl), 1);
         actions.Children.Add(header);
-        actions.Children.Add(SelectionControl(cell));
+        var choice = new Grid { Height = 32 };
+        choice.Children.Add(SelectionControl(cell));
+        choice.Children.Add(page.Hide);
+        actions.Children.Add(choice);
+        actions.Children.Add(SelectionSummary(ctrl, page));
         actions.Children.Add(Cleanup(ctrl));
         Place(row, actions, 2);
         return ctrl;
     }
 
+    private Grid Badges(CandidateCell cell)
+    {
+        var grid = Columns(4, -1, -1, -1);
+        int column = 0;
+        foreach (var text in new[] { cell.Specs, cell.Resolution, cell.Rating })
+        {
+            var badge = new Border { Child = text, Background = _tabActiveBgBrush, CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            Place(grid, badge, column++);
+        }
+        return grid;
+    }
+
     private void AddCandidate(RowController ctrl, Grid parent, int number)
     {
         var cell = NewCell(ctrl, number);
-        var stack = new StackPanel { Spacing = 2 };
+        var stack = new StackPanel { Spacing = 4 };
         cell.Cover.Frame.Width = double.NaN;
+        cell.Cover.Frame.Height = 145;
         stack.Children.Add(cell.Cover.Frame);
+        cell.Title.Height = 23;
         stack.Children.Add(cell.Title);
-        stack.Children.Add(cell.Author);
+        var credits = Columns(5, 0, -1, -1);
+        Place(credits, cell.Author, 0);
+        Place(credits, new FontIcon { Glyph = "\uE8E1", FontSize = 13, Foreground = _textSecondaryBrush }, 1);
+        Place(credits, cell.Votes, 2);
+        stack.Children.Add(credits);
         stack.Children.Add(Metrics(cell, false));
-        stack.Children.Add(cell.Specs);
-        var line = Columns(4, -1, 0);
+        var badges = Columns(5, -1, 0);
+        Place(badges, Badges(cell), 0);
         cell.Trait.HorizontalAlignment = HorizontalAlignment.Right;
-        Place(line, cell.Size, 0);
-        Place(line, cell.Trait, 1);
-        stack.Children.Add(line);
-        cell.Basis.Margin = new Thickness(0, 2, 0, 3);
-        stack.Children.Add(cell.Basis);
+        Place(badges, cell.Trait, 1);
+        stack.Children.Add(badges);
+        var match = Columns(8, -1, 0);
+        Place(match, cell.Basis, 0);
+        var track = new Grid { Background = _borderHairlineBrush, Height = 5, CornerRadius = new CornerRadius(3) };
+        track.Children.Add(cell.Meter);
+        Place(match, track, 1);
+        stack.Children.Add(match);
         stack.Children.Add(SelectionControl(cell));
         cell.Frame.Child = stack;
         Place(parent, cell.Frame, number - 1);
     }
 
-    private RowController CreateMatrix(string template, int count)
+    private RowController CreateMatrix()
     {
-
-        var body = Columns(8, 208, 0);
-        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var ctrl = ComparisonShell(template, body);
-        var source = Columns(0, 0, -1, -1);
-        for (int i = 0; i < 5; i++) source.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        source.VerticalAlignment = VerticalAlignment.Top;
+        var body = Columns(10, 208, 0);
+        var ctrl = ComparisonShell("Matrix", body);
+        var source = new Grid { Margin = new Thickness(2, 7, 2, 7), RowSpacing = 4 };
+        foreach (int height in new[] { 0, 46, 32, 32, 32, 32 })
+            source.RowDefinitions.Add(new RowDefinition { Height = height == 0 ? new GridLength(1, GridUnitType.Star) : new GridLength(height) });
         var cover = SourceCover(ctrl);
+        cover.Width = double.NaN;
+        cover.Height = double.NaN;
+        cover.VerticalAlignment = VerticalAlignment.Stretch;
         var title = SourceLink(ctrl, true);
         ctrl.BiliTitleText!.TextWrapping = TextWrapping.Wrap;
         ctrl.BiliTitleText.MaxLines = 2;
-        var detail = Columns(6, 0, -1);
-        ctrl.Summary = Caption();
-        Place(detail, ctrl.Summary, 0);
-        Place(detail, RemovalWarning(ctrl), 1);
         var controls = Columns(5, 0, -1);
         var compare = ActionButton(UiText.Get("放大比较"));
         compare.Click += (_, _) => _ = InspectRowAsync(ctrl);
         Place(controls, compare, 0);
         Place(controls, MoreActions(ctrl), 1);
-        var cleanup = Cleanup(ctrl);
         Place(source, cover, 0);
         Place(source, title, 0, 1);
-        Place(source, detail, 0, 2);
-        Place(source, controls, 0, 3);
-        Place(source, cleanup, 0, 4);
+        Place(source, controls, 0, 4);
+        Place(source, Cleanup(ctrl), 0, 5);
         Place(body, source, 0);
 
-        var candidates = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+        var candidates = Columns(8, 0, 0, 0);
         Place(body, candidates, 1);
-        for (int i = 1; i <= count; i++) AddCandidate(ctrl, candidates, i);
+        for (int i = 1; i <= 3; i++) AddCandidate(ctrl, candidates, i);
+        var page = CreatePage(ctrl, candidates, body, 1, 1);
+        Place(source, SelectionSummary(ctrl, page), 0, 2);
+        Place(source, page.Pager, 0, 3);
+        Place(controls, page.Hide, 0);
+        page.Compare = compare;
+        ctrl.RootBorder.PointerWheelChanged += (_, e) => OnCandidateWheel(ctrl, e);
 
-        (bool Top, int Columns, int CoverHeight) last = default;
         double lastWidth = 0;
         bool hasArranged = false;
         void Arrange(double width)
         {
-            if (width <= 0 || (hasArranged && Math.Abs(width - lastWidth) < 2.0))
-                return;
+            int slots = Root.ActualWidth > 0 ? (Root.ActualWidth >= 1080 ? 3 : 2)
+                : ResolveResponsiveCandidateSlots(width - 218);
+            if (width <= 0 || (hasArranged && slots == page.Slots && Math.Abs(width - lastWidth) < 2.0)) return;
             lastWidth = width;
             hasArranged = true;
-            var layout = ComparisonLayout(width, count);
-            if (layout == last) return;
-            var (top, columns, height) = layout;
-            if (columns != last.Columns)
-            {
-                candidates.ColumnDefinitions.Clear();
-                candidates.RowDefinitions.Clear();
-                for (int i = 0; i < columns; i++) candidates.ColumnDefinitions.Add(new ColumnDefinition());
-                for (int i = 0; i < count; i++)
-                {
-                    if (i % columns == 0) candidates.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                    Grid.SetColumn(ctrl.Cells[i].Frame, i % columns);
-                    Grid.SetRow(ctrl.Cells[i].Frame, i / columns);
-                }
-            }
-            Grid.SetColumnSpan(source, top ? 2 : 1);
-            Grid.SetColumn(candidates, top ? 0 : 1);
-            Grid.SetColumnSpan(candidates, top ? 2 : 1);
-            Grid.SetRow(candidates, top ? 1 : 0);
-            source.Margin = top ? new Thickness(4, 0, 4, 7) : new Thickness(4, 6, 4, 0);
-            source.ColumnSpacing = top ? 10 : 0;
-            source.RowSpacing = top ? 0 : 7;
-            source.ColumnDefinitions[0].Width = top ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
-            source.ColumnDefinitions[1].Width = top ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
-            controls.Width = top ? 200 : double.NaN;
-            cover.Width = top ? 96 : 200;
-            cover.Height = top ? 54 : height;
-            Grid.SetRowSpan(cover, top ? 2 : 1);
-            Grid.SetColumn(title, top ? 1 : 0);
-            Grid.SetRow(title, top ? 0 : 1);
-            Grid.SetColumn(detail, top ? 1 : 0);
-            Grid.SetRow(detail, top ? 1 : 2);
-            Grid.SetColumn(controls, top ? 2 : 0);
-            Grid.SetRow(controls, top ? 0 : 3);
-            Grid.SetColumn(cleanup, top ? 2 : 0);
-            Grid.SetRow(cleanup, top ? 1 : 4);
+            double height = Math.Clamp(Math.Round(((width - 218 - (slots - 1) * 8) / slots - 14) * 9 / 16), 126, 220);
             foreach (var cell in ctrl.Cells) cell.Cover.Frame.Height = height;
-            last = layout;
+            body.Height = height + 184;
+            if (slots == page.Slots) return;
+            page.Slots = slots;
+            candidates.ColumnDefinitions[2].Width = slots == 3 ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            if (ctrl.BoundItem is { } item)
+            {
+                BindPageCells(ctrl, item, CandidateBindMode.AllowVisibleFetch);
+                UpdateSelection(ctrl, item);
+            }
         }
         Arrange(ResolveComparisonBodyWidth());
         body.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
@@ -460,17 +464,36 @@ public sealed partial class BilibiliHarvestWindow
     private static string Specs(WorkshopRemoteItem ws) =>
         $"{LocalizeWallpaperType(ws.WallpaperType)}   {NormalizeResolution(ws.Resolution)}   {FormatContentRating(ws.Rating)}";
 
-    private void BindComparison(RowController ctrl, BilibiliHarvestItem item)
+    private void BindComparison(RowController ctrl, BilibiliHarvestItem item,
+        CandidateBindMode mode = CandidateBindMode.AllowVisibleFetch)
     {
+        if (ctrl.Page is not null) PreparePage(ctrl, item);
+        BindPageCells(ctrl, item, mode);
+    }
+
+    private void BindPageCells(RowController ctrl, BilibiliHarvestItem item, CandidateBindMode mode)
+    {
+        var page = ctrl.Page;
+        if (page is not null) UpdatePageRange(page, item);
+        int minVisual = Preferences.GetPolicyForBucket(item.Bucket).MinVisualPercent;
+        var groupEvaluation = ctrl.Group is not null && IsRanked(item) ? _coordinator.EvaluateItem(item) : null;
         for (int i = 0; i < ctrl.Cells.Count; i++)
         {
             var cell = ctrl.Cells[i];
-            int index = (ctrl.Group?.Start ?? 0) + i;
+            int rank = (page?.Start ?? ctrl.Group?.Start ?? 0) + i;
+            int index = page is null ? rank : i < page.Slots && rank < page.Order.Length ? page.Order[rank] : int.MaxValue;
+            cell.Rank = rank;
+            cell.Exclusion = null;
             cell.Index = index;
             var stack = cell.Frame.Child as StackPanel;
             if (index >= item.Candidates.Count)
             {
                 cell.Clear();
+                if (ctrl.TemplateId == "Single")
+                {
+                    cell.Select.Visibility = cell.Status.Visibility = Visibility.Collapsed;
+                    cell.Basis.Text = "";
+                }
                 cell.Frame.Visibility = Visibility.Collapsed;
                 if (index < item.ParsedCompilationItems.Length && stack is not null)
                 {
@@ -485,9 +508,18 @@ public sealed partial class BilibiliHarvestWindow
             cell.Frame.Visibility = Visibility.Visible;
             if (stack is not null)
                 foreach (var child in stack.Children) child.Visibility = Visibility.Visible;
-            if (ctrl.Group is not null) cell.Cover.Badge!.Text = (index + 1).ToString();
+
             var ranked = item.Candidates[index];
             var ws = ranked.Item;
+            if (page?.Excluded == true)
+                cell.Exclusion = page.Evaluation!.Excluded[rank].SummaryText;
+            else if (groupEvaluation is not null)
+                cell.Exclusion = groupEvaluation.Excluded.FirstOrDefault(e => e.Candidate.Item.Id == ws.Id)?.SummaryText;
+            bool first = rank == 0 && page?.Evaluation?.RecommendedId == ws.Id;
+            cell.Cover.Badge!.Text = first ? "1   " + UiText.Get("首选") : (rank + 1).ToString();
+            string why = first ? FormatRankReasonsTooltip(page!.Evaluation) : "";
+            ToolTipService.SetToolTip(cell.Cover.Frame, why.Length > 0 ? why : UiText.Get("点击并排放大对比封面"));
+            cell.Cover.Frame.Opacity = cell.Exclusion is null ? 1 : 0.48;
             BindLinkButton(cell.Title, cell.TitleText, string.IsNullOrWhiteSpace(ws.Title) ? $"#{ws.Id}" : ws.Title,
                 $"https://steamcommunity.com/sharedfiles/filedetails/?id={ws.Id}");
             cell.Subs.Text = FormatCompactCount(ws.Subscriptions, ws.HasSubscriptionCount);
@@ -496,30 +528,58 @@ public sealed partial class BilibiliHarvestWindow
             var votes = FormatVoteSummary(ws.VotesUp, ws.VotesDown, ws.HasVoteCounts);
             cell.Votes.Text = votes.CompactText;
             ToolTipService.SetToolTip(cell.Votes, votes.FullText);
-            cell.Specs.Text = Specs(ws);
+            var type = BilibiliCandidateRanker.NormalizeWallpaperType(ws.WallpaperType, ws.Tags);
+            cell.Specs.Text = LocalizeWallpaperType(type);
+            cell.Specs.Foreground = type switch { "scene" => _dotExactBrush, "video" => _tabAccentLineBrush,
+                "web" => _dotPendingBrush, _ => _textPrimaryBrush };
+            cell.Resolution.Text = NormalizeResolution(ws.Resolution);
+            cell.Resolution.Foreground = cell.Resolution.Text is "4K" or "8K" ? _dotExactBrush : _textPrimaryBrush;
+            cell.Rating.Text = FormatContentRating(ws.Rating);
+            cell.Rating.Foreground = cell.Rating.Text == "R-18" ? _dotConflictBrush : _textSecondaryBrush;
             ToolTipService.SetToolTip(cell.Specs, cell.Specs.Text);
             cell.Size.Text = FormatFileSize(ws.FileSizeBytes).Replace(".0 ", " ");
             var traits = TraitLabels(ws);
             cell.Trait.Text = traits.FirstOrDefault() ?? "";
             cell.Trait.Foreground = ws.IsCustomizable ? _dotExactBrush : _textSecondaryBrush;
             ToolTipService.SetToolTip(cell.Trait, traits.Length > 0 ? string.Join(" · ", traits) : null);
-            cell.Basis.Text = "●  " + MatchLabel(ranked);
+            cell.Basis.Text = ResolveMatchBasis(ranked).Kind == BilibiliMatchBasisKind.VisualScore
+                ? UiText.Format($"封面 {FormatVisualScoreNearThreshold(ranked.VisualScore, minVisual)}") : MatchLabel(ranked);
             cell.Basis.Foreground = ranked.HasTitleConflict ? _dotConflictBrush :
                 ranked.IsExactIdMatch || ranked.IsCreatorMatched ? _dotExactBrush : _dotPendingBrush;
-            _coordinator.TryGetCachedPreviewBytes(ws.Id, out var bytes);
-            string url = WorkshopSubscriptions.BuildResizedPreviewUrl(ws.PreviewUrl, 448, 252);
-            AttachImageToSlot(cell.Cover, $"{item.Key}:{ws.Id}:{ws.UpdatedUnix}", bytes,
-                string.IsNullOrEmpty(url) ? ws.PreviewUrl : url, false, ctrl.Cells.Count == 1 ? 320 : 448, cacheWorkshopId: ws.Id);
+            if (ranked.VisualScore >= .85f && !ranked.HasTitleConflict) cell.Basis.Foreground = _dotExactBrush;
+            cell.Meter.Background = cell.Basis.Foreground;
+            ((ScaleTransform)cell.Meter.RenderTransform).ScaleX = ranked.IsExactIdMatch ? 1 : Math.Clamp(ranked.VisualScore ?? 0, 0, 1);
+            if (ctrl.InViewport) BindPreview(cell, item, ws, mode);
+            else cell.Cover.CancelAndClear();
             cell.CancelLookup();
-            cell.Author.Text = string.IsNullOrWhiteSpace(ws.CreatorName) ? "—" : ws.CreatorName.Trim();
+            string? author = ws.CreatorName;
+            if (string.IsNullOrWhiteSpace(author) && ws.OwnerSteamId != 0)
+                author = _options.Gateway.GetCachedAuthorName(ws.OwnerSteamId);
+            cell.Author.Text = string.IsNullOrWhiteSpace(author) ? "—" : author.Trim();
             ToolTipService.SetToolTip(cell.Author, cell.Author.Text);
         }
-        UpdateAuthorRequests(ctrl);
+        ctrl.DeferredFetch = mode == CandidateBindMode.CacheOnly;
+        if (!ctrl.DeferredFetch) UpdateAuthorRequests(ctrl);
+    }
+
+    private void BindPreview(CandidateCell cell, BilibiliHarvestItem item, WorkshopRemoteItem ws, CandidateBindMode mode)
+    {
+        bool cardCached = _coordinator.TryGetCardPreview(ws.Id, out var bytes);
+        if (!cardCached && mode == CandidateBindMode.CacheOnly)
+            _coordinator.TryGetCachedPreviewBytes(ws.Id, out bytes);
+        string url = WorkshopSubscriptions.BuildCardPreviewUrl(ws.PreviewUrl, 512);
+        string key = $"{item.Key}:{ws.Id}:{ws.UpdatedUnix}";
+        if (!cardCached && mode == CandidateBindMode.CacheOnly && cell.Cover.BoundKey?.StartsWith(key + ":", StringComparison.Ordinal) == true)
+            return;
+        if (!cardCached && mode == CandidateBindMode.CacheOnly) key += ":draft";
+        AttachImageToSlot(cell.Cover, key, bytes,
+            string.IsNullOrEmpty(url) ? ws.PreviewUrl : url, false, 512, cacheWorkshopId: ws.Id, mode: mode);
     }
 
     private void UpdateAuthorRequests(RowController ctrl)
     {
         if (_isClosed || ctrl.BoundItem is not { } item) return;
+        ctrl.DeferredFetch = false;
         foreach (var cell in ctrl.Cells)
         {
             if (!ctrl.InViewport)
@@ -529,6 +589,8 @@ public sealed partial class BilibiliHarvestWindow
             }
             if (cell.Lookup is not null || cell.Index < 0 || cell.Index >= item.Candidates.Count) continue;
             var ws = item.Candidates[cell.Index].Item;
+            if (cell.Cover.BoundKey is null || cell.Cover.BoundKey.Contains(":draft:", StringComparison.Ordinal))
+                BindPreview(cell, item, ws, CandidateBindMode.AllowVisibleFetch);
             if (cell.Author.Text == "—" && ws.OwnerSteamId != 0 && string.IsNullOrWhiteSpace(ws.CreatorName))
             {
                 var lookup = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
@@ -647,23 +709,59 @@ public sealed partial class BilibiliHarvestWindow
 
             ToolTipService.SetToolTip(ctrl.Summary!, string.IsNullOrEmpty(fullTooltip) ? ctrl.Summary!.Text : fullTooltip);
         }
-        else if (ctrl.Summary is { } summary)
+        else if (ctrl.Page is { } page && ctrl.Summary is { } summary)
         {
-            int selected = FindSingleSelectedCandidateIndex(item);
-            summary.Text = selected < 0 ? UiText.Format($"{item.Candidates.Count} 个候选") : UiText.Format($"已选第 {selected + 1} 项");
+            bool locked = IsRanked(item) && item.SelectionIntent != CandidateSelectionIntent.Auto;
+            page.Lock.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
+            page.Reset.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
+            page.Reset.IsEnabled = !_isScanning && !_isExecuting;
+            int rank = page.Evaluation is { } evaluation && item.SelectedWorkshopIds.Count == 1
+                ? Array.FindIndex(evaluation.Eligible, c => c.Item.Id == item.SelectedWorkshopIds[0])
+                : Array.IndexOf(page.Order, FindSingleSelectedCandidateIndex(item));
+            summary.Text = item.SubscribedInSession && item.ShouldSubscribe
+                ? UiText.Get("✓ 已订阅") : FormatSelectionStatusLabel(item, rank >= 0 ? rank + 1 : null);
+            ToolTipService.SetToolTip(summary, rank >= 0 && page.Evaluation is not null
+                ? summary.Text + "\n" + page.Evaluation.Eligible[rank].Item.Title : summary.Text);
+            if (ctrl.CleanupCheck is { } cleanup && !item.CleanedInSession)
+            {
+                string label = UiText.Get(GetCleanupLabelKey(item.Video.SourceKind));
+                cleanup.Content = item.CleanupIntent switch
+                {
+                    CleanupIntent.AfterSuccessfulSubscription => UiText.Get("订阅成功后移出"),
+                    CleanupIntent.ExplicitRemoval => UiText.Get("独立移出"),
+                    _ => label
+                };
+                ToolTipService.SetToolTip(cleanup, label);
+            }
         }
         foreach (var cell in ctrl.Cells)
         {
             if (cell.Index < 0 || cell.Index >= item.Candidates.Count) continue;
             var ws = item.Candidates[cell.Index].Item;
             var availability = Availability(item, ws);
+            if (cell.Exclusion is not null) availability = CandidateAvailability.FilteredOut;
             bool selected = IsCandidateSelected(item, ws.Id);
             var button = cell.Select;
             bool owned = availability is CandidateAvailability.Owned or CandidateAvailability.Subscribed;
-            cell.Status.Visibility = owned ? Visibility.Visible : Visibility.Collapsed;
-            button.Visibility = owned ? Visibility.Collapsed : Visibility.Visible;
+            bool status = owned || cell.Exclusion is not null;
+            cell.Status.Foreground = cell.Exclusion is null ? _dotExactBrush : _dotConflictBrush;
+            if (cell.Exclusion is { } reason)
+            {
+                cell.Status.Text = reason;
+                ToolTipService.SetToolTip(cell.Status, reason);
+                if (ctrl.Page is { Slots: 1 })
+                {
+                    cell.Basis.Text = reason;
+                    cell.Basis.Foreground = _dotConflictBrush;
+                }
+            }
+            cell.Status.Visibility = status && ctrl.Page is not { Slots: 1, Excluded: true } ? Visibility.Visible : Visibility.Collapsed;
+            button.Visibility = status ? Visibility.Collapsed : Visibility.Visible;
             if (owned)
+            {
+                ToolTipService.SetToolTip(cell.Status, null);
                 cell.Status.Text = availability == CandidateAvailability.Owned ? UiText.Get("✓ 已拥有") : UiText.Get("✓ 已订阅");
+            }
             button.Content = availability switch
             {
                 CandidateAvailability.FilteredOut => UiText.Get("不符合筛选条件"),
@@ -673,7 +771,7 @@ public sealed partial class BilibiliHarvestWindow
             button.IsEnabled = availability == CandidateAvailability.Available;
             button.Style = (Style)Application.Current.Resources[selected && button.IsEnabled ? "AccentButtonStyle" : "DefaultButtonStyle"];
             cell.Frame.BorderBrush = selected ? _tabAccentLineBrush : _transparentBrush;
-            AutomationProperties.SetName(button, $"{cell.Index + 1}. {ws.Title}, {cell.Specs.Text}, {cell.Size.Text}, {button.Content}");
+            AutomationProperties.SetName(button, $"{cell.Rank + 1}. {ws.Title}, {Specs(ws)}, {cell.Size.Text}, {button.Content}");
         }
     }
 
@@ -681,7 +779,9 @@ public sealed partial class BilibiliHarvestWindow
     {
         if (index < 0 || index >= item.Candidates.Count || _isClosed) return;
         var ws = item.Candidates[index].Item;
+        if (IsRanked(item) && !_coordinator.EvaluateItem(item).Eligible.Any(c => c.Item.Id == ws.Id)) return;
         if (Availability(item, ws) != CandidateAvailability.Available || !_coordinator.TryToggleCandidate(item, ws.Id)) return;
+        _undoSnapshot = null;
         _activeCandidateIndex[item.Key] = index;
         foreach (var ctrl in _realizedControllers)
             if (ctrl.BoundItem == item) UpdateSelection(ctrl, item);
