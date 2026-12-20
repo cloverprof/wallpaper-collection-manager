@@ -662,10 +662,10 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private void DirectoryPanel_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        bool compact = UiText.IsEnglish && e.NewSize.Width < 410;
-        PickWallpapersButton.Content = compact ? "Add" : UiText.Get("添加壁纸");
-        ChooseImportButton.Content = compact ? "Import" : UiText.Get("导入分类");
-        SelectSetRowsButton.Content = compact ? "Select" : UiText.Get("多选");
+        bool compact = UiText.IsEnglish && e.NewSize.Width < 450;
+        PickWallpapersButton.Content = compact ? UiText.Get("添加") : UiText.Get("添加壁纸");
+        ChooseImportButton.Content = compact ? UiText.Get("导入") : UiText.Get("导入分类");
+        SelectSetRowsButton.Content = compact ? UiText.Get("选中") : UiText.Get("多选");
     }
 
     private async void NewSet_Click(object sender, RoutedEventArgs e) => await NewFolderAsync(null);

@@ -69,7 +69,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private readonly CheckBox _typeVideoCheck = new() { Content = UiText.Get("视频"), MinWidth = 0, IsChecked = true };
     private readonly CheckBox _typeSceneCheck = new() { Content = UiText.Get("场景"), MinWidth = 0, IsChecked = true };
     private readonly CheckBox _typeWebCheck = new() { Content = UiText.Get("网页"), MinWidth = 0, IsChecked = true };
-    private readonly CheckBox _typeAppCheck = new() { Content = UiText.Get("应用"), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _typeAppCheck = new() { Content = UiText.Get("应用程序"), MinWidth = 0, IsChecked = true };
     private readonly ComboBox _maxSizeBox = new() { MinWidth = 114 };
     private readonly CheckBox _autoPlayGifCheck = new() { Content = UiText.Get("GIF 动图封面"), MinWidth = 0, IsChecked = true };
     private readonly StackPanel _screenshotGroupsHost = new() { Spacing = 10, Visibility = Visibility.Collapsed };
@@ -146,7 +146,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         new("Scene", UiText.Get("场景")),
         new("Video", UiText.Get("视频")),
         new("Web", UiText.Get("网页")),
-        new("Application", UiText.Get("应用"))
+        new("Application", UiText.Get("应用程序"))
     ];
 
     private readonly SizeCapChoice[] _sizeCapChoices =
@@ -304,7 +304,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
     private UIElement BuildLayout(XamlRoot root)
     {
-        bool narrow = root.Size.Width < 560;
+        bool narrow = root.Size.Width < (UiText.IsEnglish ? 760 : 560);
+        bool compactBatchFilter = narrow || (UiText.IsEnglish && root.Size.Width < 920);
         var container = new Grid
         {
             RowSpacing = 8,
@@ -316,12 +317,27 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
         var topStack = new StackPanel { Spacing = 8 };
 
-        // Mode tabs
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        tabs.Children.Add(_searchTabButton);
-        tabs.Children.Add(_linksTabButton);
-        tabs.Children.Add(_screenshotTabButton);
-        topStack.Children.Add(tabs);
+        // Mode tabs (wrap onto 2 rows when narrow so English tab labels never clip)
+        if (narrow)
+        {
+            var tabsStack = new StackPanel { Spacing = 6 };
+            var tabRow1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            tabRow1.Children.Add(_searchTabButton);
+            tabRow1.Children.Add(_linksTabButton);
+            var tabRow2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            tabRow2.Children.Add(_screenshotTabButton);
+            tabsStack.Children.Add(tabRow1);
+            tabsStack.Children.Add(tabRow2);
+            topStack.Children.Add(tabsStack);
+        }
+        else
+        {
+            var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            tabs.Children.Add(_searchTabButton);
+            tabs.Children.Add(_linksTabButton);
+            tabs.Children.Add(_screenshotTabButton);
+            topStack.Children.Add(tabs);
+        }
 
         // Mode A: Name search panel
         var searchRow = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
@@ -370,16 +386,31 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _sharedRatingRow.Children.Add(_ratingUnknown);
         topStack.Children.Add(_searchPanel);
 
-        // Mode B: Batch links panel
+        // Mode B: Batch links panel (wrapping toolbar + dedicated count row)
         _linksPanel.Children.Add(_linksInput);
-        var linksToolRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        linksToolRow.Children.Add(_pasteClipboardButton);
-        linksToolRow.Children.Add(_importFileButton);
-        linksToolRow.Children.Add(_openSharePackButton);
-        linksToolRow.Children.Add(_clearLinksButton);
-        if (!narrow) linksToolRow.Children.Add(_linksCountText);
-        _linksPanel.Children.Add(linksToolRow);
-        if (narrow) _linksPanel.Children.Add(_linksCountText);
+        if (narrow)
+        {
+            var linksToolRow1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            linksToolRow1.Children.Add(_pasteClipboardButton);
+            linksToolRow1.Children.Add(_importFileButton);
+            var linksToolRow2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            linksToolRow2.Children.Add(_openSharePackButton);
+            linksToolRow2.Children.Add(_clearLinksButton);
+            var linksToolsStack = new StackPanel { Spacing = 6 };
+            linksToolsStack.Children.Add(linksToolRow1);
+            linksToolsStack.Children.Add(linksToolRow2);
+            _linksPanel.Children.Add(linksToolsStack);
+        }
+        else
+        {
+            var linksToolRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            linksToolRow.Children.Add(_pasteClipboardButton);
+            linksToolRow.Children.Add(_importFileButton);
+            linksToolRow.Children.Add(_openSharePackButton);
+            linksToolRow.Children.Add(_clearLinksButton);
+            _linksPanel.Children.Add(linksToolRow);
+        }
+        _linksPanel.Children.Add(_linksCountText);
 
         var linksActionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         linksActionRow.Children.Add(_parseLinksButton);
@@ -391,35 +422,22 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         BuildScreenshotPanel(narrow);
         topStack.Children.Add(_screenshotPanel);
 
-        // Shared batch filter row (Type multi-select + Max File Size cap + Animated GIF preview) across all modes
+        // Shared batch filter row split into 2 clean groups: types group + size/GIF group
         var typeLabel = new TextBlock { Text = UiText.Get("类型与体积："), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var tSec) && tSec is Brush tSecBrush)
             typeLabel.Foreground = tSecBrush;
-        if (narrow)
-        {
-            _sharedBatchFilterRow.Orientation = Orientation.Vertical;
-            var r1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            r1.Children.Add(typeLabel);
-            r1.Children.Add(_typeVideoCheck);
-            r1.Children.Add(_typeSceneCheck);
-            r1.Children.Add(_typeWebCheck);
-            r1.Children.Add(_typeAppCheck);
-            var r2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            r2.Children.Add(_maxSizeBox);
-            r2.Children.Add(_autoPlayGifCheck);
-            _sharedBatchFilterRow.Children.Add(r1);
-            _sharedBatchFilterRow.Children.Add(r2);
-        }
-        else
-        {
-            _sharedBatchFilterRow.Children.Add(typeLabel);
-            _sharedBatchFilterRow.Children.Add(_typeVideoCheck);
-            _sharedBatchFilterRow.Children.Add(_typeSceneCheck);
-            _sharedBatchFilterRow.Children.Add(_typeWebCheck);
-            _sharedBatchFilterRow.Children.Add(_typeAppCheck);
-            _sharedBatchFilterRow.Children.Add(_maxSizeBox);
-            _sharedBatchFilterRow.Children.Add(_autoPlayGifCheck);
-        }
+        var typeGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        typeGroup.Children.Add(typeLabel);
+        typeGroup.Children.Add(_typeVideoCheck);
+        typeGroup.Children.Add(_typeSceneCheck);
+        typeGroup.Children.Add(_typeWebCheck);
+        typeGroup.Children.Add(_typeAppCheck);
+        var sizeGifGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        sizeGifGroup.Children.Add(_maxSizeBox);
+        sizeGifGroup.Children.Add(_autoPlayGifCheck);
+        _sharedBatchFilterRow.Orientation = compactBatchFilter ? Orientation.Vertical : Orientation.Horizontal;
+        _sharedBatchFilterRow.Children.Add(typeGroup);
+        _sharedBatchFilterRow.Children.Add(sizeGifGroup);
         topStack.Children.Add(_sharedBatchFilterRow);
 
         // Shared rating filter row (visible in Search & Screenshot modes)
@@ -1844,7 +1862,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         "scene" => UiText.Get("场景"),
         "video" => UiText.Get("视频"),
         "web" => UiText.Get("网页"),
-        "application" => UiText.Get("应用"),
+        "application" => UiText.Get("应用程序"),
         "preset" => UiText.Get("预设"),
         _ => ""
     };

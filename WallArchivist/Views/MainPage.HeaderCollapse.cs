@@ -35,11 +35,11 @@ public sealed partial class MainPage
     // Scene bars stay dark (matching the white native caption buttons) unless the banner resolved to dark ink.
     private static readonly Color SceneCollapsedSurfaceColor = Color.FromArgb(0xD9, 0x14, 0x18, 0x22);
     private static readonly Color SceneCollapsedHairlineColor = Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF);
-    private static readonly Color SceneCollapsedCaptionColor = Color.FromArgb(0xFF, 0xD2, 0xD7, 0xE1);
+    private static readonly Color SceneCollapsedCaptionColor = Color.FromArgb(0xFF, 0xE6, 0xEC, 0xF5);
     private static readonly Color SceneCollapsedLightSurfaceColor = Color.FromArgb(0xE8, 0xF4, 0xF6, 0xFA);
     private static readonly Color SceneCollapsedLightHairlineColor = Color.FromArgb(0x20, 0x00, 0x00, 0x00);
     private static readonly Color SceneCollapsedLightForegroundColor = Color.FromArgb(0xFF, 0x14, 0x18, 0x1F);
-    private static readonly Color SceneCollapsedLightCaptionColor = Color.FromArgb(0xD9, 0x1F, 0x27, 0x33);
+    private static readonly Color SceneCollapsedLightCaptionColor = Color.FromArgb(0xF0, 0x18, 0x20, 0x2B);
     private const byte CompactAccentFillAlpha = 36; // ~14 %
 
     private readonly HeaderCollapseController _headerCollapse = new();
@@ -52,6 +52,7 @@ public sealed partial class MainPage
     private double _lastObservedScrollableHeight;
     private bool _headerCollapseWired;
     private bool _ageRatingFlyoutOpen;
+    private bool _toolbarOverflowFlyoutOpen;
     private int _openHeaderFlyouts;
     private bool _headerReconcileQueued;
 
@@ -81,6 +82,8 @@ public sealed partial class MainPage
         LibraryFilterChrome.LostFocus += HeaderChrome_LostFocus;
         AgeRatingFlyout.Opened += AgeRatingFlyout_Opened;
         AgeRatingFlyout.Closed += AgeRatingFlyout_Closed;
+        ToolbarOverflowFlyout.Opened += ToolbarOverflowFlyout_Opened;
+        ToolbarOverflowFlyout.Closed += ToolbarOverflowFlyout_Closed;
         ClassificationKind.DropDownOpened += ClassificationKind_DropDownChanged;
         ClassificationKind.DropDownClosed += ClassificationKind_DropDownChanged;
     }
@@ -103,6 +106,7 @@ public sealed partial class MainPage
         _headerMotionEasing = null;
         _openHeaderFlyouts = 0;
         _ageRatingFlyoutOpen = false;
+        _toolbarOverflowFlyoutOpen = false;
         _headerReconcileQueued = false;
         ReleaseTextReadability();
         if (!_headerCollapseWired) return;
@@ -113,6 +117,8 @@ public sealed partial class MainPage
         LibraryFilterChrome.LostFocus -= HeaderChrome_LostFocus;
         AgeRatingFlyout.Opened -= AgeRatingFlyout_Opened;
         AgeRatingFlyout.Closed -= AgeRatingFlyout_Closed;
+        ToolbarOverflowFlyout.Opened -= ToolbarOverflowFlyout_Opened;
+        ToolbarOverflowFlyout.Closed -= ToolbarOverflowFlyout_Closed;
         ClassificationKind.DropDownOpened -= ClassificationKind_DropDownChanged;
         ClassificationKind.DropDownClosed -= ClassificationKind_DropDownChanged;
     }
@@ -138,6 +144,14 @@ public sealed partial class MainPage
     private void AgeRatingFlyout_Closed(object? sender, object e)
     {
         _ageRatingFlyoutOpen = false;
+        ReconcileCollapsedChromeAfterInteraction();
+    }
+
+    private void ToolbarOverflowFlyout_Opened(object? sender, object e) => _toolbarOverflowFlyoutOpen = true;
+
+    private void ToolbarOverflowFlyout_Closed(object? sender, object e)
+    {
+        _toolbarOverflowFlyoutOpen = false;
         ReconcileCollapsedChromeAfterInteraction();
     }
 
@@ -192,7 +206,7 @@ public sealed partial class MainPage
     }
 
     private bool KeepCategoryBarVisibleWhileCollapsed(HeaderFocusRegion region) =>
-        (region & HeaderFocusRegion.CategoryBar) != 0 || _isListening || _ageRatingFlyoutOpen || _openHeaderFlyouts > 0;
+        (region & HeaderFocusRegion.CategoryBar) != 0 || _isListening || _ageRatingFlyoutOpen || _toolbarOverflowFlyoutOpen || _openHeaderFlyouts > 0;
 
     private bool KeepContextChromeVisibleWhileCollapsed(HeaderFocusRegion region) =>
         (region & HeaderFocusRegion.Context) != 0 || ClassificationKind.IsDropDownOpen;
@@ -201,7 +215,7 @@ public sealed partial class MainPage
         (region & HeaderFocusRegion.Filter) != 0;
 
     private bool HasBlockingHeaderInteraction() =>
-        _isListening || _ageRatingFlyoutOpen || _openHeaderFlyouts > 0 || ClassificationKind.IsDropDownOpen
+        _isListening || _ageRatingFlyoutOpen || _toolbarOverflowFlyoutOpen || _openHeaderFlyouts > 0 || ClassificationKind.IsDropDownOpen
         || _editingAppearance || _editingSceneryShortcut;
 
     private void ReconcileCollapsedChromeAfterInteraction()
@@ -374,9 +388,9 @@ public sealed partial class MainPage
         ApplySwitchableHeaderButton(WindowModeButton, collapsed, small);
         ApplySwitchableHeaderButton(CloseSidebarButton, collapsed, small);
         if (!collapsed) return;
-        ApplyCompactOnlyHeaderButton(CompactBackButton, small ? 32 : 34);
-        ApplyCompactOnlyHeaderButton(CompactExpandButton, small ? 32 : 34);
-        ApplyCompactOnlyHeaderButton(CompactSearchButton, small ? 30 : 32);
+        ApplyCompactOnlyHeaderButton(CompactBackButton, 32);
+        ApplyCompactOnlyHeaderButton(CompactExpandButton, 32);
+        ApplyCompactOnlyHeaderButton(CompactSearchButton, 32);
         CompactActionsDivider.Background = _collapsedHairlineBrush;
     }
 
@@ -387,13 +401,14 @@ public sealed partial class MainPage
         if (collapsed)
         {
             button.Foreground = _collapsedForegroundBrush;
-            if (small) button.Height = 32;
-            else button.ClearValue(FrameworkElement.HeightProperty);
+            button.Height = 32;
+            button.MinWidth = 32;
         }
         else
         {
             button.ClearValue(Control.ForegroundProperty);
             button.ClearValue(FrameworkElement.HeightProperty);
+            button.ClearValue(FrameworkElement.MinWidthProperty);
         }
     }
 

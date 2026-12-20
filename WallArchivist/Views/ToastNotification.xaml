@@ -17,9 +17,9 @@
         <TextBlock x:Name="TitleText" Grid.Row="0" Text="{StaticResource Text_Error}" FontSize="16" FontWeight="Medium" Foreground="White" Margin="0,0,0,8" />
         <TextBlock x:Name="MessageText" Grid.Row="1" Text="{StaticResource Text_CouldNotStartSpeechRecognition}" FontSize="14" Foreground="#CCCCCC" Margin="0,0,0,12" TextWrapping="Wrap" />
         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
-            <TextBlock Text="{StaticResource Text_OpenSpeechPrivacySettings}" FontSize="14" Foreground="#0078D7" Tapped="SpeechPrivacyLink_Tapped" />
+            <TextBlock Text="{StaticResource Text_OpenSpeechPrivacySettings}" FontSize="14" Foreground="#60CDFF" Tapped="SpeechPrivacyLink_Tapped" />
             <TextBlock Text="|" FontSize="14" Foreground="#CCCCCC" />
-            <TextBlock Text="{StaticResource Text_OpenMicrophonePrivacySettings}" FontSize="14" Foreground="#0078D7" Tapped="MicrophonePrivacyLink_Tapped" />
+            <TextBlock Text="{StaticResource Text_OpenMicrophonePrivacySettings}" FontSize="14" Foreground="#60CDFF" Tapped="MicrophonePrivacyLink_Tapped" />
         </StackPanel>
     </Grid>
 </UserControl>

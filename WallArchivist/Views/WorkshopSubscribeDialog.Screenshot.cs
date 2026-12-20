@@ -86,9 +86,9 @@ internal sealed partial class WorkshopSubscribeDialog
         Visibility = Visibility.Collapsed
     };
     private readonly TextBlock _unmatchedAlertText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
-    private readonly Button _copyCollageButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 11, CornerRadius = new CornerRadius(5) };
-    private readonly Button _saveCollageButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 11, CornerRadius = new CornerRadius(5) };
-    private readonly Button _copyUnmatchedTextButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 11, CornerRadius = new CornerRadius(5) };
+    private readonly Button _copyCollageButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 12, CornerRadius = new CornerRadius(5) };
+    private readonly Button _saveCollageButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 12, CornerRadius = new CornerRadius(5) };
+    private readonly Button _copyUnmatchedTextButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 12, CornerRadius = new CornerRadius(5) };
 
     private ScreenshotImportCoordinator? _screenshotCoordinator;
     private readonly Dictionary<string, BitmapImage> _sourceCoverBitmaps = new(StringComparer.Ordinal);
@@ -838,7 +838,7 @@ internal sealed partial class WorkshopSubscribeDialog
             var rawBlock = new TextBlock
             {
                 Text = UiText.Format($"原文：{rawDisplay}"),
-                FontSize = 11,
+                FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
                 MaxLines = 2,
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -874,7 +874,7 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Content = UiText.Get("重搜"),
             Padding = new Thickness(8, 3, 8, 3),
-            FontSize = 11,
+            FontSize = 12,
             CornerRadius = new CornerRadius(5),
             IsEnabled = !_isBusy && !card.IsSkipped
         };
@@ -885,7 +885,7 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Content = card.IsSkipped ? UiText.Get("恢复") : UiText.Get("跳过"),
             Padding = new Thickness(8, 3, 8, 3),
-            FontSize = 11,
+            FontSize = 12,
             CornerRadius = new CornerRadius(5),
             IsEnabled = !_isBusy
         };
@@ -904,7 +904,7 @@ internal sealed partial class WorkshopSubscribeDialog
             {
                 Content = UiText.Get("比对本地库"),
                 Padding = new Thickness(8, 3, 8, 3),
-                FontSize = 11,
+                FontSize = 12,
                 CornerRadius = new CornerRadius(5),
                 IsEnabled = !_isBusy
             };
@@ -917,7 +917,7 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Content = UiText.Get("移除"),
             Padding = new Thickness(8, 3, 8, 3),
-            FontSize = 11,
+            FontSize = 12,
             CornerRadius = new CornerRadius(5),
             IsEnabled = !_isBusy
         };
@@ -978,7 +978,7 @@ internal sealed partial class WorkshopSubscribeDialog
                 var noteText = new TextBlock
                 {
                     Text = card.ReviewNote,
-                    FontSize = 11,
+                    FontSize = 12,
                     Foreground = new SolidColorBrush(ColorHelper.FromArgb(255, 217, 119, 6)),
                     TextWrapping = TextWrapping.Wrap
                 };
@@ -1011,7 +1011,7 @@ internal sealed partial class WorkshopSubscribeDialog
             var localHeader = new TextBlock
             {
                 Text = UiText.Get("本地已入库相似预览："),
-                FontSize = 11,
+                FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 4, 0, 0)
             };
@@ -1024,12 +1024,12 @@ internal sealed partial class WorkshopSubscribeDialog
                 hitRow.Children.Add(new TextBlock
                 {
                     Text = UiText.Format($"{wpTitle}（本地已入库 · 封面 {pct}%）"),
-                    FontSize = 11,
+                    FontSize = 12,
                     VerticalAlignment = VerticalAlignment.Center
                 });
                 if (wp.ProjectJsonPath is { Length: > 0 } pPath)
                 {
-                    var openDir = new Button { Content = UiText.Get("本地目录"), Padding = new Thickness(6, 2, 6, 2), FontSize = 11, CornerRadius = new CornerRadius(4) };
+                    var openDir = new Button { Content = UiText.Get("本地目录"), Padding = new Thickness(6, 2, 6, 2), FontSize = 12, CornerRadius = new CornerRadius(4) };
                     openDir.Click += (_, _) => WallpaperItem.OpenWallpaperLocation(pPath);
                     hitRow.Children.Add(openDir);
                 }
@@ -1179,7 +1179,7 @@ internal sealed partial class WorkshopSubscribeDialog
         var metaBlock = new TextBlock
         {
             Text = string.Join(" · ", metaParts),
-            FontSize = 11,
+            FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis
@@ -1226,7 +1226,7 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Content = UiText.Get("放大对照"),
             Padding = new Thickness(7, 2, 7, 2),
-            FontSize = 11,
+            FontSize = 12,
             CornerRadius = new CornerRadius(4)
         };
         zoomBtn.Click += (_, _) => ShowZoomComparisonFlyout(zoomBtn, sourceCard, cand);
@@ -1236,7 +1236,7 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Content = UiText.Get("工坊页"),
             Padding = new Thickness(4, 1, 4, 1),
-            FontSize = 11,
+            FontSize = 12,
             NavigateUri = new Uri($"https://steamcommunity.com/sharedfiles/filedetails/?id={item.Id}")
         };
         actionCol.Children.Add(pageLink);
@@ -1293,7 +1293,7 @@ internal sealed partial class WorkshopSubscribeDialog
         leftCol.Children.Add(new TextBlock
         {
             Text = sourceCard.Analysis.NormalizedText,
-            FontSize = 11,
+            FontSize = 12,
             TextWrapping = TextWrapping.Wrap
         });
         compareGrid.Children.Add(leftCol);
@@ -1332,7 +1332,7 @@ internal sealed partial class WorkshopSubscribeDialog
             rightCol.Children.Add(new TextBlock
             {
                 Text = $"{candidate.Item.Title}\n{candType} · {candSize}{candRes}{gifTag} · {candidate.EvidenceSummary}",
-                FontSize = 11,
+                FontSize = 12,
                 TextWrapping = TextWrapping.Wrap
             });
             Grid.SetColumn(rightCol, 1);
@@ -1435,10 +1435,11 @@ internal sealed partial class WorkshopSubscribeDialog
 
         try
         {
+            string filePrefix = UiText.IsEnglish ? "WallArchivist-unmatched-collage" : "WallArchivist-未匹配壁纸拼图";
             var picker = new FileSavePicker
             {
                 SuggestedStartLocation = PickerLocationId.PicturesLibrary,
-                SuggestedFileName = $"WallArchivist-未匹配壁纸拼图-{DateTime.Now:yyyyMMdd-HHmm}"
+                SuggestedFileName = $"{filePrefix}-{DateTime.Now:yyyyMMdd-HHmm}"
             };
             picker.FileTypeChoices.Add("PNG Image", [".png"]);
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));

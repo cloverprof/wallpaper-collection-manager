@@ -161,16 +161,16 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         var subRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         _subtitleText = new TextBlock
         {
-            FontSize = 11,
-            Opacity = 0.72,
+            FontSize = 12,
+            Opacity = 0.82,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
-        _liveBadgeText = new TextBlock { FontSize = 10, FontWeight = FontWeights.SemiBold };
+        _liveBadgeText = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold };
         _liveBadge = new Border
         {
             CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(5, 1, 5, 1),
+            Padding = new Thickness(6, 1, 6, 1),
             Visibility = Visibility.Collapsed,
             Child = _liveBadgeText
         };
@@ -233,6 +233,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _monitorCombo = new ComboBox
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Height = 30, FontSize = 12, CornerRadius = new CornerRadius(6)
         };
         _monitorCombo.SelectionChanged += MonitorCombo_SelectionChanged;
@@ -303,7 +304,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         Children.Add(quickArea);
 
         // 3. Scrollable property list
-        _sectionsHost = new StackPanel { Padding = new Thickness(12, 2, 12, 14), Spacing = 10 };
+        _sectionsHost = new StackPanel { Padding = new Thickness(12, 2, 12, 14), Spacing = 12 };
         _emptyHint = new TextBlock
         {
             Text = UiText.Get("在壁纸库右键壁纸选「配置此壁纸」，或点左侧「壁纸配置」开始调整。"),
@@ -327,7 +328,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         var footerStack = new StackPanel { Spacing = 6 };
         _statusText = new TextBlock
         {
-            FontSize = 11, Opacity = 0.78,
+            FontSize = 12, Opacity = 0.85,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Visibility = Visibility.Collapsed
         };
@@ -473,7 +474,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             _monitorCombo.Items.Clear();
             if (monitors.Count == 0)
             {
-                _monitorCombo.Items.Add(new ComboBoxItem { Content = UiText.Get("主显示器"), Tag = 0 });
+                _monitorCombo.Items.Add(CreateMonitorComboItem(UiText.Get("主显示器"), 0));
             }
             else
             {
@@ -482,16 +483,49 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
                     string name = string.IsNullOrWhiteSpace(m.Name)
                         ? UiText.Format($"显示器 {m.Index + 1}")
                         : UiText.Format($"屏幕 {m.Index + 1} · {m.Name}");
-                    _monitorCombo.Items.Add(new ComboBoxItem { Content = name, Tag = m.Index });
+                    _monitorCombo.Items.Add(CreateMonitorComboItem(name, m.Index));
                 }
                 if (monitors.Count > 1)
-                    _monitorCombo.Items.Add(new ComboBoxItem { Content = UiText.Get("全部显示器"), Tag = -1 });
+                    _monitorCombo.Items.Add(CreateMonitorComboItem(UiText.Get("全部显示器"), -1));
             }
 
             _monitorCombo.SelectedIndex = Math.Clamp(_targetMonitorIndex, 0, Math.Max(0, _monitorCombo.Items.Count - 1));
             _targetMonitorIndex = SelectedCliMonitorIndex();
+            UpdateMonitorComboTooltip();
         }
         finally { _suppressEvents = false; }
+    }
+
+    private static ComboBoxItem CreateMonitorComboItem(string label, int index)
+    {
+        var tb = new TextBlock
+        {
+            Text = label,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
+            MaxLines = 1,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var item = new ComboBoxItem
+        {
+            Content = tb,
+            Tag = index,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        ToolTipService.SetToolTip(item, label);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, label);
+        return item;
+    }
+
+    private void UpdateMonitorComboTooltip()
+    {
+        string? label = _monitorCombo.SelectedItem switch
+        {
+            ComboBoxItem { Content: TextBlock tb } => tb.Text,
+            ComboBoxItem { Content: string s } => s,
+            _ => null
+        };
+        ToolTipService.SetToolTip(_monitorCombo, string.IsNullOrWhiteSpace(label) ? null : label);
     }
 
     public async Task LoadWallpaperAsync(WallpaperInfo wallpaper, int? monitorIndex = null)
@@ -722,6 +756,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
     private async void MonitorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        UpdateMonitorComboTooltip();
         if (_suppressEvents) return;
         _targetMonitorIndex = SelectedCliMonitorIndex();
         if (_wallpaper is not null) await LoadWallpaperAsync(_wallpaper);
@@ -738,6 +773,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
                 {
                     _monitorCombo.SelectedIndex = i;
                     _targetMonitorIndex = idx;
+                    UpdateMonitorComboTooltip();
                     return;
                 }
             }

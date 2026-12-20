@@ -106,6 +106,8 @@ public sealed partial class ThemeCropperDialog : Window
         Title = UiText.Get("调整主题取景");
         TitleText.Text = Title;
         SourceText.Text = request.SourceLabel ?? "";
+        if (!string.IsNullOrWhiteSpace(SourceText.Text))
+            ToolTipService.SetToolTip(SourceText, SourceText.Text);
         RailTargetText.Text = RailCaption.Text = UiText.Get("侧栏背景");
         BannerTargetText.Text = UiText.Get("顶栏横幅");
         HintText.Text = UiText.Get("拖动框内移动 · 拖动四角缩放 · 在框外拖出新选区 · 滚轮缩放");

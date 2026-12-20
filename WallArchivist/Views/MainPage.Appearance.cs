@@ -25,13 +25,16 @@ public sealed partial class MainPage
         bool openCacheManager = false, filterCached = false;
         try
         {
-            bool narrow = XamlRoot.Size.Width < 510;
-            var column = new StackPanel { Spacing = 9, Width = narrow ? Math.Max(206, XamlRoot.Size.Width - 102) : 426, Margin = new Thickness(0, 0, 12, 0) };
+            double targetWidth = UiText.IsEnglish ? 468 : 426;
+            double contentWidth = Math.Clamp(XamlRoot.Size.Width - 102, 206, targetWidth);
+            bool narrow = contentWidth < 360;
+            var column = new StackPanel { Spacing = 9, Width = contentWidth, Margin = new Thickness(0, 0, 12, 0) };
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot, Title = UiText.Get("外观与性能"), RequestedTheme = themes.Mode,
                 PrimaryButtonText = UiText.Get("保存"), CloseButtonText = UiText.Get("取消"), DefaultButton = ContentDialogButton.Primary
             };
+            dialog.Resources["ContentDialogMaxWidth"] = Math.Max(548, contentWidth + 84);
             var form = new AppearanceEditor(column, dialog, themes, narrow);
             form.Build();
             form.BuildPersonal(this);
@@ -309,7 +312,7 @@ public sealed partial class MainPage
                 {
                     Background = new SolidColorBrush(Color.FromArgb(183, 6, 12, 20)), VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(3),
                     Child = new TextBlock { Text = scene.Name, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-                        FontSize = narrow ? 11 : 12, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap }
+                        FontSize = 12, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap }
                 });
                 var button = new Button
                 {

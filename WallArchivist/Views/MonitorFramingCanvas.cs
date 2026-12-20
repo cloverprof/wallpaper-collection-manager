@@ -148,8 +148,8 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
         _emptyPreviewHint = new TextBlock
         {
             Text = UiText.Get("无预览图"),
-            FontSize = 10.5,
-            Opacity = 0.55,
+            FontSize = 12,
+            Opacity = 0.72,
             Foreground = new SolidColorBrush(Colors.White),
             IsHitTestVisible = false
         };
@@ -257,11 +257,11 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
         _stageCanvas.Children.Add(_monitorFrame);
 
         // Compact status badge (gap warning / full cover)
-        _statusBadgeText = new TextBlock { FontSize = 9.5, FontWeight = FontWeights.SemiBold };
+        _statusBadgeText = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold };
         _statusBadge = new Border
         {
             CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(5, 1, 5, 1),
+            Padding = new Thickness(6, 2, 6, 2),
             IsHitTestVisible = false,
             Child = _statusBadgeText
         };
@@ -270,14 +270,14 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
         // Floating snap indicator pill shown while dragging and snapped
         _snapBadgeText = new TextBlock
         {
-            FontSize = 9.5,
+            FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = _snapBadgeFgBrush
         };
         _snapBadge = new Border
         {
             CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(5, 1, 5, 1),
+            Padding = new Thickness(6, 2, 6, 2),
             Background = _snapBadgeBgBrush,
             Visibility = Visibility.Collapsed,
             IsHitTestVisible = false,
