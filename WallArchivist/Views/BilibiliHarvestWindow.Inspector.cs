@@ -1,0 +1,181 @@
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml.Controls;
+using WallArchivist.Services;
+using Windows.System;
+
+namespace WallArchivist.Views;
+
+public sealed partial class BilibiliHarvestWindow
+{
+    private async Task InspectRowAsync(RowController ctrl, int position = -1)
+    {
+        if (ctrl.BoundItem is not { } item || _isDialogOpen || _isClosed) return;
+        int index = position >= 0 ? ctrl.Cells[position].Index : GetActiveCandidateIndex(item);
+        try { await ShowComparisonInspectorAsync(item, index); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (!_isClosed) _options.ShowToast(UiText.Get("封面放大对比"), error.Message);
+        }
+    }
+
+    private async Task ShowComparisonInspectorAsync(BilibiliHarvestItem item, int active)
+    {
+        var candidates = item.Candidates;
+        int count = candidates.Count;
+        int pinned = -1;
+        double width = Math.Clamp(Root.ActualWidth - 128, 520, 1450);
+        double height = Math.Min(width * 0.285, Math.Max(170, Root.ActualHeight - 390));
+        var body = new StackPanel { Width = width, Spacing = 10 };
+        var toolbar = Columns(12, 0, -1);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        var pin = ActionButton(UiText.Get("固定对照"));
+        Place(toolbar, buttons, 0);
+        Place(toolbar, pin, 1);
+        if (count > 1) body.Children.Add(toolbar);
+
+        var panes = Columns(10, 0, -1, 0);
+        body.Children.Add(panes);
+        var dialog = new ContentDialog
+        {
+            Title = UiText.Get("封面放大对比"), Content = body, MaxWidth = width + 72,
+            RequestedTheme = Root.ActualTheme, CloseButtonText = UiText.Get("关闭")
+        };
+        dialog.Resources["ContentDialogMaxWidth"] = width + 72;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        var slots = new List<ImageSlot>();
+
+        (StackPanel Panel, ImageSlot Image, TextBlock Title, TextBlock Detail) Pane(int column, string label)
+        {
+            var panel = new StackPanel { Spacing = 4 };
+            var (frame, slot) = CreateCoverPairSlot(label, double.NaN, height, () => { });
+            slot.Image.Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform;
+            slots.Add(slot);
+            var zoom = new ScrollViewer
+            {
+                Height = height, Content = frame, ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 4,
+                HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Enabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden
+            };
+            zoom.SizeChanged += (_, e) => frame.Width = e.NewSize.Width;
+            frame.DoubleTapped += (_, e) =>
+            {
+                var point = e.GetPosition(frame);
+                if (zoom.ZoomFactor > 1) zoom.ChangeView(0, 0, 1);
+                else zoom.ChangeView(Math.Max(0, 2 * point.X - zoom.ActualWidth / 2),
+                    Math.Max(0, 2 * point.Y - height / 2), 2);
+                e.Handled = true;
+            };
+            ToolTipService.SetToolTip(frame, UiText.Get("双击放大或还原"));
+            panel.Children.Add(zoom);
+            var title = CreateSpecText(14, FontWeights.SemiBold);
+            var detail = Caption();
+            panel.Children.Add(title);
+            panel.Children.Add(detail);
+            Place(panes, panel, column);
+            return (panel, slot, title, detail);
+        }
+
+        var source = Pane(0, UiText.Get("B站"));
+        var reference = Pane(1, UiText.Get("已固定"));
+        var current = Pane(2, UiText.Get("当前候选"));
+        source.Title.Text = item.Video.Title;
+        source.Detail.Text = item.Video.OwnerName;
+        ToolTipService.SetToolTip(source.Title, source.Title.Text);
+        _coordinator.TryGetCachedCoverBytes(item.Video.CoverUrl, out var thumb);
+        AttachImageToSlot(source.Image, item.Key, thumb, item.Video.CoverUrl, true, 1280, lifetime.Token);
+
+        void ShowCandidate((StackPanel Panel, ImageSlot Image, TextBlock Title, TextBlock Detail) pane, int index)
+        {
+            pane.Panel.Visibility = index < 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (index < 0)
+            {
+                pane.Image.CancelAndClear();
+                return;
+            }
+            var candidate = candidates[index];
+            var ws = candidate.Item;
+            pane.Title.Text = $"{index + 1}   {ws.Title}";
+            pane.Detail.Text = $"{Specs(ws)}   ·   {BilibiliCompareViewModel.FormatFileSize(ws.FileSizeBytes)}   ·   {MatchLabel(candidate)}";
+            ToolTipService.SetToolTip(pane.Title, pane.Title.Text);
+            string updated = ws.UpdatedUnix > 0
+                ? DateTimeOffset.FromUnixTimeSeconds(ws.UpdatedUnix).ToLocalTime().ToString("yyyy-MM-dd") : "—";
+            string votes = BilibiliCompareViewModel.FormatVoteSummary(ws.VotesUp, ws.VotesDown, ws.HasVoteCounts).FullText;
+            string traits = string.Join(" · ", TraitLabels(ws));
+            ToolTipService.SetToolTip(pane.Detail, $"{pane.Detail.Text}\n{votes}   ·   {updated}\n{traits}".TrimEnd());
+            _coordinator.TryGetCachedPreviewBytes(ws.Id, out var bytes);
+            AttachImageToSlot(pane.Image, $"hd:{ws.Id}", bytes, ws.PreviewUrl, false, pinned < 0 ? 1280 : 960, lifetime.Token);
+        }
+
+        int firstButton = -1;
+        void Switch(int next)
+        {
+            if (next == pinned && pinned >= 0) pinned = active;
+            active = next;
+            panes.ColumnDefinitions[1].Width = pinned < 0 ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            if (count == 0) Grid.SetColumnSpan(source.Panel, 3);
+            ShowCandidate(reference, pinned);
+            ShowCandidate(current, active);
+            pin.Content = pinned < 0 ? UiText.Get("固定对照") : UiText.Get("取消固定");
+            if (active < 0) return;
+            int start = Math.Clamp(active - 2, 0, Math.Max(0, count - 6));
+            if (firstButton != start)
+            {
+                firstButton = start;
+                buttons.Children.Clear();
+                for (int i = start; i < Math.Min(start + 6, count); i++)
+                {
+                    int index = i;
+                    var button = ActionButton((i + 1).ToString());
+                    button.MinWidth = 36;
+                    ToolTipService.SetToolTip(button, candidates[i].Item.Title);
+                    button.Click += (_, _) => Switch(index);
+                    buttons.Children.Add(button);
+                }
+            }
+            for (int i = 0; i < buttons.Children.Count; i++)
+            {
+                ((Button)buttons.Children[i]).Style = (Style)Application.Current.Resources[
+                    i + start == active ? "AccentButtonStyle" : "DefaultButtonStyle"];
+            }
+            var ws = candidates[active].Item;
+            dialog.PrimaryButtonText = UiText.Get("选择并关闭");
+            dialog.IsPrimaryButtonEnabled = Availability(item, ws) == CandidateAvailability.Available
+                && BilibiliCompareViewModel.ResolveCardTemplate(item) is BilibiliCardTemplateKind.Comparison or BilibiliCardTemplateKind.Compilation;
+        }
+
+        pin.Click += (_, _) =>
+        {
+            if (pinned < 0)
+            {
+                pinned = active;
+                Switch((active + 1) % count);
+            }
+            else
+            {
+                pinned = -1;
+                Switch(active);
+            }
+        };
+        dialog.PreviewKeyDown += (_, e) =>
+        {
+            int digit = (int)e.Key - (int)VirtualKey.Number1;
+            if (digit >= 0 && digit < Math.Min(count, 6)) Switch(digit);
+            else if (count > 1 && e.Key is VirtualKey.Left or VirtualKey.Right)
+                Switch((active + count + (e.Key == VirtualKey.Left ? -1 : 1)) % count);
+            else return;
+            e.Handled = true;
+        };
+        try
+        {
+            Switch(active);
+            if (await TryShowDialogAsync(dialog) == ContentDialogResult.Primary && active >= 0
+                && ReferenceEquals(item.Candidates, candidates) && !item.SelectedWorkshopIds.Contains(candidates[active].Item.Id))
+                ToggleSelection(item, active);
+        }
+        finally
+        {
+            lifetime.Cancel();
+            foreach (var slot in slots) slot.CancelAndClear();
+        }
+    }
+}

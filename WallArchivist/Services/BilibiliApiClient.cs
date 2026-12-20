@@ -987,7 +987,10 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         }
     }
 
-    public async Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct)
+    public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct) =>
+        DownloadCoverBytesAsync(coverUrl, ct, compact: true);
+
+    internal async Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct, bool compact)
     {
         string normalized = NormalizeHttpsImageUrl(coverUrl);
         if (string.IsNullOrWhiteSpace(normalized)) return null;
@@ -997,7 +1000,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
 
         // Request compact 320x180 WebP cover on Bilibili CDN to minimize transfer & WIC decode overhead,
         // with clean fallback to 320x180 JPEG if an edge node rejects WebP.
-        string primaryUrl = BuildCompactBiliCoverUrl(normalized, uri);
+        string primaryUrl = compact ? BuildCompactBiliCoverUrl(normalized, uri) : normalized;
         string? fallbackUrl = primaryUrl.EndsWith("@320w_180h.webp", StringComparison.OrdinalIgnoreCase)
             ? normalized + "@320w_180h.jpg"
             : null;

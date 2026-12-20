@@ -35,7 +35,7 @@ internal sealed class BilibiliHarvestWindowOptions
 /// <summary>
 /// Dual-mode Bilibili Wallpaper Harvester window (Task 21 redesigned comparison UI):
 ///   - Compact ~180 DIP fixed chrome (36 DIP title + 40 DIP collapsible summary/progress + 40 DIP 8-tab bar + 48 DIP footer).
-///   - Virtualized ItemsRepeater + StackLayout with per-row image lifecycle and in-place candidate flipping.
+///   - Virtualized ItemsRepeater + StackLayout with per-row image lifecycle and aligned comparison columns.
 ///   - Built-in Official Web QR Scan (DPAPI-protected session) and AI JSON Bridge modes preserved intact.
 /// </summary>
 public sealed partial class BilibiliHarvestWindow : Window
@@ -123,9 +123,9 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     // Theme-resolved owned brushes (Astra Section 2.6) — mutated in-place on genuine theme changes
     // so realized rows and XAML chrome never trigger brush detachment or allocation churn.
-    private readonly SolidColorBrush _panelBrush = new(Color.FromArgb(204, 20, 27, 38));
+    private readonly SolidColorBrush _panelBrush = new(Color.FromArgb(232, 20, 27, 38));
     private readonly SolidColorBrush _panelSubtleBrush = new(Color.FromArgb(18, 255, 255, 255));
-    private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(204, 20, 27, 38));
+    private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(232, 20, 27, 38));
     private readonly SolidColorBrush _specStripBrush = new(Color.FromArgb(230, 36, 48, 64));
     private readonly SolidColorBrush _coverFallbackBrush = new(Color.FromArgb(255, 22, 28, 36));
     private readonly SolidColorBrush _badgeOverlayBrush = new(Color.FromArgb(176, 0, 0, 0));
@@ -163,6 +163,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             _options.CoverOcrAsync,
             new BilibiliHarvestHistoryStore(LocalDataPaths.ProfileDirectory));
 
+        _authors = new WorkshopAuthorResolver(options.Gateway, _windowCts.Token);
         InitializeComponent();
         ConfigureWindowChrome();
         InitializeInteractiveTour();
@@ -289,7 +290,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             new(
                 Id: "bili-compare",
                 Title: UiText.Get("分类核对结果"),
-                Body: UiText.Get("点击任意封面可双图放大对比，翻候选只切换预览。"),
+                Body: UiText.Get("点击封面放大比较，可固定一张工坊图作对照。按方向键切换焦点，按空格选择。"),
                 ResolveTarget: () => TabBarBorder.Visibility == Visibility.Visible ? TabBarBorder : EmptyStatePanel),
             new(
                 Id: "bili-execute",
@@ -495,9 +496,9 @@ public sealed partial class BilibiliHarvestWindow : Window
         else
         {
             // Dark glass values from Astra Section 2.6
-            SetBrushColor(_panelBrush, Color.FromArgb(204, 20, 27, 38));
+            SetBrushColor(_panelBrush, Color.FromArgb(232, 20, 27, 38));
             SetBrushColor(_panelSubtleBrush, Color.FromArgb(18, 255, 255, 255));
-            SetBrushColor(_cardBrush, Color.FromArgb(204, 20, 27, 38));
+            SetBrushColor(_cardBrush, Color.FromArgb(232, 20, 27, 38));
             SetBrushColor(_specStripBrush, Color.FromArgb(230, 36, 48, 64));
             SetBrushColor(_coverFallbackBrush, Color.FromArgb(255, 22, 28, 36));
             SetBrushColor(_textPrimaryBrush, Color.FromArgb(255, 245, 247, 251));
@@ -507,9 +508,9 @@ public sealed partial class BilibiliHarvestWindow : Window
         }
 
         SetBrushColor(_tabAccentLineBrush, WindowMaterialHelper.ToWinUiColor(signature.PrimaryColor));
-        SetBrushColor(_dotExactBrush, light ? Color.FromArgb(255, 22, 163, 74) : Color.FromArgb(255, 101, 215, 164));
-        SetBrushColor(_dotPendingBrush, light ? Color.FromArgb(255, 217, 119, 6) : Color.FromArgb(255, 255, 198, 107));
-        SetBrushColor(_dotConflictBrush, light ? Color.FromArgb(255, 220, 38, 38) : Color.FromArgb(255, 255, 137, 137));
+        SetBrushColor(_dotExactBrush, light ? Color.FromArgb(255, 9, 105, 61) : Color.FromArgb(255, 101, 215, 164));
+        SetBrushColor(_dotPendingBrush, light ? Color.FromArgb(255, 139, 72, 0) : Color.FromArgb(255, 255, 198, 107));
+        SetBrushColor(_dotConflictBrush, light ? Color.FromArgb(255, 170, 31, 31) : Color.FromArgb(255, 255, 137, 137));
 
         if (!_themeBindingsInitialized)
         {
