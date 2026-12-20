@@ -112,6 +112,7 @@ internal interface IBilibiliApiClient
 {
     bool HasSavedSession { get; }
     bool IsLoggedIn { get; }
+    bool IsReplyRateLimited => false;
 
     Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct);
     Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct);
@@ -519,8 +520,21 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             EnableMultipleHttp2Connections = false
         };
 
+    private static readonly TimeSpan DefaultReplyRateLimitCooldown = TimeSpan.FromSeconds(180);
+
     public bool HasSavedSession => _session is { IsValid: true } || _sessionStore.HasSavedSession;
     public bool IsLoggedIn => _session is { IsValid: true };
+    public bool IsReplyRateLimited => Volatile.Read(ref _replyRateLimitedUntilTickMs) > Environment.TickCount64;
+    internal TimeSpan ReplyRateLimitCooldown { get; set; } = DefaultReplyRateLimitCooldown;
+
+    internal void ResetReplyRateLimitForTesting() =>
+        Interlocked.Exchange(ref _replyRateLimitedUntilTickMs, 0L);
+
+    private void TripReplyRateLimitCooldown()
+    {
+        long cooldownMs = Math.Max(1L, (long)ReplyRateLimitCooldown.TotalMilliseconds);
+        Interlocked.Exchange(ref _replyRateLimitedUntilTickMs, Environment.TickCount64 + cooldownMs);
+    }
 
     public void Logout()
     {
@@ -933,16 +947,20 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
 
     public async Task<string?> GetPinnedCommentTextAsync(long aid, long ownerMid, CancellationToken ct)
     {
-        if (aid <= 0) return null;
-        if (Volatile.Read(ref _replyRateLimitedUntilTickMs) > Environment.TickCount64)
+        if (aid <= 0 || IsReplyRateLimited)
             return null;
         EnsureSessionLoaded();
 
         // Best-effort WBI-signed /x/v2/reply/wbi/main; gracefully returns null on rate-limit, risk control, or closed comments.
-        // NEVER attempts any anti-bot/captcha bypass.
+        // Serializes reply calls under _replyPacingGate so the FIRST HTTP 412 / -412 / -352 trips cooldown before any queued
+        // worker sends a duplicate request or sleeps. NEVER attempts any anti-bot/captcha bypass.
+        bool replyGateAcquired = false;
         try
         {
             string? mixinKey = await EnsureWbiMixinKeyAsync(ct);
+            if (IsReplyRateLimited || Volatile.Read(ref _disposed) != 0)
+                return null;
+
             string endpoint;
             if (!string.IsNullOrEmpty(mixinKey))
             {
@@ -962,18 +980,46 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
                 endpoint = $"https://api.bilibili.com/x/v2/reply?type=1&oid={aid}&sort=2&pn=1&ps=20";
             }
 
-            using var resp = await SendBiliRequestAsync(
+            try
+            {
+                await _replyPacingGate.WaitAsync(ct);
+                replyGateAcquired = true;
+            }
+            catch (ObjectDisposedException)
+            {
+                ct.ThrowIfCancellationRequested();
+                return null;
+            }
+
+            // Re-check AFTER acquiring gate: if an earlier request tripped 412 while we waited, fail-fast in 0ms!
+            if (IsReplyRateLimited)
+                return null;
+
+            if (_replyRequestInterval > TimeSpan.Zero && _lastReplyRequestTickMs >= 0)
+            {
+                long elapsedMs = Math.Max(0L, Environment.TickCount64 - _lastReplyRequestTickMs);
+                long minIntervalMs = (long)_replyRequestInterval.TotalMilliseconds;
+                if (elapsedMs < minIntervalMs)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(minIntervalMs - elapsedMs), ct);
+                    if (IsReplyRateLimited)
+                        return null;
+                }
+            }
+            _lastReplyRequestTickMs = Environment.TickCount64;
+
+            using var resp = await SendBiliRequestCoreAsync(
                 HttpMethod.Get,
                 endpoint,
                 attachSessionCookies: _session is { IsValid: true },
                 formContent: null,
                 ct,
-                useReplyPacing: true);
+                sessionOverride: null);
 
             if ((int)resp.StatusCode == 412)
             {
-                Interlocked.Exchange(ref _replyRateLimitedUntilTickMs, Environment.TickCount64 + 60_000L);
-                Debug.WriteLine($"Bilibili reply API returned HTTP 412; cooling down reply fetches for 60s.");
+                TripReplyRateLimitCooldown();
+                Debug.WriteLine($"Bilibili reply API returned HTTP 412; failing fast for {ReplyRateLimitCooldown.TotalSeconds:F0}s.");
                 return null;
             }
             if (!resp.IsSuccessStatusCode)
@@ -983,9 +1029,10 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             int code = ReadInt(root, "code", -1);
-            if (code == -412)
+            if (code is -412 or -352)
             {
-                Interlocked.Exchange(ref _replyRateLimitedUntilTickMs, Environment.TickCount64 + 60_000L);
+                TripReplyRateLimitCooldown();
+                Debug.WriteLine($"Bilibili reply API returned code={code}; failing fast for {ReplyRateLimitCooldown.TotalSeconds:F0}s.");
                 return null;
             }
             if (code != 0 || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
@@ -998,6 +1045,14 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         {
             Debug.WriteLine($"Best-effort pinned comment fetch degraded cleanly for aid={aid}: {ex.GetType().Name}");
             return null;
+        }
+        finally
+        {
+            if (replyGateAcquired)
+            {
+                try { _replyPacingGate.Release(); }
+                catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -1136,6 +1191,20 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             await PaceGateAsync(_replyPacingGate, _replyRequestInterval, isReply: true, ct);
         else
             await PaceGateAsync(_pacingGate, _minRequestInterval, isReply: false, ct);
+
+        return await SendBiliRequestCoreAsync(method, url, attachSessionCookies, formContent, ct, sessionOverride);
+    }
+
+    private async Task<HttpResponseMessage> SendBiliRequestCoreAsync(
+        HttpMethod method,
+        string url,
+        bool attachSessionCookies,
+        IReadOnlyDictionary<string, string>? formContent,
+        CancellationToken ct,
+        BilibiliSessionData? sessionOverride)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException(UiText.Get("只允许访问受信任的 HTTPS 接口。"));
 
         using var req = new HttpRequestMessage(method, uri);
         req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);

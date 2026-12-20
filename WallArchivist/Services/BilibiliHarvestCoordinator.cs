@@ -217,6 +217,10 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
     private const int MaxCachedSearchEntries = 512;
     private const int MaxCachedProfileEntries = 512;
     private const int MaxShortTagProbesPerScan = 25;
+    private const int MaxVisualCandidatesPerVideo = 6;
+    private const int MaxTotalVisualDownloadsPerVideo = 8;
+    private const int MaxVoteHydrationIds = 50;
+    internal const float FakeShareVisualSkipTitleThreshold = 0.30f;
     private const float Tier2EarlyStopVisualThreshold = 0.75f;
     private const float Tier3SkipVisualThreshold = 0.72f;
     private const float Tier4OcrTriggerMaxVisual = 0.50f;
@@ -264,6 +268,9 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
     private int _disposed;
 
     internal TimeSpan NetworkStepTimeout { get; set; } = TimeSpan.FromSeconds(12);
+    internal TimeSpan PreviewDownloadTimeout { get; set; } = TimeSpan.FromSeconds(4.5);
+    internal TimeSpan ReplyStepTimeout { get; set; } = TimeSpan.FromSeconds(5);
+    internal bool EnableNativeVoteHydration { get; set; } = true;
     internal int MaxVideoConcurrency { get; set; } = DefaultVideoConcurrency;
 
     public BilibiliHarvestCoordinator(
@@ -883,6 +890,8 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             }
         }
 
+        await HydrateShortlistedVoteCountsAsync(onItemUpdated, ct);
+
         return BuildSummary(options.IsDryRun);
     }
 
@@ -1093,6 +1102,8 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             }
         }
 
+        await HydrateShortlistedVoteCountsAsync(onItemUpdated, ct);
+
         return BuildSummary(options.IsDryRun);
     }
 
@@ -1271,8 +1282,20 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             }
         }
 
-        var candProfiles = await LoadCandidateProfilesParallelAsync(coverProfile, collected, ct);
         var analysis = ScreenshotTitleCleaner.Analyze(q);
+        var toScore = SelectCandidatesForVisualScoring(
+            collected,
+            alreadyLoadedIds: new Dictionary<ulong, CoverVisualProfile?>(),
+            primaryQuery: analysis.CleanedQuery,
+            normalizedTitle: analysis.NormalizedText,
+            activeQueryTerm: q,
+            bilibiliOwnerName: item.Video.OwnerName,
+            creatorHints: null,
+            getCreatorName: null,
+            maxVisualCandidates: MaxVisualCandidatesPerVideo,
+            alreadyScoredCount: 0,
+            maxTotalVisualBudget: MaxVisualCandidatesPerVideo);
+        var candProfiles = await LoadCandidateProfilesParallelAsync(coverProfile, toScore, ct);
         var ranking = ScreenshotVisualScorer.RankCandidates(analysis, coverProfile, collected, candProfiles, exactIds);
 
         var directResolved = exactIds.Count > 0
@@ -1721,12 +1744,111 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         return true;
     }
 
+    internal static bool IsHighConfidenceFakeShare(
+        BilibiliVideoItem video,
+        BilibiliFakeShareAssessment fakeAssessment)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        ArgumentNullException.ThrowIfNull(fakeAssessment);
+        if (IsObviousQuarkFarmTemplate(video))
+            return true;
+        return fakeAssessment.HasCloudBait && fakeAssessment.CloudLinks.Length > 0;
+    }
+
+    internal static bool ShouldSkipVisualScoringForFakeShare(
+        BilibiliVideoItem video,
+        BilibiliFakeShareAssessment fakeAssessment,
+        string? primaryQuery,
+        string? normalizedTitle,
+        string? activeQueryTerm,
+        IReadOnlyList<WorkshopRemoteItem> candidates,
+        string? bilibiliOwnerName = null,
+        IReadOnlyList<string>? creatorHints = null,
+        Func<ulong, string?>? getCreatorName = null)
+    {
+        if (!IsHighConfidenceFakeShare(video, fakeAssessment))
+            return false;
+        if (candidates.Count == 0)
+            return true;
+
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            var cand = candidates[i];
+            if ((bilibiliOwnerName is not null || creatorHints is { Count: > 0 })
+                && ScreenshotVisualScorer.MatchesCreatorAttribution(cand, bilibiliOwnerName, creatorHints, getCreatorName))
+            {
+                return false;
+            }
+
+            float titleSim = ScreenshotVisualScorer.ComputeBestTitleSimilarity(
+                primaryQuery, normalizedTitle, activeQueryTerm, cand.Title);
+            if (titleSim >= FakeShareVisualSkipTitleThreshold)
+                return false;
+        }
+
+        return true;
+    }
+
+    internal static IReadOnlyList<WorkshopRemoteItem> SelectCandidatesForVisualScoring(
+        IReadOnlyList<WorkshopRemoteItem> collected,
+        IReadOnlyDictionary<ulong, CoverVisualProfile?> alreadyLoadedIds,
+        string? primaryQuery,
+        string? normalizedTitle,
+        string? activeQueryTerm,
+        string? bilibiliOwnerName,
+        IReadOnlyList<string>? creatorHints,
+        Func<ulong, string?>? getCreatorName,
+        int maxVisualCandidates = MaxVisualCandidatesPerVideo,
+        int alreadyScoredCount = 0,
+        int maxTotalVisualBudget = MaxTotalVisualDownloadsPerVideo)
+    {
+        if (collected.Count == 0 || maxVisualCandidates <= 0)
+            return [];
+
+        int remainingBudget = Math.Max(0, maxTotalVisualBudget - alreadyScoredCount);
+        if (remainingBudget == 0)
+            return [];
+
+        var ranked = new List<(WorkshopRemoteItem Item, float Score, int Index)>(collected.Count);
+        for (int i = 0; i < collected.Count; i++)
+        {
+            var cand = collected[i];
+            float titleSim = ScreenshotVisualScorer.ComputeBestTitleSimilarity(
+                primaryQuery, normalizedTitle, activeQueryTerm, cand.Title);
+            bool creatorMatched = (bilibiliOwnerName is not null || creatorHints is { Count: > 0 })
+                && ScreenshotVisualScorer.MatchesCreatorAttribution(cand, bilibiliOwnerName, creatorHints, getCreatorName);
+            float rankBonus = 0.05f * MathF.Max(0f, 1f - i / 10f);
+            float score = titleSim + (creatorMatched ? 0.35f : 0f) + rankBonus;
+            ranked.Add((cand, score, i));
+        }
+
+        ranked.Sort((a, b) =>
+        {
+            int cmp = b.Score.CompareTo(a.Score);
+            if (cmp != 0) return cmp;
+            cmp = b.Item.Subscriptions.CompareTo(a.Item.Subscriptions);
+            if (cmp != 0) return cmp;
+            return a.Index.CompareTo(b.Index);
+        });
+
+        int topWindow = Math.Min(maxVisualCandidates, ranked.Count);
+        var selected = new List<WorkshopRemoteItem>(Math.Min(topWindow, remainingBudget));
+        for (int i = 0; i < topWindow && selected.Count < remainingBudget; i++)
+        {
+            var cand = ranked[i].Item;
+            if (!alreadyLoadedIds.ContainsKey(cand.Id))
+                selected.Add(cand);
+        }
+        return selected;
+    }
+
     internal static bool ShouldFetchPinnedComment(
         BilibiliVideoItem video,
         DirectWorkshopIdExtraction directIds,
-        BilibiliHarvestOptions options)
+        BilibiliHarvestOptions options,
+        bool isReplyRateLimited = false)
     {
-        if (!options.FetchDetailsAndPinnedComments || video.Aid <= 0 || !string.IsNullOrWhiteSpace(video.PinnedComment))
+        if (isReplyRateLimited || !options.FetchDetailsAndPinnedComments || video.Aid <= 0 || !string.IsNullOrWhiteSpace(video.PinnedComment))
             return false;
 
         // Explicit Workshop ID already available -> skip pinned comment
@@ -1876,6 +1998,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             CandidateRankingOutcome ranking = new([], null, ScreenshotMatchConfidence.None, null);
             var candProfiles = new Dictionary<ulong, CoverVisualProfile?>();
             var baseTitleAnalysis = ScreenshotTitleCleaner.Analyze(cleaned.CleanedQuery);
+            int visualDownloadsUsed = 0;
 
             string? ResolveCreatorName(ulong ownerSteamId) =>
                 ownerSteamId == 0
@@ -1883,25 +2006,54 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                     : (_workshopGateway.GetCachedAuthorName(ownerSteamId)
                        ?? (SteamWorkshopCatalog.TryGetCachedAuthorName(ownerSteamId, out var cached) ? cached : null));
 
-            async Task ReRankAsync(bool requireVisualScoring)
+            async Task ReRankAsync(bool requireVisualScoring, string? activeQueryTerm = null)
             {
                 if (collected.Count == 0) return;
-                if (requireVisualScoring)
+
+                bool effectiveVisual = requireVisualScoring;
+                if (effectiveVisual && ShouldSkipVisualScoringForFakeShare(
+                        enriched,
+                        fakeAssessment,
+                        cleaned.CleanedQuery,
+                        baseTitleAnalysis.NormalizedText,
+                        activeQueryTerm,
+                        collected,
+                        enriched.OwnerName,
+                        creatorHints,
+                        ResolveCreatorName))
                 {
-                    await EnsureCoverDecodedAsync();
-                    if (coverProfile is not null)
+                    effectiveVisual = false;
+                }
+
+                if (effectiveVisual)
+                {
+                    var toScore = SelectCandidatesForVisualScoring(
+                        collected,
+                        candProfiles,
+                        cleaned.CleanedQuery,
+                        baseTitleAnalysis.NormalizedText,
+                        activeQueryTerm,
+                        enriched.OwnerName,
+                        creatorHints,
+                        ResolveCreatorName,
+                        MaxVisualCandidatesPerVideo,
+                        visualDownloadsUsed,
+                        MaxTotalVisualDownloadsPerVideo);
+
+                    if (toScore.Count > 0 || coverProfile is null)
                     {
-                        var missingProfileItems = collected.Where(c => !candProfiles.ContainsKey(c.Id)).ToList();
-                        if (missingProfileItems.Count > 0)
+                        await EnsureCoverDecodedAsync();
+                        if (coverProfile is not null && toScore.Count > 0)
                         {
-                            var loaded = await LoadCandidateProfilesParallelAsync(coverProfile, missingProfileItems, ct, RecordStepTimeout);
+                            visualDownloadsUsed += toScore.Count;
+                            var loaded = await LoadCandidateProfilesParallelAsync(coverProfile, toScore, ct, RecordStepTimeout);
                             foreach (var (id, prof) in loaded) candProfiles[id] = prof;
                         }
                     }
                 }
                 ranking = ScreenshotVisualScorer.RankCandidates(
                     baseTitleAnalysis,
-                    requireVisualScoring ? coverProfile : null,
+                    effectiveVisual ? coverProfile : null,
                     collected,
                     candProfiles,
                     explicitResolvedIds,
@@ -2062,7 +2214,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
 
                     if (added > 0)
                     {
-                        await ReRankAsync(requireVisualScoring: true);
+                        await ReRankAsync(requireVisualScoring: true, activeQueryTerm: term);
                         if (BestVisual() >= Tier2EarlyStopVisualThreshold
                             || BilibiliHarvestMatcher.IsVisualHighConfidence(ranking.Candidates, cleaned.CleanedQuery))
                         {
@@ -2119,11 +2271,11 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                 item.DirectIds = directIds;
             }
 
-            if (ShouldFetchPinnedComment(enriched, directIds, options))
+            if (ShouldFetchPinnedComment(enriched, directIds, options, isReplyRateLimited: _biliClient.IsReplyRateLimited))
             {
                 try
                 {
-                    using var pinnedCts = CreateStepTimeoutCts(ct);
+                    using var pinnedCts = CreateReplyTimeoutCts(ct);
                     string? pinned = await _biliClient.GetPinnedCommentTextAsync(enriched.Aid, enriched.OwnerMid, pinnedCts.Token);
                     if (!string.IsNullOrWhiteSpace(pinned))
                     {
@@ -2231,7 +2383,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                         }
                         if (added > 0)
                         {
-                            await ReRankAsync(requireVisualScoring: true);
+                            await ReRankAsync(requireVisualScoring: true, activeQueryTerm: hintQuery);
                             if (item.MatchedTier == BilibiliMatchTier.None)
                                 item.MatchedTier = BilibiliMatchTier.Tier2CleanedTitle;
                             if (BilibiliHarvestMatcher.IsVisualHighConfidence(ranking.Candidates, cleaned.CleanedQuery))
@@ -2256,7 +2408,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                         }
                         if (added > 0)
                         {
-                            await ReRankAsync(requireVisualScoring: true);
+                            await ReRankAsync(requireVisualScoring: true, activeQueryTerm: sh);
                             if (item.MatchedTier == BilibiliMatchTier.None)
                                 item.MatchedTier = BilibiliMatchTier.Tier2CleanedTitle;
                             if (BilibiliHarvestMatcher.IsVisualHighConfidence(ranking.Candidates, cleaned.CleanedQuery))
@@ -2267,14 +2419,24 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             }
 
             // --- TIER 3: Bounded Cross-Language & Character/Work Alias Recall (max 2 queries) ---
-            bool skipAliasForCloudEmpty = fakeAssessment.HasCloudBait && fakeAssessment.CloudLinks.Length > 0 && collected.Count == 0;
+            bool skipAliasForCloudLowRelevance = IsHighConfidenceFakeShare(enriched, fakeAssessment)
+                && ShouldSkipVisualScoringForFakeShare(
+                    enriched,
+                    fakeAssessment,
+                    cleaned.CleanedQuery,
+                    baseTitleAnalysis.NormalizedText,
+                    activeQueryTerm: null,
+                    collected,
+                    enriched.OwnerName,
+                    creatorHints,
+                    ResolveCreatorName);
             bool skipAliasForShortCleanHit = collected.Count > 0
                 && BestVisual() >= BilibiliHarvestMatcher.NeedsReviewVisualThreshold
                 && IsShortCleanTitle(cleaned.CleanedQuery);
 
             if (directResolvedExplicitItems.Count == 0
                 && finalClass != BilibiliVideoClassification.SuspectedCompilation
-                && !skipAliasForCloudEmpty
+                && !skipAliasForCloudLowRelevance
                 && !skipAliasForShortCleanHit
                 && BestVisual() < Tier3SkipVisualThreshold)
             {
@@ -2308,7 +2470,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
 
                     if (added > 0)
                     {
-                        await ReRankAsync(requireVisualScoring: true);
+                        await ReRankAsync(requireVisualScoring: true, activeQueryTerm: aq);
                         if (BestVisual() > beforeAliasBest + 0.03f)
                             item.MatchedTier = BilibiliMatchTier.Tier3AliasRecall;
                         if (BilibiliHarvestMatcher.IsVisualHighConfidence(ranking.Candidates, cleaned.CleanedQuery))
@@ -2601,6 +2763,129 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         if (NetworkStepTimeout > TimeSpan.Zero)
             linked.CancelAfter(NetworkStepTimeout);
         return linked;
+    }
+
+    private CancellationTokenSource CreatePreviewTimeoutCts(CancellationToken callerCt)
+    {
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(callerCt);
+        TimeSpan timeout = PreviewDownloadTimeout;
+        if (NetworkStepTimeout > TimeSpan.Zero && (timeout <= TimeSpan.Zero || NetworkStepTimeout < timeout))
+            timeout = NetworkStepTimeout;
+        if (timeout > TimeSpan.Zero)
+            linked.CancelAfter(timeout);
+        return linked;
+    }
+
+    private CancellationTokenSource CreateReplyTimeoutCts(CancellationToken callerCt)
+    {
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(callerCt);
+        TimeSpan timeout = ReplyStepTimeout;
+        if (NetworkStepTimeout > TimeSpan.Zero && (timeout <= TimeSpan.Zero || NetworkStepTimeout < timeout))
+            timeout = NetworkStepTimeout;
+        if (timeout > TimeSpan.Zero)
+            linked.CancelAfter(timeout);
+        return linked;
+    }
+
+    /// <summary>
+    /// Hydrates honest VotesUp/VotesDown/Score for shortlisted Valve SSR items (HighConfidence / NeedsReview / AlreadyOwned)
+    /// in ONE single persistent SteamWorkshopClient details batch (<= 50 IDs, <= 3s, 0ms skip when Steam isn't running).
+    /// </summary>
+    private async Task HydrateShortlistedVoteCountsAsync(
+        Action<BilibiliHarvestItem>? onItemUpdated,
+        CancellationToken ct)
+    {
+        if (!EnableNativeVoteHydration || ct.IsCancellationRequested || !WorkshopSubscriptions.CanAttemptNativeVoteHydration)
+            return;
+
+        BilibiliHarvestItem[] shortlisted;
+        lock (_itemsSync)
+        {
+            shortlisted = _items
+                .Where(i => i.Bucket is BilibiliHarvestBucket.HighConfidence
+                    or BilibiliHarvestBucket.NeedsReview
+                    or BilibiliHarvestBucket.AlreadyOwned
+                    && i.Candidates.Count > 0)
+                .ToArray();
+        }
+        if (shortlisted.Length == 0)
+            return;
+
+        var idsToHydrate = new List<ulong>(Math.Min(MaxVoteHydrationIds, shortlisted.Length * 2));
+        var seenIds = new HashSet<ulong>();
+
+        // Pass 1: prioritize top-1 candidate of every shortlisted video
+        foreach (var item in shortlisted)
+        {
+            var top = item.Candidates[0].Item;
+            if (top.Id != 0 && top.HasVoteCounts != true && seenIds.Add(top.Id))
+            {
+                idsToHydrate.Add(top.Id);
+                if (idsToHydrate.Count >= MaxVoteHydrationIds) break;
+            }
+        }
+
+        // Pass 2: fill remaining slots up to 50 with top-2/top-3 candidates of shortlisted videos
+        if (idsToHydrate.Count < MaxVoteHydrationIds)
+        {
+            foreach (var item in shortlisted)
+            {
+                for (int c = 1; c < Math.Min(3, item.Candidates.Count); c++)
+                {
+                    var cand = item.Candidates[c].Item;
+                    if (cand.Id != 0 && cand.HasVoteCounts != true && seenIds.Add(cand.Id))
+                    {
+                        idsToHydrate.Add(cand.Id);
+                        if (idsToHydrate.Count >= MaxVoteHydrationIds) break;
+                    }
+                }
+                if (idsToHydrate.Count >= MaxVoteHydrationIds) break;
+            }
+        }
+
+        if (idsToHydrate.Count == 0)
+            return;
+
+        var hydrated = await WorkshopSubscriptions.TryHydrateVoteCountsNativeAsync(
+            executable: null,
+            idsToHydrate,
+            ct);
+        if (hydrated.Count == 0)
+            return;
+
+        foreach (var item in shortlisted)
+        {
+            bool changed = false;
+            var updatedCandidates = new RankedCandidateResult[item.Candidates.Count];
+            for (int i = 0; i < item.Candidates.Count; i++)
+            {
+                var rc = item.Candidates[i];
+                if (rc.Item.HasVoteCounts != true && hydrated.TryGetValue(rc.Item.Id, out var votes))
+                {
+                    var patchedItem = rc.Item with
+                    {
+                        VotesUp = votes.VotesUp,
+                        VotesDown = votes.VotesDown,
+                        Score = votes.Score,
+                        HasVoteCounts = true
+                    };
+                    updatedCandidates[i] = rc with { Item = patchedItem };
+                    _idCache[patchedItem.Id] = patchedItem;
+                    changed = true;
+                }
+                else
+                {
+                    updatedCandidates[i] = rc;
+                }
+            }
+
+            if (changed)
+            {
+                item.Candidates = updatedCandidates;
+                lock (_callbackSync)
+                    onItemUpdated?.Invoke(item);
+            }
+        }
     }
 
     private static bool IsWallpaperEngineItem(WorkshopRemoteItem item) =>
@@ -2978,8 +3263,8 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                     result[cand.Id] = cached2;
                     return;
                 }
-                using var stepCts = CreateStepTimeoutCts(token);
-                string resizedUrl = WorkshopSubscriptions.BuildResizedPreviewUrl(cand.PreviewUrl, 256, 160);
+                using var stepCts = CreatePreviewTimeoutCts(token);
+                string resizedUrl = WorkshopSubscriptions.BuildResizedPreviewUrl(cand.PreviewUrl, 320, 180);
                 byte[]? bytes = await _workshopGateway.DownloadPreviewBytesAsync(
                     string.IsNullOrEmpty(resizedUrl) ? cand.PreviewUrl : resizedUrl, stepCts.Token);
                 if (bytes is { Length: > 0 })

@@ -294,14 +294,18 @@ internal static partial class WorkshopSubscriptions
         return (type, resolution);
     }
 
-    public static string BuildResizedPreviewUrl(string? previewUrl, int width = 320, int height = 200)
+    public static string BuildResizedPreviewUrl(string? previewUrl, int width = 320, int height = 180)
     {
         if (string.IsNullOrWhiteSpace(previewUrl)) return "";
         string trimmed = previewUrl.Trim();
         if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)) return "";
-        string host = uri.Host.ToLowerInvariant();
-        if ((host.Contains("steamusercontent.com") || host.Contains("akamaihd.net"))
-            && !trimmed.Contains("imw=", StringComparison.OrdinalIgnoreCase))
+        string host = uri.Host;
+        bool isSteamCdn = host.Equals("images.steamusercontent.com", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("steamusercontent.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".steamusercontent.com", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("steamuserimages-a.akamaihd.net", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".akamaihd.net", StringComparison.OrdinalIgnoreCase);
+        if (isSteamCdn && !trimmed.Contains("imw=", StringComparison.OrdinalIgnoreCase))
         {
             string sep = trimmed.Contains('?') ? "&" : "?";
             return $"{trimmed}{sep}imw={width}&imh={height}&ima=fit&impolicy=Letterbox";
@@ -325,10 +329,28 @@ internal static partial class WorkshopSubscriptions
     private static long _httpBrowseHealthyUntilTickMs;
     private static int _httpBrowseConsecutiveFailures;
 
+    internal readonly record struct WorkshopVoteHydration(uint VotesUp, uint VotesDown, float Score);
+
+    private static string? _lastKnownExecutable;
+
     internal static HttpMessageHandler? HttpTestHandlerOverride { get; set; }
     internal static bool PreferHttpDiscovery { get; set; } = true;
     internal static Func<string, WorkshopSearchSort, string?, WallpaperRatingFilter, uint, CancellationToken, WorkshopSearchPage>? NativeSearchTestOverride { get; set; }
     internal static Func<IReadOnlyList<string>, int, WorkshopSearchSort, string?, WallpaperRatingFilter, IProgress<string>?, CancellationToken, IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>>? NativeBatchSearchTestOverride { get; set; }
+    internal static Func<IReadOnlyList<ulong>, CancellationToken, IReadOnlyDictionary<ulong, WorkshopVoteHydration>>? NativeVoteHydrationTestOverride { get; set; }
+
+    internal static bool CanAttemptNativeVoteHydration =>
+        NativeVoteHydrationTestOverride is not null
+        || !string.IsNullOrWhiteSpace(Volatile.Read(ref _lastKnownExecutable));
+
+    private static void RememberKnownExecutable(string? executable)
+    {
+        if (!string.IsNullOrWhiteSpace(executable) && Path.IsPathFullyQualified(executable))
+            Volatile.Write(ref _lastKnownExecutable, executable.Trim());
+    }
+
+    internal static void ResetKnownExecutableForTesting() =>
+        Volatile.Write(ref _lastKnownExecutable, null);
 
     internal static bool IsHttpBrowseCircuitOpen =>
         Volatile.Read(ref _httpBrowseCircuitOpenUntilTickMs) > Environment.TickCount64;
@@ -720,6 +742,37 @@ internal static partial class WorkshopSubscriptions
                         if (TryReadJsonDouble(entry, "star_rating", out double rawStar) && rawStar is >= 1.0 and <= 5.0)
                             starRating = rawStar;
 
+                        uint votesUp = 0u;
+                        uint votesDown = 0u;
+                        float voteScore = 0f;
+                        bool hasVoteCounts = false;
+                        if (entry.TryGetProperty("vote_data", out var voteEl) && voteEl.ValueKind == JsonValueKind.Object)
+                        {
+                            bool hasUp = TryReadJsonUInt64(voteEl, "votes_up", out ulong rawUp);
+                            bool hasDown = TryReadJsonUInt64(voteEl, "votes_down", out ulong rawDown);
+                            if (hasUp || hasDown)
+                            {
+                                votesUp = (uint)Math.Min(uint.MaxValue, rawUp);
+                                votesDown = (uint)Math.Min(uint.MaxValue, rawDown);
+                                hasVoteCounts = true;
+                            }
+                            if (TryReadJsonDouble(voteEl, "score", out double rawScore) && rawScore is >= 0.0 and <= 1.0)
+                                voteScore = (float)rawScore;
+                        }
+                        else
+                        {
+                            bool hasUp = TryReadJsonUInt64(entry, "votes_up", out ulong rawUp);
+                            bool hasDown = TryReadJsonUInt64(entry, "votes_down", out ulong rawDown);
+                            if (hasUp || hasDown)
+                            {
+                                votesUp = (uint)Math.Min(uint.MaxValue, rawUp);
+                                votesDown = (uint)Math.Min(uint.MaxValue, rawDown);
+                                hasVoteCounts = true;
+                            }
+                            if (TryReadJsonDouble(entry, "score", out double rawScore) && rawScore is >= 0.0 and <= 1.0)
+                                voteScore = (float)rawScore;
+                        }
+
                         var tagList = new List<string>();
                         if (entry.TryGetProperty("tags", out var tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
                         {
@@ -750,9 +803,9 @@ internal static partial class WorkshopSubscriptions
                             CreatedUnix: created,
                             UpdatedUnix: updated,
                             FileSizeBytes: Math.Max(0L, fileSize),
-                            VotesUp: 0u,
-                            VotesDown: 0u,
-                            Score: 0f,
+                            VotesUp: votesUp,
+                            VotesDown: votesDown,
+                            Score: voteScore,
                             Subscriptions: subs,
                             Favorites: favs,
                             Tags: tagsArray,
@@ -768,7 +821,7 @@ internal static partial class WorkshopSubscriptions
                             CreatorName = creatorName,
                             HasSubscriptionCount = hasSubs,
                             HasFavoriteCount = hasFavs,
-                            HasVoteCounts = false,
+                            HasVoteCounts = hasVoteCounts,
                             StarRating = starRating
                         });
                     }
@@ -1433,6 +1486,7 @@ internal static partial class WorkshopSubscriptions
         IProgress<string>? progress,
         CancellationToken cancellation)
     {
+        RememberKnownExecutable(executable);
         if (PreferHttpDiscovery)
         {
             try
@@ -1482,6 +1536,7 @@ internal static partial class WorkshopSubscriptions
         uint page,
         CancellationToken cancellation)
     {
+        RememberKnownExecutable(executable);
         bool canFallback = CanUseNativeSteamFallback(executable);
         if (PreferHttpDiscovery && (!canFallback || !IsHttpBrowseCircuitOpen))
         {
@@ -1521,6 +1576,7 @@ internal static partial class WorkshopSubscriptions
         IProgress<string>? progress,
         CancellationToken cancellation)
     {
+        RememberKnownExecutable(executable);
         bool canFallback = CanUseNativeSteamFallback(executable);
         if (PreferHttpDiscovery && (!canFallback || !IsHttpBrowseCircuitOpen))
         {
@@ -1595,6 +1651,84 @@ internal static partial class WorkshopSubscriptions
                 return steam.GetDownloadStatuses(ids);
             }
         }, cancellation);
+
+    private static bool IsSteamClientRunning()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam\ActiveProcess");
+            if (key is null) return false;
+            return key.GetValue("pid") is int pid && pid > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Best-effort single-batch hydration of honest VotesUp/VotesDown/Score via the persistent
+    /// SteamWorkshopClient for shortlisted Valve SSR items (capped at 50 IDs = 1 RPC, 3s timeout).
+    /// Skips gracefully in 0ms when Steam is not running or Wallpaper Engine path is unavailable.
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<ulong, WorkshopVoteHydration>> TryHydrateVoteCountsNativeAsync(
+        string? executable,
+        IReadOnlyList<ulong> rawIds,
+        CancellationToken cancellation)
+    {
+        const int maxNativeDetailsBatch = 50;
+        var distinct = rawIds.Where(id => id != 0).Distinct().Take(maxNativeDetailsBatch).ToArray();
+        if (distinct.Length == 0)
+            return new Dictionary<ulong, WorkshopVoteHydration>();
+
+        if (NativeVoteHydrationTestOverride is { } testOverride)
+            return testOverride(distinct, cancellation);
+
+        string? resolvedExe = !string.IsNullOrWhiteSpace(executable)
+            ? executable.Trim()
+            : Volatile.Read(ref _lastKnownExecutable);
+        if (string.IsNullOrWhiteSpace(resolvedExe)
+            || !Path.IsPathFullyQualified(resolvedExe)
+            || !File.Exists(resolvedExe)
+            || !IsSteamClientRunning())
+        {
+            return new Dictionary<ulong, WorkshopVoteHydration>();
+        }
+
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(3));
+            var token = timeoutCts.Token;
+
+            return await Task.Run<IReadOnlyDictionary<ulong, WorkshopVoteHydration>>(() =>
+            {
+                var map = new Dictionary<ulong, WorkshopVoteHydration>(distinct.Length);
+                lock (Gate)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var steam = AcquireClientLocked(resolvedExe);
+                    var lookup = steam.QueryItemsByIds(distinct, expandCollections: false, progress: null, token);
+                    foreach (var it in lookup.Items)
+                    {
+                        if (it.HasVoteCounts == true)
+                            map[it.Id] = new WorkshopVoteHydration(it.VotesUp, it.VotesDown, it.Score);
+                    }
+                }
+                return map;
+            }, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Debug.WriteLine($"Native vote-count hydration skipped gracefully: {ex.GetType().Name}");
+            return new Dictionary<ulong, WorkshopVoteHydration>();
+        }
+    }
 
     private sealed partial class SteamWorkshopClient
     {

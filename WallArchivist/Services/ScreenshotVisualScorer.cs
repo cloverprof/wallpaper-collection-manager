@@ -229,6 +229,26 @@ internal static class ScreenshotVisualScorer
         return Math.Clamp(MathF.Max(dice, 0.55f * tokenOverlap + 0.45f * dice), 0f, 0.96f);
     }
 
+    public static float ComputeBestTitleSimilarity(
+        string? primaryQuery,
+        string? normalizedTitle,
+        string? activeQuery,
+        string? candidateTitle)
+    {
+        float best = ComputeTitleSimilarity(primaryQuery, candidateTitle);
+        if (!string.IsNullOrWhiteSpace(normalizedTitle)
+            && !string.Equals(normalizedTitle, primaryQuery, StringComparison.OrdinalIgnoreCase))
+        {
+            best = MathF.Max(best, ComputeTitleSimilarity(normalizedTitle, candidateTitle) * 0.95f);
+        }
+        if (!string.IsNullOrWhiteSpace(activeQuery)
+            && !string.Equals(activeQuery, primaryQuery, StringComparison.OrdinalIgnoreCase))
+        {
+            best = MathF.Max(best, ComputeTitleSimilarity(activeQuery, candidateTitle) * 0.92f);
+        }
+        return best;
+    }
+
     private static readonly HashSet<string> GenericAggregatorUpNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "每日动态壁纸推荐",

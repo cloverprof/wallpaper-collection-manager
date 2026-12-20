@@ -19,6 +19,7 @@ internal static class BilibiliHarvestV2Checks
         RunV2MatchingRecallAndCompilationChecks(check).GetAwaiter().GetResult();
         RunV2RichMetadataAndCheckpointChecks(check);
         RunR4RecallAndHandleBoundsChecks(check).GetAwaiter().GetResult();
+        RunR5SpeedAndVoteHydrationChecks(check).GetAwaiter().GetResult();
         Console.WriteLine("Bilibili Harvest V2 engine checks passed.");
     }
 
@@ -611,6 +612,369 @@ internal static class BilibiliHarvestV2Checks
             $"R4 WorkshopSubscriptions uses bounded SocketsHttpHandler (idle={wsHandler.PooledConnectionIdleTimeout.TotalSeconds}s, maxConn={wsHandler.MaxConnectionsPerServer})");
     }
 
+    private static async Task RunR5SpeedAndVoteHydrationChecks(Action<bool, string> check)
+    {
+        // 1. Steam CDN resize URL builder (images.steamusercontent.com + steamuserimages-a.akamaihd.net, default 320x180)
+        string ugcUrl = "https://images.steamusercontent.com/ugc/770604271230293963/3D438DE1F04D0D3B1083737A514C873E89066E31/";
+        string akamaiUrl = "https://steamuserimages-a.akamaihd.net/ugc/99887766/ABCDEF123456/";
+        string akamaiWithQuery = "https://steamuserimages-a.akamaihd.net/ugc/99887766/ABCDEF123456/?foo=bar";
+        string otherUrl = "https://example.com/wallpaper.png";
+
+        string ugcResized = WorkshopSubscriptions.BuildResizedPreviewUrl(ugcUrl);
+        string akamaiResized = WorkshopSubscriptions.BuildResizedPreviewUrl(akamaiUrl);
+        string akamaiQueryResized = WorkshopSubscriptions.BuildResizedPreviewUrl(akamaiWithQuery);
+
+        check(ugcResized == $"{ugcUrl}?imw=320&imh=180&ima=fit&impolicy=Letterbox",
+            $"R5 BuildResizedPreviewUrl appends 320x180 Letterbox params on images.steamusercontent.com (got '{ugcResized}')");
+        check(akamaiResized == $"{akamaiUrl}?imw=320&imh=180&ima=fit&impolicy=Letterbox"
+            && akamaiQueryResized == $"{akamaiWithQuery}&imw=320&imh=180&ima=fit&impolicy=Letterbox"
+            && WorkshopSubscriptions.BuildResizedPreviewUrl(ugcResized) == ugcResized
+            && WorkshopSubscriptions.BuildResizedPreviewUrl(otherUrl) == otherUrl,
+            "R5 BuildResizedPreviewUrl supports steamuserimages-a.akamaihd.net, existing query params, idempotency, and leaves non-Steam URLs untouched");
+
+        // 2. Valve SSR vote_data parsing (0 extra requests when present, honest false when absent)
+        string voteSsrInner = JsonSerializer.Serialize(new
+        {
+            mutations = Array.Empty<object>(),
+            queries = new object[]
+            {
+                new
+                {
+                    queryKey = new object[] { "workshop_browse", new { appid = 431960 } },
+                    state = new
+                    {
+                        data = new
+                        {
+                            eresult = 1,
+                            total_count = 2,
+                            results = new object[]
+                            {
+                                new
+                                {
+                                    publishedfileid = "3811111111",
+                                    creator = "76561198000000001",
+                                    consumer_appid = 431960,
+                                    file_type = 0,
+                                    banned = false,
+                                    preview_url = ugcUrl,
+                                    title = "桃花旗袍",
+                                    short_description = "4K Video",
+                                    file_size = "1024",
+                                    subscriptions = 4119,
+                                    favorited = 2051,
+                                    star_rating = 4,
+                                    vote_data = new { votes_up = 842, votes_down = 17, score = 0.9802 },
+                                    tags = new[] { new { tag = "Video" }, new { tag = "Everyone" } }
+                                },
+                                new
+                                {
+                                    publishedfileid = "3822222222",
+                                    creator = "76561198000000002",
+                                    consumer_appid = 431960,
+                                    file_type = 0,
+                                    banned = false,
+                                    preview_url = akamaiUrl,
+                                    title = "无投票数据壁纸",
+                                    short_description = "Scene",
+                                    file_size = "2048",
+                                    subscriptions = 120,
+                                    favorited = 30,
+                                    star_rating = -1,
+                                    tags = new[] { new { tag = "Scene" }, new { tag = "Everyone" } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        string voteSsrHtml = $"<!DOCTYPE html><html><body><script type=\"application/json\" id=\"valve-ssr-data\">{JsonSerializer.Serialize(new { route = "/workshop/browse", renderContext = new { queryData = voteSsrInner } })}</script></body></html>";
+        var voteParsed = WorkshopSubscriptions.ParseBrowseHtml(voteSsrHtml);
+        check(voteParsed.HydratedItems is { Count: 2 }
+            && voteParsed.HydratedItems[0].HasVoteCounts == true
+            && voteParsed.HydratedItems[0].VotesUp == 842u
+            && voteParsed.HydratedItems[0].VotesDown == 17u
+            && voteParsed.HydratedItems[0].PreviewUrl == ugcUrl
+            && voteParsed.HydratedItems[1].HasVoteCounts == false
+            && voteParsed.HydratedItems[1].VotesUp == 0u,
+            "R5 TryParseValveSsrBrowseHtml parses vote_data when present, leaves HasVoteCounts=false when absent, and keeps full-res PreviewUrl untouched");
+
+        // 3. BilibiliApiClient /reply HTTP 412 fail-fast under 8 concurrent workers (ONLY 1 /reply HTTP call, 0 sleeps!)
+        int replyHttpHits = 0;
+        int navHttpHits = 0;
+        using var bili412Handler = new DelegateHttpHandler(async req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.Contains("/x/web-interface/nav", StringComparison.OrdinalIgnoreCase))
+            {
+                Interlocked.Increment(ref navHttpHits);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"code":0,"data":{"isLogin":true,"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}""", Encoding.UTF8, "application/json")
+                };
+            }
+            if (url.Contains("/x/v2/reply", StringComparison.OrdinalIgnoreCase))
+            {
+                Interlocked.Increment(ref replyHttpHits);
+                await Task.Delay(25);
+                return new HttpResponseMessage((HttpStatusCode)412)
+                {
+                    Content = new StringContent("""{"code":-412,"message":"请求被拦截"}""", Encoding.UTF8, "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        var tempBiliDir = Directory.CreateTempSubdirectory("wallarchivist-r5-412-");
+        try
+        {
+            using var biliClient412 = new BilibiliApiClient(
+                profileDirectory: tempBiliDir.FullName,
+                messageHandler: bili412Handler,
+                minRequestInterval: TimeSpan.FromMilliseconds(50))
+            {
+                ReplyRateLimitCooldown = TimeSpan.FromSeconds(120)
+            };
+
+            var sw412 = System.Diagnostics.Stopwatch.StartNew();
+            var concurrentReplies = await Task.WhenAll(
+                Enumerable.Range(1, 8).Select(i => biliClient412.GetPinnedCommentTextAsync(90000 + i, 1001, CancellationToken.None)));
+            sw412.Stop();
+
+            check(replyHttpHits == 1
+                && biliClient412.IsReplyRateLimited
+                && concurrentReplies.All(r => r is null)
+                && sw412.ElapsedMilliseconds < 2000,
+                $"R5 /reply HTTP 412 fails fast across 8 concurrent callers with 1 HTTP hit and 0 sleeps (hits={replyHttpHits}, elapsed={sw412.ElapsedMilliseconds}ms)");
+
+            check(!BilibiliHarvestCoordinator.ShouldFetchPinnedComment(
+                    MakeVideo(90099, "BV1rate00001", "【4K动态壁纸】测试"),
+                    new DirectWorkshopIdExtraction([], [], false),
+                    new BilibiliHarvestOptions(FetchDetailsAndPinnedComments: true),
+                    isReplyRateLimited: biliClient412.IsReplyRateLimited),
+                "R5 ShouldFetchPinnedComment skips /reply immediately when IsReplyRateLimited is active");
+        }
+        finally
+        {
+            if (tempBiliDir.Exists) tempBiliDir.Delete(recursive: true);
+        }
+
+        // 4. Visual-rerank Top-6 candidate cap + 320x180 CDN resize + Quark-farm visual skip + CloudBait bypass preservation + Post-scan vote hydration
+        byte[] MakeSolidBgra(byte r, byte g, byte b)
+        {
+            const int w = 32, h = 32;
+            var px = new byte[w * h * 4];
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int o = (y * w + x) * 4;
+                    byte shade = (byte)((x * 6 + y * 2) & 0x7F);
+                    px[o] = (byte)Math.Clamp(b + shade / 4, 0, 255);
+                    px[o + 1] = (byte)Math.Clamp(g + shade / 3, 0, 255);
+                    px[o + 2] = (byte)Math.Clamp(r + shade / 2, 0, 255);
+                    px[o + 3] = 255;
+                }
+            }
+            return px;
+        }
+
+        byte[] matchingArt = MakeSolidBgra(210, 90, 140);
+        byte[] unrelatedArt = MakeSolidBgra(20, 180, 40);
+
+        // 4a. Video with 12 Steam candidates -> caps visual preview downloads at Top 6 (and requests 320x180 resized CDN URL while keeping PreviewUrl untouched!)
+        var manyCandVideo = MakeVideo(701, "BV1r5cap00001", "【4K动态壁纸】星穹月影", desc: "Wallpaper Engine") with
+        {
+            CoverUrl = "https://i0.hdslb.com/bfs/archive/r5cap.jpg"
+        };
+        var manyCandidates = new List<WorkshopRemoteItem>();
+        for (int i = 1; i <= 12; i++)
+        {
+            string title = i == 10 ? "星穹月影 4K" : $"无关风景壁纸 #{i}";
+            string prev = $"https://images.steamusercontent.com/ugc/70000{i}/HASH{i}/";
+            manyCandidates.Add(MakeItem(3870000000UL + (ulong)i, title, subs: (ulong)(100 * i)) with
+            {
+                PreviewUrl = prev,
+                VotesUp = 0u,
+                VotesDown = 0u,
+                HasVoteCounts = false
+            });
+        }
+
+        // 4b. Obvious Quark-farm template with low title similarity (< 0.30) -> skips ALL cover & preview downloads!
+        var quarkSkipVideo = MakeVideo(702, "BV1r5farm0001", "寒宵破云︱4K动态壁纸",
+            desc: "夸夸链接 https://pan.quark.cn/s/farm999 原图来源：网络",
+            ownerName: "每日动态壁纸推荐", ownerMid: 990001, duration: 15) with
+        {
+            CoverUrl = "https://i0.hdslb.com/bfs/archive/r5farm.jpg"
+        };
+        var unrelatedFarmHit = MakeItem(3871000001UL, "Cyberpunk Neon Rain", subs: 500) with
+        {
+            PreviewUrl = "https://images.steamusercontent.com/ugc/710001/FARM/",
+            VotesUp = 0u,
+            VotesDown = 0u,
+            HasVoteCounts = false
+        };
+
+        // 4c. CloudBait bypass preservation for ALL 4 protected titles (title similarity >= 0.30 MUST still visually score & bypass!)
+        var protectedCases = new (long Aid, string Bvid, string BiliTitle, ulong WsId, string WsTitle)[]
+        {
+            (703, "BV1r5prot0001", "【4K动态壁纸】安和昴 × Supra", 3872000001UL, "安和昴 × Supra 4K"),
+            (704, "BV1r5prot0002", "流萤-携漫天星光而来︱4K动态壁纸", 3872000002UL, "流萤-携漫天星光而来"),
+            (705, "BV1r5prot0003", "【4K动态壁纸】风入长空", 3872000003UL, "风入长空，花舞碧穹"),
+            (706, "BV1r5prot0004", "绮丽幻梦︱4K动态壁纸", 3872000004UL, "绮丽幻梦 4K")
+        };
+
+        var testVideos = new List<BilibiliVideoItem> { manyCandVideo, quarkSkipVideo };
+        var searchMap = new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["星穹月影"] = manyCandidates,
+            ["寒宵破云"] = [unrelatedFarmHit]
+        };
+        var coverBytesMap = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            [manyCandVideo.CoverUrl] = Encoding.UTF8.GetBytes("match"),
+            [quarkSkipVideo.CoverUrl] = Encoding.UTF8.GetBytes("match")
+        };
+
+        foreach (var pc in protectedCases)
+        {
+            string cov = $"https://i0.hdslb.com/bfs/archive/{pc.Bvid}.jpg";
+            testVideos.Add(MakeVideo(pc.Aid, pc.Bvid, pc.BiliTitle,
+                desc: $"夸克网盘 https://pan.quark.cn/s/{pc.Bvid} 原图来源：网络",
+                ownerName: "每日动态壁纸推荐", ownerMid: 990001, duration: 18) with
+            {
+                CoverUrl = cov
+            });
+            coverBytesMap[cov] = Encoding.UTF8.GetBytes("match");
+            string cleanedQ = BilibiliTitleCleaner.Clean(pc.BiliTitle).CleanedQuery;
+            searchMap[cleanedQ] =
+            [
+                MakeItem(pc.WsId, pc.WsTitle, subs: 3000) with
+                {
+                    PreviewUrl = $"https://images.steamusercontent.com/ugc/{pc.WsId}/PROT/",
+                    VotesUp = 0u,
+                    VotesDown = 0u,
+                    HasVoteCounts = false
+                }
+            ];
+        }
+
+        var downloadedCoverUrls = new ConcurrentBag<string>();
+        var downloadedPreviewUrls = new ConcurrentBag<string>();
+        var r5Bili = new R5MockBilibiliClient(testVideos, coverBytesMap, downloadedCoverUrls);
+        var r5Gw = new R5MockWorkshopGateway(
+            searchMap,
+            downloadedPreviewUrls,
+            url => url.Contains("/HASH10/", StringComparison.OrdinalIgnoreCase) || url.Contains("/PROT/", StringComparison.OrdinalIgnoreCase)
+                ? new DecodedImageBuffer(matchingArt, 32, 32)
+                : new DecodedImageBuffer(unrelatedArt, 32, 32),
+            raw => Encoding.UTF8.GetString(raw) == "match"
+                ? new DecodedImageBuffer(matchingArt, 32, 32)
+                : new DecodedImageBuffer(unrelatedArt, 32, 32));
+
+        int voteBatchCalls = 0;
+        ulong[] hydratedVoteIdsRequested = [];
+        WorkshopSubscriptions.NativeVoteHydrationTestOverride = (ids, _) =>
+        {
+            Interlocked.Increment(ref voteBatchCalls);
+            hydratedVoteIdsRequested = ids.ToArray();
+            var map = new Dictionary<ulong, WorkshopSubscriptions.WorkshopVoteHydration>();
+            foreach (ulong id in ids)
+                map[id] = new WorkshopSubscriptions.WorkshopVoteHydration(842u, 17u, 0.98f);
+            return map;
+        };
+
+        try
+        {
+            using var coord = new BilibiliHarvestCoordinator(r5Bili, r5Gw);
+            await coord.AnalyzeVideosAsync(
+                testVideos,
+                new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: true, EnableCoverOcrFallback: false),
+                null, null, CancellationToken.None);
+
+            // Check Top-6 cap & 320x180 CDN resize URL & untouched original PreviewUrl
+            var capUrls = downloadedPreviewUrls.Where(u => u.Contains("/70000", StringComparison.Ordinal)).ToArray();
+            var rCap = coord.Items.Single(x => x.Key == "BV1r5cap00001");
+            check(capUrls.Length <= 6
+                && capUrls.All(u => u.Contains("?imw=320&imh=180&ima=fit&impolicy=Letterbox", StringComparison.Ordinal))
+                && rCap.Bucket == BilibiliHarvestBucket.HighConfidence
+                && rCap.SelectedWorkshopIds.SequenceEqual([3870000010UL])
+                && rCap.Candidates[0].Item.PreviewUrl == "https://images.steamusercontent.com/ugc/7000010/HASH10/",
+                $"R5 caps visual downloads to Top 6 (actual={capUrls.Length}), requests 320x180 CDN resize, recalls rank-#10 exact title hit, and keeps full-res PreviewUrl untouched");
+
+            // Check Quark-farm low-relevance visual skip (0 cover downloads + 0 preview downloads!)
+            var rFarm = coord.Items.Single(x => x.Key == "BV1r5farm0001");
+            check(rFarm.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly
+                && !downloadedCoverUrls.Contains(quarkSkipVideo.CoverUrl, StringComparer.OrdinalIgnoreCase)
+                && !downloadedPreviewUrls.Any(u => u.Contains("/FARM/", StringComparison.OrdinalIgnoreCase)),
+                "R5 skips cover & preview downloads on obvious Quark-farm template when title similarity < 0.30");
+
+            // Check CloudBait bypass preservation for ALL 4 protected titles!
+            foreach (var pc in protectedCases)
+            {
+                var rProt = coord.Items.Single(x => x.Key == pc.Bvid);
+                check(rProt.Bucket == BilibiliHarvestBucket.HighConfidence
+                    && rProt.SelectedWorkshopIds.SequenceEqual([pc.WsId]),
+                    $"R5 preserves CloudBait bypass on '{pc.BiliTitle}' (bucket={rProt.Bucket}, ids=[{string.Join(",", rProt.SelectedWorkshopIds)}])");
+            }
+
+            // Check post-scan single-batch native vote hydration on shortlisted items only (skipping FakeCloudOnly!)
+            check(voteBatchCalls == 1
+                && hydratedVoteIdsRequested.Contains(3870000010UL)
+                && hydratedVoteIdsRequested.Contains(3872000001UL)
+                && !hydratedVoteIdsRequested.Contains(unrelatedFarmHit.Id)
+                && rCap.Candidates[0].Item.HasVoteCounts == true
+                && rCap.Candidates[0].Item.VotesUp == 842u
+                && rCap.Candidates[0].Item.VotesDown == 17u,
+                $"R5 hydrates VotesUp/VotesDown in 1 batch for shortlisted items only (calls={voteBatchCalls}, hydratedIds={hydratedVoteIdsRequested.Length}, votes={rCap.Candidates[0].Item.VotesUp}/{rCap.Candidates[0].Item.VotesDown})");
+
+            // 5. Crisp per-preview timeout isolates one stalled Steam CDN image without blocking siblings
+            var stallVideo = MakeVideo(707, "BV1r5stall001", "【4K动态壁纸】极光星海", desc: "Wallpaper Engine") with
+            {
+                CoverUrl = "https://i0.hdslb.com/bfs/archive/r5stall.jpg"
+            };
+            var stallCand = MakeItem(3873000001UL, "极光星海 慢图", subs: 500) with
+            {
+                PreviewUrl = "https://images.steamusercontent.com/ugc/730001/STALL/"
+            };
+            var fastCand = MakeItem(3873000002UL, "极光星海 4K", subs: 2000) with
+            {
+                PreviewUrl = "https://images.steamusercontent.com/ugc/730002/PROT/"
+            };
+            var stallBili = new R5MockBilibiliClient(
+                [stallVideo],
+                new(StringComparer.OrdinalIgnoreCase) { [stallVideo.CoverUrl] = Encoding.UTF8.GetBytes("match") },
+                new ConcurrentBag<string>());
+            var stallGw = new R5MockWorkshopGateway(
+                new(StringComparer.OrdinalIgnoreCase) { ["极光星海"] = [stallCand, fastCand] },
+                new ConcurrentBag<string>(),
+                url => new DecodedImageBuffer(matchingArt, 32, 32),
+                _ => new DecodedImageBuffer(matchingArt, 32, 32),
+                stallUrlSubstring: "/STALL/");
+            using var stallCoord = new BilibiliHarvestCoordinator(stallBili, stallGw)
+            {
+                PreviewDownloadTimeout = TimeSpan.FromMilliseconds(120),
+                NetworkStepTimeout = TimeSpan.FromSeconds(5),
+                EnableNativeVoteHydration = false
+            };
+            var swStall = System.Diagnostics.Stopwatch.StartNew();
+            await stallCoord.AnalyzeVideosAsync(
+                [stallVideo],
+                new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: false, EnableCoverOcrFallback: false),
+                null, null, CancellationToken.None);
+            swStall.Stop();
+            var rStall = stallCoord.Items.Single(x => x.Key == "BV1r5stall001");
+            check(swStall.ElapsedMilliseconds < 1500
+                && rStall.Bucket == BilibiliHarvestBucket.HighConfidence
+                && rStall.SelectedWorkshopIds.SequenceEqual([fastCand.Id]),
+                $"R5 PreviewDownloadTimeout aborts stalled CDN preview cleanly without blocking fast sibling (elapsed={swStall.ElapsedMilliseconds}ms, bucket={rStall.Bucket})");
+        }
+        finally
+        {
+            WorkshopSubscriptions.NativeVoteHydrationTestOverride = null;
+        }
+    }
+
     private static void RunV2TitleCleanerAndAliasSafetyChecks(Action<bool, string> check)
     {
         // U+FE31 ︱ vertical dash stripping
@@ -1143,6 +1507,80 @@ internal static class BilibiliHarvestV2Checks
 
         public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
         public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) => Task.FromResult<DecodedImageBuffer?>(null);
+        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
+            Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
+        public bool IsLocallyInstalled(ulong workshopId) => false;
+        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
+    }
+
+    private sealed class R5MockBilibiliClient(
+        IReadOnlyList<BilibiliVideoItem> videos,
+        Dictionary<string, byte[]> coverBytes,
+        ConcurrentBag<string> downloadedCoverUrls) : IBilibiliApiClient
+    {
+        public bool HasSavedSession => true;
+        public bool IsLoggedIn => true;
+        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) => throw new NotSupportedException();
+        public void Logout() { }
+        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) =>
+            Task.FromResult(new BilibiliAccountInfo(1, "Mock", "", true));
+        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) => Task.FromResult(videos);
+        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<BilibiliFavoriteFolder>>([]);
+        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) =>
+            Task.FromResult(new BilibiliFavoritePage([], false, 0));
+        public Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct) =>
+            Task.FromResult<BilibiliVideoDetail?>(null);
+        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) =>
+            Task.FromResult<string?>(null);
+        public Task<string?> GetPinnedCommentTextAsync(long aid, long ownerMid, CancellationToken ct) =>
+            Task.FromResult<string?>(null);
+        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct)
+        {
+            downloadedCoverUrls.Add(coverUrl);
+            return Task.FromResult(coverBytes.TryGetValue(coverUrl, out var b) ? b : null);
+        }
+        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct) =>
+            Task.FromResult(new BilibiliCleanupResult(true, 0, "OK"));
+        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) =>
+            Task.FromResult(new BilibiliCleanupResult(true, 0, "OK"));
+    }
+
+    private sealed class R5MockWorkshopGateway(
+        Dictionary<string, IReadOnlyList<WorkshopRemoteItem>> searchResponses,
+        ConcurrentBag<string> downloadedPreviewUrls,
+        Func<string, DecodedImageBuffer> decodePreviewByUrl,
+        Func<byte[], DecodedImageBuffer> decodeCoverByBytes,
+        string? stallUrlSubstring = null) : IWorkshopSearchGateway
+    {
+        public Task<WorkshopSearchPage> SearchAsync(
+            string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
+        {
+            var items = searchResponses.TryGetValue(query, out var list) ? list : [];
+            return Task.FromResult(new WorkshopSearchPage(items, (uint)items.Count, page));
+        }
+
+        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(
+            IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) =>
+            Task.FromResult(new WorkshopDetailsLookupResult([], ids.ToArray(), 0));
+
+        public async Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct)
+        {
+            downloadedPreviewUrls.Add(previewUrl);
+            if (!string.IsNullOrEmpty(stallUrlSubstring) && previewUrl.Contains(stallUrlSubstring, StringComparison.OrdinalIgnoreCase))
+                await Task.Delay(TimeSpan.FromSeconds(10), ct);
+            return Encoding.UTF8.GetBytes("prev:" + previewUrl);
+        }
+
+        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct)
+        {
+            string s = Encoding.UTF8.GetString(encodedBytes);
+            if (s.StartsWith("prev:", StringComparison.Ordinal))
+                return Task.FromResult<DecodedImageBuffer?>(decodePreviewByUrl(s["prev:".Length..]));
+            return Task.FromResult<DecodedImageBuffer?>(decodeCoverByBytes(encodedBytes));
+        }
+
         public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
             Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
         public bool IsLocallyInstalled(ulong workshopId) => false;
