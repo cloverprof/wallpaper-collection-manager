@@ -47,7 +47,8 @@ internal sealed record BilibiliCheckpointItem(
     string? ErrorMessage,
     bool SubscribedInSession,
     bool CleanedInSession,
-    int ActiveCandidateIndex);
+    int ActiveCandidateIndex,
+    string[]? ParsedCompilationItems = null);
 
 internal sealed record BilibiliHarvestCheckpoint(
     int Version,
@@ -233,7 +234,8 @@ internal sealed class BilibiliHarvestCheckpointStore
             ErrorMessage: item.ErrorMessage,
             SubscribedInSession: item.SubscribedInSession,
             CleanedInSession: item.CleanedInSession,
-            ActiveCandidateIndex: clampedIdx);
+            ActiveCandidateIndex: clampedIdx,
+            ParsedCompilationItems: item.ParsedCompilationItems is { Length: > 0 } ? item.ParsedCompilationItems : null);
     }
 
     public static BilibiliHarvestItem FromSnapshot(BilibiliCheckpointItem snap)
@@ -264,7 +266,8 @@ internal sealed class BilibiliHarvestCheckpointStore
             StatusNote = snap.StatusNote ?? "",
             ErrorMessage = snap.ErrorMessage,
             SubscribedInSession = snap.SubscribedInSession,
-            CleanedInSession = snap.CleanedInSession
+            CleanedInSession = snap.CleanedInSession,
+            ParsedCompilationItems = snap.ParsedCompilationItems ?? []
         };
 
         if (snap.SelectedWorkshopIds is { Length: > 0 })

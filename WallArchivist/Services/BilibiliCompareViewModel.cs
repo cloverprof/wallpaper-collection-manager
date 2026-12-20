@@ -27,6 +27,43 @@ internal enum BilibiliCardTemplateKind
     Ignored
 }
 
+internal enum ComparisonSelectionMode
+{
+    Single,
+    Multiple,
+    ReadOnly
+}
+
+internal enum CandidateAvailability
+{
+    Available,
+    Owned,
+    Subscribed,
+    FilteredOut,
+    Busy
+}
+
+[Flags]
+internal enum WorkshopTrait
+{
+    None = 0,
+    Customizable = 1 << 0,
+    AudioResponsive = 1 << 1,
+    Approved = 1 << 2,
+    MediaIntegration = 1 << 3,
+    Hdr = 1 << 4,
+    PuppetWarp = 1 << 5,
+    CorsairICue = 1 << 6,
+    RazerChroma = 1 << 7
+}
+
+internal readonly record struct WorkshopVoteSummary(
+    string CompactText,
+    string FullText,
+    bool IsRated,
+    int? ApprovalPercent,
+    ulong TotalVotes);
+
 internal enum BilibiliTabKey
 {
     HighConfidence,
@@ -82,6 +119,10 @@ internal static class BilibiliCompareViewModel
 {
     private static readonly Regex DimensionsPattern = new(
         @"(?<!\d)(\d{3,5})\s*[xX×]\s*(\d{3,5})(?!\d)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex MultiSpacePattern = new(
+        @"\s{2,}|\t",
         RegexOptions.Compiled);
 
     /// <summary>
@@ -315,4 +356,89 @@ internal static class BilibiliCompareViewModel
     /// </summary>
     public static string GetCleanupLabelKey(BilibiliSourceKind sourceKind) =>
         sourceKind == BilibiliSourceKind.WatchLater ? "移出稍后再看" : "移出收藏夹";
+
+    /// <summary>
+    /// Extracts the whitelisted functional Wallpaper Engine traits from raw Workshop tags,
+    /// dropping generic genre tags (Anime, Girl, 2D, etc.) so Astra's V2 multi-candidate UI
+    /// highlights Customizable / Audio Responsive cleanly without tag soup.
+    /// </summary>
+    public static WorkshopTrait ResolveFunctionalTraits(IEnumerable<string>? tags)
+    {
+        if (tags is null) return WorkshopTrait.None;
+        WorkshopTrait result = WorkshopTrait.None;
+        foreach (string raw in tags)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            string norm = raw.Trim();
+            if (norm.IndexOf("  ", StringComparison.Ordinal) >= 0 || norm.IndexOf('\t') >= 0)
+                norm = MultiSpacePattern.Replace(norm, " ");
+            if (norm.Equals("Customizable", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.Customizable;
+            else if (norm.Equals("Audio Responsive", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.AudioResponsive;
+            else if (norm.Equals("Approved", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.Approved;
+            else if (norm.Equals("Media Integration", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.MediaIntegration;
+            else if (norm.Equals("HDR", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.Hdr;
+            else if (norm.Equals("Puppet Warp", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.PuppetWarp;
+            else if (norm.Equals("Corsair iCUE", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.CorsairICue;
+            else if (norm.Equals("Razer Chroma", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.RazerChroma;
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Formats subscriber / favorite counts cleanly without fabricating 0 when a stat failed to load.
+    /// </summary>
+    public static string FormatCompactCount(ulong value, bool? hasCount = null, bool? englishOverride = null)
+    {
+        if (hasCount == false || (hasCount is null && value == 0))
+            return "—";
+        bool en = englishOverride ?? UiText.IsEnglish;
+        if (en)
+        {
+            if (value >= 1_000_000_000UL) return $"{value / 1_000_000_000.0:0.#}B";
+            if (value >= 1_000_000UL) return $"{value / 1_000_000.0:0.#}M";
+            if (value >= 1_000UL) return $"{value / 1_000.0:0.#}K";
+            return value.ToString("N0", CultureInfo.InvariantCulture);
+        }
+
+        if (value >= 100_000_000UL) return $"{value / 100_000_000.0:0.#}亿";
+        if (value >= 10_000UL) return $"{value / 10_000.0:0.#}万";
+        return value.ToString("N0", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Honest Steam Workshop rating formatter per Astra V2 Section 3.4:
+    /// never falls back to Wilson Score when VotesUp + VotesDown == 0.
+    ///   total == 0   -> 暂无评价 / Unrated
+    ///   1..9         -> "{up}/{total}"
+    ///   >= 10        -> "{pct}% ({total})"
+    /// </summary>
+    public static WorkshopVoteSummary FormatVoteSummary(
+        uint votesUp,
+        uint votesDown,
+        bool? hasVoteCounts = null,
+        bool? englishOverride = null)
+    {
+        bool en = englishOverride ?? UiText.IsEnglish;
+        ulong total = (ulong)votesUp + votesDown;
+        if (hasVoteCounts == false || total == 0)
+        {
+            string unrated = en ? "Unrated" : "暂无评价";
+            return new WorkshopVoteSummary(unrated, unrated, IsRated: false, ApprovalPercent: null, TotalVotes: 0);
+        }
+
+        int pct = Math.Clamp((int)Math.Round(votesUp * 100.0 / total), 0, 100);
+        if (total < 10)
+        {
+            string ratio = $"{votesUp}/{total}";
+            string full = en ? $"{votesUp}/{total} positive" : $"{votesUp}/{total} 好评";
+            return new WorkshopVoteSummary(ratio, full, IsRated: true, ApprovalPercent: pct, TotalVotes: total);
+        }
+
+        string countStr = FormatCompactCount(total, hasCount: true, englishOverride: en);
+        string compact = $"{pct}% ({countStr})";
+        string fullText = en
+            ? $"{pct}% positive ({total:N0} votes)"
+            : $"{pct}% 好评（共 {total:N0} 票）";
+        return new WorkshopVoteSummary(compact, fullText, IsRated: true, ApprovalPercent: pct, TotalVotes: total);
+    }
 }

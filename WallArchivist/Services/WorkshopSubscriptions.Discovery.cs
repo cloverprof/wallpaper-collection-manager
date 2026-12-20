@@ -1,9 +1,15 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using WallArchivist.Classification;
 
 namespace WallArchivist.Services;
 
@@ -63,6 +69,13 @@ internal sealed record WorkshopRemoteItem(
     bool IsInstalledOnSteam,
     uint ConsumerAppId = 431960u)
 {
+    public string? CreatorName { get; init; }
+    public bool? HasSubscriptionCount { get; init; }
+    public bool? HasFavoriteCount { get; init; }
+    public bool? HasVoteCounts { get; init; }
+    public double? StarRating { get; init; }
+
+    [JsonIgnore]
     public int ApprovalPercent
     {
         get
@@ -71,6 +84,60 @@ internal sealed record WorkshopRemoteItem(
             if (total > 0) return (int)Math.Round(VotesUp * 100.0 / total);
             return Score > 0 ? Math.Clamp((int)Math.Round(Score * 100.0), 0, 100) : 0;
         }
+    }
+
+    [JsonIgnore]
+    public ulong VoteCount => (ulong)VotesUp + VotesDown;
+
+    [JsonIgnore]
+    public double? UpvoteRatio => VoteCount > 0 ? VotesUp / (double)VoteCount : null;
+
+    [JsonIgnore]
+    public string AgeRatingCode => Rating switch
+    {
+        WallpaperContentRating.Everyone => "G",
+        WallpaperContentRating.Questionable => "PG13",
+        WallpaperContentRating.Mature => "R18",
+        _ => "Unknown"
+    };
+
+    [JsonIgnore]
+    public long TimeUpdated => UpdatedUnix;
+
+    [JsonIgnore]
+    public bool IsCustomizable => HasWorkshopTag("Customizable");
+
+    [JsonIgnore]
+    public bool IsAudioResponsive => HasWorkshopTag("Audio Responsive");
+
+    [JsonIgnore]
+    public bool IsApproved => HasWorkshopTag("Approved");
+
+    [JsonIgnore]
+    public bool HasMediaIntegration => HasWorkshopTag("Media Integration");
+
+    [JsonIgnore]
+    public bool IsHdr => HasWorkshopTag("HDR");
+
+    [JsonIgnore]
+    public bool HasPuppetWarp => HasWorkshopTag("Puppet Warp");
+
+    [JsonIgnore]
+    public bool HasCorsairICue => HasWorkshopTag("Corsair iCUE");
+
+    [JsonIgnore]
+    public bool HasRazerChroma => HasWorkshopTag("Razer Chroma");
+
+    public bool HasWorkshopTag(string tagName)
+    {
+        if (Tags is not { Length: > 0 } || string.IsNullOrWhiteSpace(tagName))
+            return false;
+        for (int i = 0; i < Tags.Length; i++)
+        {
+            if (string.Equals((Tags[i] ?? "").Trim(), tagName, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 }
 
@@ -245,21 +312,706 @@ internal static partial class WorkshopSubscriptions
     internal static bool IsAppCollection(uint consumerApp, int fileType, uint numChildren) =>
         consumerApp == AppId && fileType == 2 && numChildren > 0;
 
-    public static Task<WorkshopDetailsLookupResult> QueryItemsByIdsAsync(
+    private const int HttpDetailsBatchSize = 75;
+    private const int HttpMaxSearchConcurrency = 10;
+    private static readonly Uri PublishedFileDetailsUri = new("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/");
+    private static readonly Uri CollectionDetailsUri = new("https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/");
+    private static readonly SemaphoreSlim HttpSearchGate = new(HttpMaxSearchConcurrency, HttpMaxSearchConcurrency);
+    private static readonly Lazy<HttpClient> SystemWorkshopHttpClient = new(() => CreateWorkshopHttpClient(useProxy: true));
+    private static readonly Lazy<HttpClient> DirectWorkshopHttpClient = new(() => CreateWorkshopHttpClient(useProxy: false));
+
+    internal static HttpMessageHandler? HttpTestHandlerOverride { get; set; }
+    internal static bool PreferHttpDiscovery { get; set; } = true;
+
+    private static readonly Regex BrowsePublishedIdRegex = new(
+        @"data-publishedfileid\s*=\s*""(\d{6,15})""",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex BrowseTitleRegex = new(
+        @"class=""workshopItemTitle[^""]*""[^>]*>([^<]+)<",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex BrowseAuthorLinkRegex = new(
+        @"class=""workshopItemAuthorName[^""]*""[\s\S]{0,400}?<a[^>]*>([^<]+)<",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex BrowseAuthorPlainRegex = new(
+        @"class=""workshopItemAuthorName[^""]*""[^>]*>\s*(?:by\s+)?([^<]+)<",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex BrowseStarRatingRegex = new(
+        @"fileRating""[^>]*src=""[^""]*/([1-5])-star\.png""",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex BrowsePreviewImageRegex = new(
+        @"class=""workshopItemPreviewImage[^""]*""[^>]*src=""([^""]+)""",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex BrowseTotalEntriesRegex = new(
+        @"(?:of\s+([\d,]+)\s+entries|共\s*([\d,]+)\s*项)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    internal sealed record BrowseCardHint(
+        ulong Id,
+        string? Title,
+        string? CreatorName,
+        double? StarRating,
+        string? PreviewUrl);
+
+    internal sealed record BrowsePageParseResult(
+        IReadOnlyList<BrowseCardHint> Cards,
+        uint TotalMatching);
+
+    private static HttpClient CreateWorkshopHttpClient(bool useProxy)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            UseCookies = false,
+            UseProxy = useProxy,
+            Proxy = useProxy ? HttpClient.DefaultProxy : null,
+            AutomaticDecompression = DecompressionMethods.All,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            MaxConnectionsPerServer = 16
+        };
+        var client = new HttpClient(handler, disposeHandler: true)
+        {
+            Timeout = TimeSpan.FromSeconds(12),
+            DefaultRequestVersion = HttpVersion.Version20,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
+        };
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "en-US,en;q=0.9,zh-CN;q=0.8");
+        return client;
+    }
+
+    private static async Task<HttpResponseMessage> SendWithFallbackAsync(
+        Func<HttpClient, Task<HttpResponseMessage>> sendAsync,
+        CancellationToken cancellation)
+    {
+        if (HttpTestHandlerOverride is { } testHandler)
+        {
+            using var testClient = new HttpClient(testHandler, disposeHandler: false)
+            {
+                Timeout = TimeSpan.FromSeconds(12)
+            };
+            var resp = await sendAsync(testClient).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode || (int)resp.StatusCode < 500)
+                return resp;
+            int code = (int)resp.StatusCode;
+            resp.Dispose();
+            throw new HttpRequestException($"Steam HTTP returned {code}");
+        }
+
+        Exception? lastError = null;
+        for (int i = 0; i < 2; i++)
+        {
+            var client = i == 0 ? SystemWorkshopHttpClient.Value : DirectWorkshopHttpClient.Value;
+            try
+            {
+                var resp = await sendAsync(client).ConfigureAwait(false);
+                if (resp.IsSuccessStatusCode || (int)resp.StatusCode < 500)
+                    return resp;
+                int code = (int)resp.StatusCode;
+                resp.Dispose();
+                lastError = new HttpRequestException($"Steam HTTP returned {code}");
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+            {
+                lastError = ex;
+            }
+        }
+        throw lastError ?? new HttpRequestException("Steam HTTP request failed.");
+    }
+
+    internal static BrowsePageParseResult ParseBrowseHtml(string? html)
+    {
+        if (string.IsNullOrWhiteSpace(html))
+            return new([], 0);
+
+        uint totalMatching = 0;
+        var totalMatch = BrowseTotalEntriesRegex.Match(html);
+        if (totalMatch.Success)
+        {
+            string digits = (totalMatch.Groups[1].Success ? totalMatch.Groups[1].Value : totalMatch.Groups[2].Value)
+                .Replace(",", "", StringComparison.Ordinal);
+            uint.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out totalMatching);
+        }
+
+        var cards = new List<BrowseCardHint>();
+        var seen = new HashSet<ulong>();
+
+        const string marker = "class=\"workshopItem\"";
+        int searchFrom = 0;
+        while (searchFrom < html.Length)
+        {
+            int start = html.IndexOf(marker, searchFrom, StringComparison.OrdinalIgnoreCase);
+            if (start < 0) break;
+            int next = html.IndexOf(marker, start + marker.Length, StringComparison.OrdinalIgnoreCase);
+            int end = next > start ? Math.Min(next, start + 4096) : Math.Min(html.Length, start + 4096);
+            string block = html[start..end];
+            searchFrom = next > start ? next : html.Length;
+
+            var idMatch = BrowsePublishedIdRegex.Match(block);
+            if (!idMatch.Success || !ulong.TryParse(idMatch.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out ulong id) || id == 0)
+                continue;
+            if (!seen.Add(id)) continue;
+
+            string? title = null;
+            var titleMatch = BrowseTitleRegex.Match(block);
+            if (titleMatch.Success)
+                title = WebUtility.HtmlDecode(titleMatch.Groups[1].Value).Trim();
+
+            string? creator = null;
+            var authorMatch = BrowseAuthorLinkRegex.Match(block);
+            if (!authorMatch.Success)
+                authorMatch = BrowseAuthorPlainRegex.Match(block);
+            if (authorMatch.Success)
+                creator = WebUtility.HtmlDecode(authorMatch.Groups[1].Value).Trim();
+
+            double? starRating = null;
+            var starMatch = BrowseStarRatingRegex.Match(block);
+            if (starMatch.Success && double.TryParse(starMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out double stars))
+                starRating = Math.Clamp(stars, 1.0, 5.0);
+
+            string? preview = null;
+            var prevMatch = BrowsePreviewImageRegex.Match(block);
+            if (prevMatch.Success)
+                preview = WebUtility.HtmlDecode(prevMatch.Groups[1].Value).Trim();
+
+            cards.Add(new BrowseCardHint(id, title, creator, starRating, preview));
+        }
+
+        // Fallback if Steam changes container markup: extract data-publishedfileid tokens directly
+        if (cards.Count == 0)
+        {
+            foreach (Match m in BrowsePublishedIdRegex.Matches(html))
+            {
+                if (ulong.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out ulong id)
+                    && id > 0 && seen.Add(id))
+                {
+                    cards.Add(new BrowseCardHint(id, null, null, null, null));
+                    if (cards.Count >= 30) break;
+                }
+            }
+        }
+
+        if (totalMatching == 0 && cards.Count > 0)
+            totalMatching = (uint)cards.Count;
+
+        return new(cards, totalMatching);
+    }
+
+    private static string BuildBrowseUrl(
+        string searchText,
+        WorkshopSearchSort sort,
+        string? requiredTypeTag,
+        WallpaperRatingFilter ratingFilter,
+        uint page)
+    {
+        string trimmed = (searchText ?? "").Trim();
+        string sortParam;
+        int trendDays = 0;
+        switch (sort)
+        {
+            case WorkshopSearchSort.TrendingDay: sortParam = "trend"; trendDays = 1; break;
+            case WorkshopSearchSort.TrendingWeek: sortParam = "trend"; trendDays = 7; break;
+            case WorkshopSearchSort.TrendingMonth: sortParam = "trend"; trendDays = 30; break;
+            case WorkshopSearchSort.TrendingYear: sortParam = "trend"; trendDays = 365; break;
+            case WorkshopSearchSort.MostSubscribed: sortParam = "totaluniquesubscribers"; break;
+            case WorkshopSearchSort.TopRated: sortParam = "toprated"; break;
+            case WorkshopSearchSort.MostRecent: sortParam = "mostrecent"; break;
+            case WorkshopSearchSort.LastUpdated: sortParam = "lastupdated"; break;
+            default:
+                if (trimmed.Length == 0) { sortParam = "trend"; trendDays = 7; }
+                else { sortParam = "textsearch"; }
+                break;
+        }
+
+        uint safePage = Math.Max(1u, page);
+        var sb = new StringBuilder(256);
+        sb.Append("https://steamcommunity.com/workshop/browse/?appid=").Append(AppId);
+        sb.Append("&browsesort=").Append(sortParam);
+        sb.Append("&section=readytouseitems&actualsort=").Append(sortParam);
+        sb.Append("&p=").Append(safePage).Append("&numperpage=30");
+        if (trimmed.Length > 0)
+            sb.Append("&searchtext=").Append(Uri.EscapeDataString(trimmed));
+        if (trendDays > 0)
+            sb.Append("&days=").Append(trendDays);
+        if (!string.IsNullOrWhiteSpace(requiredTypeTag))
+            sb.Append("&requiredtags[]=").Append(Uri.EscapeDataString(requiredTypeTag.Trim()));
+        if (ratingFilter != WallpaperRatingFilter.All)
+        {
+            if (!ratingFilter.Allows(WallpaperContentRating.Everyone))
+                sb.Append("&excludedtags[]=Everyone");
+            if (!ratingFilter.Allows(WallpaperContentRating.Questionable))
+                sb.Append("&excludedtags[]=Questionable");
+            if (!ratingFilter.Allows(WallpaperContentRating.Mature))
+                sb.Append("&excludedtags[]=Mature");
+        }
+        return sb.ToString();
+    }
+
+    internal static async Task<WorkshopDetailsLookupResult> QueryItemsByIdsHttpAsync(
+        IReadOnlyList<ulong> rawIds,
+        bool expandCollections,
+        IProgress<string>? progress,
+        CancellationToken cancellation,
+        IReadOnlyDictionary<ulong, BrowseCardHint>? browseHints = null)
+    {
+        var distinct = rawIds.Where(id => id != 0).Distinct().ToArray();
+        if (distinct.Length == 0) return new([], [], 0);
+
+        var itemsById = new Dictionary<ulong, WorkshopRemoteItem>();
+        var unavailable = new List<ulong>();
+        var maybeCollections = new List<(ulong Id, string Title)>();
+
+        int done = 0;
+        foreach (var batch in distinct.Chunk(HttpDetailsBatchSize))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            progress?.Report(UiText.Format($"正在查询工坊详情 {done:N0} / {distinct.Length:N0}"));
+
+            var fields = new List<KeyValuePair<string, string>>(batch.Length + 1)
+            {
+                new("itemcount", batch.Length.ToString(CultureInfo.InvariantCulture))
+            };
+            for (int i = 0; i < batch.Length; i++)
+                fields.Add(new($"publishedfileids[{i}]", batch[i].ToString(CultureInfo.InvariantCulture)));
+
+            using var resp = await SendWithFallbackAsync(async client =>
+            {
+                using var form = new FormUrlEncodedContent(fields);
+                return await client.PostAsync(PublishedFileDetailsUri, form, cancellation).ConfigureAwait(false);
+            }, cancellation).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+
+            await using var stream = await resp.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellation).ConfigureAwait(false);
+
+            var batchFound = new HashSet<ulong>();
+            if (doc.RootElement.TryGetProperty("response", out var respEl)
+                && respEl.TryGetProperty("publishedfiledetails", out var detailsEl)
+                && detailsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var entry in detailsEl.EnumerateArray())
+                {
+                    ulong id = ReadJsonUInt64(entry, "publishedfileid");
+                    if (id == 0) continue;
+                    int result = ReadJsonInt32(entry, "result");
+                    uint consumerApp = (uint)ReadJsonInt32(entry, "consumer_app_id");
+                    if (result != 1 || consumerApp != AppId)
+                        continue;
+
+                    string title = ReadJsonString(entry, "title");
+                    string descRaw = ReadJsonString(entry, "description");
+                    string filename = ReadJsonString(entry, "filename");
+                    long fileSize = ReadJsonInt64(entry, "file_size");
+                    ulong owner = ReadJsonUInt64(entry, "creator");
+                    uint created = (uint)ReadJsonUInt64(entry, "time_created");
+                    uint updated = (uint)ReadJsonUInt64(entry, "time_updated");
+                    bool hasSubs = TryReadJsonUInt64(entry, "subscriptions", out ulong subs);
+                    bool hasFavs = TryReadJsonUInt64(entry, "favorited", out ulong favs);
+                    string previewUrl = ReadJsonString(entry, "preview_url");
+
+                    var tagList = new List<string>();
+                    if (entry.TryGetProperty("tags", out var tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var tObj in tagsEl.EnumerateArray())
+                        {
+                            string tg = ReadJsonString(tObj, "tag").Trim();
+                            if (tg.Length > 0) tagList.Add(tg);
+                        }
+                    }
+                    var tagsArray = tagList.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    var rating = WallpaperContentRatings.FromTags(tagsArray);
+                    var (wpType, res) = ExtractTypeAndResolution(tagsArray);
+
+                    BrowseCardHint? hint = null;
+                    browseHints?.TryGetValue(id, out hint);
+
+                    string? creatorName = !string.IsNullOrWhiteSpace(hint?.CreatorName)
+                        ? hint.CreatorName
+                        : (SteamWorkshopCatalog.TryGetCachedAuthorName(owner, out var cachedName) ? cachedName : null);
+                    if (owner != 0 && !string.IsNullOrWhiteSpace(creatorName))
+                        SteamWorkshopCatalog.RememberAuthorName(owner, creatorName);
+
+                    if (string.IsNullOrWhiteSpace(previewUrl) && !string.IsNullOrWhiteSpace(hint?.PreviewUrl))
+                        previewUrl = hint.PreviewUrl;
+
+                    var remote = new WorkshopRemoteItem(
+                        Id: id,
+                        Title: string.IsNullOrWhiteSpace(title)
+                            ? (!string.IsNullOrWhiteSpace(hint?.Title) ? hint.Title : id.ToString(CultureInfo.InvariantCulture))
+                            : title,
+                        CleanDescription: CleanWorkshopDescription(descRaw),
+                        OwnerSteamId: owner,
+                        CreatedUnix: created,
+                        UpdatedUnix: updated,
+                        FileSizeBytes: Math.Max(0L, fileSize),
+                        VotesUp: 0u,
+                        VotesDown: 0u,
+                        Score: 0f,
+                        Subscriptions: subs,
+                        Favorites: favs,
+                        Tags: tagsArray,
+                        PreviewUrl: previewUrl,
+                        Rating: rating,
+                        WallpaperType: wpType,
+                        Resolution: res,
+                        SourceHint: null,
+                        IsSubscribedOnSteam: false,
+                        IsInstalledOnSteam: false,
+                        ConsumerAppId: consumerApp)
+                    {
+                        CreatorName = creatorName,
+                        HasSubscriptionCount = hasSubs,
+                        HasFavoriteCount = hasFavs,
+                        HasVoteCounts = false,
+                        StarRating = hint?.StarRating
+                    };
+
+                    batchFound.Add(id);
+                    itemsById[id] = remote;
+
+                    if (expandCollections && fileSize == 0 && string.IsNullOrWhiteSpace(filename))
+                        maybeCollections.Add((id, remote.Title));
+                }
+            }
+
+            foreach (ulong id in batch)
+            {
+                if (!batchFound.Contains(id))
+                    unavailable.Add(id);
+            }
+            done += batch.Length;
+        }
+
+        int expandedCollections = 0;
+        var expandedChildItems = new List<WorkshopRemoteItem>();
+        var removedCollectionIds = new HashSet<ulong>();
+
+        if (expandCollections && maybeCollections.Count > 0)
+        {
+            var childRequests = new List<(ulong ChildId, string CollectionTitle)>();
+            foreach (var colBatch in maybeCollections.Chunk(HttpDetailsBatchSize))
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var colFields = new List<KeyValuePair<string, string>>(colBatch.Length + 1)
+                {
+                    new("collectioncount", colBatch.Length.ToString(CultureInfo.InvariantCulture))
+                };
+                for (int i = 0; i < colBatch.Length; i++)
+                    colFields.Add(new($"publishedfileids[{i}]", colBatch[i].Id.ToString(CultureInfo.InvariantCulture)));
+
+                try
+                {
+                    using var colResp = await SendWithFallbackAsync(async client =>
+                    {
+                        using var form = new FormUrlEncodedContent(colFields);
+                        return await client.PostAsync(CollectionDetailsUri, form, cancellation).ConfigureAwait(false);
+                    }, cancellation).ConfigureAwait(false);
+                    if (!colResp.IsSuccessStatusCode) continue;
+
+                    await using var colStream = await colResp.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
+                    using var colDoc = await JsonDocument.ParseAsync(colStream, cancellationToken: cancellation).ConfigureAwait(false);
+
+                    var titleByCol = colBatch.ToDictionary(c => c.Id, c => c.Title);
+                    if (colDoc.RootElement.TryGetProperty("response", out var cr)
+                        && cr.TryGetProperty("collectiondetails", out var colArr)
+                        && colArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var colObj in colArr.EnumerateArray())
+                        {
+                            ulong colId = ReadJsonUInt64(colObj, "publishedfileid");
+                            if (colId == 0 || ReadJsonInt32(colObj, "result") != 1) continue;
+                            if (!colObj.TryGetProperty("children", out var kidsEl) || kidsEl.ValueKind != JsonValueKind.Array)
+                                continue;
+
+                            var kidIds = new List<ulong>();
+                            foreach (var k in kidsEl.EnumerateArray())
+                            {
+                                ulong kid = ReadJsonUInt64(k, "publishedfileid");
+                                if (kid != 0) kidIds.Add(kid);
+                                if (kidIds.Count >= 500) break;
+                            }
+
+                            if (kidIds.Count > 0)
+                            {
+                                expandedCollections++;
+                                removedCollectionIds.Add(colId);
+                                string colName = titleByCol.GetValueOrDefault(colId) ?? colId.ToString(CultureInfo.InvariantCulture);
+                                foreach (ulong kid in kidIds)
+                                    childRequests.Add((kid, colName));
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+                catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
+                {
+                    Debug.WriteLine($"Collection expansion HTTP skipped: {ex.GetType().Name}");
+                }
+            }
+
+            if (childRequests.Count > 0)
+            {
+                var dedupChildren = childRequests
+                    .Where(c => !itemsById.ContainsKey(c.ChildId))
+                    .DistinctBy(c => c.ChildId)
+                    .ToArray();
+                var sourceByChild = dedupChildren.ToDictionary(c => c.ChildId, c => c.CollectionTitle);
+                var childLookup = await QueryItemsByIdsHttpAsync(
+                    dedupChildren.Select(c => c.ChildId).ToArray(),
+                    expandCollections: false,
+                    progress: null,
+                    cancellation).ConfigureAwait(false);
+                foreach (var child in childLookup.Items)
+                {
+                    string? hint = sourceByChild.GetValueOrDefault(child.Id);
+                    expandedChildItems.Add(hint is null ? child : child with { SourceHint = hint });
+                }
+            }
+        }
+
+        // Preserve input order cleanly, omitting expanded parent collection IDs and appending expanded children
+        var ordered = new List<WorkshopRemoteItem>(itemsById.Count + expandedChildItems.Count);
+        var seenOut = new HashSet<ulong>();
+        foreach (ulong id in distinct)
+        {
+            if (removedCollectionIds.Contains(id)) continue;
+            if (itemsById.TryGetValue(id, out var found) && seenOut.Add(found.Id))
+                ordered.Add(found);
+        }
+        foreach (var child in expandedChildItems)
+        {
+            if (seenOut.Add(child.Id))
+                ordered.Add(child);
+        }
+
+        return new(ordered, unavailable.Distinct().ToArray(), expandedCollections);
+    }
+
+    internal static async Task<WorkshopSearchPage> SearchWorkshopHttpAsync(
+        string searchText,
+        WorkshopSearchSort sort,
+        string? requiredTypeTag,
+        WallpaperRatingFilter ratingFilter,
+        uint page,
+        CancellationToken cancellation)
+    {
+        uint safePage = Math.Max(1u, page);
+        string url = BuildBrowseUrl(searchText, sort, requiredTypeTag, ratingFilter, safePage);
+
+        BrowsePageParseResult parsed;
+        await HttpSearchGate.WaitAsync(cancellation).ConfigureAwait(false);
+        try
+        {
+            using var resp = await SendWithFallbackAsync(
+                client => client.GetAsync(url, cancellation),
+                cancellation).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            string html = await resp.Content.ReadAsStringAsync(cancellation).ConfigureAwait(false);
+            parsed = ParseBrowseHtml(html);
+        }
+        finally
+        {
+            HttpSearchGate.Release();
+        }
+
+        if (parsed.Cards.Count == 0)
+            return new([], parsed.TotalMatching, safePage);
+
+        var hintById = parsed.Cards.ToDictionary(c => c.Id);
+        var ids = parsed.Cards.Select(c => c.Id).ToArray();
+        var details = await QueryItemsByIdsHttpAsync(ids, expandCollections: false, progress: null, cancellation, hintById)
+            .ConfigureAwait(false);
+
+        var filtered = new List<WorkshopRemoteItem>(details.Items.Count);
+        foreach (var item in details.Items)
+        {
+            if (item.ConsumerAppId != AppId) continue;
+            if (ratingFilter != WallpaperRatingFilter.All && !ratingFilter.Allows(item.Rating)) continue;
+            if (!string.IsNullOrWhiteSpace(requiredTypeTag)
+                && !item.HasWorkshopTag(requiredTypeTag)
+                && !string.Equals(item.WallpaperType, requiredTypeTag.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            filtered.Add(item);
+        }
+
+        return new(filtered, parsed.TotalMatching, safePage);
+    }
+
+    internal static async Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedHttpAsync(
+        IReadOnlyList<string> queries,
+        int maxPerQuery,
+        WorkshopSearchSort sort,
+        string? requiredTypeTag,
+        WallpaperRatingFilter ratingFilter,
+        IProgress<string>? progress,
+        CancellationToken cancellation)
+    {
+        var distinct = queries
+            .Select(q => (q ?? "").Trim())
+            .Where(q => q.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var results = new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>(StringComparer.OrdinalIgnoreCase);
+        if (distinct.Length == 0) return results;
+
+        int limit = Math.Clamp(maxPerQuery, 1, 25);
+        var browseByQuery = new ConcurrentDictionary<string, BrowsePageParseResult>(StringComparer.OrdinalIgnoreCase);
+        var allHints = new ConcurrentDictionary<ulong, BrowseCardHint>();
+        int failedCount = 0;
+        int completedBrowse = 0;
+
+        // Wave 1: Concurrent browse HTML fetches (up to 10-way parallel!)
+        await Parallel.ForEachAsync(distinct, new ParallelOptions
+        {
+            MaxDegreeOfParallelism = HttpMaxSearchConcurrency,
+            CancellationToken = cancellation
+        }, async (term, ct) =>
+        {
+            string url = BuildBrowseUrl(term, sort, requiredTypeTag, ratingFilter, page: 1);
+            await HttpSearchGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                using var resp = await SendWithFallbackAsync(
+                    client => client.GetAsync(url, ct), ct).ConfigureAwait(false);
+                resp.EnsureSuccessStatusCode();
+                string html = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                var parsed = ParseBrowseHtml(html);
+                browseByQuery[term] = parsed;
+                int hydrateTake = Math.Min(parsed.Cards.Count, Math.Max(limit * 2, 15));
+                foreach (var card in parsed.Cards.Take(hydrateTake))
+                    allHints.TryAdd(card.Id, card);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+            {
+                Interlocked.Increment(ref failedCount);
+                browseByQuery[term] = new([], 0);
+                Debug.WriteLine($"HTTP grouped search failed for '{term}': {ex.GetType().Name}");
+            }
+            finally
+            {
+                HttpSearchGate.Release();
+                int done = Interlocked.Increment(ref completedBrowse);
+                progress?.Report(UiText.Format($"正在搜索 {done:N0} / {distinct.Length:N0}：{term}"));
+            }
+        }).ConfigureAwait(false);
+
+        if (failedCount == distinct.Length)
+            throw new HttpRequestException("All HTTP Steam Workshop browse searches failed.");
+
+        // Wave 2: ONE batched GetPublishedFileDetails/v1/ hydration for ALL unique IDs (75 IDs/POST)
+        var uniqueIds = allHints.Keys.ToArray();
+        var hydratedById = new Dictionary<ulong, WorkshopRemoteItem>();
+        if (uniqueIds.Length > 0)
+        {
+            var lookup = await QueryItemsByIdsHttpAsync(uniqueIds, expandCollections: false, progress: null, cancellation, allHints)
+                .ConfigureAwait(false);
+            foreach (var it in lookup.Items)
+                hydratedById[it.Id] = it;
+        }
+
+        foreach (string term in distinct)
+        {
+            if (!browseByQuery.TryGetValue(term, out var parsed) || parsed.Cards.Count == 0)
+            {
+                results[term] = [];
+                continue;
+            }
+            var list = new List<WorkshopRemoteItem>(Math.Min(limit, parsed.Cards.Count));
+            foreach (var card in parsed.Cards)
+            {
+                if (!hydratedById.TryGetValue(card.Id, out var it)) continue;
+                if (ratingFilter != WallpaperRatingFilter.All && !ratingFilter.Allows(it.Rating)) continue;
+                if (!string.IsNullOrWhiteSpace(requiredTypeTag)
+                    && !it.HasWorkshopTag(requiredTypeTag)
+                    && !string.Equals(it.WallpaperType, requiredTypeTag.Trim(), StringComparison.OrdinalIgnoreCase))
+                    continue;
+                list.Add(it);
+                if (list.Count >= limit) break;
+            }
+            results[term] = list.ToArray();
+        }
+
+        return results;
+    }
+
+    private static bool CanUseNativeSteamFallback(string? executable) =>
+        !string.IsNullOrWhiteSpace(executable) && Path.IsPathFullyQualified(executable);
+
+    private static string ReadJsonString(JsonElement obj, string prop) =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String
+            ? (el.GetString() ?? "")
+            : "";
+
+    private static int ReadJsonInt32(JsonElement obj, string prop)
+    {
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(prop, out var el)) return 0;
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int v)) return v;
+        if (el.ValueKind == JsonValueKind.String && int.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int sv)) return sv;
+        return 0;
+    }
+
+    private static long ReadJsonInt64(JsonElement obj, string prop)
+    {
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(prop, out var el)) return 0;
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out long v)) return v;
+        if (el.ValueKind == JsonValueKind.String && long.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long sv)) return sv;
+        return 0;
+    }
+
+    private static ulong ReadJsonUInt64(JsonElement obj, string prop) =>
+        TryReadJsonUInt64(obj, prop, out ulong v) ? v : 0UL;
+
+    private static bool TryReadJsonUInt64(JsonElement obj, string prop, out ulong value)
+    {
+        value = 0;
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(prop, out var el)) return false;
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetUInt64(out value)) return true;
+        if (el.ValueKind == JsonValueKind.String && ulong.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return true;
+        return false;
+    }
+
+    public static async Task<WorkshopDetailsLookupResult> QueryItemsByIdsAsync(
         string? executable,
         IReadOnlyList<ulong> ids,
         bool expandCollections,
         IProgress<string>? progress,
-        CancellationToken cancellation) =>
-        Task.Run(() =>
+        CancellationToken cancellation)
+    {
+        if (PreferHttpDiscovery)
+        {
+            try
+            {
+                return await QueryItemsByIdsHttpAsync(ids, expandCollections, progress, cancellation).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (CanUseNativeSteamFallback(executable) && ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
+            {
+                Debug.WriteLine($"HTTP QueryItemsByIds fallback to persistent Steamworks: {ex.GetType().Name}");
+            }
+        }
+
+        return await Task.Run(() =>
         {
             lock (Gate)
             {
                 cancellation.ThrowIfCancellationRequested();
-                using var steam = new SteamWorkshopClient(executable);
+                var steam = AcquireClientLocked(executable);
                 return steam.QueryItemsByIds(ids, expandCollections, progress, cancellation);
             }
-        }, cancellation);
+        }, cancellation).ConfigureAwait(false);
+    }
 
     public static Task<WorkshopSubscribeResult> SubscribeAsync(
         string? executable,
@@ -272,30 +1024,45 @@ internal static partial class WorkshopSubscriptions
         {
             lock (Gate)
             {
-                using var steam = new SteamWorkshopClient(executable);
+                var steam = AcquireClientLocked(executable);
                 return steam.Subscribe(ids, expandCollections, triggerDownload, progress, cancellation);
             }
         });
 
-    public static Task<WorkshopSearchPage> SearchWorkshopAsync(
+    public static async Task<WorkshopSearchPage> SearchWorkshopAsync(
         string? executable,
         string searchText,
         WorkshopSearchSort sort,
         string? requiredTypeTag,
         WallpaperRatingFilter ratingFilter,
         uint page,
-        CancellationToken cancellation) =>
-        Task.Run(() =>
+        CancellationToken cancellation)
+    {
+        if (PreferHttpDiscovery)
+        {
+            try
+            {
+                return await SearchWorkshopHttpAsync(searchText, sort, requiredTypeTag, ratingFilter, page, cancellation).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (CanUseNativeSteamFallback(executable) && ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
+            {
+                Debug.WriteLine($"HTTP SearchWorkshop fallback to persistent Steamworks: {ex.GetType().Name}");
+            }
+        }
+
+        return await Task.Run(() =>
         {
             lock (Gate)
             {
                 cancellation.ThrowIfCancellationRequested();
-                using var steam = new SteamWorkshopClient(executable);
+                var steam = AcquireClientLocked(executable);
                 return steam.SearchWorkshop(searchText, sort, requiredTypeTag, ratingFilter, page, cancellation);
             }
-        }, cancellation);
+        }, cancellation).ConfigureAwait(false);
+    }
 
-    public static Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedAsync(
+    public static async Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedAsync(
         string? executable,
         IReadOnlyList<string> queries,
         int maxPerQuery,
@@ -303,18 +1070,33 @@ internal static partial class WorkshopSubscriptions
         string? requiredTypeTag,
         WallpaperRatingFilter ratingFilter,
         IProgress<string>? progress,
-        CancellationToken cancellation) =>
-        Task.Run<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>>(() =>
+        CancellationToken cancellation)
+    {
+        if (PreferHttpDiscovery)
+        {
+            try
+            {
+                return await BatchSearchGroupedHttpAsync(queries, maxPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (CanUseNativeSteamFallback(executable) && ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
+            {
+                Debug.WriteLine($"HTTP BatchSearchGrouped fallback to persistent Steamworks: {ex.GetType().Name}");
+            }
+        }
+
+        return await Task.Run<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>>(() =>
         {
             lock (Gate)
             {
                 cancellation.ThrowIfCancellationRequested();
-                using var steam = new SteamWorkshopClient(executable);
-                return steam.BatchSearchGrouped(queries, maxPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation);
+                var steam = AcquireClientLocked(executable);
+                return steam.BatchSearchParallel(queries, maxPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation);
             }
-        }, cancellation);
+        }, cancellation).ConfigureAwait(false);
+    }
 
-    public static Task<IReadOnlyList<WorkshopRemoteItem>> BatchSearchByNamesAsync(
+    public static async Task<IReadOnlyList<WorkshopRemoteItem>> BatchSearchByNamesAsync(
         string? executable,
         IReadOnlyList<string> queries,
         int candidatesPerQuery,
@@ -322,16 +1104,48 @@ internal static partial class WorkshopSubscriptions
         string? requiredTypeTag,
         WallpaperRatingFilter ratingFilter,
         IProgress<string>? progress,
-        CancellationToken cancellation) =>
-        Task.Run<IReadOnlyList<WorkshopRemoteItem>>(() =>
+        CancellationToken cancellation)
+    {
+        if (PreferHttpDiscovery)
+        {
+            try
+            {
+                var grouped = await BatchSearchGroupedHttpAsync(
+                    queries, Math.Clamp(candidatesPerQuery, 1, 10), sort, requiredTypeTag, ratingFilter, progress, cancellation).ConfigureAwait(false);
+                var results = new List<WorkshopRemoteItem>();
+                var seen = new HashSet<ulong>();
+                int limit = Math.Clamp(candidatesPerQuery, 1, 10);
+                foreach (string rawTerm in queries)
+                {
+                    string term = (rawTerm ?? "").Trim();
+                    if (term.Length == 0 || !grouped.TryGetValue(term, out var list)) continue;
+                    int added = 0;
+                    foreach (var item in list)
+                    {
+                        if (!seen.Add(item.Id)) continue;
+                        results.Add(item with { SourceHint = term });
+                        if (++added >= limit) break;
+                    }
+                }
+                return results;
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (CanUseNativeSteamFallback(executable) && ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
+            {
+                Debug.WriteLine($"HTTP BatchSearchByNames fallback to persistent Steamworks: {ex.GetType().Name}");
+            }
+        }
+
+        return await Task.Run<IReadOnlyList<WorkshopRemoteItem>>(() =>
         {
             lock (Gate)
             {
                 cancellation.ThrowIfCancellationRequested();
-                using var steam = new SteamWorkshopClient(executable);
+                var steam = AcquireClientLocked(executable);
                 return steam.BatchSearchByNames(queries, candidatesPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation);
             }
-        }, cancellation);
+        }, cancellation).ConfigureAwait(false);
+    }
 
     public static Task<IReadOnlyDictionary<ulong, WorkshopDownloadStatus>> GetDownloadStatusesAsync(
         string? executable,
@@ -342,7 +1156,7 @@ internal static partial class WorkshopSubscriptions
             lock (Gate)
             {
                 cancellation.ThrowIfCancellationRequested();
-                using var steam = new SteamWorkshopClient(executable);
+                var steam = AcquireClientLocked(executable);
                 return steam.GetDownloadStatuses(ids);
             }
         }, cancellation);
@@ -705,6 +1519,264 @@ internal static partial class WorkshopSubscriptions
             return new(items, total, safePage);
         }
 
+        public Dictionary<string, IReadOnlyList<WorkshopRemoteItem>> BatchSearchParallel(
+            IReadOnlyList<string> queries,
+            int maxPerQuery,
+            WorkshopSearchSort sort,
+            string? requiredTypeTag,
+            WallpaperRatingFilter ratingFilter,
+            IProgress<string>? progress,
+            CancellationToken cancellation,
+            int maxInFlight = 8)
+        {
+            var results = new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>(StringComparer.OrdinalIgnoreCase);
+            var distinct = queries
+                .Select(q => (q ?? "").Trim())
+                .Where(q => q.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (distinct.Length == 0) return results;
+
+            int limit = Math.Clamp(maxPerQuery, 1, 25);
+            int waveSize = Math.Clamp(maxInFlight, 1, 8);
+
+            var createAll = Export<ApiCreateAllQuery>("SteamAPI_ISteamUGC_CreateQueryAllUGCRequestPage");
+            var setSearch = Export<ApiSetQueryText>("SteamAPI_ISteamUGC_SetSearchText");
+            var setTrendDays = Export<ApiSetTrendDays>("SteamAPI_ISteamUGC_SetRankedByTrendDays");
+            var addRequiredTag = Export<ApiSetQueryText>("SteamAPI_ISteamUGC_AddRequiredTag");
+            var addExcludedTag = Export<ApiSetQueryText>("SteamAPI_ISteamUGC_AddExcludedTag");
+            var setLongDesc = Export<ApiSetQueryBool>("SteamAPI_ISteamUGC_SetReturnLongDescription");
+            var send = Export<ApiSendSubscriptionQuery>("SteamAPI_ISteamUGC_SendQueryUGCRequest");
+            var release = Export<ApiReleaseSubscriptionQuery>("SteamAPI_ISteamUGC_ReleaseQueryUGCRequest");
+            var getCompletion = Export<ApiSubscriptionQueryCompletion>("SteamAPI_ISteamUtils_GetAPICallResult");
+            var getRaw = Export<ApiGetRawDetails>("SteamAPI_ISteamUGC_GetQueryUGCResult");
+            var getPreview = Export<ApiGetPreviewUrl>("SteamAPI_ISteamUGC_GetQueryUGCPreviewURL");
+            var getStat = Export<ApiGetStatistic>("SteamAPI_ISteamUGC_GetQueryUGCStatistic");
+            var getNumTags = Export<ApiGetNumTags>("SteamAPI_ISteamUGC_GetQueryUGCNumTags");
+            var getTag = Export<ApiGetTag>("SteamAPI_ISteamUGC_GetQueryUGCTag");
+            var getState = Export<ApiGetItemState>("SteamAPI_ISteamUGC_GetItemState");
+
+            int completedCount = 0;
+            nint detailsBuf = Marshal.AllocHGlobal(16_384);
+            nint strBuf = Marshal.AllocHGlobal(2048);
+            try
+            {
+                foreach (var wave in distinct.Chunk(waveSize))
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    var active = new List<(string Term, ulong Query, ulong Call)>(wave.Length);
+                    try
+                    {
+                        foreach (string term in wave)
+                        {
+                            ResolveNativeSort(sort, term, out int queryType, out uint trendDays);
+                            ulong query = createAll(_ugc, queryType, MatchingTypeItems, AppId, AppId, 1u);
+                            if (query is 0 or ulong.MaxValue)
+                            {
+                                results[term] = [];
+                                continue;
+                            }
+                            setLongDesc(_ugc, query, false);
+                            CallWithUtf8(term, ptr => setSearch(_ugc, query, ptr));
+                            if (queryType == 3 && trendDays > 0)
+                                setTrendDays(_ugc, query, trendDays);
+                            if (!string.IsNullOrWhiteSpace(requiredTypeTag))
+                                CallWithUtf8(requiredTypeTag.Trim(), ptr => addRequiredTag(_ugc, query, ptr));
+                            if (ratingFilter != WallpaperRatingFilter.All)
+                            {
+                                if (!ratingFilter.Allows(WallpaperContentRating.Everyone))
+                                    CallWithUtf8("Everyone", ptr => addExcludedTag(_ugc, query, ptr));
+                                if (!ratingFilter.Allows(WallpaperContentRating.Questionable))
+                                    CallWithUtf8("Questionable", ptr => addExcludedTag(_ugc, query, ptr));
+                                if (!ratingFilter.Allows(WallpaperContentRating.Mature))
+                                    CallWithUtf8("Mature", ptr => addExcludedTag(_ugc, query, ptr));
+                            }
+
+                            ulong call = send(_ugc, query);
+                            if (call == 0)
+                            {
+                                release(_ugc, query);
+                                results[term] = [];
+                                continue;
+                            }
+                            active.Add((term, query, call));
+                        }
+
+                        var sw = Stopwatch.StartNew();
+                        while (active.Count > 0 && sw.Elapsed < TimeSpan.FromSeconds(15))
+                        {
+                            cancellation.ThrowIfCancellationRequested();
+                            _pump();
+                            for (int i = active.Count - 1; i >= 0; i--)
+                            {
+                                var (term, query, call) = active[i];
+                                if (!_callComplete(_utils, call, out bool failed)) continue;
+                                active.RemoveAt(i);
+                                try
+                                {
+                                    var items = new List<WorkshopRemoteItem>();
+                                    if (!failed && getCompletion(_utils, call, out var completed,
+                                            Marshal.SizeOf<SubscriptionQueryCompleted>(), QueryCompletedCallbackId, out failed)
+                                        && !failed && completed.Query == query && completed.Result == ResultOk)
+                                    {
+                                        uint count = Math.Min(completed.Count, ResultsPerPage);
+                                        for (uint index = 0; index < count && items.Count < limit; index++)
+                                        {
+                                            if (TryReadQueryEntry(query, index, detailsBuf, strBuf,
+                                                    getRaw, getPreview, getStat, getNumTags, getTag, getState, out var parsed))
+                                            {
+                                                int fileType = Marshal.ReadInt32(detailsBuf, 12);
+                                                uint consumerApp = (uint)Marshal.ReadInt32(detailsBuf, 20);
+                                                if (parsed.Id == 0 || consumerApp != AppId || fileType == WorkshopFileTypeCollection) continue;
+                                                if (ratingFilter != WallpaperRatingFilter.All && !ratingFilter.Allows(parsed.Rating)) continue;
+                                                items.Add(parsed);
+                                            }
+                                        }
+                                    }
+                                    results[term] = items.ToArray();
+                                }
+                                finally
+                                {
+                                    release(_ugc, query);
+                                    int step = ++completedCount;
+                                    progress?.Report(UiText.Format($"正在搜索 {step:N0} / {distinct.Length:N0}：{term}"));
+                                }
+                            }
+                            if (active.Count > 0) Thread.Sleep(25);
+                        }
+                    }
+                    finally
+                    {
+                        foreach (var (term, query, _) in active)
+                        {
+                            results.TryAdd(term, []);
+                            release(_ugc, query);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(detailsBuf);
+                Marshal.FreeHGlobal(strBuf);
+            }
+            return results;
+        }
+
+        private static void ResolveNativeSort(WorkshopSearchSort sort, string trimmedSearch, out int queryType, out uint trendDays)
+        {
+            trendDays = 0;
+            switch (sort)
+            {
+                case WorkshopSearchSort.TrendingDay: queryType = 3; trendDays = 1; break;
+                case WorkshopSearchSort.TrendingWeek: queryType = 3; trendDays = 7; break;
+                case WorkshopSearchSort.TrendingMonth: queryType = 3; trendDays = 30; break;
+                case WorkshopSearchSort.TrendingYear: queryType = 3; trendDays = 365; break;
+                case WorkshopSearchSort.MostSubscribed: queryType = 12; break;
+                case WorkshopSearchSort.TopRated: queryType = 0; break;
+                case WorkshopSearchSort.MostRecent: queryType = 1; break;
+                case WorkshopSearchSort.LastUpdated: queryType = 19; break;
+                default:
+                    if (trimmedSearch.Length == 0) { queryType = 3; trendDays = 7; }
+                    else { queryType = 11; }
+                    break;
+            }
+        }
+
+        private bool TryReadQueryEntry(
+            ulong query,
+            uint index,
+            nint detailsBuf,
+            nint strBuf,
+            ApiGetRawDetails getRaw,
+            ApiGetPreviewUrl getPreview,
+            ApiGetStatistic getStat,
+            ApiGetNumTags getNumTags,
+            ApiGetTag getTag,
+            ApiGetItemState getState,
+            out WorkshopRemoteItem item)
+        {
+            item = default!;
+            if (!getRaw(_ugc, query, index, detailsBuf)) return false;
+            int entryResult = Marshal.ReadInt32(detailsBuf, 8);
+            if (entryResult != ResultOk) return false;
+
+            ulong id = (ulong)Marshal.ReadInt64(detailsBuf, 0);
+            uint consumerApp = (uint)Marshal.ReadInt32(detailsBuf, 20);
+            string title = ReadUtf8Z(detailsBuf + 24, 129);
+            string descRaw = ReadUtf8Z(detailsBuf + 153, 8000);
+            ulong owner = (ulong)Marshal.ReadInt64(detailsBuf, 8160);
+            uint created = (uint)Marshal.ReadInt32(detailsBuf, 8168);
+            uint updated = (uint)Marshal.ReadInt32(detailsBuf, 8172);
+            string tagsCsv = ReadUtf8Z(detailsBuf + 8187, 1025);
+            int legacySize = Marshal.ReadInt32(detailsBuf, 9492);
+            uint votesUp = (uint)Marshal.ReadInt32(detailsBuf, 9756);
+            uint votesDown = (uint)Marshal.ReadInt32(detailsBuf, 9760);
+            float score = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(detailsBuf, 9764));
+            ulong totalSize = (ulong)Marshal.ReadInt64(detailsBuf, 9776);
+
+            long fileSize = totalSize > 0
+                ? (long)Math.Min(totalSize, long.MaxValue)
+                : Math.Max(0L, legacySize);
+
+            string previewUrl = getPreview(_ugc, query, index, strBuf, 2048)
+                ? ReadUtf8Z(strBuf, 2048) : "";
+
+            bool hasSubs = getStat(_ugc, query, index, 0, out ulong subs);
+            bool hasFavs = getStat(_ugc, query, index, 1, out ulong favs);
+
+            var tagList = new List<string>();
+            uint tagCount = getNumTags(_ugc, query, index);
+            for (uint t = 0; t < tagCount; t++)
+            {
+                if (getTag(_ugc, query, index, t, strBuf, 256))
+                {
+                    string tg = ReadUtf8Z(strBuf, 256);
+                    if (tg.Length > 0) tagList.Add(tg);
+                }
+            }
+            if (tagList.Count == 0 && tagsCsv.Length > 0)
+            {
+                tagList.AddRange(tagsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            }
+
+            var tagsArray = tagList.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var rating = WallpaperContentRatings.FromTags(tagsArray);
+            var (wpType, res) = ExtractTypeAndResolution(tagsArray);
+            uint itemState = getState(_ugc, id);
+            string? cachedCreator = SteamWorkshopCatalog.TryGetCachedAuthorName(owner, out var nm) ? nm : null;
+
+            item = new WorkshopRemoteItem(
+                id,
+                string.IsNullOrWhiteSpace(title) ? id.ToString(CultureInfo.InvariantCulture) : title,
+                CleanWorkshopDescription(descRaw),
+                owner,
+                created,
+                updated,
+                fileSize,
+                votesUp,
+                votesDown,
+                score,
+                subs,
+                favs,
+                tagsArray,
+                previewUrl,
+                rating,
+                wpType,
+                res,
+                SourceHint: null,
+                IsSubscribedOnSteam: (itemState & ItemStateSubscribed) != 0,
+                IsInstalledOnSteam: (itemState & ItemStateInstalled) != 0,
+                ConsumerAppId: consumerApp)
+            {
+                CreatorName = cachedCreator,
+                HasSubscriptionCount = hasSubs,
+                HasFavoriteCount = hasFavs,
+                HasVoteCounts = true
+            };
+            return true;
+        }
+
         public Dictionary<string, IReadOnlyList<WorkshopRemoteItem>> BatchSearchGrouped(
             IReadOnlyList<string> queries,
             int maxPerQuery,
@@ -862,77 +1934,9 @@ internal static partial class WorkshopSubscriptions
                         for (uint index = 0; index < count; index++)
                         {
                             cancellation.ThrowIfCancellationRequested();
-                            if (!getRaw(_ugc, query, index, detailsBuf)) continue;
-                            int entryResult = Marshal.ReadInt32(detailsBuf, 8);
-                            if (entryResult != ResultOk) continue;
-
-                            ulong id = (ulong)Marshal.ReadInt64(detailsBuf, 0);
-                            uint consumerApp = (uint)Marshal.ReadInt32(detailsBuf, 20);
-                            string title = ReadUtf8Z(detailsBuf + 24, 129);
-                            string descRaw = ReadUtf8Z(detailsBuf + 153, 8000);
-                            ulong owner = (ulong)Marshal.ReadInt64(detailsBuf, 8160);
-                            uint created = (uint)Marshal.ReadInt32(detailsBuf, 8168);
-                            uint updated = (uint)Marshal.ReadInt32(detailsBuf, 8172);
-                            string tagsCsv = ReadUtf8Z(detailsBuf + 8187, 1025);
-                            int legacySize = Marshal.ReadInt32(detailsBuf, 9492);
-                            uint votesUp = (uint)Marshal.ReadInt32(detailsBuf, 9756);
-                            uint votesDown = (uint)Marshal.ReadInt32(detailsBuf, 9760);
-                            float score = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(detailsBuf, 9764));
-                            ulong totalSize = (ulong)Marshal.ReadInt64(detailsBuf, 9776);
-
-                            long fileSize = totalSize > 0
-                                ? (long)Math.Min(totalSize, long.MaxValue)
-                                : Math.Max(0L, legacySize);
-
-                            string previewUrl = getPreview(_ugc, query, index, strBuf, 2048)
-                                ? ReadUtf8Z(strBuf, 2048) : "";
-
-                            ulong subs = 0, favs = 0;
-                            getStat(_ugc, query, index, 0, out subs);
-                            getStat(_ugc, query, index, 1, out favs);
-
-                            var tagList = new List<string>();
-                            uint tagCount = getNumTags(_ugc, query, index);
-                            for (uint t = 0; t < tagCount; t++)
-                            {
-                                if (getTag(_ugc, query, index, t, strBuf, 256))
-                                {
-                                    string tg = ReadUtf8Z(strBuf, 256);
-                                    if (tg.Length > 0) tagList.Add(tg);
-                                }
-                            }
-                            if (tagList.Count == 0 && tagsCsv.Length > 0)
-                            {
-                                tagList.AddRange(tagsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-                            }
-
-                            var tagsArray = tagList.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                            var rating = WallpaperContentRatings.FromTags(tagsArray);
-                            var (wpType, res) = ExtractTypeAndResolution(tagsArray);
-                            uint itemState = getState(_ugc, id);
-
-                            var item = new WorkshopRemoteItem(
-                                id,
-                                string.IsNullOrWhiteSpace(title) ? id.ToString(CultureInfo.InvariantCulture) : title,
-                                CleanWorkshopDescription(descRaw),
-                                owner,
-                                created,
-                                updated,
-                                fileSize,
-                                votesUp,
-                                votesDown,
-                                score,
-                                subs,
-                                favs,
-                                tagsArray,
-                                previewUrl,
-                                rating,
-                                wpType,
-                                res,
-                                SourceHint: null,
-                                IsSubscribedOnSteam: (itemState & ItemStateSubscribed) != 0,
-                                IsInstalledOnSteam: (itemState & ItemStateInstalled) != 0,
-                                ConsumerAppId: consumerApp);
+                            if (!TryReadQueryEntry(query, index, detailsBuf, strBuf,
+                                    getRaw, getPreview, getStat, getNumTags, getTag, getState, out var item))
+                                continue;
 
                             onEntry(index, detailsBuf, item);
                         }
