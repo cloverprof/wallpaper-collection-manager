@@ -712,6 +712,32 @@ internal static class BilibiliCandidateRankerChecks
             && compItem.Candidates.All(c => compItem.GetCandidateMatchOrigin(c) == CandidateMatchOrigin.TrustedDirectId),
             $"Multi-ID compilation with 14 explicit IDs preserves all 14 candidates without truncating to 10 (got {compItem.Candidates.Count})");
 
+        // Verify ApplyPolicyToBucket & BatchSelectFirstInBucket preserve all 14 multi-ID direct selections without collapsing to 1!
+        coordComp.ApplyPolicyToBucket(BilibiliHarvestBucket.HighConfidence, BilibiliCandidatePolicy.DefaultHighConfidence with { Sort = CandidateSortMode.Subscribers });
+        check(compItem.SelectedWorkshopIds.Count == 14 && compItem.ShouldSubscribe,
+            $"ApplyPolicyToBucket preserves all 14 multi-ID direct compilation selections (got {compItem.SelectedWorkshopIds.Count})");
+
+        coordComp.BatchSelectFirstInBucket(BilibiliHarvestBucket.HighConfidence, BilibiliCandidatePolicy.DefaultHighConfidence);
+        check(compItem.SelectedWorkshopIds.Count == 14 && compItem.ShouldSubscribe,
+            $"BatchSelectFirstInBucket preserves all 14 multi-ID direct compilation selections (got {compItem.SelectedWorkshopIds.Count})");
+
+        // Verify ManualPick multi-ID toggle survives ApplyPolicyToBucket
+        coordComp.TryToggleCandidate(compItem, 3980000014UL); // unselect 14th -> 13 remain
+        coordComp.ApplyPolicyToBucket(BilibiliHarvestBucket.HighConfidence, BilibiliCandidatePolicy.DefaultHighConfidence with { Sort = CandidateSortMode.SizeAscending });
+        check(compItem.SelectionIntent == CandidateSelectionIntent.ManualPick && compItem.SelectedWorkshopIds.Count == 13,
+            $"ManualPick multi-ID compilation retains 13 toggled selections across policy sort change (got {compItem.SelectedWorkshopIds.Count})");
+
+        // Verify AutoCleanupOnSelect == false is honored during scan default selections
+        using var coordNoAutoClean = new BilibiliHarvestCoordinator(bili, gwComp);
+        coordNoAutoClean.SetCandidatePreferences(BilibiliCandidatePreferences.Default with { AutoCleanupOnSelect = false });
+        await coordNoAutoClean.AnalyzeVideosAsync(
+            [compVideo],
+            new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: false, EnableCoverOcrFallback: false),
+            null, null, CancellationToken.None);
+        var noAutoItem = coordNoAutoClean.Items.Single();
+        check(noAutoItem.ShouldSubscribe && !noAutoItem.ShouldCleanup && noAutoItem.CleanupIntent == CleanupIntent.None,
+            "AutoCleanupOnSelect=false prevents auto-checking cleanup during scan default selections");
+
         // Verify Checkpoint V2 round-trip ALSO preserves all 14 compilation candidates!
         var tempDir = Directory.CreateTempSubdirectory("wallarchivist-bili-comp14-");
         try

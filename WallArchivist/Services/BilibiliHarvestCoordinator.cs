@@ -890,14 +890,41 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             if (eval.Eligible.Length > 0)
             {
                 eligibleItems++;
-                ulong topId = eval.Eligible[0].Item.Id;
-                item.SelectedWorkshopIds.Add(topId);
-                item.ShouldSubscribe = true;
-                item.SubscribedInSession = false;
-                item.ActiveWorkshopId = topId;
-                selectedVideos++;
-                uniqueIds.Add(topId);
-                SyncCleanupAfterSelectionChange(item, effectiveAutoCleanup);
+                if (BilibiliCompareViewModel.ResolveCardTemplate(item) == BilibiliCardTemplateKind.Compilation
+                    && item.DirectIds.ExplicitIds.Length >= 2)
+                {
+                    foreach (var cand in eval.Eligible)
+                    {
+                        var origin = item.GetCandidateMatchOrigin(cand);
+                        if (origin is CandidateMatchOrigin.TrustedDirectId or CandidateMatchOrigin.AiProvidedId)
+                        {
+                            item.SelectedWorkshopIds.Add(cand.Item.Id);
+                            uniqueIds.Add(cand.Item.Id);
+                        }
+                    }
+                    if (item.SelectedWorkshopIds.Count == 0)
+                    {
+                        ulong topId = eval.Eligible[0].Item.Id;
+                        item.SelectedWorkshopIds.Add(topId);
+                        uniqueIds.Add(topId);
+                    }
+                    item.ShouldSubscribe = true;
+                    item.SubscribedInSession = false;
+                    item.ActiveWorkshopId = item.SelectedWorkshopIds[0];
+                    selectedVideos++;
+                    SyncCleanupAfterSelectionChange(item, effectiveAutoCleanup);
+                }
+                else
+                {
+                    ulong topId = eval.Eligible[0].Item.Id;
+                    item.SelectedWorkshopIds.Add(topId);
+                    item.ShouldSubscribe = true;
+                    item.SubscribedInSession = false;
+                    item.ActiveWorkshopId = topId;
+                    selectedVideos++;
+                    uniqueIds.Add(topId);
+                    SyncCleanupAfterSelectionChange(item, effectiveAutoCleanup);
+                }
             }
             else
             {
@@ -1093,6 +1120,12 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         var eval = EvaluateItem(item, normPolicy);
         hasAnyEligible = eval.Eligible.Length > 0;
 
+        if (BilibiliCompareViewModel.ResolveCardTemplate(item) == BilibiliCardTemplateKind.Compilation)
+        {
+            ApplyPolicyToCompilationItem(item, eval, normPolicy, autoCleanupOnSelect);
+            return;
+        }
+
         switch (item.SelectionIntent)
         {
             case CandidateSelectionIntent.ManualNone:
@@ -1143,6 +1176,89 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                 }
                 else
                 {
+                    item.ShouldSubscribe = false;
+                    item.ActiveWorkshopId = eval.Eligible.FirstOrDefault()?.Item.Id ?? item.Candidates.FirstOrDefault()?.Item.Id;
+                    SyncCleanupAfterSelectionChange(item, autoCleanupOnSelect: false);
+                }
+                break;
+        }
+    }
+
+    private static void ApplyPolicyToCompilationItem(
+        BilibiliHarvestItem item,
+        CandidateEvaluation eval,
+        BilibiliCandidatePolicy normPolicy,
+        bool autoCleanupOnSelect)
+    {
+        var eligibleSet = new HashSet<ulong>(eval.Eligible.Select(c => c.Item.Id));
+
+        switch (item.SelectionIntent)
+        {
+            case CandidateSelectionIntent.ManualNone:
+                item.SelectedWorkshopIds.Clear();
+                item.ShouldSubscribe = false;
+                item.IsManualPickFilteredOut = false;
+                if (!item.ActiveWorkshopId.HasValue || !item.Candidates.Any(c => c.Item.Id == item.ActiveWorkshopId.Value))
+                    item.ActiveWorkshopId = eval.Eligible.FirstOrDefault()?.Item.Id ?? item.Candidates.FirstOrDefault()?.Item.Id;
+                SyncCleanupAfterSelectionChange(item, autoCleanupOnSelect: false);
+                break;
+
+            case CandidateSelectionIntent.ManualPick:
+            {
+                // Preserve multi-select compilation choices instead of collapsing to 1 single Workshop ID.
+                var kept = item.SelectedWorkshopIds.Where(id => eligibleSet.Contains(id)).Distinct().ToList();
+                if (kept.Count == 0 && item.ManualWorkshopId is { } manualId and > 0 && eligibleSet.Contains(manualId))
+                    kept.Add(manualId);
+
+                item.SelectedWorkshopIds.Clear();
+                foreach (ulong id in kept)
+                    item.SelectedWorkshopIds.Add(id);
+
+                if (item.SelectedWorkshopIds.Count > 0)
+                {
+                    item.ShouldSubscribe = true;
+                    item.IsManualPickFilteredOut = false;
+                    if (!item.ActiveWorkshopId.HasValue || !item.SelectedWorkshopIds.Contains(item.ActiveWorkshopId.Value))
+                        item.ActiveWorkshopId = item.SelectedWorkshopIds[0];
+                    SyncCleanupAfterSelectionChange(item, autoCleanupOnSelect);
+                }
+                else
+                {
+                    item.ShouldSubscribe = false;
+                    item.IsManualPickFilteredOut = item.ManualWorkshopId is > 0;
+                    SyncCleanupAfterSelectionChange(item, autoCleanupOnSelect: false);
+                }
+                break;
+            }
+
+            case CandidateSelectionIntent.Auto:
+            default:
+                item.IsManualPickFilteredOut = false;
+                item.SelectedWorkshopIds.Clear();
+                if (normPolicy.AutoSelectFirst && item.DirectIds.ExplicitIds.Length >= 2)
+                {
+                    foreach (var cand in eval.Eligible)
+                    {
+                        var origin = item.GetCandidateMatchOrigin(cand);
+                        if (origin is CandidateMatchOrigin.TrustedDirectId or CandidateMatchOrigin.AiProvidedId)
+                            item.SelectedWorkshopIds.Add(cand.Item.Id);
+                    }
+                    item.ShouldSubscribe = item.SelectedWorkshopIds.Count > 0;
+                    if (item.ShouldSubscribe)
+                    {
+                        item.SubscribedInSession = false;
+                        item.ActiveWorkshopId = item.SelectedWorkshopIds[0];
+                        SyncCleanupAfterSelectionChange(item, autoCleanupOnSelect);
+                    }
+                    else
+                    {
+                        item.ActiveWorkshopId = eval.Eligible.FirstOrDefault()?.Item.Id ?? item.Candidates.FirstOrDefault()?.Item.Id;
+                        SyncCleanupAfterSelectionChange(item, autoCleanupOnSelect: false);
+                    }
+                }
+                else
+                {
+                    // Suspected multi-wallpaper compilations without explicit direct IDs stay unchecked by default.
                     item.ShouldSubscribe = false;
                     item.ActiveWorkshopId = eval.Eligible.FirstOrDefault()?.Item.Id ?? item.Candidates.FirstOrDefault()?.Item.Id;
                     SyncCleanupAfterSelectionChange(item, autoCleanupOnSelect: false);
@@ -3734,7 +3850,8 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                     item.AlreadyOwnedWorkshopIds = ownedIds.ToArray();
                     item.ShouldSubscribe = item.SelectedWorkshopIds.Count > 0;
                     bool allDirectAccountedFor = item.SelectedWorkshopIds.Count + ownedIds.Count == directResolvedExplicitItems.Count;
-                    item.ShouldCleanup = item.CanCleanOnBilibili
+                    item.ShouldCleanup = _activePreferences.AutoCleanupOnSelect
+                        && item.CanCleanOnBilibili
                         && !item.CleanedInSession
                         && item.SelectedWorkshopIds.Count > 0
                         && allDirectAccountedFor;
@@ -3755,7 +3872,9 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                     {
                         item.SelectedWorkshopIds.Add(top.Item.Id);
                         item.ShouldSubscribe = true;
-                        item.ShouldCleanup = item.CanCleanOnBilibili && !item.CleanedInSession;
+                        item.ShouldCleanup = _activePreferences.AutoCleanupOnSelect
+                            && item.CanCleanOnBilibili
+                            && !item.CleanedInSession;
                         item.CleanupIntent = item.ShouldCleanup
                             ? CleanupIntent.AfterSuccessfulSubscription
                             : CleanupIntent.None;
