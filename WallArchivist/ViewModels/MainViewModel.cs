@@ -27,7 +27,10 @@ namespace WallArchivist.ViewModels
         internal Classification.LibraryUndoManager UndoManager { get; } = new();
 
         private List<WallpaperInfo> _wallpapers = new List<WallpaperInfo>();
+        private volatile WallpaperInfo[] _wallpapersSnapshot = [];
         private List<WallpaperInfo> _filteredWallpapers = new List<WallpaperInfo>();
+
+        internal WallpaperInfo[] GetWallpapersSnapshot() => _wallpapersSnapshot;
         private WallpaperInfo? _selectedWallpaper;
         private bool _isLoading = false;
         private string _searchText = string.Empty;
@@ -224,6 +227,17 @@ namespace WallArchivist.ViewModels
                 {
                     if (checkNewSubscriptions) throw new InvalidOperationException(UiText.Get("未找到 Wallpaper Engine 的 Steam 工坊资料库。"));
                     Console.WriteLine("Error: Could not find the Wallpaper Engine workshop library.");
+                    _wallpapers = new List<WallpaperInfo>();
+                    _wallpapersSnapshot = [];
+                    SelectedWallpaper = null;
+                    _workshopSnapshotReady = false;
+                    _classificationIndex = null;
+                    _reviewLibrary.Clear();
+                    _removedWorkshopProjects.Clear();
+                    _temporarilyHiddenIds.Clear();
+                    UndoManager.Clear();
+                    OnPropertyChanged(nameof(PendingReviewCount));
+                    FilterWallpapers(forceNotify: true);
                     return 0;
                 }
                 if (!checkNewSubscriptions)
@@ -310,6 +324,7 @@ namespace WallArchivist.ViewModels
                 deduped.AddRange(allWallpapers.Where(w => string.IsNullOrEmpty(w.ProjectJsonPath)));
 
                 _wallpapers = deduped;
+                _wallpapersSnapshot = deduped.ToArray();
                 SeedDiskSizesFromScan(deduped);
                 _workshopSnapshotReady = true;
                 ReattachPlaylistWallpapers();
@@ -997,6 +1012,7 @@ namespace WallArchivist.ViewModels
                 _wallpaperService.SwitchWallpaper(path, SelectedMonitorIndex);
                 return true;
             }
+            StopPlaylistPlayback();
             return false;
         }
 
@@ -1194,6 +1210,9 @@ namespace WallArchivist.ViewModels
             int removed = _wallpapers.RemoveAll(selected.Contains);
             if (removed > 0)
             {
+                _wallpapersSnapshot = _wallpapers.ToArray();
+                if (SelectedWallpaper is not null && selected.Contains(SelectedWallpaper))
+                    SelectedWallpaper = null;
                 if (temporaryHide)
                 {
                     var hiddenIds = removedItems.Select(w => w.WorkshopId).OfType<string>().ToArray();
@@ -1205,6 +1224,7 @@ namespace WallArchivist.ViewModels
                         var existing = _wallpapers.ToHashSet();
                         foreach (var item in removedItems)
                             if (existing.Add(item)) _wallpapers.Add(item);
+                        _wallpapersSnapshot = _wallpapers.ToArray();
                         _temporarilyHiddenIds.ExceptWith(hiddenIds);
                         _removedWorkshopProjects.ExceptWith(hiddenPaths);
                         RefreshClassificationReviews();

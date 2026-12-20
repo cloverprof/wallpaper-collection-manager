@@ -34,6 +34,7 @@ namespace WallArchivist.Views
         // Speech recognition
         private SpeechRecognizer? _speechRecognizer;
         private bool _isListening;
+        private bool _isStartingSpeech;
         private DispatcherTimer? _silenceTimer;
         private bool _isStopping = false; // 防止重复停止导致的崩溃
         private const int SilenceTimeoutSeconds = 3; // 3秒无话自动停止
@@ -87,8 +88,10 @@ namespace WallArchivist.Views
         {
             CaptureSessionStateImmediate();
             ReleaseSessionPersistence();
+            WallpaperList.LayoutUpdated -= RestoreGalleryPosition;
             StopInertia();
             StopSilenceTimer();
+            DisposeSpeechRecognizerOnUnload();
             _searchDebounceTimer?.Stop();
             _coverTimer.Stop();
             ReleaseHeaderCollapse();
@@ -102,7 +105,15 @@ namespace WallArchivist.Views
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
             App.Current.WindowModeChanging -= RememberGalleryPosition;
             App.Current.WindowModeChanged -= UpdateAfterWindowModeChange;
-            App.Current.MainWindow.AppWindow.Changed -= WindowVisibilityChanged;
+            try
+            {
+                if (App.Current.MainWindow?.AppWindow is { } appWindow)
+                    appWindow.Changed -= WindowVisibilityChanged;
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException)
+            {
+                System.Diagnostics.Debug.WriteLine($"MainPage_Unloaded AppWindow detach skipped: {ex.Message}");
+            }
             ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
             ActiveFilterChipsPanel?.Children.Clear();
             PinnedSavedViewsPanel?.Children.Clear();
@@ -587,9 +598,9 @@ namespace WallArchivist.Views
                 _pointerHistory.RemoveAt(0);
 
             // 限制范围
+            double maxOffset = Math.Max(0, _wallpaperScrollViewer.ScrollableHeight);
             if (newOffset < 0) newOffset = 0;
-            if (_wallpaperScrollViewer.ScrollableHeight > 0 && newOffset > _wallpaperScrollViewer.ScrollableHeight)
-                newOffset = _wallpaperScrollViewer.ScrollableHeight;
+            if (newOffset > maxOffset) newOffset = maxOffset;
 
             _wallpaperScrollViewer.ChangeView(null, newOffset, null, true);
             e.Handled = true;
@@ -690,14 +701,15 @@ namespace WallArchivist.Views
                 double newOffset = _wallpaperScrollViewer.VerticalOffset + deltaOffset;
 
                 // 检查边界
+                double maxOffset = Math.Max(0, _wallpaperScrollViewer.ScrollableHeight);
                 if (newOffset < 0)
                 {
                     newOffset = 0;
                     StopInertia();
                 }
-                else if (_wallpaperScrollViewer.ScrollableHeight > 0 && newOffset > _wallpaperScrollViewer.ScrollableHeight)
+                else if (newOffset > maxOffset)
                 {
-                    newOffset = _wallpaperScrollViewer.ScrollableHeight;
+                    newOffset = maxOffset;
                     StopInertia();
                 }
 
@@ -782,23 +794,22 @@ namespace WallArchivist.Views
 
         private async Task StartSpeechRecognition()
         {
+            if (_isStopping || _isStartingSpeech || _isListening) return;
+            _isStartingSpeech = true;
+            SpeechRecognizer? created = null;
             try
             {
-                // 如果正在停止中，不允许重新开始，防止状态错乱
-                if (_isStopping) return;
-
                 if (_speechRecognizer == null)
                 {
-                    _speechRecognizer = new SpeechRecognizer(new Windows.Globalization.Language("zh-CN"));
-                    
-                    // 编译约束（这一步是必须的）
-                    await _speechRecognizer.CompileConstraintsAsync();
+                    created = new SpeechRecognizer(new Windows.Globalization.Language("zh-CN"));
 
-                    // 订阅事件
-                    _speechRecognizer.ContinuousRecognitionSession.ResultGenerated += ContinuousRecognitionSession_ResultGenerated;
-                    
-                    // 错误处理事件（可选，建议加上以增强健壮性）
-                    _speechRecognizer.ContinuousRecognitionSession.Completed += ContinuousRecognitionSession_Completed;
+                    // 编译约束（这一步是必须的）；只有编译成功后才挂载到字段，避免首次失败永久污染状态
+                    await created.CompileConstraintsAsync();
+
+                    created.ContinuousRecognitionSession.ResultGenerated += ContinuousRecognitionSession_ResultGenerated;
+                    created.ContinuousRecognitionSession.Completed += ContinuousRecognitionSession_Completed;
+                    _speechRecognizer = created;
+                    created = null;
                 }
 
                 // Start continuous recognition
@@ -811,12 +822,43 @@ namespace WallArchivist.Views
                 // ---【新增】启动静默计时器 ---
                 StartSilenceTimer();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 System.Diagnostics.Debug.WriteLine($"Error starting speech recognition: {ex.Message}, HResult: {ex.HResult}");
+                if (created is not null)
+                {
+                    try { created.Dispose(); } catch { }
+                }
                 _isListening = false; // 确保状态复位
+                UpdateMicrophoneButtonState(false);
                 ShowToastNotification(UiText.Get("语音识别错误"), UiText.Format($"语音识别启动失败: {ex.Message}\n错误代码: {ex.HResult.ToString("X8")}"), true);
             }
+            finally
+            {
+                _isStartingSpeech = false;
+            }
+        }
+
+        private void DisposeSpeechRecognizerOnUnload()
+        {
+            _isListening = false;
+            _isStartingSpeech = false;
+            _isStopping = false;
+            var recognizer = _speechRecognizer;
+            _speechRecognizer = null;
+            if (recognizer is null) return;
+            try
+            {
+                recognizer.ContinuousRecognitionSession.ResultGenerated -= ContinuousRecognitionSession_ResultGenerated;
+                recognizer.ContinuousRecognitionSession.Completed -= ContinuousRecognitionSession_Completed;
+                if (recognizer.State != SpeechRecognizerState.Idle)
+                    _ = recognizer.ContinuousRecognitionSession.CancelAsync();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"SpeechRecognizer unload cancel skipped: {ex.Message}");
+            }
+            try { recognizer.Dispose(); } catch { }
         }
 
         private void ShowToastNotification(string title, string message, bool showSpeechLinks = false)
@@ -1180,7 +1222,7 @@ namespace WallArchivist.Views
 
         private void BatchOperationsButton_Click(object sender, RoutedEventArgs e) => SetBatchMode(!_isBatchMode);
 
-        private void SetBatchMode(bool enabled, bool preserveFavoriteFilter = false)
+        private void SetBatchMode(bool enabled)
         {
             if (_isBatchMode == enabled) return;
             try
@@ -1229,9 +1271,7 @@ namespace WallArchivist.Views
 
                 }
 
-                bool clearedFavorites = !_isBatchMode && !preserveFavoriteFilter && ViewModel.WorkshopFavoriteFilter is not null;
-                if (clearedFavorites) ViewModel.SetWorkshopFavoriteFilter(null);
-                if (wasShowingFolders != IsShowingClassificationFolders || clearedFavorites) UpdateUI();
+                if (wasShowingFolders != IsShowingClassificationFolders) UpdateUI();
                 else if (!_showingPendingReviews && !ViewModel.GeneralSceneryOnly) RefreshClassificationBrowser();
                 UpdateBatchToolbarState();
             }
@@ -1424,34 +1464,46 @@ namespace WallArchivist.Views
                     MenuFlyoutItem newGroupItem = new MenuFlyoutItem { Text = UiText.Get("新建分组") };
                     newGroupItem.Click += async (s, args) =>
                     {
-                        if (_batchOperationRunning || _editingClassification) return;
-                        var normalizedExisting = existingGroups.Select(WallpaperItem.NormalizeGroupName)
-                            .ToHashSet(StringComparer.InvariantCultureIgnoreCase);
-                        var dlg = new InputDialog
+                        if (_batchOperationRunning || _editingClassification || XamlRoot is null) return;
+                        _batchOperationRunning = true;
+                        try
                         {
-                            TitleText = UiText.Get("新建分组"),
-                            Input = string.Empty,
-                            RequireNonEmpty = true,
-                            Validator = text =>
+                            var normalizedExisting = existingGroups.Select(WallpaperItem.NormalizeGroupName)
+                                .ToHashSet(StringComparer.InvariantCultureIgnoreCase);
+                            var dlg = new InputDialog
                             {
-                                string normalized = WallpaperItem.NormalizeGroupName(text);
-                                if (normalized.Length == 0) return UiText.Get("名称不能为空");
-                                if (string.Equals(normalized, "All", StringComparison.OrdinalIgnoreCase)
-                                    || string.Equals(normalized, "Favorites", StringComparison.OrdinalIgnoreCase)
-                                    || normalizedExisting.Contains(normalized))
-                                    return UiText.Get("分组已存在");
-                                return null;
-                            }
-                        };
+                                TitleText = UiText.Get("新建分组"),
+                                Input = string.Empty,
+                                RequireNonEmpty = true,
+                                Validator = text =>
+                                {
+                                    string normalized = WallpaperItem.NormalizeGroupName(text);
+                                    if (normalized.Length == 0) return UiText.Get("名称不能为空");
+                                    if (string.Equals(normalized, "All", StringComparison.OrdinalIgnoreCase)
+                                        || string.Equals(normalized, "Favorites", StringComparison.OrdinalIgnoreCase)
+                                        || normalizedExisting.Contains(normalized))
+                                        return UiText.Get("分组已存在");
+                                    return null;
+                                }
+                            };
 
-                        if (await dlg.ShowCenteredAsync())
-                        {
-                            string groupName = WallpaperItem.NormalizeGroupName(dlg.Input);
-                            if (groupName.Length > 0)
+                            if (await dlg.ShowCenteredAsync())
                             {
-                                vm.AddGroup(groupName);
-                                AddSelectedWallpapersToGroup(groupName);
+                                string groupName = WallpaperItem.NormalizeGroupName(dlg.Input);
+                                if (groupName.Length > 0)
+                                {
+                                    vm.AddGroup(groupName);
+                                    AddSelectedWallpapersToGroup(groupName);
+                                }
                             }
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException)
+                        {
+                            ShowToastNotification(UiText.Get("错误"), UiText.Format($"批量添加分组失败: {ex.Message}"));
+                        }
+                        finally
+                        {
+                            _batchOperationRunning = false;
                         }
                     };
                     groupMenu.Items.Add(newGroupItem);
@@ -1476,9 +1528,12 @@ namespace WallArchivist.Views
                 {
                     var selected = ResolveSelectedBatchWallpapers();
                     if (selected.Length == 0) return;
-                    ViewModel.AddWallpapersToGroup(selected, groupName);
+                    int added = ViewModel.AddWallpapersToGroup(selected, groupName);
                     ViewModel.RefreshGroupsAndFilter();
-                    ShowToastNotification(UiText.Get("成功"), UiText.Format($"已将 {selected.Length} 张壁纸添加到分组「{groupName}」。"));
+                    ShowToastNotification(UiText.Get("成功"),
+                        added > 0
+                            ? UiText.Format($"已将 {added} 张壁纸添加到分组「{groupName}」。")
+                            : UiText.Format($"所选壁纸均已在分组「{groupName}」中。"));
                 }
             }
             catch (Exception ex)
@@ -1545,15 +1600,16 @@ namespace WallArchivist.Views
         private async void SchedulePlayButton_Click(object sender, RoutedEventArgs e)
         {
             if (_batchOperationRunning || XamlRoot is null) return;
+            _batchOperationRunning = true;
             try
             {
                 // 打开播放列表编辑器对话框
                 var dialog = new PlaylistEditorDialog { XamlRoot = XamlRoot };
                 FitBatchDialog(dialog);
-                
+
                 // 显示对话框
                 await dialog.ShowAsync();
-                if (dialog.OpenEnginePlaylists)
+                if (dialog.OpenEnginePlaylists && XamlRoot is not null)
                 {
                     var store = new WallpaperEnginePlaylists(WallpaperEngineExecutable());
                     var engineEditor = new EnginePlaylistEditorDialog(store, ViewModel.WallpaperSetLibrary) { XamlRoot = XamlRoot };
@@ -1562,9 +1618,13 @@ namespace WallArchivist.Views
                     await engineEditor.ShowAsync();
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 ShowToastNotification(UiText.Get("错误"), UiText.Format($"打开播放列表编辑器失败: {ex.Message}"));
+            }
+            finally
+            {
+                _batchOperationRunning = false;
             }
         }
     }

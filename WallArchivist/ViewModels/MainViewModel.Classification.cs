@@ -1153,10 +1153,11 @@ public partial class MainViewModel
                 var seeded = CommunityClassification.EnsureDefinitionsInPersonal(_personalRules, activeCommunity, [source, target]);
                 return seeded.MergeCategory(source, target, keepSourceNameAsAlias);
             });
-            _communityState = _communityState.WithRedirect(source, target);
-            await Task.Run(() => _classificationStore.SaveCommunityState(_communityState));
-            var effective = CommunityClassification.Combine(_communityRules, updatedPersonal, _communityState);
+            var nextCommunityState = _communityState.WithRedirect(source, target);
+            var effective = CommunityClassification.Combine(_communityRules, updatedPersonal, nextCommunityState);
             await RebuildClassificationAsync(effective, _workshopCache, savePersonalRules: updatedPersonal);
+            _communityState = nextCommunityState;
+            await Task.Run(() => _classificationStore.SaveCommunityState(_communityState));
 
             // Remap manual tag overrides and directory settings referencing the merged source key.
             var editableByKey = _classificationIndex?.EditableTags().ToDictionary(tag => tag.Key)

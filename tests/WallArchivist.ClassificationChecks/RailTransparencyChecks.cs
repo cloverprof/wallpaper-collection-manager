@@ -113,5 +113,109 @@ internal static class RailTransparencyChecks
         {
             Directory.Delete(dir, recursive: true);
         }
+
+        // 8. Wave B6: Flagship fresh-install preset vs existing-file preservation & CloseBehavior transitions.
+        RunFreshInstallAndCloseBehaviorChecks(tempDirectory, check);
+    }
+
+    private static void RunFreshInstallAndCloseBehaviorChecks(string tempDirectory, Action<bool, string> check)
+    {
+        var freshGlass = AppearanceSettings.CreateFreshInstallDefault(glassModuleAvailable: true);
+        check(freshGlass is
+              {
+                  Finish: WindowFinish.Glass,
+                  Surface: 38,
+                  Frost: 31,
+                  Tint: 45,
+                  Refraction: 69,
+                  FollowWallpaper: true,
+                  RailFollowWindowMaterial: true,
+                  TextReadability: TextReadabilityMode.Auto,
+                  CanRotate: true,
+                  AutoCheckUpdates: true,
+                  CloseBehavior: CloseBehavior.AskOnce,
+                  UiSoundsEnabled: false,
+                  RealtimeGlass: false
+              },
+            "CreateFreshInstallDefault(glassAvailable: true) uses flagship Glass preset with safe defaults");
+
+        var freshAcrylic = AppearanceSettings.CreateFreshInstallDefault(glassModuleAvailable: false);
+        check(freshAcrylic is
+              {
+                  Finish: WindowFinish.Acrylic,
+                  Surface: 38,
+                  Frost: 31,
+                  Tint: 45,
+                  Refraction: 69,
+                  FollowWallpaper: true,
+                  RailFollowWindowMaterial: true,
+                  TextReadability: TextReadabilityMode.Auto,
+                  CanRotate: true,
+                  AutoCheckUpdates: true,
+                  CloseBehavior: CloseBehavior.AskOnce,
+                  UiSoundsEnabled: false,
+                  RealtimeGlass: false
+              },
+            "CreateFreshInstallDefault(glassAvailable: false) gracefully falls back to Acrylic with identical tuning");
+
+        string freshDir = Path.Combine(tempDirectory, "fresh-install-preset-" + Guid.NewGuid().ToString("N"));
+        string existingDir = Path.Combine(tempDirectory, "existing-profile-preserve-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(freshDir);
+        Directory.CreateDirectory(existingDir);
+        try
+        {
+            // Missing appearance.json -> returns fresh-install default WITHOUT creating/modifying disk file
+            var readFresh = AppearanceSettings.Read(freshDir);
+            check(readFresh == AppearanceSettings.CreateFreshInstallDefault()
+                  && !File.Exists(Path.Combine(freshDir, AppearanceSettings.FileName)),
+                "Read() on missing appearance.json returns fresh-install preset without writing to disk");
+
+            // Existing user appearance.json -> NEVER altered or overwritten by Read()
+            string existingFile = Path.Combine(existingDir, AppearanceSettings.FileName);
+            string originalJson = """{"scene":"camp","finish":0,"surface":64,"followWallpaper":false}""";
+            File.WriteAllText(existingFile, originalJson);
+            var readExisting = AppearanceSettings.Read(existingDir);
+            check(readExisting is
+                  {
+                      Scene: "camp",
+                      Finish: WindowFinish.Solid,
+                      Surface: 64,
+                      FollowWallpaper: false,
+                      CloseBehavior: CloseBehavior.AskOnce
+                  }
+                  && File.ReadAllText(existingFile) == originalJson,
+                "Read() preserves existing user appearance.json untouched and defaults legacy CloseBehavior to AskOnce");
+
+            // CloseBehavior state transitions persist immediately and preserve all other settings
+            var afterTray = AppearanceSettings.PersistCloseBehavior(existingDir, CloseBehavior.MinimizeToTray);
+            var reloadTray = AppearanceSettings.Read(existingDir);
+            check(afterTray.CloseBehavior == CloseBehavior.MinimizeToTray
+                  && reloadTray is
+                  {
+                      Scene: "camp",
+                      Finish: WindowFinish.Solid,
+                      Surface: 64,
+                      FollowWallpaper: false,
+                      CloseBehavior: CloseBehavior.MinimizeToTray
+                  },
+                "PersistCloseBehavior(MinimizeToTray) saves immediately without altering existing appearance fields");
+
+            var afterExit = AppearanceSettings.PersistCloseBehavior(existingDir, CloseBehavior.Exit);
+            var reloadExit = AppearanceSettings.Read(existingDir);
+            check(afterExit.CloseBehavior == CloseBehavior.Exit
+                  && reloadExit.CloseBehavior == CloseBehavior.Exit
+                  && reloadExit.Scene == "camp",
+                "PersistCloseBehavior(Exit) transitions cleanly from MinimizeToTray to Exit");
+
+            // Invalid enum value normalizes safely to AskOnce
+            var invalidBehavior = (reloadExit with { CloseBehavior = (CloseBehavior)99 }).Normalize();
+            check(invalidBehavior.CloseBehavior == CloseBehavior.AskOnce,
+                "Out-of-range CloseBehavior normalizes safely to AskOnce");
+        }
+        finally
+        {
+            Directory.Delete(freshDir, recursive: true);
+            Directory.Delete(existingDir, recursive: true);
+        }
     }
 }

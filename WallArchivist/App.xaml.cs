@@ -37,12 +37,140 @@ namespace WallArchivist
         private bool _windowedMaximized;
         private bool _switchingWindowMode;
         private bool _cleanedUp;
+        private bool _exiting;
+        private bool _closePromptOpen;
+        private bool _backdropDeferred;
+        private bool _desktopFxPaused;
 
         internal event EventHandler? WindowModeChanging;
         internal event EventHandler? WindowModeChanged;
         internal void OpenWindowedMode() => SetWindowMode(SessionWindowMode.Windowed);
         internal void OpenDockMode() => SetWindowMode(SessionWindowMode.Dock);
         internal bool IsDockEnabled => IsDockMode && _autoHideService?.IsRunning == true;
+        internal bool IsDesktopFxPaused => _desktopFxPaused;
+        internal CloseBehavior CurrentCloseBehavior => ThemeService.Active.Persisted.CloseBehavior;
+
+        internal void ToggleDockMode()
+        {
+            if (_cleanedUp) return;
+            if (IsDockEnabled) OpenWindowedMode();
+            else OpenDockMode();
+        }
+
+        internal void ToggleMainWindowVisibility()
+        {
+            if (_cleanedUp) return;
+            bool isVisible = false;
+            try
+            {
+                var appWindow = window?.AppWindow;
+                if (appWindow is not null)
+                {
+                    bool minimized = appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+                    isVisible = appWindow.IsVisible && !minimized;
+                }
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            {
+                isVisible = false;
+            }
+
+            if (isVisible)
+            {
+                FlushSessionState();
+                MinimizeMainWindowToTray();
+            }
+            else
+            {
+                var target = _windowMode ?? SessionWindowMode.Windowed;
+                SetWindowMode(target, activate: true, persistChange: false);
+            }
+        }
+
+        internal void MinimizeMainWindowToTray()
+        {
+            if (_cleanedUp) return;
+            if (IsDockMode)
+            {
+                ParkDock();
+            }
+            else
+            {
+                try { window?.AppWindow?.Hide(); }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+                SetDockPreviewsPaused(true);
+            }
+        }
+
+        internal void SaveCloseBehavior(CloseBehavior behavior)
+        {
+            var safe = Enum.IsDefined(behavior) ? behavior : CloseBehavior.AskOnce;
+            var updated = AppearanceSettings.PersistCloseBehavior(LocalDataPaths.ProfileDirectory, safe);
+            var themes = ThemeService.Active;
+            themes.RecordPersisted(updated);
+            if (themes.Current.CloseBehavior != updated.CloseBehavior)
+                themes.Apply(themes.Current with { CloseBehavior = updated.CloseBehavior });
+        }
+
+        internal bool ToggleDesktopFxPaused()
+        {
+            if (_cleanedUp || _fxCoordinator is null) return _desktopFxPaused;
+            if (_desktopFxPaused)
+            {
+                _desktopFxPaused = false;
+                _fxCoordinator.Start();
+                // Trigger immediate re-publish for all active monitors (Stop cleared _lastPublishedByMonitor).
+                _fxCoordinator.SetLivePreview(0, WallpaperFxProfile.CreateDefault());
+                _fxCoordinator.ClearLivePreview(0);
+            }
+            else
+            {
+                _desktopFxPaused = true;
+                _fxCoordinator.Stop();
+            }
+            return _desktopFxPaused;
+        }
+
+        internal void PickRandomWallpaperFromTray()
+        {
+            if (_cleanedUp) return;
+            if (window?.Content is Frame { Content: MainPage page })
+            {
+                page.PickRandomWallpaperFromTray();
+                return;
+            }
+
+            var vm = Services.GetService<MainViewModel>();
+            if (vm is null) return;
+            _ = PickRandomWallpaperHeadlessAsync(vm);
+        }
+
+        private async Task PickRandomWallpaperHeadlessAsync(MainViewModel vm)
+        {
+            try
+            {
+                var pool = vm.GetWallpapersSnapshot();
+                if (pool.Length == 0 && !vm.IsLoading)
+                {
+                    await vm.LoadWallpapersAsync();
+                    pool = vm.GetWallpapersSnapshot();
+                }
+                if (_cleanedUp || pool.Length == 0) return;
+                _ = vm.PickRandomWallpaper(pool);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Tray random wallpaper failed: {ex.Message}");
+            }
+        }
+
+        internal void RequestExit()
+        {
+            if (_exiting) return;
+            _exiting = true;
+            Cleanup();
+            Exit();
+        }
 
         internal void CloseDockMode()
         {
@@ -52,7 +180,8 @@ namespace WallArchivist
         private void ParkDock()
         {
             _autoHideService?.Stop();
-            window.AppWindow.Hide();
+            try { window?.AppWindow?.Hide(); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
             SetDockPreviewsPaused(true);
         }
 
@@ -73,6 +202,15 @@ namespace WallArchivist
         private void SetDockPreviewsPaused(bool paused)
         {
             _previewsPaused = paused;
+            if (window is null) return;
+            if (!paused && _backdropDeferred)
+            {
+                _backdropDeferred = false;
+                window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                {
+                    if (!_cleanedUp) ThemeService.Active.StartBackdrop();
+                });
+            }
             if (window.Content is Frame { Content: MainPage page })
             {
                 page.SetWallpaperPreviewsPaused(paused);
@@ -204,64 +342,99 @@ namespace WallArchivist
         /// <param name="e">Details about the launch request and process.</param>
         protected override async void OnLaunched(LaunchActivatedEventArgs e)
         {
-            string[] args = Environment.GetCommandLineArgs();
-
-            string profilePath = Path.TrimEndingDirectorySeparator(LocalDataPaths.ProfileDirectory).ToUpperInvariant();
-            string profileKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profilePath)));
-            _instance = AppInstance.FindOrRegisterForKey(profileKey);
-            if (!_instance.IsCurrent)
+            try
             {
-                AllowSetForegroundWindow(_instance.ProcessId);
-                await _instance.RedirectActivationToAsync(AppInstance.GetCurrent().GetActivatedEventArgs());
-                Exit();
-                return;
-            }
+                string[] args = Environment.GetCommandLineArgs();
+                bool trayStart = StartupRegistration.IsTrayStartRequested(args);
 
-            foreach (var text in UiText.XamlResources()) Resources[text.Key] = text.Value;
-            window ??= new Window();
-            window.Closed += (_, _) => Cleanup();
-            window.AppWindow.Closing += MainWindowClosing;
-            window.AppWindow.Changed += AppWindowChanged;
-            _instance.Activated += RedirectedActivation;
-            ApplyIcon(ThemeService.Active.Current.Icon);
-
-            _autoHideService = Services.GetRequiredService<IAutoHideService>();
-            _trayIconService = Services.GetRequiredService<ITrayIconService>();
-            _sessionStateStore = Services.GetRequiredService<SessionStateStore>();
-            _trayIconService.Initialize(window);
-            InitializeUsageAndVaultHooks();
-
-            var savedSession = _sessionStateStore.Load();
-            if (savedSession?.WindowBounds is { IsValid: true } savedBounds)
-                _normalWindowBounds = new RectInt32(savedBounds.X, savedBounds.Y, savedBounds.Width, savedBounds.Height);
-            _windowedMaximized = savedSession?.IsMaximized == true;
-            var launchMode = SessionStateStore.ResolveLaunchWindowMode(args, savedSession);
-            SetWindowMode(launchMode, activate: false, persistChange: false);
-            if (savedSession is null)
-                _sessionStateStore.SeedInitialWindowState(launchMode, CurrentNormalBounds(), _windowedMaximized);
-
-            _trayIconService.Show();
-
-            if (window.Content is not Frame rootFrame)
-            {
-                rootFrame = new Frame();
-                rootFrame.NavigationFailed += OnNavigationFailed;
-                window.Content = rootFrame;
-            }
-
-            Services.GetService<IThemeService>()?.ApplyThemeTo(rootFrame);
-            _ = rootFrame.Navigate(typeof(MainPage), e.Arguments);
-            window.Activate();
-            window.AppWindow.Title = window.Title;
-            // WinUI needs a connected root before attaching the desktop composition target.
-            window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-            {
-                if (!_cleanedUp)
+                string profilePath = Path.TrimEndingDirectorySeparator(LocalDataPaths.ProfileDirectory).ToUpperInvariant();
+                string profileKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profilePath)));
+                _instance = AppInstance.FindOrRegisterForKey(profileKey);
+                if (!_instance.IsCurrent)
                 {
-                    ThemeService.Active.StartBackdrop();
-                    _fxCoordinator?.Start();
+                    try
+                    {
+                        AllowSetForegroundWindow(_instance.ProcessId);
+                        await _instance.RedirectActivationToAsync(AppInstance.GetCurrent().GetActivatedEventArgs());
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        DiagnosticsExporter.WriteBoundedCrashLog("App.RedirectActivationToAsync", ex);
+                        System.Diagnostics.Debug.WriteLine($"Single-instance redirect failed: {ex.Message}");
+                    }
+                    Exit();
+                    return;
                 }
-            });
+
+                foreach (var text in UiText.XamlResources()) Resources[text.Key] = text.Value;
+                window ??= new Window();
+                window.Closed += (_, _) => Cleanup();
+                window.AppWindow.Closing += MainWindowClosing;
+                window.AppWindow.Changed += AppWindowChanged;
+                _instance.Activated += RedirectedActivation;
+                ApplyIcon(ThemeService.Active.Current.Icon);
+
+                _autoHideService = Services.GetRequiredService<IAutoHideService>();
+                _trayIconService = Services.GetRequiredService<ITrayIconService>();
+                _sessionStateStore = Services.GetRequiredService<SessionStateStore>();
+                _trayIconService.Initialize(window);
+                InitializeUsageAndVaultHooks();
+
+                var savedSession = _sessionStateStore.Load();
+                if (savedSession?.WindowBounds is { IsValid: true } savedBounds)
+                    _normalWindowBounds = new RectInt32(savedBounds.X, savedBounds.Y, savedBounds.Width, savedBounds.Height);
+                _windowedMaximized = savedSession?.IsMaximized == true;
+                var launchMode = SessionStateStore.ResolveLaunchWindowMode(args, savedSession);
+                SetWindowMode(launchMode, activate: false, persistChange: false, deferMaximize: trayStart);
+                if (savedSession is null)
+                    _sessionStateStore.SeedInitialWindowState(launchMode, CurrentNormalBounds(), _windowedMaximized);
+
+                _trayIconService.Show();
+
+                if (window.Content is not Frame rootFrame)
+                {
+                    rootFrame = new Frame();
+                    rootFrame.NavigationFailed += OnNavigationFailed;
+                    window.Content = rootFrame;
+                }
+
+                Services.GetService<IThemeService>()?.ApplyThemeTo(rootFrame);
+                _ = rootFrame.Navigate(typeof(MainPage), e.Arguments);
+                window.AppWindow.Title = window.Title;
+
+                if (trayStart)
+                {
+                    _backdropDeferred = true;
+                    try { window.AppWindow.Hide(); }
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+                    SetDockPreviewsPaused(true);
+                    window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                    {
+                        if (!_cleanedUp && !_desktopFxPaused)
+                            _fxCoordinator?.Start();
+                    });
+                }
+                else
+                {
+                    window.Activate();
+                    // WinUI needs a connected root before attaching the desktop composition target.
+                    window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                    {
+                        if (!_cleanedUp)
+                        {
+                            ThemeService.Active.StartBackdrop();
+                            if (!_desktopFxPaused) _fxCoordinator?.Start();
+                        }
+                    });
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                DiagnosticsExporter.WriteBoundedCrashLog("App.OnLaunched", ex);
+                System.Diagnostics.Debug.WriteLine($"OnLaunched failed: {ex}");
+                try { Cleanup(); } catch { }
+                Exit();
+            }
         }
 
         internal void ChangeLanguage(bool english)
@@ -291,23 +464,143 @@ namespace WallArchivist
 
         private void MainWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
         {
-            if (_cleanedUp) return;
-            FlushSessionState();
+            if (_cleanedUp || _exiting) return;
             args.Cancel = true;
-            if (IsDockMode) ParkDock();
-            else
+
+            switch (CurrentCloseBehavior)
             {
-                sender.Hide();
-                SetDockPreviewsPaused(true);
+                case CloseBehavior.Exit:
+                    RequestExit();
+                    return;
+                case CloseBehavior.MinimizeToTray:
+                    FlushSessionState();
+                    MinimizeMainWindowToTray();
+                    return;
+                default:
+                    _ = PromptFirstCloseBehaviorAsync();
+                    return;
+            }
+        }
+
+        private async Task PromptFirstCloseBehaviorAsync()
+        {
+            if (_cleanedUp || _exiting || _closePromptOpen) return;
+            if (window?.Content is not FrameworkElement { XamlRoot: { } xamlRoot })
+            {
+                FlushSessionState();
+                MinimizeMainWindowToTray();
+                return;
+            }
+
+            _closePromptOpen = true;
+            try
+            {
+                var body = new StackPanel { Spacing = 10, MaxWidth = 420 };
+                body.Children.Add(new TextBlock
+                {
+                    Text = UiText.Get("选择点击主窗口关闭按钮时的默认行为（仅询问这一次）："),
+                    TextWrapping = TextWrapping.Wrap
+                });
+
+                static Border BuildChoiceCard(string title, string subtitle)
+                {
+                    var cardStack = new StackPanel { Spacing = 2 };
+                    cardStack.Children.Add(new TextBlock
+                    {
+                        Text = title,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                    cardStack.Children.Add(new TextBlock
+                    {
+                        Text = subtitle,
+                        FontSize = 12,
+                        Foreground = ThemeService.Brush("TextSecondaryBrush"),
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                    return new Border
+                    {
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(12, 8, 12, 8),
+                        Background = ThemeService.Brush("SurfaceBrush"),
+                        BorderBrush = ThemeService.Brush("BorderBrush"),
+                        BorderThickness = new Thickness(1),
+                        Child = cardStack
+                    };
+                }
+
+                body.Children.Add(BuildChoiceCard(
+                    UiText.Get("最小化到系统托盘（推荐）"),
+                    UiText.Get("保持贴边唤醒、桌面滤镜与使用时长统计运行。")));
+                body.Children.Add(BuildChoiceCard(
+                    UiText.Get("直接退出程序"),
+                    UiText.Get("完全关闭后台进程。")));
+                body.Children.Add(new TextBlock
+                {
+                    Text = UiText.Get("之后可随时在「设置 → 关闭窗口时」修改。"),
+                    FontSize = 12,
+                    Foreground = ThemeService.Brush("TextSecondaryBrush"),
+                    TextWrapping = TextWrapping.Wrap
+                });
+
+                var dialog = new ContentDialog
+                {
+                    Title = UiText.Get("关闭窗口时"),
+                    XamlRoot = xamlRoot,
+                    RequestedTheme = ThemeService.Active.Mode,
+                    Content = body,
+                    PrimaryButtonText = UiText.Get("最小化到系统托盘（推荐）"),
+                    SecondaryButtonText = UiText.Get("直接退出程序"),
+                    CloseButtonText = UiText.Get("取消"),
+                    DefaultButton = ContentDialogButton.Primary
+                };
+                if (xamlRoot.Size.Width < 360)
+                {
+                    dialog.Resources["ContentDialogMinWidth"] = Math.Max(210, xamlRoot.Size.Width - 12);
+                    dialog.Resources["ContentDialogPadding"] = new Thickness(12);
+                }
+
+                var result = await dialog.ShowAsync();
+                if (_cleanedUp || _exiting) return;
+
+                if (result == ContentDialogResult.Primary)
+                {
+                    try { SaveCloseBehavior(CloseBehavior.MinimizeToTray); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"SaveCloseBehavior(MinimizeToTray) skipped: {ex.Message}");
+                    }
+                    FlushSessionState();
+                    MinimizeMainWindowToTray();
+                }
+                else if (result == ContentDialogResult.Secondary)
+                {
+                    try { SaveCloseBehavior(CloseBehavior.Exit); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"SaveCloseBehavior(Exit) skipped: {ex.Message}");
+                    }
+                    RequestExit();
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"First-close prompt skipped: {ex.Message}");
+            }
+            finally
+            {
+                _closePromptOpen = false;
             }
         }
 
         private void RedirectedActivation(object? sender, AppActivationArguments activation)
         {
+            if (_cleanedUp) return;
             if (activation.Data is not Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs launch) return;
             string[] redirectArgs = SessionStateStore.SplitCommandLineArgs(launch.Arguments);
-            window.DispatcherQueue.TryEnqueue(() =>
+            window?.DispatcherQueue.TryEnqueue(() =>
             {
+                if (_cleanedUp) return;
                 var targetMode = SessionStateStore.ResolveRedirectedWindowMode(
                     redirectArgs,
                     _windowMode ?? SessionWindowMode.Dock);
@@ -315,7 +608,7 @@ namespace WallArchivist
             });
         }
 
-        private void SetWindowMode(SessionWindowMode mode, bool activate = true, bool persistChange = true)
+        private void SetWindowMode(SessionWindowMode mode, bool activate = true, bool persistChange = true, bool deferMaximize = false)
         {
             bool changed = _windowMode != mode;
             if (changed || mode == SessionWindowMode.Dock)
@@ -344,7 +637,7 @@ namespace WallArchivist
                             _autoHideService?.Start();
                             break;
                         case SessionWindowMode.Windowed:
-                            ConfigureWindowAsWindowed();
+                            ConfigureWindowAsWindowed(deferMaximize);
                             break;
                         case SessionWindowMode.Fullscreen:
                             window.AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
@@ -367,7 +660,19 @@ namespace WallArchivist
             if (window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
                 presenter.Restore();
             window.AppWindow.Show();
+            if (mode == SessionWindowMode.Windowed && _windowedMaximized
+                && window.AppWindow.Presenter is OverlappedPresenter maxPresenter
+                && maxPresenter.State != OverlappedPresenterState.Maximized)
+                maxPresenter.Maximize();
             window.Activate();
+            if (_backdropDeferred)
+            {
+                _backdropDeferred = false;
+                window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                {
+                    if (!_cleanedUp) ThemeService.Active.StartBackdrop();
+                });
+            }
             if (window.Content is Frame { Content: MainPage page })
             {
                 page.SetDesktopFollowActive(true);
@@ -463,7 +768,7 @@ namespace WallArchivist
             window.Title = UiText.Format($"{AppIdentity.Name} · 分类侧栏");
         }
 
-        private void ConfigureWindowAsWindowed()
+        private void ConfigureWindowAsWindowed(bool deferMaximize = false)
         {
             var area = _normalWindowBounds is { } saved
                 ? DisplayArea.GetFromRect(saved, DisplayAreaFallback.Nearest)
@@ -490,7 +795,7 @@ namespace WallArchivist
             window.Title = AppIdentity.Name;
             window.AppWindow.MoveAndResize(new RectInt32(relative.X, relative.Y, relative.Width, relative.Height), area);
             _normalWindowBounds = new RectInt32(global.X, global.Y, global.Width, global.Height);
-            if (_windowedMaximized) presenter?.Maximize();
+            if (_windowedMaximized && !deferMaximize) presenter?.Maximize();
         }
 
         /// <summary>
@@ -511,37 +816,66 @@ namespace WallArchivist
             if (_cleanedUp) return;
             FlushSessionState();
             _cleanedUp = true;
-            _sessionStateStore?.Dispose();
-            window.AppWindow.Changed -= AppWindowChanged;
-            if (_instance is { IsCurrent: true })
-            {
-                _instance.Activated -= RedirectedActivation;
-                _instance.UnregisterKey();
-            }
-            // Stop auto-hide service
-            _autoHideService?.Stop();
-            _dockMemoryReleaseTimer?.Stop();
 
-            // Clean up tray icon service
-            if (window.Content is Frame { Content: MainPage page })
+            static void SafeTeardown(string step, Action action)
             {
-                page.StopFollowingWallpaper();
-                page.ShutdownWallpaperConfigWindow();
-                page.ShutdownRandomDeckWindow();
+                try { action(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Cleanup step '{step}' skipped: {ex.Message}");
+                }
             }
-            if (_windowMode == SessionWindowMode.Dock) WindowChrome.SetFrameless(window, false);
-            _trayIconService?.Dispose();
+
+            SafeTeardown("SessionStateStore", () => _sessionStateStore?.Dispose());
+            SafeTeardown("AppWindow.Unsubscribe", () =>
+            {
+                if (window?.AppWindow is { } appWindow)
+                {
+                    appWindow.Changed -= AppWindowChanged;
+                    appWindow.Closing -= MainWindowClosing;
+                }
+            });
+            SafeTeardown("AppInstance.Unregister", () =>
+            {
+                if (_instance is { IsCurrent: true })
+                {
+                    _instance.Activated -= RedirectedActivation;
+                    _instance.UnregisterKey();
+                }
+            });
+            SafeTeardown("AutoHideService", () => _autoHideService?.Stop());
+            SafeTeardown("DockMemoryReleaseTimer", () => _dockMemoryReleaseTimer?.Stop());
+
+            SafeTeardown("MainPage.ShutdownChildren", () =>
+            {
+                if (window?.Content is Frame { Content: MainPage page })
+                {
+                    page.StopFollowingWallpaper();
+                    page.ShutdownWallpaperConfigWindow();
+                    page.ShutdownRandomDeckWindow();
+                }
+            });
+            SafeTeardown("WindowChrome.Reset", () =>
+            {
+                if (_windowMode == SessionWindowMode.Dock && window is not null)
+                    WindowChrome.SetFrameless(window, false);
+            });
+            SafeTeardown("TrayIconService", () => _trayIconService?.Dispose());
 
             // 修复：ThemeService 实现了 IDisposable（订阅了 UISettings.ColorValuesChanged），
             // 但 Cleanup 从未调用其 Dispose，导致系统主题变化回调在应用退出后仍被持有。
-            var themeService = Services.GetService<IThemeService>();
-            var backupPrefs = ThemeService.Active.Persisted;
-            ShutdownUsageAndVaultHooks(backupPrefs);
-            themeService?.Dispose();
-            var themeCache = Services.GetService<WallpaperThemeCacheStore>();
-            themeCache?.Dispose();
-            LocalVisionModels.UnloadAllSharedSessions();
-            UiSoundService.Shared.Dispose();
+            IThemeService? themeService = null;
+            AppearanceSettings backupPrefs = AppearanceSettings.CreateFreshInstallDefault();
+            SafeTeardown("ThemeService.CapturePrefs", () =>
+            {
+                themeService = Services.GetService<IThemeService>();
+                backupPrefs = ThemeService.Active.Persisted;
+            });
+            SafeTeardown("UsageAndVault", () => ShutdownUsageAndVaultHooks(backupPrefs));
+            SafeTeardown("ThemeService.Dispose", () => themeService?.Dispose());
+            SafeTeardown("WallpaperThemeCacheStore", () => Services.GetService<WallpaperThemeCacheStore>()?.Dispose());
+            SafeTeardown("LocalVisionModels", LocalVisionModels.UnloadAllSharedSessions);
+            SafeTeardown("UiSoundService", () => UiSoundService.Shared.Dispose());
         }
 
         private void InitializeUsageAndVaultHooks()
@@ -638,7 +972,7 @@ namespace WallArchivist
                 string? targetKey = WallpaperUsageKey.Normalize(projectJsonPath);
                 if (vm is not null && targetKey is not null)
                 {
-                    foreach (var wp in vm.WallpaperSetLibrary)
+                    foreach (var wp in vm.GetWallpapersSnapshot())
                     {
                         if (StringComparer.OrdinalIgnoreCase.Equals(WallpaperUsageKey.FromWallpaper(wp), targetKey))
                             return wp.DisplayName;

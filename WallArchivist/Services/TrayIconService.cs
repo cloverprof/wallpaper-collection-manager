@@ -84,8 +84,7 @@ namespace WallArchivist.Services
             switch (message)
             {
                 case WM_LBUTTONUP:
-                case WM_LBUTTONDBLCLK:
-                    _window?.DispatcherQueue.TryEnqueue(App.Current.OpenWindowedMode);
+                    _window?.DispatcherQueue.TryEnqueue(App.Current.ToggleMainWindowVisibility);
                     break;
                 case WM_RBUTTONUP:
                     ShowContextMenu();
@@ -101,123 +100,65 @@ namespace WallArchivist.Services
 
             // Create popup menu
             IntPtr hMenu = CreatePopupMenu();
+            if (hMenu == IntPtr.Zero) return;
 
-            // Add menu items
-            const uint idSettings = 1;
-            const uint idAbout = 2;
-            const uint idExit = 3;
-            const uint idWindow = 4;
-            const uint idDock = 5;
-            const uint idCloseDock = 6;
+            const uint idOpenWindow = 1;
+            const uint idToggleDock = 2;
+            const uint idRandomWallpaper = 3;
+            const uint idToggleFx = 4;
+            const uint idAutoStart = 5;
+            const uint idExit = 6;
 
-            AppendMenu(hMenu, MF_STRING, idWindow, UiText.Get("打开窗口"));
             bool dockEnabled = App.Current.IsDockEnabled;
-            AppendMenu(hMenu, MF_STRING, idDock, dockEnabled ? UiText.Get("显示侧栏") : UiText.Get("开启侧栏"));
-            AppendMenu(hMenu, MF_STRING | (dockEnabled ? 0 : MF_GRAYED), idCloseDock, UiText.Get("关闭侧栏"));
-            AppendMenu(hMenu, MF_SEPARATOR, 0, null);
-            AppendMenu(hMenu, MF_STRING, idSettings, UiText.Get("打开配置目录"));
-            AppendMenu(hMenu, MF_STRING, idAbout, UiText.Get("关于"));
-            AppendMenu(hMenu, MF_SEPARATOR, 0, null);
-            AppendMenu(hMenu, MF_STRING, idExit, UiText.Get("退出"));
+            bool fxPaused = App.Current.IsDesktopFxPaused;
+            bool autoStartEnabled = StartupRegistration.IsEnabled();
 
-            // Set foreground window to ensure menu appears
+            AppendMenu(hMenu, MF_STRING, idOpenWindow, UiText.Get("打开主窗口"));
+            AppendMenu(hMenu, MF_STRING | (dockEnabled ? MF_CHECKED : 0), idToggleDock, UiText.Get("切换贴边停靠"));
+            AppendMenu(hMenu, MF_SEPARATOR, 0, null);
+            AppendMenu(hMenu, MF_STRING, idRandomWallpaper, UiText.Get("随机换一张壁纸"));
+            AppendMenu(hMenu, MF_STRING, idToggleFx, fxPaused ? UiText.Get("恢复桌面滤镜") : UiText.Get("暂停桌面滤镜"));
+            AppendMenu(hMenu, MF_SEPARATOR, 0, null);
+            AppendMenu(hMenu, MF_STRING | (autoStartEnabled ? MF_CHECKED : 0), idAutoStart, UiText.Get("开机自动启动"));
+            AppendMenu(hMenu, MF_SEPARATOR, 0, null);
+            AppendMenu(hMenu, MF_STRING, idExit, UiText.Format($"退出 {AppIdentity.Name}"));
+
+            // Set foreground window to ensure menu appears and dismisses properly when clicking outside
             SetForegroundWindow(_windowHandle);
 
-            // Show menu
             uint result = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, _windowHandle, IntPtr.Zero);
+            PostMessage(_windowHandle, WM_NULL, IntPtr.Zero, IntPtr.Zero);
 
-            // Process menu result
-            System.Diagnostics.Debug.WriteLine($"Menu result: {result}");
-            if (result == idWindow)
+            DestroyMenu(hMenu);
+
+            if (result == idOpenWindow)
+            {
                 _window?.DispatcherQueue.TryEnqueue(App.Current.OpenWindowedMode);
-            else if (result == idDock)
-                _window?.DispatcherQueue.TryEnqueue(App.Current.OpenDockMode);
-            else if (result == idCloseDock)
-                _window?.DispatcherQueue.TryEnqueue(App.Current.CloseDockMode);
-            else if (result == idSettings)
-            {
-                ShowSettings();
             }
-            else if (result == idAbout)
+            else if (result == idToggleDock)
             {
-                ShowAbout();
+                _window?.DispatcherQueue.TryEnqueue(App.Current.ToggleDockMode);
+            }
+            else if (result == idRandomWallpaper)
+            {
+                _window?.DispatcherQueue.TryEnqueue(App.Current.PickRandomWallpaperFromTray);
+            }
+            else if (result == idToggleFx)
+            {
+                _window?.DispatcherQueue.TryEnqueue(() => _ = App.Current.ToggleDesktopFxPaused());
+            }
+            else if (result == idAutoStart)
+            {
+                bool target = !autoStartEnabled;
+                _window?.DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!StartupRegistration.TrySetEnabled(target, out string? error) && !string.IsNullOrWhiteSpace(error))
+                        System.Diagnostics.Debug.WriteLine($"Tray startup toggle failed: {error}");
+                });
             }
             else if (result == idExit)
             {
                 ExitApplication();
-            }
-
-            // Destroy menu
-            DestroyMenu(hMenu);
-        }
-
-        private void ShowSettings()
-        {
-            try
-            {
-                System.Diagnostics.Debug.WriteLine("ShowSettings called");
-                if (_window == null)
-                {
-                    System.Diagnostics.Debug.WriteLine("Window is null");
-                    return;
-                }
-
-                // 在 UI 线程执行
-                bool enqueued = _window.DispatcherQueue.TryEnqueue(() =>
-                {
-                    try
-                    {
-                        System.IO.Directory.CreateDirectory(LocalDataPaths.ProfileDirectory);
-                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                        {
-                            FileName = LocalDataPaths.ProfileDirectory, UseShellExecute = true
-                        });
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"Error showing settings dialog: {ex.Message}");
-                    }
-                });
-
-                System.Diagnostics.Debug.WriteLine($"DispatcherQueue.TryEnqueue returned: {enqueued}");
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Error in ShowSettings: {ex.Message}");
-            }
-        }
-
-        private void ShowAbout()
-        {
-            try
-            {
-                System.Diagnostics.Debug.WriteLine("ShowAbout called");
-                if (_window == null)
-                {
-                    System.Diagnostics.Debug.WriteLine("Window is null");
-                    return;
-                }
-
-                // 在 UI 线程执行
-                bool enqueued = _window.DispatcherQueue.TryEnqueue(() =>
-                {
-                    try
-                    {
-                        // 使用简单的 Win32 MessageBox 作为临时解决方案
-                        MessageBox(_windowHandle, UiText.Format($"{AppIdentity.Name} {AppIdentity.Version}\nWallpaper Engine 壁纸管理器\n\n基于 WallpaperDock（© 2026 SpacervalLam，MIT）"),
-                            UiText.Format($"关于 {AppIdentity.Name}"), MB_OK | MB_ICONINFORMATION);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"Error showing about dialog: {ex.Message}");
-                    }
-                });
-
-                System.Diagnostics.Debug.WriteLine($"DispatcherQueue.TryEnqueue returned: {enqueued}");
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Error in ShowAbout: {ex.Message}");
             }
         }
 
@@ -225,25 +166,19 @@ namespace WallArchivist.Services
         {
             try
             {
-                if (_window != null)
+                _window?.DispatcherQueue.TryEnqueue(() =>
                 {
-                    // Ensure we're on the UI thread
-                    _window.DispatcherQueue.TryEnqueue(() =>
+                    try
                     {
-                        try
-                        {
-                            var app = App.Current as App;
-                            app?.Cleanup();
-                            Application.Current.Exit();
-                        }
-                        catch (Exception ex)
-                        {
-                            System.Diagnostics.Debug.WriteLine($"Error exiting application: {ex.Message}");
-                        }
-                    });
-                }
+                        App.Current.RequestExit();
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Error exiting application: {ex.Message}");
+                    }
+                });
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 System.Diagnostics.Debug.WriteLine($"Error in ExitApplication: {ex.Message}");
             }
@@ -376,20 +311,18 @@ namespace WallArchivist.Services
         private const uint NIF_TIP = 0x00000004;
         private const uint NIF_MESSAGE = 0x00000001;
         private const uint NIF_SHOWTIP = 0x00000080;
+        private const uint WM_NULL = 0x0000;
         private const uint WM_TRAYICON = 0x8000;
         private const uint WM_LBUTTONUP = 0x0202;
-        private const uint WM_LBUTTONDBLCLK = 0x0203;
         private const uint WM_RBUTTONUP = 0x0205;
         private const int GWL_WNDPROC = -4;
         private const uint MF_STRING = 0x00000000;
-        private const uint MF_GRAYED = 0x00000001;
+        private const uint MF_CHECKED = 0x00000008;
         private const uint MF_SEPARATOR = 0x00000800;
         private const uint TPM_RETURNCMD = 0x00000100;
         private const uint TPM_NONOTIFY = 0x00000080;
         private const uint IMAGE_ICON = 1;
         private const uint LR_LOADFROMFILE = 0x0010;
-        private const uint MB_OK = 0x00000000;
-        private const uint MB_ICONINFORMATION = 0x00000040;
 
         // Delegate for window procedure
         private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam);
@@ -441,7 +374,7 @@ namespace WallArchivist.Services
         private static extern IntPtr LoadImage(IntPtr hInstance, string lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        private static extern int MessageBox(IntPtr hWnd, string lpText, string lpCaption, uint uType);
+        private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
         // Structures
         [StructLayout(LayoutKind.Sequential)]

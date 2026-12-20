@@ -1,12 +1,18 @@
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Security;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Win32;
 using WallArchivist.Classification;
 
 namespace WallArchivist.Services;
 
 public enum ThemePreference { FollowSystem, Light, Dark }
 public enum TextReadabilityMode { Auto, AlwaysShadow, Off }
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum CloseBehavior { AskOnce, MinimizeToTray, Exit }
 internal enum WindowFinish { Solid, Acrylic, Blur, Glass, Mica }
 
 internal sealed record SceneTheme(string Id, string Name, string? Atlas, int Row, string Night, string Day,
@@ -105,6 +111,7 @@ internal sealed record AppearanceSettings
     public bool AutoBackupEnabled { get; init; } = true;
     public string ExtraBackupFolder { get; init; } = "";
     public bool AutoCheckUpdates { get; init; } = true;
+    public CloseBehavior CloseBehavior { get; init; } = CloseBehavior.AskOnce;
     internal SceneTheme Theme => SceneTheme.Find(Scene);
     internal int CacheCapacity => LowMemory ? 36 : 128;
     internal int DecodeHeight => LowMemory ? 128 : 200;
@@ -151,15 +158,55 @@ internal sealed record AppearanceSettings
         UiSoundPack = UiSoundPackIds.Normalize(UiSoundPack),
         UiSoundVolume = double.IsFinite(UiSoundVolume) ? Math.Clamp(Math.Round(UiSoundVolume, 3), 0d, 1d) : 0.55,
         UiSoundCustomFolder = NormalizeCustomSoundFolder(UiSoundCustomFolder),
-        ExtraBackupFolder = NormalizeCustomSoundFolder(ExtraBackupFolder)
+        ExtraBackupFolder = NormalizeCustomSoundFolder(ExtraBackupFolder),
+        CloseBehavior = Enum.IsDefined(CloseBehavior) ? CloseBehavior : CloseBehavior.AskOnce
     };
 
     private const int MaxAppearanceBytes = 1 * 1024 * 1024;
+    private const string GlassModuleFileName = "wall_glass.dll";
+
+    internal static bool IsGlassModuleAvailable(string? baseDirectory = null) =>
+        OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
+        && RuntimeInformation.ProcessArchitecture == Architecture.X64
+        && File.Exists(Path.Combine(baseDirectory ?? AppContext.BaseDirectory, GlassModuleFileName));
+
+    /// <summary>
+    /// Curated flagship out-of-the-box preset applied ONLY on fresh installs when appearance.json does not exist.
+    /// Existing users' saved appearance.json profiles are never altered or overwritten.
+    /// </summary>
+    internal static AppearanceSettings CreateFreshInstallDefault(bool? glassModuleAvailable = null)
+    {
+        bool hasGlass = glassModuleAvailable ?? IsGlassModuleAvailable();
+        return new AppearanceSettings
+        {
+            Finish = hasGlass ? WindowFinish.Glass : WindowFinish.Acrylic,
+            Surface = 38,
+            Frost = 31,
+            Tint = 45,
+            Refraction = 69,
+            FollowWallpaper = true,
+            RailFollowWindowMaterial = true,
+            TextReadability = TextReadabilityMode.Auto,
+            RotateCovers = true,
+            LowMemory = false,
+            AutoCheckUpdates = true,
+            CloseBehavior = CloseBehavior.AskOnce,
+            UiSoundsEnabled = false
+        }.Normalize();
+    }
+
+    internal static AppearanceSettings PersistCloseBehavior(string directory, CloseBehavior behavior)
+    {
+        var safeBehavior = Enum.IsDefined(behavior) ? behavior : CloseBehavior.AskOnce;
+        var updated = (Read(directory) with { CloseBehavior = safeBehavior }).Normalize();
+        updated.Save(directory);
+        return updated;
+    }
 
     internal static AppearanceSettings Read(string directory)
     {
         string path = Path.Combine(directory, FileName);
-        if (!File.Exists(path)) return new();
+        if (!File.Exists(path)) return CreateFreshInstallDefault();
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
@@ -176,12 +223,103 @@ internal sealed record AppearanceSettings
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or NotSupportedException)
         {
             System.Diagnostics.Debug.WriteLine($"Could not read appearance settings {path}: {ex.Message}");
-            return new();
+            return CreateFreshInstallDefault();
         }
     }
 
     internal void Save(string directory) => ClassificationStore.WriteAtomic(Path.Combine(directory, FileName),
         JsonSerializer.Serialize(Normalize(), ClassificationRules.JsonOptions));
+}
+
+/// <summary>
+/// Manages per-user Windows Startup registration under HKCU\...\Run (zero Admin/UAC required).
+/// Launches silently into the system tray via <c>--tray-start</c> so Windows login never flashes a window.
+/// </summary>
+internal static class StartupRegistration
+{
+    internal const string RunSubKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    internal const string ValueName = "WallArchivist";
+    internal const string TrayStartArgument = "--tray-start";
+
+    internal static string BuildCommandLine(string executablePath, string profileDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(profileDirectory);
+        string exe = executablePath.Trim().Trim('"');
+        string profile = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profileDirectory));
+        if (profile.EndsWith('\\')) profile += "\\";
+        return $"\"{exe}\" --profile \"{profile}\" {TrayStartArgument}";
+    }
+
+    internal static bool IsTrayStartRequested(string[]? args)
+    {
+        if (args is null || args.Length == 0) return false;
+        foreach (string raw in args)
+        {
+            if (string.Equals((raw ?? "").Trim().Trim('"'), TrayStartArgument, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool IsEnabled()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunSubKeyPath, writable: false);
+            return key?.GetValue(ValueName) is string value && !string.IsNullOrWhiteSpace(value);
+        }
+        catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or IOException or ObjectDisposedException)
+        {
+            System.Diagnostics.Debug.WriteLine($"StartupRegistration.IsEnabled failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    internal static bool TrySetEnabled(
+        bool enabled,
+        out string? errorMessage,
+        string? executablePath = null,
+        string? profileDirectory = null)
+    {
+        errorMessage = null;
+        try
+        {
+            if (enabled)
+            {
+                string? exe = string.IsNullOrWhiteSpace(executablePath) ? Environment.ProcessPath : executablePath;
+                if (string.IsNullOrWhiteSpace(exe))
+                {
+                    errorMessage = UiText.Get("无法确定当前程序路径。");
+                    return false;
+                }
+                string profile = string.IsNullOrWhiteSpace(profileDirectory)
+                    ? LocalDataPaths.ProfileDirectory
+                    : profileDirectory;
+                string command = BuildCommandLine(exe, profile);
+                using var key = Registry.CurrentUser.CreateSubKey(RunSubKeyPath, writable: true);
+                if (key is null)
+                {
+                    errorMessage = UiText.Get("无法写入开机自启注册表项。");
+                    return false;
+                }
+                key.SetValue(ValueName, command, RegistryValueKind.String);
+                return true;
+            }
+            else
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(RunSubKeyPath, writable: true);
+                key?.DeleteValue(ValueName, throwOnMissingValue: false);
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or IOException or ArgumentException or ObjectDisposedException)
+        {
+            errorMessage = ex.Message;
+            System.Diagnostics.Debug.WriteLine($"StartupRegistration.TrySetEnabled({enabled}) failed: {ex.Message}");
+            return false;
+        }
+    }
 }
 
 internal readonly record struct RailTransparencyResult(

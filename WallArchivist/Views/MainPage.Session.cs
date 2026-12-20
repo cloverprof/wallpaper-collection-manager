@@ -109,11 +109,8 @@ public sealed partial class MainPage
             else if (saved.SortRules.Length > 0 && !ViewModel.GallerySortRules.SequenceEqual(saved.SortRules))
                 ViewModel.SetActiveViewSortOverride(saved.SortRules);
 
-            // 3. All active filter flags & category
-            string targetCategory = ViewModel.Categories.Contains(saved.SelectedCategory, StringComparer.Ordinal)
-                ? saved.SelectedCategory
-                : "All";
-            ViewModel.SelectedCategory = targetCategory;
+            // 3. All active filter flags & reset retired legacy SelectedCategory
+            ViewModel.SelectedCategory = "All";
 
             ViewModel.AgeRatings = saved.AgeRatings;
             RefreshAgeRatingFilters();
@@ -143,24 +140,33 @@ public sealed partial class MainPage
             ViewModel.SearchText = saved.SearchText;
 
             // 4. Classification groupings + validated folder breadcrumbs (graceful parent/root fallback)
+            var targetSection = saved.GeneralSceneryOnly
+                ? SessionWorkspaceSection.GeneralScenery
+                : saved.ActiveSection;
+
             var groupings = saved.ClassificationGroupings.Count > 0
                 ? saved.ClassificationGroupings
                 : ViewModel.ClassificationFolderGroupings;
             _folderPath.RestoreGroupings(groupings);
 
-            var validFolders = ResolveRestorableClassificationFolders(saved.ClassificationFolders);
-            _folderPath.RestoreFolders(validFolders);
-            ViewModel.SetClassificationFilters(_folderPath.Filters);
-            _showFolderWallpapers = saved.ShowAllInFolder && _folderPath.Depth > 0;
+            if (targetSection == SessionWorkspaceSection.AllWallpapers)
+            {
+                _folderPath.GoTo(0);
+                ViewModel.SetClassificationFilters([]);
+                _showFolderWallpapers = false;
+            }
+            else
+            {
+                var validFolders = ResolveRestorableClassificationFolders(saved.ClassificationFolders);
+                _folderPath.RestoreFolders(validFolders);
+                ViewModel.SetClassificationFilters(_folderPath.Filters);
+                _showFolderWallpapers = saved.ShowAllInFolder && _folderPath.Depth > 0;
+            }
             _foldersBeforeScenery = saved.FoldersBeforeScenery;
             _searchBeforeSceneryMode = saved.SearchBeforeSceneryMode;
             _classificationOpenBeforeReview = saved.ClassificationOpen;
 
             // 5. Active section
-            var targetSection = saved.GeneralSceneryOnly
-                ? SessionWorkspaceSection.GeneralScenery
-                : saved.ActiveSection;
-
             switch (targetSection)
             {
                 case SessionWorkspaceSection.GeneralScenery:

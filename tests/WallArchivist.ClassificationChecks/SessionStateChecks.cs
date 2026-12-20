@@ -23,6 +23,7 @@ internal static class SessionStateChecks
             TestMissingFolderBreadcrumbFallback(check);
             TestScrollOffsetClamping(check);
             TestPersonalDataVaultIncludesSessionState(root.FullName, check);
+            TestStartupRegistrationCommandLine(check);
         }
         finally
         {
@@ -467,5 +468,19 @@ internal static class SessionStateChecks
               && migrated.ClassificationFolders.Length == 1
               && migrated.ClassificationFolders[0].Name == "鸣潮",
             "Cross-PC vault migration restores session-state.json cleanly into destination profile");
+    }
+
+    private static void TestStartupRegistrationCommandLine(Action<bool, string> check)
+    {
+        string cmd = StartupRegistration.BuildCommandLine(
+            @"C:\Program Files\WallArchivist\WallArchivist.exe",
+            @"D:\My Wallpapers\Profile Data\");
+        check(cmd == "\"C:\\Program Files\\WallArchivist\\WallArchivist.exe\" --profile \"D:\\My Wallpapers\\Profile Data\" --tray-start",
+            "StartupRegistration builds properly quoted silent tray-start command line");
+
+        var parsed = SessionStateStore.SplitCommandLineArgs(cmd);
+        check(StartupRegistration.IsTrayStartRequested(parsed)
+              && !StartupRegistration.IsTrayStartRequested(["--windowed", "--profile", @"D:\Data"]),
+            "StartupRegistration detects --tray-start flag cleanly");
     }
 }

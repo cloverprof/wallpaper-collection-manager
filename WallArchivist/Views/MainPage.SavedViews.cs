@@ -79,9 +79,16 @@ public sealed partial class MainPage
                 ToolTipService.SetToolTip(apply, BuildSavedViewTooltip(saved, slot));
                 apply.Click += async (_, _) =>
                 {
-                    flyout.Hide();
-                    CloseNavigation();
-                    await ApplySavedGalleryViewAsync(saved);
+                    try
+                    {
+                        flyout.Hide();
+                        CloseNavigation();
+                        await ApplySavedGalleryViewAsync(saved);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        ShowToastNotification(UiText.Get("打开视图失败"), ex.Message);
+                    }
                 };
 
                 var pin = new Button
@@ -140,8 +147,15 @@ public sealed partial class MainPage
 
         save.Click += async (_, _) =>
         {
-            flyout.Hide();
-            await SaveCurrentGalleryViewAsync();
+            try
+            {
+                flyout.Hide();
+                await SaveCurrentGalleryViewAsync();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                ShowToastNotification(UiText.Get("保存视图失败"), ex.Message);
+            }
         };
 
         panel.Children.Add(save);
@@ -185,8 +199,15 @@ public sealed partial class MainPage
         };
         rename.Click += async (_, _) =>
         {
-            parentFlyout?.Hide();
-            await RenameSavedGalleryViewAsync(saved);
+            try
+            {
+                parentFlyout?.Hide();
+                await RenameSavedGalleryViewAsync(saved);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                ShowToastNotification(UiText.Get("重命名视图失败"), ex.Message);
+            }
         };
         menu.Items.Add(rename);
 
@@ -321,8 +342,15 @@ public sealed partial class MainPage
             AutomationProperties.SetName(btn, saved.Name);
             btn.Click += async (_, _) =>
             {
-                CloseNavigation();
-                await ApplySavedGalleryViewAsync(saved);
+                try
+                {
+                    CloseNavigation();
+                    await ApplySavedGalleryViewAsync(saved);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    ShowToastNotification(UiText.Get("打开视图失败"), ex.Message);
+                }
             };
             btn.ContextRequested += (s, args) =>
             {
@@ -339,22 +367,23 @@ public sealed partial class MainPage
 
     private async Task RenameSavedGalleryViewAsync(SavedGalleryView saved)
     {
-        var input = new InputDialog
-        {
-            TitleText = UiText.Get("重命名视图"),
-            Input = saved.Name,
-            RequireNonEmpty = true,
-            Validator = name => name.Length > 60 ? UiText.Get("名称最多 60 个字符。")
-                : ViewModel.SavedGalleryViews.Any(v =>
-                    !string.Equals(v.Name, saved.Name, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase))
-                    ? UiText.Get("已有这个名称的视图。") : null
-        };
-        if (!await input.ShowCenteredAsync()) return;
-        string trimmed = input.Input.Trim();
-        if (string.Equals(trimmed, saved.Name, StringComparison.Ordinal)) return;
+        if (XamlRoot is null) return;
         try
         {
+            var input = new InputDialog
+            {
+                TitleText = UiText.Get("重命名视图"),
+                Input = saved.Name,
+                RequireNonEmpty = true,
+                Validator = name => name.Length > 60 ? UiText.Get("名称最多 60 个字符。")
+                    : ViewModel.SavedGalleryViews.Any(v =>
+                        !string.Equals(v.Name, saved.Name, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase))
+                        ? UiText.Get("已有这个名称的视图。") : null
+            };
+            if (!await input.ShowCenteredAsync()) return;
+            string trimmed = input.Input.Trim();
+            if (string.Equals(trimmed, saved.Name, StringComparison.Ordinal)) return;
             ViewModel.RenameGalleryView(saved.Name, trimmed);
             RefreshPinnedSavedViews(force: true);
             ShowToastNotification(UiText.Get("已重命名视图"), trimmed);
@@ -367,20 +396,20 @@ public sealed partial class MainPage
 
     private async Task SaveCurrentGalleryViewAsync()
     {
-        if (ViewModel.IsLoading || _isBatchMode || ViewModel.GeneralSceneryOnly) return;
-        var input = new InputDialog
-        {
-            TitleText = UiText.Get("保存当前视图"),
-            RequireNonEmpty = true,
-            Validator = name => name.Length > 60 ? UiText.Get("名称最多 60 个字符。")
-                : ViewModel.SavedGalleryViews.Any(view => string.Equals(view.Name, name, StringComparison.OrdinalIgnoreCase))
-                    ? UiText.Get("已有这个名称的视图。") : null
-        };
-        if (!await input.ShowCenteredAsync()) return;
-
-        var view = CaptureCurrentGalleryView(input.Input.Trim(), pinned: false);
+        if (ViewModel.IsLoading || _isBatchMode || ViewModel.GeneralSceneryOnly || XamlRoot is null) return;
         try
         {
+            var input = new InputDialog
+            {
+                TitleText = UiText.Get("保存当前视图"),
+                RequireNonEmpty = true,
+                Validator = name => name.Length > 60 ? UiText.Get("名称最多 60 个字符。")
+                    : ViewModel.SavedGalleryViews.Any(view => string.Equals(view.Name, name, StringComparison.OrdinalIgnoreCase))
+                        ? UiText.Get("已有这个名称的视图。") : null
+            };
+            if (!await input.ShowCenteredAsync()) return;
+
+            var view = CaptureCurrentGalleryView(input.Input.Trim(), pinned: false);
             ViewModel.SaveGalleryView(view);
             RefreshPinnedSavedViews(force: true);
             ShowToastNotification(UiText.Get("已保存视图"), view.Name);
@@ -395,22 +424,28 @@ public sealed partial class MainPage
         if (zeroBasedIndex >= ordered.Length) return;
         var target = ordered[zeroBasedIndex];
         CloseNavigation();
-        await ApplySavedGalleryViewAsync(target);
-        ShowToastNotification(UiText.Get("已切换视图"), target.Name);
+        if (await ApplySavedGalleryViewAsync(target))
+            ShowToastNotification(UiText.Get("已切换视图"), target.Name);
     }
 
-    private async Task ApplySavedGalleryViewAsync(SavedGalleryView view)
+    private async Task<bool> ApplySavedGalleryViewAsync(SavedGalleryView view)
     {
-        if (ViewModel.IsLoading || _isBatchMode || ViewModel.GeneralSceneryOnly || _applyingSavedGalleryView) return;
+        if (ViewModel.IsLoading || _isBatchMode || ViewModel.GeneralSceneryOnly || _applyingSavedGalleryView) return false;
         _applyingSavedGalleryView = true;
+        bool applied = false;
         try
         {
             if (_showingPendingReviews) SetPendingReviewsVisible(false);
             if (WallpaperSetsToggle.IsChecked == true) SetWallpaperSetsOpen(false);
+            // Clear WE Favorites filter so saved views do not silently intersect with it or flatten folders.
+            ViewModel.SetWorkshopFavoriteFilter(null);
+            if (WorkshopFavoritesToggle is not null)
+                WorkshopFavoritesToggle.IsChecked = false;
             // Apply saved view sort as session override without overwriting user's global default sort on disk.
             ViewModel.SetActiveViewSortOverride(view.SortRules);
             _folderPath.RestoreGroupings(view.Groupings);
-            _folderPath.RestoreFolders(view.ClassificationOpen ? view.Folders : []);
+            var validFolders = view.ClassificationOpen ? ResolveRestorableClassificationFolders(view.Folders) : [];
+            _folderPath.RestoreFolders(validFolders);
             ViewModel.SetClassificationFilters(_folderPath.Filters);
 
             ViewModel.AgeRatings = view.GetAgeRatings();
@@ -426,15 +461,26 @@ public sealed partial class MainPage
             ViewModel.SearchText = view.SearchText;
             ClassificationToggle.IsChecked = view.ClassificationOpen;
             ClassificationPanel.Visibility = view.ClassificationOpen ? Visibility.Visible : Visibility.Collapsed;
-            _showFolderWallpapers = view.ShowWallpapers;
+            _showFolderWallpapers = view.ShowWallpapers && _folderPath.Depth > 0;
+            RecordFolderHistory();
             UpdateClassificationNavigation();
             ClassificationFolderSearch.Text = view.FolderSearch;
             UpdateToolbarLayout();
             UpdateUI(resetScroll: true);
+            applied = true;
         }
         catch (Exception error) when (IsBatchError(error)) { ShowToastNotification(UiText.Get("打开视图失败"), error.Message); }
         finally { _applyingSavedGalleryView = false; }
-        await RefreshSortSubscriptionTimesAsync();
+
+        if (applied)
+        {
+            try { await RefreshSortSubscriptionTimesAsync(); }
+            catch (Exception error) when (IsBatchError(error))
+            {
+                System.Diagnostics.Debug.WriteLine($"Saved view sort subscription refresh skipped: {error.Message}");
+            }
+        }
+        return applied;
     }
 
     private static string BuildSavedViewTooltip(SavedGalleryView view, int? shortcutSlot)
