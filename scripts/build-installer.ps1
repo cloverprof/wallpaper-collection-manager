@@ -112,6 +112,7 @@ if (-not $SkipPublish) {
         "-p:Platform=$platform",
         "--self-contained", "true",
         "-p:PublishProfile=",
+        "-p:WindowsAppSDKSelfContained=true",
         "-p:PublishSingleFile=false",
         "-p:DebugSymbols=false",
         "-p:DebugType=none",
