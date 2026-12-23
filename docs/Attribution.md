@@ -48,7 +48,7 @@ This document lists all open-source runtimes, bundled offline vision models, opt
 
 - **Windows 10/11 内置平台 API**：本项目直接通过纯 C# P/Invoke 或 WinRT 调用 Windows 系统内置组件，不附带额外重量级运行时，包括 **Direct3D 11** (`d3d11.dll`)、**DirectComposition** (`dcomp.dll`)、**HLSL 着色器编译器** (`d3dcompiler_47.dll`)、**Windows Imaging Component (WIC)**、**Windows.Media.Ocr**、**Windows.Media.Editing.MediaComposition**、**Windows DPAPI** (`crypt32.dll`)、**Win32 `waveOut`** (`winmm.dll`) 及 **Desktop Window Manager** (`dwmapi.dll`)。
 - **第三方生态集成（无官方隶属关系 / Independent Third-Party Tool）**：
-  - **Wallpaper Engine** (Kristjan Skutta)：CLI 控制、`config.json` / `project.json` 结构、内置 LUT 目录、`WallpaperEngineOverride.jpg` 静态图同步及独立场景窗口渲染捕获。侧栏快捷按钮图标为运行时通过 `SHGetFileInfoW` 从用户本机已安装的 `wallpaper64.exe` / `wallpaper32.exe` / `launcher.exe` 动态提取（`WallArchivist/Services/ExecutableIconExtractor.cs`），仓库与安装包均不附带第三方图标素材。
+  - **Wallpaper Engine** (Kristjan Skutta)：CLI 控制、`config.json` / `project.json` 结构、内置 LUT 目录、`WallpaperEngineOverride.jpg` 静态图同步及独立场景窗口渲染捕获。侧栏快捷按钮图标为运行时优先通过 `PrivateExtractIconsW`、回退 `SHGetFileInfoW` 从用户本机已安装的 `wallpaper64.exe` / `wallpaper32.exe` / `launcher.exe` 动态提取（`WallArchivist/Services/ExecutableIconExtractor.cs`），仓库与安装包均不附带第三方图标素材。
   - **Steam & Steam Workshop** (Valve Corporation)：本地创意工坊目录扫描、在线检索、合集与收藏解析及订阅管理。`ISteamUGC` 接口仅在运行时动态加载用户本机已安装的 Wallpaper Engine 目录下的 `bin\steam_api64.dll`（不随包分发 Steamworks SDK 二进制）与本地 Steam 客户端通信；可选的 Steam Web API（`api.steampowered.com`）密钥由用户自行提供，仅通过 Windows DPAPI `CurrentUser` 作用域加密保存于本地（`workshop.webapi-key.dpapi`）。
   - **Steamcommunity 302**（羽翼城 / Dogfight360）：仅在创意工坊网络或图片 CDN 异常诊断提示中提供官方博客参考外链 [`https://www.dogfight360.com/blog/18682/`](https://www.dogfight360.com/blog/18682/)，不内嵌、不随包分发任何第三方二进制。
   - **Bilibili**：经用户主动授权的扫码登录、稍后再看与公开收藏夹 API 调用，用于壁纸条目检索与核对。

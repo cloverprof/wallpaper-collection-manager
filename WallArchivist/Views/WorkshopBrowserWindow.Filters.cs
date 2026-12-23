@@ -204,10 +204,11 @@ public sealed partial class WorkshopBrowserWindow
         var stack = new StackPanel { Spacing = 6 };
         if (!string.IsNullOrWhiteSpace(_primaryMonitorTag))
         {
-            string primaryLabel = WorkshopFacetCatalog.GetDisplayName(_primaryMonitorTag, !UiText.IsEnglish);
+            string primaryCompact = WorkshopFacetCatalog.GetCompactDisplayName(_primaryMonitorTag, !UiText.IsEnglish);
+            string primaryFull = WorkshopFacetCatalog.GetDisplayName(_primaryMonitorTag, !UiText.IsEnglish);
             var matchBtn = new ToggleButton
             {
-                Content = UiText.Format($"适配主屏（{primaryLabel}）"),
+                Content = UiText.Format($"适配主屏（{primaryCompact}）"),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 FontSize = 11.5,
                 Height = 28,
@@ -216,6 +217,7 @@ public sealed partial class WorkshopBrowserWindow
                 BorderBrush = _borderHairlineBrush,
                 Background = _panelSubtleBrush
             };
+            ToolTipService.SetToolTip(matchBtn, UiText.Format($"适配主屏（{primaryFull}）"));
             matchBtn.Click += (_, _) =>
             {
                 if (_suppressUiEvents) return;
@@ -245,16 +247,17 @@ public sealed partial class WorkshopBrowserWindow
             var opt = items[i];
             var tb = new ToggleButton
             {
-                Content = opt.GetDisplayName(!UiText.IsEnglish),
+                Content = opt.GetCompactDisplayName(!UiText.IsEnglish),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                FontSize = 11.5,
+                FontSize = 11,
                 Height = 26,
-                Padding = new Thickness(6, 0, 6, 0),
+                Padding = new Thickness(4, 0, 4, 0),
                 CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(1),
                 BorderBrush = _borderHairlineBrush,
                 Background = _panelSubtleBrush
             };
+            ToolTipService.SetToolTip(tb, opt.GetDisplayName(!UiText.IsEnglish));
             tb.Click += (_, _) =>
             {
                 if (_suppressUiEvents) return;
