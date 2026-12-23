@@ -371,7 +371,7 @@ internal sealed class WorkshopFilterPresetsStore
 
     private static bool TryWriteAtomic(string path, string json)
     {
-        string tempPath = path + ".tmp";
+        string tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
             string? dir = Path.GetDirectoryName(path);

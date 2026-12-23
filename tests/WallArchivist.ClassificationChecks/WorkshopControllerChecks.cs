@@ -19,6 +19,8 @@ internal static class WorkshopControllerChecks
         TestPreviewStreamDownloaderCapsAndUrlRewrite(check);
         TestDownloadQueueIdempotencyChunkPollingThresholdAndDebounce(check).GetAwaiter().GetResult();
         TestFilterPresetsStripMatureAndApiKeys(check);
+        TestRatingRevocationAndSingleFlightRaces(check).GetAwaiter().GetResult();
+        TestDownloaderFallbackAndExpandedCollections(check).GetAwaiter().GetResult();
     }
 
     private static async Task TestDebounceAndRequestEpochOrdering(Action<bool, string> check)
@@ -572,6 +574,110 @@ internal static class WorkshopControllerChecks
                 File.Delete(file);
             tempDir.Delete();
         }
+    }
+
+    private static async Task TestRatingRevocationAndSingleFlightRaces(Action<bool, string> check)
+    {
+        // 1. Revoking rating cancels in-flight broader query AND prevents late result from re-entering LRU cache.
+        var mock = new MockBrowserGateway();
+        var pendingBroad = new TaskCompletionSource<WorkshopBrowsePage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        mock.OnBrowse = (q, _) => q.RatingFilter == WallpaperRatingFilter.All
+            ? pendingBroad.Task
+            : Task.FromResult(MakePage([MakeItem(1, "G-safe", WallpaperContentRating.Everyone)], 1, 1));
+
+        using var controller = new WorkshopBrowseController(mock);
+        controller.SetRatingFilter(WallpaperRatingFilter.All);
+        var inflightTask = controller.ExecuteQueryAsync(new WorkshopSearchQuery { SearchText = "broad", RatingFilter = WallpaperRatingFilter.All });
+        controller.ResetToSafeEveryoneOnly();
+
+        pendingBroad.SetResult(MakePage([MakeItem(99, "R18-late", WallpaperContentRating.Mature)], 1, 1));
+        await inflightTask;
+        check(controller.CachedPageCount == 0 && controller.GetSnapshot().Items.Count == 0,
+            "Rating revocation blocks late in-flight broader pages from entering LRU cache or rendered list");
+
+        // 2. RemoveItems during in-flight preview load blocks late writeback & disposes resource; caller A cancel does not abort B.
+        var loadTcs = new TaskCompletionSource<WorkshopPreviewLoadResult<TrackedResource>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposed = new List<int>();
+        long addP = 0, remP = 0;
+        using var cache = new WorkshopPreviewCache<TrackedResource>(
+            disposeResource: r => disposed.Add(r.Tag),
+            memoryPressure: new WorkshopPreviewMemoryPressure(a => addP += a, r => remP += r));
+
+        var revokeTask = cache.GetOrLoadAsync(77, _ => loadTcs.Task);
+        cache.RemoveItems([77]);
+        loadTcs.SetResult(new WorkshopPreviewLoadResult<TrackedResource>(new TrackedResource(77), 4096, false));
+        var revokeResult = await revokeTask;
+        check(revokeResult is null && disposed.Contains(77) && addP == remP && cache.GetSnapshot().TotalBytes == 0,
+            "RemoveItems bumps generation so late in-flight preview is disposed without entering cache or pressure ledger");
+
+        var sharedTcs = new TaskCompletionSource<WorkshopPreviewLoadResult<TrackedResource>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var ctsA = new CancellationTokenSource();
+        var callerA = cache.GetOrLoadAsync(88, _ => sharedTcs.Task, ctsA.Token);
+        var callerB = cache.GetOrLoadAsync(88, _ => sharedTcs.Task, CancellationToken.None);
+        ctsA.Cancel();
+        check(await callerA is null, "Cancelled caller A receives null");
+        sharedTcs.SetResult(new WorkshopPreviewLoadResult<TrackedResource>(new TrackedResource(88), 2048, false));
+        check((await callerB)?.Tag == 88, "Cancelling caller A does not abort shared single-flight load for caller B");
+    }
+
+    private static async Task TestDownloaderFallbackAndExpandedCollections(Action<bool, string> check)
+    {
+        // 1. 404 must NOT retry fallback; 503 MUST retry fallback and remember healthy channel.
+        int primaryHits = 0, fallbackHits = 0;
+        var primaryHandler = new FakePreviewHttpHandler(url =>
+        {
+            Interlocked.Increment(ref primaryHits);
+            return url.Contains("notfound", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        });
+        var fallbackHandler = new FakePreviewHttpHandler(_ =>
+        {
+            Interlocked.Increment(ref fallbackHits);
+            return MakeByteResponse(MakePngPayload(1024), "image/png");
+        });
+
+        using var primaryClient = new HttpClient(primaryHandler);
+        using var fallbackClient = new HttpClient(fallbackHandler);
+        using var downloader = new WorkshopPreviewStreamDownloader(primaryClient, fallbackClient);
+
+        var r404 = await downloader.DownloadBoundedAsync("https://cdn.example/notfound");
+        check(r404.Bytes is null && primaryHits == 1 && fallbackHits == 0,
+            "Stream downloader does not retry fallback channel on HTTP 404");
+
+        var r503 = await downloader.DownloadBoundedAsync("https://cdn.example/flaky");
+        check(r503.Bytes is { Length: 1024 } && r503.UsedFallbackChannel && fallbackHits == 1,
+            "Stream downloader falls back to secondary channel on HTTP 503");
+
+        // Next request should go directly to the remembered healthy fallback channel.
+        int primaryBefore = primaryHits;
+        var rSticky = await downloader.DownloadBoundedAsync("https://cdn.example/next");
+        check(rSticky.Bytes is { Length: 1024 } && primaryHits == primaryBefore && fallbackHits == 2,
+            "Stream downloader remembers healthy fallback channel atomically");
+
+        // 2. ExpandCollections queue handling: collection container completes cleanly and child items track as Downloading.
+        var mock = new MockBrowserGateway
+        {
+            OnSubscribeChunked = (_, expand, _, _, _, _) =>
+            {
+                check(expand, "Queue forwards ExpandCollections option");
+                return Task.FromResult(new WorkshopSubscribeResult(
+                    Succeeded: new HashSet<ulong> { 5001, 5002 },
+                    AlreadySubscribed: new HashSet<ulong>(),
+                    DownloadTriggered: new HashSet<ulong> { 5001, 5002 },
+                    Unconfirmed: new HashSet<ulong>(),
+                    NotAttempted: new HashSet<ulong>(),
+                    ExpandedCollections: 1));
+            }
+        };
+        using var queue = new WorkshopDownloadQueue(mock, options: new WorkshopDownloadQueueOptions { ExpandCollections = true });
+        queue.Enqueue([new WorkshopQueueEntryRequest(9000, "Collection", 0)]);
+        await queue.RunUntilQueueSubmittedAsync();
+        var byId = queue.GetSnapshot().Items.ToDictionary(i => i.WorkshopId, i => i.Status);
+        check(byId[9000] == WorkshopQueueItemStatus.Completed
+            && byId[5001] == WorkshopQueueItemStatus.Downloading
+            && byId[5002] == WorkshopQueueItemStatus.Downloading,
+            "Expanded collection container completes cleanly without false failure while children track as Downloading");
     }
 
     private static WorkshopBrowseItem MakeItem(

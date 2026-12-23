@@ -1,9 +1,5 @@
-using System.Globalization;
 using System.Net;
 using System.Net.Http;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.RegularExpressions;
 
 namespace WallArchivist.Services;
 
@@ -37,30 +33,6 @@ internal sealed record WorkshopBrowseItemState(
     double? DownloadProgressPercent = null,
     string? FailureReason = null,
     bool IsSelected = false);
-
-/// <summary>
-/// Classification result of pasting text or typing into the single unified Workshop search box.
-/// </summary>
-internal enum WorkshopPasteKind
-{
-    Empty,
-    KeywordSearch,
-    SingleWorkshopItem,
-    CollectionUrl,
-    BatchList
-}
-
-/// <summary>
-/// Parsed routing decision for one-box Workshop input.
-/// </summary>
-internal sealed record WorkshopPasteAnalysis(
-    WorkshopPasteKind Kind,
-    string NormalizedSearchText,
-    string[] ExcludedTerms,
-    ulong? WorkshopId = null,
-    ulong? CollectionId = null,
-    ulong[]? BatchIds = null,
-    string[]? BatchQueries = null);
 
 /// <summary>
 /// One navigation level in the Explore &lt;-&gt; AuthorPublished &lt;-&gt; CollectionChildren breadcrumb stack.
@@ -122,348 +94,10 @@ internal sealed record WorkshopBrowseSnapshot(
     bool HideSteamSubscribed);
 
 /// <summary>
-/// Parses unified Workshop search-box inputs: keywords, negative exclusions (<c>-word</c>),
-/// single item URLs/IDs, collection URLs, and multi-line batch pastes.
-/// </summary>
-internal static class WorkshopInputParser
-{
-    private static readonly Regex ExplicitCollectionPattern = new(
-        @"(?:collection(?:id)?[:=](\d{6,15})|steamcommunity\.com/(?:sharedfiles|workshop)/filedetails/\?[^\s""'<>]*?\bid=(\d{6,15})[^\s""'<>]*?\b(?:collection|section=collections)\b|steamcommunity\.com/workshop/browse/\?[^\s""'<>]*?\bsection=collections\b)",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-    private static readonly Regex SearchTokenPattern = new(
-        @"(?<excluded>-(?:""(?<exquoted>[^""]+)""|(?<exword>\S+)))|(?<pos>""[^""]+""|\S+)",
-        RegexOptions.Compiled);
-
-    public static WorkshopPasteAnalysis Analyze(string? rawInput)
-    {
-        if (string.IsNullOrWhiteSpace(rawInput))
-            return new(WorkshopPasteKind.Empty, "", []);
-
-        string trimmed = rawInput.Trim();
-        bool hasMultipleLines = trimmed.IndexOfAny(['\r', '\n']) >= 0;
-
-        // 1. Check explicit collection URL or collection:<id> prefix on single-line input.
-        if (!hasMultipleLines)
-        {
-            var colMatch = ExplicitCollectionPattern.Match(trimmed);
-            if (colMatch.Success)
-            {
-                string idText = colMatch.Groups[1].Success ? colMatch.Groups[1].Value : colMatch.Groups[2].Value;
-                if (ulong.TryParse(idText, NumberStyles.None, CultureInfo.InvariantCulture, out ulong colId) && colId != 0)
-                    return new(WorkshopPasteKind.CollectionUrl, "", [], CollectionId: colId);
-            }
-
-            if (trimmed.Contains("section=collections", StringComparison.OrdinalIgnoreCase)
-                && Uri.TryCreate(trimmed, UriKind.Absolute, out _))
-            {
-                var idsInUrl = WorkshopSubscriptions.ParseWorkshopIds(trimmed);
-                return new(
-                    WorkshopPasteKind.CollectionUrl,
-                    "",
-                    [],
-                    CollectionId: idsInUrl.Ids.Length > 0 ? idsInUrl.Ids[0] : null);
-            }
-
-            // 2. Single Workshop URL / steam:// / workshop: / bare Workshop ID.
-            var parsedIds = WorkshopSubscriptions.ParseWorkshopIds(trimmed);
-            if (parsedIds.Ids.Length == 1 && IsSingleIdOrUrlToken(trimmed))
-                return new(WorkshopPasteKind.SingleWorkshopItem, "", [], WorkshopId: parsedIds.Ids[0]);
-
-            if (parsedIds.Ids.Length > 1)
-                return new(WorkshopPasteKind.BatchList, "", [], BatchIds: parsedIds.Ids);
-
-            // 3. Regular search keywords + negative terms (-word / -"phrase").
-            var (positive, excluded) = ParseSearchTerms(trimmed);
-            return new(WorkshopPasteKind.KeywordSearch, positive, excluded);
-        }
-
-        // 4. Multi-line batch input (either Workshop IDs or search terms).
-        var batchIds = WorkshopSubscriptions.ParseWorkshopIds(trimmed);
-        var batchQueries = WorkshopSubscriptions.ParseBatchSearchQueries(trimmed);
-        if (batchIds.Ids.Length == 1 && batchQueries.Length == 0)
-            return new(WorkshopPasteKind.SingleWorkshopItem, "", [], WorkshopId: batchIds.Ids[0]);
-
-        return new(
-            WorkshopPasteKind.BatchList,
-            "",
-            [],
-            BatchIds: batchIds.Ids.Length > 0 ? batchIds.Ids : null,
-            BatchQueries: batchQueries.Length > 0 ? batchQueries : null);
-    }
-
-    public static (string PositiveQuery, string[] ExcludedTerms) ParseSearchTerms(string? rawText)
-    {
-        if (string.IsNullOrWhiteSpace(rawText)) return ("", []);
-
-        var positives = new List<string>();
-        var excluded = new List<string>();
-        var seenExcluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (Match match in SearchTokenPattern.Matches(rawText))
-        {
-            if (match.Groups["excluded"].Success)
-            {
-                string rawNeg = match.Groups["exquoted"].Success
-                    ? match.Groups["exquoted"].Value
-                    : match.Groups["exword"].Value;
-                string cleaned = rawNeg.Trim();
-                // Ignore bare '-' or '--' flags so users typing punctuation don't emit empty exclusions.
-                if (cleaned.Length > 0 && !cleaned.StartsWith('-'))
-                {
-                    if (seenExcluded.Add(cleaned))
-                        excluded.Add(cleaned);
-                }
-                else if (match.Groups["excluded"].Value.Length > 0)
-                {
-                    positives.Add(match.Groups["excluded"].Value);
-                }
-                continue;
-            }
-
-            string pos = match.Groups["pos"].Value.Trim();
-            if (pos.Length > 0)
-                positives.Add(pos);
-        }
-
-        return (string.Join(' ', positives), excluded.ToArray());
-    }
-
-    private static bool IsSingleIdOrUrlToken(string text)
-    {
-        if (text.IndexOfAny([' ', '\t']) < 0)
-            return true;
-
-        // Allow leading/trailing punctuation or a URL without extra search words.
-        string[] tokens = text.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        return tokens.Length == 1;
-    }
-}
-
-/// <summary>
-/// Thread-safe bounded LRU page cache with TTL expiration keyed by canonicalized query parameters.
-/// </summary>
-internal sealed class WorkshopPageLruCache
-{
-    private sealed record CacheEntry(
-        string Key,
-        WallpaperRatingFilter QueryRatingFilter,
-        WorkshopBrowsePage Page,
-        DateTimeOffset StoredUtc);
-
-    private readonly int _capacity;
-    private readonly TimeSpan _ttl;
-    private readonly TimeProvider _timeProvider;
-    private readonly object _gate = new();
-    private readonly Dictionary<string, LinkedListNode<CacheEntry>> _map = new(StringComparer.Ordinal);
-    private readonly LinkedList<CacheEntry> _lru = new();
-
-    public WorkshopPageLruCache(int capacity = 24, TimeSpan? ttl = null, TimeProvider? timeProvider = null)
-    {
-        _capacity = Math.Max(1, capacity);
-        _ttl = ttl is { TotalMilliseconds: > 0 } validTtl ? validTtl : TimeSpan.FromMinutes(5);
-        _timeProvider = timeProvider ?? TimeProvider.System;
-    }
-
-    public int Count
-    {
-        get
-        {
-            lock (_gate) return _map.Count;
-        }
-    }
-
-    public int Capacity => _capacity;
-
-    public bool TryGet(WorkshopSearchQuery query, out WorkshopBrowsePage page, bool allowExpired = false)
-    {
-        string key = BuildCanonicalKey(query);
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-        lock (_gate)
-        {
-            if (!_map.TryGetValue(key, out var node))
-            {
-                page = null!;
-                return false;
-            }
-
-            if (!allowExpired && now - node.Value.StoredUtc >= _ttl)
-            {
-                // Keep expired entries until LRU eviction or rating revocation so 429/offline fallback can reuse them.
-                page = null!;
-                return false;
-            }
-
-            _lru.Remove(node);
-            _lru.AddLast(node);
-            page = node.Value.Page;
-            return true;
-        }
-    }
-
-    public void Put(WorkshopSearchQuery query, WorkshopBrowsePage page)
-    {
-        ArgumentNullException.ThrowIfNull(query);
-        ArgumentNullException.ThrowIfNull(page);
-
-        string key = BuildCanonicalKey(query);
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-        lock (_gate)
-        {
-            if (_map.TryGetValue(key, out var existing))
-            {
-                _lru.Remove(existing);
-                _map.Remove(key);
-            }
-
-            while (_map.Count >= _capacity && _lru.First is { } oldest)
-            {
-                _lru.RemoveFirst();
-                _map.Remove(oldest.Value.Key);
-            }
-
-            var node = _lru.AddLast(new CacheEntry(key, query.RatingFilter, page, now));
-            _map[key] = node;
-        }
-    }
-
-    /// <summary>
-    /// Drops any cached pages whose rating mask permits a rating that was just revoked
-    /// so back-navigation or offline fallback can never resurface hidden sensitive items.
-    /// </summary>
-    public int EvictDisallowedRatings(WallpaperRatingFilter allowedMask)
-    {
-        WallpaperRatingFilter disallowed = ~allowedMask & WallpaperRatingFilter.All;
-        if (disallowed == WallpaperRatingFilter.None) return 0;
-
-        int removed = 0;
-        lock (_gate)
-        {
-            var node = _lru.First;
-            while (node is not null)
-            {
-                var next = node.Next;
-                if ((node.Value.QueryRatingFilter & disallowed) != 0)
-                {
-                    _lru.Remove(node);
-                    _map.Remove(node.Value.Key);
-                    removed++;
-                }
-                node = next;
-            }
-        }
-        return removed;
-    }
-
-    public void Clear()
-    {
-        lock (_gate)
-        {
-            _map.Clear();
-            _lru.Clear();
-        }
-    }
-
-    public static string BuildCanonicalKey(WorkshopSearchQuery query)
-    {
-        ArgumentNullException.ThrowIfNull(query);
-        var sb = new StringBuilder(256);
-        sb.Append("m=").Append((int)query.Mode);
-        sb.Append("|a=").Append(query.AuthorSteamId.ToString(CultureInfo.InvariantCulture));
-        sb.Append("|c=").Append(query.CollectionId.ToString(CultureInfo.InvariantCulture));
-        sb.Append("|p=").Append(query.NormalizedPage.ToString(CultureInfo.InvariantCulture));
-        sb.Append("|cur=").Append(query.Cursor ?? "");
-        sb.Append("|rps=").Append(query.RequestedPageSize.ToString(CultureInfo.InvariantCulture));
-        sb.Append("|s=").Append((int)query.Sort);
-        sb.Append("|td=").Append(query.ResolveEffectiveTrendDays().ToString(CultureInfo.InvariantCulture));
-        sb.Append("|r=").Append(((int)query.RatingFilter).ToString(CultureInfo.InvariantCulture));
-        sb.Append("|q=").Append((query.SearchText ?? "").Trim().ToLowerInvariant());
-        AppendSortedList(sb, "|exw=", query.ExcludedTerms);
-        AppendSortedList(sb, "|rt=", query.RequiredTags);
-        AppendSortedTagGroups(sb, query.RequiredTagGroups);
-        AppendSortedList(sb, "|et=", query.ExcludedTags);
-        AppendSortedList(sb, "|cat=", query.Categories);
-        AppendSortedList(sb, "|wt=", query.WallpaperTypes);
-
-        if (query.Resolution is { IsEmpty: false } res)
-        {
-            AppendSortedList(sb, "|res=", res.Tags);
-            AppendSortedList(sb, "|ar=", res.AspectRatios);
-            sb.Append("|mw=").Append(res.MinWidth?.ToString(CultureInfo.InvariantCulture) ?? "");
-            sb.Append("|mh=").Append(res.MinHeight?.ToString(CultureInfo.InvariantCulture) ?? "");
-            sb.Append("|dyn=").Append(res.IncludeDynamic ? '1' : '0');
-            sb.Append("|mm=").Append(res.IncludeMultiMonitor ? '1' : '0');
-            sb.Append("|pt=").Append(res.IncludePortrait ? '1' : '0');
-        }
-
-        if (query.FileSize is { IsRestricted: true } fs)
-        {
-            sb.Append("|fmin=").Append(fs.MinBytes?.ToString(CultureInfo.InvariantCulture) ?? "");
-            sb.Append("|fmax=").Append(fs.MaxBytes?.ToString(CultureInfo.InvariantCulture) ?? "");
-        }
-
-        if (query.CreatedRange is { IsRestricted: true } cr)
-        {
-            cr.ToUnixBounds(out uint ca, out uint cb);
-            sb.Append("|ca=").Append(ca.ToString(CultureInfo.InvariantCulture));
-            sb.Append("|cb=").Append(cb.ToString(CultureInfo.InvariantCulture));
-        }
-
-        if (query.UpdatedRange is { IsRestricted: true } ur)
-        {
-            ur.ToUnixBounds(out uint ua, out uint ub);
-            sb.Append("|ua=").Append(ua.ToString(CultureInfo.InvariantCulture));
-            sb.Append("|ub=").Append(ub.ToString(CultureInfo.InvariantCulture));
-        }
-
-        // Never store raw UserApiKey in cache keys; hash to isolate keys without leaking secrets.
-        if (query.ApiKeyOptions is { IsEnabled: true } apiOpts)
-        {
-            byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(apiOpts.UserApiKey ?? ""));
-            sb.Append("|key=").Append(Convert.ToHexString(digest.AsSpan(0, 8)));
-        }
-
-        return sb.ToString();
-    }
-
-    private static void AppendSortedList(StringBuilder sb, string prefix, IReadOnlyList<string>? values)
-    {
-        if (values is null || values.Count == 0) return;
-        var norm = values
-            .Where(static v => !string.IsNullOrWhiteSpace(v))
-            .Select(static v => v.Trim().ToLowerInvariant())
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(static v => v, StringComparer.Ordinal)
-            .ToArray();
-        if (norm.Length == 0) return;
-        sb.Append(prefix).Append(string.Join(',', norm));
-    }
-
-    private static void AppendSortedTagGroups(StringBuilder sb, IReadOnlyList<WorkshopTagGroup>? groups)
-    {
-        if (groups is null || groups.Count == 0) return;
-        var normalizedGroups = groups
-            .Where(static g => g is not null && !g.IsEmpty)
-            .Select(static g => string.Join('|', g.GetNormalizedTags()
-                .Select(static t => t.ToLowerInvariant())
-                .OrderBy(static t => t, StringComparer.Ordinal)))
-            .Where(static s => s.Length > 0)
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(static s => s, StringComparer.Ordinal)
-            .ToArray();
-        if (normalizedGroups.Length == 0) return;
-        sb.Append("|tg=").Append(string.Join(';', normalizedGroups));
-    }
-}
-
-/// <summary>
 /// Pure-.NET Workshop browse controller (zero WinUI dependency, fully testable offline via
 /// <see cref="IWorkshopBrowserGateway"/> and <see cref="TimeProvider"/>).
-/// Manages search debouncing, cancellation/epoch guards, breadcrumb history, 24-page 5-minute LRU cache,
-/// strict G-only cold-start safety with instantaneous rating revocation, O(1) local dedup state,
-/// client-side file-size filtering with optional auto-backfill, and one-box paste routing.
 /// </summary>
-internal sealed class WorkshopBrowseController : IDisposable
+internal sealed partial class WorkshopBrowseController : IDisposable
 {
     private readonly IWorkshopBrowserGateway _gateway;
     private readonly TimeProvider _timeProvider;
@@ -512,14 +146,13 @@ internal sealed class WorkshopBrowseController : IDisposable
         ArgumentNullException.ThrowIfNull(gateway);
         _gateway = gateway;
         _timeProvider = timeProvider ?? TimeProvider.System;
-        _options = options ?? new WorkshopBrowseControllerOptions();
+        var baseOptions = options ?? new WorkshopBrowseControllerOptions();
 
-        var clampedDebounce = TimeSpan.FromMilliseconds(Math.Clamp(_options.DebounceDelay.TotalMilliseconds, 0, 5000));
-        _options = _options with
+        _options = baseOptions with
         {
-            DebounceDelay = clampedDebounce,
-            MaxCachedPages = Math.Max(1, _options.MaxCachedPages),
-            MaxAutoBackfillPages = Math.Clamp(_options.MaxAutoBackfillPages, 0, 3)
+            DebounceDelay = TimeSpan.FromMilliseconds(Math.Clamp(baseOptions.DebounceDelay.TotalMilliseconds, 0, 5000)),
+            MaxCachedPages = Math.Max(1, baseOptions.MaxCachedPages),
+            MaxAutoBackfillPages = Math.Clamp(baseOptions.MaxAutoBackfillPages, 0, 3)
         };
         _autoBackfillEnabled = _options.AutoBackfillWhenClientFiltered;
         _pageCache = new WorkshopPageLruCache(_options.MaxCachedPages, _options.PageCacheTtl, _timeProvider);
@@ -540,14 +173,12 @@ internal sealed class WorkshopBrowseController : IDisposable
 
     public WorkshopBrowseSnapshot GetSnapshot()
     {
-        lock (_gate)
-            return BuildSnapshotLocked();
+        lock (_gate) return BuildSnapshotLocked();
     }
 
     public void SetAutoBackfillEnabled(bool enabled)
     {
-        lock (_gate)
-            _autoBackfillEnabled = enabled;
+        lock (_gate) _autoBackfillEnabled = enabled;
     }
 
     /// <summary>
@@ -556,77 +187,15 @@ internal sealed class WorkshopBrowseController : IDisposable
     public void ScheduleSearchTextChange(string? rawInput)
     {
         ThrowIfDisposed();
-        CancelActiveRequest();
+        bool wasLoading = CancelActiveRequest();
 
         lock (_gate)
         {
             _pendingDebouncedText = rawInput ?? "";
             _debounceTimer.Change(_options.DebounceDelay, Timeout.InfiniteTimeSpan);
         }
-    }
 
-    /// <summary>
-    /// Parses one-box input (URL/ID, collection URL, batch list, or keywords with <c>-word</c> exclusions).
-    /// Immediately routes keywords/collection URLs or notifies listeners for single-item/batch actions.
-    /// </summary>
-    public async Task<WorkshopPasteAnalysis> SubmitSearchBoxAsync(string? rawInput, CancellationToken ct = default)
-    {
-        ThrowIfDisposed();
-        StopDebounceTimer();
-
-        var analysis = WorkshopInputParser.Analyze(rawInput);
-        lock (_gate)
-            _lastPasteAnalysis = analysis;
-
-        PasteRouted?.Invoke(analysis);
-
-        switch (analysis.Kind)
-        {
-            case WorkshopPasteKind.Empty:
-            {
-                WorkshopSearchQuery next;
-                lock (_gate)
-                {
-                    next = _currentQuery with
-                    {
-                        SearchText = "",
-                        ExcludedTerms = [],
-                        Page = 1u,
-                        Cursor = null,
-                        RatingFilter = _activeRatingFilter
-                    };
-                }
-                await ExecuteQueryAsync(next, pushBreadcrumb: false, forceRefresh: false, ct).ConfigureAwait(false);
-                break;
-            }
-            case WorkshopPasteKind.KeywordSearch:
-            {
-                WorkshopSearchQuery next;
-                lock (_gate)
-                {
-                    next = _currentQuery with
-                    {
-                        SearchText = analysis.NormalizedSearchText,
-                        ExcludedTerms = analysis.ExcludedTerms,
-                        Page = 1u,
-                        Cursor = null,
-                        RatingFilter = _activeRatingFilter
-                    };
-                }
-                await ExecuteQueryAsync(next, pushBreadcrumb: false, forceRefresh: false, ct).ConfigureAwait(false);
-                break;
-            }
-            case WorkshopPasteKind.CollectionUrl when analysis.CollectionId is { } colId && colId != 0:
-            {
-                await NavigateToCollectionAsync(colId, $"Collection {colId}", currentScrollOffsetHint: 0d, ct).ConfigureAwait(false);
-                break;
-            }
-            default:
-                RaiseStateChanged();
-                break;
-        }
-
-        return analysis;
+        if (wasLoading) RaiseStateChanged();
     }
 
     /// <summary>
@@ -646,10 +215,12 @@ internal sealed class WorkshopBrowseController : IDisposable
         WorkshopSearchQuery effectiveQuery;
         lock (_gate)
         {
-            // Enforce active rating mask so callers cannot accidentally widen past current session policy.
             effectiveQuery = query with { RatingFilter = _activeRatingFilter, Page = query.NormalizedPage };
             if (pushBreadcrumb)
+            {
                 PushCurrentEntryLocked();
+                _forwardStack.Clear();
+            }
 
             _currentQuery = effectiveQuery;
             _currentEntry = _currentEntry with
@@ -664,174 +235,9 @@ internal sealed class WorkshopBrowseController : IDisposable
         return RunQueryCoreAsync(effectiveQuery, forceRefresh, restoreScrollHint: 0d, isNavigationRestore: false, ct);
     }
 
-    public Task NavigateToAuthorAsync(
-        ulong authorSteamId,
-        string? authorName = null,
-        double currentScrollOffsetHint = 0d,
-        CancellationToken ct = default)
-    {
-        ThrowIfDisposed();
-        if (authorSteamId == 0) return Task.CompletedTask;
-        StopDebounceTimer();
-
-        string label = !string.IsNullOrWhiteSpace(authorName) ? authorName.Trim() : $"Author {authorSteamId}";
-        WorkshopSearchQuery authorQuery;
-        lock (_gate)
-        {
-            UpdateCurrentScrollHintLocked(currentScrollOffsetHint);
-            PushCurrentEntryLocked();
-            _forwardStack.Clear();
-
-            authorQuery = new WorkshopSearchQuery
-            {
-                Mode = WorkshopBrowseMode.AuthorPublished,
-                AuthorSteamId = authorSteamId,
-                Sort = WorkshopBrowseSort.MostRecent,
-                RatingFilter = _activeRatingFilter,
-                Page = 1u
-            };
-            _currentQuery = authorQuery;
-            _currentEntry = new WorkshopBreadcrumbEntry(
-                Mode: WorkshopBrowseMode.AuthorPublished,
-                Label: label,
-                Query: authorQuery,
-                ScrollOffsetHint: 0d,
-                AuthorSteamId: authorSteamId,
-                AuthorName: authorName);
-        }
-
-        return RunQueryCoreAsync(authorQuery, forceRefresh: false, restoreScrollHint: 0d, isNavigationRestore: false, ct);
-    }
-
-    public Task NavigateToCollectionAsync(
-        ulong collectionId,
-        string? collectionTitle = null,
-        double currentScrollOffsetHint = 0d,
-        CancellationToken ct = default)
-    {
-        ThrowIfDisposed();
-        if (collectionId == 0) return Task.CompletedTask;
-        StopDebounceTimer();
-
-        string label = !string.IsNullOrWhiteSpace(collectionTitle) ? collectionTitle.Trim() : $"Collection {collectionId}";
-        WorkshopSearchQuery colQuery;
-        lock (_gate)
-        {
-            UpdateCurrentScrollHintLocked(currentScrollOffsetHint);
-            PushCurrentEntryLocked();
-            _forwardStack.Clear();
-
-            colQuery = new WorkshopSearchQuery
-            {
-                Mode = WorkshopBrowseMode.CollectionChildren,
-                CollectionId = collectionId,
-                RatingFilter = _activeRatingFilter,
-                Page = 1u
-            };
-            _currentQuery = colQuery;
-            _currentEntry = new WorkshopBreadcrumbEntry(
-                Mode: WorkshopBrowseMode.CollectionChildren,
-                Label: label,
-                Query: colQuery,
-                ScrollOffsetHint: 0d,
-                CollectionId: collectionId);
-        }
-
-        return RunQueryCoreAsync(colQuery, forceRefresh: false, restoreScrollHint: 0d, isNavigationRestore: false, ct);
-    }
-
-    public void UpdateCurrentScrollOffsetHint(double scrollOffsetHint)
-    {
-        lock (_gate)
-            UpdateCurrentScrollHintLocked(scrollOffsetHint);
-    }
-
-    public Task GoBackAsync(double currentScrollOffsetHint = 0d, CancellationToken ct = default)
-    {
-        ThrowIfDisposed();
-        StopDebounceTimer();
-
-        WorkshopBreadcrumbEntry target;
-        WorkshopSearchQuery safeQuery;
-        lock (_gate)
-        {
-            if (_backStack.Count == 0) return Task.CompletedTask;
-            UpdateCurrentScrollHintLocked(currentScrollOffsetHint);
-            _forwardStack.Add(_currentEntry);
-            int lastIdx = _backStack.Count - 1;
-            target = _backStack[lastIdx];
-            _backStack.RemoveAt(lastIdx);
-
-            // Never let back navigation silently re-enable a rating bit the user revoked.
-            safeQuery = target.Query with { RatingFilter = _activeRatingFilter };
-            _currentEntry = target with { Query = safeQuery };
-            _currentQuery = safeQuery;
-        }
-
-        return RunQueryCoreAsync(safeQuery, forceRefresh: false, target.ScrollOffsetHint, isNavigationRestore: true, ct);
-    }
-
-    public Task GoForwardAsync(double currentScrollOffsetHint = 0d, CancellationToken ct = default)
-    {
-        ThrowIfDisposed();
-        StopDebounceTimer();
-
-        WorkshopBreadcrumbEntry target;
-        WorkshopSearchQuery safeQuery;
-        lock (_gate)
-        {
-            if (_forwardStack.Count == 0) return Task.CompletedTask;
-            UpdateCurrentScrollHintLocked(currentScrollOffsetHint);
-            _backStack.Add(_currentEntry);
-            int lastIdx = _forwardStack.Count - 1;
-            target = _forwardStack[lastIdx];
-            _forwardStack.RemoveAt(lastIdx);
-
-            safeQuery = target.Query with { RatingFilter = _activeRatingFilter };
-            _currentEntry = target with { Query = safeQuery };
-            _currentQuery = safeQuery;
-        }
-
-        return RunQueryCoreAsync(safeQuery, forceRefresh: false, target.ScrollOffsetHint, isNavigationRestore: true, ct);
-    }
-
-    public Task GoToBreadcrumbAsync(int index, double currentScrollOffsetHint = 0d, CancellationToken ct = default)
-    {
-        ThrowIfDisposed();
-        StopDebounceTimer();
-
-        WorkshopBreadcrumbEntry target;
-        WorkshopSearchQuery safeQuery;
-        lock (_gate)
-        {
-            if (index < 0 || index >= _backStack.Count) return Task.CompletedTask;
-            UpdateCurrentScrollHintLocked(currentScrollOffsetHint);
-            _forwardStack.Clear();
-            target = _backStack[index];
-            _backStack.RemoveRange(index, _backStack.Count - index);
-
-            safeQuery = target.Query with { RatingFilter = _activeRatingFilter };
-            _currentEntry = target with { Query = safeQuery };
-            _currentQuery = safeQuery;
-        }
-
-        return RunQueryCoreAsync(safeQuery, forceRefresh: false, target.ScrollOffsetHint, isNavigationRestore: true, ct);
-    }
-
-    public Task GoToPageAsync(uint page, CancellationToken ct = default)
-    {
-        WorkshopSearchQuery next;
-        lock (_gate)
-        {
-            next = _currentQuery with { Page = Math.Max(1u, page), Cursor = null, RatingFilter = _activeRatingFilter };
-        }
-        return ExecuteQueryAsync(next, pushBreadcrumb: false, forceRefresh: false, ct);
-    }
-
     /// <summary>
-    /// Updates the active rating filter and IMMEDIATELY purges newly disallowed items from
-    /// both rendered results, raw in-memory page data, selected IDs, and LRU cache entries
-    /// without waiting for a network request.
+    /// Updates the active rating filter and IMMEDIATELY purges newly disallowed items, cancels
+    /// in-flight/prefetch requests carrying broader ratings, and evicts disallowed LRU pages.
     /// </summary>
     public IReadOnlyCollection<ulong> SetRatingFilter(WallpaperRatingFilter newFilter)
     {
@@ -849,7 +255,12 @@ internal sealed class WorkshopBrowseController : IDisposable
             bool revokedAny = (previous & ~clamped) != 0;
             if (revokedAny)
             {
-                // Immediately drop disallowed items from memory and selection so no sensitive frame lingers.
+                // Cancel any in-flight main/prefetch fetches that might carry revoked ratings.
+                Interlocked.Increment(ref _requestEpoch);
+                CancelAndDispose(ref _inFlightCts);
+                CancelAndDispose(ref _prefetchCts);
+                _isLoading = false;
+
                 for (int i = _rawItems.Count - 1; i >= 0; i--)
                 {
                     var item = _rawItems[i];
@@ -886,9 +297,7 @@ internal sealed class WorkshopBrowseController : IDisposable
         {
             _locallyInstalledIds.Clear();
             foreach (ulong id in installedIds)
-            {
                 if (id != 0) _locallyInstalledIds.Add(id);
-            }
             RebuildVisibleItemsLocked();
         }
         RaiseStateChanged();
@@ -901,9 +310,7 @@ internal sealed class WorkshopBrowseController : IDisposable
         {
             _steamSubscribedIds.Clear();
             foreach (ulong id in subscribedIds)
-            {
                 if (id != 0) _steamSubscribedIds.Add(id);
-            }
             RebuildVisibleItemsLocked();
         }
         RaiseStateChanged();
@@ -916,9 +323,7 @@ internal sealed class WorkshopBrowseController : IDisposable
         {
             _queueStates.Clear();
             foreach (var (id, proj) in queueStates)
-            {
                 if (id != 0) _queueStates[id] = proj;
-            }
             RebuildVisibleItemsLocked();
         }
         RaiseStateChanged();
@@ -953,11 +358,8 @@ internal sealed class WorkshopBrowseController : IDisposable
         if (workshopId == 0) return;
         lock (_gate)
         {
-            if (!_selectedIds.Remove(workshopId))
-            {
-                if (_visibleItems.Any(v => v.Item.Id == workshopId))
-                    _selectedIds.Add(workshopId);
-            }
+            if (!_selectedIds.Remove(workshopId) && _visibleItems.Any(v => v.Item.Id == workshopId))
+                _selectedIds.Add(workshopId);
             RebuildVisibleItemsLocked();
         }
         RaiseStateChanged();
@@ -992,62 +394,10 @@ internal sealed class WorkshopBrowseController : IDisposable
         RaiseStateChanged();
     }
 
-    /// <summary>
-    /// Silently prefetches the next page into the 24-page LRU cache without disturbing active UI state.
-    /// </summary>
-    public async Task PrefetchNextPageAsync(CancellationToken ct = default)
-    {
-        if (_disposed) return;
-
-        WorkshopSearchQuery nextQuery;
-        lock (_gate)
-        {
-            if (_lastPageMeta is null || !_lastPageMeta.HasNextPage)
-                return;
-            if (_currentQuery.Mode == WorkshopBrowseMode.CollectionChildren && string.IsNullOrEmpty(_lastPageMeta.NextCursor))
-                return;
-
-            nextQuery = !string.IsNullOrEmpty(_lastPageMeta.NextCursor)
-                ? _currentQuery with { Page = _lastPageMeta.Page + 1u, Cursor = _lastPageMeta.NextCursor, RatingFilter = _activeRatingFilter }
-                : _currentQuery with { Page = _lastPageMeta.Page + 1u, Cursor = null, RatingFilter = _activeRatingFilter };
-        }
-
-        if (_pageCache.TryGet(nextQuery, out _))
-            return;
-
-        CancellationTokenSource linkedCts;
-        lock (_gate)
-        {
-            CancelAndDispose(ref _prefetchCts);
-            _prefetchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            linkedCts = _prefetchCts;
-        }
-
-        try
-        {
-            var prefetched = await FetchPageFromGatewayAsync(nextQuery, linkedCts.Token).ConfigureAwait(false);
-            if (_disposed || linkedCts.IsCancellationRequested)
-                return;
-
-            // Only store if the active rating mask still permits the prefetched query's rating.
-            lock (_gate)
-            {
-                if (!_disposed && !linkedCts.IsCancellationRequested && (nextQuery.RatingFilter & ~_activeRatingFilter) == 0)
-                    _pageCache.Put(nextQuery, prefetched);
-            }
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            System.Diagnostics.Debug.WriteLine($"Workshop prefetch skipped: {ex.GetType().Name}: {ex.Message}");
-        }
-    }
-
     public WorkshopItemOwnershipState ResolveOwnershipState(WorkshopBrowseItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        lock (_gate)
-            return ResolveOwnershipLocked(item).State;
+        lock (_gate) return ResolveOwnershipLocked(item).State;
     }
 
     public void Dispose()
@@ -1076,7 +426,6 @@ internal sealed class WorkshopBrowseController : IDisposable
     {
         if (_disposed) return;
 
-        // Instant LRU hit avoids network calls (and survives 429/offline gracefully).
         if (!forceRefresh && _pageCache.TryGet(query, out var cachedPage))
         {
             long cacheEpoch = StartNewEpoch(externalCt, out var cacheCts);
@@ -1086,10 +435,7 @@ internal sealed class WorkshopBrowseController : IDisposable
                 ApplyPageResult(query, cachedPage, fromCache: true, extraPagesFetched: 0, restoreScrollHint, isNavigationRestore, cacheEpoch);
                 return;
             }
-            finally
-            {
-                ReleaseEpochCts(cacheCts);
-            }
+            finally { ReleaseEpochCts(cacheCts); }
         }
 
         long epoch = StartNewEpoch(externalCt, out var requestCts);
@@ -1104,18 +450,15 @@ internal sealed class WorkshopBrowseController : IDisposable
         try
         {
             var page = await FetchPageFromGatewayAsync(query, requestCts.Token).ConfigureAwait(false);
-            if (_disposed || requestCts.IsCancellationRequested || epoch != Volatile.Read(ref _requestEpoch))
+            if (!TryCachePageIfAllowed(query, page, epoch, requestCts.Token))
                 return;
-
-            _pageCache.Put(query, page);
 
             var aggregatedItems = new List<WorkshopBrowseItem>(page.Items);
             var seenIds = new HashSet<ulong>(page.Items.Select(static i => i.Id));
             int extraPagesFetched = 0;
 
             bool shouldBackfill;
-            lock (_gate)
-                shouldBackfill = _autoBackfillEnabled && IsClientFilteringActiveLocked(query);
+            lock (_gate) shouldBackfill = _autoBackfillEnabled && IsClientFilteringActiveLocked(query);
 
             if (shouldBackfill && _options.MaxAutoBackfillPages > 0)
             {
@@ -1134,17 +477,13 @@ internal sealed class WorkshopBrowseController : IDisposable
                     if (!_pageCache.TryGet(nextQuery, out var extraPage))
                     {
                         extraPage = await FetchPageFromGatewayAsync(nextQuery, requestCts.Token).ConfigureAwait(false);
-                        if (_disposed || requestCts.IsCancellationRequested || epoch != Volatile.Read(ref _requestEpoch))
+                        if (!TryCachePageIfAllowed(nextQuery, extraPage, epoch, requestCts.Token))
                             return;
-                        _pageCache.Put(nextQuery, extraPage);
                     }
 
                     extraPagesFetched++;
                     foreach (var extra in extraPage.Items)
-                    {
-                        if (seenIds.Add(extra.Id))
-                            aggregatedItems.Add(extra);
-                    }
+                        if (seenIds.Add(extra.Id)) aggregatedItems.Add(extra);
                     cursorPage = extraPage;
                 }
 
@@ -1166,7 +505,6 @@ internal sealed class WorkshopBrowseController : IDisposable
         }
         catch (OperationCanceledException)
         {
-            // Superseded by a newer query or cancelled externally; leave state untouched if epoch moved on.
             if (epoch == Volatile.Read(ref _requestEpoch) && !_disposed)
             {
                 lock (_gate) _isLoading = false;
@@ -1205,9 +543,19 @@ internal sealed class WorkshopBrowseController : IDisposable
             }
             RaiseStateChanged();
         }
-        finally
+        finally { ReleaseEpochCts(requestCts); }
+    }
+
+    private bool TryCachePageIfAllowed(WorkshopSearchQuery query, WorkshopBrowsePage page, long epoch, CancellationToken ct)
+    {
+        lock (_gate)
         {
-            ReleaseEpochCts(requestCts);
+            if (_disposed || ct.IsCancellationRequested || epoch != Volatile.Read(ref _requestEpoch))
+                return false;
+            if ((query.RatingFilter & ~_activeRatingFilter) != 0)
+                return false;
+            _pageCache.Put(query, page);
+            return true;
         }
     }
 
@@ -1237,11 +585,7 @@ internal sealed class WorkshopBrowseController : IDisposable
             if (_disposed || epoch != Volatile.Read(ref _requestEpoch))
                 return;
 
-            // Defense in depth: filter against the CURRENT active rating mask even if cache/mock returned broader items.
-            var safeItems = page.Items
-                .Where(i => _activeRatingFilter.Allows(i.Item.Rating))
-                .ToList();
-
+            var safeItems = page.Items.Where(i => _activeRatingFilter.Allows(i.Item.Rating)).ToList();
             _currentQuery = query with { RatingFilter = _activeRatingFilter };
             _currentEntry = _currentEntry with
             {
@@ -1269,31 +613,22 @@ internal sealed class WorkshopBrowseController : IDisposable
         {
             int count = 0;
             foreach (var item in items)
-            {
-                if (PassesClientFiltersLocked(item, query))
-                    count++;
-            }
+                if (PassesClientFiltersLocked(item, query)) count++;
             return count;
         }
     }
 
     private bool PassesClientFiltersLocked(WorkshopBrowseItem item, WorkshopSearchQuery query)
     {
-        if (!_activeRatingFilter.Allows(item.Item.Rating))
-            return false;
-
-        if (query.FileSize is { IsRestricted: true } fs && !fs.Matches(item.Item.FileSizeBytes))
-            return false;
+        if (!_activeRatingFilter.Allows(item.Item.Rating)) return false;
+        if (query.FileSize is { IsRestricted: true } fs && !fs.Matches(item.Item.FileSizeBytes)) return false;
 
         if (_hideLocallyInstalled || _hideSteamSubscribed)
         {
             var ownership = ResolveOwnershipLocked(item).State;
-            if (_hideLocallyInstalled && ownership == WorkshopItemOwnershipState.InstalledLocally)
-                return false;
-            if (_hideSteamSubscribed && ownership is WorkshopItemOwnershipState.SubscribedPending or WorkshopItemOwnershipState.InstalledLocally)
-                return false;
+            if (_hideLocallyInstalled && ownership == WorkshopItemOwnershipState.InstalledLocally) return false;
+            if (_hideSteamSubscribed && ownership is WorkshopItemOwnershipState.SubscribedPending or WorkshopItemOwnershipState.InstalledLocally) return false;
         }
-
         return true;
     }
 
@@ -1340,22 +675,15 @@ internal sealed class WorkshopBrowseController : IDisposable
     private WorkshopQueueItemProjection ResolveOwnershipLocked(WorkshopBrowseItem item)
     {
         ulong id = item.Id;
-        if (_queueStates.TryGetValue(id, out var queued))
-            return queued;
-
+        if (_queueStates.TryGetValue(id, out var queued)) return queued;
         if (_locallyInstalledIds.Contains(id) || _gateway.IsLocallyInstalled(id))
             return new(WorkshopItemOwnershipState.InstalledLocally);
-
         if (_steamSubscribedIds.Contains(id) || item.Item.IsSubscribedOnSteam || item.Item.IsInstalledOnSteam)
             return new(WorkshopItemOwnershipState.SubscribedPending);
-
         return new(WorkshopItemOwnershipState.NotSubscribed);
     }
 
-    private void PushCurrentEntryLocked()
-    {
-        _backStack.Add(_currentEntry);
-    }
+    private void PushCurrentEntryLocked() => _backStack.Add(_currentEntry);
 
     private void UpdateCurrentScrollHintLocked(double offset)
     {
@@ -1369,8 +697,6 @@ internal sealed class WorkshopBrowseController : IDisposable
         uint totalMatching = _lastPageMeta?.TotalMatching ?? 0u;
         uint page = _lastPageMeta?.Page ?? _currentQuery.NormalizedPage;
         uint totalPages = _lastPageMeta?.TotalPages ?? WorkshopPagination.ComputeTotalPages(totalMatching, pageSize);
-        bool hasNext = _lastPageMeta?.HasNextPage ?? false;
-        bool hasPrev = page > 1u;
         bool clientFiltered = IsClientFilteringActiveLocked(_currentQuery) || (_lastPageMeta?.IsClientFiltered == true);
 
         var breadcrumbs = new List<WorkshopBreadcrumbEntry>(_backStack.Count + 1);
@@ -1386,8 +712,8 @@ internal sealed class WorkshopBrowseController : IDisposable
             Page: page,
             PageSize: pageSize,
             TotalPages: totalPages,
-            HasPreviousPage: hasPrev,
-            HasNextPage: hasNext,
+            HasPreviousPage: page > 1u,
+            HasNextPage: _lastPageMeta?.HasNextPage ?? false,
             NextCursor: _lastPageMeta?.NextCursor,
             BackendSource: _lastPageMeta?.BackendSource ?? WorkshopSearchBackend.Unknown,
             DowngradeNotice: _lastPageMeta?.DowngradeNotice,
@@ -1422,13 +748,15 @@ internal sealed class WorkshopBrowseController : IDisposable
         }
     }
 
-    private void CancelActiveRequest()
+    private bool CancelActiveRequest()
     {
         lock (_gate)
         {
+            bool wasLoading = _isLoading;
             Interlocked.Increment(ref _requestEpoch);
             CancelAndDispose(ref _inFlightCts);
             _isLoading = false;
+            return wasLoading;
         }
     }
 
@@ -1464,8 +792,7 @@ internal sealed class WorkshopBrowseController : IDisposable
             _pendingDebouncedText = null;
         }
 
-        if (text is null) return;
-        _ = ExecuteDebouncedTextAsync(text);
+        if (text is not null) _ = ExecuteDebouncedTextAsync(text);
     }
 
     private async Task ExecuteDebouncedTextAsync(string rawText)
@@ -1473,33 +800,17 @@ internal sealed class WorkshopBrowseController : IDisposable
         try
         {
             var analysis = WorkshopInputParser.Analyze(rawText);
-            lock (_gate)
-                _lastPasteAnalysis = analysis;
+            lock (_gate) _lastPasteAnalysis = analysis;
 
-            WorkshopSearchQuery next;
-            if (analysis.Kind == WorkshopPasteKind.KeywordSearch)
+            if (analysis.Kind is WorkshopPasteKind.KeywordSearch or WorkshopPasteKind.Empty)
             {
+                WorkshopSearchQuery next;
                 lock (_gate)
                 {
                     next = _currentQuery with
                     {
-                        SearchText = analysis.NormalizedSearchText,
-                        ExcludedTerms = analysis.ExcludedTerms,
-                        Page = 1u,
-                        Cursor = null,
-                        RatingFilter = _activeRatingFilter
-                    };
-                }
-                await RunQueryCoreAsync(next, forceRefresh: false, restoreScrollHint: 0d, isNavigationRestore: false, CancellationToken.None).ConfigureAwait(false);
-            }
-            else if (analysis.Kind == WorkshopPasteKind.Empty)
-            {
-                lock (_gate)
-                {
-                    next = _currentQuery with
-                    {
-                        SearchText = "",
-                        ExcludedTerms = [],
+                        SearchText = analysis.Kind == WorkshopPasteKind.Empty ? "" : analysis.NormalizedSearchText,
+                        ExcludedTerms = analysis.Kind == WorkshopPasteKind.Empty ? [] : analysis.ExcludedTerms,
                         Page = 1u,
                         Cursor = null,
                         RatingFilter = _activeRatingFilter
@@ -1519,13 +830,10 @@ internal sealed class WorkshopBrowseController : IDisposable
         }
     }
 
-    private static bool IsRateLimitException(Exception ex)
-    {
-        if (ex is HttpRequestException httpEx && httpEx.StatusCode == HttpStatusCode.TooManyRequests)
-            return true;
-        return ex.Message.Contains("429", StringComparison.Ordinal)
-            || ex.Message.Contains("Too Many Requests", StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool IsRateLimitException(Exception ex) =>
+        (ex is HttpRequestException httpEx && httpEx.StatusCode == HttpStatusCode.TooManyRequests)
+        || ex.Message.Contains("429", StringComparison.Ordinal)
+        || ex.Message.Contains("Too Many Requests", StringComparison.OrdinalIgnoreCase);
 
     private static void CancelAndDispose(ref CancellationTokenSource? cts)
     {
@@ -1540,10 +848,8 @@ internal sealed class WorkshopBrowseController : IDisposable
 
     private void RaiseStateChanged()
     {
-        if (_disposed) return;
-        StateChanged?.Invoke(GetSnapshot());
+        if (!_disposed) StateChanged?.Invoke(GetSnapshot());
     }
 
-    private void ThrowIfDisposed() =>
-        ObjectDisposedException.ThrowIf(_disposed, this);
+    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
 }

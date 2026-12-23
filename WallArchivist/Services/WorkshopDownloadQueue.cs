@@ -686,8 +686,13 @@ internal sealed class WorkshopDownloadQueue : IDisposable
 
     private void ApplySubscribeChunkResult(ulong[] chunkIds, WorkshopSubscribeResult result)
     {
+        bool expandedAny = _expandCollections && result.ExpandedCollections > 0;
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+
         lock (_gate)
         {
+            var chunkSet = chunkIds.ToHashSet();
+
             foreach (ulong id in chunkIds)
             {
                 if (!_byId.TryGetValue(id, out var item)) continue;
@@ -709,13 +714,60 @@ internal sealed class WorkshopDownloadQueue : IDisposable
                 {
                     item.Status = WorkshopQueueItemStatus.Queued;
                 }
+                else if (expandedAny)
+                {
+                    // Expanded collection container IDs are replaced by their child item IDs in result sets.
+                    item.Status = WorkshopQueueItemStatus.Completed;
+                    item.ProgressPercent = 100d;
+                    item.FailureReason = null;
+                }
                 else
                 {
                     item.Status = WorkshopQueueItemStatus.Failed;
                     item.FailureReason = "Subscription status was not returned.";
                 }
             }
+
+            if (expandedAny)
+            {
+                foreach (ulong childId in result.Succeeded.Concat(result.AlreadySubscribed).Concat(result.DownloadTriggered))
+                {
+                    if (childId == 0 || chunkSet.Contains(childId)) continue;
+                    TrackExpandedChildLocked(childId, WorkshopQueueItemStatus.Downloading, null, now);
+                }
+                foreach (ulong childId in result.Unconfirmed)
+                {
+                    if (childId == 0 || chunkSet.Contains(childId)) continue;
+                    TrackExpandedChildLocked(childId, WorkshopQueueItemStatus.Failed, "Steam did not confirm subscription.", now);
+                }
+            }
         }
+    }
+
+    private void TrackExpandedChildLocked(ulong childId, WorkshopQueueItemStatus status, string? failureReason, DateTimeOffset now)
+    {
+        if (_byId.TryGetValue(childId, out var existing))
+        {
+            if (existing.RemovalRequested || existing.Status == WorkshopQueueItemStatus.Completed)
+                return;
+            existing.Status = status;
+            existing.FailureReason = failureReason;
+            return;
+        }
+
+        var child = new MutableQueueItem
+        {
+            WorkshopId = childId,
+            Title = childId.ToString(),
+            EstimatedBytes = 0,
+            AlreadySubscribed = false,
+            AutoSetDesktop = false,
+            Status = status,
+            FailureReason = failureReason,
+            EnqueuedUtc = now
+        };
+        _items.Add(child);
+        _byId[childId] = child;
     }
 
     private void RevertSubmittingOnCancel(ulong[] chunkIds)
