@@ -185,6 +185,9 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private CancellationTokenSource _previewCts = new();
     private readonly DispatcherTimer _downloadPollTimer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
     private bool _pollingDownloads;
+    private int _consecutiveDownloadPollFailures;
+    private ulong _downloadLastBytesDown;
+    private DateTimeOffset _downloadLastProgressUtc = DateTimeOffset.UtcNow;
     private Grid? _dialogRootGrid;
     private FrameworkElement? _modeTabsHost;
     private InteractiveTourController? _tourController;
@@ -1378,6 +1381,9 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
         if (!_dialogClosed && !ct.IsCancellationRequested && _trackedDownloads.Count > _completedDownloads.Count && !_downloadPollTimer.IsEnabled)
         {
+            _consecutiveDownloadPollFailures = 0;
+            _downloadLastBytesDown = 0;
+            _downloadLastProgressUtc = DateTimeOffset.UtcNow;
             _downloadPollTimer.Start();
             await PollActiveDownloadsAsync();
         }
@@ -1417,6 +1423,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         try
         {
             var statuses = await WorkshopSubscriptions.GetDownloadStatusesAsync(_engineExecutable, pending, pollCt);
+            _consecutiveDownloadPollFailures = 0;
             if (_dialogClosed || pollCt.IsCancellationRequested)
             {
                 _downloadPollTimer.Stop();
@@ -1443,6 +1450,12 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             }
             if (_isScreenshotMode)
                 RefreshScreenshotCandidateStates();
+
+            if (newlyFinished.Count > 0 || activeBytesDown > _downloadLastBytesDown)
+            {
+                _downloadLastBytesDown = activeBytesDown;
+                _downloadLastProgressUtc = DateTimeOffset.UtcNow;
+            }
 
             if (newlyFinished.Count > 0)
             {
@@ -1499,6 +1512,11 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                 string totalText = WallpaperDiskSize.FormatCompact((long)Math.Min(activeBytesTotal, long.MaxValue));
                 ShowStatus(UiText.Format($"Steam 正在下载：已完成 {doneCount:N0} / {allCount:N0} 项（当前 {downText} / {totalText}）"));
             }
+            else if ((DateTimeOffset.UtcNow - _downloadLastProgressUtc) >= TimeSpan.FromSeconds(45))
+            {
+                var stalledDiag = WorkshopDiagnostics.SteamDownloadStalled(allCount - doneCount);
+                ShowStatus(stalledDiag.FormatCompactLine());
+            }
             else
             {
                 ShowStatus(UiText.Format($"Steam 正在队列下载：已完成 {doneCount:N0} / {allCount:N0} 项…"));
@@ -1510,7 +1528,19 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"Download poll error: {ex.Message}");
+            _consecutiveDownloadPollFailures++;
+            var diag = WorkshopDiagnostics.Classify(ex);
+            bool fatal = diag.Code is WorkshopErrorCodes.SteamNotRunning
+                or WorkshopErrorCodes.SteamNotLoggedIn
+                or WorkshopErrorCodes.WeNotInstalled
+                or WorkshopErrorCodes.DiskFull;
+            if (fatal || _consecutiveDownloadPollFailures >= 3)
+            {
+                _downloadPollTimer.Stop();
+                if (!_dialogClosed)
+                    ShowStatus(diag.FormatCompactLine());
+            }
+            System.Diagnostics.Debug.WriteLine($"Download poll error ({diag.Code}): {ex.Message}");
         }
         finally
         {
@@ -2079,7 +2109,6 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         return value.ToString("N0", CultureInfo.InvariantCulture);
     }
 
-    private static string FormatSteamError(Exception error) => error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException
-        ? UiText.Get("无法加载 Wallpaper Engine 的 Steam 接口。请在 Steam 中验证 Wallpaper Engine 文件。")
-        : error.Message;
+    private static string FormatSteamError(Exception error) =>
+        WorkshopDiagnostics.Classify(error).FormatCompactLine();
 }

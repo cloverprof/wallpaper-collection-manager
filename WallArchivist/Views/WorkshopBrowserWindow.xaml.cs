@@ -53,6 +53,9 @@ internal sealed class WorkshopBrowserWindowOptions
     public Action<string, string>? ShowToast { get; init; }
     public Func<bool>? IsLowMemoryMode { get; init; }
     public Func<string?>? GetDownloadDriveRoot { get; init; }
+    public Action? LaunchSteam { get; init; }
+    public Action? LaunchWallpaperEngine { get; init; }
+    public Func<WorkshopSearchQuery, CancellationToken, Task<WorkshopBrowsePage>>? RetryWebOnlyAsync { get; init; }
     public Func<Task>? OpenScreenshotModeFallbackAsync { get; init; }
     public Func<Task>? OpenSharePackImportAsync { get; init; }
     public WorkshopFilterPresetsStore? PresetsStore { get; init; }
@@ -361,6 +364,7 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         EmptyResetFiltersButton.Content = UiText.Get("重置筛选");
         EmptyOpenBrowserButton.Content = UiText.Get("在浏览器打开");
+        ApplyDiagnosticLocalizedText();
 
         NameAction(PrevPageButton, UiText.Get("上一页"));
         NameAction(NextPageButton, UiText.Get("下一页"));
@@ -520,6 +524,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             DowngradeNoticeBadge.Background = _warnAmberBgBrush;
             DowngradeNoticeBadge.BorderBrush = _borderHairlineBrush;
             DowngradeNoticeText.Foreground = _warnAmberBrush;
+            ApplyDiagnosticThemeResources();
             PasteHintBanner.Background = _infoBlueBgBrush;
             PasteHintBanner.BorderBrush = _borderHairlineBrush;
             PasteHintText.Foreground = _textPrimaryBrush;
@@ -956,6 +961,7 @@ public sealed partial class WorkshopBrowserWindow : Window
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        StopRateLimitCountdown();
         CancelDebouncedSearch();
         CancelActiveSearch();
         StopQueuePolling();

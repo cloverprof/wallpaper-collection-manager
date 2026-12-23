@@ -17,6 +17,10 @@ public sealed partial class WorkshopBrowserWindow
     private TextBlock? _detailTitleText;
     private Button? _detailAuthorButton;
     private Grid? _detailStatsHost;
+    private Border? _detailErrorBadge;
+    private TextBlock? _detailErrorCodeText;
+    private Button? _detailRetryBtn;
+    private ulong _detailLastFailedId;
     private ScrollViewer? _detailScroller;
     private Border? _detailFrost;
     private readonly Dictionary<string, Button> _detailTagButtons = new(StringComparer.OrdinalIgnoreCase);
@@ -136,6 +140,39 @@ public sealed partial class WorkshopBrowserWindow
 
         _detailStatsHost = TwoColumns();
 
+        _detailErrorCodeText = new TextBlock
+        {
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _warnAmberBrush
+        };
+        _detailErrorBadge = new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(7, 2, 7, 2),
+            BorderThickness = new Thickness(1),
+            BorderBrush = _borderHairlineBrush,
+            Background = _warnAmberBgBrush,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Visibility = Visibility.Collapsed,
+            Child = _detailErrorCodeText
+        };
+        _detailRetryBtn = new Button
+        {
+            Height = 28,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(6),
+            Content = UiText.Get("重试"),
+            Visibility = Visibility.Collapsed,
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        _detailRetryBtn.Click += (_, _) =>
+        {
+            if (_detailLastFailedId != 0)
+                _ = OpenDetailByIdAsync(_detailLastFailedId);
+        };
+
         _detailDescText = new TextBlock
         {
             FontSize = 13,
@@ -184,7 +221,9 @@ public sealed partial class WorkshopBrowserWindow
                 _detailTitleText,
                 _detailAuthorButton,
                 _detailStatsHost,
+                _detailErrorBadge,
                 _detailDescText,
+                _detailRetryBtn,
                 _detailChildrenSection,
                 new StackPanel
                 {
@@ -303,12 +342,16 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (_isClosed || workshopId == 0) return;
         _activeDetailItem = null;
+        _detailLastFailedId = workshopId;
         ClearDetailContent();
+        if (_detailTitleText is not null) _detailTitleText.Text = UiText.Get("正在加载详情…");
         ReleaseDetailHeroResources();
         ShowDetailDrawerShell();
         CancelDetailLoad();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         _detailCts = cts;
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
         try
         {
             var detail = await _options.Gateway.GetItemDetailAsync(
@@ -316,13 +359,14 @@ public sealed partial class WorkshopBrowserWindow
                 includeAdditionalPreviews: true,
                 includeLongDescription: true,
                 includeChildren: true,
-                cts.Token);
+                timeoutCts.Token);
             if (_isClosed || !Root.IsLoaded || cts.IsCancellationRequested) return;
             if (detail is null || detail.Id != workshopId)
             {
-                if (_detailTitleText is not null) _detailTitleText.Text = UiText.Get("加载工坊内容失败");
+                ShowDetailError(WorkshopDiagnostics.NotFound(1), workshopId);
                 return;
             }
+            HideDetailError();
             ReconcileRating(detail);
             if (!_ratingFilter.Allows(detail.Item.Rating))
             {
@@ -339,9 +383,28 @@ public sealed partial class WorkshopBrowserWindow
         catch (OperationCanceledException) when (cts.IsCancellationRequested || _isClosed) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed && Root.IsLoaded && !cts.IsCancellationRequested && _detailDescText is not null)
-                _detailDescText.Text = FormatFriendlyError(ex);
+            if (!_isClosed && Root.IsLoaded && !cts.IsCancellationRequested)
+            {
+                bool userCanceled = cts.IsCancellationRequested && !timeoutCts.IsCancellationRequested;
+                ShowDetailError(WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey, isUserCanceled: userCanceled), workshopId);
+            }
         }
+    }
+
+    private void ShowDetailError(WorkshopDiagnostic diag, ulong workshopId)
+    {
+        _detailLastFailedId = workshopId;
+        if (_detailTitleText is not null) _detailTitleText.Text = diag.Title;
+        if (_detailErrorCodeText is not null) _detailErrorCodeText.Text = diag.CodeChipText;
+        if (_detailErrorBadge is not null) _detailErrorBadge.Visibility = Visibility.Visible;
+        if (_detailDescText is not null) _detailDescText.Text = diag.Message;
+        if (_detailRetryBtn is not null) _detailRetryBtn.Visibility = Visibility.Visible;
+    }
+
+    private void HideDetailError()
+    {
+        if (_detailErrorBadge is not null) _detailErrorBadge.Visibility = Visibility.Collapsed;
+        if (_detailRetryBtn is not null) _detailRetryBtn.Visibility = Visibility.Collapsed;
     }
 
     private async Task OpenDetailAsync(WorkshopBrowseItem browseItem)
@@ -421,6 +484,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void BindDetail(WorkshopBrowseItem detail)
     {
+        HideDetailError();
         var item = detail.Item;
         if (_detailTitleText is not null)
             _detailTitleText.Text = string.IsNullOrWhiteSpace(item.Title) ? $"#{item.Id}" : item.Title;
@@ -553,6 +617,7 @@ public sealed partial class WorkshopBrowserWindow
     private void ClearDetailContent()
     {
         if (_detailTitleText is not null) _detailTitleText.Text = UiText.Get("壁纸详情");
+        HideDetailError();
         if (_detailDescText is not null) _detailDescText.Text = "";
         if (_detailAuthorButton is not null) _detailAuthorButton.Visibility = Visibility.Collapsed;
         if (_detailChildrenSection is not null) _detailChildrenSection.Visibility = Visibility.Collapsed;

@@ -275,7 +275,7 @@ internal static partial class WorkshopSubscriptions
             }
 
             if (handle is 0 or ulong.MaxValue)
-                throw new InvalidOperationException(UiText.Get("Steam 无法创建创意工坊搜索请求。"));
+                throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed("CreateQueryAllUGCRequestPage"));
 
             var setSearch = Export<ApiSetQueryText>("SteamAPI_ISteamUGC_SetSearchText");
             var setTrendDays = Export<ApiSetTrendDays>("SteamAPI_ISteamUGC_SetRankedByTrendDays");

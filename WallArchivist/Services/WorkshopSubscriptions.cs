@@ -149,7 +149,7 @@ internal static partial class WorkshopSubscriptions
         foreach (var chunk in requested.Where(subscribed.Contains).Chunk(8))
         {
             if (cancellation.IsCancellationRequested) break;
-            steam.Unsubscribe(chunk, succeeded, unconfirmed);
+            steam.Unsubscribe(chunk, succeeded, unconfirmed, cancellation);
             notAttempted.ExceptWith(chunk);
             progress?.Report(requested.Length - notAttempted.Count);
             // Stop sending new requests if a whole batch received no successful Steam acknowledgement.
@@ -183,17 +183,24 @@ internal static partial class WorkshopSubscriptions
 
         public SteamWorkshopClient(string? executable)
         {
-            if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable))
-                throw new InvalidOperationException(UiText.Get("未找到 Wallpaper Engine 安装目录。"));
+            if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable) || !File.Exists(executable))
+                throw new WorkshopDiagnosticException(WorkshopDiagnostics.WeNotInstalled());
             string libraryName = RuntimeInformation.ProcessArchitecture switch
             {
                 Architecture.X64 => "steam_api64.dll",
                 Architecture.X86 => "steam_api.dll",
-                _ => throw new InvalidOperationException(UiText.Get("当前应用架构无法连接 Wallpaper Engine 的 Steam 接口。"))
+                _ => throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed("UnsupportedArchitecture"))
             };
             string libraryPath = Path.Combine(Path.GetDirectoryName(executable)!, "bin", libraryName);
-            _library = NativeLibrary.Load(libraryPath, typeof(WorkshopSubscriptions).Assembly,
-                DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32);
+            try
+            {
+                _library = NativeLibrary.Load(libraryPath, typeof(WorkshopSubscriptions).Assembly,
+                    DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32);
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or IOException or UnauthorizedAccessException)
+            {
+                throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed(ex.GetType().Name), ex);
+            }
             bool initialized = false;
             try
             {
@@ -212,7 +219,19 @@ internal static partial class WorkshopSubscriptions
                     ? Marshal.GetDelegateForFunctionPointer<ApiInterface>(ugcExport)()
                     : Export<ApiInterface>("SteamAPI_SteamUGC_v021")();
                 if (_utils == 0 || _ugc == 0 || getAppId(_utils) != AppId)
-                    throw new InvalidOperationException(UiText.Get("Steam 当前连接的应用不是 Wallpaper Engine。"));
+                    throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed("WrongAppIdOrNullInterface"));
+            }
+            catch (WorkshopDiagnosticException)
+            {
+                if (initialized) _shutdown!();
+                NativeLibrary.Free(_library);
+                throw;
+            }
+            catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException or BadImageFormatException)
+            {
+                if (initialized) _shutdown!();
+                NativeLibrary.Free(_library);
+                throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed(ex.GetType().Name), ex);
             }
             catch
             {
@@ -232,11 +251,16 @@ internal static partial class WorkshopSubscriptions
             nint error = Marshal.AllocHGlobal(1024);
             try
             {
+                Marshal.WriteByte(error, 0, 0);
                 Environment.SetEnvironmentVariable(appIdVariable, id);
                 Environment.SetEnvironmentVariable(gameIdVariable, id);
                 int status = Export<ApiInit>("SteamAPI_InitFlat")(error);
                 if (status != 0)
-                    throw new InvalidOperationException(UiText.Get("无法连接 Steam。请确认 Steam 已登录，且当前账号拥有 Wallpaper Engine。"));
+                {
+                    string nativeError = ReadUtf8Z(error, 1024);
+                    var diag = WorkshopDiagnostics.TryClassifySteamInitError(IsSteamClientRunning(), nativeError);
+                    throw new WorkshopDiagnosticException(diag);
+                }
             }
             finally
             {
@@ -255,9 +279,9 @@ internal static partial class WorkshopSubscriptions
             return items.Take((int)Math.Min(count, (uint)items.Length)).Where(id => id != 0).ToHashSet();
         }
 
-        public void Unsubscribe(ulong[] ids, HashSet<ulong> succeeded, HashSet<ulong> unconfirmed)
+        public void Unsubscribe(ulong[] ids, HashSet<ulong> succeeded, HashSet<ulong> unconfirmed, CancellationToken cancellation = default)
         {
-            RunItemCalls(ids, id => _unsubscribe(_ugc, id), ConfirmUnsubscribe, succeeded, unconfirmed);
+            RunItemCalls(ids, id => _unsubscribe(_ugc, id), ConfirmUnsubscribe, succeeded, unconfirmed, cancellation);
         }
 
         private bool ConfirmUnsubscribe(ulong id, ulong call) =>
@@ -265,7 +289,7 @@ internal static partial class WorkshopSubscriptions
                 UnsubscribeCallbackId, out bool failed) && !failed && result.PublishedFileId == id && result.Result == ResultOk;
 
         private void RunItemCalls(ulong[] ids, Func<ulong, ulong> send, Func<ulong, ulong, bool> confirm,
-            HashSet<ulong> succeeded, HashSet<ulong> unconfirmed)
+            HashSet<ulong> succeeded, HashSet<ulong> unconfirmed, CancellationToken cancellation = default)
         {
             var pending = ids.ToDictionary(id => id, send);
             foreach (ulong id in ids.Where(id => pending[id] == 0))
@@ -274,7 +298,7 @@ internal static partial class WorkshopSubscriptions
                 unconfirmed.Add(id);
             }
             var deadline = Stopwatch.StartNew();
-            while (pending.Count > 0 && deadline.Elapsed < TimeSpan.FromSeconds(10))
+            while (pending.Count > 0 && deadline.Elapsed < TimeSpan.FromSeconds(10) && !cancellation.IsCancellationRequested)
             {
                 _pump();
                 foreach (var (id, call) in pending.ToArray())

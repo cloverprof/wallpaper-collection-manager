@@ -244,7 +244,7 @@ internal static partial class WorkshopSubscriptions
             nint user = getUser();
             ulong steamId = user == 0 ? 0 : Export<ApiSteamId>("SteamAPI_ISteamUser_GetSteamID")(user);
             uint accountId = unchecked((uint)steamId);
-            if (accountId == 0) throw new InvalidOperationException("请先登录 Steam。");
+            if (accountId == 0) throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamNotLoggedIn());
 
             var create = Export<ApiCreateSubscriptionQuery>("SteamAPI_ISteamUGC_CreateQueryUserUGCRequest");
             var send = Export<ApiSendSubscriptionQuery>("SteamAPI_ISteamUGC_SendQueryUGCRequest");
@@ -268,10 +268,10 @@ internal static partial class WorkshopSubscriptions
                         cancellation.ThrowIfCancellationRequested();
                         ulong query = create(_ugc, accountId, list, AllWorkshopTypes, order, AppId, AppId, page);
                         if (query is 0 or ulong.MaxValue)
-                            throw new InvalidOperationException($"Steam 无法创建{description}查询。");
+                            throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed($"CreateQueryUserUGCRequest:{description}"));
                         ulong call = send(_ugc, query);
                         pending.Add(query, call);
-                        if (call == 0) throw new InvalidOperationException($"Steam 无法提交{description}查询。");
+                        if (call == 0) throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed($"SendQueryUserUGCRequest:{description}"));
                     }
 
                     var elapsed = Stopwatch.StartNew();
@@ -286,7 +286,7 @@ internal static partial class WorkshopSubscriptions
                                     Marshal.SizeOf<SubscriptionQueryCompleted>(), QueryCompletedCallbackId, out failed)
                                 || failed || completed.Query != query || completed.Result != ResultOk
                                 || completed.Count > ResultsPerPage)
-                                throw new InvalidOperationException($"Steam 未返回有效的{description}查询结果。");
+                                throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed(failed ? $"QueryUserUGCResult:{description}:APICallFailed" : $"QueryUserUGCResult:{description}"));
 
                             matchingItems = completed.Total;
                             for (uint index = 0; index < completed.Count; index++)
@@ -300,7 +300,7 @@ internal static partial class WorkshopSubscriptions
                         }
                         if (pending.Count > 0) Thread.Sleep(40);
                     }
-                    if (pending.Count > 0) throw new TimeoutException($"Steam 查询{description}超时。");
+                    if (pending.Count > 0) throw new TimeoutException(UiText.Format($"Steam 查询{description}超时。"));
                     return matchingItems;
                 }
                 finally

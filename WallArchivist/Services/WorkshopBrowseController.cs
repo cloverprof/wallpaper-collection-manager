@@ -91,7 +91,8 @@ internal sealed record WorkshopBrowseSnapshot(
     double ScrollOffsetHint,
     WorkshopPasteAnalysis? LastPasteAnalysis,
     bool HideLocallyInstalled,
-    bool HideSteamSubscribed);
+    bool HideSteamSubscribed,
+    WorkshopDiagnostic? LastDiagnostic = null);
 
 /// <summary>
 /// Pure-.NET Workshop browse controller (zero WinUI dependency, fully testable offline via
@@ -129,6 +130,7 @@ internal sealed partial class WorkshopBrowseController : IDisposable
     private bool _hideSteamSubscribed;
     private bool _autoBackfillEnabled;
     private string? _errorMessage;
+    private WorkshopDiagnostic? _lastDiagnostic;
     private string? _clientFilterNotice;
     private WorkshopPasteAnalysis? _lastPasteAnalysis;
 
@@ -443,6 +445,7 @@ internal sealed partial class WorkshopBrowseController : IDisposable
         {
             _isLoading = true;
             _errorMessage = null;
+            _lastDiagnostic = null;
             _isRateLimited = false;
         }
         RaiseStateChanged();
@@ -516,7 +519,8 @@ internal sealed partial class WorkshopBrowseController : IDisposable
             if (_disposed || epoch != Volatile.Read(ref _requestEpoch))
                 return;
 
-            bool isRateLimit = IsRateLimitException(ex);
+            var diag = WorkshopDiagnostics.Classify(ex, hasUserApiKey: query.ApiKeyOptions is { IsEnabled: true });
+            bool isRateLimit = diag.Code == WorkshopErrorCodes.WorkshopRateLimited || IsRateLimitException(ex);
             if (_pageCache.TryGet(query, out var stalePage, allowExpired: true))
             {
                 string fallbackNotice = isRateLimit
@@ -537,9 +541,8 @@ internal sealed partial class WorkshopBrowseController : IDisposable
             {
                 _isLoading = false;
                 _isRateLimited = isRateLimit;
-                _errorMessage = isRateLimit
-                    ? "Steam Workshop rate limited the request (HTTP 429). Wait briefly or switch backend."
-                    : ex.Message;
+                _lastDiagnostic = diag;
+                _errorMessage = diag.FormatCompactLine();
             }
             RaiseStateChanged();
         }
@@ -600,6 +603,7 @@ internal sealed partial class WorkshopBrowseController : IDisposable
             _isFromCache = fromCache;
             _isRateLimited = isRateLimited;
             _errorMessage = null;
+            _lastDiagnostic = null;
             _selectedIds.Clear();
 
             RebuildVisibleItemsLocked();
@@ -733,7 +737,8 @@ internal sealed partial class WorkshopBrowseController : IDisposable
             ScrollOffsetHint: _currentEntry.ScrollOffsetHint,
             LastPasteAnalysis: _lastPasteAnalysis,
             HideLocallyInstalled: _hideLocallyInstalled,
-            HideSteamSubscribed: _hideSteamSubscribed);
+            HideSteamSubscribed: _hideSteamSubscribed,
+            LastDiagnostic: _lastDiagnostic);
     }
 
     private long StartNewEpoch(CancellationToken externalCt, out CancellationTokenSource cts)

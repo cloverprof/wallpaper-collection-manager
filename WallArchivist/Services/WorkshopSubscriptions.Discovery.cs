@@ -374,6 +374,23 @@ internal static partial class WorkshopSubscriptions
     internal static bool IsHttpRateLimited =>
         Volatile.Read(ref _httpBrowseRateLimitedUntilTickMs) > CurrentTickMs();
 
+    internal static int HttpRateLimitRemainingSeconds
+    {
+        get
+        {
+            long remainingMs = Volatile.Read(ref _httpBrowseRateLimitedUntilTickMs) - CurrentTickMs();
+            return remainingMs <= 0 ? 0 : (int)Math.Ceiling(remainingMs / 1000.0);
+        }
+    }
+
+    internal static void ResetHttpBrowseCircuitForRetry()
+    {
+        // Always honor active HTTP 429 Retry-After backoff; only clear non-429 failure circuits on explicit user retry.
+        if (IsHttpRateLimited) return;
+        Interlocked.Exchange(ref _httpBrowseCircuitOpenUntilTickMs, 0);
+        Interlocked.Exchange(ref _httpBrowseConsecutiveFailures, 0);
+    }
+
     internal static long HttpBrowseCircuitRemainingMs =>
         Math.Max(0L, Volatile.Read(ref _httpBrowseCircuitOpenUntilTickMs) - CurrentTickMs());
 
@@ -530,8 +547,9 @@ internal static partial class WorkshopSubscriptions
             if (resp.IsSuccessStatusCode || (int)resp.StatusCode < 500)
                 return resp;
             int code = (int)resp.StatusCode;
+            var status = resp.StatusCode;
             resp.Dispose();
-            throw new HttpRequestException($"Steam HTTP returned {code}");
+            throw new HttpRequestException($"Steam HTTP returned {code}.", null, status);
         }
 
         bool canFallback = ShouldAttemptDirectFallback(targetUri);
@@ -563,8 +581,9 @@ internal static partial class WorkshopSubscriptions
                     return resp;
                 }
                 int code = (int)resp.StatusCode;
+                var status = resp.StatusCode;
                 resp.Dispose();
-                lastError = new HttpRequestException($"Steam HTTP returned {code}");
+                lastError = new HttpRequestException($"Steam HTTP returned {code}.", null, status);
             }
             catch (WorkshopHttpRateLimitException)
             {
@@ -907,7 +926,7 @@ internal static partial class WorkshopSubscriptions
             throw new WorkshopHttpChallengeException();
         }
         if (!parsed.IsRecognizedSteamPage)
-            throw new HttpRequestException("Unrecognized Steam Workshop browse HTML response.");
+            throw new WorkshopHttpParseException("Unrecognized Steam Workshop browse HTML response.");
 
         RecordHttpBrowseSuccess();
 
@@ -989,7 +1008,7 @@ internal static partial class WorkshopSubscriptions
             throw new WorkshopHttpChallengeException();
         }
         if (!parsed.IsRecognizedSteamPage)
-            throw new HttpRequestException("Unrecognized Steam Workshop browse HTML response.");
+            throw new WorkshopHttpParseException("Unrecognized Steam Workshop browse HTML response.");
 
         RecordHttpBrowseSuccess();
 
@@ -1163,7 +1182,7 @@ internal static partial class WorkshopSubscriptions
                 if (parsed.IsChallengePage)
                     throw new WorkshopHttpChallengeException();
                 if (!parsed.IsRecognizedSteamPage)
-                    throw new HttpRequestException("Unrecognized Steam Workshop browse HTML response.");
+                    throw new WorkshopHttpParseException("Unrecognized Steam Workshop browse HTML response.");
 
                 RecordHttpBrowseSuccess();
                 browseByQuery[term] = parsed;
@@ -1191,7 +1210,7 @@ internal static partial class WorkshopSubscriptions
                     catch (ObjectDisposedException) { }
                 }
             }
-            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+            catch (Exception ex) when (ex is HttpRequestException or WorkshopHttpParseException or OperationCanceledException or IOException)
             {
                 Interlocked.Increment(ref failedCount);
                 RecordHttpBrowseFailure(tripImmediately: abortOnCircuitTrip);
@@ -1400,6 +1419,7 @@ internal static partial class WorkshopSubscriptions
         bool canFallback = resolvedNativeOverride is not null || CanUseNativeSteamFallback(executable);
         bool fellBackFromHttp = false;
         string? fallbackReasonNotice = null;
+        WorkshopDiagnostic? httpFailureCause = null;
 
         if (PreferHttpDiscovery && !canFallback && IsHttpRateLimited)
         {
@@ -1416,22 +1436,25 @@ internal static partial class WorkshopSubscriptions
             catch (WorkshopHttpRateLimitException ex) when (canFallback)
             {
                 fellBackFromHttp = true;
+                httpFailureCause = WorkshopDiagnostics.Classify(ex);
                 fallbackReasonNotice = ex.Message;
                 Debug.WriteLine("HTTP BrowseWorkshop rate-limited -> native ISteamUGC fallback.");
             }
             catch (WorkshopHttpChallengeException ex) when (canFallback)
             {
                 fellBackFromHttp = true;
+                httpFailureCause = WorkshopDiagnostics.Classify(ex);
                 fallbackReasonNotice = ex.Message;
                 Debug.WriteLine("HTTP BrowseWorkshop challenge detected -> native ISteamUGC fallback.");
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (canFallback && ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
+            catch (Exception ex) when (canFallback && ex is HttpRequestException or JsonException or WorkshopHttpParseException or OperationCanceledException or IOException)
             {
                 RecordHttpBrowseFailure(tripImmediately: true);
                 fellBackFromHttp = true;
-                fallbackReasonNotice = $"HTTP SSR failed ({ex.GetType().Name}); fell back to native ISteamUGC.";
-                Debug.WriteLine($"HTTP BrowseWorkshop tripped circuit -> native ISteamUGC fallback: {ex.GetType().Name}");
+                httpFailureCause = WorkshopDiagnostics.Classify(ex);
+                fallbackReasonNotice = $"HTTP SSR failed ({httpFailureCause.Code}); fell back to native ISteamUGC.";
+                Debug.WriteLine($"HTTP BrowseWorkshop tripped circuit -> native ISteamUGC fallback: {httpFailureCause.Code}");
             }
         }
         else if (PreferHttpDiscovery && canFallback && IsHttpBrowseCircuitOpen)
@@ -1441,21 +1464,34 @@ internal static partial class WorkshopSubscriptions
         }
 
         WorkshopBrowsePage nativePage;
-        if (resolvedNativeOverride is not null)
+        try
         {
-            nativePage = resolvedNativeOverride(query, cancellation);
-        }
-        else
-        {
-            nativePage = await Task.Run(() =>
+            if (resolvedNativeOverride is not null)
             {
-                lock (Gate)
+                nativePage = resolvedNativeOverride(query, cancellation);
+            }
+            else
+            {
+                nativePage = await Task.Run(() =>
                 {
-                    cancellation.ThrowIfCancellationRequested();
-                    var steam = AcquireClientLocked(executable);
-                    return steam.BrowseWorkshopExtended(query, cancellation);
-                }
-            }, cancellation).ConfigureAwait(false);
+                    lock (Gate)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        var steam = AcquireClientLocked(executable);
+                        return steam.BrowseWorkshopExtended(query, cancellation);
+                    }
+                }, cancellation).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
+        catch (Exception nativeEx) when (fellBackFromHttp && httpFailureCause is not null && nativeEx is not OutOfMemoryException)
+        {
+            var nativeDiag = WorkshopDiagnostics.Classify(nativeEx);
+            if (nativeDiag.Code == WorkshopErrorCodes.SteamNotRunning)
+                throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamNotRunning(httpFailureCause), nativeEx);
+            if (nativeDiag.Code == WorkshopErrorCodes.SteamInitFailed)
+                throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed(nativeDiag.TechnicalDetail, httpFailureCause), nativeEx);
+            throw new WorkshopDiagnosticException(nativeDiag with { SecondaryCode = httpFailureCause.Code }, nativeEx);
         }
 
         if (fellBackFromHttp)
@@ -1538,7 +1574,7 @@ internal static partial class WorkshopSubscriptions
                 }
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or WorkshopHttpParseException or OperationCanceledException or IOException)
             {
                 Debug.WriteLine($"HTTP GetItemDetail skipped: {ex.GetType().Name}");
             }
@@ -1612,7 +1648,7 @@ internal static partial class WorkshopSubscriptions
                 Debug.WriteLine("HTTP SearchWorkshop rate-limited -> persistent Steamworks fallback.");
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (canFallback && ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
+            catch (Exception ex) when (canFallback && ex is HttpRequestException or JsonException or WorkshopHttpParseException or OperationCanceledException or IOException)
             {
                 RecordHttpBrowseFailure(tripImmediately: true);
                 Debug.WriteLine($"HTTP SearchWorkshop tripped circuit -> persistent Steamworks fallback: {ex.GetType().Name}");
@@ -1653,7 +1689,7 @@ internal static partial class WorkshopSubscriptions
                     queries, maxPerQuery, sort, requiredTypeTag, ratingFilter, progress, cancellation, abortOnCircuitTrip: canFallback).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (canFallback && ex is HttpRequestException or JsonException or OperationCanceledException or IOException)
+            catch (Exception ex) when (canFallback && ex is HttpRequestException or JsonException or WorkshopHttpParseException or OperationCanceledException or IOException)
             {
                 RecordHttpBrowseFailure(tripImmediately: true);
                 Debug.WriteLine($"HTTP BatchSearchGrouped tripped circuit -> persistent Steamworks BatchSearchParallel fallback: {ex.GetType().Name}");
@@ -1719,7 +1755,21 @@ internal static partial class WorkshopSubscriptions
             }
         }, cancellation);
 
-    private static bool IsSteamClientRunning()
+    internal static Task<WorkshopBrowsePage> BrowseWorkshopWebOnlyAsync(
+        WorkshopSearchQuery query,
+        CancellationToken cancellation,
+        HttpMessageHandler? httpHandlerOverride = null)
+    {
+        if (IsHttpRateLimited)
+        {
+            long remainingMs = Math.Max(0L, Volatile.Read(ref _httpBrowseRateLimitedUntilTickMs) - CurrentTickMs());
+            throw new WorkshopHttpRateLimitException(remainingMs > 0 ? TimeSpan.FromMilliseconds(remainingMs) : TimeSpan.Zero);
+        }
+        ResetHttpBrowseCircuitForRetry();
+        return BrowseWorkshopHttpAsync(query, cancellation, httpHandlerOverride);
+    }
+
+    internal static bool IsSteamClientRunning()
     {
         if (!OperatingSystem.IsWindows()) return false;
         try
@@ -1869,7 +1919,7 @@ internal static partial class WorkshopSubscriptions
                 if (cancellation.IsCancellationRequested) break;
                 var chunkSucceeded = new HashSet<ulong>();
                 var chunkUnconfirmed = new HashSet<ulong>();
-                RunItemCalls(chunk, id => subscribeFn(_ugc, id), ConfirmSubscribe, chunkSucceeded, chunkUnconfirmed);
+                RunItemCalls(chunk, id => subscribeFn(_ugc, id), ConfirmSubscribe, chunkSucceeded, chunkUnconfirmed, cancellation);
                 succeeded.UnionWith(chunkSucceeded);
                 unconfirmed.UnionWith(chunkUnconfirmed);
                 notAttempted.ExceptWith(chunk);
@@ -1920,7 +1970,7 @@ internal static partial class WorkshopSubscriptions
                 progress?.Report(UiText.Format($"正在查询工坊详情 {done:N0} / {distinct.Length:N0}"));
                 ulong query = createDetails(_ugc, chunk, (uint)chunk.Length);
                 if (query is 0 or ulong.MaxValue)
-                    throw new InvalidOperationException(UiText.Get("Steam 无法创建工坊详情查询。"));
+                    throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed("CreateQueryUGCDetailsRequest"));
 
                 var batchFound = new HashSet<ulong>();
                 ExecuteQuery(query, setup: () =>
@@ -2121,7 +2171,7 @@ internal static partial class WorkshopSubscriptions
             uint safePage = Math.Max(1u, page);
             ulong query = createAll(_ugc, queryType, MatchingTypeItems, AppId, AppId, safePage);
             if (query is 0 or ulong.MaxValue)
-                throw new InvalidOperationException(UiText.Get("Steam 无法创建创意工坊搜索请求。"));
+                throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed("CreateQueryAllUGCRequestPage"));
 
             var items = new List<WorkshopRemoteItem>();
             uint total = ExecuteQuery(query, setup: () =>
@@ -2544,7 +2594,7 @@ internal static partial class WorkshopSubscriptions
                 setup?.Invoke();
                 ulong call = send(_ugc, query);
                 if (call == 0)
-                    throw new InvalidOperationException(UiText.Get("Steam 无法提交创意工坊查询请求。"));
+                    throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed("SendQueryUGCRequest"));
 
                 var sw = Stopwatch.StartNew();
                 while (sw.Elapsed < TimeSpan.FromSeconds(15))
@@ -2560,7 +2610,7 @@ internal static partial class WorkshopSubscriptions
                     if (failed || !getCompletion(_utils, call, out var completed,
                             Marshal.SizeOf<SubscriptionQueryCompleted>(), QueryCompletedCallbackId, out failed)
                         || failed || completed.Query != query || completed.Result != ResultOk)
-                        throw new InvalidOperationException(UiText.Get("Steam 未返回有效的创意工坊查询结果。"));
+                        throw new WorkshopDiagnosticException(WorkshopDiagnostics.SteamInitFailed($"ExecuteQueryFailed:{(failed ? "APICallFailed" : "BadResult")}"));
 
                     nint detailsBuf = Marshal.AllocHGlobal(16_384);
                     nint strBuf = Marshal.AllocHGlobal(2048);

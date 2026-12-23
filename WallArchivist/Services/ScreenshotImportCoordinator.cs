@@ -945,9 +945,8 @@ internal sealed class ScreenshotImportCoordinator
 
     private static string SanitizeErrorMessage(Exception ex)
     {
-        string msg = ex.Message;
-        if (string.IsNullOrWhiteSpace(msg)) return UiText.Get("搜索失败，请稍后重试。");
-        // Keep logs and UI error text concise and free of sensitive local paths or raw dumps
+        var diag = WorkshopDiagnostics.Classify(ex);
+        string msg = diag.FormatCompactLine();
         return msg.Length > 140 ? msg[..137] + "…" : msg;
     }
 }
