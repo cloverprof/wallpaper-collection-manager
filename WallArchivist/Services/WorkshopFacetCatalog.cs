@@ -30,10 +30,15 @@ internal sealed record WorkshopFacetOption(
     string? AspectRatio = null,
     bool IsDynamic = false,
     bool IsMultiMonitor = false,
-    bool IsPortrait = false)
+    bool IsPortrait = false,
+    string? ShortNameZh = null,
+    string? ShortNameEn = null)
 {
     public string GetDisplayName(bool preferChinese = true) =>
         preferChinese ? DisplayNameZh : DisplayNameEn;
+
+    public string GetCompactDisplayName(bool preferChinese = true) =>
+        preferChinese ? (ShortNameZh ?? DisplayNameZh) : (ShortNameEn ?? DisplayNameEn);
 }
 
 /// <summary>
@@ -95,43 +100,61 @@ internal static class WorkshopFacetCatalog
     public static IReadOnlyList<WorkshopFacetOption> Resolutions { get; } =
     [
         new(WorkshopFacetGroup.Resolution, "1280 x 720", "720p (1280×720)", "1280 × 720 (720p)",
-            Aliases: ["1280x720", "720p", "HD"], Width: 1280, Height: 720, AspectRatio: "16:9"),
+            Aliases: ["1280x720", "720p", "HD"], Width: 1280, Height: 720, AspectRatio: "16:9",
+            ShortNameZh: "720p", ShortNameEn: "720p"),
         new(WorkshopFacetGroup.Resolution, "1920 x 1080", "1080p (1920×1080)", "1920 × 1080 (1080p)",
-            Aliases: ["1920x1080", "1080p", "FHD"], Width: 1920, Height: 1080, AspectRatio: "16:9"),
+            Aliases: ["1920x1080", "1080p", "FHD"], Width: 1920, Height: 1080, AspectRatio: "16:9",
+            ShortNameZh: "1080p", ShortNameEn: "1080p"),
         new(WorkshopFacetGroup.Resolution, "2560 x 1440", "2K (2560×1440)", "2560 × 1440 (2K)",
-            Aliases: ["2560x1440", "1440p", "2K", "QHD"], Width: 2560, Height: 1440, AspectRatio: "16:9"),
+            Aliases: ["2560x1440", "1440p", "2K", "QHD"], Width: 2560, Height: 1440, AspectRatio: "16:9",
+            ShortNameZh: "2K · 1440p", ShortNameEn: "2K · 1440p"),
         new(WorkshopFacetGroup.Resolution, "3840 x 2160", "4K (3840×2160)", "3840 × 2160 (4K)",
-            Aliases: ["3840x2160", "2160p", "4K", "UHD"], Width: 3840, Height: 2160, AspectRatio: "16:9"),
+            Aliases: ["3840x2160", "2160p", "4K", "UHD"], Width: 3840, Height: 2160, AspectRatio: "16:9",
+            ShortNameZh: "4K · 2160p", ShortNameEn: "4K · 2160p"),
         new(WorkshopFacetGroup.Resolution, "Ultrawide Standard 2560 x 1080", "超宽带鱼屏 2560×1080", "Ultrawide 2560 × 1080",
-            Aliases: ["2560x1080", "Ultrawide 2560 x 1080", "Ultrawide"], Width: 2560, Height: 1080, AspectRatio: "21:9"),
+            Aliases: ["2560x1080", "Ultrawide 2560 x 1080", "Ultrawide"], Width: 2560, Height: 1080, AspectRatio: "21:9",
+            ShortNameZh: "21:9 超宽", ShortNameEn: "21:9 Wide"),
         new(WorkshopFacetGroup.Resolution, "Ultrawide 3440 x 1440", "超宽带鱼屏 3440×1440", "Ultrawide 3440 × 1440",
-            Aliases: ["3440x1440"], Width: 3440, Height: 1440, AspectRatio: "21:9"),
+            Aliases: ["3440x1440"], Width: 3440, Height: 1440, AspectRatio: "21:9",
+            ShortNameZh: "21:9 · 1440p", ShortNameEn: "21:9 · 1440p"),
         new(WorkshopFacetGroup.Resolution, "Dual Monitor", "双屏 (Dual Monitor)", "Dual Monitor",
             Aliases: ["Dual", "Dual 3840 x 1080", "Dual 5120 x 1440", "Dual 7680 x 2160"],
-            AspectRatio: "32:9", IsMultiMonitor: true),
+            AspectRatio: "32:9", IsMultiMonitor: true,
+            ShortNameZh: "双屏", ShortNameEn: "Dual"),
         new(WorkshopFacetGroup.Resolution, "Dual 3840 x 1080", "双屏 3840×1080", "Dual 3840 × 1080",
-            Aliases: ["3840x1080"], Width: 3840, Height: 1080, AspectRatio: "32:9", IsMultiMonitor: true),
+            Aliases: ["3840x1080"], Width: 3840, Height: 1080, AspectRatio: "32:9", IsMultiMonitor: true,
+            ShortNameZh: "双屏 1080p", ShortNameEn: "Dual 1080p"),
         new(WorkshopFacetGroup.Resolution, "Dual 5120 x 1440", "双屏 5120×1440", "Dual 5120 × 1440",
-            Aliases: ["5120x1440"], Width: 5120, Height: 1440, AspectRatio: "32:9", IsMultiMonitor: true),
+            Aliases: ["5120x1440"], Width: 5120, Height: 1440, AspectRatio: "32:9", IsMultiMonitor: true,
+            ShortNameZh: "双屏 1440p", ShortNameEn: "Dual 1440p"),
         new(WorkshopFacetGroup.Resolution, "Triple Monitor", "三屏 (Triple Monitor)", "Triple Monitor",
             Aliases: ["Triple", "Triple 5760 x 1080", "Triple 7680 x 1440", "Triple 11520 x 2160"],
-            AspectRatio: "48:9", IsMultiMonitor: true),
+            AspectRatio: "48:9", IsMultiMonitor: true,
+            ShortNameZh: "三屏", ShortNameEn: "Triple"),
         new(WorkshopFacetGroup.Resolution, "Triple 5760 x 1080", "三屏 5760×1080", "Triple 5760 × 1080",
-            Aliases: ["5760x1080"], Width: 5760, Height: 1080, AspectRatio: "48:9", IsMultiMonitor: true),
+            Aliases: ["5760x1080"], Width: 5760, Height: 1080, AspectRatio: "48:9", IsMultiMonitor: true,
+            ShortNameZh: "三屏 1080p", ShortNameEn: "Triple 1080p"),
         new(WorkshopFacetGroup.Resolution, "Triple 7680 x 1440", "三屏 7680×1440", "Triple 7680 × 1440",
-            Aliases: ["7680x1440"], Width: 7680, Height: 1440, AspectRatio: "48:9", IsMultiMonitor: true),
+            Aliases: ["7680x1440"], Width: 7680, Height: 1440, AspectRatio: "48:9", IsMultiMonitor: true,
+            ShortNameZh: "三屏 1440p", ShortNameEn: "Triple 1440p"),
         new(WorkshopFacetGroup.Resolution, "Portrait", "竖屏 (Portrait)", "Portrait",
-            Aliases: ["Vertical", "9:16"], AspectRatio: "9:16", IsPortrait: true),
+            Aliases: ["Vertical", "9:16"], AspectRatio: "9:16", IsPortrait: true,
+            ShortNameZh: "竖屏", ShortNameEn: "Portrait"),
         new(WorkshopFacetGroup.Resolution, "Portrait 1080 x 1920", "竖屏 1080×1920", "Portrait 1080 × 1920",
-            Aliases: ["1080x1920"], Width: 1080, Height: 1920, AspectRatio: "9:16", IsPortrait: true),
+            Aliases: ["1080x1920"], Width: 1080, Height: 1920, AspectRatio: "9:16", IsPortrait: true,
+            ShortNameZh: "竖屏 1080p", ShortNameEn: "9:16 1080p"),
         new(WorkshopFacetGroup.Resolution, "Portrait 1440 x 2560", "竖屏 1440×2560", "Portrait 1440 × 2560",
-            Aliases: ["1440x2560"], Width: 1440, Height: 2560, AspectRatio: "9:16", IsPortrait: true),
+            Aliases: ["1440x2560"], Width: 1440, Height: 2560, AspectRatio: "9:16", IsPortrait: true,
+            ShortNameZh: "竖屏 2K", ShortNameEn: "9:16 1440p"),
         new(WorkshopFacetGroup.Resolution, "Portrait 2160 x 3840", "竖屏 2160×3840", "Portrait 2160 × 3840",
-            Aliases: ["2160x3840"], Width: 2160, Height: 3840, AspectRatio: "9:16", IsPortrait: true),
+            Aliases: ["2160x3840"], Width: 2160, Height: 3840, AspectRatio: "9:16", IsPortrait: true,
+            ShortNameZh: "竖屏 4K", ShortNameEn: "9:16 2160p"),
         new(WorkshopFacetGroup.Resolution, "Dynamic resolution", "动态分辨率", "Dynamic resolution",
-            Aliases: ["Dynamic", "Auto"], AspectRatio: "dynamic", IsDynamic: true),
+            Aliases: ["Dynamic", "Auto"], AspectRatio: "dynamic", IsDynamic: true,
+            ShortNameZh: "动态分辨率", ShortNameEn: "Dynamic"),
         new(WorkshopFacetGroup.Resolution, "Other resolution", "其他分辨率", "Other resolution",
-            Aliases: ["Other"])
+            Aliases: ["Other"],
+            ShortNameZh: "其他", ShortNameEn: "Other")
     ];
 
     public static IReadOnlyList<WorkshopFacetOption> Traits { get; } =
@@ -208,6 +231,14 @@ internal static class WorkshopFacetCatalog
         if (string.IsNullOrWhiteSpace(englishTag)) return "";
         if (TryGetByTag(englishTag, out var opt) && opt is not null)
             return opt.GetDisplayName(preferChinese);
+        return englishTag.Trim();
+    }
+
+    public static string GetCompactDisplayName(string? englishTag, bool preferChinese = true)
+    {
+        if (string.IsNullOrWhiteSpace(englishTag)) return "";
+        if (TryGetByTag(englishTag, out var opt) && opt is not null)
+            return opt.GetCompactDisplayName(preferChinese);
         return englishTag.Trim();
     }
 
