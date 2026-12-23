@@ -181,60 +181,74 @@ public sealed partial class WorkshopBrowserWindow
     private async Task ProcessPendingQueueAsync()
     {
         if (_queueSubmitInFlight || _isClosed) return;
-        var pendingIds = _queueEntries
-            .Where(e => e.State == QueueItemState.Queued)
-            .Select(e => e.Id)
-            .ToArray();
-        if (pendingIds.Length == 0) return;
-
         _queueSubmitInFlight = true;
-        foreach (var e in _queueEntries)
-        {
-            if (e.State == QueueItemState.Queued)
-                e.State = QueueItemState.Subscribing;
-        }
-        RenderQueueList();
-
         try
         {
-            var result = await _options.Gateway.SubscribeChunkedAsync(
-                pendingIds,
-                expandCollections: true,
-                triggerDownload: true,
-                chunkSize: LiveWorkshopBrowserGateway.DefaultSubscribeChunkSize,
-                progress: null,
-                _windowCts.Token);
+            while (!_isClosed && !_windowCts.IsCancellationRequested)
+            {
+                var pendingIds = _queueEntries
+                    .Where(e => e.State == QueueItemState.Queued)
+                    .Select(e => e.Id)
+                    .ToArray();
+                if (pendingIds.Length == 0) break;
 
-            if (_isClosed) return;
-            foreach (var entry in _queueEntries)
-            {
-                if (result.Succeeded.Contains(entry.Id) || result.AlreadySubscribed.Contains(entry.Id))
-                    entry.State = QueueItemState.Pending;
-                else if (result.ExpandedCollections > 0
-                    && !result.Unconfirmed.Contains(entry.Id)
-                    && !result.NotAttempted.Contains(entry.Id))
+                var batchSet = pendingIds.ToHashSet();
+                foreach (var e in _queueEntries)
                 {
-                    // Expanded collection container IDs return child IDs rather than the container itself.
-                    entry.State = QueueItemState.Installed;
+                    if (batchSet.Contains(e.Id) && e.State == QueueItemState.Queued)
+                        e.State = QueueItemState.Subscribing;
                 }
-                else if (result.Unconfirmed.Contains(entry.Id) || result.NotAttempted.Contains(entry.Id))
+                RenderQueueList();
+
+                try
                 {
-                    entry.State = QueueItemState.Failed;
-                    entry.ErrorText = UiText.Get("Steam 未确认订阅");
+                    var result = await _options.Gateway.SubscribeChunkedAsync(
+                        pendingIds,
+                        expandCollections: true,
+                        triggerDownload: true,
+                        chunkSize: LiveWorkshopBrowserGateway.DefaultSubscribeChunkSize,
+                        progress: null,
+                        _windowCts.Token);
+
+                    if (_isClosed) return;
+                    foreach (var entry in _queueEntries)
+                    {
+                        if (!batchSet.Contains(entry.Id)) continue;
+                        if (result.Succeeded.Contains(entry.Id) || result.AlreadySubscribed.Contains(entry.Id))
+                            entry.State = QueueItemState.Pending;
+                        else if (result.ExpandedCollections > 0
+                            && !result.Unconfirmed.Contains(entry.Id)
+                            && !result.NotAttempted.Contains(entry.Id))
+                        {
+                            // Expanded collection container IDs return child IDs rather than the container itself.
+                            entry.State = QueueItemState.Installed;
+                        }
+                        else if (result.Unconfirmed.Contains(entry.Id) || result.NotAttempted.Contains(entry.Id))
+                        {
+                            entry.State = QueueItemState.Failed;
+                            entry.ErrorText = UiText.Get("Steam 未确认订阅");
+                        }
+                    }
+                    if (!_queuePollTimer.IsEnabled)
+                        _queuePollTimer.Start();
                 }
-            }
-            if (!_queuePollTimer.IsEnabled)
-                _queuePollTimer.Start();
-        }
-        catch (OperationCanceledException) when (_isClosed || _windowCts.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            if (!_isClosed)
-            {
-                foreach (var entry in _queueEntries.Where(e => e.State == QueueItemState.Subscribing))
+                catch (OperationCanceledException) when (_isClosed || _windowCts.IsCancellationRequested) { return; }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    entry.State = QueueItemState.Failed;
-                    entry.ErrorText = ex.Message;
+                    if (!_isClosed)
+                    {
+                        foreach (var entry in _queueEntries.Where(e => batchSet.Contains(e.Id) && e.State == QueueItemState.Subscribing))
+                        {
+                            entry.State = QueueItemState.Failed;
+                            entry.ErrorText = ex.Message;
+                        }
+                    }
+                }
+
+                if (!_isClosed)
+                {
+                    RenderQueueList();
+                    RefreshRealizedCardStates();
                 }
             }
         }

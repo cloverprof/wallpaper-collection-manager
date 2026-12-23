@@ -843,6 +843,7 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     private bool IsTextInputFocused()
     {
+        if (Root.XamlRoot is null) return false;
         var focused = FocusManager.GetFocusedElement(Root.XamlRoot);
         return focused is TextBox or PasswordBox or RichEditBox;
     }

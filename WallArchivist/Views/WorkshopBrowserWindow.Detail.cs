@@ -292,6 +292,8 @@ public sealed partial class WorkshopBrowserWindow
     private async Task OpenDetailByIdAsync(ulong workshopId)
     {
         if (_isClosed || workshopId == 0) return;
+        _activeDetailItem = null;
+        ReleaseDetailHeroResources();
         ShowDetailDrawerShell();
         CancelDetailLoad();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
@@ -311,6 +313,7 @@ public sealed partial class WorkshopBrowserWindow
                 _options.ShowToast?.Invoke(UiText.Get("已按分级拦截"), UiText.Get("该壁纸超出当前允许的年龄分级。"));
                 return;
             }
+            _activeDetailItem = detail;
             BindDetail(detail);
             _ = LoadDetailHeroAsync(detail.Item.PreviewUrl, cts.Token);
         }
@@ -325,6 +328,7 @@ public sealed partial class WorkshopBrowserWindow
     private async Task OpenDetailAsync(WorkshopBrowseItem browseItem)
     {
         if (_isClosed) return;
+        ReleaseDetailHeroResources();
         _activeDetailItem = browseItem;
         ShowDetailDrawerShell();
         BindDetail(browseItem);
@@ -564,9 +568,18 @@ public sealed partial class WorkshopBrowserWindow
 
     private async Task LoadDetailHeroAsync(string? rawUrl, CancellationToken ct)
     {
-        if (_isClosed || _detailHeroImage is null || string.IsNullOrWhiteSpace(rawUrl)) return;
+        if (_isClosed || _detailHeroImage is null) return;
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            ReleaseDetailHeroResources();
+            return;
+        }
         string url = WorkshopSubscriptions.BuildResizedPreviewUrl(rawUrl, 1280, 720, letterbox: false);
-        if (string.IsNullOrEmpty(url)) return;
+        if (string.IsNullOrEmpty(url))
+        {
+            ReleaseDetailHeroResources();
+            return;
+        }
 
         byte[]? data = await DownloadBoundedPreviewBytesAsync(url, ct);
         if (data is null || data.Length == 0 || _isClosed || ct.IsCancellationRequested) return;

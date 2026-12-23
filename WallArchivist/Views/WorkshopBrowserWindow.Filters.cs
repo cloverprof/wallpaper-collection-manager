@@ -751,21 +751,19 @@ public sealed partial class WorkshopBrowserWindow
         SyncRatingCheckboxes();
         UpdateRatingSafetyPill();
 
-        // Hard anti-NSFW-leak rule: immediately purge removed ratings from memory, preview cache,
-        // visible list, selected IDs, and active detail drawer WITHOUT waiting for a network round-trip.
+        // Hard anti-NSFW-leak rule: immediately detach live images, remove items/selection/detail,
+        // rebuild visible list, and ONLY THEN dispose underlying GIF streams (prevents 0xc000027b).
         var removedIds = _rawPageItems.Where(item => !_ratingFilter.Allows(item.Item.Rating)).Select(item => item.Id).ToArray();
         if (removedIds.Length > 0)
-            PurgePreviewEntries(removedIds);
+            DetachAndPurgePreviewEntries(removedIds);
         _rawPageItems.RemoveAll(item => !_ratingFilter.Allows(item.Item.Rating));
-        _selectedIds.RemoveWhere(id =>
-        {
-            var found = _rawPageItems.FirstOrDefault(i => i.Id == id);
-            return found is null;
-        });
+        _selectedIds.RemoveWhere(id => _rawPageItems.FirstOrDefault(i => i.Id == id) is null);
         if (_activeDetailItem is not null && !_ratingFilter.Allows(_activeDetailItem.Item.Rating))
             CloseDetailDrawer();
 
         RebuildVisibleItems();
+        if (removedIds.Length > 0)
+            PurgePreviewEntries(removedIds);
         UpdateSelectionSummary();
 
         if (widened)
@@ -871,7 +869,57 @@ public sealed partial class WorkshopBrowserWindow
             _currentAuthorSteamId = q.AuthorSteamId;
             _currentCollectionId = q.CollectionId;
             _currentSort = q.Sort;
+            if (SortCombo.ItemsSource is SortOption[] sortOpts)
+            {
+                int idx = Array.FindIndex(sortOpts, o => o.Sort == q.Sort);
+                if (idx >= 0) SortCombo.SelectedIndex = idx;
+            }
             _selectedTrendDays = q.TrendDays;
+            if (_trendDaysCombo?.ItemsSource is KeyValuePair<uint, string>[] trendOpts)
+            {
+                int idx = Array.FindIndex(trendOpts, o => o.Key == q.TrendDays);
+                _trendDaysCombo.SelectedIndex = idx >= 0 ? idx : 0;
+            }
+            _selectedDateWindowDays = 0;
+            if (_dateWindowCombo is not null) _dateWindowCombo.SelectedIndex = 0;
+            if (_createdAfterPicker is not null) _createdAfterPicker.SelectedDate = q.CreatedRange?.AfterUtc;
+            if (_createdBeforePicker is not null) _createdBeforePicker.SelectedDate = q.CreatedRange?.BeforeUtc;
+
+            _selectedResolutionTags.Clear();
+            _selectedAspects.Clear();
+            _includeDynamicRes = q.Resolution?.IncludeDynamic == true;
+            _includeMultiMonitor = q.Resolution?.IncludeMultiMonitor == true;
+            _includePortrait = q.Resolution?.IncludePortrait == true;
+            if (q.Resolution is { } res)
+            {
+                foreach (string t in res.Tags) _selectedResolutionTags.Add(t);
+                foreach (string a in res.AspectRatios) _selectedAspects.Add(a);
+            }
+            foreach (var (key, tb) in _resChipButtons)
+            {
+                tb.IsChecked = key switch
+                {
+                    "Dynamic" => _includeDynamicRes,
+                    "Multi" => _includeMultiMonitor,
+                    "Portrait" => _includePortrait,
+                    _ => _selectedResolutionTags.Contains(key)
+                };
+            }
+
+            _minSizeBytes = q.FileSize?.MinBytes;
+            _maxSizeBytes = q.FileSize?.MaxBytes;
+            if (_sizePresetCombo?.ItemsSource is FilterSizeChoice[] sizeOpts)
+            {
+                int idx = Array.FindIndex(sizeOpts, o => o.MinBytes == _minSizeBytes && o.MaxBytes == _maxSizeBytes);
+                _sizePresetCombo.SelectedIndex = idx >= 0 ? idx : 0;
+            }
+            if (_customMinMbBox is not null)
+                _customMinMbBox.Text = _minSizeBytes is > 0 ? Math.Round(_minSizeBytes.Value / (1024.0 * 1024.0)).ToString(CultureInfo.InvariantCulture) : "";
+            if (_customMaxMbBox is not null)
+                _customMaxMbBox.Text = _maxSizeBytes is > 0 ? Math.Round(_maxSizeBytes.Value / (1024.0 * 1024.0)).ToString(CultureInfo.InvariantCulture) : "";
+
+            _hideLocallyInstalled = q.HideLocallyInstalled;
+            HideInstalledToggle.IsChecked = _hideLocallyInstalled;
             SearchInput.Text = q.SearchText;
             _selectedTypes.Clear();
             foreach (string t in q.WallpaperTypes) _selectedTypes.Add(t);

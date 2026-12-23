@@ -571,18 +571,22 @@ public sealed partial class WorkshopBrowserWindow
 
         if (!_inflightCardLoads.TryGetValue(id, out var task))
         {
-            task = FetchAndDecodeCardPreviewAsync(browseItem.Item, ct);
+            task = FetchAndDecodeCardPreviewAsync(browseItem.Item, _windowCts.Token);
             _inflightCardLoads[id] = task;
         }
 
         BoundedPreviewEntry? entry;
         try
         {
-            entry = await task;
+            entry = await task.WaitAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed)
+        {
+            return;
         }
         finally
         {
-            if (_inflightCardLoads.TryGetValue(id, out var current) && ReferenceEquals(current, task))
+            if (task.IsCompleted && _inflightCardLoads.TryGetValue(id, out var current) && ReferenceEquals(current, task))
                 _inflightCardLoads.Remove(id);
         }
 
@@ -916,10 +920,25 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
+    private void DetachAndPurgePreviewEntries(IReadOnlyCollection<ulong> ids)
+    {
+        if (ids.Count == 0) return;
+        var idSet = ids as IReadOnlySet<ulong> ?? ids.ToHashSet();
+        foreach (var holder in _realizedCards)
+        {
+            if (holder.BoundItem is { } bi && idSet.Contains(bi.Id))
+            {
+                holder.CancelLoads();
+                try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+            }
+        }
+    }
+
     private void PurgePreviewEntries(IEnumerable<ulong> ids)
     {
         foreach (ulong id in ids)
         {
+            _inflightCardLoads.Remove(id);
             if (!_previewEntries.Remove(id, out var entry)) continue;
             _totalPreviewBytes = Math.Max(0, _totalPreviewBytes - entry.AccountedBytes);
             if (entry.IsAnimatedGif) _activeGifCount = Math.Max(0, _activeGifCount - 1);
