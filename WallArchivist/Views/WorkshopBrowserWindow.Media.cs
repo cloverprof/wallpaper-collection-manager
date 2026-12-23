@@ -21,8 +21,8 @@ public sealed partial class WorkshopBrowserWindow
     private void StartAuthorResolve(CardHolder holder, WorkshopBrowseItem browseItem, int gen)
     {
         if (_isClosed || _authorResolver is null || browseItem.OwnerSteamId == 0 || !holder.Root.IsLoaded) return;
-        if (FriendlyAuthor(browseItem) is not null) return;
-        var cts = holder.AuthorCts ??= CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        if (holder.AuthorCts is not null || FriendlyAuthor(browseItem) is not null) return;
+        var cts = holder.AuthorCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         _ = ResolveCardAuthorAsync(holder, browseItem, gen, cts.Token);
     }
 

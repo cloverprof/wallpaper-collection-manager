@@ -59,8 +59,8 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateDockLayout(double width)
     {
-        bool tight = width > 0 && width < 820;
-        DiskSpaceText.Visibility = tight && _selectedIds.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        bool wideEnough = width == 0 || (_selectedIds.Count > 0 ? width >= 1100 : width >= 860);
+        DiskSpaceText.Visibility = wideEnough ? Visibility.Visible : Visibility.Collapsed;
         QueueDrawerPanel.MaxHeight = Math.Clamp(Root.ActualHeight * 0.24, 104, 220);
     }
 
@@ -83,7 +83,7 @@ public sealed partial class WorkshopBrowserWindow
         if (!ThemeService.Active.Animations) return;
         ElementCompositionPreview.SetIsTranslationEnabled(element, true);
         var visual = ElementCompositionPreview.GetElementVisual(element);
-        var slide = visual.Compositor.CreateVector3KeyFrameAnimation();
+        using var slide = visual.Compositor.CreateVector3KeyFrameAnimation();
         slide.Duration = TimeSpan.FromMilliseconds(175);
         slide.InsertKeyFrame(0, new Vector3(x, y, 0));
         slide.InsertKeyFrame(1, Vector3.Zero);
@@ -106,11 +106,11 @@ public sealed partial class WorkshopBrowserWindow
         PaintCard(holder);
         var visual = ElementCompositionPreview.GetElementVisual(holder.Root);
         visual.CenterPoint = new Vector3((float)holder.Root.ActualWidth / 2, (float)holder.Root.ActualHeight / 2, 0);
-        var scale = visual.Compositor.CreateVector3KeyFrameAnimation();
+        using var scale = visual.Compositor.CreateVector3KeyFrameAnimation();
         scale.Duration = TimeSpan.FromMilliseconds(hover ? 145 : 115);
         scale.InsertKeyFrame(1, hover && ThemeService.Active.Animations ? new Vector3(1.012f, 1.012f, 1) : Vector3.One);
         visual.StartAnimation("Scale", scale);
-        var lift = visual.Compositor.CreateVector3KeyFrameAnimation();
+        using var lift = visual.Compositor.CreateVector3KeyFrameAnimation();
         lift.Duration = scale.Duration;
         lift.InsertKeyFrame(1, new Vector3(0, hover && ThemeService.Active.Animations ? -2 : 0, 0));
         visual.StartAnimation("Translation", lift);

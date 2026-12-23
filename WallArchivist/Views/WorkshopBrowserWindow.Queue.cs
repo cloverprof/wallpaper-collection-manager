@@ -128,7 +128,13 @@ public sealed partial class WorkshopBrowserWindow
         ClearSelectionButton.IsEnabled = _selectedIds.Count > 0;
         ClearSelectionButton.Visibility = _selectedIds.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         DiskBudgetBar.Visibility = count > 0 && _freeBytes.HasValue ? Visibility.Visible : Visibility.Collapsed;
-        DiskSpaceText.Visibility = count > 0 || Root.ActualWidth == 0 || Root.ActualWidth >= 820 ? Visibility.Visible : Visibility.Collapsed;
+        double width = Root.ActualWidth;
+        DiskSpaceText.Visibility = width == 0 || (count > 0 ? width >= 1100 : width >= 860)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        ToolTipService.SetToolTip(BudgetHost, count > 0 && !string.IsNullOrEmpty(DiskSpaceText.Text)
+            ? $"{SelectionSummaryText.Text} · {DiskSpaceText.Text}"
+            : (count > 0 ? SelectionSummaryText.Text : DiskSpaceText.Text));
         if (_freeBytes is not { } free) return;
 
         double ratio = free == 0 ? 1 : (double)total / free;

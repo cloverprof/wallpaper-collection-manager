@@ -27,7 +27,7 @@ public sealed partial class WorkshopBrowserWindow
         {
             ElementCompositionPreview.SetIsTranslationEnabled(QueueDrawerPanel, true);
             var visual = ElementCompositionPreview.GetElementVisual(QueueDrawerPanel);
-            var slide = visual.Compositor.CreateVector3KeyFrameAnimation();
+            using var slide = visual.Compositor.CreateVector3KeyFrameAnimation();
             slide.Duration = TimeSpan.FromMilliseconds(110);
             slide.InsertKeyFrame(1, new Vector3(0, 9, 0));
             visual.StartAnimation("Translation", slide);
@@ -145,7 +145,7 @@ public sealed partial class WorkshopBrowserWindow
         if (row.Entry is not { } entry) return;
         int pct = (int)Math.Round(entry.ProgressPercent);
         bool failed = entry.State == QueueItemState.Failed;
-        row.Action.IsEnabled = failed || (entry.State == QueueItemState.Queued && _queueEntries[0] != entry);
+        row.Action.IsEnabled = failed || (entry.State == QueueItemState.Queued && _queueEntries.Count > 0 && _queueEntries[0] != entry);
         if (row.LastState == entry.State && row.LastPercent == pct && row.LastTotal == entry.BytesTotal) return;
 
         if (row.LastState != entry.State)
