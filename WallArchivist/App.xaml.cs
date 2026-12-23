@@ -807,6 +807,7 @@ namespace WallArchivist
                 window.ExtendsContentIntoTitleBar = true;
                 window.AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
             }
+            WindowChrome.DisableBorder(window);
             if (presenter is { State: not OverlappedPresenterState.Restored }) presenter.Restore();
             window.AppWindow.IsShownInSwitchers = true;
             window.Title = AppIdentity.Name;

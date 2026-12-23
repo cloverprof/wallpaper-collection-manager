@@ -119,7 +119,7 @@
     </Page.Resources>
     <Page.Content>
         <Grid x:Name="MainGrid" Background="{StaticResource BackgroundBrush}" SizeChanged="Shell_SizeChanged">
-            <Border x:Name="GlassTrim" BorderThickness="1" IsHitTestVisible="False" Visibility="Collapsed" />
+            <Border x:Name="GlassTrim" BorderThickness="0" IsHitTestVisible="False" Visibility="Collapsed" />
             <SplitView x:Name="Shell" OpenPaneLength="184" DisplayMode="Overlay" IsPaneOpen="False"
                        PaneBackground="{StaticResource SideBrush}">
                 <SplitView.Pane>
