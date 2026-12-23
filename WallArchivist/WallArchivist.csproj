@@ -71,6 +71,11 @@
         <None Remove="WallArchivist.slnx" />
     </ItemGroup>
 
+    <!-- Mitigate .NET 10 ComWrappers diagnostics lock contention & LOH leak (dotnet/runtime#129191, microsoft-ui-xaml#11099). -->
+    <ItemGroup Condition="'$(Configuration)' == 'Release'">
+        <RuntimeHostConfigurationOption Include="System.Diagnostics.Debugger.IsSupported" Value="false" />
+    </ItemGroup>
+
     <ItemGroup>
         <!-- Modular Windows App SDK 1.8 packages (excludes unused ML/ONNX/DirectML, AI, and Widgets ~46 MB) -->
         <PackageReference Include="Microsoft.WindowsAppSDK.Base" Version="1.8.251216001" />

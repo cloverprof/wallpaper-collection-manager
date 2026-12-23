@@ -117,6 +117,33 @@ internal sealed record ThemeArtwork(
         }
     }
 
+    internal static async Task<IRandomAccessStream> OpenNativeReadStreamAsync(string fullPath, CancellationToken cancellationToken = default)
+    {
+        var file = await StorageFile.GetFileFromPathAsync(fullPath).AsTask(cancellationToken).ConfigureAwait(false);
+        return await file.OpenAsync(FileAccessMode.Read, StorageOpenOptions.AllowReadersAndWriters)
+            .AsTask(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<InMemoryRandomAccessStream> ToNativeMemoryStreamAsync(byte[] bytes)
+    {
+        var stream = new InMemoryRandomAccessStream();
+        try
+        {
+            using var writer = new DataWriter(stream.GetOutputStreamAt(0));
+            writer.WriteBytes(bytes);
+            await writer.StoreAsync().AsTask().ConfigureAwait(false);
+            await writer.FlushAsync().AsTask().ConfigureAwait(false);
+            writer.DetachStream();
+            stream.Seek(0);
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
     internal static async Task<ThemeArtwork?> TryRehydrateVideoAsync(ThemeArtworkRestoreInfo info)
     {
         if (string.IsNullOrWhiteSpace(info.VideoSourcePath) || !File.Exists(info.VideoSourcePath))
@@ -124,7 +151,7 @@ internal sealed record ThemeArtwork(
         try
         {
             var bytes = await ExtractVideoThumbnailBytesAsync(info.VideoSourcePath, info.VideoFramePercent);
-            using var imageStream = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
+            using var imageStream = await ToNativeMemoryStreamAsync(bytes);
             var image = new BitmapImage
             {
                 AutoPlay = false,
@@ -217,7 +244,7 @@ internal sealed record ThemeArtwork(
             try
             {
                 byte[] bytes = await ReadFileBytesOnceAsync(fullPath);
-                using var input = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
+                using var input = await ToNativeMemoryStreamAsync(bytes);
                 return await DecodeAsync(input, smartFaceFraming);
             }
             catch (Exception ex) when (attempt < 2 &&
@@ -265,10 +292,9 @@ internal sealed record ThemeArtwork(
         {
             try
             {
-                using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (fs.Length == 0 || fs.Length > 64 * 1024 * 1024)
-                    throw new InvalidDataException($"Image file length out of range: {fs.Length}");
-                using var imageStream = fs.AsRandomAccessStream();
+                using var imageStream = await OpenNativeReadStreamAsync(fullPath);
+                if (imageStream.Size == 0 || imageStream.Size > 64 * 1024 * 1024)
+                    throw new InvalidDataException($"Image file length out of range: {imageStream.Size}");
                 var image = new BitmapImage
                 {
                     AutoPlay = false,
@@ -341,7 +367,7 @@ internal sealed record ThemeArtwork(
 
     internal static async Task<(int Width, int Height)> EncodeCacheJpegFromBytesAsync(byte[] sourceBytes, string tempOutputPath)
     {
-        using var input = new MemoryStream(sourceBytes, writable: false).AsRandomAccessStream();
+        using var input = await ToNativeMemoryStreamAsync(sourceBytes).ConfigureAwait(false);
         var decoder = await BitmapDecoder.CreateAsync(input);
         var (frame, _) = await SelectBestFrameAsync(decoder);
         uint ow = frame.OrientedPixelWidth, oh = frame.OrientedPixelHeight;
@@ -378,7 +404,7 @@ internal sealed record ThemeArtwork(
             try
             {
                 byte[] bytes = await ReadFileBytesOnceAsync(fullPath).ConfigureAwait(false);
-                using var input = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
+                using var input = await ToNativeMemoryStreamAsync(bytes).ConfigureAwait(false);
                 var decoder = await BitmapDecoder.CreateAsync(input);
                 var (frame, _) = await SelectBestFrameAsync(decoder);
                 uint ow = frame.OrientedPixelWidth, oh = frame.OrientedPixelHeight;
@@ -458,7 +484,7 @@ internal sealed record ThemeArtwork(
     private static async Task<ThemeArtwork> DecodeTransientFromBytesAsync(
         byte[] bytes, string? sourcePath, int monitorCount, bool smartFaceFraming = true)
     {
-        using var input = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
+        using var input = await ToNativeMemoryStreamAsync(bytes);
         var decoder = await BitmapDecoder.CreateAsync(input);
         var (frame, frameIndex) = await SelectBestFrameAsync(decoder);
         uint ow = frame.OrientedPixelWidth, oh = frame.OrientedPixelHeight;
@@ -489,7 +515,7 @@ internal sealed record ThemeArtwork(
             reader.ReadBytes(displayBytes);
         }
 
-        using var imageStream = new MemoryStream(displayBytes, writable: false).AsRandomAccessStream();
+        using var imageStream = await ToNativeMemoryStreamAsync(displayBytes);
         var image = new BitmapImage
         {
             AutoPlay = false,
@@ -635,7 +661,7 @@ internal sealed record ThemeArtwork(
 
     private static async Task<byte[]> EncodePngFromBytesAsync(byte[] sourceBytes)
     {
-        using var input = new MemoryStream(sourceBytes, writable: false).AsRandomAccessStream();
+        using var input = await ToNativeMemoryStreamAsync(sourceBytes).ConfigureAwait(false);
         var decoder = await BitmapDecoder.CreateAsync(input).AsTask().ConfigureAwait(false);
         var (frame, _) = await SelectBestFrameAsync(decoder).ConfigureAwait(false);
         if (frame.PixelWidth == 0 || frame.PixelHeight == 0) throw new InvalidDataException();
