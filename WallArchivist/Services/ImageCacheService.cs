@@ -318,10 +318,10 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
     private static async Task<SoftwareBitmap?> ReadSingleGifSoftwareBitmapAsync(string path, int maxHeight, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var fileStream = new FileStream(path, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete, bufferSize: 16384, useAsync: true);
-        using var stream = fileStream.AsRandomAccessStream();
-        var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, stream);
+        // Use a native WinRT StorageFile stream instead of FileStream.AsRandomAccessStream() so
+        // WindowsCodecs reads directly from the OS handle without per-read SHCore -> CoreCLR -> ComWrappers callbacks.
+        using var stream = await ThemeArtwork.OpenNativeReadStreamAsync(path, cancellationToken).ConfigureAwait(false);
+        var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, stream).AsTask(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (decoder.FrameCount == 0) return null;
 

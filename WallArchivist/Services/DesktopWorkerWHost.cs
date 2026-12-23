@@ -289,13 +289,23 @@ internal sealed class DesktopWorkerWHost : IDisposable
                 return;
 
             Interlocked.Increment(ref _wakeOwners);
-            _hostThread = new Thread(HostThreadMain)
+            var thread = new Thread(HostThreadMain)
             {
                 IsBackground = true,
                 Name = "WallArchivist.DesktopFx"
             };
-            _hostThread.SetApartmentState(ApartmentState.STA);
-            _hostThread.Start();
+            try
+            {
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Start();
+                _hostThread = thread;
+            }
+            catch
+            {
+                _hostThread = null;
+                ReleaseWakeOwner();
+                throw;
+            }
         }
     }
 

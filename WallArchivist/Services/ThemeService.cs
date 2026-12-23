@@ -776,27 +776,21 @@ public sealed class ThemeService : IThemeService
         try
         {
             IRandomAccessStream stream;
-            IDisposable? owner = null;
             if (inlineBytes is not null)
             {
-                var ms = new MemoryStream(inlineBytes, writable: false);
-                stream = ms.AsRandomAccessStream();
-                owner = ms;
+                stream = await ThemeArtwork.ToNativeMemoryStreamAsync(inlineBytes).ConfigureAwait(false);
             }
             else if (filePath is not null)
             {
-                var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (fs.Length == 0 || fs.Length > 64 * 1024 * 1024)
+                stream = await ThemeArtwork.OpenNativeReadStreamAsync(filePath).ConfigureAwait(false);
+                if (stream.Size == 0 || stream.Size > 64 * 1024 * 1024)
                 {
-                    fs.Dispose();
+                    stream.Dispose();
                     return null;
                 }
-                stream = fs.AsRandomAccessStream();
-                owner = fs;
             }
             else return null;
 
-            using (owner)
             using (stream)
             {
                 var decoder = await BitmapDecoder.CreateAsync(stream).AsTask().ConfigureAwait(false);
