@@ -105,7 +105,7 @@ public sealed class ThemeService : IThemeService
         {
             if (Current.Personal && Current.ArtworkId is { } id)
                 EnsureFollowedHydrated(id);
-            ApplyFinish(_accessibility.HighContrast, Mode == ElementTheme.Light);
+            ApplyFinish(_accessibility.HighContrast, Mode == ElementTheme.Light, preserveProcessFreeze: Current.FreezeBehind);
         }
     }
 
@@ -129,7 +129,7 @@ public sealed class ThemeService : IThemeService
         Refresh();
     }
 
-    private void ApplyFinish(bool highContrast, bool day)
+    private void ApplyFinish(bool highContrast, bool day, bool preserveProcessFreeze = false)
     {
         if (_disposed || _root is null || !_ready) return;
         var window = App.Current.MainWindow;
@@ -144,7 +144,7 @@ public sealed class ThemeService : IThemeService
             {
                 // Keep acrylic under the window until the first glass frame is presented.
                 // In particular, an entirely covered window need not have a frame yet.
-                live = Glass.Apply(window, Current, day) && Glass.Status > 0;
+                live = Glass.Apply(window, Current, day, preserveProcessFreeze: preserveProcessFreeze) && Glass.Status > 0;
             }
             if (!live && (finish is WindowFinish.Acrylic or WindowFinish.Glass or WindowFinish.Blur) &&
                 !DesktopAcrylicController.IsSupported()) finish = WindowFinish.Solid;

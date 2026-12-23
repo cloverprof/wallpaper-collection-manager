@@ -439,12 +439,6 @@ public sealed partial class BilibiliHarvestWindow : Window
         AutomationProperties.SetName(BatchActionsButton, BatchActionsLabel.Text);
     }
 
-    private static void SetBrushColor(SolidColorBrush brush, Color color)
-    {
-        if (brush.Color != color)
-            brush.Color = color;
-    }
-
     private void OnLiveGlassChanged()
     {
         if (_isClosed) return;
@@ -464,26 +458,26 @@ public sealed partial class BilibiliHarvestWindow : Window
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
         bool light = palette.IsLight;
 
-        SetBrushColor(_panelBrush, WindowMaterialHelper.ToWinUiColor(palette.Panel));
-        SetBrushColor(_panelSubtleBrush, WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle));
-        SetBrushColor(_cardBrush, WindowMaterialHelper.ToWinUiColor(palette.Card));
-        SetBrushColor(_specStripBrush, WindowMaterialHelper.ToWinUiColor(palette.SpecStrip));
-        SetBrushColor(_coverFallbackBrush, WindowMaterialHelper.ToWinUiColor(palette.CoverFallback));
-        SetBrushColor(_badgeOverlayBrush, WindowMaterialHelper.ToWinUiColor(palette.BadgeOverlay));
-        SetBrushColor(_textPrimaryBrush, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
-        SetBrushColor(_textSecondaryBrush, WindowMaterialHelper.ToWinUiColor(palette.TextSecondary));
-        SetBrushColor(_borderHairlineBrush, WindowMaterialHelper.ToWinUiColor(palette.BorderHairline));
-        SetBrushColor(_tabActiveBgBrush, WindowMaterialHelper.ToWinUiColor(palette.TabActiveBackground));
+        WindowMaterialHelper.SetBrushColor(_panelBrush, palette.Panel);
+        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, palette.PanelSubtle);
+        WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
+        WindowMaterialHelper.SetBrushColor(_specStripBrush, palette.SpecStrip);
+        WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, palette.CoverFallback);
+        WindowMaterialHelper.SetBrushColor(_badgeOverlayBrush, palette.BadgeOverlay);
+        WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
+        WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
+        WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
+        WindowMaterialHelper.SetBrushColor(_tabActiveBgBrush, palette.TabActiveBackground);
 
         var chromeBorder = WindowMaterialHelper.UpdateGlassRimBrush(
             ref _glassRimBrush, palette.IsTranslucent, light, _borderHairlineBrush);
         TopPanelCard.BorderBrush = chromeBorder;
         FooterCard.BorderBrush = chromeBorder;
 
-        SetBrushColor(_tabAccentLineBrush, WindowMaterialHelper.ToWinUiColor(signature.PrimaryColor));
-        SetBrushColor(_dotExactBrush, light ? Color.FromArgb(255, 9, 105, 61) : Color.FromArgb(255, 101, 215, 164));
-        SetBrushColor(_dotPendingBrush, light ? Color.FromArgb(255, 139, 72, 0) : Color.FromArgb(255, 255, 198, 107));
-        SetBrushColor(_dotConflictBrush, light ? Color.FromArgb(255, 170, 31, 31) : Color.FromArgb(255, 255, 137, 137));
+        WindowMaterialHelper.SetBrushColor(_tabAccentLineBrush, signature.PrimaryColor);
+        WindowMaterialHelper.SetBrushColor(_dotExactBrush, light ? Color.FromArgb(255, 9, 105, 61) : Color.FromArgb(255, 101, 215, 164));
+        WindowMaterialHelper.SetBrushColor(_dotPendingBrush, light ? Color.FromArgb(255, 139, 72, 0) : Color.FromArgb(255, 255, 198, 107));
+        WindowMaterialHelper.SetBrushColor(_dotConflictBrush, light ? Color.FromArgb(255, 170, 31, 31) : Color.FromArgb(255, 255, 137, 137));
 
         if (!_themeBindingsInitialized)
         {
