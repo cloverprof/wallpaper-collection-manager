@@ -173,13 +173,36 @@ internal static class WorkshopDiagnosticsChecks
             Title: "Network Error",
             Message: "Failed",
             TechnicalDetail: @"https://api.steampowered.com/?key=SECRET999999&appid=431960 C:\Users\Alice\AppData\foo deadbeef0123456789abcdef0123");
-        string report = diag.FormatClipboardText(@"C:\Users\Alice\WallArchivist");
+        var report = diag.FormatClipboardText(@"C:\Users\Alice\WallArchivist");
         check(!report.Contains("SECRET999999", StringComparison.Ordinal)
             && !report.Contains("Alice", StringComparison.Ordinal)
             && !report.Contains("deadbeef0123456789abcdef0123", StringComparison.Ordinal)
             && report.Contains("[REDACTED]", StringComparison.Ordinal)
-            && report.Contains("%USERPROFILE%", StringComparison.Ordinal),
-            "Clipboard diagnostic text redacts API keys, long hex tokens, and Windows user paths");
+            && report.Contains("%USERPROFILE%", StringComparison.Ordinal)
+            && report.Contains(WorkshopDiagnostics.Steamcommunity302Url, StringComparison.Ordinal),
+            "Clipboard diagnostic text redacts secrets/paths and includes Steamcommunity 302 link for network errors");
+
+        string[] toolCodes =
+        [
+            WorkshopErrorCodes.WorkshopTimeout,
+            WorkshopErrorCodes.WorkshopNetwork,
+            WorkshopErrorCodes.WorkshopDns,
+            WorkshopErrorCodes.WorkshopTls,
+            WorkshopErrorCodes.CdnUnavailable
+        ];
+        string[] nonToolCodes =
+        [
+            WorkshopErrorCodes.WorkshopNotFound,
+            WorkshopErrorCodes.SteamNotRunning,
+            WorkshopErrorCodes.WeNotInstalled,
+            WorkshopErrorCodes.DiskFull,
+            WorkshopErrorCodes.WorkshopUnauthorized
+        ];
+        check(toolCodes.All(WorkshopDiagnostics.RecommendsSteamcommunity302)
+            && nonToolCodes.All(c => !WorkshopDiagnostics.RecommendsSteamcommunity302(c)),
+            "RecommendsSteamcommunity302 matches exactly the 5 network/CDN error codes");
+        check(!WorkshopDiagnostics.SteamNotRunning().FormatClipboardText().Contains(WorkshopDiagnostics.Steamcommunity302Url, StringComparison.Ordinal),
+            "Non-network diagnostics do not append Steamcommunity 302 link");
     }
 
     private static async Task TestSendWithFallbackPreservesStatusCodes(Action<bool, string> check)

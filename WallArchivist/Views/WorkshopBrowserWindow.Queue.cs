@@ -450,7 +450,22 @@ public sealed partial class WorkshopBrowserWindow
                 if (diag.Code is WorkshopErrorCodes.SteamNotRunning or WorkshopErrorCodes.SteamNotLoggedIn)
                     ShowDiagnosticBanner(diag, UiText.Get("启动 Steam"), TriggerLaunchSteam);
                 else
-                    ShowDiagnosticBanner(diag, UiText.Get("重试"), () => { _consecutiveQueuePollFailures = 0; _queuePollTimer.Start(); });
+                    ShowDiagnosticBanner(diag, UiText.Get("重试"), () =>
+                    {
+                        HideDiagnosticBanner(diag.Code);
+                        var resetAt = DateTimeOffset.UtcNow;
+                        foreach (var entry in _queueEntries.Where(e => e.State is QueueItemState.Pending or QueueItemState.Downloading))
+                        {
+                            entry.IsStalled = false;
+                            entry.ErrorCode = null;
+                            entry.ErrorText = null;
+                            entry.LastProgressUtc = resetAt;
+                        }
+                        _consecutiveQueuePollFailures = 0;
+                        RenderQueueList();
+                        _queuePollTimer.Start();
+                        _ = PollQueueDownloadsAsync();
+                    });
                 RenderQueueList();
             }
             System.Diagnostics.Debug.WriteLine($"Workshop queue poll warning ({diag.Code}): {ex.GetType().Name}");

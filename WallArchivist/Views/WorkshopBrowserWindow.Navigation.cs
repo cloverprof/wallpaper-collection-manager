@@ -357,6 +357,7 @@ public sealed partial class WorkshopBrowserWindow
             _currentPageData = page;
             _rawPageItems = page.Items.Where(i => _ratingFilter.Allows(i.Item.Rating)).ToList();
             RebuildVisibleItems();
+            UpdateStatusAndPagination(page);
             CardsScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested || _isClosed || epoch != _requestEpoch) { }

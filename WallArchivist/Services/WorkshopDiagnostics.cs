@@ -86,6 +86,8 @@ internal sealed record WorkshopDiagnostic(
         sb.Append("Message: ").AppendLine(Message);
         if (!string.IsNullOrWhiteSpace(TechnicalDetail))
             sb.Append("Detail: ").AppendLine(WorkshopDiagnostics.RedactSensitive(TechnicalDetail));
+        if (WorkshopDiagnostics.RecommendsSteamcommunity302(Code))
+            sb.Append("Reference: Steamcommunity 302 - ").AppendLine(WorkshopDiagnostics.Steamcommunity302Url);
         sb.Append("TimeUtc: ").AppendLine(DateTimeOffset.UtcNow.ToString("yyyy-MM-dd HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture));
         return sb.ToString().TrimEnd();
     }
@@ -120,8 +122,17 @@ internal sealed class WorkshopHttpParseException : FormatException
 
 internal static class WorkshopDiagnostics
 {
+    public const string Steamcommunity302Url = "https://www.dogfight360.com/blog/18682/";
+
     private const int Win32ErrorHandleDiskFull = 39;
     private const int Win32ErrorDiskFull = 112;
+
+    public static bool RecommendsSteamcommunity302(string? code) => code is
+        WorkshopErrorCodes.WorkshopTimeout
+        or WorkshopErrorCodes.WorkshopNetwork
+        or WorkshopErrorCodes.WorkshopDns
+        or WorkshopErrorCodes.WorkshopTls
+        or WorkshopErrorCodes.CdnUnavailable;
 
     private static readonly Regex ApiKeyQueryRegex = new(
         @"([?&](?:key|token|api_key|secret)=)[^&\s]+",
@@ -241,7 +252,7 @@ internal static class WorkshopDiagnostics
     public static WorkshopDiagnostic CdnUnavailable(int failedCount, int totalAttempted) => new(
         Code: WorkshopErrorCodes.CdnUnavailable,
         Title: UiText.Get("封面图片加载受阻"),
-        Message: UiText.Format($"本页有 {failedCount}/{totalAttempted} 张封面加载失败，通常是 Steam 图片 CDN 连不上，并非程序卡死。"),
+        Message: UiText.Format($"本页有 {failedCount}/{totalAttempted} 张封面加载失败，通常是 Steam 图片 CDN 连不上，并非程序卡死。可尝试 Steamcommunity 302（https://www.dogfight360.com/blog/18682/），若与代理同开请注意 hosts 冲突。"),
         PrimaryAction: WorkshopDiagnosticAction.Retry,
         SecondaryAction: WorkshopDiagnosticAction.None,
         TechnicalDetail: $"CoverFailures={failedCount}/{totalAttempted}");
@@ -538,7 +549,7 @@ internal static class WorkshopDiagnostics
     private static WorkshopDiagnostic BuildTimeoutDiagnostic(string detail) => new(
         Code: WorkshopErrorCodes.WorkshopTimeout,
         Title: UiText.Get("创意工坊请求超时"),
-        Message: UiText.Get("连接 Steam 创意工坊超时，已自动停止等待。请检查网络、代理或加速工具后重试。"),
+        Message: UiText.Get("连接 Steam 创意工坊超时，已自动停止等待。可尝试 Steamcommunity 302（https://www.dogfight360.com/blog/18682/）；若同时开启代理软件，请注意检查 hosts 冲突。"),
         PrimaryAction: WorkshopDiagnosticAction.Retry,
         SecondaryAction: WorkshopDiagnosticAction.LaunchSteam,
         TechnicalDetail: detail);
@@ -546,7 +557,7 @@ internal static class WorkshopDiagnostics
     private static WorkshopDiagnostic BuildDnsDiagnostic(string detail) => new(
         Code: WorkshopErrorCodes.WorkshopDns,
         Title: UiText.Get("DNS 解析失败"),
-        Message: UiText.Get("无法解析 Steam 创意工坊域名。请检查本机 DNS、hosts 配置或网络连通性。"),
+        Message: UiText.Get("无法解析 Steam 创意工坊域名。请检查 DNS 或 hosts；也可尝试 Steamcommunity 302（https://www.dogfight360.com/blog/18682/），若与代理同开请注意 hosts 冲突。"),
         PrimaryAction: WorkshopDiagnosticAction.Retry,
         SecondaryAction: WorkshopDiagnosticAction.OpenBrowser,
         TechnicalDetail: detail);
@@ -554,7 +565,7 @@ internal static class WorkshopDiagnostics
     private static WorkshopDiagnostic BuildTlsDiagnostic(string detail) => new(
         Code: WorkshopErrorCodes.WorkshopTls,
         Title: UiText.Get("TLS 证书校验异常"),
-        Message: UiText.Get("与 Steam 建立加密连接失败。请检查系统时间是否准确，或关闭异常抓包/代理工具后重试。"),
+        Message: UiText.Get("与 Steam 建立加密连接失败。请检查系统时间或抓包工具；也可尝试 Steamcommunity 302（https://www.dogfight360.com/blog/18682/），若与代理同开请注意 hosts 冲突。"),
         PrimaryAction: WorkshopDiagnosticAction.Retry,
         SecondaryAction: WorkshopDiagnosticAction.OpenBrowser,
         TechnicalDetail: detail);
@@ -562,7 +573,7 @@ internal static class WorkshopDiagnostics
     private static WorkshopDiagnostic BuildNetworkResetDiagnostic(string detail) => new(
         Code: WorkshopErrorCodes.WorkshopNetwork,
         Title: UiText.Get("工坊网络连接中断"),
-        Message: UiText.Get("连接 Steam 创意工坊被重置或拒绝，常见于网络受限、代理/加速工具或 hosts 冲突。"),
+        Message: UiText.Get("连接 Steam 创意工坊被重置或拒绝。可尝试 Steamcommunity 302（https://www.dogfight360.com/blog/18682/），若与代理软件同开请注意 hosts 冲突。"),
         PrimaryAction: WorkshopDiagnosticAction.Retry,
         SecondaryAction: WorkshopDiagnosticAction.LaunchSteam,
         TechnicalDetail: detail);
