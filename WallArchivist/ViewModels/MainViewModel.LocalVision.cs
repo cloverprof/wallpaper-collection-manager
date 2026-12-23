@@ -54,7 +54,7 @@ public partial class MainViewModel
             candidates,
             _visualStyleIndex,
             VisualVibeClassifier.Shared,
-            (previewPath, _) => DecodePreviewForVisualScanAsync(previewPath),
+            (previewPath, token) => DecodePreviewForVisualScanAsync(previewPath, token),
             forceRescan,
             progress,
             cancellationToken), cancellationToken);
@@ -136,7 +136,7 @@ public partial class MainViewModel
                         continue;
                     }
 
-                    var decoded = await DecodePreviewForVisualScanAsync(wp.PreviewPath).ConfigureAwait(false);
+                    var decoded = await DecodePreviewForVisualScanAsync(wp.PreviewPath, cancellationToken).ConfigureAwait(false);
                     if (decoded is null)
                     {
                         skippedUnreadable++;
@@ -251,13 +251,12 @@ public partial class MainViewModel
         return true;
     }
 
-    private static async Task<(int Width, int Height, byte[] Bgra)?> DecodePreviewForVisualScanAsync(string previewPath)
+    private static async Task<(int Width, int Height, byte[] Bgra)?> DecodePreviewForVisualScanAsync(string previewPath, CancellationToken cancellationToken = default)
     {
-        using var fs = new FileStream(previewPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        if (fs.Length == 0 || fs.Length > 32 * 1024 * 1024) return null;
-        using var stream = fs.AsRandomAccessStream();
-        var decoder = await BitmapDecoder.CreateAsync(stream);
-        var frame = await decoder.GetFrameAsync(0);
+        using var stream = await ThemeArtwork.OpenNativeReadStreamAsync(previewPath, cancellationToken).ConfigureAwait(false);
+        if (!NativeImageStreamGuard.IsReadableSize(stream.Size, NativeImageStreamGuard.PreviewMaxImageBytes)) return null;
+        var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken).ConfigureAwait(false);
+        var frame = await decoder.GetFrameAsync(0).AsTask(cancellationToken).ConfigureAwait(false);
         uint ow = frame.OrientedPixelWidth, oh = frame.OrientedPixelHeight;
         if (ow < 16 || oh < 16) return null;
 

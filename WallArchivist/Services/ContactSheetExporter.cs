@@ -194,15 +194,14 @@ internal static class ContactSheetExporter
 
     private static async Task SaveJpegAsync(string path, byte[] bgra, int width, int height)
     {
-        using var fileStream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-        using var randomAccess = fileStream.AsRandomAccessStream();
+        using var randomAccess = await ThemeArtwork.OpenNativeWriteStreamAsync(path).ConfigureAwait(false);
         var props = new BitmapPropertySet
         {
             ["ImageQuality"] = new BitmapTypedValue(0.88f, Windows.Foundation.PropertyType.Single)
         };
-        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, randomAccess, props);
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, randomAccess, props).AsTask().ConfigureAwait(false);
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)width, (uint)height, 96, 96, bgra);
-        await encoder.FlushAsync();
+        await encoder.FlushAsync().AsTask().ConfigureAwait(false);
     }
 
     private static void FillRect(byte[] canvas, int x, int y, int w, int h, byte r, byte g, byte b)

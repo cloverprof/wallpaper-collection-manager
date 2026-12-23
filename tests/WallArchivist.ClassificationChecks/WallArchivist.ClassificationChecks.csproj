@@ -96,6 +96,7 @@
     <Compile Include="..\..\WallArchivist\Services\WorkshopBrowseController.Navigation.cs" Link="WorkshopBrowseController.Navigation.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopPreviewStreamDownloader.cs" Link="WorkshopPreviewStreamDownloader.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopPreviewCache.cs" Link="WorkshopPreviewCache.cs" />
+    <Compile Include="..\..\WallArchivist\Services\NativeImageStreamGuard.cs" Link="NativeImageStreamGuard.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopDownloadQueue.cs" Link="WorkshopDownloadQueue.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopFilterPresets.cs" Link="WorkshopFilterPresets.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopSubscriptions*.cs" Link="%(Filename)%(Extension)" />

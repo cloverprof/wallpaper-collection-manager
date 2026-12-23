@@ -20,6 +20,8 @@ internal static class WorkshopControllerChecks
         TestDownloadQueueIdempotencyChunkPollingThresholdAndDebounce(check).GetAwaiter().GetResult();
         TestFilterPresetsStripMatureAndApiKeys(check);
         TestRatingRevocationAndSingleFlightRaces(check).GetAwaiter().GetResult();
+        TestPreviewEvictionRaceAndCanBindGuard(check).GetAwaiter().GetResult();
+        TestNativeImageStreamGuard(check);
         TestDownloaderFallbackAndExpandedCollections(check).GetAwaiter().GetResult();
     }
 
@@ -618,6 +620,114 @@ internal static class WorkshopControllerChecks
         check(await callerA is null, "Cancelled caller A receives null");
         sharedTcs.SetResult(new WorkshopPreviewLoadResult<TrackedResource>(new TrackedResource(88), 2048, false));
         check((await callerB)?.Tag == 88, "Cancelling caller A does not abort shared single-flight load for caller B");
+    }
+
+    private static async Task TestPreviewEvictionRaceAndCanBindGuard(Action<bool, string> check)
+    {
+        check(!WorkshopPreviewCachePolicy.CanBindPreview(isDisposed: true, isAnimatedGif: false, WorkshopPreviewPlaybackMode.HoverOnly),
+            "CanBindPreview rejects disposed static preview");
+        check(!WorkshopPreviewCachePolicy.CanBindPreview(isDisposed: true, isAnimatedGif: true, WorkshopPreviewPlaybackMode.All),
+            "CanBindPreview rejects disposed animated GIF preview");
+        check(!WorkshopPreviewCachePolicy.CanBindPreview(isDisposed: false, isAnimatedGif: true, WorkshopPreviewPlaybackMode.Off),
+            "CanBindPreview rejects animated GIF preview when motion mode is Off");
+        check(WorkshopPreviewCachePolicy.CanBindPreview(isDisposed: false, isAnimatedGif: false, WorkshopPreviewPlaybackMode.Off),
+            "CanBindPreview allows live static preview when motion mode is Off");
+        check(WorkshopPreviewCachePolicy.CanBindPreview(isDisposed: false, isAnimatedGif: true, WorkshopPreviewPlaybackMode.HoverOnly),
+            "CanBindPreview allows live animated GIF preview in HoverOnly mode");
+        check(WorkshopPreviewCachePolicy.CanBindPreview(isDisposed: false, isAnimatedGif: true, WorkshopPreviewPlaybackMode.All),
+            "CanBindPreview allows live animated GIF preview in All mode");
+
+        var events = new List<string>();
+        long addP = 0, remP = 0;
+        var limits = new WorkshopPreviewCacheLimits
+        {
+            MaxTotalBytes = 8192,
+            MaxStaticEntries = 4,
+            MaxActiveGifStreams = 2
+        };
+        using var cache = new WorkshopPreviewCache<DisposablePreview>(
+            limits,
+            disposeResource: r =>
+            {
+                events.Add($"dispose:{r.Tag}");
+                r.Dispose();
+            },
+            stopGifCallback: (id, _) => events.Add($"stop:{id}"),
+            memoryPressure: new WorkshopPreviewMemoryPressure(a => addP += a, r => remP += r));
+
+        // 1. Entry admitted by GetOrLoadAsync, then SetPlaybackMode(Off) runs before caller binds Image.Source.
+        var gifEntry = await cache.GetOrLoadAsync(
+            101,
+            _ => Task.FromResult<WorkshopPreviewLoadResult<DisposablePreview>?>(
+                new WorkshopPreviewLoadResult<DisposablePreview>(new DisposablePreview(101), 2048, true)));
+        check(gifEntry is not null && !gifEntry.IsDisposed, "GIF entry is live immediately after admission");
+
+        cache.SetPlaybackMode(WorkshopPreviewPlaybackMode.Off);
+        check(gifEntry!.IsDisposed
+            && !WorkshopPreviewCachePolicy.CanBindPreview(gifEntry.IsDisposed, isAnimatedGif: true, WorkshopPreviewPlaybackMode.Off)
+            && events.IndexOf("stop:101") >= 0
+            && events.IndexOf("stop:101") < events.IndexOf("dispose:101")
+            && addP == remP,
+            "SetPlaybackMode(Off) stops GIF before Dispose, flips IsDisposed, blocks bind, and zeroes pressure");
+
+        // 2. In-flight GIF completing AFTER SetPlaybackMode(Off) is discarded and disposed without entering cache.
+        var inflightGifTcs = new TaskCompletionSource<WorkshopPreviewLoadResult<DisposablePreview>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        cache.SetPlaybackMode(WorkshopPreviewPlaybackMode.HoverOnly);
+        var inflightTask = cache.GetOrLoadAsync(102, _ => inflightGifTcs.Task);
+        cache.SetPlaybackMode(WorkshopPreviewPlaybackMode.Off);
+        var lateGif = new DisposablePreview(102);
+        inflightGifTcs.SetResult(new WorkshopPreviewLoadResult<DisposablePreview>(lateGif, 2048, true));
+        var lateResult = await inflightTask;
+        check(lateResult is null && lateGif.IsDisposed && cache.GetSnapshot().ActiveGifCount == 0 && addP == remP,
+            "In-flight GIF completing after SetPlaybackMode(Off) is immediately disposed and never bound");
+
+        // 3. SetDetailHero evicts admitted card before binding; caller sees IsDisposed and skips binding.
+        cache.SetPlaybackMode(WorkshopPreviewPlaybackMode.HoverOnly);
+        var cardEntry = await cache.GetOrLoadAsync(
+            201,
+            _ => Task.FromResult<WorkshopPreviewLoadResult<DisposablePreview>?>(
+                new WorkshopPreviewLoadResult<DisposablePreview>(new DisposablePreview(201), 4096, false)));
+        check(cardEntry is not null && !cardEntry.IsDisposed, "Static card entry is live before hero eviction");
+        cache.SetDetailHero(999, new DisposablePreview(999), 6144);
+        check(cardEntry!.IsDisposed
+            && !WorkshopPreviewCachePolicy.CanBindPreview(cardEntry.IsDisposed, isAnimatedGif: false, WorkshopPreviewPlaybackMode.HoverOnly)
+            && cache.GetSnapshot().StaticEntryCount == 0,
+            "SetDetailHero eviction marks displaced card IsDisposed so late UI bind skips it");
+    }
+
+    private static void TestNativeImageStreamGuard(Action<bool, string> check)
+    {
+        check(!NativeImageStreamGuard.IsReadableSize(0), "NativeImageStreamGuard rejects 0-byte streams");
+        check(NativeImageStreamGuard.IsReadableSize(1), "NativeImageStreamGuard accepts 1-byte streams");
+        check(NativeImageStreamGuard.IsReadableSize(NativeImageStreamGuard.PreviewMaxImageBytes, NativeImageStreamGuard.PreviewMaxImageBytes),
+            "NativeImageStreamGuard accepts exact preview cap");
+        check(!NativeImageStreamGuard.IsReadableSize(NativeImageStreamGuard.PreviewMaxImageBytes + 1, NativeImageStreamGuard.PreviewMaxImageBytes),
+            "NativeImageStreamGuard rejects preview size above cap");
+        check(NativeImageStreamGuard.IsReadableSize(NativeImageStreamGuard.DefaultMaxImageBytes),
+            "NativeImageStreamGuard accepts exact default 64 MiB cap");
+        check(!NativeImageStreamGuard.IsReadableSize(NativeImageStreamGuard.DefaultMaxImageBytes + 1),
+            "NativeImageStreamGuard rejects sizes above default 64 MiB cap");
+
+        var (dir, name) = NativeImageStreamGuard.ResolveWriteTarget(@"C:/temp/sub/../out/frame.jpg");
+        check(dir.Equals(@"C:\temp\out", StringComparison.OrdinalIgnoreCase) && name == "frame.jpg",
+            "ResolveWriteTarget normalizes relative segments and slash separators");
+
+        bool rejectedEmpty = false;
+        try { NativeImageStreamGuard.ResolveWriteTarget("   "); }
+        catch (ArgumentException) { rejectedEmpty = true; }
+        bool rejectedDirOnly = false;
+        try { NativeImageStreamGuard.ResolveWriteTarget(@"C:\temp\folder\"); }
+        catch (ArgumentException) { rejectedDirOnly = true; }
+        check(rejectedEmpty && rejectedDirOnly,
+            "ResolveWriteTarget rejects whitespace and trailing-separator directory paths");
+    }
+
+    private sealed class DisposablePreview(int tag) : IDisposable
+    {
+        private int _disposed;
+        public int Tag { get; } = tag;
+        public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+        public void Dispose() => Interlocked.Exchange(ref _disposed, 1);
     }
 
     private static async Task TestDownloaderFallbackAndExpandedCollections(Action<bool, string> check)

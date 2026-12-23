@@ -614,10 +614,9 @@ internal sealed partial class WallpaperConfigPanel
         {
             var detected = await Task.Run(async () =>
             {
-                using var stream = new FileStream(previewPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (stream.Length == 0 || stream.Length > 32 * 1024 * 1024) return (DetectedFace?)null;
-                using var ras = stream.AsRandomAccessStream();
-                var decoder = await BitmapDecoder.CreateAsync(ras);
+                using var ras = await ThemeArtwork.OpenNativeReadStreamAsync(previewPath).ConfigureAwait(false);
+                if (!NativeImageStreamGuard.IsReadableSize(ras.Size, NativeImageStreamGuard.PreviewMaxImageBytes)) return (DetectedFace?)null;
+                var decoder = await BitmapDecoder.CreateAsync(ras).AsTask().ConfigureAwait(false);
                 uint ow = decoder.OrientedPixelWidth;
                 uint oh = decoder.OrientedPixelHeight;
                 if (ow == 0 || oh == 0) return (DetectedFace?)null;

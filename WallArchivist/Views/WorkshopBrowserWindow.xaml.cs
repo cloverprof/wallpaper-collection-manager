@@ -982,6 +982,8 @@ public sealed partial class WorkshopBrowserWindow : Window
         CancelDetailLoad();
         ReleaseDetailHeroResources();
         DisposeCardsAndPreviewCache();
+        _authorResolver?.Dispose();
+        _authorResolver = null;
 
         Root.Loaded -= Root_Loaded;
         Root.SizeChanged -= Root_SizeChanged;

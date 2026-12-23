@@ -1949,6 +1949,7 @@ public sealed partial class BilibiliHarvestWindow : Window
     {
         try { _coordinator.Clear(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
         try { _coordinator.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        try { _authors.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
         try { _apiClient.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
         try { _windowCts.Dispose(); } catch (ObjectDisposedException) { }
     }

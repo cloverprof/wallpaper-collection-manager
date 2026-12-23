@@ -31,7 +31,9 @@ public sealed partial class WorkshopBrowserWindow
         public required BitmapImage Bitmap { get; init; }
         public required bool IsAnimatedGif { get; init; }
         public required long AccountedBytes { get; init; }
+        private int _disposed;
         public InMemoryRandomAccessStream? BackingStream { get; private set; }
+        public bool IsDisposed => Volatile.Read(ref _disposed) != 0 || (IsAnimatedGif && BackingStream is null);
 
         public BoundedPreviewEntry(InMemoryRandomAccessStream? stream) => BackingStream = stream;
 
@@ -55,10 +57,12 @@ public sealed partial class WorkshopBrowserWindow
 
         public void Dispose()
         {
-            if (BackingStream is null) return;
-            try { BackingStream.Dispose(); }
-            catch (ObjectDisposedException) { }
+            Interlocked.Exchange(ref _disposed, 1);
+            var stream = BackingStream;
             BackingStream = null;
+            if (stream is null) return;
+            try { stream.Dispose(); }
+            catch (ObjectDisposedException) { }
         }
     }
 
@@ -87,9 +91,8 @@ public sealed partial class WorkshopBrowserWindow
         public DispatcherTimer? HoverGifTimer { get; set; }
         public int BindGeneration { get; set; }
 
-        public void CancelLoads()
+        public void CancelPreviewLoad()
         {
-            BindGeneration++;
             HoverGifTimer?.Stop();
             if (LoadCts is not null)
             {
@@ -97,6 +100,12 @@ public sealed partial class WorkshopBrowserWindow
                 LoadCts.Dispose();
                 LoadCts = null;
             }
+        }
+
+        public void CancelLoads()
+        {
+            BindGeneration++;
+            CancelPreviewLoad();
             if (AuthorCts is not null)
             {
                 try { AuthorCts.Cancel(); } catch (ObjectDisposedException) { }
@@ -177,7 +186,7 @@ public sealed partial class WorkshopBrowserWindow
             return;
         }
         if (!DispatcherQueue.TryEnqueue(() => DetachAndDisposeEntryOnUiThread(entry)))
-            entry.Dispose();
+            entry.StopAndDispose();
     }
 
     private void DetachAndDisposeEntryOnUiThread(BoundedPreviewEntry entry)
@@ -600,16 +609,20 @@ public sealed partial class WorkshopBrowserWindow
         var playbackMode = ToPlaybackMode(_motionMode);
         if (playbackMode == WorkshopPreviewPlaybackMode.Off)
         {
-            // Detach live Image.Source BEFORE cache evicts/disposes GIF backing streams (prevents 0xc000027b).
+            // Cancel in-flight card loads and detach live Image.Source BEFORE cache evicts/disposes GIF backing streams (prevents 0xc000027b).
             foreach (var holder in _realizedCards)
             {
                 if (holder.BoundPreview is { IsAnimatedGif: true })
                 {
-                    holder.HoverGifTimer?.Stop();
+                    holder.CancelPreviewLoad();
                     if (holder.PinnedGifId != 0) { UnpinGif(holder.PinnedGifId); holder.PinnedGifId = 0; }
                     try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
                     holder.BoundPreview.SetPlaying(false);
                     holder.BoundPreview = null;
+                }
+                else if (holder.BoundPreview is null && holder.LoadCts is not null)
+                {
+                    holder.CancelPreviewLoad();
                 }
             }
             _previewCache?.SetPlaybackMode(WorkshopPreviewPlaybackMode.Off);
@@ -703,6 +716,11 @@ public sealed partial class WorkshopBrowserWindow
             }
             return;
         }
+        if (!WorkshopPreviewCachePolicy.CanBindPreview(entry.IsDisposed, entry.IsAnimatedGif, ToPlaybackMode(_motionMode)))
+        {
+            holder.CancelPreviewLoad();
+            return;
+        }
 
         holder.CoverFallbackIcon.Visibility = Visibility.Collapsed;
         RecordCoverOutcome(pageEpoch, succeeded: true);
@@ -731,6 +749,9 @@ public sealed partial class WorkshopBrowserWindow
         int decodeHeight = lowMem ? WorkshopPreviewCacheLimits.DefaultLowMemoryDecodeHeight : 320;
 
         var tcs = new TaskCompletionSource<WorkshopPreviewLoadResult<BoundedPreviewEntry>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var ctRegistration = ct.CanBeCanceled
+            ? ct.Register(static state => ((TaskCompletionSource<WorkshopPreviewLoadResult<BoundedPreviewEntry>?>)state!).TrySetResult(null), tcs)
+            : default;
         bool enqueued = DispatcherQueue.TryEnqueue(async () =>
         {
             if (_isClosed || ct.IsCancellationRequested || !CanPreview(item.Rating))
@@ -785,7 +806,8 @@ public sealed partial class WorkshopBrowserWindow
                     AccountedBytes = accounted
                 };
                 retainedStream = null;
-                tcs.TrySetResult(new WorkshopPreviewLoadResult<BoundedPreviewEntry>(entry, accounted, allowGifStream));
+                if (!tcs.TrySetResult(new WorkshopPreviewLoadResult<BoundedPreviewEntry>(entry, accounted, allowGifStream)))
+                    entry.StopAndDispose();
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {

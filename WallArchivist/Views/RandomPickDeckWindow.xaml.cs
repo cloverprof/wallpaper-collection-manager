@@ -641,9 +641,8 @@ public sealed partial class RandomPickDeckWindow : Window
             var decoded = await Task.Run<(byte[]? Bytes, uint Width, uint Height)>(async () =>
             {
                 token.ThrowIfCancellationRequested();
-                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (fs.Length is <= 0 or > 32 * 1024 * 1024) return (null, 0u, 0u);
-                using var ras = fs.AsRandomAccessStream();
+                using var ras = await ThemeArtwork.OpenNativeReadStreamAsync(path, token).ConfigureAwait(false);
+                if (!NativeImageStreamGuard.IsReadableSize(ras.Size, NativeImageStreamGuard.PreviewMaxImageBytes)) return (null, 0u, 0u);
                 var decoder = await BitmapDecoder.CreateAsync(ras).AsTask(token).ConfigureAwait(false);
                 if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return (null, 0u, 0u);
 
