@@ -140,6 +140,9 @@ internal sealed class WorkshopPreviewCachePolicy
     public int ActiveGifCount => _activeGifCount;
     public long EvictedCount => _evictedCount;
 
+    public static bool CanBindPreview(bool isDisposed, bool isAnimatedGif, WorkshopPreviewPlaybackMode playbackMode) =>
+        !isDisposed && !(isAnimatedGif && playbackMode == WorkshopPreviewPlaybackMode.Off);
+
     public bool ShouldPlayGif(bool isHovered, bool isInViewport) =>
         EffectivePlaybackMode switch
         {

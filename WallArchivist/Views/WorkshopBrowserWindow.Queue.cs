@@ -356,9 +356,11 @@ public sealed partial class WorkshopBrowserWindow
         bool anyCompleted = false;
         int stalledCount = 0;
         var now = DateTimeOffset.UtcNow;
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            var statuses = await _options.Gateway.GetDownloadStatusesAsync(trackIds, _windowCts.Token);
+            var statuses = await _options.Gateway.GetDownloadStatusesAsync(trackIds, timeoutCts.Token);
             if (_isClosed) return;
             _consecutiveQueuePollFailures = 0;
             foreach (var entry in _queueEntries)

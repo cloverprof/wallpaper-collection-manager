@@ -422,6 +422,8 @@ public sealed partial class WorkshopBrowserWindow
         if (FriendlyAuthor(browseItem) is null && browseItem.OwnerSteamId != 0)
             _ = ResolveDetailAuthorAsync(browseItem, cts.Token);
 
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
         try
         {
             var enriched = await _options.Gateway.GetItemDetailAsync(
@@ -429,7 +431,7 @@ public sealed partial class WorkshopBrowserWindow
                 includeAdditionalPreviews: true,
                 includeLongDescription: true,
                 includeChildren: true,
-                cts.Token);
+                timeoutCts.Token);
             if (_isClosed || cts.IsCancellationRequested || enriched is null || _activeDetailItem?.Id != browseItem.Id)
                 return;
             if (!Root.IsLoaded || enriched.Id != browseItem.Id) return;

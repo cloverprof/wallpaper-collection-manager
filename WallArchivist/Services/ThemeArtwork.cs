@@ -119,9 +119,20 @@ internal sealed record ThemeArtwork(
 
     internal static async Task<IRandomAccessStream> OpenNativeReadStreamAsync(string fullPath, CancellationToken cancellationToken = default)
     {
-        var file = await StorageFile.GetFileFromPathAsync(fullPath).AsTask(cancellationToken).ConfigureAwait(false);
+        string resolved = Path.GetFullPath(fullPath);
+        var file = await StorageFile.GetFileFromPathAsync(resolved).AsTask(cancellationToken).ConfigureAwait(false);
         return await file.OpenAsync(FileAccessMode.Read, StorageOpenOptions.AllowReadersAndWriters)
             .AsTask(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<IRandomAccessStream> OpenNativeWriteStreamAsync(string fullPath, CancellationToken cancellationToken = default)
+    {
+        var (dir, fileName) = NativeImageStreamGuard.ResolveWriteTarget(fullPath);
+        Directory.CreateDirectory(dir);
+        var folder = await StorageFolder.GetFolderFromPathAsync(dir).AsTask(cancellationToken).ConfigureAwait(false);
+        var file = await folder.CreateFileAsync(fileName, CreationCollisionOption.ReplaceExisting)
+            .AsTask(cancellationToken).ConfigureAwait(false);
+        return await file.OpenAsync(FileAccessMode.ReadWrite).AsTask(cancellationToken).ConfigureAwait(false);
     }
 
     internal static async Task<InMemoryRandomAccessStream> ToNativeMemoryStreamAsync(byte[] bytes)
@@ -387,11 +398,10 @@ internal sealed record ThemeArtwork(
         {
             ["ImageQuality"] = new BitmapTypedValue(WallpaperThemeCacheStore.CacheJpegQuality, Windows.Foundation.PropertyType.Single)
         };
-        using var fs = new FileStream(tempOutputPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-        using var output = fs.AsRandomAccessStream();
-        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, output, props);
+        using var output = await OpenNativeWriteStreamAsync(tempOutputPath).ConfigureAwait(false);
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, output, props).AsTask().ConfigureAwait(false);
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, outW, outH, 96, 96, pixelData.DetachPixelData());
-        await encoder.FlushAsync();
+        await encoder.FlushAsync().AsTask().ConfigureAwait(false);
         return ((int)outW, (int)outH);
     }
 
