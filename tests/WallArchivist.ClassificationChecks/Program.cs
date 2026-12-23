@@ -588,6 +588,7 @@ WallArchivist.ClassificationChecks.BilibiliCompareUiChecks.Run(Check);
 WallpaperSharePackChecks.Run(Check);
 GallerySortingChecks.Run(Check);
 CommunityClassificationChecks.Run(Check);
+CharacterGroupingChecks.Run(Check);
 ChaosHardeningChecks.Run(Check);
 SecurityAuditChecks.Run(Check);
 SimilarWallpaperChecks.Run(Check);

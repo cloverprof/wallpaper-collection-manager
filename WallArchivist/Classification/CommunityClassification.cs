@@ -152,6 +152,14 @@ internal static class CommunityClassification
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex ShortAsciiTokenPattern = new(@"\A[a-z0-9]{2,3}\z", RegexOptions.Compiled);
 
+    private static readonly (string WorkId, string LegacyCharId, string LegacyName, string TargetCharId)[]
+        LegacySeedCharacterRedirects =
+        [
+            // v0.5.0 seed created duplicate ai-9c5d0b58796a ("约克DE") for HMS York's "幻夜绮舞" skin
+            // alongside existing canonical azur-lane/york ("约克"). Only redirect unmodified legacy entries.
+            ("azur-lane", "ai-9c5d0b58796a", "约克DE", "york")
+        ];
+
     public static string ComputeSha256(string utf8Text) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(NormalizeNewLines(utf8Text.TrimStart('\uFEFF')))));
 
@@ -184,13 +192,14 @@ internal static class CommunityClassification
             return effectivePersonal;
 
         var redirectedCommunity = ApplyCategoryRedirects(community, state?.CategoryRedirects);
+        var normalizedPersonal = NormalizeLegacySeedPersonalEntries(redirectedCommunity, effectivePersonal, state?.CategoryRedirects);
         int ignoredPoison = 0;
 
         var worksById = new Dictionary<string, WorkRule>(StringComparer.Ordinal);
         foreach (var cw in redirectedCommunity.Works ?? [])
             worksById[cw.Id] = cw;
 
-        foreach (var pw in effectivePersonal.Works ?? [])
+        foreach (var pw in normalizedPersonal.Works ?? [])
         {
             if (worksById.TryGetValue(pw.Id, out var cw))
             {
@@ -283,7 +292,7 @@ internal static class CommunityClassification
                 ReplaceTitleWorksAndCharacters: sanitized.ReplaceTitleWorksAndCharacters == true ? true : null);
         }
 
-        foreach (var (id, pItem) in effectivePersonal.Items ?? [])
+        foreach (var (id, pItem) in normalizedPersonal.Items ?? [])
         {
             if (items.TryGetValue(id, out var cItem))
             {
@@ -1630,6 +1639,71 @@ internal static class CommunityClassification
             Vision: null,
             WorkEvidence: null,
             ReplaceTitleWorksAndCharacters: replaceTitle ? true : null);
+    }
+
+    private static ClassificationRules NormalizeLegacySeedPersonalEntries(
+        ClassificationRules community,
+        ClassificationRules personal,
+        Dictionary<string, string>? userRedirects)
+    {
+        if (personal.Works is not { Length: > 0 }) return personal;
+
+        var activeRedirects = new Dictionary<(string WorkId, string LegacyCharId), string>();
+        var communityWorks = (community.Works ?? []).ToDictionary(w => w.Id, StringComparer.Ordinal);
+        var personalWorks = personal.Works.ToDictionary(w => w.Id, StringComparer.Ordinal);
+
+        foreach (var (workId, legacyCharId, legacyName, targetCharId) in LegacySeedCharacterRedirects)
+        {
+            if (userRedirects?.ContainsKey($"Character:{workId}/{legacyCharId}") == true)
+                continue;
+            if (!communityWorks.TryGetValue(workId, out var cw)
+                || (cw.Characters ?? []).All(c => !string.Equals(c.Id, targetCharId, StringComparison.Ordinal)))
+                continue;
+            if (!personalWorks.TryGetValue(workId, out var pw))
+                continue;
+            var legacyChar = (pw.Characters ?? []).FirstOrDefault(c => string.Equals(c.Id, legacyCharId, StringComparison.Ordinal));
+            if (legacyChar is null || !string.Equals(legacyChar.Name.Trim(), legacyName, StringComparison.Ordinal))
+                continue;
+            activeRedirects[(workId, legacyCharId)] = targetCharId;
+        }
+
+        if (activeRedirects.Count == 0) return personal;
+
+        var updatedWorks = personal.Works.Select(work =>
+        {
+            if (work.Characters is not { Length: > 0 }) return work;
+            var remaining = work.Characters
+                .Where(c => !activeRedirects.ContainsKey((work.Id, c.Id)))
+                .ToArray();
+            return remaining.Length == work.Characters.Length
+                ? work
+                : work with { Characters = remaining.Length > 0 ? remaining : null };
+        }).ToArray();
+
+        Dictionary<string, ItemLabels>? updatedItems = null;
+        if (personal.Items is { Count: > 0 })
+        {
+            updatedItems = new Dictionary<string, ItemLabels>(personal.Items.Count, StringComparer.Ordinal);
+            foreach (var (id, item) in personal.Items)
+            {
+                if (item.Characters is not { Length: > 0 } chars
+                    || !chars.Any(c => activeRedirects.ContainsKey((c.WorkId, c.CharacterId))))
+                {
+                    updatedItems[id] = item;
+                    continue;
+                }
+                var rewritten = chars
+                    .Select(c => activeRedirects.TryGetValue((c.WorkId, c.CharacterId), out var target)
+                        ? c with { CharacterId = target }
+                        : c)
+                    .GroupBy(c => (c.WorkId, c.CharacterId))
+                    .Select(group => group.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c.Evidence)) ?? group.First())
+                    .ToArray();
+                updatedItems[id] = item with { Characters = rewritten };
+            }
+        }
+
+        return personal with { Works = updatedWorks, Items = updatedItems ?? personal.Items };
     }
 
     private static ClassificationRules ApplyCategoryRedirects(

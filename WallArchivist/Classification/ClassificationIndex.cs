@@ -50,9 +50,83 @@ public sealed class ClassificationIndex
         public string? Match(string title, string alias, IReadOnlySet<string>? allowed = null) =>
             Terms.FirstOrDefault(term => (allowed is null || allowed.Contains(term)) &&
                 (TextKey.ContainsTerm(title, term, WholeWords) || TextKey.ContainsTerm(alias, term, WholeWords)));
+
+        public void CollectSpans(int ownerIndex, string text, List<(int Owner, int Start, int End, string Term)> output,
+            List<(int Start, int End)> scratch)
+        {
+            if (text.Length == 0) return;
+            for (int i = 0; i < Terms.Length; i++)
+            {
+                string term = Terms[i];
+                scratch.Clear();
+                TextKey.CollectSpans(text, term, WholeWords, scratch);
+                for (int j = 0; j < scratch.Count; j++)
+                    output.Add((ownerIndex, scratch[j].Start, scratch[j].End, term));
+            }
+        }
+
         public static Matcher Create(string name, string[]? aliases, bool wholeWords = false) => new(
             (aliases ?? []).Append(name).Select(TextKey.Normalize).Distinct(StringComparer.Ordinal)
             .OrderByDescending(term => term.Length).ToArray(), wholeWords);
+    }
+
+    private static bool IsSpanStrictlyContained(int owner, int start, int end,
+        List<(int Owner, int Start, int End, string Term)> allSpans)
+    {
+        int len = end - start;
+        for (int i = 0; i < allSpans.Count; i++)
+        {
+            var other = allSpans[i];
+            if (other.Owner == owner) continue;
+            if (other.Start <= start && end <= other.End && (other.End - other.Start) > len)
+                return true;
+        }
+        return false;
+    }
+
+    private static string? LongestUncontainedTerm(int owner,
+        List<(int Owner, int Start, int End, string Term)> titleSpans,
+        List<(int Owner, int Start, int End, string Term)> aliasSpans)
+    {
+        string? best = null;
+        for (int i = 0; i < titleSpans.Count; i++)
+        {
+            var span = titleSpans[i];
+            if (span.Owner != owner) continue;
+            if (best is not null && span.Term.Length <= best.Length) continue;
+            if (!IsSpanStrictlyContained(owner, span.Start, span.End, titleSpans))
+                best = span.Term;
+        }
+        for (int i = 0; i < aliasSpans.Count; i++)
+        {
+            var span = aliasSpans[i];
+            if (span.Owner != owner) continue;
+            if (best is not null && span.Term.Length <= best.Length) continue;
+            if (!IsSpanStrictlyContained(owner, span.Start, span.End, aliasSpans))
+                best = span.Term;
+        }
+        return best;
+    }
+
+    private static string? FirstUncontainedAllowedTerm(int owner, IReadOnlySet<string> allowed,
+        List<(int Owner, int Start, int End, string Term)> titleSpans,
+        List<(int Owner, int Start, int End, string Term)> aliasSpans)
+    {
+        for (int i = 0; i < titleSpans.Count; i++)
+        {
+            var span = titleSpans[i];
+            if (span.Owner == owner && allowed.Contains(span.Term)
+                && !IsSpanStrictlyContained(owner, span.Start, span.End, titleSpans))
+                return span.Term;
+        }
+        for (int i = 0; i < aliasSpans.Count; i++)
+        {
+            var span = aliasSpans[i];
+            if (span.Owner == owner && allowed.Contains(span.Term)
+                && !IsSpanStrictlyContained(owner, span.Start, span.End, aliasSpans))
+                return span.Term;
+        }
+        return null;
     }
 
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
@@ -108,6 +182,13 @@ public sealed class ClassificationIndex
         var tagPool = new Dictionary<(FacetKey Key, string Name, string Evidence, string? NameInWork), ClassificationTag>();
         var tagBuf = new List<ClassificationTag>(16);
         var seenKeys = new HashSet<FacetKey>();
+        var spanScratch = new List<(int Start, int End)>(4);
+        var workTitleSpans = new List<(int Owner, int Start, int End, string Term)>(8);
+        var workAliasSpans = new List<(int Owner, int Start, int End, string Term)>(8);
+        var charTitleSpans = new List<(int Owner, int Start, int End, string Term)>(8);
+        var charAliasSpans = new List<(int Owner, int Start, int End, string Term)>(8);
+        var charHitBuf = new List<(CharacterRule Rule, FacetKey Key, string DisplayName, Matcher Match,
+            string? Hit, CharacterReference? Imported)>(8);
 
         foreach (var input in inputs)
         {
@@ -138,31 +219,74 @@ public sealed class ClassificationIndex
                 string? nameInWork = null) =>
                 AddFacet(new FacetKey(kind, key), label, evidence, synonyms, nameInWork);
 
-            foreach (var work in works)
+            workTitleSpans.Clear();
+            workAliasSpans.Clear();
+            if (matchTitle)
             {
+                for (int wi = 0; wi < works.Length; wi++)
+                {
+                    works[wi].Match.CollectSpans(wi, title, workTitleSpans, spanScratch);
+                    works[wi].Match.CollectSpans(wi, alias, workAliasSpans, spanScratch);
+                }
+            }
+
+            for (int wi = 0; wi < works.Length; wi++)
+            {
+                var work = works[wi];
                 var explicitWork = imported?.WorkIds?.Contains(work.Rule.Id, StringComparer.Ordinal) == true;
-                var workHit = matchTitle ? work.Match.Match(title, alias) : null;
-                var characterHits = work.Characters
-                    .Select(character => (character.Rule, character.Key, character.DisplayName, character.Match,
-                        Hit: matchTitle && character.Rule.MatchTitle != false ? character.Match.Match(title, alias) : null,
-                        Imported: imported?.Characters?.FirstOrDefault(item => item.WorkId == work.Rule.Id
-                            && item.CharacterId == character.Rule.Id)))
-                    .Where(character => character.Imported is not null || character.Hit is not null).ToArray();
-                var titleRole = characterHits.FirstOrDefault(character => !character.Rule.RequiresWork &&
-                    character.Hit is not null && (unambiguousRoleTerms.Contains(character.Hit) ||
-                        character.Match.Match(title, alias, unambiguousRoleTerms) is not null));
-                var importedRole = characterHits.FirstOrDefault(character => character.Imported is not null);
-                if (!explicitWork && workHit is null && titleRole.Rule is null && importedRole.Rule is null) continue;
+                var workHit = matchTitle ? LongestUncontainedTerm(wi, workTitleSpans, workAliasSpans) : null;
+
+                charTitleSpans.Clear();
+                charAliasSpans.Clear();
+                if (matchTitle)
+                {
+                    for (int ci = 0; ci < work.Characters.Length; ci++)
+                    {
+                        var character = work.Characters[ci];
+                        if (character.Rule.MatchTitle == false) continue;
+                        character.Match.CollectSpans(ci, title, charTitleSpans, spanScratch);
+                        character.Match.CollectSpans(ci, alias, charAliasSpans, spanScratch);
+                    }
+                }
+
+                charHitBuf.Clear();
+                (CharacterRule? Rule, string? Hit) titleRole = default;
+                CharacterRule? importedRoleRule = null;
+                CharacterReference? importedRoleRef = null;
+                for (int ci = 0; ci < work.Characters.Length; ci++)
+                {
+                    var character = work.Characters[ci];
+                    var hit = matchTitle && character.Rule.MatchTitle != false
+                        ? LongestUncontainedTerm(ci, charTitleSpans, charAliasSpans) : null;
+                    var importedChar = imported?.Characters?.FirstOrDefault(item => item.WorkId == work.Rule.Id
+                        && item.CharacterId == character.Rule.Id);
+                    if (importedChar is null && hit is null) continue;
+                    charHitBuf.Add((character.Rule, character.Key, character.DisplayName, character.Match, hit, importedChar));
+                    if (titleRole.Rule is null && !character.Rule.RequiresWork && hit is not null
+                        && (unambiguousRoleTerms.Contains(hit)
+                            || FirstUncontainedAllowedTerm(ci, unambiguousRoleTerms, charTitleSpans, charAliasSpans) is not null))
+                        titleRole = (character.Rule, hit);
+                    if (importedRoleRule is null && importedChar is not null)
+                    {
+                        importedRoleRule = character.Rule;
+                        importedRoleRef = importedChar;
+                    }
+                }
+
+                if (!explicitWork && workHit is null && titleRole.Rule is null && importedRoleRule is null) continue;
 
                 string workEvidence = workHit is not null ? $"名称匹配：{workHit}"
                     : explicitWork ? imported?.WorkEvidence?.GetValueOrDefault(work.Rule.Id) ?? importedEvidence
                     : titleRole.Rule is not null ? $"由角色匹配：{titleRole.Rule.Name}"
-                    : $"由角色匹配：{importedRole.Rule!.Name} · {importedRole.Imported?.Evidence ?? importedEvidence}";
+                    : $"由角色匹配：{importedRoleRule!.Name} · {importedRoleRef?.Evidence ?? importedEvidence}";
                 AddFacet(work.Key, work.Rule.Name, workEvidence, work.Match.Terms);
-                foreach (var character in characterHits)
+                for (int hi = 0; hi < charHitBuf.Count; hi++)
+                {
+                    var character = charHitBuf[hi];
                     AddFacet(character.Key, character.DisplayName,
                         character.Hit is not null ? $"名称匹配：{character.Hit}"
                             : character.Imported?.Evidence ?? importedEvidence, character.Match.Terms, character.Rule.Name);
+                }
             }
 
             foreach (var rule in scenery)
