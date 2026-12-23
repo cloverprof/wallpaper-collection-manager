@@ -66,6 +66,9 @@ internal sealed record WorkshopBrowserBackendHandlers
     public Func<ulong, uint, WallpaperRatingFilter, CancellationToken, Task<WorkshopBrowsePage>>? CollectionChildrenAsync { get; init; }
     public Func<ulong, WorkshopSearchQuery, CancellationToken, Task<WorkshopBrowsePage>>? AuthorPublishedAsync { get; init; }
     public Func<ulong, bool, bool, bool, CancellationToken, Task<WorkshopBrowseItem?>>? ItemDetailAsync { get; init; }
+    public System.Net.Http.HttpMessageHandler? HttpHandlerOverride { get; init; }
+    public Func<WorkshopSearchQuery, CancellationToken, WorkshopBrowsePage>? NativeBrowseOverride { get; init; }
+    public Func<ulong, bool, bool, bool, CancellationToken, WorkshopBrowseItem?>? NativeItemDetailOverride { get; init; }
     public WorkshopGatewayCapabilities? CapabilityOverrides { get; init; }
 }
 
@@ -122,14 +125,14 @@ internal sealed class LiveWorkshopBrowserGateway : IWorkshopBrowserGateway
         _decodeImageBytesAsync = decodeImageBytesAsync;
         _handlers = backendHandlers ?? new WorkshopBrowserBackendHandlers();
         Capabilities = _handlers.CapabilityOverrides ?? new WorkshopGatewayCapabilities(
-            SupportsCollections: _handlers.CollectionsBrowseAsync is not null,
+            SupportsCollections: true,
             SupportsCollectionChildren: true,
-            SupportsAuthorPublished: _handlers.AuthorPublishedAsync is not null,
-            SupportsTagGroupsOr: _handlers.ExtendedBrowseAsync is not null,
-            SupportsDateRanges: _handlers.ExtendedBrowseAsync is not null,
-            SupportsAdditionalPreviews: _handlers.ItemDetailAsync is not null,
-            SupportsLongDescription: _handlers.ItemDetailAsync is not null,
-            SupportsCursorPagination: false,
+            SupportsAuthorPublished: true,
+            SupportsTagGroupsOr: true,
+            SupportsDateRanges: true,
+            SupportsAdditionalPreviews: true,
+            SupportsLongDescription: true,
+            SupportsCursorPagination: true,
             SupportsMostFavoritedNative: false,
             SupportsUnsubscribe: true,
             SupportsDownloadStatus: true,
@@ -177,36 +180,12 @@ internal sealed class LiveWorkshopBrowserGateway : IWorkshopBrowserGateway
         if (_handlers.ExtendedBrowseAsync is { } extendedHandler)
             return await extendedHandler(query, ct).ConfigureAwait(false);
 
-        bool triedHttp = WorkshopSubscriptions.PreferHttpDiscovery && !WorkshopSubscriptions.IsHttpBrowseCircuitOpen;
-        var legacySort = WorkshopQueryTypeMapper.ToLegacySort(query.Sort, out _, out _);
-        var reasons = WorkshopQueryTypeMapper.DescribeLegacySearchDowngrades(query, out string? notice);
-        var legacyPage = await SearchAsync(
-            query.SearchText,
-            legacySort,
-            query.BuildLegacySingleTypeTag(),
-            query.RatingFilter,
-            query.NormalizedPage,
-            ct).ConfigureAwait(false);
-
-        // Note: Wave 1A should return actual BackendSource from the underlying search call to avoid
-        // inferring HTTP->Native fallback via the global IsHttpBrowseCircuitOpen flag under concurrency.
-        bool fellBackToNative = triedHttp && WorkshopSubscriptions.IsHttpBrowseCircuitOpen;
-        WorkshopSearchBackend backend = triedHttp && !fellBackToNative
-            ? WorkshopSearchBackend.HttpSsr
-            : WorkshopSearchBackend.NativeSteamUgc;
-        if (fellBackToNative)
-        {
-            reasons |= WorkshopDowngradeReason.HttpCircuitFallbackToNative;
-            notice = string.IsNullOrWhiteSpace(notice)
-                ? "HTTP SSR circuit opened; fell back to native ISteamUGC."
-                : $"{notice} HTTP SSR circuit opened; fell back to native ISteamUGC.";
-        }
-
-        return WorkshopBrowsePage.FromLegacyPage(
-            legacyPage,
-            backend: backend,
-            downgradeNotice: notice,
-            downgradeReasons: reasons);
+        return await WorkshopSubscriptions.BrowseWorkshopAsync(
+            _engineExecutableProvider(),
+            query,
+            ct,
+            _handlers.HttpHandlerOverride,
+            _handlers.NativeBrowseOverride).ConfigureAwait(false);
     }
 
     public async Task<WorkshopBrowsePage> BrowseCollectionsAsync(WorkshopSearchQuery query, CancellationToken ct)
@@ -214,17 +193,16 @@ internal sealed class LiveWorkshopBrowserGateway : IWorkshopBrowserGateway
         ArgumentNullException.ThrowIfNull(query);
         ct.ThrowIfCancellationRequested();
 
+        var collectionQuery = query with { Mode = WorkshopBrowseMode.Collections };
         if (_handlers.CollectionsBrowseAsync is { } handler)
-            return await handler(query with { Mode = WorkshopBrowseMode.Collections }, ct).ConfigureAwait(false);
+            return await handler(collectionQuery, ct).ConfigureAwait(false);
 
-        return new WorkshopBrowsePage(
-            Items: [],
-            TotalMatching: 0u,
-            Page: query.NormalizedPage,
-            PageSize: WorkshopPagination.HttpSsrPageSize,
-            BackendSource: WorkshopSearchBackend.LegacyGateway,
-            DowngradeNotice: "Collections browsing requires a Wave 1A backend handler.",
-            DowngradeReasons: WorkshopDowngradeReason.CollectionsModeUnsupported | WorkshopDowngradeReason.LegacyGatewayFallback);
+        return await WorkshopSubscriptions.BrowseWorkshopAsync(
+            _engineExecutableProvider(),
+            collectionQuery,
+            ct,
+            _handlers.HttpHandlerOverride,
+            _handlers.NativeBrowseOverride).ConfigureAwait(false);
     }
 
     public async Task<WorkshopBrowsePage> GetCollectionChildrenAsync(
@@ -243,23 +221,19 @@ internal sealed class LiveWorkshopBrowserGateway : IWorkshopBrowserGateway
         if (_handlers.CollectionChildrenAsync is { } handler)
             return await handler(collectionId, safePage, ratingFilter, ct).ConfigureAwait(false);
 
-        var lookup = await WorkshopSubscriptions.QueryItemsByIdsAsync(
-            _engineExecutableProvider(), [collectionId], expandCollections: true, progress: null, ct).ConfigureAwait(false);
-
-        var rawChildren = lookup.Items.Where(i => i.Id != collectionId).ToArray();
-        var filtered = ratingFilter == WallpaperRatingFilter.All
-            ? rawChildren
-            : rawChildren.Where(i => ratingFilter.Allows(i.Rating)).ToArray();
-
-        bool clientFiltered = ratingFilter != WallpaperRatingFilter.All && filtered.Length != rawChildren.Length;
-        return new WorkshopBrowsePage(
-            Items: filtered.Select(static i => WorkshopBrowseItem.FromRemoteItem(i)).ToArray(),
-            TotalMatching: (uint)filtered.Length,
-            Page: 1u,
-            PageSize: (uint)Math.Max(filtered.Length, 1),
-            BackendSource: WorkshopSearchBackend.HttpDetailsApi,
-            IsClientFiltered: clientFiltered,
-            UnfilteredPageItemCount: (uint)rawChildren.Length);
+        return await WorkshopSubscriptions.BrowseWorkshopAsync(
+            _engineExecutableProvider(),
+            new WorkshopSearchQuery
+            {
+                Mode = WorkshopBrowseMode.CollectionChildren,
+                CollectionId = collectionId,
+                Page = safePage,
+                RatingFilter = ratingFilter,
+                IncludeChildren = true
+            },
+            ct,
+            _handlers.HttpHandlerOverride,
+            _handlers.NativeBrowseOverride).ConfigureAwait(false);
     }
 
     public async Task<WorkshopBrowsePage> GetAuthorPublishedAsync(
@@ -275,17 +249,16 @@ internal sealed class LiveWorkshopBrowserGateway : IWorkshopBrowserGateway
             return new WorkshopBrowsePage([], 0u, query.NormalizedPage, WorkshopPagination.HttpSsrPageSize, BackendSource: WorkshopSearchBackend.Unknown);
         }
 
+        var authorQuery = query with { Mode = WorkshopBrowseMode.AuthorPublished, AuthorSteamId = authorSteamId };
         if (_handlers.AuthorPublishedAsync is { } handler)
-            return await handler(authorSteamId, query with { Mode = WorkshopBrowseMode.AuthorPublished, AuthorSteamId = authorSteamId }, ct).ConfigureAwait(false);
+            return await handler(authorSteamId, authorQuery, ct).ConfigureAwait(false);
 
-        return new WorkshopBrowsePage(
-            Items: [],
-            TotalMatching: 0u,
-            Page: query.NormalizedPage,
-            PageSize: WorkshopPagination.HttpSsrPageSize,
-            BackendSource: WorkshopSearchBackend.LegacyGateway,
-            DowngradeNotice: "Author published listing requires a Wave 1A backend handler.",
-            DowngradeReasons: WorkshopDowngradeReason.AuthorModeUnsupported | WorkshopDowngradeReason.LegacyGatewayFallback);
+        return await WorkshopSubscriptions.BrowseWorkshopAsync(
+            _engineExecutableProvider(),
+            authorQuery,
+            ct,
+            _handlers.HttpHandlerOverride,
+            _handlers.NativeBrowseOverride).ConfigureAwait(false);
     }
 
     public async Task<WorkshopBrowseItem?> GetItemDetailAsync(
@@ -301,31 +274,15 @@ internal sealed class LiveWorkshopBrowserGateway : IWorkshopBrowserGateway
         if (_handlers.ItemDetailAsync is { } handler)
             return await handler(workshopId, includeAdditionalPreviews, includeLongDescription, includeChildren, ct).ConfigureAwait(false);
 
-        string? exe = _engineExecutableProvider();
-        var parentLookup = await WorkshopSubscriptions.QueryItemsByIdsAsync(
-            exe, [workshopId], expandCollections: false, progress: null, ct).ConfigureAwait(false);
-        var parent = parentLookup.Items.FirstOrDefault(i => i.Id == workshopId);
-        if (parent is null) return null;
-
-        ulong[] childIds = [];
-        bool isCollection = false;
-        if (includeChildren && parent.FileSizeBytes == 0)
-        {
-            var expanded = await WorkshopSubscriptions.QueryItemsByIdsAsync(
-                exe, [workshopId], expandCollections: true, progress: null, ct).ConfigureAwait(false);
-            childIds = expanded.Items
-                .Select(static i => i.Id)
-                .Where(id => id != 0 && id != workshopId)
-                .Distinct()
-                .ToArray();
-            isCollection = childIds.Length > 0;
-        }
-
-        return WorkshopBrowseItem.FromRemoteItem(
-            parent,
-            childIds: childIds,
-            isCollection: isCollection,
-            numChildren: isCollection ? (uint)childIds.Length : null);
+        return await WorkshopSubscriptions.GetItemDetailAsync(
+            _engineExecutableProvider(),
+            workshopId,
+            includeAdditionalPreviews,
+            includeLongDescription,
+            includeChildren,
+            ct,
+            _handlers.HttpHandlerOverride,
+            _handlers.NativeItemDetailOverride).ConfigureAwait(false);
     }
 
     public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(
