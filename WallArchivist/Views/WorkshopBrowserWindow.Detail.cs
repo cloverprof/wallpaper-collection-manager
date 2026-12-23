@@ -91,10 +91,16 @@ public sealed partial class WorkshopBrowserWindow
         };
         var heroFrame = new Border
         {
-            Height = 264, CornerRadius = new CornerRadius(10),
+            MaxHeight = 360, CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1), BorderBrush = _borderHairlineBrush,
             Background = _coverFallbackBrush,
             Child = new Grid { Children = { _detailHeroImage, _detailFrost } }
+        };
+        heroFrame.SizeChanged += (_, e) =>
+        {
+            if (_isClosed || e.NewSize.Width < 1) return;
+            double side = Math.Min(360, Math.Round(e.NewSize.Width));
+            if (Math.Abs(heroFrame.Height - side) > 0.5) heroFrame.Height = side;
         };
 
         _detailExtraPreviewsHost = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -134,6 +140,7 @@ public sealed partial class WorkshopBrowserWindow
         {
             FontSize = 13,
             LineHeight = 21,
+            Margin = new Thickness(0, 2, 0, 2),
             TextWrapping = TextWrapping.Wrap,
             Foreground = _textSecondaryBrush
         };
@@ -177,15 +184,7 @@ public sealed partial class WorkshopBrowserWindow
                 _detailTitleText,
                 _detailAuthorButton,
                 _detailStatsHost,
-                new Border
-                {
-                    CornerRadius = new CornerRadius(8),
-                    BorderThickness = new Thickness(1),
-                    BorderBrush = _borderHairlineBrush,
-                    Background = _panelSubtleBrush,
-                    Padding = new Thickness(9, 8, 9, 8),
-                    Child = _detailDescText
-                },
+                _detailDescText,
                 _detailChildrenSection,
                 new StackPanel
                 {
@@ -218,8 +217,8 @@ public sealed partial class WorkshopBrowserWindow
         // Bottom actions footer
         _detailPrimaryActionBtn = new Button
         {
-            Height = 36,
-            CornerRadius = new CornerRadius(12),
+            Height = 34,
+            CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
             Content = UiText.Get("订阅并下载")
@@ -584,7 +583,7 @@ public sealed partial class WorkshopBrowserWindow
         if (_detailStatsHost is null) return;
         AddCell(_detailStatsHost, new Border
         {
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(6),
             Background = _panelSubtleBrush, BorderBrush = _borderHairlineBrush,
             BorderThickness = new Thickness(1), Padding = new Thickness(9, 6, 9, 7),
             Child = new StackPanel

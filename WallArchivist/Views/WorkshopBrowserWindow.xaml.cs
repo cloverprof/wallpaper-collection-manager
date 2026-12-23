@@ -297,7 +297,6 @@ public sealed partial class WorkshopBrowserWindow : Window
                 new(WorkshopPreviewMotionMode.All, UiText.Get("动图：全部")),
                 new(WorkshopPreviewMotionMode.Off, UiText.Get("动图：关闭"))
             ];
-            PreviewMotionCombo.ItemsSource = motionOptions;
             SettingsMotionCombo.ItemsSource = motionOptions;
             int motionIdx = _motionMode switch
             {
@@ -305,7 +304,6 @@ public sealed partial class WorkshopBrowserWindow : Window
                 WorkshopPreviewMotionMode.Off => 2,
                 _ => 0
             };
-            PreviewMotionCombo.SelectedIndex = motionIdx;
             SettingsMotionCombo.SelectedIndex = motionIdx;
 
             FlyoutRatingEveryone.Checked += (_, _) => OnRatingCheckChanged(FlyoutRatingEveryone, WallpaperRatingFilter.Everyone, true);
@@ -406,7 +404,6 @@ public sealed partial class WorkshopBrowserWindow : Window
         AutomationProperties.SetName(ScreenshotModeButton, ScreenshotModeLabel.Text);
         AutomationProperties.SetName(SearchInput, UiText.Get("工坊搜索框"));
         AutomationProperties.SetName(SortCombo, UiText.Get("排序方式"));
-        AutomationProperties.SetName(PreviewMotionCombo, UiText.Get("动态预览模式"));
         AutomationProperties.SetName(PageJumpInput, UiText.Get("跳转页码"));
 
         QueueEmpty.Text = UiText.Get("当前没有下载任务");
@@ -461,7 +458,6 @@ public sealed partial class WorkshopBrowserWindow : Window
         UpdateOptics(palette);
         ModeSwitchContainer.BorderBrush = chromeRim;
         EmptyStatePanel.BorderBrush = ContextSeal.BorderBrush = chromeRim;
-        TopCommandCard.BorderBrush = chromeRim;
         FilterRailCard.BorderBrush = chromeRim;
         DetailDrawerCard.BorderBrush = chromeRim;
         BottomDockCard.BorderBrush = chromeRim;
@@ -487,7 +483,6 @@ public sealed partial class WorkshopBrowserWindow : Window
             SearchInput.Foreground = _textPrimaryBrush;
             SearchInput.PlaceholderForeground = _textSecondaryBrush;
             Typography.SetNumeralAlignment(Root, FontNumeralAlignment.Tabular);
-            TopCommandCard.Background = _raisedBrush;
             FilterRailCard.Background = _panelBrush;
             DetailDrawerCard.Background = _raisedBrush;
             OverlayDrawerHost.Background = _raisedBrush;
@@ -945,7 +940,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         try
         {
             int idx = mode switch { WorkshopPreviewMotionMode.All => 1, WorkshopPreviewMotionMode.Off => 2, _ => 0 };
-            PreviewMotionCombo.SelectedIndex = idx; SettingsMotionCombo.SelectedIndex = idx;
+            SettingsMotionCombo.SelectedIndex = idx;
         }
         finally { _suppressUiEvents = false; }
         ApplyMotionModeToRealizedCards();

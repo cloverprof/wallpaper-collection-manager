@@ -43,7 +43,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         public readonly Grid Root = new()
         {
-            CornerRadius = new CornerRadius(10), ColumnSpacing = 10, Margin = new Thickness(0, 2, 10, 2),
+            CornerRadius = new CornerRadius(6), ColumnSpacing = 10, Margin = new Thickness(0, 2, 10, 2),
             Padding = new Thickness(12, 4, 5, 4), BorderThickness = new Thickness(1)
         };
         public readonly FontIcon Signal = new() { FontSize = 14 };

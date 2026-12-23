@@ -10,9 +10,9 @@
     <Grid x:Name="Root">
         <Grid.Resources>
             <Style x:Key="WsModePillStyle" TargetType="ToggleButton">
-                <Setter Property="Height" Value="30" />
-                <Setter Property="Padding" Value="14,4" />
-                <Setter Property="CornerRadius" Value="15" />
+                <Setter Property="Height" Value="28" />
+                <Setter Property="Padding" Value="12,3" />
+                <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="FontSize" Value="12" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="BorderThickness" Value="0" />
@@ -65,8 +65,8 @@
                 </StackPanel>
             </Grid>
 
-            <!-- 3-Mode Segmented Pill Switch (outside drag region via passthrough rects) -->
-            <Border x:Name="ModeSwitchContainer" Grid.Column="2" Padding="3" CornerRadius="19"
+            <!-- 3-Mode Segmented Switch (outside drag region via passthrough rects) -->
+            <Border x:Name="ModeSwitchContainer" Grid.Column="2" Padding="2" CornerRadius="8"
                     Margin="0,0,8,0" VerticalAlignment="Center" BorderThickness="1">
                 <StackPanel Orientation="Horizontal" Spacing="2">
                     <ToggleButton x:Name="ExploreModeButton" Style="{StaticResource WsModePillStyle}"
@@ -135,9 +135,9 @@
             <Grid x:Name="TitleBarTourHost" Grid.Column="4" VerticalAlignment="Center" Margin="0,0,6,0" />
         </Grid>
 
-        <!-- Row 1: Compact Command Bar (Breadcrumb shown only in author/collection views or smart paste detection) -->
-        <Border x:Name="TopCommandCard" Grid.Row="1" Margin="16,0,16,6" Padding="10,7" CornerRadius="10"
-                BorderThickness="1">
+        <!-- Row 1: Frameless Command Bar (Breadcrumb shown only in author/collection views or smart paste detection) -->
+        <Border x:Name="TopCommandCard" Grid.Row="1" Margin="16,0,16,6" Padding="0,2"
+                Background="Transparent" BorderThickness="0">
             <Grid RowSpacing="6">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -226,9 +226,9 @@
                         </Button.Flyout>
                     </Button>
 
-                    <!-- Keyboard shortcut hint button -->
-                    <Button x:Name="ShortcutsHelpButton" Grid.Column="5" Style="{StaticResource WsCompactIconButtonStyle}"
-                            BorderThickness="1">
+                    <!-- Keyboard shortcut hint button (aligned flush with 34 DIP command row) -->
+                    <Button x:Name="ShortcutsHelpButton" Grid.Column="5" Width="34" Height="34" Padding="0"
+                            CornerRadius="6" BorderThickness="1">
                         <FontIcon Glyph="&#xE765;" FontSize="13" />
                         <Button.Flyout>
                             <Flyout Placement="BottomEdgeAlignedRight">
@@ -271,7 +271,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- Left Collapsible Filter Rail (240 DIP; auto-collapses < 1080 DIP) -->
-            <Border x:Name="FilterRailCard" Grid.Column="0" CornerRadius="14" BorderThickness="1">
+            <Border x:Name="FilterRailCard" Grid.Column="0" CornerRadius="10" BorderThickness="1">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                               Padding="10,10,8,12">
                     <StackPanel x:Name="FilterSectionsHost" Spacing="6" />
@@ -345,8 +345,6 @@
                                                   FontSize="11.5" BorderThickness="1" Click="HideInstalledToggle_Click" />
                                     <ToggleButton x:Name="PrivacyBlurToggle" Height="26" Padding="8,0" CornerRadius="6"
                                                   FontSize="11.5" BorderThickness="1" Click="PrivacyBlurToggle_Click" />
-                                    <ComboBox x:Name="PreviewMotionCombo" Height="26" CornerRadius="6" MinWidth="102" FontSize="11.5"
-                                              Padding="7,1" SelectionChanged="PreviewMotionCombo_SelectionChanged" />
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
@@ -375,7 +373,7 @@
                         </ScrollViewer>
 
                         <ProgressBar x:Name="SearchProgress" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed" />
-                        <StackPanel x:Name="EmptyStatePanel" Padding="24,18" CornerRadius="14" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        <StackPanel x:Name="EmptyStatePanel" Padding="24,18" CornerRadius="10" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center"
                                     Spacing="8" MaxWidth="440" Visibility="Collapsed">
                             <FontIcon x:Name="EmptyStateIcon" Glyph="&#xE721;" FontSize="32" HorizontalAlignment="Center" />
                             <TextBlock x:Name="EmptyStateTitle" FontSize="16" TextWrapping="Wrap" FontWeight="SemiBold"
@@ -459,7 +457,7 @@
             </Grid>
 
             <!-- Right Collapsible Detail Drawer (340 DIP; overlay on narrow viewports) -->
-            <Border x:Name="DetailDrawerCard" Grid.Column="2" CornerRadius="14" BorderThickness="1"
+            <Border x:Name="DetailDrawerCard" Grid.Column="2" CornerRadius="10" BorderThickness="1"
                     Visibility="Collapsed">
                 <Grid x:Name="DetailDrawerHost" />
             </Border>
@@ -467,12 +465,12 @@
             <!-- Narrow-viewport floating overlay backdrop for Filter Rail / Detail Drawer -->
             <Border x:Name="OverlayScrim" Grid.ColumnSpan="3" Visibility="Collapsed"
                     PointerPressed="OverlayScrim_PointerPressed" />
-            <Border x:Name="OverlayDrawerHost" Grid.ColumnSpan="3" CornerRadius="14"
+            <Border x:Name="OverlayDrawerHost" Grid.ColumnSpan="3" CornerRadius="10"
                     Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Stretch" />
         </Grid>
 
         <!-- Row 3: Single Merged 44 DIP Bottom Bar (Selection + Inline Pagination + Queue & Subscribe) -->
-        <Border x:Name="BottomDockCard" Grid.Row="3" Margin="16,0,16,12" CornerRadius="12" BorderThickness="1">
+        <Border x:Name="BottomDockCard" Grid.Row="3" Margin="16,0,16,12" CornerRadius="10" BorderThickness="1">
             <StackPanel>
                 <!-- Expandable Queue Panel (hidden by default) -->
                 <Border x:Name="QueueDrawerPanel" BorderThickness="0,0,0,1" Visibility="Collapsed"

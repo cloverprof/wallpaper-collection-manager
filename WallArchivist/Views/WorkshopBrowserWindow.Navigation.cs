@@ -127,13 +127,6 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
-    private void PreviewMotionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_suppressUiEvents || _isClosed) return;
-        if (PreviewMotionCombo.SelectedItem is MotionOption option)
-            SetMotionMode(option.Mode);
-    }
-
     private void HideInstalledToggle_Click(object sender, RoutedEventArgs e)
     {
         _hideLocallyInstalled = HideInstalledToggle.IsChecked == true;

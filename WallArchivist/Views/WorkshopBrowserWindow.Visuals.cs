@@ -97,6 +97,7 @@ public sealed partial class WorkshopBrowserWindow
         holder.Root.BorderBrush = selected ? _accentBrush : holder.Hovered ? _pillBorderBrush : _borderHairlineBrush;
         holder.SelectPlate.Background = selected ? _captionPlate : _raisedBrush;
         holder.SelectPlate.BorderBrush = selected ? _accentBrush : _pillBorderBrush;
+        holder.SelectPlate.Opacity = (selected || holder.Hovered || _selectedIds.Count > 0) ? 1 : 0;
     }
 
     private void SetCardHover(CardHolder holder, bool hover)
@@ -104,28 +105,9 @@ public sealed partial class WorkshopBrowserWindow
         if (_isClosed || !holder.Root.IsLoaded || holder.Hovered == hover) return;
         holder.Hovered = hover;
         PaintCard(holder);
-        var visual = ElementCompositionPreview.GetElementVisual(holder.Root);
-        visual.CenterPoint = new Vector3((float)holder.Root.ActualWidth / 2, (float)holder.Root.ActualHeight / 2, 0);
-        using var scale = visual.Compositor.CreateVector3KeyFrameAnimation();
-        scale.Duration = TimeSpan.FromMilliseconds(hover ? 145 : 115);
-        scale.InsertKeyFrame(1, hover && ThemeService.Active.Animations ? new Vector3(1.012f, 1.012f, 1) : Vector3.One);
-        visual.StartAnimation("Scale", scale);
-        using var lift = visual.Compositor.CreateVector3KeyFrameAnimation();
-        lift.Duration = scale.Duration;
-        lift.InsertKeyFrame(1, new Vector3(0, hover && ThemeService.Active.Animations ? -2 : 0, 0));
-        visual.StartAnimation("Translation", lift);
     }
 
-    private static void ResetCardHover(CardHolder holder)
-    {
-        if (!holder.Hovered) return;
-        holder.Hovered = false;
-        var visual = ElementCompositionPreview.GetElementVisual(holder.Root);
-        visual.StopAnimation("Translation");
-        visual.Properties.InsertVector3("Translation", Vector3.Zero);
-        visual.StopAnimation("Scale");
-        visual.Scale = Vector3.One;
-    }
+    private static void ResetCardHover(CardHolder holder) => holder.Hovered = false;
 
     private bool CanPreview(WallpaperContentRating rating) =>
         _ratingFilter.Allows(rating) && (!_maskSensitive || rating == WallpaperContentRating.Everyone);
@@ -142,8 +124,8 @@ public sealed partial class WorkshopBrowserWindow
             Background = _pillBgBrush,
             BorderBrush = _pillBorderBrush,
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 6, 12, 6),
-            CornerRadius = new CornerRadius(17),
+            Padding = new Thickness(10, 5, 10, 5),
+            CornerRadius = new CornerRadius(6),
             Child = new StackPanel
             {
                 Orientation = Orientation.Horizontal,

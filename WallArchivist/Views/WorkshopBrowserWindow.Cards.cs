@@ -212,11 +212,11 @@ public sealed partial class WorkshopBrowserWindow
         var statusText = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold };
         var statusBadge = new Border
         {
-            CornerRadius = new CornerRadius(9),
+            CornerRadius = new CornerRadius(4),
             Padding = new Thickness(6, 2, 6, 2),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(7, 0, 0, 7),
+            Margin = new Thickness(6, 0, 0, 6),
             Background = _captionPlate,
             Visibility = Visibility.Collapsed,
             Child = statusText
@@ -225,12 +225,13 @@ public sealed partial class WorkshopBrowserWindow
         var ratingText = new TextBlock { FontSize = 10, FontWeight = FontWeights.SemiBold };
         var ratingBadge = new Border
         {
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(4),
             Padding = new Thickness(5, 1, 5, 1),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 6, 6, 0),
             Background = _captionPlate,
+            Visibility = Visibility.Collapsed,
             Child = ratingText
         };
 
@@ -248,6 +249,7 @@ public sealed partial class WorkshopBrowserWindow
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(2),
+            Opacity = 0,
             Child = selectBox
         };
 
@@ -345,7 +347,6 @@ public sealed partial class WorkshopBrowserWindow
             StatsText = statsText
         };
         cardBorder.Tag = holder;
-        ElementCompositionPreview.SetIsTranslationEnabled(cardBorder, true);
         cardBorder.Loaded += (_, _) =>
         {
             if (_isClosed || holder.BoundItem is not { } item) return;
@@ -454,7 +455,7 @@ public sealed partial class WorkshopBrowserWindow
         {
             int pctInt = (int)Math.Clamp(Math.Round(pct), 0, 100);
             holder.StatusText.Text = pctInt > 0 ? UiText.Format($"下载中 {pctInt}%") : UiText.Get("正在下载");
-            holder.StatusText.Foreground = _infoBlueBrush;
+            holder.StatusText.Foreground = _accentBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
         }
         else if (browseItem.IsCollection)
@@ -462,13 +463,13 @@ public sealed partial class WorkshopBrowserWindow
             holder.StatusText.Text = browseItem.NumChildren is { } nc
                 ? UiText.Format($"合集 · {nc}")
                 : UiText.Get("合集");
-            holder.StatusText.Foreground = _warnAmberBrush;
+            holder.StatusText.Foreground = _textPrimaryBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
         }
         else if (queued)
         {
             holder.StatusText.Text = UiText.Get("队列 / 已订阅");
-            holder.StatusText.Foreground = _infoBlueBrush;
+            holder.StatusText.Foreground = _textPrimaryBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
         }
         else
@@ -476,13 +477,17 @@ public sealed partial class WorkshopBrowserWindow
             holder.StatusBadge.Visibility = Visibility.Collapsed;
         }
 
-        holder.RatingText.Text = RatingLabel(item.Rating);
-        holder.RatingText.Foreground = item.Rating switch
+        // Hide ubiquitous G badge; display non-G ratings neutrally without alarm colors.
+        if (item.Rating == WallpaperContentRating.Everyone)
         {
-            WallpaperContentRating.Questionable => _warnAmberBrush,
-            WallpaperContentRating.Mature => _dangerRedBrush,
-            _ => _textSecondaryBrush
-        };
+            holder.RatingBadge.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            holder.RatingText.Text = RatingLabel(item.Rating);
+            holder.RatingText.Foreground = _textSecondaryBrush;
+            holder.RatingBadge.Visibility = Visibility.Visible;
+        }
 
         PaintCard(holder);
         holder.PrivacyScrim.Visibility = !CanPreview(item.Rating)
@@ -505,10 +510,19 @@ public sealed partial class WorkshopBrowserWindow
     private void OnCardSelectionChanged(CardHolder holder, bool isChecked)
     {
         if (_isClosed || !holder.Root.IsLoaded || _suppressUiEvents || holder.BoundItem is null) return;
+        int prevCount = _selectedIds.Count;
         ulong id = holder.BoundItem.Id;
         if (isChecked) _selectedIds.Add(id);
         else _selectedIds.Remove(id);
-        PaintCard(holder);
+        if ((prevCount == 0) != (_selectedIds.Count == 0))
+        {
+            foreach (var h in _realizedCards)
+                if (!_isClosed && h.Root.IsLoaded) PaintCard(h);
+        }
+        else
+        {
+            PaintCard(holder);
+        }
         UpdateSelectionSummary();
     }
 
