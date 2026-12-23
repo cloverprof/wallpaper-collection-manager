@@ -26,6 +26,7 @@ import io
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import ssl
@@ -49,6 +50,15 @@ COMPACT_CODE_RE = re.compile(r"WALLARCHIVIST-(?:DELTA|PACK):v1:[A-Za-z0-9+/=\s]+
 RFC822_SIZE_RE = re.compile(rb"RFC822\.SIZE\s+(\d+)", re.IGNORECASE)
 CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 VERSION_RE = re.compile(r"^[0-9A-Za-z._-]{1,48}$")
+
+GITHUB_BLOB_BASE = "https://github.com/cloverprof/wallpaper-collection-manager/blob/main"
+GITHUB_RAW_BASE = "https://raw.githubusercontent.com/cloverprof/wallpaper-collection-manager/main"
+MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
+HTML_IMG_SRC_RE = re.compile(
+    r'(<img\b[^>]*?(?<![\w-])src\s*=\s*)(["\'])([^"\']+)\2',
+    re.IGNORECASE,
+)
+EXTERNAL_URL_SCHEME_RE = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//|#)", re.IGNORECASE)
 
 
 def load_config(config_path: Path) -> dict[str, str | int]:
@@ -249,6 +259,81 @@ def looks_like_submission(text: str) -> bool:
     return False
 
 
+def resolve_repo_relative_image(target: str, *, is_readme: bool) -> str | None:
+    """Resolve a repo-relative image reference from README.md or docs/*.md to a normalized POSIX path."""
+    stripped = target.strip()
+    if not stripped or EXTERNAL_URL_SCHEME_RE.match(stripped):
+        return None
+    suffix_idx = len(stripped)
+    for sep in ("?", "#"):
+        idx = stripped.find(sep)
+        if idx != -1 and idx < suffix_idx:
+            suffix_idx = idx
+    path_part = stripped[:suffix_idx].replace("\\", "/")
+    query_or_frag = stripped[suffix_idx:]
+    if not path_part:
+        return None
+    if path_part.startswith("/"):
+        joined = path_part.lstrip("/")
+    elif is_readme:
+        joined = path_part
+    else:
+        joined = posixpath.join("docs", path_part)
+    normalized = posixpath.normpath(joined)
+    if normalized in ("", ".") or normalized == ".." or normalized.startswith("../"):
+        return None
+    return normalized + query_or_frag
+
+
+def rewrite_staged_markdown(
+    text: str,
+    *,
+    is_readme: bool,
+    blob_base: str = GITHUB_BLOB_BASE,
+    raw_base: str = GITHUB_RAW_BASE,
+) -> str:
+    """Rewrite relative image and document links to GitHub raw/blob URLs for upload staging."""
+    raw_root = raw_base.rstrip("/")
+    blob_root = blob_base.rstrip("/")
+
+    def _rewrite_md_image(match: re.Match[str]) -> str:
+        alt, raw_target = match.group(1), match.group(2)
+        target_match = re.match(r"^(\s*)(<[^>]+>|\S+)(.*)$", raw_target, re.DOTALL)
+        if not target_match:
+            return match.group(0)
+        lead, dest, tail = target_match.group(1), target_match.group(2), target_match.group(3)
+        wrapped = dest.startswith("<") and dest.endswith(">")
+        inner_dest = dest[1:-1] if wrapped else dest
+        resolved = resolve_repo_relative_image(inner_dest, is_readme=is_readme)
+        if resolved is None:
+            return match.group(0)
+        rewritten = f"<{raw_root}/{resolved}>" if wrapped else f"{raw_root}/{resolved}"
+        return f"![{alt}]({lead}{rewritten}{tail})"
+
+    def _rewrite_html_img(match: re.Match[str]) -> str:
+        prefix, quote, src = match.group(1), match.group(2), match.group(3)
+        resolved = resolve_repo_relative_image(src, is_readme=is_readme)
+        if resolved is None:
+            return match.group(0)
+        return f"{prefix}{quote}{raw_root}/{resolved}{quote}"
+
+    text = MD_IMAGE_RE.sub(_rewrite_md_image, text)
+    text = HTML_IMG_SRC_RE.sub(_rewrite_html_img, text)
+    if is_readme:
+        text = re.sub(
+            r"(?<!!)\[([^\]]+)\]\((?!https?://|mailto:|#)([^)]+)\)",
+            rf"[\1]({blob_root}/\2)",
+            text,
+        )
+    else:
+        text = re.sub(
+            r"(?<!!)\[([^\]]+)\]\(\.\./([^)]+)\)",
+            rf"[\1]({blob_root}/\2)",
+            text,
+        )
+    return text
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Fetch WallArchivist community submissions via IMAP.")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help="Path to local gitignored IMAP JSON config.")
@@ -407,8 +492,6 @@ def main() -> int:
             UPLOAD_STAGING_DIR.mkdir(parents=True, exist_ok=True)
             shutil.copy2(COMMUNITY_DIR / "community-classification.json", UPLOAD_STAGING_DIR / "community-classification.json")
             shutil.copy2(COMMUNITY_DIR / "manifest.json", UPLOAD_STAGING_DIR / "manifest.json")
-            blob_base = "https://github.com/cloverprof/wallpaper-collection-manager/blob/main"
-            raw_base = "https://raw.githubusercontent.com/cloverprof/wallpaper-collection-manager/main"
             for src_rel, dst_name, is_readme in (
                 ("docs/AI-Classification-Tutorial.md", "AI-Classification-Tutorial.md", False),
                 ("docs/AI-Classification.md", "AI-Classification.md", False),
@@ -421,20 +504,7 @@ def main() -> int:
                 src_file = REPO_ROOT / src_rel
                 if src_file.exists():
                     text = src_file.read_text(encoding="utf-8")
-                    if is_readme:
-                        text = re.sub(r"!\[([^\]]*)\]\(docs/screenshots/([^)]+)\)", rf"![\1]({raw_base}/docs/screenshots/\2)", text)
-                        text = re.sub(
-                            r"(?<!!)\[([^\]]+)\]\((?!https?://|mailto:|#)([^)]+)\)",
-                            rf"[\1]({blob_base}/\2)",
-                            text,
-                        )
-                    else:
-                        text = re.sub(r"!\[([^\]]*)\]\(screenshots/([^)]+)\)", rf"![\1]({raw_base}/docs/screenshots/\2)", text)
-                        text = re.sub(
-                            r"(?<!!)\[([^\]]+)\]\(\.\./([^)]+)\)",
-                            rf"[\1]({blob_base}/\2)",
-                            text,
-                        )
+                    text = rewrite_staged_markdown(text, is_readme=is_readme)
                     (UPLOAD_STAGING_DIR / dst_name).write_text(text, encoding="utf-8")
             print(f"Synced latest community pack & guides -> {UPLOAD_STAGING_DIR}")
             print("Review newly added works/conflicts and run `git diff --stat` before pushing or uploading.")

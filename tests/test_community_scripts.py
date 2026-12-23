@@ -177,6 +177,113 @@ class CommunityScripts(unittest.TestCase):
         self.assertNotIn("\\", cleaned)
         self.assertEqual(cleaned, "user@example.comA002 LOGOUT")
 
+    def test_readme_staging_rewrites_media_screenshots_and_logo_urls(self):
+        mod = runpy.run_path(str(SCRIPTS / "fetch-community-mail.py"))
+        rewrite = mod["rewrite_staged_markdown"]
+        raw_base = mod["GITHUB_RAW_BASE"]
+        blob_base = mod["GITHUB_BLOB_BASE"]
+        sample = "\n".join([
+            '<img src="WallArchivist/Assets/Icons/WallArchivist.png" alt="WallArchivist Logo" width="92" />',
+            "<img alt='Gallery' src='docs/media/v10-studio-gpu-fx.png' width='600' />",
+            '<img data-src="docs/media/ignored.png" src="./docs/media/v10-dock-sidebar.png" />',
+            '<img src="https://example.com/external-logo.png" />',
+            '<img src="http://example.com/legacy-logo.png" />',
+            "![Main](docs/media/v10-main-gallery.png)",
+            "![Legacy](docs/screenshots/v05-export.png)",
+            "![Icon](WallArchivist/Assets/Icons/WallArchivist.png)",
+            "![Badge](https://img.shields.io/badge/License-MIT-16a34a.svg)",
+            "![HttpImg](http://example.com/preview.png)",
+            "[User Guide](docs/User-Guide.md)",
+            "[Section](#overview)",
+        ])
+        rewritten = rewrite(sample, is_readme=True)
+        self.assertIn(f'<img src="{raw_base}/WallArchivist/Assets/Icons/WallArchivist.png" alt="WallArchivist Logo" width="92" />', rewritten)
+        self.assertIn(f"<img alt='Gallery' src='{raw_base}/docs/media/v10-studio-gpu-fx.png' width='600' />", rewritten)
+        self.assertIn(f'<img data-src="docs/media/ignored.png" src="{raw_base}/docs/media/v10-dock-sidebar.png" />', rewritten)
+        self.assertIn('<img src="https://example.com/external-logo.png" />', rewritten)
+        self.assertIn('<img src="http://example.com/legacy-logo.png" />', rewritten)
+        self.assertIn(f"![Main]({raw_base}/docs/media/v10-main-gallery.png)", rewritten)
+        self.assertIn(f"![Legacy]({raw_base}/docs/screenshots/v05-export.png)", rewritten)
+        self.assertIn(f"![Icon]({raw_base}/WallArchivist/Assets/Icons/WallArchivist.png)", rewritten)
+        self.assertIn("![Badge](https://img.shields.io/badge/License-MIT-16a34a.svg)", rewritten)
+        self.assertIn("![HttpImg](http://example.com/preview.png)", rewritten)
+        self.assertIn(f"[User Guide]({blob_base}/docs/User-Guide.md)", rewritten)
+        self.assertIn("[Section](#overview)", rewritten)
+
+    def test_docs_staging_rewrites_media_screenshots_and_parent_img(self):
+        mod = runpy.run_path(str(SCRIPTS / "fetch-community-mail.py"))
+        rewrite = mod["rewrite_staged_markdown"]
+        raw_base = mod["GITHUB_RAW_BASE"]
+        blob_base = mod["GITHUB_BLOB_BASE"]
+        sample = "\n".join([
+            '<img src="../WallArchivist/Assets/Icons/WallArchivist.png" alt="WallArchivist Logo" width="92" />',
+            '<img src="media/v10-workshop-browser.png" width="720" />',
+            '<img src="https://example.com/keep.png" />',
+            "![Main](media/v10-main-gallery.png)",
+            "![Export](screenshots/v05-export.png)",
+            "![Escape](../../outside.png)",
+            "![External](http://example.com/pic.png)",
+            "[简体中文](../README.md)",
+            "[User Guide](User-Guide.en.md)",
+        ])
+        rewritten = rewrite(sample, is_readme=False)
+        self.assertIn(f'<img src="{raw_base}/WallArchivist/Assets/Icons/WallArchivist.png" alt="WallArchivist Logo" width="92" />', rewritten)
+        self.assertIn(f'<img src="{raw_base}/docs/media/v10-workshop-browser.png" width="720" />', rewritten)
+        self.assertIn('<img src="https://example.com/keep.png" />', rewritten)
+        self.assertIn(f"![Main]({raw_base}/docs/media/v10-main-gallery.png)", rewritten)
+        self.assertIn(f"![Export]({raw_base}/docs/screenshots/v05-export.png)", rewritten)
+        self.assertIn("![Escape](../../outside.png)", rewritten)
+        self.assertIn("![External](http://example.com/pic.png)", rewritten)
+        self.assertIn(f"[简体中文]({blob_base}/README.md)", rewritten)
+        self.assertIn("[User Guide](User-Guide.en.md)", rewritten)
+
+    def test_build_stages_rewritten_readme_and_docs(self):
+        fake_repo = self.root / "repo"
+        (fake_repo / "docs").mkdir(parents=True)
+        (fake_repo / "README.md").write_text(
+            "\n".join([
+                '<img src="WallArchivist/Assets/Icons/WallArchivist.png" alt="WallArchivist Logo" width="92" />',
+                "![Main](docs/media/v10-main-gallery.png)",
+                "![Legacy](docs/screenshots/v05-export.png)",
+                "![Badge](https://img.shields.io/badge/a-b.svg)",
+            ]),
+            encoding="utf-8",
+        )
+        (fake_repo / "docs" / "AI-Classification-Tutorial.md").write_text(
+            "\n".join([
+                "![Export](screenshots/v05-export.png)",
+                "![Workshop](media/v10-workshop-browser.png)",
+                '<img src="../WallArchivist/Assets/Icons/WallArchivist.png" width="64" />',
+                "![External](http://example.com/a.png)",
+            ]),
+            encoding="utf-8",
+        )
+        (self.root / "community-classification.json").write_text("{}", encoding="utf-8")
+        (self.root / "manifest.json").write_text("{}", encoding="utf-8")
+        self.client.uid.return_value = ("OK", [b""])
+        self.mail.__globals__.update(
+            REPO_ROOT=fake_repo,
+            find_dotnet=lambda: ("dotnet", {}),
+        )
+        fake_proc = Mock(returncode=0)
+        with patch.object(sys, "argv", ["fetch", "--build"]), \
+             patch("subprocess.run", return_value=fake_proc), \
+             redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mail(), 0)
+
+        raw_base = self.mail.__globals__["GITHUB_RAW_BASE"]
+        staged_readme = (self.root / "staging" / "使用说明-README.md").read_text(encoding="utf-8")
+        self.assertIn(f'<img src="{raw_base}/WallArchivist/Assets/Icons/WallArchivist.png" alt="WallArchivist Logo" width="92" />', staged_readme)
+        self.assertIn(f"![Main]({raw_base}/docs/media/v10-main-gallery.png)", staged_readme)
+        self.assertIn(f"![Legacy]({raw_base}/docs/screenshots/v05-export.png)", staged_readme)
+        self.assertIn("![Badge](https://img.shields.io/badge/a-b.svg)", staged_readme)
+
+        staged_doc = (self.root / "staging" / "AI-Classification-Tutorial.md").read_text(encoding="utf-8")
+        self.assertIn(f"![Export]({raw_base}/docs/screenshots/v05-export.png)", staged_doc)
+        self.assertIn(f"![Workshop]({raw_base}/docs/media/v10-workshop-browser.png)", staged_doc)
+        self.assertIn(f'<img src="{raw_base}/WallArchivist/Assets/Icons/WallArchivist.png" width="64" />', staged_doc)
+        self.assertIn("![External](http://example.com/a.png)", staged_doc)
+
 
 if __name__ == "__main__":
     unittest.main()
