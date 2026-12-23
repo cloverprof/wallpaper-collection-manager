@@ -128,6 +128,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private readonly HashSet<CardHolder> _realizedCards = [];
     private readonly Dictionary<ulong, int> _pinnedGifCounts = new();
+    private int _inFlightGifDecodes;
     private WorkshopPreviewStreamDownloader? _previewDownloader;
     private WorkshopPreviewCache<BoundedPreviewEntry>? _previewCache;
     private BrowserCardFactory? _cardFactory;
@@ -138,11 +139,54 @@ public sealed partial class WorkshopBrowserWindow
         _previewDownloader = new WorkshopPreviewStreamDownloader(limits);
         _previewCache = new WorkshopPreviewCache<BoundedPreviewEntry>(
             limits,
-            disposeResource: static e => e.StopAndDispose(),
-            stopGifCallback: static (_, e) => e.SetPlaying(false));
+            disposeResource: DisposePreviewEntryOnUiThread,
+            stopGifCallback: StopPreviewEntryOnUiThread);
         _previewCache.SetPlaybackMode(ToPlaybackMode(_motionMode));
         if (_options.IsLowMemoryMode?.Invoke() == true)
             _previewCache.SetLowMemory(true);
+    }
+
+    private void StopPreviewEntryOnUiThread(ulong id, BoundedPreviewEntry entry)
+    {
+        if (DispatcherQueue.HasThreadAccess)
+            entry.SetPlaying(false);
+        else
+            DispatcherQueue.TryEnqueue(() => entry.SetPlaying(false));
+    }
+
+    private void DisposePreviewEntryOnUiThread(BoundedPreviewEntry entry)
+    {
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            DetachAndDisposeEntryOnUiThread(entry);
+            return;
+        }
+        if (!DispatcherQueue.TryEnqueue(() => DetachAndDisposeEntryOnUiThread(entry)))
+            entry.Dispose();
+    }
+
+    private void DetachAndDisposeEntryOnUiThread(BoundedPreviewEntry entry)
+    {
+        foreach (var holder in _realizedCards)
+        {
+            if (ReferenceEquals(holder.BoundPreview, entry) || ReferenceEquals(holder.Cover.Source, entry.Bitmap))
+            {
+                holder.HoverGifTimer?.Stop();
+                if (holder.PinnedGifId != 0)
+                {
+                    UnpinGif(holder.PinnedGifId);
+                    holder.PinnedGifId = 0;
+                }
+                holder.BoundPreview = null;
+                try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+            }
+        }
+        if (_detailHeroImage is not null && ReferenceEquals(_detailHeroImage.Source, entry.Bitmap))
+        {
+            try { _detailHeroImage.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+            _detailHeroItemId = 0;
+        }
+        entry.StopAndDispose();
     }
 
     private void InitializeCardsRepeater()
@@ -620,7 +664,6 @@ public sealed partial class WorkshopBrowserWindow
 
         bool lowMem = _options.IsLowMemoryMode?.Invoke() == true;
         int decodeHeight = lowMem ? WorkshopPreviewCacheLimits.DefaultLowMemoryDecodeHeight : WorkshopPreviewCacheLimits.DefaultNormalDecodeHeight;
-        bool allowGifStream = dl.IsGif && !lowMem && _motionMode != WorkshopPreviewMotionMode.Off;
 
         var tcs = new TaskCompletionSource<WorkshopPreviewLoadResult<BoundedPreviewEntry>?>(TaskCreationOptions.RunContinuationsAsynchronously);
         bool enqueued = DispatcherQueue.TryEnqueue(async () =>
@@ -630,6 +673,13 @@ public sealed partial class WorkshopBrowserWindow
                 tcs.TrySetResult(null);
                 return;
             }
+            // Cap animated decodes strictly below MaxActiveGifStreams so a 25th visible GIF degrades to static
+            // instead of forcing WorkshopPreviewCachePolicy.FindOldest into pinnedFallback eviction.
+            bool allowGifStream = dl.IsGif
+                && !lowMem
+                && _motionMode != WorkshopPreviewMotionMode.Off
+                && (_pinnedGifCounts.Count + _inFlightGifDecodes) < WorkshopPreviewCacheLimits.DefaultMaxActiveGifStreams;
+            if (allowGifStream) _inFlightGifDecodes++;
             InMemoryRandomAccessStream? retainedStream = null;
             try
             {
@@ -677,6 +727,10 @@ public sealed partial class WorkshopBrowserWindow
                 retainedStream?.Dispose();
                 System.Diagnostics.Debug.WriteLine($"WorkshopBrowser preview decode skipped ({item.Id}): {ex.GetType().Name}");
                 tcs.TrySetResult(null);
+            }
+            finally
+            {
+                if (allowGifStream) _inFlightGifDecodes = Math.Max(0, _inFlightGifDecodes - 1);
             }
         });
         if (!enqueued) return null;
