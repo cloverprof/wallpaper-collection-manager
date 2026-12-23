@@ -112,14 +112,15 @@ public sealed partial class WorkshopBrowserWindow
 
     private Border BuildFilterSection(string title, UIElement body, string? badge = null)
     {
-        var stack = new StackPanel { Spacing = 7 };
+        var stack = new StackPanel { Spacing = 8 };
         var header = new Grid { ColumnSpacing = 6 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.Children.Add(new TextBlock
         {
             Text = title,
-            FontSize = 12,
+            FontSize = 13,
+            TextWrapping = TextWrapping.Wrap,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = _textPrimaryBrush
         });
@@ -139,9 +140,8 @@ public sealed partial class WorkshopBrowserWindow
         stack.Children.Add(body);
         return new Border
         {
-            CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
-            BorderBrush = _borderHairlineBrush, Background = _panelSubtleBrush,
-            Padding = new Thickness(9, 8, 9, 9), Child = stack
+            BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = _borderHairlineBrush,
+            Padding = new Thickness(4, 6, 6, 12), Child = stack
         };
     }
 
@@ -156,8 +156,8 @@ public sealed partial class WorkshopBrowserWindow
         stack.Children.Add(_railRatingQuestionable);
         stack.Children.Add(_railRatingMature);
         stack.Children.Add(_railRatingUnknown);
-        stack.Children.Add(new TextBlock { Text = UiText.Get("默认仅显示 G 级，取消勾选立刻移出视图。"), FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Foreground = _textSecondaryBrush });
-        return BuildFilterSection(UiText.Get("年龄分级"), stack, UiText.Get("默认 G"));
+        stack.Children.Add(new TextBlock { Text = UiText.Get("默认继承主库年龄分级，取消勾选立刻移出视图。"), FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Foreground = _textSecondaryBrush });
+        return BuildFilterSection(UiText.Get("年龄分级"), stack);
     }
 
     private CheckBox MakeRatingCheck(string label, WallpaperRatingFilter flag, bool initial)
@@ -529,7 +529,12 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateTagButtonVisual(string tag)
     {
-        if (!_tagButtons.TryGetValue(tag, out var btn)) return;
+        if (_tagButtons.TryGetValue(tag, out var rail)) PaintTag(rail, tag);
+        if (_detailTagButtons.TryGetValue(tag, out var detail)) PaintTag(detail, tag);
+    }
+
+    private void PaintTag(Button btn, string tag)
+    {
         string label = WorkshopFacetCatalog.GetDisplayName(tag, !UiText.IsEnglish);
         if (_includedTags.Contains(tag))
         {
@@ -724,6 +729,8 @@ public sealed partial class WorkshopBrowserWindow
 
     internal void ResetToSafeEveryoneOnly()
     {
+        _maskSensitive = true;
+        PrivacyBlurToggle.IsChecked = true;
         SetRatingFilterImmediate(WallpaperRatingFilter.Everyone);
         _options.ShowToast?.Invoke(UiText.Get("已切回安全模式"), UiText.Get("仅显示大众级（G）壁纸，已清除其他分级结果。"));
     }
@@ -790,34 +797,19 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateRatingSafetyPill()
     {
-        bool hasR18 = (_ratingFilter & WallpaperRatingFilter.Mature) != 0;
+        bool hasG = (_ratingFilter & WallpaperRatingFilter.Everyone) != 0;
         bool hasPg = (_ratingFilter & WallpaperRatingFilter.Questionable) != 0;
+        bool hasR18 = (_ratingFilter & WallpaperRatingFilter.Mature) != 0;
         bool hasUnk = (_ratingFilter & WallpaperRatingFilter.Unknown) != 0;
 
-        if (hasR18)
-        {
-            RatingSafetyLabel.Text = UiText.Get("含 R-18");
-            RatingSafetyIcon.Glyph = "\uE72E";
-            RatingSafetyPillButton.Background = _dangerRedBgBrush;
-            RatingSafetyPillButton.Foreground = _dangerRedBrush;
-            RatingSafetyPillButton.BorderBrush = _dangerRedBrush;
-        }
-        else if (hasPg || hasUnk)
-        {
-            RatingSafetyLabel.Text = hasPg ? UiText.Get("含 PG-13") : UiText.Get("含未知");
-            RatingSafetyIcon.Glyph = "\uE7BA";
-            RatingSafetyPillButton.Background = _warnAmberBgBrush;
-            RatingSafetyPillButton.Foreground = _warnAmberBrush;
-            RatingSafetyPillButton.BorderBrush = _warnAmberBrush;
-        }
-        else
-        {
-            RatingSafetyLabel.Text = UiText.Get("仅 G");
-            RatingSafetyIcon.Glyph = "\uEA18";
-            RatingSafetyPillButton.Background = _safeGreenBgBrush;
-            RatingSafetyPillButton.Foreground = _safeGreenBrush;
-            RatingSafetyPillButton.BorderBrush = _safeGreenBrush;
-        }
+        RatingSafetyLabel.Text = (hasG && hasPg && hasR18 && hasUnk) ? UiText.Get("全分级")
+            : hasR18 ? UiText.Get("含 R-18")
+            : hasPg ? UiText.Get("含 PG-13")
+            : hasUnk ? UiText.Get("含未知")
+            : UiText.Get("仅 G");
+        RatingSafetyPillButton.Background = _pillBgBrush;
+        RatingSafetyPillButton.Foreground = _textPrimaryBrush;
+        RatingSafetyPillButton.BorderBrush = _pillBorderBrush;
     }
 
     private void RenderActiveFilterChips()
@@ -858,6 +850,8 @@ public sealed partial class WorkshopBrowserWindow
         _suppressUiEvents = true;
         try
         {
+            _currentAuthorName = q.AuthorSteamId == _currentAuthorSteamId ? _currentAuthorName : null;
+            _currentCollectionTitle = q.CollectionId == _currentCollectionId ? _currentCollectionTitle : null;
             _currentMode = q.Mode;
             _currentAuthorSteamId = q.AuthorSteamId;
             _currentCollectionId = q.CollectionId;

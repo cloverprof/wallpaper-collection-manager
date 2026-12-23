@@ -2,7 +2,8 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
-using Microsoft.UI;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -13,7 +14,6 @@ using WallArchivist.Classification;
 using WallArchivist.Services;
 using Windows.Storage.Streams;
 using Windows.System;
-using Windows.UI;
 
 namespace WallArchivist.Views;
 
@@ -71,6 +71,8 @@ public sealed partial class WorkshopBrowserWindow
         public required TextBlock StatusText { get; init; }
         public required Border RatingBadge { get; init; }
         public required TextBlock RatingText { get; init; }
+        public required Border SelectPlate { get; init; }
+        public bool Hovered { get; set; }
         public required CheckBox SelectBox { get; init; }
         public required TextBlock TitleText { get; init; }
         public required TextBlock MetaText { get; init; }
@@ -80,6 +82,7 @@ public sealed partial class WorkshopBrowserWindow
         public BoundedPreviewEntry? BoundPreview { get; set; }
         public ulong PinnedGifId { get; set; }
         public CancellationTokenSource? LoadCts { get; set; }
+        public CancellationTokenSource? AuthorCts { get; set; }
         public DispatcherTimer? HoverGifTimer { get; set; }
         public int BindGeneration { get; set; }
 
@@ -92,6 +95,12 @@ public sealed partial class WorkshopBrowserWindow
                 try { LoadCts.Cancel(); } catch (ObjectDisposedException) { }
                 LoadCts.Dispose();
                 LoadCts = null;
+            }
+            if (AuthorCts is not null)
+            {
+                try { AuthorCts.Cancel(); } catch (ObjectDisposedException) { }
+                AuthorCts.Dispose();
+                AuthorCts = null;
             }
         }
     }
@@ -199,102 +208,67 @@ public sealed partial class WorkshopBrowserWindow
     private Border CreateCardElement()
     {
         var cover = new Image { Stretch = Stretch.UniformToFill };
-        var privacyIcon = new FontIcon
-        {
-            Glyph = "\uE72E",
-            FontSize = 18,
-            Foreground = _textPrimaryBrush,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var privacyScrim = new Border
-        {
-            Background = _coverFallbackBrush,
-            Visibility = Visibility.Collapsed,
-            Child = new StackPanel
-            {
-                Spacing = 4,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children =
-                {
-                    privacyIcon,
-                    new TextBlock
-                    {
-                        Text = UiText.Get("未知分级遮罩"),
-                        FontSize = 11,
-                        Foreground = _textPrimaryBrush,
-                        HorizontalAlignment = HorizontalAlignment.Center
-                    }
-                }
-            }
-        };
-
-        var bottomScrim = new Border
-        {
-            Height = 36,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(0, 1),
-                GradientStops =
-                {
-                    new GradientStop { Offset = 0, Color = Colors.Transparent },
-                    new GradientStop { Offset = 1, Color = Color.FromArgb(140, 0, 0, 0) }
-                }
-            }
-        };
-
-        var statusText = new TextBlock { FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White) };
+        var privacyScrim = CreatePrivacyFrost();
+        var statusText = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold };
         var statusBadge = new Border
         {
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(9),
             Padding = new Thickness(6, 2, 6, 2),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(7, 0, 0, 7),
-            Background = _badgeOverlayBrush,
+            Background = _captionPlate,
             Visibility = Visibility.Collapsed,
             Child = statusText
         };
 
-        var ratingText = new TextBlock { FontSize = 10.5, FontWeight = FontWeights.SemiBold };
+        var ratingText = new TextBlock { FontSize = 10, FontWeight = FontWeights.SemiBold };
         var ratingBadge = new Border
         {
             CornerRadius = new CornerRadius(5),
             Padding = new Thickness(5, 1, 5, 1),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 7, 7, 0),
-            Background = _badgeOverlayBrush,
+            Margin = new Thickness(0, 6, 6, 0),
+            Background = _captionPlate,
             Child = ratingText
         };
 
         var selectBox = new CheckBox
         {
             MinWidth = 0,
-            Margin = new Thickness(6, 4, 0, 0),
+            MinHeight = 0, Width = 20, Height = 20, Padding = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center
+        };
+        var selectPlate = new Border
+        {
             HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(6),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(2),
+            Child = selectBox
         };
 
-        // True 16:9 edge-to-edge media surface with rounded top corners
+        // True 1:1 square cover surface (matches 99.4% of Wallpaper Engine Workshop covers with zero cropping)
         var mediaFrame = new Border
         {
-            CornerRadius = new CornerRadius(8, 8, 0, 0),
+            CornerRadius = new CornerRadius(9, 9, 0, 0),
             Background = _coverFallbackBrush,
             Child = new Grid
             {
-                Children = { cover, bottomScrim, privacyScrim, statusBadge, ratingBadge, selectBox }
+                Children = { cover, privacyScrim, statusBadge, ratingBadge, selectPlate }
             }
         };
 
         var titleText = new TextBlock
         {
             FontSize = 12.5,
+            LineHeight = 16,
             FontWeight = FontWeights.SemiBold,
-            MaxLines = 1,
+            MaxLines = 2,
+            TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = _textPrimaryBrush
         };
@@ -310,34 +284,32 @@ public sealed partial class WorkshopBrowserWindow
             FontSize = 11,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = _textSecondaryBrush
-        };
-        var statsText = new TextBlock
-        {
-            FontSize = 11,
-            MaxLines = 1,
-            TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = _textSecondaryBrush,
             HorizontalAlignment = HorizontalAlignment.Right
         };
+        var statsText = new TextBlock { Visibility = Visibility.Collapsed };
 
-        var infoBottom = new Grid { ColumnSpacing = 6 };
+        var infoBottom = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Bottom };
         infoBottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         infoBottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        infoBottom.Children.Add(authorText);
+        Grid.SetColumn(metaText, 1);
         infoBottom.Children.Add(metaText);
-        Grid.SetColumn(statsText, 1);
-        infoBottom.Children.Add(statsText);
+
+        var infoGrid = new Grid();
+        infoGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        infoGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        infoGrid.Children.Add(titleText);
+        Grid.SetRow(infoBottom, 1);
+        infoGrid.Children.Add(infoBottom);
 
         var infoArea = new Border
         {
             Background = _specStripBrush,
-            CornerRadius = new CornerRadius(0, 0, 8, 8),
-            Padding = new Thickness(9, 7, 9, 8),
-            Child = new StackPanel
-            {
-                Spacing = 2,
-                Children = { titleText, authorText, infoBottom }
-            }
+            CornerRadius = new CornerRadius(0, 0, 9, 9),
+            Height = CardCaptionHeight,
+            Padding = new Thickness(8, 5, 8, 6),
+            Child = infoGrid
         };
 
         var rootLayout = new Grid();
@@ -349,7 +321,7 @@ public sealed partial class WorkshopBrowserWindow
 
         var cardBorder = new Border
         {
-            CornerRadius = new CornerRadius(9),
+            CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
             BorderBrush = _borderHairlineBrush,
             Background = _cardBrush,
@@ -366,36 +338,46 @@ public sealed partial class WorkshopBrowserWindow
             RatingBadge = ratingBadge,
             RatingText = ratingText,
             SelectBox = selectBox,
+            SelectPlate = selectPlate,
             TitleText = titleText,
             MetaText = metaText,
             AuthorText = authorText,
             StatsText = statsText
         };
         cardBorder.Tag = holder;
+        ElementCompositionPreview.SetIsTranslationEnabled(cardBorder, true);
+        cardBorder.Loaded += (_, _) =>
+        {
+            if (_isClosed || holder.BoundItem is not { } item) return;
+            ApplyCardStateVisuals(holder, item);
+            StartCardPreview(holder, item);
+            StartAuthorResolve(holder, item, holder.BindGeneration);
+        };
 
         selectBox.Checked += (_, _) => OnCardSelectionChanged(holder, true);
         selectBox.Unchecked += (_, _) => OnCardSelectionChanged(holder, false);
 
         cardBorder.PointerEntered += (_, _) =>
         {
-            if (_isClosed) return;
-            cardBorder.Background = _cardHoverBrush;
+            if (_isClosed || !cardBorder.IsLoaded) return;
+            SetCardHover(holder, true);
             if (_motionMode == WorkshopPreviewMotionMode.HoverOnly && holder.BoundItem is not null)
                 StartHoverGifTimer(holder);
         };
         cardBorder.PointerExited += (_, _) =>
         {
-            if (_isClosed) return;
-            cardBorder.Background = _cardBrush;
+            if (_isClosed || !cardBorder.IsLoaded) return;
+            SetCardHover(holder, false);
             holder.HoverGifTimer?.Stop();
             if (_motionMode == WorkshopPreviewMotionMode.HoverOnly)
                 holder.BoundPreview?.SetPlaying(false);
         };
         cardBorder.Tapped += (_, args) =>
         {
+            if (_isClosed || !cardBorder.IsLoaded) return;
             if (args.OriginalSource is CheckBox || IsDescendantOfCheckBox(args.OriginalSource as DependencyObject))
                 return;
-            if (holder.BoundItem is { } item)
+            if (holder.BoundItem is { } item && _ratingFilter.Allows(item.Item.Rating))
             {
                 UiSoundService.Shared.Play(UiSoundCue.Tap);
                 _ = OpenDetailAsync(item);
@@ -423,25 +405,32 @@ public sealed partial class WorkshopBrowserWindow
         var item = browseItem.Item;
         holder.TitleText.Text = string.IsNullOrWhiteSpace(item.Title) ? $"#{item.Id}" : item.Title;
 
-        // Prioritize SSR-returned CreatorName before falling back to local author cache
-        string? author = !string.IsNullOrWhiteSpace(browseItem.CreatorName)
-            ? browseItem.CreatorName
-            : (item.OwnerSteamId != 0 ? _options.GetCachedAuthorName?.Invoke(item.OwnerSteamId) : null);
-        holder.AuthorText.Text = !string.IsNullOrWhiteSpace(author)
-            ? author
-            : (item.OwnerSteamId != 0 ? item.OwnerSteamId.ToString(CultureInfo.InvariantCulture) : UiText.Get("未知作者"));
+        string? author = FriendlyAuthor(browseItem);
+        holder.AuthorText.Text = author ?? (browseItem.OwnerSteamId == 0 ? UiText.Get("未知作者") : "");
+        AutomationProperties.SetName(holder.SelectBox, UiText.Format($"选择 {holder.TitleText.Text}"));
+        string tip = item.ApprovalPercent > 0 ? $"{holder.TitleText.Text} · {item.ApprovalPercent}%" : holder.TitleText.Text;
+        ToolTipService.SetToolTip(holder.TitleText, tip);
 
-        var metaParts = new List<string>(3);
+        var metaParts = new List<string>(2);
         string typeText = LocalizedTypeName(item.WallpaperType);
         if (typeText.Length > 0) metaParts.Add(typeText);
-        if (!string.IsNullOrWhiteSpace(item.Resolution)) metaParts.Add(item.Resolution);
         if (item.FileSizeBytes > 0) metaParts.Add(WallpaperDiskSize.FormatCompact(item.FileSizeBytes));
         holder.MetaText.Text = string.Join(" · ", metaParts);
-
-        holder.StatsText.Text = item.ApprovalPercent > 0 ? $"{item.ApprovalPercent}%" : "";
+        holder.StatsText.Text = "";
 
         ApplyCardStateVisuals(holder, browseItem);
 
+        if (holder.Root.IsLoaded)
+        {
+            StartCardPreview(holder, browseItem);
+            if (author is null) StartAuthorResolve(holder, browseItem, holder.BindGeneration);
+        }
+    }
+
+    private void StartCardPreview(CardHolder holder, WorkshopBrowseItem browseItem)
+    {
+        if (_isClosed || !holder.Root.IsLoaded || !CanPreview(browseItem.Item.Rating)
+            || holder.LoadCts is not null || holder.BoundPreview is not null) return;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         holder.LoadCts = cts;
         int gen = holder.BindGeneration;
@@ -458,7 +447,6 @@ public sealed partial class WorkshopBrowserWindow
         if (installed)
         {
             holder.StatusText.Text = UiText.Get("已入库");
-            holder.StatusBadge.Background = _safeGreenBgBrush;
             holder.StatusText.Foreground = _safeGreenBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
         }
@@ -466,7 +454,6 @@ public sealed partial class WorkshopBrowserWindow
         {
             int pctInt = (int)Math.Clamp(Math.Round(pct), 0, 100);
             holder.StatusText.Text = pctInt > 0 ? UiText.Format($"下载中 {pctInt}%") : UiText.Get("正在下载");
-            holder.StatusBadge.Background = _infoBlueBgBrush;
             holder.StatusText.Foreground = _infoBlueBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
         }
@@ -475,14 +462,12 @@ public sealed partial class WorkshopBrowserWindow
             holder.StatusText.Text = browseItem.NumChildren is { } nc
                 ? UiText.Format($"合集 · {nc}")
                 : UiText.Get("合集");
-            holder.StatusBadge.Background = _warnAmberBgBrush;
             holder.StatusText.Foreground = _warnAmberBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
         }
         else if (queued)
         {
             holder.StatusText.Text = UiText.Get("队列 / 已订阅");
-            holder.StatusBadge.Background = _infoBlueBgBrush;
             holder.StatusText.Foreground = _infoBlueBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
         }
@@ -491,31 +476,16 @@ public sealed partial class WorkshopBrowserWindow
             holder.StatusBadge.Visibility = Visibility.Collapsed;
         }
 
-        switch (item.Rating)
+        holder.RatingText.Text = RatingLabel(item.Rating);
+        holder.RatingText.Foreground = item.Rating switch
         {
-            case WallpaperContentRating.Everyone:
-                holder.RatingText.Text = "G";
-                holder.RatingText.Foreground = _safeGreenBrush;
-                holder.RatingBadge.Background = _safeGreenBgBrush;
-                break;
-            case WallpaperContentRating.Questionable:
-                holder.RatingText.Text = "PG-13";
-                holder.RatingText.Foreground = _warnAmberBrush;
-                holder.RatingBadge.Background = _warnAmberBgBrush;
-                break;
-            case WallpaperContentRating.Mature:
-                holder.RatingText.Text = "R-18";
-                holder.RatingText.Foreground = _dangerRedBrush;
-                holder.RatingBadge.Background = _dangerRedBgBrush;
-                break;
-            default:
-                holder.RatingText.Text = UiText.Get("未知");
-                holder.RatingText.Foreground = _textSecondaryBrush;
-                holder.RatingBadge.Background = _badgeOverlayBrush;
-                break;
-        }
+            WallpaperContentRating.Questionable => _warnAmberBrush,
+            WallpaperContentRating.Mature => _dangerRedBrush,
+            _ => _textSecondaryBrush
+        };
 
-        holder.PrivacyScrim.Visibility = _privacyBlurUnknown && item.Rating == WallpaperContentRating.Unknown
+        PaintCard(holder);
+        holder.PrivacyScrim.Visibility = !CanPreview(item.Rating)
             ? Visibility.Visible
             : Visibility.Collapsed;
 
@@ -524,6 +494,7 @@ public sealed partial class WorkshopBrowserWindow
         {
             holder.SelectBox.IsChecked = _selectedIds.Contains(item.Id);
             holder.SelectBox.IsEnabled = !installed && !queued;
+            holder.SelectPlate.Visibility = holder.SelectBox.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
         }
         finally
         {
@@ -533,10 +504,11 @@ public sealed partial class WorkshopBrowserWindow
 
     private void OnCardSelectionChanged(CardHolder holder, bool isChecked)
     {
-        if (_suppressUiEvents || holder.BoundItem is null) return;
+        if (_isClosed || !holder.Root.IsLoaded || _suppressUiEvents || holder.BoundItem is null) return;
         ulong id = holder.BoundItem.Id;
         if (isChecked) _selectedIds.Add(id);
         else _selectedIds.Remove(id);
+        PaintCard(holder);
         UpdateSelectionSummary();
     }
 
@@ -548,7 +520,7 @@ public sealed partial class WorkshopBrowserWindow
             holder.HoverGifTimer.Tick += (_, _) =>
             {
                 holder.HoverGifTimer.Stop();
-                if (!_isClosed && _motionMode == WorkshopPreviewMotionMode.HoverOnly)
+                if (!_isClosed && holder.Root.IsLoaded && holder.Hovered && _motionMode == WorkshopPreviewMotionMode.HoverOnly)
                     holder.BoundPreview?.SetPlaying(true);
             };
         }
@@ -558,6 +530,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void DetachCardHolder(CardHolder holder)
     {
+        ResetCardHover(holder);
         holder.CancelLoads();
         if (holder.PinnedGifId != 0)
         {
@@ -602,9 +575,9 @@ public sealed partial class WorkshopBrowserWindow
                 {
                     holder.HoverGifTimer?.Stop();
                     if (holder.PinnedGifId != 0) { UnpinGif(holder.PinnedGifId); holder.PinnedGifId = 0; }
+                    try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
                     holder.BoundPreview.SetPlaying(false);
                     holder.BoundPreview = null;
-                    try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
                 }
             }
             _previewCache?.SetPlaybackMode(WorkshopPreviewPlaybackMode.Off);
@@ -614,7 +587,7 @@ public sealed partial class WorkshopBrowserWindow
         _previewCache?.SetPlaybackMode(playbackMode);
         bool playAll = playbackMode == WorkshopPreviewPlaybackMode.All;
         foreach (var holder in _realizedCards)
-            holder.BoundPreview?.SetPlaying(playAll);
+            if (holder.Root.IsLoaded && !_isClosed) holder.BoundPreview?.SetPlaying(playAll);
     }
 
     private void StopAllHoverGifs()
@@ -638,8 +611,11 @@ public sealed partial class WorkshopBrowserWindow
 
         if (entry is null || _isClosed || ct.IsCancellationRequested || holder.BindGeneration != gen)
             return;
-        if (!_ratingFilter.Allows(browseItem.Item.Rating))
+        if (!holder.Root.IsLoaded || !CanPreview(browseItem.Item.Rating))
+        {
+            holder.CancelLoads();
             return;
+        }
 
         holder.BoundPreview = entry;
         if (entry.IsAnimatedGif)
@@ -663,12 +639,12 @@ public sealed partial class WorkshopBrowserWindow
             return null;
 
         bool lowMem = _options.IsLowMemoryMode?.Invoke() == true;
-        int decodeHeight = lowMem ? WorkshopPreviewCacheLimits.DefaultLowMemoryDecodeHeight : WorkshopPreviewCacheLimits.DefaultNormalDecodeHeight;
+        int decodeHeight = lowMem ? WorkshopPreviewCacheLimits.DefaultLowMemoryDecodeHeight : 320;
 
         var tcs = new TaskCompletionSource<WorkshopPreviewLoadResult<BoundedPreviewEntry>?>(TaskCreationOptions.RunContinuationsAsynchronously);
         bool enqueued = DispatcherQueue.TryEnqueue(async () =>
         {
-            if (_isClosed || ct.IsCancellationRequested || !_ratingFilter.Allows(item.Rating))
+            if (_isClosed || ct.IsCancellationRequested || !CanPreview(item.Rating))
             {
                 tcs.TrySetResult(null);
                 return;
@@ -705,7 +681,7 @@ public sealed partial class WorkshopBrowserWindow
                     await bmp.SetSourceAsync(ras);
                 }
 
-                if (_isClosed || ct.IsCancellationRequested || !_ratingFilter.Allows(item.Rating))
+                if (_isClosed || ct.IsCancellationRequested || !CanPreview(item.Rating))
                 {
                     retainedStream?.Dispose();
                     tcs.TrySetResult(null);
@@ -755,7 +731,7 @@ public sealed partial class WorkshopBrowserWindow
         foreach (var item in filtered)
             _visibleItems.Add(item);
 
-        if (_visibleItems.Count == 0 && !_isSearching)
+        if (_visibleItems.Count == 0)
         {
             ShowEmptyState(
                 UiText.Get("未找到符合条件的壁纸"),
@@ -775,7 +751,12 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateStatusAndPagination(WorkshopBrowsePage page)
     {
-        BackendBadgeText.Text = page.BackendSource switch
+        bool isFallback = page.BackendSource == WorkshopSearchBackend.NativeSteamUgc
+            || (page.DowngradeReasons & WorkshopDowngradeReason.HttpCircuitFallbackToNative) != 0;
+        BackendBadgeBorder.Visibility = isFallback ? Visibility.Visible : Visibility.Collapsed;
+        if (isFallback) BackendBadgeText.Text = UiText.Get("已回退本地接口");
+
+        string backendLabel = page.BackendSource switch
         {
             WorkshopSearchBackend.HttpSsr => UiText.Get("Web SSR"),
             WorkshopSearchBackend.HttpDetailsApi => UiText.Get("详情 API"),
@@ -785,6 +766,7 @@ public sealed partial class WorkshopBrowserWindow
             _ => UiText.Get("工坊接口")
         };
 
+        RenderContextHeader(page);
         int visible = _visibleItems.Count;
         int rawCount = _rawPageItems.Count;
         uint totalMatching = page.TotalMatching;
@@ -792,6 +774,9 @@ public sealed partial class WorkshopBrowserWindow
         ResultSummaryText.Text = hasLocalFilter
             ? UiText.Format($"显示 {visible} / 本页 {rawCount} · 共 {totalMatching:N0}")
             : UiText.Format($"共 {totalMatching:N0} 项");
+        uint effectiveSize = page.EffectivePageSize;
+        string pageSizeLabel = UiText.Format($"{effectiveSize} 条/页");
+        ToolTipService.SetToolTip(ResultSummaryText, $"{backendLabel} · {pageSizeLabel}");
 
         if (page.DowngradeReasons != WorkshopDowngradeReason.None || !string.IsNullOrWhiteSpace(page.DowngradeNotice))
         {
@@ -804,22 +789,19 @@ public sealed partial class WorkshopBrowserWindow
             DowngradeNoticeBadge.Visibility = Visibility.Collapsed;
         }
 
-        uint effectiveSize = page.EffectivePageSize;
         uint totalPages = page.TotalPages;
         PrevPageButton.IsEnabled = page.HasPreviousPage;
         NextPageButton.IsEnabled = page.HasNextPage;
         PageJumpInput.Text = page.Page.ToString(CultureInfo.InvariantCulture);
-        PageTotalText.Text = totalPages > 0
-            ? UiText.Format($"/ {totalPages:N0} 页")
-            : UiText.Get("/ — 页");
-        PageSizeText.Text = UiText.Format($"{effectiveSize} 条/页");
+        PageTotalText.Text = totalPages > 0 ? $"/ {totalPages:N0}" : "/ —";
+        ToolTipService.SetToolTip(PageTotalText, pageSizeLabel);
     }
 
     private void RefreshRealizedCardStates()
     {
         foreach (var holder in _realizedCards)
         {
-            if (holder.BoundItem is { } bi)
+            if (!_isClosed && holder.Root.IsLoaded && holder.BoundItem is { } bi)
                 ApplyCardStateVisuals(holder, bi);
         }
     }

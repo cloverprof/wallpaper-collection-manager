@@ -1,6 +1,8 @@
+using System.Collections.ObjectModel;
 using System.IO;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 using Windows.ApplicationModel.DataTransfer;
@@ -33,8 +35,9 @@ public sealed partial class WorkshopBrowserWindow
         public double ProgressPercent => BytesTotal > 0 ? Math.Clamp(BytesDownloaded * 100.0 / BytesTotal, 0, 100) : 0;
     }
 
-    private readonly List<QueueEntry> _queueEntries = [];
-    private readonly HashSet<ulong> _queueIdIndex = [];
+    private readonly ObservableCollection<QueueEntry> _queueEntries = [];
+    private readonly Dictionary<ulong, QueueEntry> _queueIdIndex = [];
+    private long? _freeBytes;
     private readonly DispatcherTimer _queuePollTimer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
     private readonly DispatcherTimer _refreshDebounceTimer = new() { Interval = TimeSpan.FromMilliseconds(2000) };
     private bool _queueExpanded;
@@ -43,6 +46,8 @@ public sealed partial class WorkshopBrowserWindow
 
     private void InitializeQueueAndModes()
     {
+        QueueListHost.ItemTemplate = new QueueRowFactory(this);
+        QueueListHost.ItemsSource = _queueEntries;
         _queuePollTimer.Tick += async (_, _) => await PollQueueDownloadsAsync();
         _refreshDebounceTimer.Tick += async (_, _) =>
         {
@@ -67,7 +72,7 @@ public sealed partial class WorkshopBrowserWindow
     private bool IsItemDownloading(ulong id, out double percent)
     {
         percent = 0;
-        var entry = _queueEntries.FirstOrDefault(e => e.Id == id);
+        _queueIdIndex.TryGetValue(id, out var entry);
         if (entry is { State: QueueItemState.Downloading })
         {
             percent = entry.ProgressPercent;
@@ -77,7 +82,7 @@ public sealed partial class WorkshopBrowserWindow
     }
 
     private bool IsItemQueuedOrSubscribed(ulong id) =>
-        _queueIdIndex.Contains(id);
+        _queueIdIndex.ContainsKey(id);
 
     private void SelectAllEligibleButton_Click(object sender, RoutedEventArgs e)
     {
@@ -102,42 +107,54 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateSelectionSummary()
     {
-        int count = _selectedIds.Count;
-        if (count == 0)
+        int count = 0;
+        long total = 0;
+        bool unknown = false;
+        foreach (var item in _visibleItems)
         {
-            SelectionSummaryText.Text = UiText.Get("未勾选壁纸");
-            SubscribeSelectedButton.IsEnabled = false;
-            return;
+            if (!_selectedIds.Contains(item.Id)) continue;
+            count++;
+            long size = item.Item.FileSizeBytes;
+            unknown |= size <= 0;
+            if (size > 0) total += Math.Min(size, long.MaxValue - total);
         }
-        long totalBytes = _visibleItems.Where(i => _selectedIds.Contains(i.Id)).Sum(i => Math.Max(0L, i.Item.FileSizeBytes));
-        string sizeText = totalBytes > 0 ? WallpaperDiskSize.FormatCompact(totalBytes) : UiText.Get("大小待计算");
-        SelectionSummaryText.Text = UiText.Format($"已选 {count} 项 · 预计 {sizeText}");
-        SubscribeSelectedButton.IsEnabled = true;
+        string estimate = total == 0 ? UiText.Get("大小待计算")
+            : WallpaperDiskSize.FormatCompact(total) + (unknown ? " +" : "");
+        SelectionSummaryText.Text = count == 0 ? "" : UiText.Format($"已选 {count} 项 · 预计 {estimate}");
+        SelectionSummaryText.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SelectionSummaryText.FontWeight = count > 0 ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+        SubscribeSelectedButton.IsEnabled = count > 0;
+        SubscribeSelectedButton.Opacity = count > 0 ? 1.0 : 0.62;
+        ClearSelectionButton.IsEnabled = _selectedIds.Count > 0;
+        ClearSelectionButton.Visibility = _selectedIds.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DiskBudgetBar.Visibility = count > 0 && _freeBytes.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        DiskSpaceText.Visibility = count > 0 || Root.ActualWidth == 0 || Root.ActualWidth >= 820 ? Visibility.Visible : Visibility.Collapsed;
+        if (_freeBytes is not { } free) return;
+
+        double ratio = free == 0 ? 1 : (double)total / free;
+        var tint = ratio >= 1 ? _dangerRedBrush : ratio >= 0.8 || unknown ? _warnAmberBrush : _safeGreenBrush;
+        DiskBudgetBar.Foreground = tint;
+        DiskSpaceText.Foreground = count > 0 ? tint : _textSecondaryBrush;
+        DiskBudgetBar.Value = Math.Clamp(ratio * 100, 0, 100);
+        AutomationProperties.SetName(DiskBudgetBar, $"{SelectionSummaryText.Text} · {DiskSpaceText.Text}");
     }
 
     private void UpdateDiskSpaceSummary()
     {
+        _freeBytes = null;
+        DiskSpaceText.Text = "";
         try
         {
-            string? targetRoot = _options.GetDownloadDriveRoot?.Invoke();
-            if (string.IsNullOrWhiteSpace(targetRoot))
-                targetRoot = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-            if (string.IsNullOrWhiteSpace(targetRoot))
-            {
-                DiskSpaceText.Text = "";
-                return;
-            }
-            var drive = new DriveInfo(targetRoot);
-            if (drive.IsReady)
-            {
-                string free = WallpaperDiskSize.FormatCompact(drive.AvailableFreeSpace);
-                DiskSpaceText.Text = UiText.Format($"可用空间 {free}");
-            }
+            string? root = _options.GetDownloadDriveRoot?.Invoke();
+            if (string.IsNullOrWhiteSpace(root)) return;
+            var drive = new DriveInfo(root);
+            if (!drive.IsReady) return;
+            long available = drive.AvailableFreeSpace;
+            _freeBytes = available;
+            string free = WallpaperDiskSize.FormatCompact(available);
+            DiskSpaceText.Text = UiText.Format($"可用空间 {free}");
         }
-        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
-        {
-            DiskSpaceText.Text = "";
-        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { }
     }
 
     private void SubscribeSelectedButton_Click(object sender, RoutedEventArgs e)
@@ -155,20 +172,24 @@ public sealed partial class WorkshopBrowserWindow
         int added = 0;
         foreach (var bi in items)
         {
-            if (bi.Id == 0 || !_queueIdIndex.Add(bi.Id)) continue;
-            _queueEntries.Add(new QueueEntry
+            if (bi.Id == 0 || _queueIdIndex.ContainsKey(bi.Id)) continue;
+            var entry = new QueueEntry
             {
                 Id = bi.Id,
                 Title = string.IsNullOrWhiteSpace(bi.Title) ? $"#{bi.Id}" : bi.Title,
                 EstimatedBytes = Math.Max(0, bi.Item.FileSizeBytes)
-            });
+            };
+            _queueIdIndex.Add(bi.Id, entry);
+            _queueEntries.Add(entry);
+            _selectedIds.Remove(bi.Id);
             added++;
         }
         if (added > 0)
         {
-            UpdateQueueToggleText();
+            UpdateSelectionSummary();
+            RefreshRealizedCardStates();
             RenderQueueList();
-            if (!_queueExpanded && added > 0)
+            if (!_queueExpanded)
             {
                 _queueExpanded = true;
                 UpdateQueueDrawerVisibility();
@@ -305,6 +326,8 @@ public sealed partial class WorkshopBrowserWindow
             }
             if (anyCompleted)
             {
+                UpdateDiskSpaceSummary();
+                UpdateSelectionSummary();
                 _refreshDebounceTimer.Stop();
                 _refreshDebounceTimer.Start();
             }
@@ -331,7 +354,8 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateQueueDrawerVisibility()
     {
-        QueueDrawerPanel.Visibility = _queueExpanded ? Visibility.Visible : Visibility.Collapsed;
+        AnimateQueueDrawer();
+        if (_queueExpanded) RenderQueueList();
         ToggleQueueChevron.Glyph = _queueExpanded ? "\uE70D" : "\uE70E";
     }
 
@@ -372,124 +396,21 @@ public sealed partial class WorkshopBrowserWindow
     private void RenderQueueList()
     {
         UpdateQueueToggleText();
-        QueueListHost.Children.Clear();
-        if (_queueEntries.Count == 0)
-        {
-            QueueListHost.Children.Add(new TextBlock
-            {
-                Text = UiText.Get("当前没有下载任务"),
-                FontSize = 11.5,
-                Foreground = _textSecondaryBrush,
-                Margin = new Thickness(4, 6, 4, 6)
-            });
-            return;
-        }
-
-        for (int i = 0; i < _queueEntries.Count; i++)
-        {
-            int idx = i;
-            var entry = _queueEntries[i];
-            var row = new Grid { ColumnSpacing = 8 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            string stateLabel = entry.State switch
-            {
-                QueueItemState.Queued => UiText.Get("排队中"),
-                QueueItemState.Subscribing => UiText.Get("提交订阅"),
-                QueueItemState.Downloading => UiText.Format($"下载中 {(int)Math.Round(entry.ProgressPercent)}%"),
-                QueueItemState.Pending => UiText.Get("等待下载"),
-                QueueItemState.Installed => UiText.Get("已入库"),
-                _ => UiText.Get("失败")
-            };
-
-            row.Children.Add(new TextBlock
-            {
-                Text = $"{entry.Title}  ·  {stateLabel}",
-                FontSize = 11.5,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center,
-                Foreground = entry.State == QueueItemState.Failed ? _dangerRedBrush : _textPrimaryBrush
-            });
-
-            var bar = new ProgressBar
-            {
-                Minimum = 0,
-                Maximum = 100,
-                Value = entry.State == QueueItemState.Installed ? 100 : entry.ProgressPercent,
-                IsIndeterminate = entry.State == QueueItemState.Subscribing,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(bar, 1);
-            row.Children.Add(bar);
-
-            var moveOrRetryBtn = new Button
-            {
-                Content = entry.State == QueueItemState.Failed ? "↻" : "↑",
-                Width = 24,
-                Height = 24,
-                Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(5),
-                FontSize = 11.5,
-                Background = _transparentBrush,
-                BorderThickness = new Thickness(0),
-                IsEnabled = entry.State == QueueItemState.Failed || (idx > 0 && entry.State == QueueItemState.Queued)
-            };
-            moveOrRetryBtn.Click += (_, _) =>
-            {
-                if (entry.State == QueueItemState.Failed)
-                {
-                    entry.State = QueueItemState.Queued;
-                    entry.ErrorText = null;
-                    _ = ProcessPendingQueueAsync();
-                }
-                else if (idx > 0)
-                {
-                    _queueEntries.RemoveAt(idx);
-                    _queueEntries.Insert(idx - 1, entry);
-                }
-                RenderQueueList();
-            };
-            Grid.SetColumn(moveOrRetryBtn, 2);
-            row.Children.Add(moveOrRetryBtn);
-
-            var removeBtn = new Button
-            {
-                Content = "×",
-                Width = 24,
-                Height = 24,
-                Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(5),
-                FontSize = 12,
-                Background = _transparentBrush,
-                BorderThickness = new Thickness(0)
-            };
-            removeBtn.Click += (_, _) =>
-            {
-                _queueIdIndex.Remove(entry.Id);
-                _queueEntries.Remove(entry);
-                RenderQueueList();
-                RefreshRealizedCardStates();
-            };
-            Grid.SetColumn(removeBtn, 3);
-            row.Children.Add(removeBtn);
-
-            QueueListHost.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(6),
-                Background = _panelSubtleBrush,
-                Padding = new Thickness(8, 4, 4, 4),
-                Child = row
-            });
-        }
+        QueueEmpty.Visibility = _queueEntries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        QueueRetryAllButton.IsEnabled = _queueEntries.Any(q => q.State == QueueItemState.Failed);
+        QueueClearDoneButton.IsEnabled = _queueEntries.Any(q => q.State == QueueItemState.Installed);
+        if (_activeDetailItem is { } detail && _detailDrawerOpen) UpdateDetailActions(detail);
+        if (!_queueExpanded) return;
+        foreach (var row in _queueRows)
+            if (row.Root.IsLoaded) UpdateQueueRow(row);
     }
 
     private void StopQueuePolling()
     {
         _queuePollTimer.Stop();
         _refreshDebounceTimer.Stop();
+        QueueListHost.ItemsSource = null;
+        _queueRows.Clear();
     }
 
     // ─── Batch Links & Collections Mode ─────────────────────────────────────────

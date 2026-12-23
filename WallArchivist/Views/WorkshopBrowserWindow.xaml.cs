@@ -8,6 +8,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Services;
@@ -60,6 +61,7 @@ internal sealed class WorkshopBrowserWindowOptions
     public UIElement? EmbeddedScreenshotView { get; init; }
     public string? InitialSearchText { get; init; }
     public WorkshopBrowserTab InitialTab { get; init; } = WorkshopBrowserTab.Explore;
+    public WallpaperRatingFilter InitialRatingFilter { get; init; } = WallpaperRatingFilter.Everyone;
 }
 
 /// <summary>
@@ -88,7 +90,8 @@ public sealed partial class WorkshopBrowserWindow : Window
         WorkshopBrowseMode Mode,
         string Label,
         WorkshopSearchQuery Query,
-        double ScrollOffset);
+        double ScrollOffset,
+        string? ContextName);
 
     private readonly WorkshopBrowserWindowOptions _options;
     private readonly CancellationTokenSource _windowCts = new();
@@ -110,7 +113,7 @@ public sealed partial class WorkshopBrowserWindow : Window
     private ulong _currentCollectionId;
     private string? _currentCollectionTitle;
     private bool _hideLocallyInstalled;
-    private bool _privacyBlurUnknown = true;
+    private bool _maskSensitive = true;
     private bool _filterRailExpanded = true;
     private bool _detailDrawerOpen;
     private bool _isNarrowViewport;
@@ -130,36 +133,37 @@ public sealed partial class WorkshopBrowserWindow : Window
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
 
-    // Secondary window true liquid glass state
+    // Secondary window true liquid glass & readability state
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
     private bool _themeBindingsInitialized;
     private LinearGradientBrush? _glassRimBrush;
+    private LinearGradientBrush? _topScrimBrush;
+    private TextShadowHelper? _textShadowHelper;
 
     // Owned theme brushes mutated in-place (zero allocation churn on theme/live-glass updates)
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
-    private readonly SolidColorBrush _panelBrush = new(Color.FromArgb(105, 18, 24, 34));
-    private readonly SolidColorBrush _panelSubtleBrush = new(Color.FromArgb(28, 255, 255, 255));
-    private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(81, 20, 27, 38));
-    private readonly SolidColorBrush _cardHoverBrush = new(Color.FromArgb(109, 32, 43, 58));
-    private readonly SolidColorBrush _specStripBrush = new(Color.FromArgb(100, 28, 39, 54));
-    private readonly SolidColorBrush _coverFallbackBrush = new(Color.FromArgb(176, 22, 28, 36));
-    private readonly SolidColorBrush _badgeOverlayBrush = new(Color.FromArgb(176, 0, 0, 0));
-    private readonly SolidColorBrush _textPrimaryBrush = new(Color.FromArgb(255, 245, 247, 251));
-    private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(238, 214, 223, 236));
-    private readonly SolidColorBrush _borderHairlineBrush = new(Color.FromArgb(52, 255, 255, 255));
-    private readonly SolidColorBrush _tabActiveBgBrush = new(Color.FromArgb(36, 255, 255, 255));
-    private readonly SolidColorBrush _pillBgBrush = new(Color.FromArgb(136, 16, 20, 30));
-    private readonly SolidColorBrush _pillBorderBrush = new(Color.FromArgb(96, 255, 255, 255));
-    private readonly SolidColorBrush _accentBrush = new(Color.FromArgb(255, 96, 165, 250));
-    private readonly SolidColorBrush _safeGreenBrush = new(Color.FromArgb(255, 52, 211, 153));
-    private readonly SolidColorBrush _safeGreenBgBrush = new(Color.FromArgb(44, 16, 185, 129));
-    private readonly SolidColorBrush _warnAmberBrush = new(Color.FromArgb(255, 251, 191, 36));
-    private readonly SolidColorBrush _warnAmberBgBrush = new(Color.FromArgb(44, 245, 158, 11));
-    private readonly SolidColorBrush _dangerRedBrush = new(Color.FromArgb(255, 248, 113, 113));
-    private readonly SolidColorBrush _dangerRedBgBrush = new(Color.FromArgb(44, 239, 68, 68));
-    private readonly SolidColorBrush _infoBlueBrush = new(Color.FromArgb(255, 96, 165, 250));
-    private readonly SolidColorBrush _infoBlueBgBrush = new(Color.FromArgb(44, 59, 130, 246));
+    private readonly SolidColorBrush _panelBrush = new();
+    private readonly SolidColorBrush _panelSubtleBrush = new();
+    private readonly SolidColorBrush _cardBrush = new();
+    private readonly SolidColorBrush _cardHoverBrush = new();
+    private readonly SolidColorBrush _specStripBrush = new();
+    private readonly SolidColorBrush _coverFallbackBrush = new();
+    private readonly SolidColorBrush _textPrimaryBrush = new();
+    private readonly SolidColorBrush _textSecondaryBrush = new();
+    private readonly SolidColorBrush _borderHairlineBrush = new();
+    private readonly SolidColorBrush _tabActiveBgBrush = new();
+    private readonly SolidColorBrush _pillBgBrush = new();
+    private readonly SolidColorBrush _pillBorderBrush = new();
+    private readonly SolidColorBrush _accentBrush = new();
+    private readonly SolidColorBrush _safeGreenBrush = new();
+    private readonly SolidColorBrush _safeGreenBgBrush = new();
+    private readonly SolidColorBrush _warnAmberBrush = new();
+    private readonly SolidColorBrush _warnAmberBgBrush = new();
+    private readonly SolidColorBrush _dangerRedBrush = new();
+    private readonly SolidColorBrush _dangerRedBgBrush = new();
+    private readonly SolidColorBrush _infoBlueBrush = new();
+    private readonly SolidColorBrush _infoBlueBgBrush = new();
 
     private string? _lastDetectedPasteTarget;
     private ulong _lastDetectedPasteId;
@@ -172,16 +176,22 @@ public sealed partial class WorkshopBrowserWindow : Window
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _activeTab = options.InitialTab;
+        _ratingFilter = options.InitialRatingFilter == WallpaperRatingFilter.None
+            ? WallpaperRatingFilter.Everyone
+            : options.InitialRatingFilter;
+        _maskSensitive = _ratingFilter == WallpaperRatingFilter.Everyone;
         if (options.IsLowMemoryMode?.Invoke() == true)
             _motionMode = WorkshopPreviewMotionMode.Off;
 
         InitializeComponent();
         _hasSavedApiKey = WorkshopApiKeyVault.HasSavedApiKey(LocalDataPaths.ProfileDirectory);
+        InitializeAuthorResolver();
         InitializePreviewPipeline();
         ConfigureWindowChrome();
         InitializeInteractiveTour();
         InitializeCommandOptions();
         InitializeFiltersPanel();
+        SyncRatingCheckboxes();
         InitializeCardsRepeater();
         InitializeDetailDrawer();
         InitializeQueueAndModes();
@@ -250,7 +260,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             Root,
             tourId: "workshop-browser",
             profileDirectory: LocalDataPaths.ProfileDirectory,
-            options: new InteractiveTourOptions(CaptionTopClearance: 38.0));
+            options: new InteractiveTourOptions(CaptionTopClearance: 44.0));
         _tourChrome = TourChromeHelper.CreateEntry(
             tourId: "workshop-browser",
             profileDirectory: LocalDataPaths.ProfileDirectory,
@@ -330,7 +340,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         FlyoutRatingMature.Content = UiText.Get("限制级（R-18）");
         FlyoutRatingUnknown.Content = UiText.Get("未知分级");
         ResetSafeGLabel.Text = UiText.Get("仅看 G 级（Ctrl+Shift+G）");
-        RatingFlyoutSafetyNote.Text = UiText.Get("每次打开窗口默认仅显示 G 级；R-18 不会写入预设。");
+        RatingFlyoutSafetyNote.Text = UiText.Get("默认继承主库年龄分级；R-18 不会写入预设。");
 
         ShortcutsHeading.Text = UiText.Get("快捷键");
         ShortcutsBody.Text = UiText.Get("/  聚焦搜索框\nEsc  关闭详情或筛选抽屉\nCtrl+Shift+G  立即切回纯 G 级\n[ / ]  上一页 / 下一页\nAlt+← / →  后退 / 前进");
@@ -348,19 +358,20 @@ public sealed partial class WorkshopBrowserWindow : Window
         AutomationProperties.SetName(SettingsMotionCombo, UiText.Get("预览动图模式"));
 
         HideInstalledToggle.Content = UiText.Get("隐藏已入库");
-        PrivacyBlurToggle.Content = UiText.Get("未知分级遮罩");
-        PrivacyBlurToggle.IsChecked = _privacyBlurUnknown;
+        PrivacyBlurToggle.Content = UiText.Get("遮罩非 G");
+        PrivacyBlurToggle.IsChecked = _maskSensitive;
 
         EmptyResetFiltersButton.Content = UiText.Get("重置筛选");
         EmptyOpenBrowserButton.Content = UiText.Get("在浏览器打开");
 
-        PrevPageButton.Content = UiText.Get("上一页");
-        NextPageButton.Content = UiText.Get("下一页");
+        NameAction(PrevPageButton, UiText.Get("上一页"));
+        NameAction(NextPageButton, UiText.Get("下一页"));
         PagePrefixText.Text = UiText.Get("第");
-        PageTotalText.Text = UiText.Get("/ — 页");
-        PageSizeText.Text = UiText.Format($"{WorkshopPagination.HttpSsrPageSize} 条/页");
+        PageTotalText.Text = "/ —";
 
-        SelectAllEligibleButton.Content = UiText.Get("全选本页可订阅");
+        SelectAllEligibleButton.Content = UiText.Get("全选");
+        ToolTipService.SetToolTip(SelectAllEligibleButton, UiText.Get("全选本页可订阅"));
+        AutomationProperties.SetName(SelectAllEligibleButton, UiText.Get("全选本页可订阅"));
         ClearSelectionButton.Content = UiText.Get("清空选择");
         AutoRefreshCheck.Content = UiText.Get("下载完自动刷新");
         SubscribeSelectedLabel.Text = UiText.Get("订阅并下载");
@@ -388,7 +399,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         ToolTipService.SetToolTip(ToggleFiltersButton, UiText.Get("展开或收起左侧筛选栏"));
         ToolTipService.SetToolTip(RatingSafetyPillButton, UiText.Get("年龄分级保护（Ctrl+Shift+G 秒回纯 G 级）"));
         ToolTipService.SetToolTip(ShortcutsHelpButton, UiText.Get("查看键盘快捷键"));
-        ToolTipService.SetToolTip(PrivacyBlurToggle, UiText.Get("对未标明分级的封面叠加模糊遮罩，点击卡片可在详情查看。"));
+        ToolTipService.SetToolTip(PrivacyBlurToggle, UiText.Get("隐藏未知及非 G 级的封面和详情预览。关闭后会显示当前分级允许的图片。"));
 
         AutomationProperties.SetName(ExploreModeButton, ExploreModeLabel.Text);
         AutomationProperties.SetName(LinksModeButton, LinksModeLabel.Text);
@@ -398,6 +409,8 @@ public sealed partial class WorkshopBrowserWindow : Window
         AutomationProperties.SetName(PreviewMotionCombo, UiText.Get("动态预览模式"));
         AutomationProperties.SetName(PageJumpInput, UiText.Get("跳转页码"));
 
+        QueueEmpty.Text = UiText.Get("当前没有下载任务");
+        NameAction(ContextBack, UiText.Get("后退（Alt+←）"));
         UpdateQueueToggleText();
     }
 
@@ -420,18 +433,17 @@ public sealed partial class WorkshopBrowserWindow : Window
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
         bool light = palette.IsLight;
 
-        WindowMaterialHelper.SetBrushColor(_panelBrush, palette.Panel);
-        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, palette.PanelSubtle);
-        WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
-        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, palette.CardHover);
-        WindowMaterialHelper.SetBrushColor(_specStripBrush, palette.SpecStrip);
-        WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, palette.CoverFallback);
-        WindowMaterialHelper.SetBrushColor(_badgeOverlayBrush, palette.BadgeOverlay);
+        WindowMaterialHelper.SetBrushColor(_panelBrush, Surface(palette.Panel, 130, 214));
+        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, Surface(palette.PanelSubtle, 20, 92));
+        WindowMaterialHelper.SetBrushColor(_cardBrush, Surface(palette.Card, 86, 210));
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, Surface(palette.CardHover, 116, 224));
+        WindowMaterialHelper.SetBrushColor(_specStripBrush, Surface(palette.SpecStrip, 108, 206));
+        WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, Surface(palette.CoverFallback, 120, 190));
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
         WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
         WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
         WindowMaterialHelper.SetBrushColor(_tabActiveBgBrush, palette.TabActiveBackground);
-        WindowMaterialHelper.SetBrushColor(_pillBgBrush, palette.PillBackground);
+        WindowMaterialHelper.SetBrushColor(_pillBgBrush, Surface(palette.PillBackground, 120, 210));
         WindowMaterialHelper.SetBrushColor(_pillBorderBrush, palette.PillBorder);
         WindowMaterialHelper.SetBrushColor(_accentBrush, signature.PrimaryColor);
 
@@ -446,28 +458,40 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         var chromeRim = WindowMaterialHelper.UpdateGlassRimBrush(
             ref _glassRimBrush, palette.IsTranslucent, light, _borderHairlineBrush);
+        UpdateOptics(palette);
+        ModeSwitchContainer.BorderBrush = chromeRim;
+        EmptyStatePanel.BorderBrush = ContextSeal.BorderBrush = chromeRim;
         TopCommandCard.BorderBrush = chromeRim;
         FilterRailCard.BorderBrush = chromeRim;
         DetailDrawerCard.BorderBrush = chromeRim;
         BottomDockCard.BorderBrush = chromeRim;
         OverlayDrawerHost.BorderBrush = chromeRim;
+        TitleBarScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _topScrimBrush, palette);
 
         if (!_themeBindingsInitialized)
         {
             _themeBindingsInitialized = true;
             WindowTitleText.Foreground = _textPrimaryBrush;
             TitleIcon.Foreground = _accentBrush;
-            ModeSwitchContainer.Background = _panelSubtleBrush;
-            ModeSwitchContainer.BorderBrush = _borderHairlineBrush;
-            TopCommandCard.Background = _panelBrush;
+            ModeSwitchContainer.Background = _panelBrush;
+            OverlayScrim.Background = _veilBrush;
+            EmptyStatePanel.Background = _raisedBrush;
+            SearchProgress.Foreground = ContextIcon.Foreground = _accentBrush;
+            ContextHeader.BorderBrush = DiskBudgetBar.Background = _borderHairlineBrush;
+            ContextSeal.Background = _tabActiveBgBrush;
+            ContextCaption.Foreground = QueueEmpty.Foreground = _textSecondaryBrush;
+            ContextTitle.Foreground = ContextBack.Foreground = _textPrimaryBrush;
+            QueueDrawerPanel.Background = _panelSubtleBrush;
+            SearchInput.Background = _pillBgBrush;
+            SearchInput.BorderBrush = _pillBorderBrush;
+            SearchInput.Foreground = _textPrimaryBrush;
+            SearchInput.PlaceholderForeground = _textSecondaryBrush;
+            Typography.SetNumeralAlignment(Root, FontNumeralAlignment.Tabular);
+            TopCommandCard.Background = _raisedBrush;
             FilterRailCard.Background = _panelBrush;
-            StatusStripCard.Background = _panelBrush;
-            StatusStripCard.BorderBrush = _borderHairlineBrush;
-            PaginationBarCard.Background = _panelBrush;
-            PaginationBarCard.BorderBrush = _borderHairlineBrush;
-            DetailDrawerCard.Background = _panelBrush;
-            OverlayDrawerHost.Background = _panelBrush;
-            BottomDockCard.Background = _panelBrush;
+            DetailDrawerCard.Background = _raisedBrush;
+            OverlayDrawerHost.Background = _raisedBrush;
+            BottomDockCard.Background = _raisedBrush;
             QueueDrawerPanel.BorderBrush = _borderHairlineBrush;
             LinksModePanel.Background = _panelBrush;
             LinksModePanel.BorderBrush = _borderHairlineBrush;
@@ -489,17 +513,15 @@ public sealed partial class WorkshopBrowserWindow : Window
             PrevPageButton.BorderBrush = _borderHairlineBrush;
             NextPageButton.Background = _panelSubtleBrush;
             NextPageButton.BorderBrush = _borderHairlineBrush;
-            PageSizeBadge.Background = _panelSubtleBrush;
-            PageSizeBadge.BorderBrush = _borderHairlineBrush;
             SelectAllEligibleButton.Background = _panelSubtleBrush;
             SelectAllEligibleButton.BorderBrush = _borderHairlineBrush;
             ClearSelectionButton.Background = _panelSubtleBrush;
             ClearSelectionButton.BorderBrush = _borderHairlineBrush;
             ToggleQueueButton.Background = _panelSubtleBrush;
             ToggleQueueButton.BorderBrush = _borderHairlineBrush;
-            BackendBadgeBorder.Background = _infoBlueBgBrush;
+            BackendBadgeBorder.Background = _panelSubtleBrush;
             BackendBadgeBorder.BorderBrush = _borderHairlineBrush;
-            BackendBadgeText.Foreground = _infoBlueBrush;
+            BackendBadgeText.Foreground = _textSecondaryBrush;
             DowngradeNoticeBadge.Background = _warnAmberBgBrush;
             DowngradeNoticeBadge.BorderBrush = _borderHairlineBrush;
             DowngradeNoticeText.Foreground = _warnAmberBrush;
@@ -510,7 +532,6 @@ public sealed partial class WorkshopBrowserWindow : Window
             ResultSummaryText.Foreground = _textSecondaryBrush;
             PagePrefixText.Foreground = _textSecondaryBrush;
             PageTotalText.Foreground = _textSecondaryBrush;
-            PageSizeText.Foreground = _textSecondaryBrush;
             EmptyStateIcon.Foreground = _textSecondaryBrush;
             EmptyStateTitle.Foreground = _textPrimaryBrush;
             EmptyStateSubtitle.Foreground = _textSecondaryBrush;
@@ -525,6 +546,13 @@ public sealed partial class WorkshopBrowserWindow : Window
             SelectionSummaryText.Foreground = _textPrimaryBrush;
             DiskSpaceText.Foreground = _textSecondaryBrush;
         }
+
+        var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
+        WindowMaterialHelper.ApplyReadabilityTextShadows(
+            ref _textShadowHelper, Root, "WorkshopTextShadowHost", readability,
+            [WindowTitleText, ResultSummaryText, PagePrefixText, PageTotalText, SelectionSummaryText, DiskSpaceText, ContextTitle, ContextCaption]);
+        if (Root.Children.OfType<Canvas>().FirstOrDefault(c => c.Name == "WorkshopTextShadowHost") is { } shadowHost)
+            Grid.SetRowSpan(shadowHost, 4);
 
         WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
         _tourChrome?.UpdateTheme(_textPrimaryBrush.Color, _accentBrush);
@@ -593,9 +621,10 @@ public sealed partial class WorkshopBrowserWindow : Window
                 CloseOverlayDrawer();
             }
             FilterColumnDef.Width = new GridLength(0);
-            FilterRailCard.Visibility = Visibility.Collapsed;
+            FilterRailCard.Visibility = ReferenceEquals(OverlayDrawerHost.Child, FilterRailCard) ? Visibility.Visible : Visibility.Collapsed;
             DetailColumnDef.Width = new GridLength(0);
-            DetailDrawerCard.Visibility = Visibility.Collapsed;
+            DetailDrawerCard.Visibility = ReferenceEquals(OverlayDrawerHost.Child, DetailDrawerCard) ? Visibility.Visible : Visibility.Collapsed;
+            if (changed && _detailDrawerOpen) ShowDetailDrawerOverlay();
         }
         else
         {
@@ -611,18 +640,9 @@ public sealed partial class WorkshopBrowserWindow : Window
             DetailDrawerCard.Visibility = _detailDrawerOpen ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        UpdateGridItemWidth(width);
-    }
-
-    private void UpdateGridItemWidth(double windowWidth)
-    {
-        double railW = !_isNarrowViewport && _filterRailExpanded ? FilterRailWidthDip : 0;
-        double detailW = !_isNarrowViewport && _detailDrawerOpen ? DetailDrawerWidthDip : 0;
-        double avail = Math.Max(320, windowWidth - 28 - railW - detailW - 24);
-        int cols = Math.Max(2, (int)Math.Floor((avail + 10) / 252));
-        double itemW = Math.Clamp(Math.Floor((avail - (cols - 1) * 10) / cols), 206, 360);
-        CardsGridLayout.MinItemWidth = itemW;
-        CardsGridLayout.MinItemHeight = Math.Round(itemW * 9.0 / 16.0 + 78);
+        CenterWorkspaceHost.Margin = new Thickness(
+            !narrow && _filterRailExpanded ? 10 : 0, 0, !narrow && _detailDrawerOpen ? 10 : 0, 0);
+        UpdateDockLayout(width);
     }
 
     private void StartInteractiveTour()
@@ -721,13 +741,14 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     private void ShowFilterRailOverlay()
     {
+        if (_detailDrawerOpen) CloseDetailDrawer();
         _overlayShowsDetail = false;
         DetachOverlayChild();
         if (FilterRailCard.Parent is Panel oldParent)
             oldParent.Children.Remove(FilterRailCard);
         FilterRailCard.Visibility = Visibility.Visible;
         OverlayDrawerHost.HorizontalAlignment = HorizontalAlignment.Left;
-        OverlayDrawerHost.Width = Math.Min(FilterRailWidthDip + 16, Math.Max(220, Root.ActualWidth - 48));
+        OverlayDrawerHost.Width = Math.Min(FilterRailWidthDip, Math.Max(220, Root.ActualWidth - 48));
         OverlayDrawerHost.Child = FilterRailCard;
         OverlayScrim.Visibility = Visibility.Visible;
         OverlayDrawerHost.Visibility = Visibility.Visible;
@@ -741,7 +762,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             oldParent.Children.Remove(DetailDrawerCard);
         DetailDrawerCard.Visibility = Visibility.Visible;
         OverlayDrawerHost.HorizontalAlignment = HorizontalAlignment.Right;
-        OverlayDrawerHost.Width = Math.Min(DetailDrawerWidthDip + 12, Math.Max(260, Root.ActualWidth - 48));
+        OverlayDrawerHost.Width = Math.Min(DetailDrawerWidthDip, Math.Max(260, Root.ActualWidth - 48));
         OverlayDrawerHost.Child = DetailDrawerCard;
         OverlayScrim.Visibility = Visibility.Visible;
         OverlayDrawerHost.Visibility = Visibility.Visible;
@@ -791,8 +812,8 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     private void OverlayScrim_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        CloseOverlayDrawer();
-        _detailDrawerOpen = false;
+        if (_overlayShowsDetail) CloseDetailDrawer();
+        else CloseOverlayDrawer();
     }
 
     private void Root_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -955,6 +976,9 @@ public sealed partial class WorkshopBrowserWindow : Window
             _tourChrome = null;
         }
 
+        _textShadowHelper?.Dispose();
+        _textShadowHelper = null;
+        CancelDetailLoad();
         ReleaseDetailHeroResources();
         DisposeCardsAndPreviewCache();
 

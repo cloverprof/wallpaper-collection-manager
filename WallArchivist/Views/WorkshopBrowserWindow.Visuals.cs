@@ -1,0 +1,163 @@
+using System.Numerics;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+
+namespace WallArchivist.Views;
+
+public sealed partial class WorkshopBrowserWindow
+{
+    private readonly SolidColorBrush _raisedBrush = new();
+    private readonly SolidColorBrush _veilBrush = new();
+    private readonly SolidColorBrush _captionPlate = new();
+    private readonly LinearGradientBrush _frost = new()
+    {
+        StartPoint = new(0, 0),
+        EndPoint = new(1, 0.85),
+        GradientStops =
+        {
+            new GradientStop { Offset = 0 },
+            new GradientStop { Offset = 0.48 },
+            new GradientStop { Offset = 1 }
+        }
+    };
+
+    private static ArgbColor Surface(ArgbColor color, byte floor, byte ceiling) =>
+        color with { A = Math.Clamp(color.A, floor, ceiling) };
+
+    private void UpdateOptics(SecondaryGlassSurfacePalette palette)
+    {
+        WindowMaterialHelper.SetBrushColor(_raisedBrush, Surface(palette.Panel, 162, 218));
+        WindowMaterialHelper.SetBrushColor(_veilBrush, palette.BadgeOverlay with { A = 110 });
+        WindowMaterialHelper.SetBrushColor(_captionPlate, palette.PillBackground with { A = 210 });
+        _frost.GradientStops[0].Color = WindowMaterialHelper.ToWinUiColor(palette.PillBorder with { A = 54 });
+        _frost.GradientStops[1].Color = WindowMaterialHelper.ToWinUiColor(palette.SpecStrip with { A = 94 });
+        _frost.GradientStops[2].Color = WindowMaterialHelper.ToWinUiColor(palette.CardHover with { A = 146 });
+    }
+
+    private static void NameAction(FrameworkElement control, string label)
+    {
+        AutomationProperties.SetName(control, label);
+        ToolTipService.SetToolTip(control, label);
+    }
+
+    private void StatusGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed) return;
+        bool wrap = e.NewSize.Width < (UiText.IsEnglish ? 720 : 626);
+        Grid.SetColumnSpan(StatusSummary, wrap ? 2 : 1);
+        Grid.SetColumn(StatusOptions, wrap ? 0 : 1);
+        Grid.SetColumnSpan(StatusOptions, wrap ? 2 : 1);
+        Grid.SetRow(StatusOptions, wrap ? 1 : 0);
+        StatusGrid.RowSpacing = wrap ? 7 : 0;
+    }
+
+    private void UpdateDockLayout(double width)
+    {
+        bool tight = width > 0 && width < 820;
+        DiskSpaceText.Visibility = tight && _selectedIds.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        QueueDrawerPanel.MaxHeight = Math.Clamp(Root.ActualHeight * 0.24, 104, 220);
+    }
+
+    // Size to the actual repeater viewport for crisp 1:1 square covers (4-5 cards across at 1180-1380 DIP).
+    private const double TargetCardWidth = 196;
+    private const double CardCaptionHeight = 60;
+    private void CardsRepeater_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double width = e.NewSize.Width;
+        if (_isClosed || width < 1 || Math.Abs(width - e.PreviousSize.Width) < 0.5) return;
+        double gap = CardsGridLayout.MinColumnSpacing;
+        int columns = Math.Max(1, (int)((width + gap) / (TargetCardWidth + gap)));
+        double cellWidth = (width + gap) / columns - gap;
+        CardsGridLayout.MaximumRowsOrColumns = columns;
+        CardsGridLayout.MinItemHeight = Math.Round(cellWidth - 2) + CardCaptionHeight + 2;
+    }
+
+    private static void SlideIn(FrameworkElement element, float x, float y)
+    {
+        if (!ThemeService.Active.Animations) return;
+        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        var slide = visual.Compositor.CreateVector3KeyFrameAnimation();
+        slide.Duration = TimeSpan.FromMilliseconds(175);
+        slide.InsertKeyFrame(0, new Vector3(x, y, 0));
+        slide.InsertKeyFrame(1, Vector3.Zero);
+        visual.StartAnimation("Translation", slide);
+    }
+
+    private void PaintCard(CardHolder holder)
+    {
+        bool selected = _selectedIds.Contains(holder.BoundItem?.Id ?? 0);
+        holder.Root.Background = holder.Hovered ? _cardHoverBrush : _cardBrush;
+        holder.Root.BorderBrush = selected ? _accentBrush : holder.Hovered ? _pillBorderBrush : _borderHairlineBrush;
+        holder.SelectPlate.Background = selected ? _captionPlate : _raisedBrush;
+        holder.SelectPlate.BorderBrush = selected ? _accentBrush : _pillBorderBrush;
+    }
+
+    private void SetCardHover(CardHolder holder, bool hover)
+    {
+        if (_isClosed || !holder.Root.IsLoaded || holder.Hovered == hover) return;
+        holder.Hovered = hover;
+        PaintCard(holder);
+        var visual = ElementCompositionPreview.GetElementVisual(holder.Root);
+        visual.CenterPoint = new Vector3((float)holder.Root.ActualWidth / 2, (float)holder.Root.ActualHeight / 2, 0);
+        var scale = visual.Compositor.CreateVector3KeyFrameAnimation();
+        scale.Duration = TimeSpan.FromMilliseconds(hover ? 145 : 115);
+        scale.InsertKeyFrame(1, hover && ThemeService.Active.Animations ? new Vector3(1.012f, 1.012f, 1) : Vector3.One);
+        visual.StartAnimation("Scale", scale);
+        var lift = visual.Compositor.CreateVector3KeyFrameAnimation();
+        lift.Duration = scale.Duration;
+        lift.InsertKeyFrame(1, new Vector3(0, hover && ThemeService.Active.Animations ? -2 : 0, 0));
+        visual.StartAnimation("Translation", lift);
+    }
+
+    private static void ResetCardHover(CardHolder holder)
+    {
+        if (!holder.Hovered) return;
+        holder.Hovered = false;
+        var visual = ElementCompositionPreview.GetElementVisual(holder.Root);
+        visual.StopAnimation("Translation");
+        visual.Properties.InsertVector3("Translation", Vector3.Zero);
+        visual.StopAnimation("Scale");
+        visual.Scale = Vector3.One;
+    }
+
+    private bool CanPreview(WallpaperContentRating rating) =>
+        _ratingFilter.Allows(rating) && (!_maskSensitive || rating == WallpaperContentRating.Everyone);
+
+    // No image behind the frost. The only light passing through comes from the window material.
+    private Border CreatePrivacyFrost() => new()
+    {
+        Background = _frost,
+        IsHitTestVisible = false,
+        Child = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = _pillBgBrush,
+            BorderBrush = _pillBorderBrush,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 6, 12, 6),
+            CornerRadius = new CornerRadius(17),
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 7,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE72E", FontSize = 13, Foreground = _textPrimaryBrush },
+                    new TextBlock
+                    {
+                        Text = UiText.Get("预览已隐藏"), FontSize = 12, FontWeight = FontWeights.SemiBold,
+                        Foreground = _textPrimaryBrush
+                    }
+                }
+            }
+        }
+    };
+}
