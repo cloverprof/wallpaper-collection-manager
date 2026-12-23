@@ -91,15 +91,26 @@ internal static class CardLayoutSpec
 
     internal static int ComputeTileRadius(int themeRadius) => Math.Clamp(themeRadius, 6, 12);
 
-    internal static double MetadataBarHeight(CardInfoLayout layout, int titleLines, CardDensity density)
+    internal static double MetadataBarHeight(CardInfoLayout layout, int titleLines, CardDensity density, bool hasFolders = false)
     {
         if (layout != CardInfoLayout.Footer) return 0.0;
         int lines = ResolveTitleMaxLines(titleLines);
         bool compact = density == CardDensity.Compact;
-        // Include 1 DIP top divider border + padding + title line(s) + spacing + 16 DIP meta row without clipping.
-        return lines <= 1
-            ? (compact ? 48.0 : 52.0)
-            : (compact ? 64.0 : 70.0);
+        if (!hasFolders)
+        {
+            // Include 1 DIP top divider border + padding + title line(s) + spacing + 16 DIP meta row without clipping.
+            return lines <= 1
+                ? (compact ? 48.0 : 52.0)
+                : (compact ? 64.0 : 70.0);
+        }
+
+        var (top, bottom) = FolderFooterPadding(density);
+        double required = 1.0
+                          + top + bottom
+                          + (lines * FolderTitleLineHeight(density))
+                          + FolderMetaSpacing(density)
+                          + FolderMetaRowMinHeight(density);
+        return Math.Ceiling(required);
     }
 
     internal static double TitleFontSize(CardDensity density) =>
@@ -110,6 +121,76 @@ internal static class CardLayoutSpec
 
     internal static double MetaFontSize(CardDensity density) =>
         density == CardDensity.Compact ? 10.5 : 11.0;
+
+    // Folder/category cards prioritize scannable titles over pure artwork browsing.
+    internal static double FolderTitleFontSize(CardDensity density) => density switch
+    {
+        CardDensity.Compact => 17.0,
+        CardDensity.Large => 23.0,
+        _ => 20.0
+    };
+
+    // >= 1.30x em-box prevents BlockLineHeight from clipping YaHei UI Bold CJK strokes or Latin descenders.
+    internal static double FolderTitleLineHeight(CardDensity density) => density switch
+    {
+        CardDensity.Compact => 22.5,
+        CardDensity.Large => 30.0,
+        _ => 26.0
+    };
+
+    internal static double FolderMetaFontSize(CardDensity density) => density switch
+    {
+        CardDensity.Compact => 12.0,
+        CardDensity.Large => 13.0,
+        _ => 12.5
+    };
+
+    internal static double FolderMetaRowMinHeight(CardDensity density) =>
+        density == CardDensity.Compact ? 17.0 : 18.0;
+
+    internal static double FolderMetaSpacing(CardDensity density) =>
+        density == CardDensity.Large ? 4.0 : 3.0;
+
+    internal static (double Top, double Bottom) FolderOverlayPadding(
+        CardDensity density,
+        CardAspectRatio aspect = CardAspectRatio.Square) => (density, aspect) switch
+    {
+        (CardDensity.Compact, CardAspectRatio.Widescreen) => (11.0, 6.0),
+        (CardDensity.Standard, CardAspectRatio.Widescreen) => (16.0, 7.0),
+        (CardDensity.Large, CardAspectRatio.Widescreen) => (24.0, 9.0),
+        (CardDensity.Compact, _) => (19.0, 7.0),
+        (CardDensity.Large, _) => (28.0, 10.0),
+        _ => (25.0, 9.0)
+    };
+
+    internal static (double Top, double Bottom) FolderFooterPadding(CardDensity density) => density switch
+    {
+        CardDensity.Compact => (6.0, 6.0),
+        CardDensity.Large => (8.0, 8.0),
+        _ => (7.0, 7.0)
+    };
+
+    internal static double OverlayMetaMinHeight(
+        int titleLines,
+        CardDensity density,
+        bool isFolder,
+        CardAspectRatio aspect = CardAspectRatio.Square)
+    {
+        int lines = ResolveTitleMaxLines(titleLines);
+        if (!isFolder)
+        {
+            double top = density == CardDensity.Compact ? 24.0 : 28.0;
+            double bottom = density == CardDensity.Compact ? 7.0 : 8.0;
+            return top + bottom + (lines * TitleLineHeight(density)) + 3.0 + 16.0;
+        }
+
+        var (folderTop, folderBottom) = FolderOverlayPadding(density, aspect);
+        return folderTop
+               + folderBottom
+               + (lines * FolderTitleLineHeight(density))
+               + FolderMetaSpacing(density)
+               + FolderMetaRowMinHeight(density);
+    }
 
     internal static bool UsesOverlayInfo(CardInfoLayout layout) => layout != CardInfoLayout.Footer;
 
@@ -161,7 +242,8 @@ internal static class CardLayoutSpec
         double rightPadding,
         double scrollbarWidth,
         AppearanceSettings prefs,
-        double rasterizationScale = 1.0)
+        double rasterizationScale = 1.0,
+        bool hasFolders = false)
     {
         double available = Math.Max(MinArtWidth + ItemGutter, viewportWidth - leftPadding - rightPadding - scrollbarWidth);
         bool compactViewport = viewportWidth < 465.0;
@@ -172,7 +254,7 @@ internal static class CardLayoutSpec
         double itemWidth = Math.Floor(available / columns);
         double artWidth = Math.Max(MinArtWidth, itemWidth - ItemGutter);
         double artHeight = Math.Floor(artWidth * ArtHeightRatio(prefs.CardAspectRatio));
-        double footerHeight = MetadataBarHeight(prefs.CardInfoLayout, prefs.CardTitleLines, prefs.CardDensity);
+        double footerHeight = MetadataBarHeight(prefs.CardInfoLayout, prefs.CardTitleLines, prefs.CardDensity, hasFolders);
         double itemHeight = artHeight + footerHeight + TopPeekReserve + ItemGutter;
         int decodeHeight = ComputeDecodeHeight(artHeight, artWidth, prefs.CardAspectRatio, rasterizationScale, prefs.LowMemory);
         return new CardGridMetrics(columns, itemWidth, artWidth, artHeight, footerHeight, itemHeight, decodeHeight, compactViewport);

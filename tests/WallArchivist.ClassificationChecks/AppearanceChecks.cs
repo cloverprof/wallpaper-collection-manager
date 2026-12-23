@@ -328,6 +328,50 @@ internal static class AppearanceChecks
               && !CardLayoutSpec.ShowsFolderTopPeek(isFolder: false, CardInfoLayout.Overlay),
             "Folder top-peek indicator shows only for folders in Overlay/Minimal layouts");
 
+        // Folder typography hierarchy: unmistakably larger than regular wallpapers, zero clipping in Overlay & Footer.
+        foreach (var density in new[] { CardDensity.Compact, CardDensity.Standard, CardDensity.Large })
+        {
+            double wallTitle = CardLayoutSpec.TitleFontSize(density);
+            double folderTitle = CardLayoutSpec.FolderTitleFontSize(density);
+            double folderLh = CardLayoutSpec.FolderTitleLineHeight(density);
+            double folderMeta = CardLayoutSpec.FolderMetaFontSize(density);
+            check(folderTitle >= wallTitle + 5.0
+                  && folderLh >= folderTitle * 1.30
+                  && folderMeta >= 12.0
+                  && folderMeta < folderTitle,
+                $"Folder typography scale ({density}) stays bold, clear, and non-clipping ({folderTitle}/{folderLh}, meta {folderMeta} vs wallpaper {wallTitle})");
+
+            foreach (var lines in new[] { 1, 2 })
+            {
+                double wallFooter = CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, lines, density, hasFolders: false);
+                double folderFooter = CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, lines, density, hasFolders: true);
+                var (fTop, fBot) = CardLayoutSpec.FolderFooterPadding(density);
+                double minFolderFooter = 1.0 + fTop + fBot + (lines * folderLh) + CardLayoutSpec.FolderMetaSpacing(density) + CardLayoutSpec.FolderMetaRowMinHeight(density);
+                check(folderFooter > wallFooter && folderFooter >= minFolderFooter,
+                    $"Folder footer ({density}, {lines}L) reserves non-clipping height ({folderFooter} >= {minFolderFooter}, wall {wallFooter})");
+            }
+
+            foreach (var aspect in new[] { CardAspectRatio.Square, CardAspectRatio.FourThree, CardAspectRatio.Widescreen })
+            {
+                var metrics = CardLayoutSpec.ComputeGridMetrics(
+                    1200, 14, 8, 12,
+                    fresh with { CardDensity = density, CardAspectRatio = aspect, CardInfoLayout = CardInfoLayout.Overlay, CardTitleLines = 2 },
+                    rasterizationScale: 1.0,
+                    hasFolders: true);
+                double overlayMin = CardLayoutSpec.OverlayMetaMinHeight(2, density, isFolder: true, aspect);
+                check(overlayMin <= metrics.ArtHeight,
+                    $"Folder overlay 2L scrim ({density}, {aspect}) fits inside art frame ({overlayMin} <= {metrics.ArtHeight})");
+            }
+        }
+
+        check(CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Compact, hasFolders: false) == 48.0
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Compact, hasFolders: false) == 64.0
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Standard, hasFolders: false) == 52.0
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Standard, hasFolders: false) == 70.0
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Large, hasFolders: false) == 52.0
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Large, hasFolders: false) == 70.0,
+            "Wallpaper-only Footer bar heights remain completely unchanged");
+
         check(!string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("scene"))
               && !string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("video"))
               && string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("unknown_type")),
