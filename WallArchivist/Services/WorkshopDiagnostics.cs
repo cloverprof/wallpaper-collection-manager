@@ -110,6 +110,35 @@ internal sealed class WorkshopDiagnosticException : InvalidOperationException
 }
 
 /// <summary>
+/// Raised when Steam returns HTTP 429 Too Many Requests so callers can honor <c>Retry-After</c>
+/// backoff instead of retrying blindly.
+/// </summary>
+internal sealed class WorkshopHttpRateLimitException : HttpRequestException
+{
+    public WorkshopHttpRateLimitException(TimeSpan retryAfter, string? message = null)
+        : base(message ?? $"Steam Workshop rate-limited (HTTP 429); backing off for {(int)Math.Ceiling(retryAfter.TotalSeconds)}s.",
+            null, HttpStatusCode.TooManyRequests)
+    {
+        RetryAfter = retryAfter;
+    }
+
+    public TimeSpan RetryAfter { get; }
+}
+
+/// <summary>
+/// Raised when Steam or an intermediary proxy returns an anti-bot / CAPTCHA challenge page.
+/// WallArchivist never attempts to bypass challenges; callers trip the circuit and fall back to
+/// native <c>ISteamUGC</c> or surface a browser-open action.
+/// </summary>
+internal sealed class WorkshopHttpChallengeException : HttpRequestException
+{
+    public WorkshopHttpChallengeException(string? message = null)
+        : base(message ?? "Steam Workshop returned an anti-bot or CAPTCHA challenge page; tripping circuit breaker.")
+    {
+    }
+}
+
+/// <summary>
 /// Raised when Steam returns an HTML shell that cannot be recognized as a Workshop browse page.
 /// </summary>
 internal sealed class WorkshopHttpParseException : FormatException

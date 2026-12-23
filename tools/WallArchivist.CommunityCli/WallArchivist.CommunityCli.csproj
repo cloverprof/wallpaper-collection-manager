@@ -16,6 +16,7 @@
     <Compile Include="..\..\WallArchivist\Services\WallpaperContentRatings.cs" Link="Services\WallpaperContentRatings.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperEngineService.cs" Link="Services\WallpaperEngineService.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperScanCache.cs" Link="Services\WallpaperScanCache.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopDiagnostics.cs" Link="Services\WorkshopDiagnostics.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopWallpaperReference.cs" Link="Services\WorkshopWallpaperReference.cs" />
     <Compile Include="..\..\tests\WallArchivist.ClassificationChecks\CommunityCli.cs" Link="CommunityCli.cs" />
     <EmbeddedResource Include="..\..\WallArchivist\Assets\UiText.json" LogicalName="WallArchivist.UiText.json" />
