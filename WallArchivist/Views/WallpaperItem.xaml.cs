@@ -205,13 +205,16 @@ public sealed partial class WallpaperItem : UserControl
 
     internal void SetHovered(bool hovered)
     {
+        if (_hovered == hovered) return;
         _hovered = hovered;
-        Tile.BorderBrush = ThemeService.Brush(hovered ? "PrimaryBrush" : "BorderBrush");
+        SyncHoverAndFocusVisuals();
     }
 
     private void ClearHover()
     {
-        SetHovered(false);
+        _hovered = false;
+        _focused = false;
+        SyncHoverAndFocusVisuals();
     }
 
     private void UpdateEntry()
@@ -226,12 +229,7 @@ public sealed partial class WallpaperItem : UserControl
         bool isFolder = entry?.Folder is not null;
         TitleText.Text = entry?.Name ?? "";
         FolderCountText.Text = entry?.Folder?.CountLabel ?? "";
-        FolderCountText.Visibility = FolderIcon.Visibility = isFolder ? Visibility.Visible : Visibility.Collapsed;
         PreviewPlaceholder.Symbol = isFolder ? Symbol.Folder : Symbol.Pictures;
-        R18Badge.Visibility = entry?.Wallpaper?.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
-        bool hasSize = !string.IsNullOrEmpty(entry?.SizeBadge);
-        SizeBadgeText.Text = entry?.SizeBadge ?? "";
-        SizeBadge.Visibility = hasSize ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(this, entry?.AccessibleName ?? "");
         ApplyAppearance();
     }
@@ -239,17 +237,12 @@ public sealed partial class WallpaperItem : UserControl
     internal void ApplyAppearance()
     {
         var prefs = ThemeService.Active.Current;
-        int radius = prefs.Theme.Radius;
-        Tile.CornerRadius = new CornerRadius(radius);
-        Art.CornerRadius = new CornerRadius(radius - 1, radius - 1, 0, 0);
-        var stretch = prefs.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
-        PreviewImage.Stretch = stretch;
-        StandbyImage.Stretch = stretch;
+        ApplyCardLayoutAndBadges(prefs);
         if (!prefs.CanRotate || !ThemeService.Active.Animations)
         {
             CancelPendingPreview();
             Cover = Entry?.Wallpaper;
-            R18Badge.Visibility = Cover?.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
+            UpdateRatingBadge(Cover);
             _coverIndex = 0;
         }
         RefreshPreview();
@@ -321,7 +314,7 @@ public sealed partial class WallpaperItem : UserControl
                     if (decision.ClearLayer is { } clearSlot)
                         ClearLayer(LayerElement(clearSlot), zIndex: 1);
                     Cover = next;
-                    R18Badge.Visibility = next.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
+                    UpdateRatingBadge(next);
                     if (alreadyDecoded)
                     {
                         DetachActiveWatchers();
@@ -392,7 +385,7 @@ public sealed partial class WallpaperItem : UserControl
         if (_pendingCoverInfo is { } next)
         {
             Cover = next;
-            R18Badge.Visibility = next.EffectiveRating == WallpaperContentRating.Mature ? Visibility.Visible : Visibility.Collapsed;
+            UpdateRatingBadge(next);
         }
         PreviewPlaceholder.Visibility = Visibility.Collapsed;
     }
