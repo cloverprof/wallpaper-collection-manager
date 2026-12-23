@@ -34,6 +34,38 @@ internal readonly record struct BackdropPaintState(
 }
 
 /// <summary>
+/// Monotonic, readability-guarded optical parameters derived from the user's main-window
+/// AppearanceSettings for text-heavy secondary windows. Preserves slider binding while
+/// preventing extreme refraction waves, neon saturation, or zero-dimming washouts behind text.
+/// </summary>
+internal readonly record struct SecondaryGlassLook(
+    int Frost,
+    int Tint,
+    int Refraction,
+    int Saturation)
+{
+    internal static SecondaryGlassLook Compute(int frost, int tint, int refraction, int saturation, bool isLight)
+    {
+        int clampedFrost = Math.Clamp(frost, 0, 100);
+        int clampedTint = Math.Clamp(tint, 0, 100);
+        int clampedRefraction = Math.Clamp(refraction, 0, 100);
+        int clampedSaturation = Math.Clamp(saturation, 0, 100);
+
+        int safeFrost = Math.Clamp(36 + (int)Math.Round(clampedFrost * 0.64), 36, 100);
+        int safeTint = isLight
+            ? Math.Clamp(38 + (int)Math.Round(clampedTint * 0.62), 38, 100)
+            : Math.Clamp(28 + (int)Math.Round(clampedTint * 0.72), 28, 100);
+        int safeRefraction = (int)Math.Round(clampedRefraction * 0.45);
+        int safeSaturation = (int)Math.Round(clampedSaturation * 0.60);
+
+        return new SecondaryGlassLook(safeFrost, safeTint, safeRefraction, safeSaturation);
+    }
+
+    internal static SecondaryGlassLook Compute(AppearanceSettings settings, bool isLight) =>
+        Compute(settings.Frost, settings.Tint, settings.Refraction, settings.Saturation, isLight);
+}
+
+/// <summary>
 /// Captures every appearance input that affects a secondary window's DWM backdrop,
 /// live DComp glass attachment state, and root glaze.
 /// </summary>
@@ -45,8 +77,16 @@ internal readonly record struct WindowMaterialSignature(
     int Surface,
     int Frost,
     int Tint,
-    bool LiveGlassAttached = false)
+    bool LiveGlassAttached = false,
+    double? BackdropLuma = null,
+    int Refraction = 69,
+    int Saturation = 62)
 {
+    private static double GentleCurve(double t) => 0.55 * t + 0.45 * t * t;
+
+    private static int LerpInt(int from, int to, double t) =>
+        Math.Clamp((int)Math.Round(from + (to - from) * Math.Clamp(t, 0d, 1d)), 0, 255);
+
     internal ArgbColor ComputeRootBackgroundColor(WindowFinish effectiveFinish) =>
         ComputeRootBackgroundColor(effectiveFinish, LiveGlassAttached);
 
@@ -56,13 +96,27 @@ internal readonly record struct WindowMaterialSignature(
         if (!effectiveTranslucent)
             return CanvasColor;
 
+        double s = Math.Clamp(Surface, 0, 100) / 100d;
+        double curved = GentleCurve(s);
         int opacity;
         if (liveGlassAttached)
         {
-            // Match MainPage's live wall_glass.dll wash so secondary windows share identical refraction clarity.
-            opacity = (int)Math.Round(Math.Clamp(Surface, 0, 100) * 2.55);
             if (IsLight)
-                opacity = Math.Max(112, opacity);
+            {
+                int lightFloor = BackdropLuma is { } ll && double.IsFinite(ll)
+                    ? LerpInt(168, 138, (Math.Clamp(ll, 0d, 1d) - 0.30) / 0.40)
+                    : 148;
+                opacity = LerpInt(lightFloor, 244, curved);
+            }
+            else
+            {
+                // Keep a readable dark glaze floor even when the user sets MainWindow Surface=0,
+                // scaling higher when sampled wallpaper behind the app is bright.
+                int darkFloor = BackdropLuma is { } dl && double.IsFinite(dl)
+                    ? LerpInt(96, 138, (Math.Clamp(dl, 0d, 1d) - 0.30) / 0.40)
+                    : 112;
+                opacity = LerpInt(darkFloor, 240, curved);
+            }
         }
         else
         {
@@ -72,7 +126,7 @@ internal readonly record struct WindowMaterialSignature(
                 WindowFinish.Glass => 58,
                 _ => 92
             };
-            opacity = body + (int)((248 - body) * Math.Clamp(Surface, 0, 100) / 100d);
+            opacity = body + (int)((248 - body) * s);
             if (IsLight)
                 opacity = Math.Max(134, opacity);
         }
@@ -139,50 +193,60 @@ internal readonly record struct SecondaryGlassSurfacePalette(
 
         if (mat.IsLight)
         {
-            byte panelA = LerpByte(116, 208, t);
-            byte cardA = LerpByte(102, 198, t);
-            byte hoverA = (byte)Math.Min(232, cardA + 28);
-            byte stripA = LerpByte(112, 200, t);
-            byte pillA = LerpByte(128, 206, s);
+            int lightBoost = mat.BackdropLuma is { } ll && double.IsFinite(ll)
+                ? (int)Math.Round(Math.Clamp((0.55 - ll) / 0.40, 0d, 1d) * 20d)
+                : (mat.LiveGlassAttached ? 6 : 0);
+            byte panelA = (byte)Math.Min(224, LerpByte(132, 214, t) + lightBoost);
+            byte cardA = (byte)Math.Min(214, LerpByte(116, 204, t) + lightBoost);
+            byte hoverA = (byte)Math.Min(234, cardA + 24);
+            byte stripA = (byte)Math.Min(218, LerpByte(126, 208, t) + lightBoost);
+            byte pillA = LerpByte(148, 218, s);
+            byte subtleA = LerpByte(96, 134, t);
             return new SecondaryGlassSurfacePalette(
                 IsTranslucent: true,
                 IsLight: true,
                 Panel: new ArgbColor(panelA, 248, 250, 253),
-                PanelSubtle: new ArgbColor(92, 236, 241, 248),
+                PanelSubtle: new ArgbColor(subtleA, 236, 241, 248),
                 Card: new ArgbColor(cardA, 252, 253, 255),
                 CardHover: new ArgbColor(hoverA, 255, 255, 255),
                 SpecStrip: new ArgbColor(stripA, 232, 238, 246),
-                CoverFallback: new ArgbColor(192, 224, 230, 238),
-                BadgeOverlay: new ArgbColor(176, 15, 23, 42),
+                CoverFallback: new ArgbColor(196, 224, 230, 238),
+                BadgeOverlay: new ArgbColor(186, 15, 23, 42),
                 TextPrimary: new ArgbColor(255, 18, 24, 34),
-                TextSecondary: new ArgbColor(240, 48, 60, 78),
-                BorderHairline: new ArgbColor(44, 20, 27, 38),
-                TabActiveBackground: new ArgbColor(32, 20, 27, 38),
+                TextSecondary: new ArgbColor(242, 42, 54, 72),
+                BorderHairline: new ArgbColor(56, 20, 27, 38),
+                TabActiveBackground: new ArgbColor(40, 20, 27, 38),
                 PillBackground: new ArgbColor(pillA, 240, 244, 250),
-                PillBorder: new ArgbColor(90, 20, 30, 50));
+                PillBorder: new ArgbColor(100, 20, 30, 50));
         }
 
-        byte darkPanelA = LerpByte(72, 168, t);
-        byte darkCardA = LerpByte(48, 142, t);
-        byte darkHoverA = (byte)Math.Min(184, darkCardA + 28);
-        byte darkStripA = LerpByte(68, 160, t);
-        byte darkPillA = LerpByte(108, 188, s);
+        // Dynamic readability boost: keep text crisp over bright desktop/wallpaper scenes
+        // even when MainWindow Surface=0, while preserving genuine glass translucency.
+        int darkBoost = mat.BackdropLuma is { } dl && double.IsFinite(dl)
+            ? (int)Math.Round(Math.Clamp((dl - 0.45) / 0.40, 0d, 1d) * 26d)
+            : (mat.LiveGlassAttached ? 8 : 0);
+        byte darkPanelA = (byte)Math.Min(216, LerpByte(92, 186, t) + darkBoost);
+        byte darkCardA = (byte)Math.Min(204, LerpByte(74, 168, t) + darkBoost);
+        byte darkHoverA = (byte)Math.Min(226, darkCardA + 28);
+        byte darkStripA = (byte)Math.Min(210, LerpByte(86, 178, t) + darkBoost);
+        byte darkPillA = LerpByte(132, 212, s);
+        byte darkSubtleA = LerpByte(40, 68, t);
         return new SecondaryGlassSurfacePalette(
             IsTranslucent: true,
             IsLight: false,
             Panel: new ArgbColor(darkPanelA, 18, 24, 34),
-            PanelSubtle: new ArgbColor(28, 255, 255, 255),
+            PanelSubtle: new ArgbColor(darkSubtleA, 255, 255, 255),
             Card: new ArgbColor(darkCardA, 20, 27, 38),
             CardHover: new ArgbColor(darkHoverA, 32, 43, 58),
             SpecStrip: new ArgbColor(darkStripA, 28, 39, 54),
-            CoverFallback: new ArgbColor(176, 22, 28, 36),
-            BadgeOverlay: new ArgbColor(176, 0, 0, 0),
+            CoverFallback: new ArgbColor(184, 22, 28, 36),
+            BadgeOverlay: new ArgbColor(186, 0, 0, 0),
             TextPrimary: new ArgbColor(255, 245, 247, 251),
-            TextSecondary: new ArgbColor(238, 214, 223, 236),
-            BorderHairline: new ArgbColor(52, 255, 255, 255),
-            TabActiveBackground: new ArgbColor(36, 255, 255, 255),
+            TextSecondary: new ArgbColor(242, 218, 227, 240),
+            BorderHairline: new ArgbColor(62, 255, 255, 255),
+            TabActiveBackground: new ArgbColor(54, 255, 255, 255),
             PillBackground: new ArgbColor(darkPillA, 16, 20, 30),
-            PillBorder: new ArgbColor(96, 255, 255, 255));
+            PillBorder: new ArgbColor(108, 255, 255, 255));
     }
 }
 

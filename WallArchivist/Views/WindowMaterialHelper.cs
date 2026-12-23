@@ -28,9 +28,150 @@ internal static class WindowMaterialHelper
         public Action? OnLiveGlassStateChanged;
         public bool BorderDisabled;
         public bool IsDetached;
+        public nint Hwnd;
     }
 
     private static readonly ConditionalWeakTable<Window, WindowMaterialCache> WindowCaches = new();
+    private static nint s_liveGlassSlotOwner;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindow(nint hwnd);
+
+    private static bool TryAcquireLiveGlassSlot(nint hwnd)
+    {
+        if (hwnd == 0) return false;
+        nint owner = s_liveGlassSlotOwner;
+        if (owner == hwnd) return true;
+        if (owner == 0 || !IsWindow(owner))
+        {
+            s_liveGlassSlotOwner = hwnd;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool ReleaseLiveGlassSlot(nint hwnd)
+    {
+        if (hwnd == 0 || s_liveGlassSlotOwner != hwnd)
+            return false;
+        s_liveGlassSlotOwner = 0;
+        return true;
+    }
+
+    /// <summary>
+    /// Resolves a quantized perceptual sRGB luma estimate (0..1) from the active main-window
+    /// artwork/theme readability sampler so secondary windows boost translucent glaze opacity
+    /// automatically over bright wallpapers without spurious brush rebuilds.
+    /// </summary>
+    internal static double? ResolveBackdropLuma(ThemeService theme)
+    {
+        if (!theme.ShowScene || theme.SuppressFollowArtwork || theme.IsHighContrast || theme.Current.LowMemory)
+            return null;
+
+        var stats = theme.CurrentReadabilityStats;
+        double mean = 0.45 * stats.BannerTitle.MeanLuma
+            + 0.35 * stats.BannerCaption.MeanLuma
+            + 0.20 * stats.Rail.MeanLuma;
+        if (!double.IsFinite(mean))
+            return null;
+        return Math.Round(Math.Clamp(mean, 0d, 1d) * 20d) / 20d;
+    }
+
+    /// <summary>
+    /// Evaluates the main window's shared 3-zone TextReadabilityMath policy for a secondary window,
+    /// honoring AppearanceSettings.TextReadability (Auto / AlwaysShadow / Off), HighContrast, and LowMemory.
+    /// </summary>
+    internal static TextReadabilityDecision ComputeSecondaryReadability(
+        ThemeService theme,
+        SecondaryGlassSurfacePalette palette)
+    {
+        double? rawLuma = ResolveBackdropLuma(theme);
+        double backing = rawLuma ?? (palette.IsLight ? 0.85 : 0.45);
+        double glazeLuma = palette.IsLight ? 0.96 : 0.08;
+        double glazeAlpha = palette.Panel.A / 255d;
+        var effective = TextReadabilityMath.CompositeOver(
+            new RegionVisualStats(backing, palette.IsTranslucent ? 0.20 : 0.04),
+            glazeLuma,
+            glazeAlpha);
+        bool lowOpacity = palette.IsTranslucent
+            && (theme.Current.Surface < 30 || theme.Current.Tint < 20);
+
+        return TextReadabilityMath.Evaluate(
+            theme.Current.TextReadability,
+            effective,
+            defaultUseDarkInk: palette.IsLight,
+            isLowOpacityTranslucent: lowOpacity,
+            highContrast: theme.IsHighContrast,
+            lowMemory: theme.Current.LowMemory,
+            preferWhiteOnDarkGlass: palette.IsTranslucent && !palette.IsLight,
+            darkMode: !palette.IsLight);
+    }
+
+    /// <summary>
+    /// Applies or clears GPU Composition text drop shadows on a secondary window using
+    /// the shared TextShadowHelper and the active TextReadabilityDecision.
+    /// </summary>
+    internal static void ApplyReadabilityTextShadows(
+        ref TextShadowHelper? helper,
+        Grid hostParent,
+        string hostName,
+        TextReadabilityDecision decision,
+        IReadOnlyList<TextBlock> targets,
+        ScrollViewer? scrollViewer = null,
+        IReadOnlyList<TextBlock>? scrolledTargets = null,
+        int insertIndex = 0)
+    {
+        if (!decision.UseShadow)
+        {
+            helper?.Clear();
+            return;
+        }
+
+        if (helper is null)
+        {
+            var host = TextShadowHelper.EnsureBehindHost(hostParent, hostName, insertIndex: insertIndex);
+            helper = new TextShadowHelper(host, scrollViewer);
+        }
+        helper.Apply(decision, targets, scrolledTargets);
+    }
+
+    /// <summary>
+    /// Updates a reusable adaptive edge scrim brush for header/footer chrome over translucent
+    /// glass so text retains strong contrast against bright wallpaper highlights.
+    /// </summary>
+    internal static Brush? UpdateAdaptiveTextScrimBrush(
+        ref LinearGradientBrush? cached,
+        SecondaryGlassSurfacePalette palette,
+        bool bottomToTop = false)
+    {
+        if (!palette.IsTranslucent)
+            return null;
+
+        byte peak = palette.IsLight ? (byte)56 : (byte)96;
+        byte mid = palette.IsLight ? (byte)24 : (byte)42;
+        byte r = palette.IsLight ? (byte)248 : (byte)10;
+        byte g = palette.IsLight ? (byte)250 : (byte)14;
+        byte b = palette.IsLight ? (byte)253 : (byte)22;
+        var start = bottomToTop ? new Windows.Foundation.Point(0, 1) : new Windows.Foundation.Point(0, 0);
+        var end = bottomToTop ? new Windows.Foundation.Point(0, 0) : new Windows.Foundation.Point(0, 1);
+
+        if (cached is null || cached.GradientStops.Count != 3)
+        {
+            cached = new LinearGradientBrush { StartPoint = start, EndPoint = end };
+            cached.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Color.FromArgb(peak, r, g, b) });
+            cached.GradientStops.Add(new GradientStop { Offset = 0.55, Color = Color.FromArgb(mid, r, g, b) });
+            cached.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Color.FromArgb(0, r, g, b) });
+            return cached;
+        }
+
+        if (cached.StartPoint != start) cached.StartPoint = start;
+        if (cached.EndPoint != end) cached.EndPoint = end;
+        cached.GradientStops[0].Color = Color.FromArgb(peak, r, g, b);
+        cached.GradientStops[1].Color = Color.FromArgb(mid, r, g, b);
+        cached.GradientStops[2].Color = Color.FromArgb(0, r, g, b);
+        return cached;
+    }
 
     internal static ArgbColor ToArgb(Color color) => new(color.A, color.R, color.G, color.B);
 
@@ -58,7 +199,10 @@ internal static class WindowMaterialHelper
         Surface: theme.Current.Surface,
         Frost: theme.Current.Frost,
         Tint: theme.Current.Tint,
-        LiveGlassAttached: IsLiveGlassAttached(window));
+        LiveGlassAttached: IsLiveGlassAttached(window),
+        BackdropLuma: ResolveBackdropLuma(theme),
+        Refraction: theme.Current.Refraction,
+        Saturation: theme.Current.Saturation);
 
     internal static SecondaryThemeSignature CaptureSecondaryThemeSignature(ThemeService theme, Window? window = null) => new(
         Material: CaptureMaterialSignature(theme, window),
@@ -134,6 +278,8 @@ internal static class WindowMaterialHelper
 
         bool light = theme.Mode == ElementTheme.Light;
         var finish = theme.Finish;
+        nint hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        cache.Hwnd = hwnd;
         bool wantsLiveGlass = enableLiveGlass
             && finish == WindowFinish.Glass
             && theme.Translucent
@@ -141,17 +287,35 @@ internal static class WindowMaterialHelper
             && DesktopGlass.Available;
 
         bool live = false;
-        if (wantsLiveGlass)
+        if (wantsLiveGlass && TryAcquireLiveGlassSlot(hwnd))
         {
             var glass = EnsureLiveGlass(window, root, cache);
-            // Pass preserveProcessFreeze so a starting secondary window never temporarily clears
-            // process-wide freeze_when_behind while MainWindow is already running.
-            live = glass.Apply(window, theme.Current, light, preserveProcessFreeze: theme.Current.FreezeBehind)
-                && glass.Status > 0;
+            var secondaryLook = SecondaryGlassLook.Compute(theme.Current, light);
+            // Attach secondary first so rf-glass stays warm without tearing down the D3D11 device,
+            // then yield MainWindow to hardware DWM FrostedBackdrop to eliminate double-glass contention.
+            bool applied = glass.Apply(
+                window,
+                theme.Current,
+                light,
+                preserveProcessFreeze: theme.Current.FreezeBehind,
+                lookOverride: secondaryLook);
+            if (applied)
+            {
+                theme.SetSecondaryLiveGlassYield(true);
+                live = glass.Status > 0;
+            }
+            else
+            {
+                if (ReleaseLiveGlassSlot(hwnd))
+                    theme.SetSecondaryLiveGlassYield(false);
+            }
         }
-        else if (cache.LiveGlass is { } existingGlass)
+        else
         {
-            existingGlass.Stop();
+            if (cache.LiveGlass is { } existingGlass)
+                existingGlass.Stop();
+            if (ReleaseLiveGlassSlot(hwnd))
+                theme.SetSecondaryLiveGlassYield(false);
         }
 
         var signature = CaptureMaterialSignature(theme, window);
@@ -283,6 +447,10 @@ internal static class WindowMaterialHelper
 
                 // Clear cached signature so both Sync and the window's theme handler observe the new live-glass state.
                 c.LastSignature = null;
+                if (c.LiveGlass is { Attached: false, Status: < 0 } && ReleaseLiveGlassSlot(c.Hwnd))
+                {
+                    ThemeService.Active.SetSecondaryLiveGlassYield(false);
+                }
                 if (c.OnLiveGlassStateChanged is { } callback)
                 {
                     callback();
@@ -307,8 +475,10 @@ internal static class WindowMaterialHelper
     /// </summary>
     internal static void Detach(Window window, ref SystemBackdrop? backdrop)
     {
+        nint hwnd = 0;
         if (WindowCaches.TryGetValue(window, out var cache))
         {
+            hwnd = cache.Hwnd;
             cache.IsDetached = true;
             cache.OnLiveGlassStateChanged = null;
             if (cache.LiveGlass is { } glass)
@@ -322,6 +492,17 @@ internal static class WindowMaterialHelper
             cache.LastSignature = null;
             cache.LastTitleBarForeground = null;
             WindowCaches.Remove(window);
+        }
+
+        if (hwnd == 0)
+        {
+            try { hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        }
+        if (ReleaseLiveGlassSlot(hwnd))
+        {
+            try { ThemeService.Active.SetSecondaryLiveGlassYield(false); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or NullReferenceException) { }
         }
 
         try { window.SystemBackdrop = null; }
