@@ -92,6 +92,7 @@ public sealed partial class ThemeCropperDialog : Window
     private bool _chromeReady;
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
+    private readonly SolidColorBrush _subtleCardBrush = new(Color.FromArgb(28, 255, 255, 255));
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
     private RectInt32[] _lastPassthroughRects = [];
@@ -215,6 +216,7 @@ public sealed partial class ThemeCropperDialog : Window
             RestoreOwner();
             Stage.ReleaseCursor();
             FullImage.Source = RailImage.Source = BannerImage.Source = null;
+            WindowMaterialHelper.Detach(this, ref _backdrop);
         };
         SelectTarget(request.StartWithRail ? RailIndex : BannerIndex);
     }
@@ -305,18 +307,29 @@ public sealed partial class ThemeCropperDialog : Window
         });
     }
 
+    private void OnLiveGlassChanged()
+    {
+        if (_finished || !_chromeReady) return;
+        var themes = ThemeService.Active;
+        if (!ApplyWindowMaterial(themes)) return;
+        PaintMocks(themes);
+    }
+
     private bool ApplyWindowMaterial(ThemeService themes)
     {
-        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(themes);
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(themes, this);
         if (_lastThemeSignature == signature)
             return false;
 
+        WindowMaterialHelper.Sync(this, Root, ref _backdrop, OnLiveGlassChanged);
+        signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(themes, this);
         _lastThemeSignature = signature;
-        WindowMaterialHelper.Sync(this, Root, ref _backdrop);
-        TargetSwitchCard.Background = WindowMaterialHelper.CreateCardBrush(themes, subtle: true);
-        AutoChip.Background = WindowMaterialHelper.CreateCardBrush(themes, subtle: true);
-        WindowMaterialHelper.ApplyTitleBarColors(this, ThemeService.Brush("TextPrimaryBrush").Color);
-        _tourChrome?.UpdateTheme(ThemeService.Brush("TextPrimaryBrush").Color, ThemeService.Brush("PrimaryBrush"));
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        WindowMaterialHelper.SetBrushColor(_subtleCardBrush, palette.PanelSubtle);
+        TargetSwitchCard.Background = _subtleCardBrush;
+        AutoChip.Background = _subtleCardBrush;
+        WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
+        _tourChrome?.UpdateTheme(WindowMaterialHelper.ToWinUiColor(palette.TextPrimary), ThemeService.Brush("PrimaryBrush"));
         return true;
     }
 

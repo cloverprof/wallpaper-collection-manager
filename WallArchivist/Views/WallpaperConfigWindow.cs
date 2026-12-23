@@ -172,7 +172,11 @@ internal sealed class WallpaperConfigWindow : Window
 
         AppWindow.Changed += AppWindow_Changed;
         AppWindow.Closing += AppWindow_Closing;
-        Closed += (_, _) => SetPeek(null);
+        Closed += (_, _) =>
+        {
+            SetPeek(null);
+            WindowMaterialHelper.Detach(this, ref _backdrop);
+        };
 
         _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
         _hoverTimer.Tick += HoverTimer_Tick;
@@ -223,8 +227,7 @@ internal sealed class WallpaperConfigWindow : Window
         ExpandIfCollapsed(showAfter: false);
         SaveBoundsToStore();
         _attachedPanel?.OnHostWindowHidden();
-        SystemBackdrop = null;
-        _backdrop = null;
+        WindowMaterialHelper.Detach(this, ref _backdrop);
         _lastThemeSignature = null;
         AppWindow.Hide();
     }
@@ -275,8 +278,7 @@ internal sealed class WallpaperConfigWindow : Window
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         DetachPanel();
         SetPeek(null);
-        SystemBackdrop = null;
-        _backdrop = null;
+        WindowMaterialHelper.Detach(this, ref _backdrop);
         try { Close(); }
         catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
     }
@@ -298,36 +300,27 @@ internal sealed class WallpaperConfigWindow : Window
         ApplyThemeSurface();
     }
 
+    private void OnLiveGlassChanged()
+    {
+        if (!IsWindowVisible(_hwnd)) return;
+        ApplyThemeSurface();
+    }
+
     private void ApplyThemeSurface()
     {
         var theme = ThemeService.Active;
-        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme);
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         if (_lastThemeSignature == signature)
             return;
 
+        WindowMaterialHelper.Sync(this, _root, ref _backdrop, OnLiveGlassChanged);
+        signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         _lastThemeSignature = signature;
-        WindowMaterialHelper.Sync(this, _root, ref _backdrop);
-        bool light = theme.Mode == ElementTheme.Light;
-        bool translucent = theme.Finish != WindowFinish.Solid && theme.Translucent;
-        var canvas = theme.CanvasColor;
-        if (light)
-        {
-            _expandedBorderBrush.Color = Color.FromArgb(72, 20, 30, 50);
-            _pillBackgroundBrush.Color = translucent
-                ? Color.FromArgb(196, 240, 244, 250)
-                : Color.FromArgb(255, canvas.R, canvas.G, canvas.B);
-            _pillBorderBrush.Color = Color.FromArgb(90, 20, 30, 50);
-            _pillForegroundBrush.Color = Color.FromArgb(255, 20, 26, 36);
-        }
-        else
-        {
-            _expandedBorderBrush.Color = Color.FromArgb(62, 255, 255, 255);
-            _pillBackgroundBrush.Color = translucent
-                ? Color.FromArgb(186, 16, 20, 30)
-                : Color.FromArgb(255, canvas.R, canvas.G, canvas.B);
-            _pillBorderBrush.Color = Color.FromArgb(90, 255, 255, 255);
-            _pillForegroundBrush.Color = Colors.White;
-        }
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        WindowMaterialHelper.SetBrushColor(_expandedBorderBrush, palette.BorderHairline);
+        WindowMaterialHelper.SetBrushColor(_pillBackgroundBrush, palette.PillBackground);
+        WindowMaterialHelper.SetBrushColor(_pillBorderBrush, palette.PillBorder);
+        WindowMaterialHelper.SetBrushColor(_pillForegroundBrush, palette.TextPrimary);
     }
 
     private void RestoreInitialBounds(WallpaperConfigWindowPreferences prefs)

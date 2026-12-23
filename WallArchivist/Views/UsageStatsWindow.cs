@@ -410,27 +410,35 @@ internal sealed partial class UsageStatsWindow : Window
         });
     }
 
+    private void OnLiveGlassChanged()
+    {
+        if (_isClosed) return;
+        ApplyTheme(ThemeService.Active);
+    }
+
     private bool ApplyTheme(ThemeService themes)
     {
-        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(themes);
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(themes, this);
         if (_lastThemeSignature == signature)
             return false;
 
+        WindowMaterialHelper.Sync(this, _root, ref _backdrop, OnLiveGlassChanged);
+        signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(themes, this);
         _lastThemeSignature = signature;
-        WindowMaterialHelper.Sync(this, _root, ref _backdrop);
-        _isLight = themes.Mode == ElementTheme.Light;
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        _isLight = palette.IsLight;
         Color accent = GetThemeAccentColor(themes);
-        bool translucent = themes.Translucent;
+
+        WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
+        WindowMaterialHelper.SetBrushColor(_cardSubtleBrush, palette.PanelSubtle);
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, palette.CardHover);
+        WindowMaterialHelper.SetBrushColor(_borderBrush, palette.BorderHairline);
+        WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
+        WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
 
         if (_isLight)
         {
-            _cardBrush.Color = translucent ? Color.FromArgb(182, 255, 255, 255) : Color.FromArgb(255, 255, 255, 255);
-            _cardSubtleBrush.Color = translucent ? Color.FromArgb(132, 240, 244, 252) : Color.FromArgb(255, 240, 244, 252);
-            _cardHoverBrush.Color = translucent ? Color.FromArgb(215, 248, 250, 255) : Color.FromArgb(255, 248, 250, 255);
-            _borderBrush.Color = Color.FromArgb(34, 15, 23, 42);
             _borderStrongBrush.Color = Color.FromArgb(135, accent.R, accent.G, accent.B);
-            _textPrimaryBrush.Color = Color.FromArgb(255, 22, 28, 42);
-            _textSecondaryBrush.Color = Color.FromArgb(215, 64, 76, 98);
             _accentBrush.Color = Color.FromArgb(255, accent.R, accent.G, accent.B);
             _accentSoftBrush.Color = Color.FromArgb(34, accent.R, accent.G, accent.B);
             _successBrush.Color = Color.FromArgb(255, 21, 128, 61);
@@ -443,13 +451,7 @@ internal sealed partial class UsageStatsWindow : Window
         }
         else
         {
-            _cardBrush.Color = translucent ? Color.FromArgb(30, 255, 255, 255) : Color.FromArgb(255, 24, 30, 44);
-            _cardSubtleBrush.Color = translucent ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(255, 30, 38, 56);
-            _cardHoverBrush.Color = translucent ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(255, 36, 45, 66);
-            _borderBrush.Color = Color.FromArgb(46, 255, 255, 255);
             _borderStrongBrush.Color = Color.FromArgb(140, accent.R, accent.G, accent.B);
-            _textPrimaryBrush.Color = Color.FromArgb(255, 241, 245, 255);
-            _textSecondaryBrush.Color = Color.FromArgb(225, 200, 212, 232);
             _accentBrush.Color = Color.FromArgb(255, accent.R, accent.G, accent.B);
             _accentSoftBrush.Color = Color.FromArgb(48, accent.R, accent.G, accent.B);
             _successBrush.Color = Color.FromArgb(255, 74, 222, 128);
@@ -920,8 +922,6 @@ internal sealed partial class UsageStatsWindow : Window
         _kpiCards = null;
         _kpiTwoByTwo = null;
         _contentHost.Children.Clear();
-        try { SystemBackdrop = null; }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-        _backdrop = null;
+        WindowMaterialHelper.Detach(this, ref _backdrop);
     }
 }

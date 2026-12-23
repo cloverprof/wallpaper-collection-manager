@@ -72,8 +72,10 @@ public sealed partial class RandomPickDeckWindow : Window
     private readonly SolidColorBrush _pillWhiteFg = new(Colors.White);
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
-    private SolidColorBrush _cardBrush = new(Color.FromArgb(30, 255, 255, 255));
-    private SolidColorBrush _cardSubtleBrush = new(Color.FromArgb(18, 255, 255, 255));
+    private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(81, 20, 27, 38));
+    private readonly SolidColorBrush _cardSubtleBrush = new(Color.FromArgb(28, 255, 255, 255));
+    private readonly SolidColorBrush _cardBorderBrush = new(Color.FromArgb(52, 255, 255, 255));
+    private LinearGradientBrush? _glassRimBrush;
     private CancellationTokenSource? _decodeCts;
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
@@ -388,22 +390,36 @@ public sealed partial class RandomPickDeckWindow : Window
         AutomationProperties.SetName(UnplayedFirstToggle, UnplayedFirstLabel.Text);
     }
 
+    private void OnLiveGlassChanged()
+    {
+        if (_isClosed) return;
+        // Owned surface brushes update in-place; never tear down and re-decode active deck/PK images on live-glass attach.
+        ApplyThemeResources();
+    }
+
     private bool ApplyThemeResources()
     {
         var theme = ThemeService.Active;
-        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme);
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         if (_lastThemeSignature == signature)
             return false;
 
+        WindowMaterialHelper.Sync(this, Root, ref _backdrop, OnLiveGlassChanged);
+        signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         _lastThemeSignature = signature;
-        WindowMaterialHelper.Sync(this, Root, ref _backdrop);
-        _cardBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: false);
-        _cardSubtleBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: true);
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
+        WindowMaterialHelper.SetBrushColor(_cardSubtleBrush, palette.PanelSubtle);
+        WindowMaterialHelper.SetBrushColor(_cardBorderBrush, palette.BorderHairline);
+        var rim = WindowMaterialHelper.UpdateGlassRimBrush(
+            ref _glassRimBrush, palette.IsTranslucent, palette.IsLight, _cardBorderBrush);
         TopStripCard.Background = _cardBrush;
+        TopStripCard.BorderBrush = rim;
         ModeSwitchCard.Background = _cardSubtleBrush;
         PoolDrawerHost.Background = _cardBrush;
+        PoolDrawerHost.BorderBrush = rim;
         UpdateTitleBarCaptionColors();
-        _tourChrome?.UpdateTheme(ThemeService.Brush("TextPrimaryBrush").Color, ThemeService.Brush("PrimaryBrush"));
+        _tourChrome?.UpdateTheme(WindowMaterialHelper.ToWinUiColor(palette.TextPrimary), ThemeService.Brush("PrimaryBrush"));
         UpdateToggleStyles();
         UpdateScopeButtonVisual();
         if (_isPoolDrawerOpen) RefreshPoolDrawerContent();
@@ -1710,9 +1726,7 @@ public sealed partial class RandomPickDeckWindow : Window
         _poolSearchOwnRow = null;
         _poolCatalog = null;
         _setMembersById = null;
-        try { SystemBackdrop = null; }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-        _backdrop = null;
+        WindowMaterialHelper.Detach(this, ref _backdrop);
     }
 
     #endregion

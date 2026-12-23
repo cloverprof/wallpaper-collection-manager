@@ -124,5 +124,63 @@ internal static class WindowMaterialStateChecks
             && reorder.Kind == RowListSyncKind.ReplaceAll
             && multiRemove.Kind == RowListSyncKind.ReplaceAll,
             "Tab switches, reorders, and multi-item removals fall back cleanly to ReplaceAll");
+
+        // 7. Live wall_glass.dll root glaze matches MainPage formula and participates in signature equality.
+        var sigLiveDark = sigGlassDark with { LiveGlassAttached = true };
+        check(sigLiveDark != sigGlassDark,
+            "Flipping LiveGlassAttached invalidates WindowMaterialSignature so Sync swaps FrostedBackdrop <-> GlassUnderlay");
+
+        var liveDarkBg = sigLiveDark.ComputeRootBackgroundColor(WindowFinish.Glass);
+        byte expectedLiveDarkAlpha = (byte)Math.Round(38 * 2.55);
+        check(liveDarkBg == new ArgbColor(expectedLiveDarkAlpha, darkCanvas.R, darkCanvas.G, darkCanvas.B),
+            "Live wall_glass.dll dark root glaze matches MainPage Surface*2.55 formula");
+
+        var liveLightLow = new WindowMaterialSignature(
+            IsLight: true, Finish: WindowFinish.Glass, Translucent: true,
+            CanvasColor: lightCanvas, Surface: 0, Frost: 31, Tint: 45, LiveGlassAttached: true);
+        check(liveLightLow.ComputeRootBackgroundColor(WindowFinish.Glass).A == 112,
+            "Live wall_glass.dll light root glaze enforces readable 112 alpha floor");
+
+        // 8. SecondaryGlassSurfacePalette eliminates opaque Alpha=232 cards and responds to Surface/Frost/mode/fallback.
+        var darkSec = new SecondaryThemeSignature(sigLiveDark, accentA, surface, side, textPrimary, textSecondary, border, selection);
+        var darkPalette = SecondaryGlassSurfacePalette.Compute(darkSec);
+        check(darkPalette.IsTranslucent && !darkPalette.IsLight,
+            "Dark glass signature produces translucent dark SecondaryGlassSurfacePalette");
+        check(darkPalette.Panel.A is >= 90 and <= 130 && darkPalette.Card.A is >= 65 and <= 115 && darkPalette.SpecStrip.A <= 130,
+            "Dark glass Panel/Card/SpecStrip stay airy and translucent (never ~232 pseudo-solid)");
+        check(darkPalette.BorderHairline.A >= 44 && darkPalette.TextPrimary.A == 255 && darkPalette.TextSecondary.A >= 230,
+            "Dark glass palette keeps crisp hairline rim and high-legibility text alphas");
+
+        var lightSig = new WindowMaterialSignature(
+            IsLight: true, Finish: WindowFinish.Glass, Translucent: true,
+            CanvasColor: lightCanvas, Surface: 38, Frost: 31, Tint: 45, LiveGlassAttached: true);
+        var lightPalette = SecondaryGlassSurfacePalette.Compute(darkSec with { Material = lightSig });
+        check(lightPalette.IsTranslucent && lightPalette.IsLight,
+            "Light glass signature produces translucent light SecondaryGlassSurfacePalette");
+        check(lightPalette.Panel.A is >= 130 and <= 170 && lightPalette.Card.A is >= 120 and <= 160 && lightPalette.PanelSubtle.A <= 110,
+            "Light glass Panel/Card/PanelSubtle stay airy instead of 230-242 pseudo-solid");
+
+        var solidSec = darkSec with { Material = sigGlassDark with { Finish = WindowFinish.Solid, Translucent = false } };
+        var solidPalette = SecondaryGlassSurfacePalette.Compute(solidSec);
+        check(!solidPalette.IsTranslucent
+            && solidPalette.Panel.A == 255
+            && solidPalette.Card.A == 255
+            && solidPalette.SpecStrip.A == 255
+            && solidPalette.PillBackground.A == 255,
+            "Solid / Low-Memory fallback produces strictly opaque SecondaryGlassSurfacePalette");
+
+        var highSurfacePalette = SecondaryGlassSurfacePalette.Compute(
+            darkSec with { Material = sigLiveDark with { Surface = 95, Frost = 85 } });
+        var lowSurfacePalette = SecondaryGlassSurfacePalette.Compute(
+            darkSec with { Material = sigLiveDark with { Surface = 5, Frost = 5 } });
+        check(highSurfacePalette.Panel.A > darkPalette.Panel.A && darkPalette.Panel.A > lowSurfacePalette.Panel.A
+            && highSurfacePalette.Card.A > darkPalette.Card.A && darkPalette.Card.A > lowSurfacePalette.Card.A,
+            "SecondaryGlassSurfacePalette scales Panel and Card opacity monotonically with Surface/Frost");
+
+        // 9. Contrast sanity: default dark card over worst-case white backing (even ignoring native tint) stays readable.
+        double cardCombo = 1d - (1d - liveDarkBg.A / 255d) * (1d - darkPalette.Card.A / 255d);
+        double panelCombo = 1d - (1d - liveDarkBg.A / 255d) * (1d - darkPalette.Panel.A / 255d);
+        check(cardCombo >= 0.50 && cardCombo <= 0.72 && panelCombo >= 0.55 && panelCombo <= 0.76,
+            "Combined root+surface dark glaze stays in the translucent sweet spot (0.50-0.76)");
     }
 }
