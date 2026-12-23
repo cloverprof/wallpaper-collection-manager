@@ -34,6 +34,7 @@ internal sealed class RailBackdrop
         bool DarkInk, bool UseShadow)? _look;
     private float _x, _y;
     private int _loadGeneration;
+    private bool _released;
     private (AppearanceSettings Prefs, bool Translucent)? _pendingLook;
 
     internal RailBackdrop(FrameworkElement host)
@@ -45,9 +46,10 @@ internal sealed class RailBackdrop
 
     internal void Release()
     {
+        _released = true;
         _loadGeneration++;
         try { ElementCompositionPreview.SetElementChildVisual(_host, null); }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
         _root?.Children.RemoveAll();
         _art?.Dispose();
         _art = null;
@@ -66,11 +68,17 @@ internal sealed class RailBackdrop
         if (_surface is not null)
         {
             _surface.LoadCompleted -= Surface_LoadCompleted;
-            _surface.Dispose();
+            try { _surface.Dispose(); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
             _surface = null;
         }
-        _stream?.Dispose();
-        _stream = null;
+        if (_stream is not null)
+        {
+            var stream = _stream;
+            _stream = null;
+            try { stream.Dispose(); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException or IOException) { }
+        }
         _key = null;
         _look = null;
         _pendingLook = null;
@@ -78,21 +86,28 @@ internal sealed class RailBackdrop
 
     private void Surface_LoadCompleted(LoadedImageSurface sender, LoadedImageSourceLoadCompletedEventArgs args)
     {
-        if (!ReferenceEquals(sender, _surface)) return;
+        if (_released || !ReferenceEquals(sender, _surface)) return;
         sender.LoadCompleted -= Surface_LoadCompleted;
         // Release encoded image stream as soon as WIC finishes uploading to the GPU surface.
-        _stream?.Dispose();
-        _stream = null;
+        if (_stream is not null)
+        {
+            var stream = _stream;
+            _stream = null;
+            try { stream.Dispose(); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException or IOException) { }
+        }
     }
 
     internal void Show(AppearanceSettings prefs, string? atlas, ThemeArtwork? draft, bool enabled, bool translucent = false)
     {
+        if (App.Current.IsExiting) return;
         string? key = enabled && prefs.RailVisible ? prefs.Personal ? prefs.ArtworkId : atlas : null;
         if (key is null)
             draft?.ClearRailBytes();
         if (_key != key)
         {
             Release();
+            _released = false;
             _key = key;
             if (key is null) return;
             _full = prefs.Personal;
@@ -198,7 +213,7 @@ internal sealed class RailBackdrop
             if (string.IsNullOrWhiteSpace(cachedPath))
                 bytes = await artwork.ExtractVideoFrameBytesAsync();
 
-            if (generation != _loadGeneration || _key != key || _host.XamlRoot is null)
+            if (_released || generation != _loadGeneration || _key != key || !_host.IsLoaded || _host.XamlRoot is null || App.Current.IsExiting)
                 return;
 
             bool started = !string.IsNullOrWhiteSpace(cachedPath)

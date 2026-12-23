@@ -1659,6 +1659,7 @@ public sealed class WallpaperUsageTracker : IDisposable
         private readonly WndProcDelegate _wndProc;
         private readonly Thread _thread;
         private readonly ManualResetEventSlim _ready = new(false);
+        private int _readyOwners = 2;
 
         private IntPtr _hwnd;
         private IntPtr _hPowerNotify;
@@ -1710,11 +1711,18 @@ public sealed class WallpaperUsageTracker : IDisposable
 
         private void SignalReadySafe()
         {
+            if (Volatile.Read(ref _readyOwners) <= 0) return;
             if (!_disposed)
             {
                 try { _ready.Set(); }
                 catch (ObjectDisposedException) { }
             }
+        }
+
+        private void ReleaseReadyOwner()
+        {
+            if (Interlocked.Decrement(ref _readyOwners) == 0)
+                _ready.Dispose();
         }
 
         private void RunMessageLoop()
@@ -1790,6 +1798,7 @@ public sealed class WallpaperUsageTracker : IDisposable
                 Volatile.Write(ref _hwnd, IntPtr.Zero);
                 if (atom != 0)
                     UnregisterClass(_className, hInstance);
+                ReleaseReadyOwner();
                 GC.KeepAlive(_wndProc);
             }
         }
@@ -1881,9 +1890,14 @@ public sealed class WallpaperUsageTracker : IDisposable
             IntPtr hwnd = Volatile.Read(ref _hwnd);
             if (hwnd != IntPtr.Zero)
                 PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-            if (_thread.IsAlive && Thread.CurrentThread != _thread)
+            // Avoid Thread.Join on STA UI threads: CLR maps it to CoWaitForMultipleHandles,
+            // which pumps CoreMessagingXP messages re-entrantly during WinUI shutdown.
+            if (_thread.IsAlive && Thread.CurrentThread != _thread
+                && Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+            {
                 _thread.Join(TimeSpan.FromMilliseconds(800));
-            _ready.Dispose();
+            }
+            ReleaseReadyOwner();
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

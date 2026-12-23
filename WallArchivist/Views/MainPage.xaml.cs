@@ -61,11 +61,16 @@ namespace WallArchivist.Views
 
         // Batch operation mode
         private bool _isBatchMode = false;
+        private bool _isClosing;
+        private bool _isUnloaded;
+        private bool _shutdownStarted;
         private bool _restoringBatchSelection;
         private Grid? _batchToolbar;
         private TextBlock? _batchSelectionCount;
         private Action? _emptyRecoveryAction;
         private Action? _emptySecondaryRecoveryAction;
+
+        internal bool CanTouchUi => !_isClosing && !_isUnloaded && !App.Current.IsExiting;
 
         public MainPage()
         {
@@ -85,24 +90,41 @@ namespace WallArchivist.Views
 
         private void MainPage_Unloaded(object sender, RoutedEventArgs e)
         {
-            CaptureSessionStateImmediate();
+            if (!_isClosing)
+                CaptureSessionStateImmediate();
+            _isUnloaded = true;
+            BeginShutdown(appExiting: App.Current.IsExiting);
+        }
+
+        internal void BeginShutdown(bool appExiting)
+        {
+            _isClosing = true;
+            if (_shutdownStarted)
+            {
+                if (appExiting && App.Current.Services.GetService(typeof(IImageCacheService)) is IImageCacheService cacheOnRepeat)
+                    cacheOnRepeat.Shutdown();
+                return;
+            }
+            _shutdownStarted = true;
+
+            _galleryRefreshQueued = false;
+            StopCoverTimers();
             ReleaseSessionPersistence();
-            WallpaperList.LayoutUpdated -= RestoreGalleryPosition;
+            try { WallpaperList.LayoutUpdated -= RestoreGalleryPosition; } catch { }
+            try { WallpaperList.ContainerContentChanging -= PrepareCard; } catch { }
             StopInertia();
             StopSilenceTimer();
             DisposeSpeechRecognizerOnUnload();
             _searchDebounceTimer?.Stop();
-            _coverTimer.Stop();
+            StopFollowingWallpaper();
             ReleaseHeaderCollapse();
             DisposeMainTourOnUnload();
             ReleaseWallpaperConfigHooks();
             ReleaseUiSoundHooks();
             ReleaseRandomDeckHooks();
             ReleaseRailHints();
-            ShutdownStatsAndVaultWindow();
-            ShutdownWorkshopBrowserWindow();
-            ShutdownBilibiliHarvestWindow();
-            ShutdownHdExportWindow();
+            ReleaseTextReadability();
+
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
             App.Current.WindowModeChanging -= RememberGalleryPosition;
             App.Current.WindowModeChanged -= UpdateAfterWindowModeChange;
@@ -116,8 +138,42 @@ namespace WallArchivist.Views
                 System.Diagnostics.Debug.WriteLine($"MainPage_Unloaded AppWindow detach skipped: {ex.Message}");
             }
             ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
+
+            // Cancel all in-flight thumbnail decodes and unbind active Image.Source / Composition layers
+            // BEFORE SystemBackdrop detachment, wall_glass.dll stop, or Window teardown.
+            if (App.Current.Services.GetService(typeof(IImageCacheService)) is IImageCacheService imageCache)
+            {
+                if (appExiting) imageCache.Shutdown();
+                else imageCache.SetPaused(true);
+            }
+            ClearRealizedGalleryImages();
+            try { WallpaperList.ItemsSource = null; }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
+            _wallpaperSetsView?.ClearResourcesForShutdown();
+            try { BrandMark.Source = null; }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
+            _scene.SetSuspended(true);
+            _railArt?.Release();
+            ReleaseBackdropComposition();
+
+            ShutdownWallpaperConfigWindow();
+            ShutdownRandomDeckWindow();
+            ShutdownStatsAndVaultWindow();
+            ShutdownWorkshopBrowserWindow();
+            ShutdownBilibiliHarvestWindow();
+            ShutdownHdExportWindow();
             ActiveFilterChipsPanel?.Children.Clear();
             PinnedSavedViewsPanel?.Children.Clear();
+        }
+
+        private void ClearRealizedGalleryImages()
+        {
+            if (WallpaperList?.ItemsPanelRoot is not { } panel) return;
+            foreach (var child in panel.Children)
+            {
+                if (child is GridViewItem { ContentTemplateRoot: WallpaperItem item })
+                    item.ClearDisplayedImages();
+            }
         }
 
         private void BuildUI()
@@ -183,12 +239,14 @@ namespace WallArchivist.Views
 
         private async void MainPage_Loaded(object sender, RoutedEventArgs e)
         {
+            if (!CanTouchUi) return;
             try
             {
                 ApplyThemeResources();
                 StartFollowingWallpaper();
 
                 await ViewModel.LoadWallpapersAsync();
+                if (!CanTouchUi || !IsLoaded) return;
                 RestoreSessionAfterLibraryLoad();
                 RefreshPinnedSavedViews(force: true);
 
@@ -196,11 +254,19 @@ namespace WallArchivist.Views
                 _ = TryShowFirstRunWelcomeAsync();
                 UpdatePlaybackStatusDisplay();
                 await RefreshSortSubscriptionTimesAsync();
+                if (!CanTouchUi || !IsLoaded) return;
                 _ = CheckCommunityUpdateBannerOnStartupAsync();
                 _ = CheckRecoverableVaultBackupOnStartupAsync();
                 _ = CheckAppUpdateOnStartupAsync();
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-                    _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
+                {
+                    if (!CanTouchUi || App.Current.IsExiting) return;
+                    _ = Task.Run(() =>
+                    {
+                        if (!App.Current.IsExiting)
+                            App.ReclaimMemory(compactLoh: true, trimWorkingSet: false);
+                    });
+                });
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -247,6 +313,7 @@ namespace WallArchivist.Views
 
         private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
+            if (!CanTouchUi) return;
             // 当播放状态相关属性变化时
             if (e.PropertyName == nameof(MainViewModel.IsPlaying) || e.PropertyName == nameof(MainViewModel.CurrentPlayingPlaylist))
             {
@@ -257,6 +324,11 @@ namespace WallArchivist.Views
             {
                 _galleryRefreshQueued = DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (!CanTouchUi || !IsLoaded)
+                    {
+                        _galleryRefreshQueued = false;
+                        return;
+                    }
                     if (_galleryRefreshQueued) UpdateUI();
                 });
             }
@@ -321,6 +393,7 @@ namespace WallArchivist.Views
         private void UpdateUI(bool resetScroll = false)
         {
             _galleryRefreshQueued = false;
+            if (!CanTouchUi) return;
             bool sceneryOnly = ViewModel.GeneralSceneryOnly;
             var directory = _showingPendingReviews || sceneryOnly ? null : RefreshClassificationBrowser();
             var wallpapers = _showingPendingReviews ? ViewModel.VisiblePendingReviews() : ViewModel.Wallpapers;
@@ -874,8 +947,10 @@ namespace WallArchivist.Views
 
         internal void ShowToastNotification(string title, string message, bool showSpeechLinks = false)
         {
+            if (!CanTouchUi) return;
             DispatcherQueue.TryEnqueue(() =>
             {
+                if (!CanTouchUi) return;
                 // Create and show toast notification window
                 var toastWindow = new ToastNotificationWindow(title, message, showSpeechLinks);
                 toastWindow.ShowWithoutActivation();
@@ -1181,9 +1256,11 @@ namespace WallArchivist.Views
 
         private void ContinuousRecognitionSession_ResultGenerated(SpeechContinuousRecognitionSession sender, SpeechContinuousRecognitionResultGeneratedEventArgs args)
         {
+            if (!CanTouchUi) return;
             // 识别结果处理必须切回 UI 线程
             DispatcherQueue.TryEnqueue(() =>
             {
+                if (!CanTouchUi) return;
                 // 1. 如果还在听，就重置静默计时器（就像看门狗一样）
                 if (_isListening)
                 {
@@ -1201,8 +1278,10 @@ namespace WallArchivist.Views
 
         private void ContinuousRecognitionSession_Completed(SpeechContinuousRecognitionSession sender, SpeechContinuousRecognitionCompletedEventArgs args)
         {
+            if (!CanTouchUi) return;
             DispatcherQueue.TryEnqueue(() =>
             {
+                if (!CanTouchUi) return;
                 // 如果是非正常结束，确保清理状态
                 if (_isListening)
                 {

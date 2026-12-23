@@ -520,5 +520,8 @@ public sealed partial class MainPage
     }
 
     private void RailHints_ThemeChanged(object? sender, EventArgs args) =>
-        DispatcherQueue.TryEnqueue(ApplyTrailingIconsRestOpacity);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (CanTouchUi) ApplyTrailingIconsRestOpacity();
+        });
 }

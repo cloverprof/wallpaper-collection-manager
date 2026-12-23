@@ -139,7 +139,7 @@ public sealed partial class MainPage
 
     internal async Task<ContentDialogResult?> TryShowContentDialogAsync(ContentDialog dialog)
     {
-        if (XamlRoot is not { } root || _contentDialogOpen || HasOpenContentDialogPopup(root))
+        if (!CanTouchUi || !IsLoaded || XamlRoot is not { } root || _contentDialogOpen || HasOpenContentDialogPopup(root))
             return null;
 
         DismissActiveTour();
@@ -980,7 +980,11 @@ public sealed partial class MainPage
         return prefs.Theme.Name;
     }
 
-    private void AppearanceChanged(object? sender, EventArgs e) => ApplyThemeResources();
+    private void AppearanceChanged(object? sender, EventArgs e)
+    {
+        if (!CanTouchUi) return;
+        ApplyThemeResources();
+    }
 
     private static void StartArtworkFadeIn(UIElement element)
     {
@@ -996,6 +1000,7 @@ public sealed partial class MainPage
 
     private void ReadabilityChanged(object? sender, EventArgs e)
     {
+        if (!CanTouchUi) return;
         var themes = ThemeService.Active;
         var prefs = themes.Current;
         bool scene = themes.ShowScene;
@@ -1221,6 +1226,7 @@ public sealed partial class MainPage
 
     private void ApplyThemeResources()
     {
+        if (!CanTouchUi) return;
         EnsureReadabilityHooked();
         var themes = ThemeService.Active;
         var prefs = themes.Current;
@@ -1288,7 +1294,14 @@ public sealed partial class MainPage
             {
                 themes.ReleaseArtworkCache();
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-                    _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
+                {
+                    if (!CanTouchUi || App.Current.IsExiting) return;
+                    _ = Task.Run(() =>
+                    {
+                        if (!App.Current.IsExiting)
+                            App.ReclaimMemory(compactLoh: true, trimWorkingSet: false);
+                    });
+                });
             }
         }
         _lastScene = prefs.Scene;

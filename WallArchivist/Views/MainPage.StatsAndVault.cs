@@ -162,7 +162,7 @@ public sealed partial class MainPage
             return;
         }
 
-        if (recoverable is null || FollowNotice.Parent is not StackPanel bannerHost)
+        if (!CanTouchUi || !IsLoaded || recoverable is null || FollowNotice.Parent is not StackPanel bannerHost)
             return;
 
         if (_vaultRecoveryBanner is not null)

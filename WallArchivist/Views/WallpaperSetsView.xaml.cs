@@ -57,6 +57,8 @@ public sealed partial class WallpaperSetsView : UserControl
     private Page _page;
     private Guid? _folderId;
     private bool _loaded;
+    private bool _isUnloaded;
+    private bool _isDisposed;
     private bool _updatingPicker;
     private bool _syncingRatingChecks;
     private bool _busy;
@@ -118,6 +120,8 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private void WallpaperSetsView_Loaded(object sender, RoutedEventArgs e)
     {
+        _isUnloaded = false;
+        if (_isDisposed || App.Current.IsExiting) return;
         EnsureScrollViewersAttached();
         EnsureTourInitialized();
         if (_tourHintRequested && Visibility == Visibility.Visible)
@@ -126,9 +130,35 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private void WallpaperSetsView_Unloaded(object sender, RoutedEventArgs e)
     {
+        _isUnloaded = true;
         CancelPendingSessionScrollRestore();
         DetachAllScrollViewers();
         DetachTour();
+    }
+
+    internal void ClearResourcesForShutdown()
+    {
+        if (_isDisposed) return;
+        _isDisposed = true;
+        _isUnloaded = true;
+        CancelPendingSessionScrollRestore();
+        DetachAllScrollViewers();
+        DetachTour();
+        ClearThumbnailSources(SetDirectoryList.ItemsPanelRoot);
+        ClearThumbnailSources(SetWallpaperPicker.ItemsPanelRoot);
+        SetDirectoryList.ItemsSource = null;
+        SetWallpaperPicker.ItemsSource = null;
+        SetSourceList.ItemsSource = null;
+        _library.Clear();
+
+        static void ClearThumbnailSources(DependencyObject? element)
+        {
+            if (element is null) return;
+            if (element is Image { Name: "SetThumbnail" } image) image.Source = null;
+            int count = VisualTreeHelper.GetChildrenCount(element);
+            for (int i = 0; i < count; i++)
+                ClearThumbnailSources(VisualTreeHelper.GetChild(element, i));
+        }
     }
 
     private void EnsureTourInitialized()
@@ -174,7 +204,7 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private void OnTourThemeChanged(object? sender, EventArgs e)
     {
-        if (_tourChrome is null) return;
+        if (_isDisposed || _isUnloaded || App.Current.IsExiting || _tourChrome is null) return;
         if (DispatcherQueue is { HasThreadAccess: false } queue)
         {
             queue.TryEnqueue(() => OnTourThemeChanged(sender, e));
@@ -430,6 +460,11 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private void TryApplyPendingDirectoryScroll()
     {
+        if (_isDisposed || _isUnloaded || App.Current.IsExiting)
+        {
+            CancelPendingSessionScrollRestore();
+            return;
+        }
         if (_pendingRestoredScrollOffset is not { } target) return;
         if (Visibility != Visibility.Visible || _page != Page.Directory)
         {
@@ -1225,6 +1260,11 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private async void RefreshThumbnail(Image image)
     {
+        if (_isDisposed || _isUnloaded || App.Current.IsExiting)
+        {
+            image.Source = null;
+            return;
+        }
         var row = image.DataContext as WallpaperSetRow;
         string? path = row?.Wallpaper?.PreviewPath;
         if (_imageCache is null || _imageCache.IsPaused || string.IsNullOrWhiteSpace(path))
@@ -1239,7 +1279,8 @@ public sealed partial class WallpaperSetsView : UserControl
             try
             {
                 var asyncThumb = await _imageCache.GetThumbnailAsync(path);
-                if (ReferenceEquals(image.DataContext, row) && !_imageCache.IsPaused)
+                if (!_isDisposed && !_isUnloaded && !App.Current.IsExiting
+                    && image.IsLoaded && ReferenceEquals(image.DataContext, row) && !_imageCache.IsPaused)
                     image.Source = asyncThumb;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)

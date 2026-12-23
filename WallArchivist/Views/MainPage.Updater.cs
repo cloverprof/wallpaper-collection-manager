@@ -35,7 +35,7 @@ public sealed partial class MainPage
 
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var result = await AppUpdateService.CheckForUpdatesAsync(cts.Token);
-            if (result.Failed || !result.UpdateAvailable || result.LatestRelease is not { } release)
+            if (!CanTouchUi || !IsLoaded || result.Failed || !result.UpdateAvailable || result.LatestRelease is not { } release)
                 return;
 
             _cachedLatestRelease = release;

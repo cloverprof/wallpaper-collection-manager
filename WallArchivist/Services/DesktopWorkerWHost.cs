@@ -207,6 +207,7 @@ internal sealed class DesktopWorkerWHost : IDisposable
     private readonly object _stateGate = new();
     private readonly Dictionary<int, WallpaperFxProfile> _desiredProfiles = new();
     private readonly AutoResetEvent _wakeEvent = new(false);
+    private int _wakeOwners = 1;
 
     private Thread? _hostThread;
     private volatile bool _stopRequested;
@@ -287,6 +288,7 @@ internal sealed class DesktopWorkerWHost : IDisposable
             if (_disposed || _stopRequested || _hostThread is { IsAlive: true })
                 return;
 
+            Interlocked.Increment(ref _wakeOwners);
             _hostThread = new Thread(HostThreadMain)
             {
                 IsBackground = true,
@@ -322,13 +324,22 @@ internal sealed class DesktopWorkerWHost : IDisposable
             _hostThread = null;
         }
 
-        if (thread is { IsAlive: true } && Thread.CurrentThread.ManagedThreadId != thread.ManagedThreadId)
+        // Avoid Thread.Join on STA UI threads: CLR maps it to CoWaitForMultipleHandles,
+        // which pumps CoreMessagingXP messages re-entrantly during WinUI shutdown.
+        if (thread is { IsAlive: true } && Thread.CurrentThread.ManagedThreadId != thread.ManagedThreadId
+            && Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
         {
             if (!thread.Join(TimeSpan.FromSeconds(2)))
                 Debug.WriteLine("DesktopWorkerWHost thread did not exit within 2s timeout.");
         }
 
-        _wakeEvent.Dispose();
+        ReleaseWakeOwner();
+    }
+
+    private void ReleaseWakeOwner()
+    {
+        if (Interlocked.Decrement(ref _wakeOwners) == 0)
+            _wakeEvent.Dispose();
     }
 
     private void HostThreadMain()
@@ -490,6 +501,7 @@ internal sealed class DesktopWorkerWHost : IDisposable
             TeardownAllOnHostThread();
             if (wakeRefAdded)
                 wakeSafeHandle.DangerousRelease();
+            ReleaseWakeOwner();
         }
     }
 
