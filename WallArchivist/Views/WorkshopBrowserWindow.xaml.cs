@@ -1,0 +1,883 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.UI;
+using Microsoft.UI.Input;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using WallArchivist.Services;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
+using Windows.UI;
+using WinRT.Interop;
+
+namespace WallArchivist.Views;
+
+internal enum WorkshopBrowserTab
+{
+    Explore,
+    BatchLinks,
+    Screenshot
+}
+
+internal enum WorkshopPreviewMotionMode
+{
+    HoverOnly,
+    All,
+    Off
+}
+
+internal sealed record WorkshopBrowserPresetEntry(string Id, string Name, WorkshopSearchQuery Query);
+
+/// <summary>
+/// Options and integration seams passed to <see cref="WorkshopBrowserWindow"/>.
+/// Built purely against Wave 0 <see cref="IWorkshopBrowserGateway"/> contracts so Wave 1A/1B
+/// backend handlers, controllers, preview caches, and download queues can plug in cleanly.
+/// </summary>
+internal sealed class WorkshopBrowserWindowOptions
+{
+    public required IWorkshopBrowserGateway Gateway { get; init; }
+    public Func<ulong, bool>? IsLocallyInstalled { get; init; }
+    public Func<ulong, string?>? ResolveLocalProjectPath { get; init; }
+    public Func<ulong, string?>? GetCachedAuthorName { get; init; }
+    public Func<string, bool>? SwitchWallpaper { get; init; }
+    public Action<string>? OpenWallpaperLocation { get; init; }
+    public Func<CancellationToken, Task>? OnLibraryRefreshRequestedAsync { get; init; }
+    public Action<string, string>? ShowToast { get; init; }
+    public Func<bool>? IsLowMemoryMode { get; init; }
+    public Func<string?>? GetDownloadDriveRoot { get; init; }
+    public Func<Task>? OpenScreenshotModeFallbackAsync { get; init; }
+    public Func<Task>? OpenSharePackImportAsync { get; init; }
+    public Func<IReadOnlyList<WorkshopBrowserPresetEntry>>? LoadPresets { get; init; }
+    public Action<IReadOnlyList<WorkshopBrowserPresetEntry>>? SavePresets { get; init; }
+    public UIElement? EmbeddedScreenshotView { get; init; }
+    public string? InitialSearchText { get; init; }
+    public WorkshopBrowserTab InitialTab { get; init; } = WorkshopBrowserTab.Explore;
+}
+
+/// <summary>
+/// Standalone liquid-glass Steam Workshop browser window with 3-column responsive layout:
+/// collapsible left filter rail, virtualized ItemsRepeater gallery, collapsible right detail drawer,
+/// and bottom floating multi-select action bar with expandable download queue dock.
+/// </summary>
+public sealed partial class WorkshopBrowserWindow : Window
+{
+    private const double NarrowBreakpointDip = 1080.0;
+    private const double FilterRailWidthDip = 240.0;
+    private const double DetailDrawerWidthDip = 340.0;
+    private const int SearchDebounceMs = 280;
+
+    private sealed record SortOption(WorkshopBrowseSort Sort, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private sealed record MotionOption(WorkshopPreviewMotionMode Mode, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private sealed record BreadcrumbEntry(
+        WorkshopBrowseMode Mode,
+        string Label,
+        WorkshopSearchQuery Query,
+        double ScrollOffset);
+
+    private readonly WorkshopBrowserWindowOptions _options;
+    private readonly CancellationTokenSource _windowCts = new();
+    private CancellationTokenSource? _searchCts;
+    private DispatcherTimer? _searchDebounceTimer;
+    private readonly List<BreadcrumbEntry> _history = [];
+    private int _historyIndex = -1;
+
+    private WorkshopBrowserTab _activeTab = WorkshopBrowserTab.Explore;
+    private WorkshopPreviewMotionMode _motionMode = WorkshopPreviewMotionMode.HoverOnly;
+    private WallpaperRatingFilter _ratingFilter = WallpaperRatingFilter.Everyone;
+    private WorkshopBrowseSort _currentSort = WorkshopBrowseSort.TrendingWeek;
+    private WorkshopBrowseMode _currentMode = WorkshopBrowseMode.Items;
+    private ulong _currentAuthorSteamId;
+    private string? _currentAuthorName;
+    private ulong _currentCollectionId;
+    private string? _currentCollectionTitle;
+    private bool _hideLocallyInstalled;
+    private bool _privacyBlurUnknown = true;
+    private bool _filterRailExpanded = true;
+    private bool _detailDrawerOpen;
+    private bool _isNarrowViewport;
+    private bool _overlayShowsDetail;
+    private bool _isSearching;
+    private bool _isClosed;
+    private bool _suppressUiEvents;
+    private int _requestEpoch;
+
+    private WorkshopBrowsePage? _currentPageData;
+    private List<WorkshopBrowseItem> _rawPageItems = [];
+    private readonly ObservableCollection<WorkshopBrowseItem> _visibleItems = [];
+    private readonly HashSet<ulong> _selectedIds = [];
+    private WorkshopBrowseItem? _activeDetailItem;
+
+    // Interactive tour chrome
+    private InteractiveTourController? _tourController;
+    private TourEntryChrome? _tourChrome;
+
+    // Secondary window true liquid glass state
+    private SystemBackdrop? _backdrop;
+    private SecondaryThemeSignature? _lastThemeSignature;
+    private bool _themeBindingsInitialized;
+    private LinearGradientBrush? _glassRimBrush;
+
+    // Owned theme brushes mutated in-place (zero allocation churn on theme/live-glass updates)
+    private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
+    private readonly SolidColorBrush _panelBrush = new(Color.FromArgb(105, 18, 24, 34));
+    private readonly SolidColorBrush _panelSubtleBrush = new(Color.FromArgb(28, 255, 255, 255));
+    private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(81, 20, 27, 38));
+    private readonly SolidColorBrush _cardHoverBrush = new(Color.FromArgb(109, 32, 43, 58));
+    private readonly SolidColorBrush _specStripBrush = new(Color.FromArgb(100, 28, 39, 54));
+    private readonly SolidColorBrush _coverFallbackBrush = new(Color.FromArgb(176, 22, 28, 36));
+    private readonly SolidColorBrush _badgeOverlayBrush = new(Color.FromArgb(176, 0, 0, 0));
+    private readonly SolidColorBrush _textPrimaryBrush = new(Color.FromArgb(255, 245, 247, 251));
+    private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(238, 214, 223, 236));
+    private readonly SolidColorBrush _borderHairlineBrush = new(Color.FromArgb(52, 255, 255, 255));
+    private readonly SolidColorBrush _tabActiveBgBrush = new(Color.FromArgb(36, 255, 255, 255));
+    private readonly SolidColorBrush _pillBgBrush = new(Color.FromArgb(136, 16, 20, 30));
+    private readonly SolidColorBrush _pillBorderBrush = new(Color.FromArgb(96, 255, 255, 255));
+    private readonly SolidColorBrush _accentBrush = new(Color.FromArgb(255, 96, 165, 250));
+    private readonly SolidColorBrush _safeGreenBrush = new(Color.FromArgb(255, 52, 211, 153));
+    private readonly SolidColorBrush _safeGreenBgBrush = new(Color.FromArgb(44, 16, 185, 129));
+    private readonly SolidColorBrush _warnAmberBrush = new(Color.FromArgb(255, 251, 191, 36));
+    private readonly SolidColorBrush _warnAmberBgBrush = new(Color.FromArgb(44, 245, 158, 11));
+    private readonly SolidColorBrush _dangerRedBrush = new(Color.FromArgb(255, 248, 113, 113));
+    private readonly SolidColorBrush _dangerRedBgBrush = new(Color.FromArgb(44, 239, 68, 68));
+    private readonly SolidColorBrush _infoBlueBrush = new(Color.FromArgb(255, 96, 165, 250));
+    private readonly SolidColorBrush _infoBlueBgBrush = new(Color.FromArgb(44, 59, 130, 246));
+
+    private string? _lastDetectedPasteTarget;
+    private ulong _lastDetectedPasteId;
+    private bool _lastDetectedPasteIsCollection;
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
+
+    internal WorkshopBrowserWindow(WorkshopBrowserWindowOptions options)
+    {
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _activeTab = options.InitialTab;
+        if (options.IsLowMemoryMode?.Invoke() == true)
+            _motionMode = WorkshopPreviewMotionMode.Off;
+
+        InitializeComponent();
+        ConfigureWindowChrome();
+        InitializeInteractiveTour();
+        InitializeCommandOptions();
+        InitializeFiltersPanel();
+        InitializeCardsRepeater();
+        InitializeDetailDrawer();
+        InitializeQueueAndModes();
+        ApplyLocalizedText();
+        ApplyThemeResources();
+
+        Root.Loaded += Root_Loaded;
+        Root.SizeChanged += Root_SizeChanged;
+        Root.PreviewKeyDown += Root_KeyDown;
+        TitleBarTourHost.SizeChanged += TitleBarTourHost_SizeChanged;
+        ModeSwitchContainer.SizeChanged += TitleBarTourHost_SizeChanged;
+        ThemeService.Active.ThemeChanged += OnThemeChanged;
+        Closed += Window_Closed;
+
+        if (!string.IsNullOrWhiteSpace(options.InitialSearchText))
+        {
+            _suppressUiEvents = true;
+            SearchInput.Text = options.InitialSearchText;
+            _suppressUiEvents = false;
+        }
+
+        UpdateModeVisuals();
+        UpdateRatingSafetyPill();
+        UpdateResponsiveLayout(Root.ActualWidth > 0 ? Root.ActualWidth : 1380);
+        UpdateDiskSpaceSummary();
+        UpdateSelectionSummary();
+        PushAndExecuteInitialBrowse();
+    }
+
+    private void ConfigureWindowChrome()
+    {
+        Title = UiText.Get("创意工坊浏览");
+
+        var owner = App.Current.MainWindow;
+        var ownerHwnd = WindowNative.GetWindowHandle(owner);
+        var hwnd = WindowNative.GetWindowHandle(this);
+
+        // Mandatory liquid-glass ordering: presenter -> icon -> titlebar -> owner HWND -> placement
+        // BEFORE ApplyThemeResources() attaches SystemBackdrop and wall_glass.dll.
+        var presenter = OverlappedPresenter.Create();
+        presenter.IsMinimizable = true;
+        presenter.IsMaximizable = true;
+        presenter.IsResizable = true;
+        AppWindow.SetPresenter(presenter);
+        AppWindow.IsShownInSwitchers = true;
+
+        try { AppWindow.SetIcon(App.AppIconPath); }
+        catch (Exception ex) when (ex is IOException or ArgumentException or COMException) { }
+
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(TitleBarDragArea);
+
+        if (ownerHwnd != 0 && hwnd != 0 && ownerHwnd != hwnd)
+            _ = SetWindowLongPtr(hwnd, -8, ownerHwnd);
+
+        WindowMaterialHelper.PositionSecondaryWindow(
+            this, owner,
+            preferredWidthDip: 1380, preferredHeightDip: 860,
+            minWidthDip: 960, minHeightDip: 640);
+    }
+
+    private void InitializeInteractiveTour()
+    {
+        _tourController = new InteractiveTourController(
+            Root,
+            tourId: "workshop-browser",
+            profileDirectory: LocalDataPaths.ProfileDirectory,
+            options: new InteractiveTourOptions(CaptionTopClearance: 38.0));
+        _tourChrome = TourChromeHelper.CreateEntry(
+            tourId: "workshop-browser",
+            profileDirectory: LocalDataPaths.ProfileDirectory,
+            startTourAction: StartInteractiveTour,
+            interactionDismissScope: Root,
+            compact: true);
+        _tourChrome.HintPill.SizeChanged += TitleBarTourHost_SizeChanged;
+        TitleBarTourHost.Children.Add(_tourChrome.Root);
+    }
+
+    private void InitializeCommandOptions()
+    {
+        _suppressUiEvents = true;
+        try
+        {
+            SortCombo.ItemsSource = new SortOption[]
+            {
+                new(WorkshopBrowseSort.Relevance, UiText.Get("关键词相关")),
+                new(WorkshopBrowseSort.TrendingDay, UiText.Get("今日热门")),
+                new(WorkshopBrowseSort.TrendingWeek, UiText.Get("本周热门")),
+                new(WorkshopBrowseSort.TrendingMonth, UiText.Get("本月热门")),
+                new(WorkshopBrowseSort.TrendingYear, UiText.Get("年度热门")),
+                new(WorkshopBrowseSort.MostSubscribed, UiText.Get("最多订阅")),
+                new(WorkshopBrowseSort.MostFavorited, UiText.Get("最多收藏")),
+                new(WorkshopBrowseSort.TopRated, UiText.Get("最高评分")),
+                new(WorkshopBrowseSort.MostRecent, UiText.Get("最新发布")),
+                new(WorkshopBrowseSort.LastUpdated, UiText.Get("最近更新"))
+            };
+            SortCombo.SelectedIndex = 2; // TrendingWeek
+
+            PreviewMotionCombo.ItemsSource = new MotionOption[]
+            {
+                new(WorkshopPreviewMotionMode.HoverOnly, UiText.Get("动图：悬停")),
+                new(WorkshopPreviewMotionMode.All, UiText.Get("动图：全部")),
+                new(WorkshopPreviewMotionMode.Off, UiText.Get("动图：关闭"))
+            };
+            PreviewMotionCombo.SelectedIndex = _motionMode switch
+            {
+                WorkshopPreviewMotionMode.All => 1,
+                WorkshopPreviewMotionMode.Off => 2,
+                _ => 0
+            };
+
+            FlyoutRatingEveryone.Checked += (_, _) => OnRatingCheckChanged(FlyoutRatingEveryone, WallpaperRatingFilter.Everyone, true);
+            FlyoutRatingEveryone.Unchecked += (_, _) => OnRatingCheckChanged(FlyoutRatingEveryone, WallpaperRatingFilter.Everyone, false);
+            FlyoutRatingQuestionable.Checked += (_, _) => OnRatingCheckChanged(FlyoutRatingQuestionable, WallpaperRatingFilter.Questionable, true);
+            FlyoutRatingQuestionable.Unchecked += (_, _) => OnRatingCheckChanged(FlyoutRatingQuestionable, WallpaperRatingFilter.Questionable, false);
+            FlyoutRatingMature.Checked += (_, _) => OnRatingCheckChanged(FlyoutRatingMature, WallpaperRatingFilter.Mature, true);
+            FlyoutRatingMature.Unchecked += (_, _) => OnRatingCheckChanged(FlyoutRatingMature, WallpaperRatingFilter.Mature, false);
+            FlyoutRatingUnknown.Checked += (_, _) => OnRatingCheckChanged(FlyoutRatingUnknown, WallpaperRatingFilter.Unknown, true);
+            FlyoutRatingUnknown.Unchecked += (_, _) => OnRatingCheckChanged(FlyoutRatingUnknown, WallpaperRatingFilter.Unknown, false);
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+    }
+
+    private void ApplyLocalizedText()
+    {
+        WindowTitleText.Text = UiText.Get("创意工坊浏览");
+        ExploreModeLabel.Text = UiText.Get("探索与搜索");
+        LinksModeLabel.Text = UiText.Get("批量链接与合集");
+        ScreenshotModeLabel.Text = UiText.Get("从截图找壁纸");
+
+        ToggleFiltersLabel.Text = UiText.Get("筛选");
+        SearchInput.PlaceholderText = UiText.Get("搜索关键词、-排除词，或粘贴工坊链接 / 合集 / ID");
+        SearchSubmitLabel.Text = UiText.Get("搜索");
+
+        RatingFlyoutHeading.Text = UiText.Get("年龄分级过滤");
+        FlyoutRatingEveryone.Content = UiText.Get("大众级（G）");
+        FlyoutRatingQuestionable.Content = UiText.Get("家长指导级（PG-13）");
+        FlyoutRatingMature.Content = UiText.Get("限制级（R-18）");
+        FlyoutRatingUnknown.Content = UiText.Get("未知分级");
+        ResetSafeGLabel.Text = UiText.Get("仅看 G 级（Ctrl+Shift+G）");
+        RatingFlyoutSafetyNote.Text = UiText.Get("每次打开窗口默认仅显示 G 级；R-18 不会写入预设。");
+
+        ShortcutsHeading.Text = UiText.Get("快捷键");
+        ShortcutsBody.Text = UiText.Get("/  聚焦搜索框\nEsc  关闭详情或筛选抽屉\nCtrl+Shift+G  立即切回纯 G 级\n[ / ]  上一页 / 下一页\nAlt+← / →  后退 / 前进");
+
+        HideInstalledToggle.Content = UiText.Get("隐藏已入库");
+        PrivacyBlurToggle.Content = UiText.Get("未知分级遮罩");
+        PrivacyBlurToggle.IsChecked = _privacyBlurUnknown;
+
+        EmptyResetFiltersButton.Content = UiText.Get("重置筛选");
+        EmptyOpenBrowserButton.Content = UiText.Get("在浏览器打开");
+
+        PrevPageButton.Content = UiText.Get("上一页");
+        NextPageButton.Content = UiText.Get("下一页");
+        PagePrefixText.Text = UiText.Get("第");
+        PageTotalText.Text = UiText.Get("/ — 页");
+        PageSizeText.Text = UiText.Format($"{WorkshopPagination.HttpSsrPageSize} 条/页");
+
+        SelectAllEligibleButton.Content = UiText.Get("全选本页可订阅");
+        ClearSelectionButton.Content = UiText.Get("清空选择");
+        AutoRefreshCheck.Content = UiText.Get("下载完自动刷新");
+        SubscribeSelectedLabel.Text = UiText.Get("订阅并下载");
+        QueueDrawerHeading.Text = UiText.Get("下载队列");
+        QueueRetryAllButton.Content = UiText.Get("重试失败项");
+        QueueClearDoneButton.Content = UiText.Get("清除已完成");
+
+        LinksModeHeading.Text = UiText.Get("批量粘贴链接与合集");
+        LinksModeHint.Text = UiText.Get("支持混合粘贴 Steam 工坊链接、合集链接、steam:// 地址或纯工坊 ID，会自动忽略分辨率与 17 位作者 ID。");
+        BatchLinksInput.PlaceholderText = UiText.Get("粘贴一个或多个工坊链接、合集链接或工坊 ID（每行或任意分隔均可）");
+        PasteLinksButton.Content = UiText.Get("粘贴剪贴板");
+        ImportLinksFileButton.Content = UiText.Get("导入文本…");
+        ImportSharePackButton.Content = UiText.Get("导入分享包…");
+        ClearLinksButton.Content = UiText.Get("清空");
+        ParseLinksToGalleryButton.Content = UiText.Get("解析到画廊比对");
+        QueueLinksDirectButton.Content = UiText.Get("加入下载队列");
+        LinksModeInfoText.Text = UiText.Get("解析到画廊后可继续按分级、类型、体积筛选并预览高清大图；直接加入队列会按 8 项分片提交订阅并触发 Steam 高优先级下载。");
+
+        ScreenshotHeading.Text = UiText.Get("从截图找壁纸");
+        ScreenshotDesc.Text = UiText.Get("粘贴壁纸分享截图或选择本地图片，自动拆卡识别标题并比对工坊封面后批量订阅。");
+        OpenScreenshotLegacyButton.Content = UiText.Get("打开截图识图窗口");
+
+        ToolTipService.SetToolTip(NavBackButton, UiText.Get("后退（Alt+←）"));
+        ToolTipService.SetToolTip(NavForwardButton, UiText.Get("前进（Alt+→）"));
+        ToolTipService.SetToolTip(ToggleFiltersButton, UiText.Get("展开或收起左侧筛选栏"));
+        ToolTipService.SetToolTip(RatingSafetyPillButton, UiText.Get("年龄分级保护（Ctrl+Shift+G 秒回纯 G 级）"));
+        ToolTipService.SetToolTip(ShortcutsHelpButton, UiText.Get("查看键盘快捷键"));
+        ToolTipService.SetToolTip(PrivacyBlurToggle, UiText.Get("对未标明分级的封面叠加模糊遮罩，点击卡片可在详情查看。"));
+
+        AutomationProperties.SetName(ExploreModeButton, ExploreModeLabel.Text);
+        AutomationProperties.SetName(LinksModeButton, LinksModeLabel.Text);
+        AutomationProperties.SetName(ScreenshotModeButton, ScreenshotModeLabel.Text);
+        AutomationProperties.SetName(SearchInput, UiText.Get("工坊搜索框"));
+        AutomationProperties.SetName(SortCombo, UiText.Get("排序方式"));
+        AutomationProperties.SetName(PreviewMotionCombo, UiText.Get("动态预览模式"));
+        AutomationProperties.SetName(PageJumpInput, UiText.Get("跳转页码"));
+
+        UpdateQueueToggleText();
+    }
+
+    private void OnLiveGlassChanged()
+    {
+        if (_isClosed) return;
+        ApplyThemeResources();
+    }
+
+    private void ApplyThemeResources()
+    {
+        var theme = ThemeService.Active;
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
+        if (_lastThemeSignature == signature)
+            return;
+
+        WindowMaterialHelper.Sync(this, Root, ref _backdrop, OnLiveGlassChanged);
+        signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
+        _lastThemeSignature = signature;
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        bool light = palette.IsLight;
+
+        WindowMaterialHelper.SetBrushColor(_panelBrush, palette.Panel);
+        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, palette.PanelSubtle);
+        WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, palette.CardHover);
+        WindowMaterialHelper.SetBrushColor(_specStripBrush, palette.SpecStrip);
+        WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, palette.CoverFallback);
+        WindowMaterialHelper.SetBrushColor(_badgeOverlayBrush, palette.BadgeOverlay);
+        WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
+        WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
+        WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
+        WindowMaterialHelper.SetBrushColor(_tabActiveBgBrush, palette.TabActiveBackground);
+        WindowMaterialHelper.SetBrushColor(_pillBgBrush, palette.PillBackground);
+        WindowMaterialHelper.SetBrushColor(_pillBorderBrush, palette.PillBorder);
+        WindowMaterialHelper.SetBrushColor(_accentBrush, signature.PrimaryColor);
+
+        WindowMaterialHelper.SetBrushColor(_safeGreenBrush, light ? Color.FromArgb(255, 5, 122, 85) : Color.FromArgb(255, 52, 211, 153));
+        WindowMaterialHelper.SetBrushColor(_safeGreenBgBrush, light ? Color.FromArgb(34, 16, 185, 129) : Color.FromArgb(44, 16, 185, 129));
+        WindowMaterialHelper.SetBrushColor(_warnAmberBrush, light ? Color.FromArgb(255, 146, 64, 14) : Color.FromArgb(255, 251, 191, 36));
+        WindowMaterialHelper.SetBrushColor(_warnAmberBgBrush, light ? Color.FromArgb(38, 245, 158, 11) : Color.FromArgb(44, 245, 158, 11));
+        WindowMaterialHelper.SetBrushColor(_dangerRedBrush, light ? Color.FromArgb(255, 185, 28, 28) : Color.FromArgb(255, 248, 113, 113));
+        WindowMaterialHelper.SetBrushColor(_dangerRedBgBrush, light ? Color.FromArgb(36, 239, 68, 68) : Color.FromArgb(44, 239, 68, 68));
+        WindowMaterialHelper.SetBrushColor(_infoBlueBrush, light ? Color.FromArgb(255, 29, 78, 216) : Color.FromArgb(255, 96, 165, 250));
+        WindowMaterialHelper.SetBrushColor(_infoBlueBgBrush, light ? Color.FromArgb(30, 59, 130, 246) : Color.FromArgb(44, 59, 130, 246));
+
+        var chromeRim = WindowMaterialHelper.UpdateGlassRimBrush(
+            ref _glassRimBrush, palette.IsTranslucent, light, _borderHairlineBrush);
+        TopCommandCard.BorderBrush = chromeRim;
+        FilterRailCard.BorderBrush = chromeRim;
+        DetailDrawerCard.BorderBrush = chromeRim;
+        BottomDockCard.BorderBrush = chromeRim;
+        OverlayDrawerHost.BorderBrush = chromeRim;
+
+        if (!_themeBindingsInitialized)
+        {
+            _themeBindingsInitialized = true;
+            WindowTitleText.Foreground = _textPrimaryBrush;
+            TitleIcon.Foreground = _accentBrush;
+            ModeSwitchContainer.Background = _panelSubtleBrush;
+            ModeSwitchContainer.BorderBrush = _borderHairlineBrush;
+            TopCommandCard.Background = _panelBrush;
+            FilterRailCard.Background = _panelBrush;
+            StatusStripCard.Background = _panelBrush;
+            StatusStripCard.BorderBrush = _borderHairlineBrush;
+            PaginationBarCard.Background = _panelBrush;
+            PaginationBarCard.BorderBrush = _borderHairlineBrush;
+            DetailDrawerCard.Background = _panelBrush;
+            OverlayDrawerHost.Background = _panelBrush;
+            BottomDockCard.Background = _panelBrush;
+            QueueDrawerPanel.BorderBrush = _borderHairlineBrush;
+            LinksModePanel.Background = _panelBrush;
+            LinksModePanel.BorderBrush = _borderHairlineBrush;
+            LinksModeInfoCard.Background = _panelSubtleBrush;
+            LinksModeInfoCard.BorderBrush = _borderHairlineBrush;
+            ScreenshotModePanel.Background = _panelBrush;
+            ScreenshotModePanel.BorderBrush = _borderHairlineBrush;
+
+            ToggleFiltersButton.Background = _panelSubtleBrush;
+            ToggleFiltersButton.BorderBrush = _borderHairlineBrush;
+            ShortcutsHelpButton.Background = _panelSubtleBrush;
+            ShortcutsHelpButton.BorderBrush = _borderHairlineBrush;
+            HideInstalledToggle.Background = _panelSubtleBrush;
+            HideInstalledToggle.BorderBrush = _borderHairlineBrush;
+            PrivacyBlurToggle.Background = _panelSubtleBrush;
+            PrivacyBlurToggle.BorderBrush = _borderHairlineBrush;
+            PrevPageButton.Background = _panelSubtleBrush;
+            PrevPageButton.BorderBrush = _borderHairlineBrush;
+            NextPageButton.Background = _panelSubtleBrush;
+            NextPageButton.BorderBrush = _borderHairlineBrush;
+            PageSizeBadge.Background = _panelSubtleBrush;
+            PageSizeBadge.BorderBrush = _borderHairlineBrush;
+            SelectAllEligibleButton.Background = _panelSubtleBrush;
+            SelectAllEligibleButton.BorderBrush = _borderHairlineBrush;
+            ClearSelectionButton.Background = _panelSubtleBrush;
+            ClearSelectionButton.BorderBrush = _borderHairlineBrush;
+            ToggleQueueButton.Background = _panelSubtleBrush;
+            ToggleQueueButton.BorderBrush = _borderHairlineBrush;
+            BackendBadgeBorder.Background = _infoBlueBgBrush;
+            BackendBadgeBorder.BorderBrush = _borderHairlineBrush;
+            BackendBadgeText.Foreground = _infoBlueBrush;
+            DowngradeNoticeBadge.Background = _warnAmberBgBrush;
+            DowngradeNoticeBadge.BorderBrush = _borderHairlineBrush;
+            DowngradeNoticeText.Foreground = _warnAmberBrush;
+            PasteHintBanner.Background = _infoBlueBgBrush;
+            PasteHintBanner.BorderBrush = _borderHairlineBrush;
+            PasteHintText.Foreground = _textPrimaryBrush;
+
+            ResultSummaryText.Foreground = _textSecondaryBrush;
+            PagePrefixText.Foreground = _textSecondaryBrush;
+            PageTotalText.Foreground = _textSecondaryBrush;
+            PageSizeText.Foreground = _textSecondaryBrush;
+            EmptyStateIcon.Foreground = _textSecondaryBrush;
+            EmptyStateTitle.Foreground = _textPrimaryBrush;
+            EmptyStateSubtitle.Foreground = _textSecondaryBrush;
+            LinksModeHeading.Foreground = _textPrimaryBrush;
+            LinksModeHint.Foreground = _textSecondaryBrush;
+            BatchLinksCountText.Foreground = _textSecondaryBrush;
+            LinksModeInfoText.Foreground = _textSecondaryBrush;
+            ScreenshotIcon.Foreground = _accentBrush;
+            ScreenshotHeading.Foreground = _textPrimaryBrush;
+            ScreenshotDesc.Foreground = _textSecondaryBrush;
+            QueueDrawerHeading.Foreground = _textPrimaryBrush;
+            SelectionSummaryText.Foreground = _textPrimaryBrush;
+            DiskSpaceText.Foreground = _textSecondaryBrush;
+        }
+
+        WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
+        _tourChrome?.UpdateTheme(_textPrimaryBrush.Color, _accentBrush);
+        UpdateModeVisuals();
+        UpdateRatingSafetyPill();
+        UpdateDetailDrawerTheme();
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        if (_isClosed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed) return;
+            ApplyThemeResources();
+        });
+    }
+
+    private void Root_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed) return;
+        UpdateTitleBarPassthroughRects();
+        UpdateResponsiveLayout(Root.ActualWidth);
+        _tourChrome?.ScheduleFirstVisitHintIfUnseen();
+    }
+
+    private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed) return;
+        UpdateTitleBarPassthroughRects();
+        UpdateResponsiveLayout(e.NewSize.Width);
+    }
+
+    private void TitleBarTourHost_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        UpdateTitleBarPassthroughRects();
+
+    private void UpdateTitleBarPassthroughRects()
+    {
+        if (_isClosed || !Root.IsLoaded || Root.XamlRoot is null) return;
+        try
+        {
+            var nonClient = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+            var elements = _tourChrome is not null
+                ? new FrameworkElement[] { ModeSwitchContainer, _tourChrome.Root }
+                : new FrameworkElement[] { ModeSwitchContainer };
+            var rects = TourChromeHelper.ComputePassthroughRects(
+                Root,
+                Root.XamlRoot.RasterizationScale,
+                elements);
+            nonClient.SetRegionRects(NonClientRegionKind.Passthrough, rects);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException) { }
+    }
+
+    private void UpdateResponsiveLayout(double width)
+    {
+        bool narrow = width > 0 && width < NarrowBreakpointDip;
+        bool changed = narrow != _isNarrowViewport;
+        _isNarrowViewport = narrow;
+
+        if (narrow)
+        {
+            if (changed)
+            {
+                _filterRailExpanded = false;
+                CloseOverlayDrawer();
+            }
+            FilterColumnDef.Width = new GridLength(0);
+            FilterRailCard.Visibility = Visibility.Collapsed;
+            DetailColumnDef.Width = new GridLength(0);
+            DetailDrawerCard.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            if (changed) CloseOverlayDrawer();
+            if (!ReferenceEquals(FilterRailCard.Parent, WorkspaceGrid))
+                RestoreFilterRailToColumn();
+            if (!ReferenceEquals(DetailDrawerCard.Parent, WorkspaceGrid))
+                RestoreDetailDrawerToColumn();
+
+            FilterColumnDef.Width = new GridLength(_filterRailExpanded ? FilterRailWidthDip : 0);
+            FilterRailCard.Visibility = _filterRailExpanded ? Visibility.Visible : Visibility.Collapsed;
+            DetailColumnDef.Width = new GridLength(_detailDrawerOpen ? DetailDrawerWidthDip : 0);
+            DetailDrawerCard.Visibility = _detailDrawerOpen ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        UpdateGridItemWidth(width);
+    }
+
+    private void UpdateGridItemWidth(double windowWidth)
+    {
+        double railW = !_isNarrowViewport && _filterRailExpanded ? FilterRailWidthDip : 0;
+        double detailW = !_isNarrowViewport && _detailDrawerOpen ? DetailDrawerWidthDip : 0;
+        double avail = Math.Max(320, windowWidth - 28 - railW - detailW - 24);
+        int cols = Math.Max(2, (int)Math.Floor((avail + 10) / 252));
+        double itemW = Math.Clamp(Math.Floor((avail - (cols - 1) * 10) / cols), 206, 360);
+        CardsGridLayout.MinItemWidth = itemW;
+        CardsGridLayout.MinItemHeight = Math.Round(itemW * 9.0 / 16.0 + 78);
+    }
+
+    private void StartInteractiveTour()
+    {
+        if (_isClosed || _tourController is null) return;
+        _tourChrome?.DismissHint(markSeen: true);
+        InteractiveTourStep[] steps =
+        [
+            new(
+                Id: "ws-mode-switch",
+                Title: UiText.Get("切换工坊模式"),
+                Body: UiText.Get("在探索与搜索、批量链接与合集、从截图找壁纸之间自由切换。"),
+                ResolveTarget: () => ModeSwitchContainer),
+            new(
+                Id: "ws-search-safe",
+                Title: UiText.Get("一框多用与安全分级"),
+                Body: UiText.Get("可搜词、排除词或直接粘贴工坊链接/ID。默认仅显示 G 级，按 Ctrl+Shift+G 秒回安全模式。"),
+                ResolveTarget: () => SearchInput),
+            new(
+                Id: "ws-filters",
+                Title: UiText.Get("多维筛选与本地体积过滤"),
+                Body: UiText.Get("左侧支持类型、适配主屏分辨率、三态标签（单击包含/双击或右键排除）与已保存预设。"),
+                ResolveTarget: () => _filterRailExpanded && FilterRailCard.Visibility == Visibility.Visible ? FilterRailCard : ToggleFiltersButton),
+            new(
+                Id: "ws-queue",
+                Title: UiText.Get("批量勾选与下载队列"),
+                Body: UiText.Get("勾选壁纸后可在底部查看预计体积与磁盘余量，展开队列查看分片订阅和下载进度。"),
+                ResolveTarget: () => BottomDockCard)
+        ];
+        _tourController.Start(steps);
+    }
+
+    private void ExploreModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        SwitchTab(WorkshopBrowserTab.Explore);
+    }
+
+    private void LinksModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        SwitchTab(WorkshopBrowserTab.BatchLinks);
+    }
+
+    private void ScreenshotModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        SwitchTab(WorkshopBrowserTab.Screenshot);
+    }
+
+    private void SwitchTab(WorkshopBrowserTab tab)
+    {
+        _activeTab = tab;
+        UpdateModeVisuals();
+        if (tab != WorkshopBrowserTab.Explore)
+            StopAllHoverGifs();
+    }
+
+    private void UpdateModeVisuals()
+    {
+        bool explore = _activeTab == WorkshopBrowserTab.Explore;
+        bool links = _activeTab == WorkshopBrowserTab.BatchLinks;
+        bool shot = _activeTab == WorkshopBrowserTab.Screenshot;
+
+        ExploreModeButton.IsChecked = explore;
+        LinksModeButton.IsChecked = links;
+        ScreenshotModeButton.IsChecked = shot;
+
+        ExploreModeButton.Background = explore ? _tabActiveBgBrush : _transparentBrush;
+        ExploreModeButton.Foreground = explore ? _accentBrush : _textPrimaryBrush;
+        LinksModeButton.Background = links ? _tabActiveBgBrush : _transparentBrush;
+        LinksModeButton.Foreground = links ? _accentBrush : _textPrimaryBrush;
+        ScreenshotModeButton.Background = shot ? _tabActiveBgBrush : _transparentBrush;
+        ScreenshotModeButton.Foreground = shot ? _accentBrush : _textPrimaryBrush;
+
+        ExploreModePanel.Visibility = explore ? Visibility.Visible : Visibility.Collapsed;
+        LinksModePanel.Visibility = links ? Visibility.Visible : Visibility.Collapsed;
+        ScreenshotModePanel.Visibility = shot ? Visibility.Visible : Visibility.Collapsed;
+        TopCommandCard.Visibility = explore ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ToggleFiltersButton_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        if (_isNarrowViewport)
+        {
+            if (OverlayDrawerHost.Visibility == Visibility.Visible && !_overlayShowsDetail)
+                CloseOverlayDrawer();
+            else
+                ShowFilterRailOverlay();
+            return;
+        }
+        _filterRailExpanded = !_filterRailExpanded;
+        UpdateResponsiveLayout(Root.ActualWidth);
+    }
+
+    private void ShowFilterRailOverlay()
+    {
+        _overlayShowsDetail = false;
+        DetachOverlayChild();
+        if (FilterRailCard.Parent is Panel oldParent)
+            oldParent.Children.Remove(FilterRailCard);
+        FilterRailCard.Visibility = Visibility.Visible;
+        OverlayDrawerHost.HorizontalAlignment = HorizontalAlignment.Left;
+        OverlayDrawerHost.Width = Math.Min(FilterRailWidthDip + 16, Math.Max(220, Root.ActualWidth - 48));
+        OverlayDrawerHost.Child = FilterRailCard;
+        OverlayScrim.Visibility = Visibility.Visible;
+        OverlayDrawerHost.Visibility = Visibility.Visible;
+    }
+
+    private void ShowDetailDrawerOverlay()
+    {
+        _overlayShowsDetail = true;
+        DetachOverlayChild();
+        if (DetailDrawerCard.Parent is Panel oldParent)
+            oldParent.Children.Remove(DetailDrawerCard);
+        DetailDrawerCard.Visibility = Visibility.Visible;
+        OverlayDrawerHost.HorizontalAlignment = HorizontalAlignment.Right;
+        OverlayDrawerHost.Width = Math.Min(DetailDrawerWidthDip + 12, Math.Max(260, Root.ActualWidth - 48));
+        OverlayDrawerHost.Child = DetailDrawerCard;
+        OverlayScrim.Visibility = Visibility.Visible;
+        OverlayDrawerHost.Visibility = Visibility.Visible;
+    }
+
+    private void DetachOverlayChild()
+    {
+        if (OverlayDrawerHost.Child is Border existing)
+        {
+            OverlayDrawerHost.Child = null;
+            if (ReferenceEquals(existing, FilterRailCard))
+                RestoreFilterRailToColumn();
+            else if (ReferenceEquals(existing, DetailDrawerCard))
+                RestoreDetailDrawerToColumn();
+        }
+    }
+
+    private void RestoreFilterRailToColumn()
+    {
+        if (!WorkspaceGrid.Children.Contains(FilterRailCard))
+        {
+            Grid.SetColumn(FilterRailCard, 0);
+            WorkspaceGrid.Children.Insert(0, FilterRailCard);
+        }
+    }
+
+    private void RestoreDetailDrawerToColumn()
+    {
+        if (!WorkspaceGrid.Children.Contains(DetailDrawerCard))
+        {
+            Grid.SetColumn(DetailDrawerCard, 2);
+            WorkspaceGrid.Children.Add(DetailDrawerCard);
+        }
+    }
+
+    private void CloseOverlayDrawer()
+    {
+        OverlayScrim.Visibility = Visibility.Collapsed;
+        OverlayDrawerHost.Visibility = Visibility.Collapsed;
+        DetachOverlayChild();
+        if (_isNarrowViewport)
+        {
+            FilterRailCard.Visibility = Visibility.Collapsed;
+            DetailDrawerCard.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OverlayScrim_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        CloseOverlayDrawer();
+        _detailDrawerOpen = false;
+    }
+
+    private void Root_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (_isClosed) return;
+        bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        bool alt = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+        // Ctrl+Shift+G always resets immediately to safe G-only mode even inside TextBoxes
+        if (ctrl && shift && e.Key == VirtualKey.G)
+        {
+            e.Handled = true;
+            ResetToSafeEveryoneOnly();
+            return;
+        }
+
+        if (e.Key == VirtualKey.Escape)
+        {
+            if (_detailDrawerOpen || OverlayDrawerHost.Visibility == Visibility.Visible)
+            {
+                e.Handled = true;
+                CloseDetailDrawer();
+                CloseOverlayDrawer();
+                return;
+            }
+            if (IsTextInputFocused())
+            {
+                e.Handled = true;
+                CardsScrollViewer.Focus(FocusState.Programmatic);
+            }
+            return;
+        }
+
+        if (alt && e.Key == VirtualKey.Left)
+        {
+            e.Handled = true;
+            NavigateHistory(-1);
+            return;
+        }
+        if (alt && e.Key == VirtualKey.Right)
+        {
+            e.Handled = true;
+            NavigateHistory(1);
+            return;
+        }
+
+        if (IsTextInputFocused() || _activeTab != WorkshopBrowserTab.Explore)
+            return;
+
+        // '/' key focuses omni-search box
+        if ((int)e.Key == 191 && !ctrl && !shift && !alt)
+        {
+            e.Handled = true;
+            SearchInput.Focus(FocusState.Keyboard);
+            SearchInput.SelectAll();
+            return;
+        }
+
+        // '[' / ']' paginate previous / next
+        if ((int)e.Key == 219 && !ctrl && !alt)
+        {
+            e.Handled = true;
+            GoToRelativePage(-1);
+            return;
+        }
+        if ((int)e.Key == 221 && !ctrl && !alt)
+        {
+            e.Handled = true;
+            GoToRelativePage(1);
+        }
+    }
+
+    private bool IsTextInputFocused()
+    {
+        if (Root.XamlRoot is null) return false;
+        var focused = FocusManager.GetFocusedElement(Root.XamlRoot);
+        return focused is TextBox or PasswordBox or RichEditBox;
+    }
+
+    private void Window_Closed(object sender, WindowEventArgs args)
+    {
+        _isClosed = true;
+        CancelDebouncedSearch();
+        CancelActiveSearch();
+        StopQueuePolling();
+        StopAllHoverGifs();
+        try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }
+
+        try { _tourController?.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        _tourController = null;
+        if (_tourChrome is not null)
+        {
+            try { _tourChrome.HintPill.SizeChanged -= TitleBarTourHost_SizeChanged; } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            try { _tourChrome.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            _tourChrome = null;
+        }
+
+        DisposeCardsAndPreviewCache();
+        ReleaseDetailHeroResources();
+
+        Root.Loaded -= Root_Loaded;
+        Root.SizeChanged -= Root_SizeChanged;
+        Root.PreviewKeyDown -= Root_KeyDown;
+        TitleBarTourHost.SizeChanged -= TitleBarTourHost_SizeChanged;
+        ModeSwitchContainer.SizeChanged -= TitleBarTourHost_SizeChanged;
+        ThemeService.Active.ThemeChanged -= OnThemeChanged;
+
+        // Mandatory per-HWND liquid-glass teardown (never affects MainWindow)
+        WindowMaterialHelper.Detach(this, ref _backdrop);
+        _windowCts.Dispose();
+    }
+}
