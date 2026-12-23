@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.IO;
 using WallArchivist.Classification;
 using WallArchivist.Services;
@@ -7,11 +6,9 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
-    private static readonly string ThemesDirectory = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Microsoft", "Windows", "Themes");
-    private static readonly string DesktopImage = Path.Combine(ThemesDirectory, "WallpaperEngineOverride.jpg");
-    private static string DesktopAnchor => Path.Combine(LocalDataPaths.ProfileDirectory, "desktop-theme.anchor");
+    private static string ThemesDirectory => DesktopThemePaths.ThemesDirectory;
+    private static string DesktopImage => DesktopThemePaths.DefaultOverrideImagePath;
+    private static string DesktopAnchor => DesktopThemePaths.AnchorPath(LocalDataPaths.ProfileDirectory);
 
     private readonly List<FileSystemWatcher> _desktopWatchers = [];
     private readonly DispatcherTimer _desktopDelay = new();
@@ -112,7 +109,12 @@ public sealed partial class MainPage
                     palette, framing, limitMb, sourceFilePath, videoFramePercent, displayTitle);
                 tempFile = null;
                 if (cachedEntry is not null && cache.ResolveImagePath(cachedEntry) is { Length: > 0 } cachedImgPath)
+                {
                     targetArtwork?.AttachCachedSourcePath(cachedImgPath);
+                    FollowedWallpaperSnapshotStore.UpdateCachedImagePath(
+                        LocalDataPaths.ProfileDirectory, wallpaperKey, cachedImgPath,
+                        dims.outW, dims.outH, outAspect);
+                }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -139,10 +141,21 @@ public sealed partial class MainPage
         // Auto-followed frames stay in memory only so playlists never accumulate PNGs on disk.
         try
         {
-            string payload = string.IsNullOrEmpty(selectionSignature)
-                ? overrideTicks.ToString(CultureInfo.InvariantCulture)
-                : $"{overrideTicks.ToString(CultureInfo.InvariantCulture)}\n{selectionSignature}";
-            ClassificationStore.WriteAtomic(DesktopAnchor, payload);
+            FollowedWallpaperSnapshotStore.Delete(LocalDataPaths.ProfileDirectory);
+            var anchor = new ManualThemeAnchor(overrideTicks, selectionSignature);
+            ClassificationStore.WriteAtomic(DesktopAnchor, anchor.Format());
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine(e);
+        }
+    }
+
+    private static void ClearManualAnchor()
+    {
+        try
+        {
+            if (File.Exists(DesktopAnchor)) File.Delete(DesktopAnchor);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -152,25 +165,8 @@ public sealed partial class MainPage
 
     private static (long OverrideTicks, string? SelectionSignature) ReadManualAnchor()
     {
-        try
-        {
-            if (!File.Exists(DesktopAnchor)) return (0, null);
-            string text = File.ReadAllText(DesktopAnchor);
-            int newline = text.IndexOf('\n');
-            if (newline < 0)
-            {
-                return long.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long ticks)
-                    ? (ticks, null) : (0, null);
-            }
-            string first = text[..newline].Trim();
-            string rest = text[(newline + 1)..].Trim();
-            long parsed = long.TryParse(first, NumberStyles.Integer, CultureInfo.InvariantCulture, out long t) ? t : 0;
-            return (parsed, string.IsNullOrEmpty(rest) ? null : rest);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return (0, null);
-        }
+        var anchor = ManualThemeAnchor.Read(DesktopAnchor);
+        return (anchor.OverrideTicks, anchor.SelectionSignature);
     }
 
     private void StartFollowingWallpaper()
@@ -199,25 +195,46 @@ public sealed partial class MainPage
             WatchDirectory(ThemesDirectory, "WallpaperEngineOverride*.jpg");
 
             var currentOverride = ReadCurrentOverride();
-            var (savedTicks, savedSelection) = ReadManualAnchor();
-            if (savedTicks > 0 || savedSelection is not null)
+            var themes = ThemeService.Active;
+            bool hydratedFromSnapshot = themes.StartupFollowState == StartupFollowKind.UseSnapshot
+                && themes.StartupFollowDecision is not null;
+            bool pendingSuppress = themes.SuppressFollowArtwork;
+
+            if (hydratedFromSnapshot && themes.StartupFollowDecision is { } snap)
             {
-                _seenOverride = savedTicks > 0 && savedTicks == currentOverride.WriteTicks
-                    ? currentOverride
-                    : new DesktopFileStamp(DesktopImage, savedTicks, savedTicks > 0 ? 1 : 0);
-                _seenSelection = savedSelection;
-                // Legacy v0.7.0 anchors stored only override ticks; if the override hasn't moved,
-                // adopt the current config.json selection on first read so manual themes aren't overwritten.
-                _adoptInitialSelection = savedTicks > 0 && savedSelection is null && savedTicks == currentOverride.WriteTicks;
+                _seenOverride = snap.MatchedOverride.Exists ? snap.MatchedOverride : currentOverride;
+                _seenSelection = snap.SelectionSignature;
+                _seenConfig = DesktopWallpaperResolver.ReadFileStamp(_engineSettings.ConfigPath);
             }
-            else if (File.Exists(Path.Combine(LocalDataPaths.ProfileDirectory, AppearanceSettings.FileName)))
+            else if (pendingSuppress)
             {
-                string? currentSel = null;
-                try { currentSel = _engineSettings.DesktopState().Signature; }
-                catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Debug.WriteLine(ex); }
-                _seenOverride = currentOverride;
-                _seenSelection = currentSel;
-                RememberManualTheme(currentOverride.WriteTicks, currentSel);
+                // Cold-start needs a live desktop wallpaper right away without flashing stale art.
+                _seenOverride = default;
+                _seenSelection = null;
+                _forceDesktop = true;
+            }
+            else
+            {
+                var (savedTicks, savedSelection) = ReadManualAnchor();
+                if (savedTicks > 0 || savedSelection is not null)
+                {
+                    _seenOverride = savedTicks > 0 && savedTicks == currentOverride.WriteTicks
+                        ? currentOverride
+                        : new DesktopFileStamp(DesktopImage, savedTicks, savedTicks > 0 ? 1 : 0);
+                    _seenSelection = savedSelection;
+                    // Legacy v0.7.0 anchors stored only override ticks; if the override hasn't moved,
+                    // adopt the current config.json selection on first read so manual themes aren't overwritten.
+                    _adoptInitialSelection = savedTicks > 0 && savedSelection is null && savedTicks == currentOverride.WriteTicks;
+                }
+                else if (File.Exists(Path.Combine(LocalDataPaths.ProfileDirectory, AppearanceSettings.FileName)))
+                {
+                    string? currentSel = null;
+                    try { currentSel = _engineSettings.DesktopState().Signature; }
+                    catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Debug.WriteLine(ex); }
+                    _seenOverride = currentOverride;
+                    _seenSelection = currentSel;
+                    RememberManualTheme(currentOverride.WriteTicks, currentSel);
+                }
             }
         }
         catch (Exception e) when (e is not OutOfMemoryException)
@@ -225,7 +242,7 @@ public sealed partial class MainPage
             System.Diagnostics.Debug.WriteLine(e);
         }
         if (_desktopActive) _desktopHeartbeat.Start();
-        QueueDesktopRead(180);
+        QueueDesktopRead(ThemeService.Active.SuppressFollowArtwork ? 0 : 180);
     }
 
     internal void StopFollowingWallpaper()
@@ -410,6 +427,7 @@ public sealed partial class MainPage
         {
             if (_engineSettings is null)
             {
+                ThemeService.Active.ClearPendingFollowArtwork(applyIfChanged: true);
                 ShowFollowProblem(UiText.Get("未找到 Wallpaper Engine，请确认它已通过 Steam 安装。"), false);
                 return;
             }
@@ -464,6 +482,7 @@ public sealed partial class MainPage
             if (!_forceDesktop && !selectionChanged && !hintedSwitch && !overrideChanged)
             {
                 _seenConfig = configStamp;
+                ThemeService.Active.ClearPendingFollowArtwork(applyIfChanged: true);
                 return;
             }
 
@@ -613,19 +632,20 @@ public sealed partial class MainPage
             }
 
             if (!Valid()) return;
-            if (artwork is null && palette is null) return;
+            if (artwork is null && palette is null)
+            {
+                themes.ClearPendingFollowArtwork(applyIfChanged: true);
+                return;
+            }
 
             if (artwork is not null && wallpaperKey is not null)
                 artwork.SetCacheWallpaperKey(wallpaperKey);
 
-            themes.DesktopPalette = artwork?.Palette ?? palette;
-            themes.Followed = artwork;
-            themes.FollowedWallpaperKey = wallpaperKey;
-
+            var resolvedPalette = artwork?.Palette ?? palette;
             var persisted = themes.Persisted;
+            ThemeFraming snapshotFraming = artwork?.Framing ?? ThemeFraming.Default;
             if (artwork is not null)
             {
-                var autoFraming = artwork.Framing ?? ThemeFraming.Default;
                 var next = themes.Current with
                 {
                     Scene = SceneTheme.CustomId,
@@ -633,12 +653,12 @@ public sealed partial class MainPage
                     ArtworkTint = artwork.Tint,
                     ArtworkAccent = artwork.Palette?.AccentHex,
                     ArtworkAspect = artwork.Aspect,
-                    FocusX = autoFraming.FocusX,
-                    FocusY = autoFraming.FocusY,
-                    Zoom = autoFraming.Zoom,
-                    RailX = autoFraming.RailX,
-                    RailY = autoFraming.RailY,
-                    RailZoom = autoFraming.RailZoom,
+                    FocusX = snapshotFraming.FocusX,
+                    FocusY = snapshotFraming.FocusY,
+                    Zoom = snapshotFraming.Zoom,
+                    RailX = snapshotFraming.RailX,
+                    RailY = snapshotFraming.RailY,
+                    RailZoom = snapshotFraming.RailZoom,
                     Accent = null,
                     Background = null,
                     Mode = persisted.Mode,
@@ -647,8 +667,8 @@ public sealed partial class MainPage
                     Texture = persisted.Texture
                 };
                 if (manualOverride is not null)
-                    next = manualOverride.ApplyTo(next, autoFraming);
-                themes.Apply(next);
+                    next = manualOverride.ApplyTo(next, snapshotFraming);
+                themes.ApplyFollowResolved(next, artwork, wallpaperKey, resolvedPalette);
             }
             else
             {
@@ -658,7 +678,50 @@ public sealed partial class MainPage
                     Background = manualOverride?.Background,
                     Mode = manualOverride?.Mode ?? persisted.Mode
                 };
-                themes.Apply(next);
+                themes.ApplyFollowResolved(next, null, wallpaperKey, resolvedPalette);
+            }
+
+            // Persist lightweight snapshot metadata (zero extra pixel bytes) so the next cold start
+            // hydrates this exact wallpaper immediately on frame 1 without flashing any preset/stale art.
+            if (!needsUpgrade && resolvedPalette is not null)
+            {
+                string? snapshotImgPath = artwork?.EffectiveSourcePath ?? artwork?.ResolveCachedImagePath();
+                bool imageIsOverride = useOverride && !cacheHit;
+                if (imageIsOverride && string.IsNullOrWhiteSpace(snapshotImgPath) && latestOverride.Exists)
+                    snapshotImgPath = latestOverride.Path;
+                var imgStamp = !string.IsNullOrWhiteSpace(snapshotImgPath)
+                    ? DesktopWallpaperResolver.ReadFileStamp(snapshotImgPath)
+                    : default;
+                var snapshot = new FollowedWallpaperSnapshot
+                {
+                    WallpaperKey = wallpaperKey,
+                    ConfigPath = _engineSettings.ConfigPath,
+                    SelectionSignature = state.Signature,
+                    OverridePath = latestOverride.Exists ? latestOverride.Path : null,
+                    OverrideWriteTicks = latestOverride.WriteTicks,
+                    OverrideLength = latestOverride.Length,
+                    ImagePath = imgStamp.Exists ? snapshotImgPath : null,
+                    ImageWriteTicks = imgStamp.WriteTicks,
+                    ImageLength = imgStamp.Length,
+                    ImageIsOverride = imageIsOverride,
+                    WallpaperType = resolvedType,
+                    VideoFramePercent = resolvedType == "video" ? videoPercent : null,
+                    PaletteTintHex = resolvedPalette.TintHex,
+                    PaletteAccentHex = resolvedPalette.AccentHex,
+                    PaletteIsNeutral = resolvedPalette.IsNeutral,
+                    FocusX = snapshotFraming.FocusX,
+                    FocusY = snapshotFraming.FocusY,
+                    Zoom = snapshotFraming.Zoom,
+                    RailX = snapshotFraming.RailX,
+                    RailY = snapshotFraming.RailY,
+                    RailZoom = snapshotFraming.RailZoom,
+                    Aspect = artwork?.Aspect ?? 16d / 9,
+                    SourceWidth = artwork?.SourceWidth ?? 0,
+                    SourceHeight = artwork?.SourceHeight ?? 0,
+                    UpdatedUtc = DateTimeOffset.UtcNow
+                };
+                ClearManualAnchor();
+                FollowedWallpaperSnapshotStore.Save(LocalDataPaths.ProfileDirectory, snapshot);
             }
 
             // Populate Layer B cache in the background on a fresh high-res miss (never cache blurry previews).
@@ -721,7 +784,11 @@ public sealed partial class MainPage
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             System.Diagnostics.Debug.WriteLine(error);
-            if (Valid()) ShowFollowProblem(UiText.Get("读取 WE 画面失败，已保留当前主题。请检查「覆盖壁纸图像」后重试。"), false);
+            if (Valid())
+            {
+                ThemeService.Active.ClearPendingFollowArtwork(applyIfChanged: true);
+                ShowFollowProblem(UiText.Get("读取 WE 画面失败，已保留当前主题。请检查「覆盖壁纸图像」后重试。"), false);
+            }
         }
         finally { _readingDesktop = false; }
     }

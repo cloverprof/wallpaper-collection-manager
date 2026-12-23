@@ -193,6 +193,9 @@ public sealed class ThemeService : IThemeService
     }
     internal string? FollowedWallpaperKey { get; set; }
     internal ThemePalette? DesktopPalette { get; set; }
+    internal StartupFollowKind StartupFollowState { get; private set; } = StartupFollowKind.Disabled;
+    internal StartupFollowDecision? StartupFollowDecision { get; private set; }
+    internal bool SuppressFollowArtwork { get; private set; }
     private string? _loadedId;
     private Microsoft.UI.Xaml.Media.Imaging.BitmapImage? _art;
     internal Microsoft.UI.Xaml.Media.Imaging.BitmapImage Artwork(string id)
@@ -280,11 +283,180 @@ public sealed class ThemeService : IThemeService
         if (ShowScene) UpdateCaption();
     }
 
+    internal void PrepareStartupFollow(
+        IWallpaperService? wallpaperService,
+        WallpaperThemeOverrideStore? overrideStore,
+        WallpaperThemeCacheStore? cacheStore)
+    {
+        if (_disposed) return;
+        string profileDir = LocalDataPaths.ProfileDirectory;
+        var persisted = Persisted;
+        if (!persisted.FollowWallpaper)
+        {
+            StartupFollowState = StartupFollowKind.Disabled;
+            StartupFollowDecision = new StartupFollowDecision(StartupFollowKind.Disabled);
+            SuppressFollowArtwork = false;
+            return;
+        }
+
+        var snapshot = FollowedWallpaperSnapshotStore.Read(profileDir);
+        var manualAnchor = ManualThemeAnchor.Read(DesktopThemePaths.AnchorPath(profileDir));
+        var currentOverride = DesktopWallpaperResolver.ReadLatestOverrideStamp(
+            DesktopThemePaths.ThemesDirectory, DesktopThemePaths.DefaultOverrideImagePath);
+
+        string? configPath = snapshot?.ConfigPath;
+        if (string.IsNullOrWhiteSpace(configPath) || !File.Exists(configPath))
+        {
+            string? exe = wallpaperService?.GetWallpaperEnginePath();
+            if (!string.IsNullOrWhiteSpace(exe))
+            {
+                string? dir = Path.GetDirectoryName(exe);
+                if (!string.IsNullOrWhiteSpace(dir))
+                    configPath = Path.Combine(dir, "config.json");
+            }
+        }
+        string? currentSelection = WallpaperEnginePlaylists.TryReadDesktopSignatureFast(configPath);
+        var manualOverride = !string.IsNullOrWhiteSpace(snapshot?.WallpaperKey)
+            ? overrideStore?.Get(snapshot.WallpaperKey)
+            : null;
+
+        CachedThemeFallback? TryResolveCached(string key, int? expectedVideoPct)
+        {
+            if (cacheStore is null) return null;
+            if (!cacheStore.TryGetValid(key, source: null, expectedVideoPct, out var entry, out var cachedImgPath))
+                return null;
+            string? resolvedPath = cachedImgPath ?? entry.SourceFilePath;
+            if (string.IsNullOrWhiteSpace(resolvedPath)) return null;
+            return new CachedThemeFallback(resolvedPath, entry.Palette, entry.Framing, entry.Aspect, entry.Width, entry.Height);
+        }
+
+        var decision = StartupThemeFollowResolver.Resolve(
+            persisted,
+            manualAnchor,
+            snapshot,
+            currentOverride,
+            currentSelection,
+            readStamp: DesktopWallpaperResolver.ReadFileStamp,
+            tryResolveCached: TryResolveCached,
+            manualOverride: manualOverride);
+
+        StartupFollowState = decision.Kind;
+        StartupFollowDecision = decision;
+
+        switch (decision.Kind)
+        {
+            case StartupFollowKind.UseSnapshot when decision.Palette is { } palette:
+                SuppressFollowArtwork = false;
+                DesktopPalette = palette;
+                FollowedWallpaperKey = decision.WallpaperKey;
+
+                if (persisted.LowMemory || string.IsNullOrWhiteSpace(decision.ImagePath))
+                {
+                    Followed = null;
+                    Current = persisted with
+                    {
+                        Accent = manualOverride?.Accent,
+                        Background = manualOverride?.Background,
+                        Mode = manualOverride?.Mode ?? persisted.Mode
+                    };
+                }
+                else
+                {
+                    var autoFraming = decision.Framing ?? ThemeFraming.Default;
+                    string artId = Guid.NewGuid().ToString("N");
+                    var restoreInfo = new ThemeArtworkRestoreInfo(
+                        artId,
+                        palette.TintHex,
+                        decision.Aspect,
+                        decision.ImagePath,
+                        decision.WallpaperKey,
+                        palette,
+                        autoFraming,
+                        decision.SourceWidth,
+                        decision.SourceHeight,
+                        VideoSourcePath: null,
+                        VideoFramePercent: manualOverride?.VideoFramePercent ?? 15);
+                    if (ThemeArtwork.TryRehydrateSync(restoreInfo) is { } hydrated)
+                    {
+                        Followed = hydrated;
+                        var next = persisted with
+                        {
+                            Scene = SceneTheme.CustomId,
+                            ArtworkId = hydrated.Id,
+                            ArtworkTint = palette.TintHex,
+                            ArtworkAccent = palette.AccentHex,
+                            ArtworkAspect = decision.Aspect,
+                            FocusX = autoFraming.FocusX,
+                            FocusY = autoFraming.FocusY,
+                            Zoom = autoFraming.Zoom,
+                            RailX = autoFraming.RailX,
+                            RailY = autoFraming.RailY,
+                            RailZoom = autoFraming.RailZoom,
+                            Accent = null,
+                            Background = null,
+                            Mode = persisted.Mode,
+                            Shade = persisted.Shade,
+                            Pattern = persisted.Pattern,
+                            Texture = persisted.Texture
+                        };
+                        if (manualOverride is not null)
+                            next = manualOverride.ApplyTo(next, autoFraming);
+                        Current = next.Normalize();
+                    }
+                    else
+                    {
+                        StartupFollowState = StartupFollowKind.PendingSuppressArtwork;
+                        StartupFollowDecision = new StartupFollowDecision(StartupFollowKind.PendingSuppressArtwork);
+                        SuppressFollowArtwork = true;
+                        DesktopPalette = null;
+                        FollowedWallpaperKey = null;
+                        Followed = null;
+                    }
+                }
+                break;
+
+            case StartupFollowKind.PendingSuppressArtwork:
+                SuppressFollowArtwork = true;
+                DesktopPalette = null;
+                FollowedWallpaperKey = null;
+                Followed = null;
+                break;
+
+            default:
+                SuppressFollowArtwork = false;
+                break;
+        }
+    }
+
+    internal void ApplyFollowResolved(
+        AppearanceSettings next,
+        ThemeArtwork? artwork,
+        string? wallpaperKey,
+        ThemePalette? palette)
+    {
+        if (_disposed) return;
+        SuppressFollowArtwork = false;
+        StartupFollowState = StartupFollowKind.UseSnapshot;
+        DesktopPalette = palette;
+        Followed = artwork;
+        FollowedWallpaperKey = wallpaperKey;
+        Apply(next);
+    }
+
+    internal void ClearPendingFollowArtwork(bool applyIfChanged)
+    {
+        if (!SuppressFollowArtwork) return;
+        SuppressFollowArtwork = false;
+        StartupFollowState = StartupFollowKind.UseManualPersisted;
+        if (applyIfChanged && !_disposed && _root is not null)
+            Apply(Current);
+    }
+
     internal bool CaptionUseDarkInk() =>
-        ShowScene && (HeaderCollapsedForCaption ? BannerTitleReadability.UseDarkInk : BannerCaptionReadability.UseDarkInk);
+        ShowScene && !SuppressFollowArtwork && (HeaderCollapsedForCaption ? BannerTitleReadability.UseDarkInk : BannerCaptionReadability.UseDarkInk);
 
     private string? ActiveReadabilityAssetKey(AppearanceSettings prefs) =>
-        !ShowScene ? null
+        !ShowScene || SuppressFollowArtwork ? null
         : prefs.Personal ? prefs.ArtworkId
         : prefs.Theme.Atlas is not null ? "scene:" + prefs.Scene
         : null;
@@ -361,7 +533,7 @@ public sealed class ThemeService : IThemeService
     {
         var prefs = Current;
         bool light = Mode == ElementTheme.Light;
-        bool showScene = ShowScene && !highContrast;
+        bool showScene = ShowScene && !highContrast && !SuppressFollowArtwork;
         double shadeAlpha = showScene && prefs.Personal ? Math.Clamp(prefs.Shade / 100d, 0d, 0.80) : 0d;
         bool bannerLowOpacity = TextReadabilityMath.IsBannerLowOpacityTranslucent(showScene, Translucent, Finish, prefs.Surface);
 
@@ -737,21 +909,31 @@ public sealed class ThemeService : IThemeService
     {
         if (_disposed) return;
         Current = settings.Normalize();
+        if (SuppressFollowArtwork && !Current.FollowWallpaper)
+            SuppressFollowArtwork = false;
+        bool suppressArt = SuppressFollowArtwork;
         UiSoundService.Shared.Configure(Current);
         var theme = Current.Theme;
         bool highContrast = _accessibility.HighContrast;
         Color system = _ui.GetColorValue(UIColorType.Background);
         bool day = Current.Mode == ThemePreference.Light ||
             (Current.Mode == ThemePreference.FollowSystem && Luminance(system) > .5);
-        if (!Current.Personal || !ShowScene || _loadedId != Current.ArtworkId) _art = null;
-        ThemePalette? activePalette = Current.LowMemory && Current.FollowWallpaper && DesktopPalette is { } desktop ? desktop
+        if (!Current.Personal || !ShowScene || suppressArt || _loadedId != Current.ArtworkId) _art = null;
+        ThemePalette? activePalette = suppressArt ? null
+            : Current.LowMemory && Current.FollowWallpaper && DesktopPalette is { } desktop ? desktop
             : Current.Personal && Draft is { Palette: { } draftPalette } && Draft.Id == Current.ArtworkId ? draftPalette
             : Current.Personal && Followed is { Palette: { } followedPalette } && Followed.Id == Current.ArtworkId ? followedPalette
             : Current.Personal && _suspendedFollowed is { Palette: { } suspendedPalette } && _suspendedFollowed.Id == Current.ArtworkId ? suspendedPalette
             : null;
         Color canvas;
         Color accent;
-        if (activePalette is not null)
+        if (suppressArt)
+        {
+            var fallback = SceneTheme.Personal;
+            canvas = Parse(day ? fallback.Day : fallback.Night);
+            accent = Parse(day ? fallback.DayAccent : fallback.NightAccent);
+        }
+        else if (activePalette is not null)
         {
             var (synthesizedCanvas, synthesizedAccent) = ThemeVisualAnalyzer.SynthesizeColors(activePalette, day);
             canvas = ToColor(synthesizedCanvas);
@@ -768,7 +950,7 @@ public sealed class ThemeService : IThemeService
             canvas = Parse(day ? theme.Day : theme.Night);
             accent = Parse(day ? theme.DayAccent : theme.NightAccent);
         }
-        CanvasColor = highContrast ? system : Current.Background is { } background ? Parse(background) : canvas;
+        CanvasColor = highContrast ? system : (!suppressArt && Current.Background is { } background) ? Parse(background) : canvas;
         day = Luminance(CanvasColor) > .179;
         Mode = day ? ElementTheme.Light : ElementTheme.Dark;
         if (_root is not null) _root.RequestedTheme = Mode;
@@ -778,7 +960,7 @@ public sealed class ThemeService : IThemeService
         var surface = highContrast ? CanvasColor : Mix(CanvasColor, day ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black, .17);
         if (!highContrast && Luminance(CanvasColor) < .08) surface = Mix(CanvasColor, ink, .067);
         if (!highContrast && Luminance(CanvasColor) > .70) surface = Mix(CanvasColor, Microsoft.UI.Colors.White, .74);
-        AccentColor = highContrast ? _ui.UIElementColor(UIElementType.Highlight) : Current.Accent is { } custom ? Parse(custom) : accent;
+        AccentColor = highContrast ? _ui.UIElementColor(UIElementType.Highlight) : (!suppressArt && Current.Accent is { } custom) ? Parse(custom) : accent;
         var accentInk = highContrast ? _ui.UIElementColor(UIElementType.HighlightText)
             : Luminance(AccentColor) > .179 ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White;
         var accentText = Readable(AccentColor, surface, ink, 4.5);
@@ -826,7 +1008,7 @@ public sealed class ThemeService : IThemeService
             bool extended = App.Current.MainWindow.ExtendsContentIntoTitleBar;
             bool darkCaptionInk = extended && CaptionUseDarkInk();
             var bg = extended ? Microsoft.UI.Colors.Transparent : Brush("SideBrush").Color;
-            var fg = extended && ShowScene
+            var fg = extended && ShowScene && !SuppressFollowArtwork
                 ? (darkCaptionInk
                     ? Color.FromArgb(TextReadabilityMath.DarkInkHeading.A, TextReadabilityMath.DarkInkHeading.R,
                         TextReadabilityMath.DarkInkHeading.G, TextReadabilityMath.DarkInkHeading.B)

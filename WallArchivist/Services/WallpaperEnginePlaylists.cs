@@ -195,6 +195,36 @@ internal sealed class WallpaperEnginePlaylists
         return (enabled, signature, entries.Length, entries.Select(entry => entry.File!).ToArray());
     }
 
+    /// <summary>
+    /// Non-blocking, single-attempt config.json read for cold-start theme snapshot validation.
+    /// Never sleeps on the UI thread; returns null on any IO/parse failure.
+    /// </summary>
+    internal static string? TryReadDesktopSignatureFast(string? configPath)
+    {
+        if (string.IsNullOrWhiteSpace(configPath)) return null;
+        try
+        {
+            using var stream = new FileStream(configPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length == 0 || stream.Length > MaxConfigBytes) return null;
+            var root = JsonNode.Parse(stream) as JsonObject;
+            if (root is null) return null;
+            var profile = root.FirstOrDefault(entry => entry.Key.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase)).Value as JsonObject;
+            var chosen = profile?["general"]?["wallpaperconfig"]?["selectedwallpapers"] as JsonObject;
+            if (chosen is null) return null;
+            var entries = chosen
+                .OrderBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(entry => (entry.Key, File: GetText(entry.Value?["file"])))
+                .Where(entry => !string.IsNullOrWhiteSpace(entry.File))
+                .ToArray();
+            if (entries.Length == 0) return null;
+            return string.Join("\n", entries.Select(entry => $"{entry.Key}={entry.File}"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     internal void EnableDesktopWallpaper() => EnableDesktopWallpaper(TimeSpan.FromSeconds(5));
 
     internal void EnableDesktopWallpaper(TimeSpan lockTimeout) => UpdateConfig(() =>

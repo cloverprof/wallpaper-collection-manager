@@ -395,6 +395,10 @@ namespace WallArchivist
                     window.Content = rootFrame;
                 }
 
+                ThemeService.Active.PrepareStartupFollow(
+                    Services.GetService<IWallpaperService>(),
+                    Services.GetService<WallpaperThemeOverrideStore>(),
+                    Services.GetService<WallpaperThemeCacheStore>());
                 Services.GetService<IThemeService>()?.ApplyThemeTo(rootFrame);
                 _ = rootFrame.Navigate(typeof(MainPage), e.Arguments);
                 window.AppWindow.Title = window.Title;

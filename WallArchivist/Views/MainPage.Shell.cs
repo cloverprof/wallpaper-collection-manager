@@ -20,6 +20,7 @@ public sealed partial class MainPage
     private bool _lastFill;
     private bool _readabilityHooked;
     private bool _railLoadedHooked;
+    private bool _artworkWasSuppressed;
     private TextShadowHelper? _bannerShadow;
     private TextShadowHelper? _railShadow;
     private SolidColorBrush? _heroAdaptiveHeadingBrush, _heroAdaptiveCaptionBrush;
@@ -969,6 +970,7 @@ public sealed partial class MainPage
     {
         var prefs = themes.Current;
         if (prefs.LowMemory) return UiText.Get("低占用模式");
+        if (themes.SuppressFollowArtwork) return UiText.Get("跟随桌面壁纸");
         if (prefs.Personal)
             return prefs.FollowWallpaper && themes.Followed is not null
                 ? UiText.Get("跟随桌面壁纸")
@@ -978,16 +980,29 @@ public sealed partial class MainPage
 
     private void AppearanceChanged(object? sender, EventArgs e) => ApplyThemeResources();
 
+    private static void StartArtworkFadeIn(UIElement element)
+    {
+        var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(element);
+        var compositor = visual.Compositor;
+        using var easing = compositor.CreateCubicBezierEasingFunction(new(0.2f, 0f), new(0.2f, 1f));
+        using var animation = compositor.CreateScalarKeyFrameAnimation();
+        animation.InsertKeyFrame(0f, 0f);
+        animation.InsertKeyFrame(1f, 1f, easing);
+        animation.Duration = TimeSpan.FromMilliseconds(240);
+        visual.StartAnimation(nameof(visual.Opacity), animation);
+    }
+
     private void ReadabilityChanged(object? sender, EventArgs e)
     {
         var themes = ThemeService.Active;
         var prefs = themes.Current;
         bool scene = themes.ShowScene;
-        var art = scene ? prefs.Scene switch
+        bool showArt = scene && !themes.SuppressFollowArtwork;
+        var art = showArt ? prefs.Scene switch
         {
             "city" => "Grate", "camp" => "Fabric", "prism" => "Flare", "gilt" => "Gold", _ => null
         } : null;
-        (_railArt ??= new RailBackdrop(RailArt)).Show(prefs, art, themes.Draft ?? themes.Followed, scene, themes.Translucent);
+        (_railArt ??= new RailBackdrop(RailArt)).Show(prefs, art, themes.Draft ?? themes.Followed, showArt, themes.Translucent);
         ApplyTextReadability();
     }
 
@@ -1032,10 +1047,11 @@ public sealed partial class MainPage
     {
         var themes = ThemeService.Active;
         bool scene = themes.ShowScene;
+        bool showArt = scene && !themes.SuppressFollowArtwork;
         var titleDecision = themes.BannerTitleReadability;
         var captionDecision = themes.BannerCaptionReadability;
 
-        if (scene)
+        if (showArt)
         {
             _heroAdaptiveHeadingBrush ??= new SolidColorBrush();
             _heroAdaptiveCaptionBrush ??= new SolidColorBrush();
@@ -1142,7 +1158,7 @@ public sealed partial class MainPage
     {
         var decision = themes.RailReadability;
         bool themeLight = themes.Mode == ElementTheme.Light;
-        bool shouldOverrideInk = themes.ShowScene && themes.Current.Personal && decision.UseDarkInk != themeLight;
+        bool shouldOverrideInk = themes.ShowScene && !themes.SuppressFollowArtwork && themes.Current.Personal && decision.UseDarkInk != themeLight;
 
         if (!shouldOverrideInk && !_railInkOverridden && !decision.UseShadow && _railShadow is null)
             return;
@@ -1207,19 +1223,37 @@ public sealed partial class MainPage
         var themes = ThemeService.Active;
         var prefs = themes.Current;
         bool scene = themes.ShowScene;
-        var personal = scene && prefs.Personal && prefs.ArtworkId is { } id ? themes.Artwork(id) : null;
-        _scene.Show(scene ? prefs.Theme : null, prefs.Texture, personal, personal is null ? null : prefs);
+        bool showArt = scene && !themes.SuppressFollowArtwork;
+        var personal = showArt && prefs.Personal && prefs.ArtworkId is { } id ? themes.Artwork(id) : null;
+        _scene.Show(showArt ? prefs.Theme : null, prefs.Texture, personal, personal is null ? null : prefs);
         var bg = themes.CanvasColor;
         var fade = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1) };
         foreach (var (position, opacity) in new[] { (0d, 0), (.42, 126), (.64, 222), (1d, 255) })
             fade.GradientStops.Add(new GradientStop { Offset = position, Color = Color.FromArgb((byte)opacity, bg.R, bg.G, bg.B) });
         Horizon.Background = fade;
+        Horizon.Opacity = showArt ? 1d : 0d;
+        WashTail.Opacity = showArt ? 1d : 0d;
         PaintWindow(themes);
-        var art = scene ? prefs.Scene switch
+        var art = showArt ? prefs.Scene switch
         {
             "city" => "Grate", "camp" => "Fabric", "prism" => "Flare", "gilt" => "Gold", _ => null
         } : null;
-        (_railArt ??= new RailBackdrop(RailArt)).Show(prefs, art, themes.Draft ?? themes.Followed, scene, themes.Translucent);
+        (_railArt ??= new RailBackdrop(RailArt)).Show(prefs, art, themes.Draft ?? themes.Followed, showArt, themes.Translucent);
+        if (themes.SuppressFollowArtwork)
+        {
+            _artworkWasSuppressed = true;
+        }
+        else if (_artworkWasSuppressed)
+        {
+            _artworkWasSuppressed = false;
+            if (showArt && themes.Animations)
+            {
+                StartArtworkFadeIn(Sky);
+                StartArtworkFadeIn(RailArt);
+                if (CaptionShade.Visibility == Visibility.Visible)
+                    StartArtworkFadeIn(CaptionShade);
+            }
+        }
         ThemeName.Text = UiText.Get("主题外观");
         // Expanded hero keeps the theme's character fonts; ApplyHeaderTypography swaps in the
         // functional UI font and resolved brushes while the sticky header is collapsed.

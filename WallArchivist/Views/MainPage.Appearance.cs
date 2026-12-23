@@ -27,6 +27,7 @@ public sealed partial class MainPage
         CloseNavigation();
         _editingAppearance = true;
         var themes = ThemeService.Active;
+        themes.ClearPendingFollowArtwork(applyIfChanged: true);
         var original = themes.Current;
         bool saved = false, themeEdited = false;
         bool openCacheManager = false, filterCached = false;
@@ -168,6 +169,8 @@ public sealed partial class MainPage
                         }
                         else
                         {
+                            if (form.VideoFrameChanged)
+                                FollowedWallpaperSnapshotStore.Delete(directory);
                             themes.DesktopPalette = null;
                             themes.Apply(next);
                         }
