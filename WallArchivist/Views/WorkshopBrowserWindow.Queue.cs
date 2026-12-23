@@ -202,6 +202,7 @@ public sealed partial class WorkshopBrowserWindow
 
                 try
                 {
+                    _options.OnBeforeSubscribe?.Invoke(pendingIds);
                     var result = await _options.Gateway.SubscribeChunkedAsync(
                         pendingIds,
                         expandCollections: true,
@@ -240,7 +241,7 @@ public sealed partial class WorkshopBrowserWindow
                         foreach (var entry in _queueEntries.Where(e => batchSet.Contains(e.Id) && e.State == QueueItemState.Subscribing))
                         {
                             entry.State = QueueItemState.Failed;
-                            entry.ErrorText = ex.Message;
+                            entry.ErrorText = FormatFriendlyError(ex);
                         }
                     }
                 }
@@ -543,7 +544,7 @@ public sealed partial class WorkshopBrowserWindow
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _options.ShowToast?.Invoke(UiText.Get("导入文件失败"), ex.Message);
+            _options.ShowToast?.Invoke(UiText.Get("导入文件失败"), FormatFriendlyError(ex));
         }
     }
 
@@ -580,7 +581,7 @@ public sealed partial class WorkshopBrowserWindow
         catch (OperationCanceledException) when (_isClosed || _windowCts.IsCancellationRequested) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed) _options.ShowToast?.Invoke(UiText.Get("解析链接失败"), ex.Message);
+            if (!_isClosed) _options.ShowToast?.Invoke(UiText.Get("解析链接失败"), FormatFriendlyError(ex));
         }
         finally
         {

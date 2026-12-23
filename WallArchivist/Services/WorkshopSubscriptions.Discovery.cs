@@ -1401,6 +1401,12 @@ internal static partial class WorkshopSubscriptions
         bool fellBackFromHttp = false;
         string? fallbackReasonNotice = null;
 
+        if (PreferHttpDiscovery && !canFallback && IsHttpRateLimited)
+        {
+            long remainingMs = Math.Max(0L, Volatile.Read(ref _httpBrowseRateLimitedUntilTickMs) - CurrentTickMs());
+            throw new WorkshopHttpRateLimitException(remainingMs > 0 ? TimeSpan.FromMilliseconds(remainingMs) : TimeSpan.Zero);
+        }
+
         if (PreferHttpDiscovery && (!canFallback || !IsHttpBrowseCircuitOpen))
         {
             try

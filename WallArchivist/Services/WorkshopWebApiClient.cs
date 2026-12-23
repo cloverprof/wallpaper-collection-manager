@@ -60,7 +60,7 @@ internal static class WorkshopApiKeyVault
 
         Directory.CreateDirectory(profileDirectory);
         string targetPath = GetVaultPath(profileDirectory);
-        string tempPath = targetPath + ".tmp";
+        string tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
         byte[] encrypted = ProtectToBytes(plainApiKey);
         try
         {
@@ -496,7 +496,9 @@ internal static class WorkshopWebApiClient
             }
         }
 
-        // Only expose next_cursor when total suggests more or API returned one.
+        // Only expose next_cursor when page had items and API returned a distinct cursor.
+        if (rawCount == 0)
+            nextCursor = null;
         if (total == 0 && items.Count > 0)
             total = (uint)items.Count;
 

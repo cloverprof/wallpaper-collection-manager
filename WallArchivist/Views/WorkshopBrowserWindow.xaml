@@ -49,6 +49,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="144" />
             </Grid.ColumnDefinitions>
 
@@ -88,7 +89,46 @@
                 </StackPanel>
             </Border>
 
-            <Grid x:Name="TitleBarTourHost" Grid.Column="3" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <!-- Restrained Settings Popover (optional DPAPI Steam Web API Key + preview motion mode) -->
+            <Button x:Name="SettingsButton" Grid.Column="3" Style="{StaticResource WsCompactIconButtonStyle}"
+                    VerticalAlignment="Center" Margin="0,0,4,0">
+                <FontIcon Glyph="&#xE713;" FontSize="13.5" />
+                <Button.Flyout>
+                    <Flyout x:Name="SettingsFlyout" Placement="BottomEdgeAlignedRight">
+                        <StackPanel Width="292" Spacing="10" Padding="2">
+                            <TextBlock x:Name="SettingsFlyoutHeading" FontSize="13" FontWeight="SemiBold" />
+
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="SettingsApiKeyHeading" FontSize="12" FontWeight="SemiBold" />
+                                <TextBlock x:Name="ApiKeyStatusText" FontSize="11.5" TextWrapping="Wrap" Opacity="0.88" />
+                                <PasswordBox x:Name="ApiKeyPasswordBox" Height="32" FontSize="12" />
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="SaveApiKeyButton" Grid.Column="0" Height="30" CornerRadius="6"
+                                            HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}"
+                                            Click="SaveApiKeyButton_Click" />
+                                    <Button x:Name="ClearApiKeyButton" Grid.Column="1" Height="30" Padding="12,0"
+                                            CornerRadius="6" Click="ClearApiKeyButton_Click" />
+                                </Grid>
+                                <TextBlock x:Name="ApiKeyPrivacyNote" FontSize="11" TextWrapping="Wrap" Opacity="0.78" LineHeight="16" />
+                            </StackPanel>
+
+                            <MenuFlyoutSeparator />
+
+                            <StackPanel Spacing="5">
+                                <TextBlock x:Name="SettingsMotionHeading" FontSize="12" FontWeight="SemiBold" />
+                                <ComboBox x:Name="SettingsMotionCombo" HorizontalAlignment="Stretch" Height="32"
+                                          FontSize="12" SelectionChanged="SettingsMotionCombo_SelectionChanged" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+
+            <Grid x:Name="TitleBarTourHost" Grid.Column="4" VerticalAlignment="Center" Margin="0,0,6,0" />
         </Grid>
 
         <!-- Row 1: Unified Command Bar (Breadcrumb + Omni-Search + Sort + Persistent Rating Safety Pill + Shortcut Help) -->

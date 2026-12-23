@@ -101,6 +101,7 @@ namespace WallArchivist.Views
             ReleaseRandomDeckHooks();
             ReleaseRailHints();
             ShutdownStatsAndVaultWindow();
+            ShutdownWorkshopBrowserWindow();
             ShutdownBilibiliHarvestWindow();
             ShutdownHdExportWindow();
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
