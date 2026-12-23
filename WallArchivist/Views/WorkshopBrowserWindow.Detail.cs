@@ -1,11 +1,9 @@
 using System.Globalization;
-using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 using Windows.ApplicationModel.DataTransfer;
@@ -18,7 +16,10 @@ public sealed partial class WorkshopBrowserWindow
     private Image? _detailHeroImage;
     private TextBlock? _detailTitleText;
     private Button? _detailAuthorButton;
-    private StackPanel? _detailStatsHost;
+    private Grid? _detailStatsHost;
+    private ScrollViewer? _detailScroller;
+    private Border? _detailFrost;
+    private readonly Dictionary<string, Button> _detailTagButtons = new(StringComparer.OrdinalIgnoreCase);
     private StackPanel? _detailExtraPreviewsHost;
     private TextBlock? _detailDescText;
     private Border? _detailChildrenSection;
@@ -74,18 +75,32 @@ public sealed partial class WorkshopBrowserWindow
             Background = _transparentBrush,
             BorderThickness = new Thickness(0)
         };
+        NameAction(closeBtn, UiText.Get("关闭"));
         closeBtn.Click += (_, _) => CloseDetailDrawer();
         Grid.SetColumn(closeBtn, 1);
         ((Grid)header.Child).Children.Add(closeBtn);
         root.Children.Add(header);
 
-        // Scrollable detail body
-        _detailHeroImage = new Image { Stretch = Stretch.UniformToFill, Height = 178 };
+        // Scrollable detail body (Uniform preserves 1:1 / 16:9 / portrait originals with zero cropping)
+        _detailHeroImage = new Image { Stretch = Stretch.Uniform };
+        _detailFrost = CreatePrivacyFrost();
+        _detailHeroImage.Loaded += (_, _) =>
+        {
+            if (!_isClosed && _detailDrawerOpen && _activeDetailItem is { } detail && _mediaCts is null)
+                ShowDetailMedia(detail);
+        };
         var heroFrame = new Border
         {
-            CornerRadius = new CornerRadius(8),
+            MaxHeight = 360, CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1), BorderBrush = _borderHairlineBrush,
             Background = _coverFallbackBrush,
-            Child = _detailHeroImage
+            Child = new Grid { Children = { _detailHeroImage, _detailFrost } }
+        };
+        heroFrame.SizeChanged += (_, e) =>
+        {
+            if (_isClosed || e.NewSize.Width < 1) return;
+            double side = Math.Min(360, Math.Round(e.NewSize.Width));
+            if (Math.Abs(heroFrame.Height - side) > 0.5) heroFrame.Height = side;
         };
 
         _detailExtraPreviewsHost = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -98,7 +113,7 @@ public sealed partial class WorkshopBrowserWindow
 
         _detailTitleText = new TextBlock
         {
-            FontSize = 15,
+            FontSize = 18,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             Foreground = _textPrimaryBrush
@@ -116,15 +131,16 @@ public sealed partial class WorkshopBrowserWindow
         _detailAuthorButton.Click += (_, _) =>
         {
             if (_activeDetailItem is { OwnerSteamId: > 0 } bi)
-                OpenAuthorView(bi.OwnerSteamId, bi.CreatorName);
+                OpenAuthorView(bi.OwnerSteamId, FriendlyAuthor(bi));
         };
 
-        _detailStatsHost = new StackPanel { Spacing = 5 };
+        _detailStatsHost = TwoColumns();
 
         _detailDescText = new TextBlock
         {
-            FontSize = 12,
-            LineHeight = 19,
+            FontSize = 13,
+            LineHeight = 21,
+            Margin = new Thickness(0, 2, 0, 2),
             TextWrapping = TextWrapping.Wrap,
             Foreground = _textSecondaryBrush
         };
@@ -159,8 +175,8 @@ public sealed partial class WorkshopBrowserWindow
 
         var bodyStack = new StackPanel
         {
-            Spacing = 10,
-            Padding = new Thickness(12, 10, 12, 14),
+            Spacing = 9,
+            Padding = new Thickness(12, 12, 12, 16),
             Children =
             {
                 heroFrame,
@@ -168,15 +184,7 @@ public sealed partial class WorkshopBrowserWindow
                 _detailTitleText,
                 _detailAuthorButton,
                 _detailStatsHost,
-                new Border
-                {
-                    CornerRadius = new CornerRadius(8),
-                    BorderThickness = new Thickness(1),
-                    BorderBrush = _borderHairlineBrush,
-                    Background = _panelSubtleBrush,
-                    Padding = new Thickness(9, 8, 9, 8),
-                    Child = _detailDescText
-                },
+                _detailDescText,
                 _detailChildrenSection,
                 new StackPanel
                 {
@@ -202,6 +210,7 @@ public sealed partial class WorkshopBrowserWindow
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = bodyStack
         };
+        _detailScroller = scroller;
         Grid.SetRow(scroller, 1);
         root.Children.Add(scroller);
 
@@ -209,7 +218,7 @@ public sealed partial class WorkshopBrowserWindow
         _detailPrimaryActionBtn = new Button
         {
             Height = 34,
-            CornerRadius = new CornerRadius(7),
+            CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
             Content = UiText.Get("订阅并下载")
@@ -267,6 +276,7 @@ public sealed partial class WorkshopBrowserWindow
 
         var footer = new Border
         {
+            Background = _panelSubtleBrush,
             Padding = new Thickness(12, 9, 12, 11),
             BorderThickness = new Thickness(0, 1, 0, 0),
             BorderBrush = _borderHairlineBrush,
@@ -293,6 +303,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (_isClosed || workshopId == 0) return;
         _activeDetailItem = null;
+        ClearDetailContent();
         ReleaseDetailHeroResources();
         ShowDetailDrawerShell();
         CancelDetailLoad();
@@ -306,7 +317,13 @@ public sealed partial class WorkshopBrowserWindow
                 includeLongDescription: true,
                 includeChildren: true,
                 cts.Token);
-            if (_isClosed || cts.IsCancellationRequested || detail is null) return;
+            if (_isClosed || !Root.IsLoaded || cts.IsCancellationRequested) return;
+            if (detail is null || detail.Id != workshopId)
+            {
+                if (_detailTitleText is not null) _detailTitleText.Text = UiText.Get("加载工坊内容失败");
+                return;
+            }
+            ReconcileRating(detail);
             if (!_ratingFilter.Allows(detail.Item.Rating))
             {
                 CloseDetailDrawer();
@@ -315,19 +332,21 @@ public sealed partial class WorkshopBrowserWindow
             }
             _activeDetailItem = detail;
             BindDetail(detail);
-            _ = LoadDetailHeroAsync(detail.Id, detail.Item.PreviewUrl, cts.Token);
+            ShowDetailMedia(detail);
+            if (FriendlyAuthor(detail) is null && detail.OwnerSteamId != 0)
+                _ = ResolveDetailAuthorAsync(detail, cts.Token);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested || _isClosed) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed && _detailDescText is not null)
+            if (!_isClosed && Root.IsLoaded && !cts.IsCancellationRequested && _detailDescText is not null)
                 _detailDescText.Text = FormatFriendlyError(ex);
         }
     }
 
     private async Task OpenDetailAsync(WorkshopBrowseItem browseItem)
     {
-        if (_isClosed) return;
+        if (_isClosed || !_ratingFilter.Allows(browseItem.Item.Rating)) return;
         ReleaseDetailHeroResources();
         _activeDetailItem = browseItem;
         ShowDetailDrawerShell();
@@ -336,7 +355,9 @@ public sealed partial class WorkshopBrowserWindow
         CancelDetailLoad();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         _detailCts = cts;
-        _ = LoadDetailHeroAsync(browseItem.Id, browseItem.Item.PreviewUrl, cts.Token);
+        ShowDetailMedia(browseItem);
+        if (FriendlyAuthor(browseItem) is null && browseItem.OwnerSteamId != 0)
+            _ = ResolveDetailAuthorAsync(browseItem, cts.Token);
 
         try
         {
@@ -348,8 +369,24 @@ public sealed partial class WorkshopBrowserWindow
                 cts.Token);
             if (_isClosed || cts.IsCancellationRequested || enriched is null || _activeDetailItem?.Id != browseItem.Id)
                 return;
+            if (!Root.IsLoaded || enriched.Id != browseItem.Id) return;
+            // Enrichment can be less specific than the gallery. Never downgrade a protected item to G.
+            if (browseItem.Item.Rating != WallpaperContentRating.Everyone && enriched.Item.Rating == WallpaperContentRating.Everyone)
+                enriched = enriched with { Item = enriched.Item with { Rating = browseItem.Item.Rating } };
+            if (enriched.Item.Rating != browseItem.Item.Rating)
+            {
+                ReconcileRating(enriched);
+                if (!_ratingFilter.Allows(enriched.Item.Rating))
+                {
+                    CloseDetailDrawer();
+                    return;
+                }
+            }
+            if (enriched.OwnerSteamId == browseItem.OwnerSteamId && FriendlyAuthor(enriched) is null)
+                enriched = enriched with { CreatorNameOverride = FriendlyAuthor(browseItem) };
             _activeDetailItem = enriched;
             BindDetail(enriched);
+            ShowDetailMedia(enriched);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested || _isClosed) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -360,11 +397,14 @@ public sealed partial class WorkshopBrowserWindow
 
     private void ShowDetailDrawerShell()
     {
+        bool opening = !_detailDrawerOpen;
         _detailDrawerOpen = true;
+        _detailScroller?.ChangeView(null, 0, null, true);
         if (_isNarrowViewport)
             ShowDetailDrawerOverlay();
         else
             UpdateResponsiveLayout(Root.ActualWidth);
+        if (opening) SlideIn(DetailDrawerCard, 16, 0);
     }
 
     private void CloseDetailDrawer()
@@ -387,34 +427,28 @@ public sealed partial class WorkshopBrowserWindow
 
         if (_detailAuthorButton is not null)
         {
-            string? author = !string.IsNullOrWhiteSpace(detail.CreatorName)
-                ? detail.CreatorName
-                : (item.OwnerSteamId != 0 ? _options.GetCachedAuthorName?.Invoke(item.OwnerSteamId) : null);
-            if (!string.IsNullOrWhiteSpace(author))
+            string? author = FriendlyAuthor(detail);
+            _detailAuthorButton.Content = new TextBlock
             {
-                _detailAuthorButton.Content = UiText.Format($"作者：{author}");
-                _detailAuthorButton.Visibility = Visibility.Visible;
-            }
-            else if (item.OwnerSteamId != 0)
-            {
-                _detailAuthorButton.Content = UiText.Format($"作者 {item.OwnerSteamId}");
-                _detailAuthorButton.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                _detailAuthorButton.Visibility = Visibility.Collapsed;
-            }
+                Text = author is null ? UiText.Get("未知作者") : UiText.Format($"作者：{author}"),
+                TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 286
+            };
+            _detailAuthorButton.IsEnabled = item.OwnerSteamId != 0;
+            _detailAuthorButton.Visibility = author is not null || item.OwnerSteamId != 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         if (_detailStatsHost is not null)
         {
             _detailStatsHost.Children.Clear();
+            _detailStatsHost.RowDefinitions.Clear();
             string sizeStr = item.FileSizeBytes > 0 ? WallpaperDiskSize.FormatCompact(item.FileSizeBytes) : UiText.Get("大小未知");
             string updated = detail.UpdatedUtc?.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "—";
-            AddStatRow(UiText.Get("规格"), string.Join(" · ", new[] { LocalizedTypeName(item.WallpaperType), item.Resolution ?? "", sizeStr }.Where(s => s.Length > 0)));
+            AddStatRow(UiText.Get("规格"), string.Join(" · ", new[] { LocalizedTypeName(item.WallpaperType), item.Resolution ?? "" }.Where(s => s.Length > 0)));
+            AddStatRow(UiText.Get("大小"), sizeStr);
             AddStatRow(UiText.Get("口碑"), UiText.Format($"{item.ApprovalPercent}% 好评（+{item.VotesUp:N0} / -{item.VotesDown:N0}）"));
             AddStatRow(UiText.Get("热度"), UiText.Format($"{item.Subscriptions:N0} 订阅 · {item.Favorites:N0} 收藏"));
             AddStatRow(UiText.Get("更新"), updated);
+            AddStatRow(UiText.Get("年龄分级过滤"), RatingLabel(item.Rating));
         }
 
         if (_detailDescText is not null)
@@ -424,35 +458,6 @@ public sealed partial class WorkshopBrowserWindow
             _detailDescText.Text = string.IsNullOrWhiteSpace(cleaned) ? UiText.Get("暂无简介") : cleaned;
         }
 
-        if (_detailExtraPreviewsHost is not null)
-        {
-            _detailExtraPreviewsHost.Children.Clear();
-            foreach (var extra in detail.Previews.Take(8))
-            {
-                var btn = new Button
-                {
-                    Height = 28,
-                    Padding = new Thickness(8, 0, 8, 0),
-                    CornerRadius = new CornerRadius(6),
-                    FontSize = 11,
-                    Background = _panelSubtleBrush,
-                    BorderBrush = _borderHairlineBrush,
-                    BorderThickness = new Thickness(1),
-                    Content = extra.Kind == WorkshopPreviewKind.YouTubeVideo
-                        ? UiText.Get("视频预览")
-                        : UiText.Get("附加预览")
-                };
-                btn.Click += (_, _) =>
-                {
-                    if (extra.Kind == WorkshopPreviewKind.Image && !string.IsNullOrWhiteSpace(extra.Url))
-                        _ = LoadDetailHeroAsync(detail.Id, extra.Url, _detailCts?.Token ?? _windowCts.Token);
-                    else if (!string.IsNullOrWhiteSpace(extra.Url) && Uri.TryCreate(extra.Url, UriKind.Absolute, out var uri))
-                        _ = Launcher.LaunchUriAsync(uri);
-                };
-                _detailExtraPreviewsHost.Children.Add(btn);
-            }
-        }
-
         if (_detailChildrenSection is not null && _detailChildrenHost is not null)
         {
             _detailChildrenHost.Children.Clear();
@@ -460,6 +465,23 @@ public sealed partial class WorkshopBrowserWindow
             {
                 _detailChildrenSection.Visibility = Visibility.Visible;
                 int count = detail.Children.Count;
+                foreach (ulong child in detail.Children.Take(4))
+                {
+                    var known = _rawPageItems.FirstOrDefault(i => i.Id == child);
+                    var jump = new Button
+                    {
+                        Content = new TextBlock
+                        {
+                            Text = DisplayName(known?.Title) ?? $"#{child}",
+                            FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis
+                        },
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Left,
+                        Background = _panelSubtleBrush, BorderBrush = _borderHairlineBrush, CornerRadius = new CornerRadius(8)
+                    };
+                    jump.Click += (_, _) => _ = OpenDetailByIdAsync(child);
+                    _detailChildrenHost.Children.Add(jump);
+                }
                 var openCollectionBtn = new Button
                 {
                     Height = 28,
@@ -480,46 +502,35 @@ public sealed partial class WorkshopBrowserWindow
         if (_detailTagsHost is not null)
         {
             _detailTagsHost.Children.Clear();
-            var rowPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-            int perRow = 0;
-            foreach (string tag in item.Tags.Take(16))
+            _detailTagButtons.Clear();
+            var tags = TwoColumns();
+            foreach (string tag in item.Tags.Distinct(StringComparer.OrdinalIgnoreCase).Take(16))
             {
-                if (perRow >= 3)
-                {
-                    _detailTagsHost.Children.Add(rowPanel);
-                    rowPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-                    perRow = 0;
-                }
-                string captured = tag;
                 var chip = new Button
                 {
                     Style = (Style)Root.Resources["WsChipButtonStyle"],
-                    Background = _panelSubtleBrush,
-                    BorderBrush = _borderHairlineBrush,
-                    Foreground = _textPrimaryBrush,
-                    Content = captured
+                    HorizontalAlignment = HorizontalAlignment.Stretch
                 };
-                chip.Click += (_, _) =>
-                {
-                    _includedTags.Add(captured);
-                    UpdateTagButtonVisual(captured);
-                    _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
-                };
+                chip.Click += (_, _) => CycleTagState(tag);
                 chip.RightTapped += (_, args) =>
                 {
                     args.Handled = true;
-                    _includedTags.Remove(captured);
-                    _excludedTags.Add(captured);
-                    UpdateTagButtonVisual(captured);
-                    _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
+                    ToggleTagExclude(tag);
                 };
-                rowPanel.Children.Add(chip);
-                perRow++;
+                _detailTagButtons[tag] = chip;
+                PaintTag(chip, tag);
+                ToolTipService.SetToolTip(chip, UiText.Get("单击包含 +，再次点击或右键排除 −"));
+                AddCell(tags, chip);
             }
-            if (rowPanel.Children.Count > 0)
-                _detailTagsHost.Children.Add(rowPanel);
+            _detailTagsHost.Children.Add(tags);
         }
 
+        UpdateDetailActions(detail);
+    }
+
+    private void UpdateDetailActions(WorkshopBrowseItem detail)
+    {
+        var item = detail.Item;
         bool installed = _options.IsLocallyInstalled?.Invoke(item.Id) == true || item.IsInstalledOnSteam;
         if (_detailPrimaryActionBtn is not null && _detailSecondaryLocalBtn is not null)
         {
@@ -539,17 +550,56 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
+    private void ClearDetailContent()
+    {
+        if (_detailTitleText is not null) _detailTitleText.Text = UiText.Get("壁纸详情");
+        if (_detailDescText is not null) _detailDescText.Text = "";
+        if (_detailAuthorButton is not null) _detailAuthorButton.Visibility = Visibility.Collapsed;
+        if (_detailChildrenSection is not null) _detailChildrenSection.Visibility = Visibility.Collapsed;
+        if (_detailPrimaryActionBtn is not null) _detailPrimaryActionBtn.IsEnabled = false;
+        if (_detailSecondaryLocalBtn is not null) _detailSecondaryLocalBtn.Visibility = Visibility.Collapsed;
+        _detailStatsHost?.Children.Clear();
+        _detailTagButtons.Clear();
+        _detailTagsHost?.Children.Clear();
+    }
+
+    private static Grid TwoColumns() => new()
+    {
+        ColumnSpacing = 6, RowSpacing = 6,
+        ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition() }
+    };
+
+    private static void AddCell(Grid grid, FrameworkElement child)
+    {
+        int index = grid.Children.Count;
+        if (index % 2 == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(child, index / 2);
+        Grid.SetColumn(child, index % 2);
+        grid.Children.Add(child);
+    }
+
     private void AddStatRow(string label, string value)
     {
         if (_detailStatsHost is null) return;
-        var grid = new Grid { ColumnSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.Children.Add(new TextBlock { Text = label, FontSize = 11.5, Foreground = _textSecondaryBrush });
-        var valBlock = new TextBlock { Text = value, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = _textPrimaryBrush };
-        Grid.SetColumn(valBlock, 1);
-        grid.Children.Add(valBlock);
-        _detailStatsHost.Children.Add(grid);
+        AddCell(_detailStatsHost, new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Background = _panelSubtleBrush, BorderBrush = _borderHairlineBrush,
+            BorderThickness = new Thickness(1), Padding = new Thickness(9, 6, 9, 7),
+            Child = new StackPanel
+            {
+                Spacing = 2,
+                Children =
+                {
+                    new TextBlock { Text = label, FontSize = 11, Foreground = _textSecondaryBrush },
+                    new TextBlock
+                    {
+                        Text = string.IsNullOrEmpty(value) ? "—" : value, FontSize = 12, FontWeight = FontWeights.SemiBold,
+                        TextWrapping = TextWrapping.Wrap, Foreground = _textPrimaryBrush
+                    }
+                }
+            }
+        });
     }
 
     private void OnDetailPrimaryAction()
@@ -563,52 +613,7 @@ public sealed partial class WorkshopBrowserWindow
             return;
         }
         EnqueueItems([bi], startImmediately: true);
-        BindDetail(bi);
-    }
-
-    private async Task LoadDetailHeroAsync(ulong itemId, string? rawUrl, CancellationToken ct)
-    {
-        if (_isClosed || _detailHeroImage is null || _previewDownloader is null) return;
-        if (string.IsNullOrWhiteSpace(rawUrl))
-        {
-            ReleaseDetailHeroResources();
-            return;
-        }
-
-        var dl = await _previewDownloader.DownloadDetailPreviewAsync(rawUrl, ct);
-        if (dl.RejectedOversize)
-            _previewCache?.RecordOversizeRejection();
-        if (dl.Bytes is null || dl.Bytes.Length == 0 || _isClosed || ct.IsCancellationRequested) return;
-
-        try
-        {
-            using var ms = new MemoryStream(dl.Bytes, writable: false);
-            using var ras = ms.AsRandomAccessStream();
-            var bmp = new BitmapImage
-            {
-                DecodePixelWidth = 680,
-                DecodePixelType = DecodePixelType.Physical,
-                AutoPlay = false
-            };
-            await bmp.SetSourceAsync(ras);
-            if (_isClosed || ct.IsCancellationRequested) return;
-
-            long accounted = dl.Bytes.Length + (680L * 382L * 4L);
-            var heroEntry = new BoundedPreviewEntry(null)
-            {
-                Bitmap = bmp,
-                IsAnimatedGif = false,
-                AccountedBytes = accounted
-            };
-            ReleaseDetailHeroResources();
-            _detailHeroItemId = itemId;
-            _detailHeroImage.Source = bmp;
-            _previewCache?.SetDetailHero(itemId, heroEntry, accounted);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            System.Diagnostics.Debug.WriteLine($"Workshop detail hero skipped: {ex.GetType().Name}");
-        }
+        UpdateDetailActions(bi);
     }
 
     private void CancelDetailLoad()
@@ -620,6 +625,17 @@ public sealed partial class WorkshopBrowserWindow
     }
 
     private void ReleaseDetailHeroResources()
+    {
+        _heroUrl = null;
+        _mediaCts?.Cancel();
+        _mediaCts?.Dispose();
+        _mediaCts = null;
+        _detailExtraPreviewsHost?.Children.Clear();
+        if (_detailFrost is not null) _detailFrost.Visibility = Visibility.Collapsed;
+        ClearHeroBitmap();
+    }
+
+    private void ClearHeroBitmap()
     {
         if (_detailHeroImage is not null)
         {

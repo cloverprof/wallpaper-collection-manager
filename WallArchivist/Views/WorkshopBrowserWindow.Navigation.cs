@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using WallArchivist.Classification;
 using WallArchivist.Services;
 using Windows.System;
 
@@ -52,6 +55,7 @@ public sealed partial class WorkshopBrowserWindow
         if (string.IsNullOrWhiteSpace(raw))
         {
             PasteHintBanner.Visibility = Visibility.Collapsed;
+            UpdateBreadcrumbRowVisibility();
             return;
         }
 
@@ -59,6 +63,7 @@ public sealed partial class WorkshopBrowserWindow
         if (parsed.Ids.Length == 0)
         {
             PasteHintBanner.Visibility = Visibility.Collapsed;
+            UpdateBreadcrumbRowVisibility();
             return;
         }
 
@@ -86,6 +91,7 @@ public sealed partial class WorkshopBrowserWindow
             PasteHintActionButton.Content = UiText.Get("转到批量链接");
         }
         PasteHintBanner.Visibility = Visibility.Visible;
+        UpdateBreadcrumbRowVisibility();
     }
 
     private void PasteHintActionButton_Click(object sender, RoutedEventArgs e) =>
@@ -103,7 +109,7 @@ public sealed partial class WorkshopBrowserWindow
         {
             ulong targetId = _lastDetectedPasteId;
             if (_lastDetectedPasteIsCollection)
-                OpenCollectionView(targetId, UiText.Format($"合集 #{targetId}"));
+                OpenCollectionView(targetId, null);
             else
                 _ = OpenDetailByIdAsync(targetId);
             return true;
@@ -121,13 +127,6 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
-    private void PreviewMotionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_suppressUiEvents || _isClosed) return;
-        if (PreviewMotionCombo.SelectedItem is MotionOption option)
-            SetMotionMode(option.Mode);
-    }
-
     private void HideInstalledToggle_Click(object sender, RoutedEventArgs e)
     {
         _hideLocallyInstalled = HideInstalledToggle.IsChecked == true;
@@ -136,8 +135,20 @@ public sealed partial class WorkshopBrowserWindow
 
     private void PrivacyBlurToggle_Click(object sender, RoutedEventArgs e)
     {
-        _privacyBlurUnknown = PrivacyBlurToggle.IsChecked == true;
-        RefreshRealizedCardStates();
+        if (_isClosed) return;
+        _maskSensitive = PrivacyBlurToggle.IsChecked == true;
+        var affected = _rawPageItems.Where(i => i.Item.Rating != WallpaperContentRating.Everyone)
+            .Select(i => i.Id).ToHashSet();
+        if (_maskSensitive) DetachPreviewElements(affected);
+        foreach (var holder in _realizedCards)
+        {
+            if (!holder.Root.IsLoaded || holder.BoundItem is not { } item || !affected.Contains(item.Id)) continue;
+            ApplyCardStateVisuals(holder, item);
+            if (!_maskSensitive) StartCardPreview(holder, item);
+        }
+        if (_activeDetailItem is { } detail)
+            ShowDetailMedia(detail);
+        if (_maskSensitive) PurgePreviewEntries(affected);
     }
 
     private void ScheduleDebouncedSearch()
@@ -215,11 +226,18 @@ public sealed partial class WorkshopBrowserWindow
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         _searchCts = cts;
 
+        // History and presets can narrow the rating independently of the rail.
+        if (_activeDetailItem is { } open && !_ratingFilter.Allows(open.Item.Rating)) CloseDetailDrawer();
+        if (_rawPageItems.Any(i => !_ratingFilter.Allows(i.Item.Rating)))
+            SetRatingFilterImmediate(_ratingFilter);
+
         if (pushHistory)
             PushHistoryEntry(BuildBreadcrumbLabel(query), query);
 
         RenderBreadcrumbTrail();
+        RenderContextHeader(null);
         RenderActiveFilterChips();
+        foreach (var (tag, chip) in _detailTagButtons) PaintTag(chip, tag);
         SetSearchBusy(true);
         EmptyOpenBrowserButton.Visibility = Visibility.Collapsed;
 
@@ -276,13 +294,14 @@ public sealed partial class WorkshopBrowserWindow
             _currentPageData = page;
             _rawPageItems = page.Items.Where(i => _ratingFilter.Allows(i.Item.Rating)).ToList();
             RebuildVisibleItems();
-            UpdateStatusAndPagination(page);
+            if (query.Mode == WorkshopBrowseMode.CollectionChildren && _currentCollectionTitle is null)
+                _ = ResolveCollectionNameAsync(query.CollectionId, epoch, cts.Token);
 
             if (restoreScrollOffset > 0)
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!_isClosed) CardsScrollViewer.ChangeView(null, restoreScrollOffset, null, disableAnimation: true);
+                    if (!_isClosed && Root.IsLoaded && epoch == _requestEpoch) CardsScrollViewer.ChangeView(null, restoreScrollOffset, null, disableAnimation: true);
                 });
             }
             else
@@ -295,6 +314,7 @@ public sealed partial class WorkshopBrowserWindow
         {
             if (!_isClosed && epoch == _requestEpoch)
             {
+                _currentPageData = null;
                 _rawPageItems.Clear();
                 _visibleItems.Clear();
                 ShowEmptyState(
@@ -302,6 +322,7 @@ public sealed partial class WorkshopBrowserWindow
                     FormatFriendlyError(ex),
                     showBrowserFallback: true);
                 BackendBadgeText.Text = UiText.Get("离线 / 异常");
+                BackendBadgeBorder.Visibility = Visibility.Visible;
                 ResultSummaryText.Text = "";
             }
         }
@@ -318,11 +339,21 @@ public sealed partial class WorkshopBrowserWindow
         {
             var current = _history[_historyIndex];
             _history[_historyIndex] = current with { ScrollOffset = CardsScrollViewer.VerticalOffset };
+            bool sameContext = current.Mode == query.Mode
+                && current.Query.AuthorSteamId == query.AuthorSteamId
+                && current.Query.CollectionId == query.CollectionId
+                && string.Equals(current.Query.SearchText, query.SearchText, StringComparison.Ordinal);
+            if (sameContext)
+            {
+                _history[_historyIndex] = new BreadcrumbEntry(query.Mode, label, query, 0, ContextName);
+                UpdateNavButtons();
+                return;
+            }
         }
         if (_historyIndex < _history.Count - 1)
             _history.RemoveRange(_historyIndex + 1, _history.Count - _historyIndex - 1);
 
-        _history.Add(new BreadcrumbEntry(query.Mode, label, query, 0));
+        _history.Add(new BreadcrumbEntry(query.Mode, label, query, 0, ContextName));
         if (_history.Count > 24)
             _history.RemoveAt(0);
         _historyIndex = _history.Count - 1;
@@ -340,6 +371,8 @@ public sealed partial class WorkshopBrowserWindow
         _historyIndex = next;
         var entry = _history[next];
         ApplyQueryStateToUi(entry.Query, preserveStricterRating: true);
+        _currentAuthorName = entry.Mode == WorkshopBrowseMode.AuthorPublished ? entry.ContextName : null;
+        _currentCollectionTitle = entry.Mode == WorkshopBrowseMode.CollectionChildren ? entry.ContextName : null;
         UpdateNavButtons();
         _ = ExecuteBrowseAsync(BuildCurrentQuery(entry.Query.NormalizedPage), pushHistory: false, entry.ScrollOffset);
     }
@@ -350,65 +383,174 @@ public sealed partial class WorkshopBrowserWindow
         NavForwardButton.IsEnabled = _historyIndex >= 0 && _historyIndex < _history.Count - 1;
     }
 
+    private static readonly Regex UnsafeMetadata = new(
+        @"[\\\p{Cc}\p{Cf}]|(?:^|\s)(?:/|[a-z]:)|://|[0-9]{16,}|[a-z0-9_-]{32,}|(?:token|key|secret|password)\s*[:=]",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+
+    private static string? DisplayName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw.Length > 256 || UnsafeMetadata.IsMatch(raw)) return null;
+        return raw.Trim();
+    }
+
+    private string? FriendlyAuthor(WorkshopBrowseItem item)
+    {
+        if (DisplayName(item.CreatorName) is { } direct) return direct;
+        if (item.OwnerSteamId == 0) return null;
+        if (DisplayName(_options.GetCachedAuthorName?.Invoke(item.OwnerSteamId)) is { } vmCached) return vmCached;
+        if (SteamWorkshopCatalog.TryGetCachedAuthorName(item.OwnerSteamId, out string? catCached)
+            && DisplayName(catCached) is { } cleanCat)
+            return cleanCat;
+        return null;
+    }
+
+    private string? ContextName => _currentMode switch
+    {
+        WorkshopBrowseMode.AuthorPublished => DisplayName(_currentAuthorName) ?? DisplayName(_options.GetCachedAuthorName?.Invoke(_currentAuthorSteamId)),
+        WorkshopBrowseMode.CollectionChildren => DisplayName(_currentCollectionTitle),
+        _ => null
+    };
+
     private string BuildBreadcrumbLabel(WorkshopSearchQuery query) => query.Mode switch
     {
-        WorkshopBrowseMode.AuthorPublished => !string.IsNullOrWhiteSpace(_currentAuthorName)
-            ? UiText.Format($"作者：{_currentAuthorName}")
-            : UiText.Format($"作者 {query.AuthorSteamId}"),
-        WorkshopBrowseMode.CollectionChildren => !string.IsNullOrWhiteSpace(_currentCollectionTitle)
-            ? UiText.Format($"合集：{_currentCollectionTitle}")
-            : UiText.Format($"合集 {query.CollectionId}"),
+        WorkshopBrowseMode.AuthorPublished => ContextName is { } author
+            ? UiText.Format($"作者：{author}") : UiText.Get("作者主页"),
+        WorkshopBrowseMode.CollectionChildren => ContextName is { } title
+            ? UiText.Format($"合集：{title}") : UiText.Get("合集"),
         WorkshopBrowseMode.Collections => UiText.Get("合集浏览"),
-        _ => string.IsNullOrWhiteSpace(query.SearchText)
-            ? UiText.Get("工坊探索")
-            : query.SearchText
+        _ => DisplayName(query.SearchText) ?? UiText.Get("工坊探索")
     };
+
+    private void RenderContextHeader(WorkshopBrowsePage? page)
+    {
+        bool author = _currentMode == WorkshopBrowseMode.AuthorPublished;
+        if (!author && _currentMode != WorkshopBrowseMode.CollectionChildren)
+        {
+            ContextHeader.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (author && page is not null && ContextName is null)
+            _currentAuthorName = DisplayName(page.Items.FirstOrDefault(i => i.OwnerSteamId == _currentAuthorSteamId)?.CreatorName);
+
+        string kind = author ? UiText.Get("作者主页") : UiText.Get("合集");
+        string? name = ContextName;
+        ContextIcon.Glyph = author ? "\uE77B" : "\uE8B7";
+        ContextTitle.Text = name ?? kind;
+        ContextCaption.Text = page is null ? UiText.Get("创意工坊浏览")
+            : (name is null ? "" : kind + "   ·   ") + UiText.Format($"共 {page.TotalMatching:N0} 项");
+        ContextBack.IsEnabled = NavBackButton.IsEnabled;
+        if (ContextHeader.Visibility != Visibility.Visible) SlideIn(ContextHeader, 0, -5);
+        ContextHeader.Visibility = Visibility.Visible;
+
+        if (name is not null && _historyIndex >= 0 && _history[_historyIndex] is { } entry
+            && entry.Mode == _currentMode && entry.Query.CollectionId == _currentCollectionId
+            && entry.Query.AuthorSteamId == _currentAuthorSteamId && entry.ContextName != name)
+        {
+            _history[_historyIndex] = entry with { ContextName = name, Label = BuildBreadcrumbLabel(entry.Query) };
+            RenderBreadcrumbTrail();
+        }
+    }
+
+    private async Task ResolveCollectionNameAsync(ulong id, int epoch, CancellationToken token)
+    {
+        try
+        {
+            var parent = await _options.Gateway.GetItemDetailAsync(id, false, false, false, token);
+            if (_isClosed || !Root.IsLoaded || token.IsCancellationRequested || epoch != _requestEpoch
+                || _currentCollectionId != id || parent?.Id != id) return;
+            _currentCollectionTitle = DisplayName(parent.Title);
+            RenderContextHeader(_currentPageData);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Optional metadata. The child page remains usable with a generic heading.
+        }
+    }
+
+    private void UpdateBreadcrumbRowVisibility()
+    {
+        bool showTrail = _currentMode is WorkshopBrowseMode.AuthorPublished or WorkshopBrowseMode.CollectionChildren;
+        BreadcrumbTrailHost.Visibility = showTrail ? Visibility.Visible : Visibility.Collapsed;
+        BreadcrumbRow.Visibility = showTrail || PasteHintBanner.Visibility == Visibility.Visible
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
 
     private void RenderBreadcrumbTrail()
     {
         BreadcrumbTrailHost.Children.Clear();
-        int start = Math.Max(0, _historyIndex - 3);
-        int end = Math.Max(0, _historyIndex);
-        for (int i = start; i <= end && i < _history.Count; i++)
+        bool showTrail = _currentMode is WorkshopBrowseMode.AuthorPublished or WorkshopBrowseMode.CollectionChildren;
+        if (!showTrail)
         {
-            if (i > start)
-            {
-                BreadcrumbTrailHost.Children.Add(new TextBlock
-                {
-                    Text = "›",
-                    FontSize = 12,
-                    Foreground = _textSecondaryBrush,
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-            }
-            int idx = i;
-            bool isCurrent = i == _historyIndex;
-            var btn = new Button
-            {
-                Content = _history[i].Label,
-                Height = 22,
-                Padding = new Thickness(7, 0, 7, 0),
-                CornerRadius = new CornerRadius(5),
-                FontSize = 11.5,
-                Background = isCurrent ? _tabActiveBgBrush : _transparentBrush,
-                Foreground = isCurrent ? _textPrimaryBrush : _textSecondaryBrush,
-                BorderThickness = new Thickness(0)
-            };
-            btn.Click += (_, _) =>
-            {
-                int delta = idx - _historyIndex;
-                if (delta != 0) NavigateHistory(delta);
-            };
-            BreadcrumbTrailHost.Children.Add(btn);
+            UpdateBreadcrumbRowVisibility();
+            return;
         }
+
+        // Always render exactly one root crumb followed by the active author/collection crumb (never duplicate roots).
+        var rootBtn = new Button
+        {
+            Content = new TextBlock { Text = UiText.Get("工坊探索"), MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis },
+            Height = 22,
+            Padding = new Thickness(7, 0, 7, 0),
+            CornerRadius = new CornerRadius(5),
+            FontSize = 11.5,
+            Background = _transparentBrush,
+            Foreground = _textSecondaryBrush,
+            BorderThickness = new Thickness(0)
+        };
+        rootBtn.Click += (_, _) =>
+        {
+            for (int i = _historyIndex - 1; i >= 0; i--)
+            {
+                if (_history[i].Mode is WorkshopBrowseMode.Items or WorkshopBrowseMode.Collections)
+                {
+                    NavigateHistory(i - _historyIndex);
+                    return;
+                }
+            }
+            _currentMode = WorkshopBrowseMode.Items;
+            _currentAuthorSteamId = 0;
+            _currentAuthorName = null;
+            _currentCollectionId = 0;
+            _currentCollectionTitle = null;
+            _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
+        };
+        BreadcrumbTrailHost.Children.Add(rootBtn);
+        BreadcrumbTrailHost.Children.Add(new TextBlock
+        {
+            Text = "›",
+            FontSize = 12,
+            Foreground = _textSecondaryBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var childLabel = BuildBreadcrumbLabel(BuildCurrentQuery(page: 1));
+        BreadcrumbTrailHost.Children.Add(new Border
+        {
+            Height = 22,
+            Padding = new Thickness(7, 0, 7, 0),
+            CornerRadius = new CornerRadius(5),
+            Background = _tabActiveBgBrush,
+            Child = new TextBlock
+            {
+                Text = childLabel,
+                MaxWidth = 220,
+                FontSize = 11.5,
+                Foreground = _textPrimaryBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        });
+        UpdateBreadcrumbRowVisibility();
     }
 
     internal void OpenAuthorView(ulong authorSteamId, string? authorName)
     {
         if (authorSteamId == 0) return;
+        if (_detailDrawerOpen) CloseDetailDrawer();
         _currentMode = WorkshopBrowseMode.AuthorPublished;
         _currentAuthorSteamId = authorSteamId;
-        _currentAuthorName = string.IsNullOrWhiteSpace(authorName) ? _options.GetCachedAuthorName?.Invoke(authorSteamId) : authorName;
+        _currentAuthorName = DisplayName(authorName) ?? DisplayName(_options.GetCachedAuthorName?.Invoke(authorSteamId));
         _currentCollectionId = 0;
         _currentCollectionTitle = null;
         SwitchTab(WorkshopBrowserTab.Explore);
@@ -418,9 +560,10 @@ public sealed partial class WorkshopBrowserWindow
     internal void OpenCollectionView(ulong collectionId, string? collectionTitle)
     {
         if (collectionId == 0) return;
+        if (_detailDrawerOpen) CloseDetailDrawer();
         _currentMode = WorkshopBrowseMode.CollectionChildren;
         _currentCollectionId = collectionId;
-        _currentCollectionTitle = collectionTitle;
+        _currentCollectionTitle = DisplayName(collectionTitle);
         _currentAuthorSteamId = 0;
         _currentAuthorName = null;
         SwitchTab(WorkshopBrowserTab.Explore);
@@ -430,6 +573,9 @@ public sealed partial class WorkshopBrowserWindow
     private void SetSearchBusy(bool busy)
     {
         _isSearching = busy;
+        if (busy) EmptyStatePanel.Visibility = Visibility.Collapsed;
+        SearchProgress.IsIndeterminate = busy;
+        SearchProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         SearchBusyRing.IsActive = busy;
         SearchBusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
     }
