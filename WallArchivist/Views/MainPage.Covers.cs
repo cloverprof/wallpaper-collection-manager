@@ -30,7 +30,7 @@ public sealed partial class MainPage
         _coverStaggerTimers.Clear();
     }
 
-    private static void PrepareCard(ListViewBase sender, ContainerContentChangingEventArgs args)
+    private void PrepareCard(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
         var tile = args.ItemContainer;
         if (tile is null) return;
@@ -44,6 +44,9 @@ public sealed partial class MainPage
             ToolTipService.SetToolTip(tile, null);
             return;
         }
+
+        if (tile.ContentTemplateRoot is WallpaperItem boundCard)
+            boundCard.SetGalleryHasFolders(_galleryHasFolders);
 
         string tip = entry.Name;
         if (entry.Folder is { } folder) tip += "\n" + folder.CountLabel;

@@ -68,6 +68,7 @@ namespace WallArchivist.Views
         private bool _shutdownStarted;
         private bool _weIconLoadStarted;
         private bool _restoringBatchSelection;
+        private bool _galleryHasFolders;
         private Grid? _batchToolbar;
         private TextBlock? _batchSelectionCount;
         private Action? _emptyRecoveryAction;
@@ -371,7 +372,8 @@ namespace WallArchivist.Views
                 WallpaperList.Padding.Right,
                 GalleryScrollbarWidth,
                 prefs,
-                scale);
+                scale,
+                hasFolders: _galleryHasFolders);
             double cacheLength = prefs.LowMemory ? .25 : .75;
             if (panel.CacheLength != cacheLength) panel.CacheLength = cacheLength;
             if (panel.ItemWidth != metrics.ItemWidth) panel.ItemWidth = metrics.ItemWidth;
@@ -420,8 +422,15 @@ namespace WallArchivist.Views
             RandomDeckButton.IsEnabled = !ViewModel.IsLoading && wallpapers.Count > 0;
             GalleryNamingButton.IsEnabled = !sceneryOnly && !ViewModel.IsLoading && ViewModel.LibraryCount > 0;
             entries = SortGalleryEntries(entries);
+            bool hasFolders = directory is { FolderCount: > 0 };
+            bool galleryHasFoldersChanged = _galleryHasFolders != hasFolders;
+            _galleryHasFolders = hasFolders;
+            if (galleryHasFoldersChanged)
+                RecalculateGalleryColumns(WallpaperList.ActualWidth, refreshOnDecodeChange: false);
             var selected = _isBatchMode ? WallpaperList.SelectedItems.OfType<WallpaperGalleryEntry>().ToArray() : [];
             WallpaperList.ItemsSource = entries;
+            if (galleryHasFoldersChanged && ThemeService.Active.Current.CardInfoLayout == CardInfoLayout.Footer)
+                SyncRealizedFolderFooterState(hasFolders);
             if (selected.Length > 0)
             {
                 _restoringBatchSelection = true;
@@ -1160,6 +1169,16 @@ namespace WallArchivist.Views
                 _scene.SetSuspended(false);
                 ApplyThemeResources();
                 RefreshRealizedCards();
+            }
+        }
+
+        private void SyncRealizedFolderFooterState(bool hasFolders)
+        {
+            if (WallpaperList.ItemsPanelRoot is not { } panel) return;
+            foreach (var child in panel.Children)
+            {
+                if (child is GridViewItem { ContentTemplateRoot: WallpaperItem item })
+                    item.SetGalleryHasFolders(hasFolders);
             }
         }
 
