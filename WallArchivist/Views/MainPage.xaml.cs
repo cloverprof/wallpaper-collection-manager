@@ -3,8 +3,10 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Microsoft.UI.Windowing;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading.Tasks;
 using WallArchivist.Classification;
 using WallArchivist.Services;
@@ -64,6 +66,7 @@ namespace WallArchivist.Views
         private bool _isClosing;
         private bool _isUnloaded;
         private bool _shutdownStarted;
+        private bool _weIconLoadStarted;
         private bool _restoringBatchSelection;
         private Grid? _batchToolbar;
         private TextBlock? _batchSelectionCount;
@@ -151,6 +154,8 @@ namespace WallArchivist.Views
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
             _wallpaperSetsView?.ClearResourcesForShutdown();
             try { BrandMark.Source = null; }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
+            try { OpenWallpaperEngineIcon.Source = null; }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
             _scene.SetSuspended(true);
             _railArt?.Release();
@@ -244,6 +249,7 @@ namespace WallArchivist.Views
             {
                 ApplyThemeResources();
                 StartFollowingWallpaper();
+                _ = LoadWallpaperEngineIconAsync();
 
                 await ViewModel.LoadWallpapersAsync();
                 if (!CanTouchUi || !IsLoaded) return;
@@ -1288,6 +1294,54 @@ namespace WallArchivist.Views
                     _ = StopSpeechRecognition(false); // 不销毁对象，让识别结果可以继续处理
                 }
             });
+        }
+
+        private async Task LoadWallpaperEngineIconAsync()
+        {
+            if (_weIconLoadStarted || !CanTouchUi) return;
+            _weIconLoadStarted = true;
+            try
+            {
+                var wallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
+                var icon = await Task.Run(() =>
+                {
+                    if (App.Current.IsExiting) return null;
+                    string? exePath = wallpaperService?.GetWallpaperEnginePath();
+                    return ExecutableIconExtractor.TryExtractWallpaperEngineIcon(exePath);
+                });
+                if (icon is null || !CanTouchUi || App.Current.IsExiting) return;
+
+                if (DispatcherQueue.HasThreadAccess)
+                    ApplyWallpaperEngineIcon(icon);
+                else
+                    DispatcherQueue.TryEnqueue(() => ApplyWallpaperEngineIcon(icon));
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"LoadWallpaperEngineIconAsync skipped: {ex.Message}");
+            }
+        }
+
+        private void ApplyWallpaperEngineIcon(ExecutableIconBitmap icon)
+        {
+            if (!CanTouchUi || !IsLoaded || App.Current.IsExiting) return;
+            try
+            {
+                var bitmap = new WriteableBitmap(icon.Width, icon.Height);
+                using (var stream = bitmap.PixelBuffer.AsStream())
+                    stream.Write(icon.BgraPremultipliedPixels, 0, icon.BgraPremultipliedPixels.Length);
+                bitmap.Invalidate();
+                OpenWallpaperEngineIcon.Source = bitmap;
+                OpenWallpaperEngineIcon.Visibility = Visibility.Visible;
+                OpenWallpaperEngineFallbackIcon.Visibility = Visibility.Collapsed;
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException or ArgumentException)
+            {
+                System.Diagnostics.Debug.WriteLine($"ApplyWallpaperEngineIcon fallback: {ex.Message}");
+                OpenWallpaperEngineIcon.Source = null;
+                OpenWallpaperEngineIcon.Visibility = Visibility.Collapsed;
+                OpenWallpaperEngineFallbackIcon.Visibility = Visibility.Visible;
+            }
         }
 
         private void OpenWallpaperEngineButton_Click(object sender, RoutedEventArgs e)

@@ -356,15 +356,19 @@
                         <StackPanel Grid.Row="2" Spacing="2" Margin="0,4,0,10">
                             <Border Height="1" Background="{StaticResource BorderBrush}" Margin="8,0,8,4" />
                             <Button x:Name="OpenWallpaperEngineButton" Style="{StaticResource RailToolButton}" Click="OpenWallpaperEngineButton_Click"
-                                    AutomationProperties.Name="{StaticResource Text_Engine}" ToolTipService.ToolTip="{StaticResource Text_Engine}">
+                                    AutomationProperties.Name="{StaticResource Text_OpenWallpaperEngine}" ToolTipService.ToolTip="{StaticResource Text_OpenWallpaperEngine}">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="16" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <FontIcon Glyph="&#xE7F4;" FontSize="16" />
-                                    <TextBlock Grid.Column="1" Margin="12,0,4,0" FontSize="13" Text="{StaticResource Text_OpenWe}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_Engine}" />
+                                    <FontIcon x:Name="OpenWallpaperEngineFallbackIcon" Glyph="&#xE7F4;" FontSize="16" />
+                                    <Image x:Name="OpenWallpaperEngineIcon" Width="16" Height="16" Stretch="Uniform"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="Collapsed" IsHitTestVisible="False"
+                                           AutomationProperties.AccessibilityView="Raw" />
+                                    <TextBlock Grid.Column="1" Margin="12,0,4,0" FontSize="13" Text="{StaticResource Text_OpenWe}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_OpenWallpaperEngine}" />
                                     <FontIcon x:Name="OpenWallpaperEngineTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Glyph="&#xE8A7;" FontSize="11" AutomationProperties.AccessibilityView="Raw" />
                                 </Grid>
                             </Button>
