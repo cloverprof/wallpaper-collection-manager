@@ -39,7 +39,6 @@ namespace WallArchivist.Views
         private bool _isStopping = false; // 防止重复停止导致的崩溃
         private const int SilenceTimeoutSeconds = 3; // 3秒无话自动停止
 
-        private const double PreferredGallerySlotWidth = 208;
         private const double GalleryScrollbarWidth = 12;
         private const double MouseScrollThreshold = 6;
 
@@ -160,6 +159,7 @@ namespace WallArchivist.Views
             InitializeBrowsingKeys();
             InitializeAgeRatingFilters();
             InitializeHeaderCollapse();
+            ConfigureCardViewFlyout();
 
             _wallpaperList.Loaded += (_, _) =>
             {
@@ -279,22 +279,31 @@ namespace WallArchivist.Views
             RecalculateGalleryColumns(e.NewSize.Width);
         }
 
-        private void RecalculateGalleryColumns(double width)
+        private void RecalculateGalleryColumns(double width, bool refreshOnDecodeChange = true)
         {
             if (WallpaperList.ItemsPanelRoot is not ItemsWrapGrid panel || width <= 0) return;
             _wallpaperScrollViewer ??= FindScrollViewer(WallpaperList);
             AttachWallpaperScrollViewer(_wallpaperScrollViewer);
             AttachSessionScrollViewer(_wallpaperScrollViewer);
-            double available = width - WallpaperList.Padding.Left - WallpaperList.Padding.Right - GalleryScrollbarWidth;
-            if (available <= 0) return;
-            bool compact = width < 465;
-            int columns = compact && available >= 220 ? 2 : Math.Max(1, (int)Math.Round(available / PreferredGallerySlotWidth));
-            double cacheLength = ThemeService.Active.Current.LowMemory ? .25 : .75;
-            double itemWidth = Math.Floor(available / columns);
-            double itemHeight = Math.Floor(itemWidth * .64) + (compact ? 49 : 57);
+            var prefs = ThemeService.Active.Current;
+            double scale = XamlRoot?.RasterizationScale ?? 1.0;
+            var metrics = CardLayoutSpec.ComputeGridMetrics(
+                width,
+                WallpaperList.Padding.Left,
+                WallpaperList.Padding.Right,
+                GalleryScrollbarWidth,
+                prefs,
+                scale);
+            double cacheLength = prefs.LowMemory ? .25 : .75;
             if (panel.CacheLength != cacheLength) panel.CacheLength = cacheLength;
-            if (panel.ItemWidth != itemWidth) panel.ItemWidth = itemWidth;
-            if (panel.ItemHeight != itemHeight) panel.ItemHeight = itemHeight;
+            if (panel.ItemWidth != metrics.ItemWidth) panel.ItemWidth = metrics.ItemWidth;
+            if (panel.ItemHeight != metrics.ItemHeight) panel.ItemHeight = metrics.ItemHeight;
+            if (App.Current.Services.GetService(typeof(IImageCacheService)) is IImageCacheService cache
+                && cache.SetCardDecodeTarget(metrics.DecodeHeight, prefs.CardAspectRatio)
+                && refreshOnDecodeChange)
+            {
+                RefreshRealizedCards();
+            }
         }
 
         private void AllButton_Click(object sender, RoutedEventArgs e)

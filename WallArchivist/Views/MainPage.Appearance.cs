@@ -335,7 +335,7 @@ public sealed partial class MainPage
         private readonly Dictionary<string, Button> _swatches = [];
         private readonly List<SceneBackdrop> _swatchPreviews = [];
         private readonly Border _accent = new(), _background = new();
-        private readonly ToggleSwitch _limited = new(), _rotate = new(), _fill = new(), _compact = new();
+        private readonly ToggleSwitch _limited = new(), _rotate = new(), _compact = new();
         private readonly ToggleSwitch _mature = new(), _unknown = new(), _showRail = new(), _smartFaceFraming = new();
         private readonly ComboBox _mode = new(), _interval = new(), _cacheLimit = new();
         private readonly Slider _ink = new() { Minimum = 0, Maximum = 100, StepFrequency = 5 };
@@ -434,7 +434,8 @@ public sealed partial class MainPage
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = ThemeService.Brush("TextSecondaryBrush")
             });
             _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
-            AddSwitch(_fill, UiText.Get("缩略图铺满卡片"), value => Current with { FillPreviews = value });
+            BuildCardCustomization();
+            _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
             AddSwitch(_showRail, UiText.Get("显示左栏配图"), value => Current with { RailVisible = value });
             AddSwitch(_compact, UiText.Get("紧凑页眉"), value => Current with { CompactHeader = value });
             AddSwitch(_smartFaceFraming, UiText.Get("人脸自动取景（横幅与左栏）"), value => Current with { SmartFaceFraming = value });
@@ -533,7 +534,7 @@ public sealed partial class MainPage
                 _mature.IsOn = Current.RotateMature;
                 _unknown.IsOn = Current.RotateUnknown;
                 _unknown.IsEnabled = _mature.IsEnabled = _interval.IsEnabled = Current.CanRotate && themes.Animations;
-                _fill.IsOn = Current.FillPreviews;
+                SyncCardCustomization();
                 _showRail.IsOn = Current.RailVisible;
                 _showRail.IsEnabled = themes.ShowScene;
                 _compact.IsOn = Current.CompactHeader;

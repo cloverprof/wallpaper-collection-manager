@@ -104,6 +104,13 @@ internal sealed record AppearanceSettings
     public int Texture { get; init; } = 70;
     public bool CompactHeader { get; init; }
     public bool FillPreviews { get; init; } = true;
+    public CardAspectRatio CardAspectRatio { get; init; } = CardAspectRatio.Square;
+    public CardInfoLayout CardInfoLayout { get; init; } = CardInfoLayout.Overlay;
+    public CardDensity CardDensity { get; init; } = CardDensity.Standard;
+    public int CardTitleLines { get; init; } = 2;
+    public bool CardShowTypeBadge { get; init; } = true;
+    public bool CardShowSizeBadge { get; init; } = true;
+    public bool CardShowRatingBadge { get; init; } = true;
     public bool UiSoundsEnabled { get; init; }
     public string UiSoundPack { get; init; } = UiSoundPackIds.SoftGlass;
     public double UiSoundVolume { get; init; } = 0.55;
@@ -153,6 +160,10 @@ internal sealed record AppearanceSettings
         Frost = Math.Clamp(Frost, 0, 100), Refraction = Math.Clamp(Refraction, 0, 100),
         Shade = Math.Clamp(Shade, 0, 80), Pattern = Math.Clamp(Pattern, 0, 3),
         Mode = Enum.IsDefined(Mode) ? Mode : ThemePreference.FollowSystem,
+        CardAspectRatio = Enum.IsDefined(CardAspectRatio) ? CardAspectRatio : CardAspectRatio.Square,
+        CardInfoLayout = Enum.IsDefined(CardInfoLayout) ? CardInfoLayout : CardInfoLayout.Overlay,
+        CardDensity = Enum.IsDefined(CardDensity) ? CardDensity : CardDensity.Standard,
+        CardTitleLines = CardLayoutSpec.ResolveTitleMaxLines(CardTitleLines),
         Texture = Math.Clamp(Texture, 0, 100), Accent = Hex(Accent), Background = Hex(Background), IntervalSeconds = Math.Clamp(IntervalSeconds, 5, 120),
         ThemeCacheLimitMb = ThemeCacheLimitMb <= 0 ? 0 : Math.Clamp(ThemeCacheLimitMb, 50, 4096),
         UiSoundPack = UiSoundPackIds.Normalize(UiSoundPack),

@@ -601,6 +601,19 @@
                                         ToolTipService.ToolTip="{StaticResource Text_RandomPickDeckTip}">
                                     <FontIcon Glyph="&#xE8A9;" FontSize="15" />
                                 </Button>
+                                <DropDownButton x:Name="CardViewButton" Height="34" Padding="8,0" CornerRadius="8"
+                                                AutomationProperties.Name="{StaticResource Text_CardView}"
+                                                ToolTipService.ToolTip="{StaticResource Text_CustomizeCardRatioLayoutAndBadges}">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <FontIcon Glyph="&#xE80A;" FontSize="15" />
+                                        <TextBlock x:Name="CardViewLabel" Text="{StaticResource Text_CardView}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <DropDownButton.Flyout>
+                                        <Flyout x:Name="CardViewFlyout" Placement="BottomEdgeAlignedRight">
+                                            <StackPanel x:Name="CardViewFlyoutHost" Width="256" Spacing="8" />
+                                        </Flyout>
+                                    </DropDownButton.Flyout>
+                                </DropDownButton>
                                 <Button x:Name="GallerySortButton" Height="34" Padding="8,0" CornerRadius="8"
                                         Click="GallerySortButton_Click" AutomationProperties.Name="{StaticResource Text_Sort}"
                                         ToolTipService.ToolTip="{StaticResource Text_SortByFolderSizeNameOrSteam}">
@@ -828,7 +841,7 @@
                                       AutomationProperties.Name="{StaticResource Text_WallpapersAndFolders}" ScrollViewer.VerticalScrollBarVisibility="Auto">
                                 <GridView.ItemsPanel>
                                     <ItemsPanelTemplate>
-                                        <ItemsWrapGrid Orientation="Horizontal" ItemWidth="212" ItemHeight="180" />
+                                        <ItemsWrapGrid Orientation="Horizontal" ItemWidth="216" ItemHeight="220" />
                                     </ItemsPanelTemplate>
                                 </GridView.ItemsPanel>
                                 <GridView.ItemContainerStyle>

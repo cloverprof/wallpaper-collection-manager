@@ -210,5 +210,125 @@ internal static class AppearanceChecks
             ArtworkAccent = "#5588ff"
         }.Normalize();
         check(withAccent.ArtworkAccent == "5588FF", "ArtworkAccent normalizes to uppercase 6-char hex");
+
+        RunCardLayoutAndPersistenceChecks(directory, check);
+    }
+
+    private static void RunCardLayoutAndPersistenceChecks(string directory, Action<bool, string> check)
+    {
+        // Backward compatibility: legacy appearance.json omitting card fields defaults to 1:1 full cover + Overlay + 2 lines.
+        File.WriteAllText(Path.Combine(directory, AppearanceSettings.FileName), """{"scene":"city"}""");
+        var legacy = AppearanceSettings.Read(directory);
+        check(legacy is
+        {
+            CardAspectRatio: CardAspectRatio.Square,
+            CardInfoLayout: CardInfoLayout.Overlay,
+            CardDensity: CardDensity.Standard,
+            CardTitleLines: 2,
+            CardShowTypeBadge: true,
+            CardShowSizeBadge: true,
+            CardShowRatingBadge: true,
+            FillPreviews: true
+        }, "Legacy appearance.json defaults to 1:1 Square cover, Overlay layout, Standard density, 2 title lines, and badges on");
+
+        // Fresh install defaults also use 1:1 Square full covers.
+        var fresh = AppearanceSettings.CreateFreshInstallDefault(glassModuleAvailable: false);
+        check(fresh is
+        {
+            CardAspectRatio: CardAspectRatio.Square,
+            CardInfoLayout: CardInfoLayout.Overlay,
+            CardDensity: CardDensity.Standard,
+            CardTitleLines: 2
+        }, "Fresh install defaults use 1:1 Square covers and 2-line Overlay layout");
+
+        // Full round-trip serialization of every card customization field.
+        var customCard = fresh with
+        {
+            CardAspectRatio = CardAspectRatio.FourThree,
+            CardInfoLayout = CardInfoLayout.Footer,
+            CardDensity = CardDensity.Large,
+            CardTitleLines = 1,
+            FillPreviews = false,
+            CardShowTypeBadge = false,
+            CardShowSizeBadge = true,
+            CardShowRatingBadge = false
+        };
+        customCard.Save(directory);
+        var loaded = AppearanceSettings.Read(directory);
+        check(loaded == customCard.Normalize(), "All custom card fields round-trip cleanly through appearance.json");
+
+        // Enum & title line validation / clamping.
+        var clamped = (customCard with
+        {
+            CardAspectRatio = (CardAspectRatio)99,
+            CardInfoLayout = (CardInfoLayout)88,
+            CardDensity = (CardDensity)77,
+            CardTitleLines = 5
+        }).Normalize();
+        check(clamped is
+        {
+            CardAspectRatio: CardAspectRatio.Square,
+            CardInfoLayout: CardInfoLayout.Overlay,
+            CardDensity: CardDensity.Standard,
+            CardTitleLines: 2
+        }, "Invalid card enums fall back cleanly and CardTitleLines clamps to 1..2");
+
+        var oneLine = (customCard with { CardTitleLines = 0 }).Normalize();
+        check(oneLine.CardTitleLines == 1, "CardTitleLines lower bound clamps to 1");
+
+        // Pure layout math invariants: 1:1 artwork slot is truly square (ArtWidth == ArtHeight).
+        var squareMetrics = CardLayoutSpec.ComputeGridMetrics(
+            viewportWidth: 1200,
+            leftPadding: 14,
+            rightPadding: 8,
+            scrollbarWidth: 12,
+            fresh,
+            rasterizationScale: 1.25);
+        check(squareMetrics.Columns >= 4
+              && squareMetrics.ArtWidth == squareMetrics.ArtHeight
+              && squareMetrics.FooterHeight == 0
+              && Math.Abs(squareMetrics.ItemHeight - (squareMetrics.ArtHeight + CardLayoutSpec.TopPeekReserve + CardLayoutSpec.ItemGutter)) < 0.001,
+            $"1:1 Overlay grid metrics preserve exact square art box (cols={squareMetrics.Columns}, art={squareMetrics.ArtWidth}x{squareMetrics.ArtHeight})");
+
+        var footer2Metrics = CardLayoutSpec.ComputeGridMetrics(
+            1200, 14, 8, 12,
+            fresh with { CardInfoLayout = CardInfoLayout.Footer, CardTitleLines = 2 },
+            rasterizationScale: 1.0);
+        var footer1Metrics = CardLayoutSpec.ComputeGridMetrics(
+            1200, 14, 8, 12,
+            fresh with { CardInfoLayout = CardInfoLayout.Footer, CardTitleLines = 1 },
+            rasterizationScale: 1.0);
+        check(footer2Metrics.FooterHeight > footer1Metrics.FooterHeight && footer1Metrics.FooterHeight >= 46,
+            "Footer layout reserves taller metadata bar for 2-line titles than 1-line titles");
+
+        var wideMetrics = CardLayoutSpec.ComputeGridMetrics(
+            1200, 14, 8, 12,
+            fresh with { CardAspectRatio = CardAspectRatio.Widescreen },
+            rasterizationScale: 1.0);
+        check(wideMetrics.ArtHeight < squareMetrics.ArtHeight
+              && Math.Abs(wideMetrics.ArtHeight - Math.Floor(wideMetrics.ArtWidth * (9.0 / 16.0))) < 0.001,
+            "Widescreen 16:9 option produces true 16:9 art ratio");
+
+        var lowMemMetrics = CardLayoutSpec.ComputeGridMetrics(
+            1200, 14, 8, 12,
+            fresh with { CardDensity = CardDensity.Large, LowMemory = true },
+            rasterizationScale: 1.5);
+        check(lowMemMetrics.DecodeHeight <= CardLayoutSpec.LowMemoryDecodeCap
+              && CardLayoutSpec.EstimateStaticBytes(squareMetrics.DecodeHeight, CardAspectRatio.Square)
+                 < CardLayoutSpec.EstimateStaticBytes(squareMetrics.DecodeHeight, CardAspectRatio.Widescreen),
+            "Low memory caps decode target <= 160px and 1:1 memory estimate is smaller than 16:9");
+
+        check(CardLayoutSpec.ShowsFolderTopPeek(isFolder: true, CardInfoLayout.Overlay)
+              && CardLayoutSpec.ShowsFolderTopPeek(isFolder: true, CardInfoLayout.Minimal)
+              && !CardLayoutSpec.ShowsFolderTopPeek(isFolder: true, CardInfoLayout.Footer)
+              && !CardLayoutSpec.ShowsFolderTopPeek(isFolder: false, CardInfoLayout.Overlay),
+            "Folder top-peek indicator shows only for folders in Overlay/Minimal layouts");
+
+        check(!string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("scene"))
+              && !string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("video"))
+              && string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("unknown_type")),
+            "Wallpaper type labels resolve known WE types cleanly and skip unknown types");
+
+        File.Delete(Path.Combine(directory, AppearanceSettings.FileName));
     }
 }

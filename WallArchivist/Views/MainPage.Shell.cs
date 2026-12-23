@@ -17,7 +17,7 @@ public sealed partial class MainPage
     private (bool Active, bool Mature, bool Unknown) _rotationPolicy;
     private int _coverIndex;
     private string? _lastScene;
-    private bool _lastFill;
+    private CardStyleSignature? _lastCardStyle;
     private bool _readabilityHooked;
     private bool _railLoadedHooked;
     private bool _artworkWasSuppressed;
@@ -882,6 +882,7 @@ public sealed partial class MainPage
         BatchOperationsButton.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
         GalleryNamingButton.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
         if (!_isListening) SearchBox.PlaceholderText = SearchPlaceholder();
+        SetCompactCommand(CardViewButton, CardViewLabel, compact);
         SetCompactCommand(GallerySortButton, GallerySortLabel, compact);
         SetCompactCommand(BatchOperationsButton, BatchOperationsLabel, compact);
         ClassificationPanel.Margin = new Thickness(inset, 0, inset, 5);
@@ -1268,7 +1269,15 @@ public sealed partial class MainPage
         var policy = (prefs.CanRotate && themes.Animations, prefs.RotateMature, prefs.RotateUnknown);
         if (_rotationPolicy != policy && IsLoaded && WallpaperList.Items.Count > 0) UpdateUI();
         _rotationPolicy = policy;
-        if (resized || _lastScene != prefs.Scene || _lastFill != prefs.FillPreviews) RefreshRealizedCards();
+        var nextCardStyle = CardStyleSignature.From(prefs);
+        bool cardGeometryChanged = _lastCardStyle is not { } prevStyle
+            || prevStyle.AspectRatio != nextCardStyle.AspectRatio
+            || prevStyle.InfoLayout != nextCardStyle.InfoLayout
+            || prevStyle.Density != nextCardStyle.Density
+            || prevStyle.TitleLines != nextCardStyle.TitleLines;
+        bool cardStyleChanged = _lastCardStyle != nextCardStyle;
+        if (resized || cardGeometryChanged) RecalculateGalleryColumns(WallpaperList.ActualWidth, refreshOnDecodeChange: false);
+        if (resized || _lastScene != prefs.Scene || cardStyleChanged) RefreshRealizedCards();
         InvalidateFilterStrip();
         RefreshPinnedSavedViews(force: true);
         if (resized)
@@ -1282,7 +1291,7 @@ public sealed partial class MainPage
             }
         }
         _lastScene = prefs.Scene;
-        _lastFill = prefs.FillPreviews;
+        _lastCardStyle = nextCardStyle;
         UpdateToolbarLayout();
         RefreshRailScrollFadeBrush();
         UpdateRailScrollFade();

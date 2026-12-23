@@ -23,6 +23,8 @@ public sealed partial class MainPage
         if (tile is null) return;
         tile.PointerEntered -= EnterTile;
         tile.PointerExited -= ExitTile;
+        tile.GotFocus -= FocusTile;
+        tile.LostFocus -= UnfocusTile;
         if (args.InRecycleQueue || args.Item is not WallpaperGalleryEntry entry)
         {
             if (tile.ContentTemplateRoot is WallpaperItem recycled) recycled.ClearDisplayedImages();
@@ -46,6 +48,8 @@ public sealed partial class MainPage
             });
         tile.PointerEntered += EnterTile;
         tile.PointerExited += ExitTile;
+        tile.GotFocus += FocusTile;
+        tile.LostFocus += UnfocusTile;
         if (tile.ContentTemplateRoot is WallpaperItem card && ReferenceEquals(card.Entry, entry) && !card.HasDisplayedCover)
             card.RefreshPreview();
     }
@@ -58,6 +62,16 @@ public sealed partial class MainPage
     private static void ExitTile(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (sender is GridViewItem { ContentTemplateRoot: WallpaperItem card }) card.SetHovered(false);
+    }
+
+    private static void FocusTile(object sender, RoutedEventArgs e)
+    {
+        if (sender is GridViewItem { ContentTemplateRoot: WallpaperItem card }) card.SetFocused(true);
+    }
+
+    private static void UnfocusTile(object sender, RoutedEventArgs e)
+    {
+        if (sender is GridViewItem { ContentTemplateRoot: WallpaperItem card }) card.SetFocused(false);
     }
 
     private void WindowVisibilityChanged(AppWindow sender, AppWindowChangedEventArgs args)

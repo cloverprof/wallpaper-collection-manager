@@ -15,6 +15,7 @@ public interface IImageCacheService
     Task<WriteableBitmap?> GetGifFallbackAsync(BitmapImage firstFrame);
     bool SetPaused(bool paused);
     bool SetLowMemory(bool enabled);
+    bool SetCardDecodeTarget(int decodeHeight, CardAspectRatio aspectRatio);
     void ReleaseClearedResources();
 }
 
@@ -38,6 +39,8 @@ public sealed class ImageCacheService : IImageCacheService
     }
 
     private AppearanceSettings _limits = new();
+    private int? _cardDecodeHeight;
+    private CardAspectRatio _cardAspectRatio = CardAspectRatio.Square;
     private readonly Dictionary<string, Thumbnail> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Task<ImageSource?>> _inflightGifDecodes = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<string> _lruOrder = new();
@@ -48,12 +51,31 @@ public sealed class ImageCacheService : IImageCacheService
 
     public bool IsPaused => _paused;
 
+    private int EffectiveDecodeHeight => _limits.LowMemory
+        ? Math.Min(_cardDecodeHeight ?? _limits.DecodeHeight, CardLayoutSpec.LowMemoryDecodeCap)
+        : (_cardDecodeHeight ?? _limits.DecodeHeight);
+
     public bool SetLowMemory(bool enabled)
     {
         if (_limits.LowMemory == enabled) return false;
         _limits = _limits with { LowMemory = enabled };
+        _cardDecodeHeight = null;
         ClearCache();
         return true;
+    }
+
+    public bool SetCardDecodeTarget(int decodeHeight, CardAspectRatio aspectRatio)
+    {
+        int clamped = _limits.LowMemory
+            ? Math.Clamp(decodeHeight, CardLayoutSpec.LowMemoryDecodeCompact, CardLayoutSpec.LowMemoryDecodeCap)
+            : Math.Clamp(decodeHeight, CardLayoutSpec.MinDecodeNormal, CardLayoutSpec.MaxDecodeNormal);
+        bool heightChanged = _cardDecodeHeight != clamped;
+        bool aspectChanged = _cardAspectRatio != aspectRatio;
+        if (!heightChanged && !aspectChanged) return false;
+        _cardDecodeHeight = clamped;
+        _cardAspectRatio = aspectRatio;
+        if (heightChanged) ClearCache();
+        return heightChanged;
     }
 
     private void ClearCache()
@@ -81,11 +103,8 @@ public sealed class ImageCacheService : IImageCacheService
     private static bool IsGifPath(string path) =>
         Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase);
 
-    private long EstimatedStaticBytes()
-    {
-        long h = _limits.DecodeHeight;
-        return h * (h * 16 / 9) * 4;
-    }
+    private long EstimatedStaticBytes() =>
+        CardLayoutSpec.EstimateStaticBytes(EffectiveDecodeHeight, _cardAspectRatio);
 
     private void AddToCache(string fullPath, ImageSource source, long estimatedBytes)
     {
@@ -127,7 +146,7 @@ public sealed class ImageCacheService : IImageCacheService
             // WinUI derives the width from the original aspect ratio.
             var thumbnail = new BitmapImage
             {
-                DecodePixelHeight = _limits.DecodeHeight,
+                DecodePixelHeight = EffectiveDecodeHeight,
                 DecodePixelType = DecodePixelType.Physical,
                 CreateOptions = BitmapCreateOptions.IgnoreImageCache,
                 AutoPlay = false,
@@ -229,7 +248,7 @@ public sealed class ImageCacheService : IImageCacheService
                 return existing.Source;
             }
 
-            int height = _limits.DecodeHeight;
+            int height = EffectiveDecodeHeight;
             softwareBitmap = await Task.Run(() => ReadSingleGifSoftwareBitmapAsync(fullPath, height), cancellationToken);
             if (softwareBitmap is null || _paused || _previewGeneration != generation || cancellationToken.IsCancellationRequested)
                 return null;
