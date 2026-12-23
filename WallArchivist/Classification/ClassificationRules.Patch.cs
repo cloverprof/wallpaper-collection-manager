@@ -22,6 +22,9 @@ public sealed partial record ClassificationRules
 {
     private static readonly Regex ValidIdPattern = new(@"\A[a-z0-9][a-z0-9_-]{0,79}\z", RegexOptions.Compiled);
     private static readonly Regex CodeFencePattern = new(@"```(?:json|jsonc)?\s*(\{[\s\S]*?\})\s*```", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex TrailingNoiseSuffixPattern = new(
+        @"(?<=[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]{2,})\s*(?:4k|2k|8k|1080p|1440p|2160p|60fps|120fps|uhd|fhd|hdr|hd|live2d|l2d|ver\.?\s*\d*|v\d+|de|en|jp|cn|kr|tw)\z",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly HashSet<string> PoisonWorkAndCharacterAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         "4k", "2k", "8k", "1080p", "720p", "60fps", "120fps", "30fps", "hdr", "uhd", "hd",
@@ -109,7 +112,7 @@ public sealed partial record ClassificationRules
                     string patchCharName = (patchChar.Name ?? "").Trim();
                     if (string.IsNullOrEmpty(rawCharId) && string.IsNullOrEmpty(patchCharName)) continue;
 
-                    string resolvedCharId = ResolveCharacterTargetId(
+                    var (resolvedCharId, matchedByNoiseStrip) = ResolveCharacterTargetId(
                         rawCharId, patchCharName, patchChar.Aliases, resolvedWorkId, charIndexById, charIdByName, charIdByPrimaryName);
                     if (!string.IsNullOrEmpty(rawCharId)) charIdRemap[(resolvedWorkId, rawCharId.ToLowerInvariant())] = resolvedCharId;
                     if (!string.IsNullOrEmpty(patchCharName)) charIdRemap[(resolvedWorkId, patchCharName.ToLowerInvariant())] = resolvedCharId;
@@ -118,7 +121,8 @@ public sealed partial record ClassificationRules
                     {
                         var curChar = chars[ci];
                         var extraCharAliases = FilterSafeAliases(patchChar.Aliases, ref skippedGenericAliases);
-                        if (!string.IsNullOrEmpty(patchCharName)
+                        if (!matchedByNoiseStrip
+                            && !string.IsNullOrEmpty(patchCharName)
                             && !string.Equals(patchCharName, curChar.Name, StringComparison.OrdinalIgnoreCase)
                             && !IsPoisonAlias(patchCharName))
                             extraCharAliases.Add(patchCharName);
@@ -492,17 +496,26 @@ public sealed partial record ClassificationRules
         return NormalizeNewSlug(!string.IsNullOrEmpty(rawId) ? rawId : name, null);
     }
 
-    private static string ResolveCharacterTargetId(string rawId, string name, string[]? patchAliases, string workId,
+    private static (string CharId, bool MatchedByNoiseStrip) ResolveCharacterTargetId(string rawId, string name, string[]? patchAliases, string workId,
         Dictionary<string, int> byId, Dictionary<string, string?> byNormName, Dictionary<string, string?> byPrimaryName)
     {
         string stripped = StripWorkPrefix(rawId, workId);
-        if (stripped.Length > 0 && byId.ContainsKey(stripped)) return stripped;
+        if (stripped.Length > 0 && byId.ContainsKey(stripped)) return (stripped, false);
         string slug = TryNormalizeSlug(stripped, workId);
-        if (slug.Length > 0 && byId.ContainsKey(slug)) return slug;
+        if (slug.Length > 0 && byId.ContainsKey(slug)) return (slug, false);
         if (stripped.Length > 0 && byNormName.TryGetValue(TextKey.Normalize(stripped), out var fromRaw) && fromRaw is not null)
-            return fromRaw;
+            return (fromRaw, false);
         if (!string.IsNullOrEmpty(name) && byNormName.TryGetValue(TextKey.Normalize(name), out var fromName) && fromName is not null)
-            return fromName;
+            return (fromName, false);
+        // Collapse trailing format/region noise suffixes (e.g. "约克DE", "约克4K", "约克 Live2D")
+        // into an existing unambiguous CJK primary character name without polluting its aliases.
+        foreach (string candidate in new[] { name, stripped })
+        {
+            if (TryStripTrailingNoiseSuffix(candidate, out string cleaned)
+                && byPrimaryName.TryGetValue(TextKey.Normalize(cleaned), out var fromNoise)
+                && fromNoise is not null)
+                return (fromNoise, true);
+        }
         if (patchAliases is { Length: > 0 })
         {
             string? matchedByAlias = null;
@@ -523,9 +536,22 @@ public sealed partial record ClassificationRules
                 }
             }
             if (!ambiguous && matchedByAlias is not null)
-                return matchedByAlias;
+                return (matchedByAlias, false);
         }
-        return NormalizeNewSlug(stripped.Length > 0 ? stripped : name, workId);
+        return (NormalizeNewSlug(stripped.Length > 0 ? stripped : name, workId), false);
+    }
+
+    internal static bool TryStripTrailingNoiseSuffix(string? raw, out string cleaned)
+    {
+        cleaned = "";
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        string trimmed = raw.Trim();
+        var match = TrailingNoiseSuffixPattern.Match(trimmed);
+        if (!match.Success || match.Index < 2) return false;
+        string basePart = trimmed[..match.Index].TrimEnd(' ', '-', '_', '·', '・', '(', '（');
+        if (basePart.Length < 2) return false;
+        cleaned = basePart;
+        return true;
     }
 
     private static string ResolveSceneryTargetId(string rawId, string name,

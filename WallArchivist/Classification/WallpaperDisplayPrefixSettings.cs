@@ -91,6 +91,10 @@ internal sealed record WallpaperDisplayPrefixSettings
 
         var parts = new List<string>();
         var seenLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool redundantWorkTitle = SkipTitleMatches && IsRedundantWorkTitle(normalizedBase, tags);
+        bool hasWorkInContext = folderKinds?.Contains(FacetKind.Work) == true;
+        bool hasWorkInKinds = kinds.Contains(FacetKind.Work);
+        bool canCollapseRedundantWorkTitle = redundantWorkTitle && (hasWorkInContext || hasWorkInKinds);
         foreach (var kind in kinds)
         {
             if (folderKinds?.Contains(kind) == true) continue;
@@ -109,7 +113,11 @@ internal sealed record WallpaperDisplayPrefixSettings
                 if (normalizedFolderNames.Length > 0
                     && IsTagAlreadyInTitle(normalizedFolderNames, label, searchAliases: null, checkAliases: false))
                     continue;
-                if (SkipTitleMatches && IsTagAlreadyInTitle(normalizedBase, label, tag.SearchAliases, SkipAliasMatches))
+                // When collapsing a pure work-name title in RootSingle, keep the canonical Work label
+                // in the prefix so work context isn't lost once the raw boilerplate is stripped.
+                bool keepWorkForCollapsedTitle = canCollapseRedundantWorkTitle && kind == FacetKind.Work;
+                if (!keepWorkForCollapsedTitle && SkipTitleMatches
+                    && IsTagAlreadyInTitle(normalizedBase, label, tag.SearchAliases, SkipAliasMatches))
                     continue;
                 if (seenLabels.Add(label))
                     labels.Add(label);
@@ -126,6 +134,16 @@ internal sealed record WallpaperDisplayPrefixSettings
             ? Separator
             : (string.IsNullOrEmpty(Separator) ? " · " : Separator);
         string joined = string.Join(effectiveSeparator, parts);
+        if (canCollapseRedundantWorkTitle)
+        {
+            return Format switch
+            {
+                WallpaperPrefixFormat.FullwidthBrackets => $"【{joined}】",
+                WallpaperPrefixFormat.AsciiBrackets => $"[{joined}]",
+                _ => joined
+            };
+        }
+
         string trimmedBase = baseTitle.TrimStart();
 
         return Format switch
@@ -134,6 +152,102 @@ internal sealed record WallpaperDisplayPrefixSettings
             WallpaperPrefixFormat.AsciiBrackets => $"[{joined}] {trimmedBase}",
             _ => $"{joined}{Separator}{trimmedBase}"
         };
+    }
+
+    private static readonly HashSet<string> RedundantQualityTokens = new(StringComparer.Ordinal)
+    {
+        "4k", "2k", "8k", "1080p", "1440p", "2160p", "60fps", "120fps",
+        "hd", "uhd", "fhd", "hdr", "l2d", "live2d"
+    };
+
+    // Detect titles that consist solely of the wallpaper's own work name(s)/aliases plus optional
+    // resolution tokens (e.g. "碧蓝航线Azur Laneアズールレーン", "4k 交错战线DAIBLOS COREダイプロスコア").
+    internal static bool IsRedundantWorkTitle(string normalizedTitle, IReadOnlyList<ClassificationTag> tags)
+    {
+        if (string.IsNullOrWhiteSpace(normalizedTitle)) return false;
+
+        var workTerms = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tag in tags)
+        {
+            if (tag.Key.Kind != FacetKind.Work || tag.Key.Id.Length == 0) continue;
+            if (tag.Key.Id.StartsWith("topic-", StringComparison.OrdinalIgnoreCase)) continue;
+            AddWorkTerm(workTerms, tag.Name);
+            if (tag.SearchAliases is { Count: > 0 } aliases)
+                foreach (var alias in aliases) AddWorkTerm(workTerms, alias);
+        }
+        if (workTerms.Count == 0) return false;
+
+        string remaining = normalizedTitle;
+        bool matchedAny = false;
+        var orderedTerms = workTerms.OrderByDescending(t => t.Length).ToArray();
+        bool changed;
+        do
+        {
+            changed = false;
+            for (int i = 0; i < orderedTerms.Length; i++)
+            {
+                bool replaced;
+                (remaining, replaced) = RemoveBoundedTerm(remaining, orderedTerms[i]);
+                if (replaced)
+                {
+                    matchedAny = true;
+                    changed = true;
+                }
+            }
+        } while (changed);
+        if (!matchedAny) return false;
+
+        foreach (string token in remaining.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!RedundantQualityTokens.Contains(token))
+                return false;
+        }
+        return true;
+    }
+
+    private static void AddWorkTerm(HashSet<string> terms, string? raw)
+    {
+        string norm = TextKey.Normalize(raw);
+        if (norm.Length < 2) return;
+        // Skip ultra-short ASCII abbreviations (e.g. 2-letter codes) so unrelated words aren't stripped.
+        if (norm.Length == 2 && char.IsAsciiLetterOrDigit(norm[0]) && char.IsAsciiLetterOrDigit(norm[1])) return;
+        terms.Add(norm);
+    }
+
+    private static (string Result, bool Replaced) RemoveBoundedTerm(string text, string term)
+    {
+        if (term.Length == 0 || !text.Contains(term, StringComparison.Ordinal))
+            return (text, false);
+
+        System.Text.StringBuilder? sb = null;
+        int cursor = 0;
+        bool replaced = false;
+        while (cursor <= text.Length - term.Length)
+        {
+            int at = text.IndexOf(term, cursor, StringComparison.Ordinal);
+            if (at < 0) break;
+            int end = at + term.Length;
+            bool leftOk = !char.IsAsciiLetterOrDigit(term[0]) || at == 0 || !char.IsAsciiLetterOrDigit(text[at - 1]);
+            bool rightOk = !char.IsAsciiLetterOrDigit(term[^1]) || end == text.Length || !char.IsAsciiLetterOrDigit(text[end])
+                // Allow a CJK+digit work alias (e.g. "棕色尘埃2") to match before a concatenated Latin alias ("BrownDust2").
+                || (!char.IsAscii(term[0]) && char.IsAsciiDigit(term[^1]) && char.IsAsciiLetter(text[end]));
+            if (leftOk && rightOk)
+            {
+                sb ??= new System.Text.StringBuilder(text.Length);
+                sb.Append(text, cursor, at - cursor);
+                sb.Append(' ');
+                cursor = end;
+                replaced = true;
+            }
+            else
+            {
+                sb?.Append(text, cursor, at + 1 - cursor);
+                cursor = at + 1;
+            }
+        }
+        if (!replaced) return (text, false);
+        sb!.Append(text, cursor, text.Length - cursor);
+        return (sb.ToString(), true);
     }
 
     internal static bool IsTagAlreadyInTitle(string normalizedTitle, string label,

@@ -31,13 +31,30 @@ internal static partial class TextKey
             int at = text.IndexOf(term, start, StringComparison.Ordinal);
             if (at < 0) return false;
             int end = at + term.Length;
-            if ((!IsWord(term[0], wholeWords) || at == 0 || !IsWord(text[at - 1], wholeWords))
-                && (!IsWord(term[^1], wholeWords) || end == text.Length || !IsWord(text[end], wholeWords)))
+            if (HasBoundaries(text, at, end, term, wholeWords))
                 return true;
             start = at + 1;
         }
         return false;
     }
+
+    public static void CollectSpans(string text, string term, bool wholeWords, List<(int Start, int End)> output)
+    {
+        if (term.Length == 0) return;
+        for (int start = 0; start <= text.Length - term.Length;)
+        {
+            int at = text.IndexOf(term, start, StringComparison.Ordinal);
+            if (at < 0) return;
+            int end = at + term.Length;
+            if (HasBoundaries(text, at, end, term, wholeWords))
+                output.Add((at, end));
+            start = at + 1;
+        }
+    }
+
+    private static bool HasBoundaries(string text, int at, int end, string term, bool wholeWords) =>
+        (!IsWord(term[0], wholeWords) || at == 0 || !IsWord(text[at - 1], wholeWords))
+        && (!IsWord(term[^1], wholeWords) || end == text.Length || !IsWord(text[end], wholeWords));
 
     private static bool IsWord(char value, bool wholeWords) =>
         wholeWords ? char.IsLetterOrDigit(value) : char.IsAsciiLetterOrDigit(value);

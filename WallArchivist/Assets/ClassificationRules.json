@@ -867,6 +867,7 @@
       "id": "arknights-endfield",
       "name": "明日方舟：终末地",
       "aliases": [
+        "明日方舟终末地",
         "终末地",
         "終末地",
         "Arknights Endfield",
@@ -1311,13 +1312,6 @@
           "matchTitle": false
         },
         {
-          "id": "ai-9c5d0b58796a",
-          "name": "约克DE",
-          "requiresWork": false,
-          "matchWholeWords": false,
-          "matchTitle": false
-        },
-        {
           "id": "ai-9d3e456eaa31",
           "name": "奥托·冯·阿尔文斯莱本",
           "requiresWork": false,
@@ -1624,8 +1618,7 @@
             "デューク・オブ・ヨーク"
           ],
           "requiresWork": false,
-          "matchWholeWords": false,
-          "matchTitle": false
+          "matchWholeWords": false
         },
         {
           "id": "emden",
@@ -23560,7 +23553,7 @@
       "characters": [
         {
           "workId": "azur-lane",
-          "characterId": "ai-9c5d0b58796a"
+          "characterId": "york"
         }
       ]
     },
@@ -23568,7 +23561,7 @@
       "characters": [
         {
           "workId": "azur-lane",
-          "characterId": "ai-9c5d0b58796a"
+          "characterId": "york"
         }
       ]
     },
