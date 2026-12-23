@@ -22,7 +22,7 @@
 
 ## Overview
 
-Once a Steam Workshop library grows to hundreds or thousands of Wallpaper Engine subscriptions, flat lists and raw Workshop titles stop scaling. **WallArchivist** is a free, open-source, local-first Windows desktop workbench built on `.NET 10` and `WinUI 3`. Without moving or modifying original Workshop files, it adds a composable 14-facet hierarchy, 42-dimension offline visual search, a 4-tab Studio V2 with a native Direct3D 11 / DirectComposition `WorkerW` desktop GPU atmosphere FX engine, a concurrent Bilibili Watch-Later / Favorites V2 importer with multi-candidate comparison and checkpoint auto-restore, full-composite HD export with a pure C# PKG/TEX unpacker, and a 3-layer personal data vault.
+Once a Steam Workshop library grows to hundreds or thousands of Wallpaper Engine subscriptions, flat lists and raw Workshop titles stop scaling. **WallArchivist** is a free, open-source, local-first Windows desktop workbench built on `.NET 10` and `WinUI 3`. Without moving or modifying original Workshop files, it organizes your library into a composable 14-facet hierarchy with default `1:1` full-cover customizable cards, adds a built-in 3-channel Steam Workshop browser, a concurrent Bilibili importer with multi-candidate comparison, a 4-tab Studio V2 with a native Direct3D 11 / DirectComposition `WorkerW` desktop FX engine, 4-type HD export with a pure C# PKG/TEX unpacker, and a 3-layer personal data vault.
 
 ## Quick Download & Install
 
@@ -43,10 +43,11 @@ Fresh installs launch with a curated translucent glass/acrylic preset and deskto
 
 | Capability | Stock Wallpaper Engine | WallArchivist v1.0.0 |
 | --- | --- | --- |
-| **Library Organization & Search** | Flat list and manual folders tied to raw Workshop titles | **14 composable classification facets** stacked in any order, bundled Community Catalog (1,638 curated IDs), smart hierarchical prefixes, and structured query syntax |
-| **Offline Visual Tone & Mood** | No offline visual-style indexing | Quantized TinyCLIP-ViT-8M + pixel analyzer indexing **42 offline visual categories** (color tone, brightness, complexity, mood, style); ONNX auto-unloads after 18s idle (0 MB resting RAM) |
+| **Library Organization & Search** | Flat list and manual folders tied to raw Workshop titles | **14 composable classification facets** stacked in any order, bundled Community Catalog (1,638 curated IDs / 178 works / 979 characters), `1:1` full-cover cards & bold folder hierarchy |
+| **Workshop Browsing & Subscribe** | Paginated client view with limited tag combinations and opaque errors | **Built-in standalone Workshop browser** (Steam native / Web SSR / optional Web API Key), tri-state include/exclude tags, collection expansion, hover GIFs, `WA-*` error codes & anti-spin timeouts |
 | **Framing & Desktop Atmosphere** | Numeric per-wallpaper sliders without geometry preview or desktop atmosphere shaders | **Studio V2**: 4-tab workspace (`Frame / Color / FX / Props`), 36 DIP semantic gradient scrubber bars, **Drag-to-Peek live desktop preview**, 25 annotated LUTs, and a zero-dependency **native D3D11/DirectComposition `WorkerW` Desktop GPU FX engine** (6 presets, 22 controls, 0% steady-state GPU on static filters) |
 | **External Discovery & Import** | Manual URL copy-pasting into Steam one item at a time | **Bilibili V2 Fast/Zero-Miss Importer & Multi-Candidate Comparison UI** (8–10x concurrent HTTP Workshop search + batched 75-ID metadata + checkpoint auto-restore + hidden compilation & cloud-bait detection + Tri-Pane HD Zoom Inspector) + `Ctrl+V` offline OCR screenshot batch search |
+| **Offline Visual Features** | No offline visual-style indexing | Quantized TinyCLIP-ViT-8M + pixel analyzer for optional color tone, brightness, complexity, mood, and style filtering (ONNX auto-unloads after 18s idle, 0 MB resting RAM) |
 | **HD Export & Unpacking** | No native 4-type HD exporter; unpacking needs external RePKG CLI | 4-type HD exporter (Image / Video / Scene / Web up to 4K / 16384px) + zero-dependency **pure C# streaming PKG/TEX unpacker** |
 | **Stats, Vault & Guided UX** | No active-screen usage tracking, verified sync bundle, or guided tours | Dual-clock usage stats + **3-layer Personal Data Vault** (29 curated files with SHA-256 & Smart Merge) + **9-window (38-step) peeking-mascot spotlight tours** + cross-restart session persistence |
 | **Privacy & Footprint** | Standard desktop playback | 100% local & offline by default, Windows DPAPI credential encryption, atomic writes with `.previous` snapshots, Low-Memory mode & tray VRAM reclaim |
@@ -60,7 +61,10 @@ Fresh installs launch with a curated translucent glass/acrylic preset and deskto
 
   | Works | Characters | Scenery Categories | Curated Workshop IDs |
   | :---: | :---: | :---: | :---: |
-  | **178** | **980** | **21** | **1,638** |
+  | **178** | **979** | **21** | **1,638** |
+
+- **Classification Hygiene & Span Suppression**: Folds CJK character trailing noise suffixes (`DE`, `4K`, `HDR`, `Live2D`, etc.) only when uniquely matching an existing primary name without polluting aliases or altering valid names such as `Yorktown II`; applies longest-match span suppression across works and same-work characters (preventing `Arknights` from swallowing `Arknights: Endfield` or `York` from swallowing `Yorktown II` / `Duke of York`); and strips purely redundant multilingual work-name tails from display prefixes.
+- **1:1 Full-Cover Cards & Bold Folder Hierarchy**: The main gallery defaults to `1:1` square full-cover cards with customizable aspect ratio (`1:1` / `4:3` / `16:9`), density (`Compact` / `Standard` / `Large`), info layout (`Overlay` / `Footer` / `Minimal`), title lines (`1–2`), and type/size/rating badge toggles. Category folders use larger bold titles with an adaptive scrim so dense libraries stay easy to scan.
 
 - **Local ONNX Visual Classification & Face Framing**: Bundles `tinyclip_vit8m_uint8.onnx` (24.3 MB) with precomputed FP16 text embedding banks (24 scenery + 12 mood + 14 style vectors) alongside dual face detectors `anime_face_v1.4_n.onnx` (2D/anime) and `yunet_2023mar.onnx` (3D/human portraits with eye landmarks). Runs CPU-only on `Microsoft.ML.OnnxRuntime` 1.22.0 with zero Python runtime, lazily loaded and auto-unloaded after **18 seconds** idle.
 - **42-Dimension Offline Visual Taxonomy**:
@@ -104,9 +108,14 @@ See [Classification & Advanced Query Syntax](library-classification.md) for the 
 
 ![Wallpaper Engine Studio V2 with 4-tab workspace, 36 DIP semantic gradient scrubber bars, live desktop peek button, and Desktop GPU Atmosphere FX](media/v10-studio-gpu-fx.png)
 
-### 3. Bilibili V2 Fast/Zero-Miss Importer, Multi-Candidate Comparison & Screenshot Search
+### 3. Built-In Workshop Browser, Bilibili Importer & Screenshot Search
 
-- **Dual-Mode Importer & Encrypted Credentials**:
+- **Standalone Liquid-Glass Workshop Browser (`WorkshopBrowserWindow`)**:
+  - **3-Channel Queries**: Combines Steam native `ISteamUGC`, Web SSR parsing, and an optional user-supplied Steam Web API key (encrypted at rest via **Windows DPAPI `CurrentUser`**, never stored in plaintext JSON).
+  - **Tri-State Tags & Faceted Filtering**: Include/exclude tri-state genre and trait tags, resolution/aspect filters (including dual/triple/ultrawide), neutral age-rating picker (G badge hidden by default), preset and custom MB size caps, 10 sort orders (`Relevance`, `Trending Day/Week/Month/Year`, `Most Subscribed`, `Most Favorited`, `Top Rated`, `Most Recent`, `Last Updated`), and saved filter presets.
+  - **1:1 Square Cards, Hover GIFs & Collection Batch Subscribe**: Responsive `1:1` square cards with a unified bottom download-queue dock and free-disk-space bar; `HoverOnly` / `All` / `Off` animated preview modes backed by a bounded LRU cache (auto-degrading to static in Low-Memory Mode); expands Workshop collections for batch subscribing.
+  - **`WA-*` Error Codes & Anti-Spin Timeouts**: Unified diagnostics across Steam (`WA-STM-001`–`004`), Wallpaper Engine (`WA-WE-001`–`003`), Workshop requests (`WA-WS-TIMEOUT`/`DNS`/`TLS`/`NET`/`429`/`403`/`401`/`404`/`5XX`/`PARSE`/`ERR`), image CDN (`WA-CDN-001`), and disk/IO (`WA-DISK-001`/`WA-IO-001`), with redacted diagnostic clipboard copy and anti-spinner timeouts. Network/CDN failures include a **Steamcommunity 302** reference link (noting potential hosts conflicts when running alongside a proxy).
+- **Dual-Mode Bilibili Importer & Encrypted Credentials**:
   - **Official QR Login**: Generates standard QR codes using a pure C# ISO/IEC 18004 encoder to scan Watch Later and selected Favorite folders. Session cookies are encrypted at rest with **Windows DPAPI (`CurrentUser` scope)** and never written in plaintext or exported to backups/logs.
   - **JSON / AI-Agent Bridge**: Export pending video lists (`wallarchivist-bilibili-pending-v1`), supply hints via an external AI agent, and import results (`wallarchivist-bilibili-harvest-v1`, 8 MB safety cap) without signing in.
 - **Bilibili V2 Fast/Zero-Miss Engine & Automatic Checkpoint Restore**:
@@ -133,8 +142,8 @@ See [Classification & Advanced Query Syntax](library-classification.md) for the 
 
 ### 5. Adaptive Glass Material, Separate Sidebar Transparency, Face-Aware Cropper & 3-Zone Readability
 
-- **5 Window Materials & Separate Sidebar Controls**: Supports `Solid`, `Mica`, `Acrylic`, `Blur`, and `Glass`, plus optional x64 live desktop refraction (`wall_glass.dll`, disabled by default; local GPU sampling only, never saved or uploaded). Configure left sidebar material inheritance, surface opacity (0–100), and artwork opacity (0–100) independently.
-- **9 Built-In Themes & Follow Desktop Wallpaper**: Choose from 9 curated themes, apply any wallpaper as an app theme, or sync live from Wallpaper Engine's `WallpaperEngineOverride.jpg` (with one-click WE config enable and safe restart), backed by per-wallpaper persistent overrides and a configurable LRU theme cache (250 MB default).
+- **5 Window Materials & Live Liquid Glass Across All 7 Secondary Windows**: Supports `Solid`, `Mica`, `Acrylic`, `Blur`, and `Glass`, plus optional x64 live desktop refraction (`wall_glass.dll`, disabled by default; local GPU sampling only, never saved or uploaded). All 7 independent secondary windows (Studio V2, Bilibili Importer, Random Pick Deck, Usage Stats & Data Vault, HD Export & Unpacker, Theme Cropper, and Workshop Browser) integrate `wall_glass.dll` DComp live glass with adaptive readability floors and **single-slot yield** so the main window yields automatically while a secondary window holds the slot. Configure left sidebar material inheritance, surface opacity (0–100), and artwork opacity (0–100) independently; the left-rail **Open WE** button dynamically extracts the live 48px icon from your local Wallpaper Engine executable (`wallpaper64.exe` / `wallpaper32.exe` / `launcher.exe`).
+- **9 Built-In Themes & Flash-Free Wallpaper Follow**: Choose from 9 curated themes, apply any wallpaper as an app theme, or sync live from Wallpaper Engine's `WallpaperEngineOverride.jpg` (with one-click WE config enable and safe restart). A `desktop-theme.anchor` startup state prevents stale-theme or stale-artwork flashes on cold start when follow-wallpaper is enabled. Backed by per-wallpaper persistent overrides and a configurable LRU theme cache (250 MB default).
 - **3-Zone Adaptive Text Readability & Conditional GPU Shadow**: Samples perceptual luminance and texture variance separately across the **Header Banner**, **Left Sidebar Rail**, and **Main Content Area**, adapting ink contrast across dark, light, and translucent backdrops (including Light-Mode collapsed sticky headers and native titlebar buttons) and attaching WinUI Composition `DropShadow` visuals only where needed (`Auto` / `AlwaysShadow` / `Off`).
 - **Large-Canvas Face-Aware Cropper & Optional Procedural UI Sounds**: Frame top header and full-height sidebar backdrops independently with 100%–250% scroll zoom and one-click dual-ONNX face framing, plus custom app icon cropping. Optional procedural UI sound engine offers 5 synthesized packs plus custom WAV folders over shared-mode Win32 `waveOut` (auto-releases handles after 12s idle and disables automatically in Low-Memory Mode).
 
@@ -186,7 +195,7 @@ See [Classification & Advanced Query Syntax](library-classification.md) for the 
 - **Credential Isolation & Sanitized Diagnostics**: Bilibili session cookies are DPAPI-encrypted (`CurrentUser`) and excluded from all exports, backups, and logs. Built-in diagnostic report exports strip local usernames and user profile paths automatically.
 - **Atomic Writes & Zero Workshop Mutation**: Personal JSON stores and diff-only Wallpaper Engine `config.json` writes use atomic replacement with `.previous` snapshots. Browsing, organizing, and desktop filters never move or alter original Workshop media files.
 - **Bounded Memory & VRAM Reclaim**: ONNX sessions unload after 18s idle, UI audio handles release after 12s idle, and minimizing to tray clears realized card bitmaps while compacting the LOH. Low-Memory Mode caps the thumbnail cache at 36 images (128px decode) and pauses animated desktop filters.
-- **Automated Verification**: Release x64 builds with 0 warnings alongside C# regression suites, Community Catalog schema/hash checks, and Python unit tests.
+- **Automated Verification & Early-Close Hardening**: Release x64 builds with 0 warnings alongside C# regression suites, Community Catalog schema/hash checks, and Python unit tests. Sets `System.Diagnostics.Debugger.IsSupported=false`, uses native WinRT image streams, and guards shutdown reentrancy / GIF decode cancellation to eliminate `.NET 10` `ComWrappers` early-close `0xc000027b` crashes.
 
 ## Build from Source & Verification
 

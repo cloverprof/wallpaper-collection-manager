@@ -30,9 +30,20 @@ WallArchivist supports **14 composable classification facets**: 9 semantic/metad
 | Filters, sorting & Saved Views | Combine age ratings (G / PG-13 / R-18 / Unrated), Unclassified works, and WE favorites in **Filters**; stack up to 3 of 11 metrics in **Sort**; save presets in **Saved views** and pin them to the sidebar for `Ctrl+1..9` switching. |
 | Random shuffle & slideshow | Click the toolbar Shuffle button or press `Ctrl+Shift+R` for a non-repeating random wallpaper from the current filter. Right-click Shuffle to start an in-memory temporary slideshow without modifying saved playlists. |
 | Multi-select & undo | Turn on **Multi-select** to select wallpapers or entire folders for batch tag edits, resetting overrides, confirming pending tags, toggling R-18, or adding to sets/playlists. Press `Ctrl+Z` for 20-step undo. |
+| Card layout & folder hierarchy | The gallery defaults to `1:1` full-cover cards. Customize aspect ratio (`1:1` / `4:3` / `16:9`), density (`Compact` / `Standard` / `Large`), info layout (`Overlay` / `Footer` / `Minimal`), title lines (`1–2`), and type/size/rating badges under **Appearance & performance**. Folders use larger bold titles with contrast scrims. Classification folds CJK trailing noise suffixes, suppresses short-term overlap on longer work/character names, and strips purely redundant work-name tails from display prefixes. |
+| Quick WE launcher | The **Open WE** button in the left rail dynamically extracts the live icon from your local Wallpaper Engine executable (`wallpaper64.exe` / `wallpaper32.exe` / `launcher.exe`). |
 | Shortcuts & Esc chain | Press `F1` or `Ctrl+/` for the full shortcuts cheat sheet; press `Esc` to step out of drawers, multi-select, or active filters. |
 
-## 3. Discover & Subscribe: Bilibili Importer & Screenshot Search
+## 3. Discover & Subscribe: Built-In Workshop Browser, Bilibili Importer & Screenshot Search
+
+### Built-In Workshop Browser
+
+Open **Workshop** from the left rail to use the standalone liquid-glass browser window without switching back to Steam:
+
+1. **3-Channel Discovery**: Combines Steam native `ISteamUGC`, Web SSR parsing, and an optional user-supplied Steam Web API key (encrypted at rest via Windows DPAPI `CurrentUser`, never saved in plaintext JSON).
+2. **Tri-State Tags & Filters**: Toggle genre and trait tags between neutral, include, and exclude; filter by resolution/aspect (including dual/triple/ultrawide), age rating (G badge hidden by default, non-G shown neutrally), preset or custom MB size caps, and 10 sort orders (`Relevance`, `Trending Day/Week/Month/Year`, `Most Subscribed`, `Most Favorited`, `Top Rated`, `Most Recent`, `Last Updated`); save reusable filter presets.
+3. **Previews, Collections & Download Queue**: Displays responsive `1:1` square cards with `HoverOnly`, `All`, or `Off` animated preview playback (automatically downgraded to static in Low-Memory Mode), expands collections for batch subscribing, and shows target-drive free space in the bottom queue dock.
+4. **Error Codes & Anti-Spin Timeouts**: Network stalls time out cleanly instead of spinning forever. Diagnostics categorize Steam (`WA-STM-*`), Wallpaper Engine (`WA-WE-*`), Workshop HTTP/network (`WA-WS-*`), image CDN (`WA-CDN-001`), and disk/IO (`WA-DISK-001`/`WA-IO-001`) errors with one-click redacted clipboard copy. Network and CDN errors include a **Steamcommunity 302** reference link (watch for hosts conflicts if you also run a proxy).
 
 ### Bilibili Watch-Later / Favorites Importer
 
@@ -83,9 +94,9 @@ Right-click any wallpaper and choose **HD export / unpack**:
 
 Click the palette icon or **Settings -> Appearance & performance**:
 
-- **Themes & Follow Desktop Wallpaper**: Pick from 9 built-in themes, right-click any wallpaper to use as an app theme, or sync live from Wallpaper Engine's `WallpaperEngineOverride.jpg` (enable **Override wallpaper image** in WE, or use the one-click **Enable and restart WE** action). Supports per-wallpaper overrides and a configurable LRU theme cache.
+- **Themes & Follow Desktop Wallpaper**: Pick from 9 built-in themes, right-click any wallpaper to use as an app theme, or sync live from Wallpaper Engine's `WallpaperEngineOverride.jpg` (enable **Override wallpaper image** in WE, or use the one-click **Enable and restart WE** action). A `desktop-theme.anchor` startup state prevents stale-theme or stale-artwork flashes on cold start. Supports per-wallpaper overrides and a configurable LRU theme cache.
 - **Face-Aware Cropper & Custom App Icon**: Open the large-canvas cropper to drag and zoom (100%–250%) top header and full-height sidebar framing independently, with one-click dual-ONNX face framing and custom icon import (PNG/JPG/WebP/ICO).
-- **Window Materials & Separate Sidebar Transparency**: Choose Solid, Mica, Acrylic, Blur, or Liquid Glass, plus optional x64 live desktop refraction (`wall_glass.dll`, off by default; local GPU sampling only, never saved/uploaded; disable if screen capture hides the window). Configure sidebar material inheritance, surface opacity, and artwork opacity independently.
+- **Window Materials & Live Glass on All 7 Secondary Windows**: Choose Solid, Mica, Acrylic, Blur, or Liquid Glass, plus optional x64 live desktop refraction (`wall_glass.dll`, off by default; local GPU sampling only, never saved/uploaded; disable if screen capture hides the window). All 7 secondary windows (Studio V2, Bilibili Importer, Random Pick Deck, Usage Stats & Data Vault, HD Export & Unpacker, Theme Cropper, and Workshop Browser) support `wall_glass.dll` DComp live glass with adaptive readability floors and single-slot yield (the main window yields automatically while a secondary window holds the slot). Configure sidebar material inheritance, surface opacity, and artwork opacity independently.
 - **3-Zone Text Readability & Light Mode**: Samples Header, Left Rail, and Main Content luminance separately to maintain legible ink on dark, light, and translucent backdrops, attaching conditional GPU shadows only where needed (`Auto` / `AlwaysShadow` / `Off`).
 - **Procedural UI Sounds & Low-Memory Mode**: Enable 5 built-in synthesized packs or a custom WAV folder over Win32 `waveOut` (12s idle handle release). Low-Memory Mode reduces thumbnail cache from 128 to 36 (128px decode) and pauses animated effects; minimizing to tray reclaims VRAM and compacts the LOH.
 
@@ -110,6 +121,7 @@ All **9 core windows (38 guided steps)** feature a peeking-mascot interactive sp
 | Desktop GPU FX appears inactive or paused | Verify Low-Memory Mode is off, check the tray menu for **Pause / Resume Desktop Filter**, and note that fullscreen games or >=98% window occlusion auto-pause animated effects. Static filters render 1 frame (0% GPU) by design. |
 | Bilibili session does not auto-login or scan stopped midway | Bilibili cookies are bound to your current Windows user via DPAPI (re-scan QR on a new PC). Reopening the importer after closing resumes cleanly from `bilibili-harvest-checkpoint.json`. |
 | Live refraction hides the window in screenshots/recording | Turn off **Appearance & performance -> Live desktop refraction**; Acrylic, Mica, Blur, and built-in Liquid Glass remain available. |
+| Workshop shows `WA-WS-*` or covers show `WA-CDN-001` | Local network access to Steam Workshop or image CDNs failed (the app is not frozen). Try the built-in **Steamcommunity 302** reference link (check hosts conflicts if running alongside a proxy). For `WA-STM-*` or `WA-WE-*`, use the card action button to launch Steam/Wallpaper Engine or free disk space. |
 | Will upgrading erase my personal data? | Standard installs live under `%LOCALAPPDATA%\Programs\WallArchivist` while personal data stays in `%LOCALAPPDATA%\WallArchivist`, preserved across upgrades and uninstalls. For portable copies, keep your profile directory and sidecar path files. |
 
 [Project Homepage](https://github.com/cloverprof/wallpaper-collection-manager) · [Changelog](../CHANGELOG.md) · [Report an Issue](https://github.com/cloverprof/wallpaper-collection-manager/issues)
