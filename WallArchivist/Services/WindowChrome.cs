@@ -10,9 +10,27 @@ internal static class WindowChrome
     private const uint NcCalcSize = 0x0083, NcDestroy = 0x0082;
     private const nuint Id = 0x5741;
     private const int CornerPreference = 33, BorderColor = 34;
+    private const int DwmColorNone = unchecked((int)0xFFFFFFFE);
+    private const int DwmColorDefault = unchecked((int)0xFFFFFFFF);
     private const uint RecalculateFrame = 0x0020 | 0x0010 | 0x0004 | 0x0002 | 0x0001;
     private delegate nint SubclassProc(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data);
     private static readonly SubclassProc Handler = OnMessage;
+
+    /// <summary>
+    /// Suppresses the Windows 11 DWM 1px outer window border so rounded liquid-glass windows
+    /// have clean corners without a visible edge stroke. Safely ignored on Windows 10.
+    /// </summary>
+    internal static void DisableBorder(Window window)
+    {
+        try
+        {
+            nint hwnd = WindowNative.GetWindowHandle(window);
+            if (hwnd == 0) return;
+            int color = DwmColorNone;
+            _ = DwmSetWindowAttribute(hwnd, BorderColor, ref color, sizeof(int));
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or COMException or InvalidOperationException) { }
+    }
 
     internal static void SetFrameless(Window window, bool enabled, bool rounded = false)
     {
@@ -20,7 +38,7 @@ internal static class WindowChrome
         if (enabled) SetWindowSubclass(hwnd, Handler, Id, 0);
         else if (!RemoveWindowSubclass(hwnd, Handler, Id)) return;
         int corner = enabled ? (rounded ? 2 : 1) : 0;
-        int color = enabled ? -2 : -1; // DWMWA_COLOR_NONE / DWMWA_COLOR_DEFAULT
+        int color = enabled ? DwmColorNone : DwmColorDefault;
         _ = DwmSetWindowAttribute(hwnd, CornerPreference, ref corner, sizeof(int));
         _ = DwmSetWindowAttribute(hwnd, BorderColor, ref color, sizeof(int));
         SetWindowPos(hwnd, 0, 0, 0, 0, 0, RecalculateFrame);

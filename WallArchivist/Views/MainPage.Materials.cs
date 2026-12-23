@@ -24,7 +24,6 @@ public sealed partial class MainPage
     private bool _glassCaption;
     private SolidColorBrush? _mainGridTintBrush;
     private LinearGradientBrush? _paneGlazeBrush;
-    private LinearGradientBrush? _glassTrimBorderBrush;
     private LinearGradientBrush? _glassTrimBgBrush;
     private LinearGradientBrush? _searchGlassBorderBrush;
     private LinearGradientBrush? _washTailBrush;
@@ -130,7 +129,6 @@ public sealed partial class MainPage
         if (glass)
         {
             var white = Microsoft.UI.Colors.White;
-            GlassTrim.BorderBrush = UpdateGlaze(ref _glassTrimBorderBrush, white, true, (0, sheen), (.34, 16), (.58, 6), (.86, sheen / 2), (1, sheen));
             GlassTrim.Background = UpdateGlaze(ref _glassTrimBgBrush, white, true, (0, sheen / 5), (.28, 0), (.67, 0), (1, sheen / 12));
             SearchBox.BorderBrush = UpdateGlaze(ref _searchGlassBorderBrush, white, true, (0, sheen), (.42, 27), (1, sheen / 2));
         }

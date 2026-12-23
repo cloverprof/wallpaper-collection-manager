@@ -26,6 +26,7 @@ internal static class WindowMaterialHelper
         public DesktopGlass? LiveGlass;
         public Action? LiveGlassChangedHandler;
         public Action? OnLiveGlassStateChanged;
+        public bool BorderDisabled;
         public bool IsDetached;
     }
 
@@ -123,6 +124,11 @@ internal static class WindowMaterialHelper
         var theme = ThemeService.Active;
         var cache = WindowCaches.GetOrCreateValue(window);
         cache.IsDetached = false;
+        if (!cache.BorderDisabled)
+        {
+            WindowChrome.DisableBorder(window);
+            cache.BorderDisabled = true;
+        }
         if (onLiveGlassChanged is not null)
             cache.OnLiveGlassStateChanged = onLiveGlassChanged;
 
