@@ -41,23 +41,41 @@ internal sealed class DesktopGlass
     private int _status;
     private bool _failed;
     private int _checks;
+    private (nint Hwnd, int Dark, int Frost, int Tint, int Bend, int Saturation, int Freeze)? _lastApplied;
     internal event Action? Changed;
     internal bool Attached => _window != 0 && !_failed && _status > 0;
     internal int Status => _failed ? -1 : _status;
 
-    internal bool Apply(Window window, AppearanceSettings settings, bool day, bool preserveProcessFreeze = false)
+    internal bool Apply(
+        Window window,
+        AppearanceSettings settings,
+        bool day,
+        bool preserveProcessFreeze = false,
+        SecondaryGlassLook? lookOverride = null)
     {
         if (!Available || _failed) return false;
         var handle = WindowNative.GetWindowHandle(window);
         try
         {
+            int dark = day ? 0 : 1;
+            int frost = lookOverride?.Frost ?? settings.Frost;
+            int tint = lookOverride?.Tint ?? settings.Tint;
+            int bend = lookOverride?.Refraction ?? settings.Refraction;
+            int saturation = lookOverride?.Saturation ?? settings.Saturation;
             int freeze = settings.FreezeBehind && (_status > 0 || preserveProcessFreeze) ? 1 : 0;
-            if (wa_glass_apply(handle, day ? 0 : 1, settings.Frost, settings.Tint, settings.Refraction,
-                settings.Saturation, freeze) < 0)
+            var key = (handle, dark, frost, tint, bend, saturation, freeze);
+
+            // Skip redundant wa_glass_apply calls on ThemeChanged/Sync storms: rf-glass's
+            // set_dark unconditionally marks the window stale and forces a full GPU blur + readback.
+            if (_window == handle && _lastApplied == key)
+                return true;
+
+            if (wa_glass_apply(handle, dark, frost, tint, bend, saturation, freeze) < 0)
             {
                 Stop(true);
                 return false;
             }
+            _lastApplied = key;
             if (_window == handle) return true;
             _window = handle;
             _checks = 0;
@@ -118,6 +136,7 @@ internal sealed class DesktopGlass
         _window = 0;
         _status = 0;
         _failed = failed;
+        _lastApplied = null;
     }
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]

@@ -72,6 +72,22 @@ public sealed class ThemeService : IThemeService
     internal DesktopGlass Glass { get; } = new();
     private bool _hidden;
     private bool _ready;
+    private bool _secondaryGlassYield;
+
+    internal bool SecondaryLiveGlassYielded => _secondaryGlassYield;
+
+    /// <summary>
+    /// Temporarily yields MainWindow's live wall_glass.dll slot to a foreground secondary window
+    /// so the single-threaded rf-glass engine never runs two full-window capture/blur/readback
+    /// pipelines simultaneously. MainWindow seamlessly stays on hardware DWM FrostedBackdrop.
+    /// </summary>
+    internal void SetSecondaryLiveGlassYield(bool yield)
+    {
+        if (_disposed || _secondaryGlassYield == yield) return;
+        _secondaryGlassYield = yield;
+        if (_root is not null && _ready)
+            Apply(Current);
+    }
 
     internal void StartBackdrop()
     {
@@ -138,9 +154,8 @@ public sealed class ThemeService : IThemeService
         try
         {
             if (finish == WindowFinish.Mica && !MicaController.IsSupported()) finish = WindowFinish.Solid;
-            bool live = finish == WindowFinish.Glass && Current.RealtimeGlass && !_hidden;
-            if (!live) Glass.Stop();
-            else
+            bool live = finish == WindowFinish.Glass && Current.RealtimeGlass && !_hidden && !_secondaryGlassYield;
+            if (live)
             {
                 // Keep acrylic under the window until the first glass frame is presented.
                 // In particular, an entirely covered window need not have a frame yet.
@@ -161,8 +176,10 @@ public sealed class ThemeService : IThemeService
                 _ => _backdrop as FrostedBackdrop ?? new FrostedBackdrop()
             };
             if (next is FrostedBackdrop acrylic) acrylic.Configure(Current, CanvasColor, day);
+            // Swap to FrostedBackdrop BEFORE stopping native DComp glass so MainWindow never flashes black.
             if (!ReferenceEquals(_backdrop, next)) window.SystemBackdrop = next;
             _backdrop = next;
+            if (!live) Glass.Stop();
             Finish = finish;
             RailBackdropActive = railOnlyBackdrop;
         }
