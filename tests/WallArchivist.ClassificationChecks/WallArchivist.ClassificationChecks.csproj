@@ -79,6 +79,8 @@
     <Compile Include="..\..\WallArchivist\Services\BilibiliHarvestCoordinator.cs" Link="BilibiliHarvestCoordinator.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliCompareViewModel.cs" Link="BilibiliCompareViewModel.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliAiBridge.cs" Link="BilibiliAiBridge.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopSearchModels.cs" Link="WorkshopSearchModels.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopSearchGateway.cs" Link="WorkshopSearchGateway.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopSubscriptions*.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

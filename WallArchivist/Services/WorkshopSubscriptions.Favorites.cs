@@ -12,7 +12,7 @@ internal static partial class WorkshopSubscriptions
             lock (Gate)
             {
                 cancellation.ThrowIfCancellationRequested();
-                using var steam = new SteamWorkshopClient(executable);
+                var steam = AcquireClientLocked(executable);
                 return steam.ReadFavorites(cancellation);
             }
         }, cancellation);
@@ -26,7 +26,7 @@ internal static partial class WorkshopSubscriptions
             {
                 if (cancellation.IsCancellationRequested)
                     return new WorkshopFavoriteEditResult(new HashSet<ulong>(), 0, requested.Length);
-                using var steam = new SteamWorkshopClient(executable);
+                var steam = AcquireClientLocked(executable);
                 return steam.SetFavorites(requested, favorite, progress, cancellation);
             }
         });

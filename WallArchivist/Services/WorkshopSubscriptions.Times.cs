@@ -97,7 +97,7 @@ internal static partial class WorkshopSubscriptions
         {
             lock (Gate)
             {
-                using var steam = new SteamWorkshopClient(executable);
+                var steam = AcquireClientLocked(executable);
                 return steam.ReadSubscriptionTimes();
             }
         });
@@ -107,7 +107,7 @@ internal static partial class WorkshopSubscriptions
         {
             lock (Gate)
             {
-                using var steam = new SteamWorkshopClient(executable);
+                var steam = AcquireClientLocked(executable);
                 return steam.ReadSubscribedStats();
             }
         });
