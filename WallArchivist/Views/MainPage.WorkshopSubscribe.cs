@@ -51,10 +51,46 @@ public sealed partial class MainPage
             SwitchWallpaper = path =>
             {
                 if (wallpaperService is null || string.IsNullOrEmpty(path) || !File.Exists(path))
+                {
+                    var diag = WorkshopDiagnostics.WeNotInstalled();
+                    ShowToastNotification(diag.Title, diag.FormatCompactLine());
                     return false;
+                }
+                if (wallpaperService is WallpaperEngineService weSvc && !weSvc.IsWallpaperEngineRunning())
+                {
+                    var diag = WorkshopDiagnostics.WeNotRunning();
+                    ShowToastNotification(diag.Title, diag.FormatCompactLine());
+                }
                 wallpaperService.SwitchWallpaper(path);
                 return true;
             },
+            LaunchSteam = () =>
+            {
+                string? steamPath = steamLibraryService?.GetSteamPath();
+                if (!WorkshopDiagnostics.TryLaunchSteam(steamPath))
+                {
+                    var diag = WorkshopDiagnostics.SteamNotRunning();
+                    ShowToastNotification(diag.Title, diag.FormatCompactLine());
+                }
+            },
+            LaunchWallpaperEngine = () =>
+            {
+                if (wallpaperService is WallpaperEngineService weSvc)
+                {
+                    if (!weSvc.TryOpenWallpaperEngineMainWindow(out var diag) && diag is not null)
+                        ShowToastNotification(diag.Title, diag.FormatCompactLine());
+                }
+                else if (wallpaperService is not null)
+                {
+                    wallpaperService.OpenWallpaperEngineMainWindow();
+                }
+                else
+                {
+                    var diag = WorkshopDiagnostics.WeNotInstalled();
+                    ShowToastNotification(diag.Title, diag.FormatCompactLine());
+                }
+            },
+            RetryWebOnlyAsync = (query, ct) => WorkshopSubscriptions.BrowseWorkshopWebOnlyAsync(query, ct),
             OpenWallpaperLocation = WallpaperItem.OpenWallpaperLocation,
             OnBeforeSubscribe = ids =>
             {

@@ -66,6 +66,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         public required Border Root { get; init; }
         public required Image Cover { get; init; }
+        public required FontIcon CoverFallbackIcon { get; init; }
         public required Border PrivacyScrim { get; init; }
         public required Border StatusBadge { get; init; }
         public required TextBlock StatusText { get; init; }
@@ -138,6 +139,11 @@ public sealed partial class WorkshopBrowserWindow
     private readonly HashSet<CardHolder> _realizedCards = [];
     private readonly Dictionary<ulong, int> _pinnedGifCounts = new();
     private int _inFlightGifDecodes;
+    private int _coverPageEpoch;
+    private int _coverAttemptedCount;
+    private int _coverSucceededCount;
+    private int _coverFailedCount;
+    private int _cdnBannerDismissedForEpoch = -1;
     private WorkshopPreviewStreamDownloader? _previewDownloader;
     private WorkshopPreviewCache<BoundedPreviewEntry>? _previewCache;
     private BrowserCardFactory? _cardFactory;
@@ -208,6 +214,16 @@ public sealed partial class WorkshopBrowserWindow
     private Border CreateCardElement()
     {
         var cover = new Image { Stretch = Stretch.UniformToFill };
+        var coverFallbackIcon = new FontIcon
+        {
+            Glyph = "\uEB9F",
+            FontSize = 24,
+            Opacity = 0.42,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = _textSecondaryBrush,
+            Visibility = Visibility.Collapsed
+        };
         var privacyScrim = CreatePrivacyFrost();
         var statusText = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold };
         var statusBadge = new Border
@@ -260,7 +276,7 @@ public sealed partial class WorkshopBrowserWindow
             Background = _coverFallbackBrush,
             Child = new Grid
             {
-                Children = { cover, privacyScrim, statusBadge, ratingBadge, selectPlate }
+                Children = { coverFallbackIcon, cover, privacyScrim, statusBadge, ratingBadge, selectPlate }
             }
         };
 
@@ -334,6 +350,7 @@ public sealed partial class WorkshopBrowserWindow
         {
             Root = cardBorder,
             Cover = cover,
+            CoverFallbackIcon = coverFallbackIcon,
             PrivacyScrim = privacyScrim,
             StatusBadge = statusBadge,
             StatusText = statusText,
@@ -553,6 +570,7 @@ public sealed partial class WorkshopBrowserWindow
         }
         holder.BoundPreview = null;
         holder.BoundItem = null;
+        holder.CoverFallbackIcon.Visibility = Visibility.Collapsed;
         try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
     }
 
@@ -613,24 +631,81 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
+    private void ResetCoverFailureTracking()
+    {
+        _coverPageEpoch++;
+        _coverAttemptedCount = 0;
+        _coverSucceededCount = 0;
+        _coverFailedCount = 0;
+        HideDiagnosticBanner(WorkshopErrorCodes.CdnUnavailable);
+    }
+
+    private void RecordCoverOutcome(int epoch, bool succeeded)
+    {
+        if (_isClosed || epoch != _coverPageEpoch) return;
+        _coverAttemptedCount++;
+        if (succeeded)
+        {
+            _coverSucceededCount++;
+            return;
+        }
+        _coverFailedCount++;
+        if (_cdnBannerDismissedForEpoch == epoch) return;
+
+        bool massFailure = (_coverAttemptedCount >= 4 && _coverFailedCount * 10 >= _coverAttemptedCount * 6)
+            || (_coverSucceededCount == 0 && _coverFailedCount >= 3);
+        if (massFailure)
+        {
+            var diag = WorkshopDiagnostics.CdnUnavailable(_coverFailedCount, _coverAttemptedCount);
+            ShowDiagnosticBanner(diag, UiText.Get("重试"), RetryCurrentCovers);
+        }
+    }
+
+    private void RetryCurrentCovers()
+    {
+        if (_isClosed) return;
+        ResetCoverFailureTracking();
+        foreach (var holder in _realizedCards)
+        {
+            if (!holder.Root.IsLoaded || holder.BoundItem is not { } item || holder.BoundPreview is not null)
+                continue;
+            holder.CancelLoads();
+            holder.CoverFallbackIcon.Visibility = Visibility.Collapsed;
+            StartCardPreview(holder, item);
+        }
+    }
+
     private async Task LoadCardPreviewAsync(CardHolder holder, WorkshopBrowseItem browseItem, int gen, CancellationToken ct)
     {
         if (_isClosed || ct.IsCancellationRequested || _previewCache is null || _previewDownloader is null) return;
         ulong id = browseItem.Id;
+        int pageEpoch = _coverPageEpoch;
+        bool hasPreviewUrl = !string.IsNullOrWhiteSpace(browseItem.Item.PreviewUrl);
 
         var entry = await _previewCache.GetOrLoadAsync(
             id,
             token => FetchAndDecodeCardPreviewAsync(browseItem.Item, token),
             ct);
 
-        if (entry is null || _isClosed || ct.IsCancellationRequested || holder.BindGeneration != gen)
+        if (_isClosed || ct.IsCancellationRequested || holder.BindGeneration != gen)
             return;
         if (!holder.Root.IsLoaded || !CanPreview(browseItem.Item.Rating))
         {
             holder.CancelLoads();
             return;
         }
+        if (entry is null)
+        {
+            if (hasPreviewUrl)
+            {
+                holder.CoverFallbackIcon.Visibility = Visibility.Visible;
+                RecordCoverOutcome(pageEpoch, succeeded: false);
+            }
+            return;
+        }
 
+        holder.CoverFallbackIcon.Visibility = Visibility.Collapsed;
+        RecordCoverOutcome(pageEpoch, succeeded: true);
         holder.BoundPreview = entry;
         if (entry.IsAnimatedGif)
         {
@@ -747,6 +822,7 @@ public sealed partial class WorkshopBrowserWindow
 
         if (_visibleItems.Count == 0)
         {
+            ClearErrorEmptyState();
             ShowEmptyState(
                 UiText.Get("未找到符合条件的壁纸"),
                 UiText.Get("可尝试放宽左侧筛选、切换排序，或检查年龄分级过滤。"),
@@ -754,6 +830,7 @@ public sealed partial class WorkshopBrowserWindow
         }
         else
         {
+            ClearErrorEmptyState();
             EmptyStatePanel.Visibility = Visibility.Collapsed;
             CardsScrollViewer.Visibility = Visibility.Visible;
         }

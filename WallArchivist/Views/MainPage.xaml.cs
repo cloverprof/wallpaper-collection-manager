@@ -1346,27 +1346,29 @@ namespace WallArchivist.Views
 
         private void OpenWallpaperEngineButton_Click(object sender, RoutedEventArgs e)
         {
+            if (!CanTouchUi) return;
             try
             {
-                Console.WriteLine("点击了打开 Wallpaper Engine 按钮");
-                
                 var wallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
-                if (wallpaperService != null)
+                if (wallpaperService is WallpaperEngineService weService)
                 {
-                    Console.WriteLine("成功获取 Wallpaper Engine 服务");
+                    if (!weService.TryOpenWallpaperEngineMainWindow(out var diag) && diag is not null)
+                        ShowToastNotification(diag.Title, diag.FormatCompactLine());
+                }
+                else if (wallpaperService != null)
+                {
                     wallpaperService.OpenWallpaperEngineMainWindow();
-                    Console.WriteLine("已调用 OpenWallpaperEngineMainWindow 方法");
                 }
                 else
                 {
-                    Console.WriteLine("错误：无法获取 Wallpaper Engine 服务");
-                    ShowToastNotification(UiText.Get("错误"), UiText.Get("无法获取 Wallpaper Engine 服务"));
+                    var diag = WorkshopDiagnostics.WeNotInstalled();
+                    ShowToastNotification(diag.Title, diag.FormatCompactLine());
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                Console.WriteLine($"错误：打开 Wallpaper Engine 失败: {ex.Message}");
-                ShowToastNotification(UiText.Get("错误"), UiText.Format($"打开 Wallpaper Engine 失败: {ex.Message}"));
+                var diag = WorkshopDiagnostics.Classify(ex);
+                ShowToastNotification(diag.Title, diag.FormatCompactLine());
             }
         }
 

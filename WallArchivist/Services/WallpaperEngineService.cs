@@ -549,7 +549,7 @@ namespace WallArchivist.Services
                 throw new InvalidOperationException(UiText.Get("找不到这张壁纸的 Steam 工坊 ID。"));
 
             string executable = GetWallpaperEnginePath()
-                ?? throw new InvalidOperationException(UiText.Get("未找到 Wallpaper Engine，请确认它已通过 Steam 安装。"));
+                ?? throw new WorkshopDiagnosticException(WorkshopDiagnostics.WeNotInstalled());
 
             int request = Interlocked.Increment(ref _configurationRequest);
             await _configurationGate.WaitAsync().ConfigureAwait(false);
@@ -570,7 +570,7 @@ namespace WallArchivist.Services
                     while (browser == IntPtr.Zero && wait.Elapsed < TimeSpan.FromSeconds(10));
 
                     if (browser == IntPtr.Zero)
-                        throw new InvalidOperationException(UiText.Get("Wallpaper Engine 的壁纸窗口未能打开。"));
+                        throw new WorkshopDiagnosticException(WorkshopDiagnostics.WeLaunchFailed("WallpaperUiWindowTimeout"));
 
                     // The native window appears before its wallpaper list can accept a selection.
                     await Task.Delay(1500).ConfigureAwait(false);
@@ -587,10 +587,10 @@ namespace WallArchivist.Services
                 }
                 catch (OperationCanceledException) when (timeout.IsCancellationRequested)
                 {
-                    throw new InvalidOperationException(UiText.Get("Wallpaper Engine 暂未响应，等窗口加载后再试。"));
+                    throw new WorkshopDiagnosticException(WorkshopDiagnostics.WeIpcTimeout());
                 }
                 if (command.ExitCode != 0)
-                    throw new InvalidOperationException(UiText.Format($"Wallpaper Engine 未能定位壁纸（退出码 {command.ExitCode}）。"));
+                    throw new WorkshopDiagnosticException(WorkshopDiagnostics.WeIpcTimeout(command.ExitCode));
             }
             finally { _configurationGate.Release(); }
         }
@@ -604,7 +604,18 @@ namespace WallArchivist.Services
                 CreateNoWindow = true
             };
             foreach (string argument in arguments) startInfo.ArgumentList.Add(argument);
-            return Process.Start(startInfo) ?? throw new InvalidOperationException(UiText.Get("无法启动 Wallpaper Engine。"));
+            try
+            {
+                return Process.Start(startInfo) ?? throw new WorkshopDiagnosticException(WorkshopDiagnostics.WeLaunchFailed("ProcessStartReturnedNull"));
+            }
+            catch (WorkshopDiagnosticException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                throw new WorkshopDiagnosticException(WorkshopDiagnostics.WeLaunchFailed(ex.GetType().Name), ex);
+            }
         }
 
         private static IntPtr GetWallpaperBrowserWindow()
@@ -621,53 +632,49 @@ namespace WallArchivist.Services
             }
         }
 
-        public void OpenWallpaperEngineMainWindow()
+        public bool IsWallpaperEngineRunning()
         {
+            using var proc = GetRunningWallpaperProcess();
+            return proc is not null;
+        }
+
+        public void OpenWallpaperEngineMainWindow() =>
+            _ = TryOpenWallpaperEngineMainWindow(out _);
+
+        internal bool TryOpenWallpaperEngineMainWindow(out WorkshopDiagnostic? diagnostic)
+        {
+            diagnostic = null;
             try
             {
                 string? wallpaperEnginePath = GetWallpaperEnginePath();
                 if (string.IsNullOrEmpty(wallpaperEnginePath) || !File.Exists(wallpaperEnginePath))
                 {
-                    Console.WriteLine("错误：未找到 Wallpaper Engine 可执行文件，请在设置中手动指定路径或安装 Wallpaper Engine。");
-                    return;
+                    diagnostic = WorkshopDiagnostics.WeNotInstalled();
+                    return false;
                 }
-
-                Console.WriteLine($"找到 Wallpaper Engine 路径: {wallpaperEnginePath}");
 
                 // 1) 如果已经运行 -> 尝试唤回主窗口（更可靠）
                 using var runningProcess = GetRunningWallpaperProcess();
                 if (runningProcess != null)
                 {
-                    Console.WriteLine($"Wallpaper Engine 已在运行，进程 ID: {runningProcess.Id}");
                     IntPtr hWnd = runningProcess.MainWindowHandle;
                     if (hWnd == IntPtr.Zero)
-                    {
-                        // 有时 MainWindowHandle 可能为 0（尚未创建或隐藏），尝试枚举或直接尝试启动无参数以让主程序处理
-                        Console.WriteLine("MainWindowHandle 为 0，尝试启动无参数以唤回窗口");
-                        TryStartProcessNormally(wallpaperEnginePath);
-                        return;
-                    }
+                        return TryStartProcessNormally(wallpaperEnginePath, out diagnostic);
 
-                    // 如果最小化则还原
                     if (IsIconic(hWnd))
-                    {
                         ShowWindow(hWnd, SW_RESTORE);
-                        Console.WriteLine("Wallpaper Engine 窗口已从最小化状态还原");
-                    }
 
-                    // 试图安全地把窗口置前
                     BringWindowToFront(hWnd);
-                    Console.WriteLine("已唤回 Wallpaper Engine 主窗口（进程已在运行）。");
-                    return;
+                    return true;
                 }
 
                 // 2) 未运行 -> 正常启动 exe
-                Console.WriteLine("Wallpaper Engine 未运行，尝试启动可执行程序");
-                TryStartProcessNormally(wallpaperEnginePath);
+                return TryStartProcessNormally(wallpaperEnginePath, out diagnostic);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                Console.WriteLine($"启动 Wallpaper Engine 失败: {ex.Message}");
+                diagnostic = WorkshopDiagnostics.WeLaunchFailed(ex.GetType().Name);
+                return false;
             }
         }
 
@@ -725,33 +732,31 @@ namespace WallArchivist.Services
             return null;
         }
 
-        private void TryStartProcessNormally(string wallpaperEnginePath)
+        private bool TryStartProcessNormally(string wallpaperEnginePath, out WorkshopDiagnostic? diagnostic)
         {
+            diagnostic = null;
             try
             {
                 var startInfo = new ProcessStartInfo
                 {
                     FileName = wallpaperEnginePath,
-                    Arguments = "", // 不传参数以确保主程序正常启动并显示主窗口
-                    UseShellExecute = true, // 启动 GUI 应用时建议 true
+                    Arguments = "",
+                    UseShellExecute = true,
                     CreateNoWindow = false,
                     WorkingDirectory = Path.GetDirectoryName(wallpaperEnginePath) ?? Environment.CurrentDirectory
                 };
 
                 using Process? proc = Process.Start(startInfo);
                 if (proc != null)
-                {
-                    Console.WriteLine("成功启动 Wallpaper Engine 可执行程序。");
-                    // 不等待退出，不做 WaitForExit
-                }
-                else
-                {
-                    Console.WriteLine("启动 Wallpaper Engine 失败：Process.Start 返回 null。");
-                }
+                    return true;
+
+                diagnostic = WorkshopDiagnostics.WeLaunchFailed("ProcessStartReturnedNull");
+                return false;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                Console.WriteLine($"启动 Wallpaper Engine 时发生异常: {ex.Message}");
+                diagnostic = WorkshopDiagnostics.WeLaunchFailed(ex.GetType().Name);
+                return false;
             }
         }
 

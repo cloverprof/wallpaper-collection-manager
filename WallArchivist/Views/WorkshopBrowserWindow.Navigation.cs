@@ -225,6 +225,8 @@ public sealed partial class WorkshopBrowserWindow
         CancelActiveSearch();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         _searchCts = cts;
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(25));
 
         // History and presets can narrow the rating independently of the rail.
         if (_activeDetailItem is { } open && !_ratingFilter.Allows(open.Item.Rating)) CloseDetailDrawer();
@@ -238,6 +240,8 @@ public sealed partial class WorkshopBrowserWindow
         RenderContextHeader(null);
         RenderActiveFilterChips();
         foreach (var (tag, chip) in _detailTagButtons) PaintTag(chip, tag);
+        ResetCoverFailureTracking();
+        ClearErrorEmptyState();
         SetSearchBusy(true);
         EmptyOpenBrowserButton.Visibility = Visibility.Collapsed;
 
@@ -278,12 +282,12 @@ public sealed partial class WorkshopBrowserWindow
 
             WorkshopBrowsePage page = effectiveQuery.Mode switch
             {
-                WorkshopBrowseMode.Collections => await _options.Gateway.BrowseCollectionsAsync(effectiveQuery, cts.Token),
+                WorkshopBrowseMode.Collections => await _options.Gateway.BrowseCollectionsAsync(effectiveQuery, timeoutCts.Token),
                 WorkshopBrowseMode.CollectionChildren when effectiveQuery.CollectionId != 0 =>
-                    await _options.Gateway.GetCollectionChildrenAsync(effectiveQuery.CollectionId, effectiveQuery.NormalizedPage, effectiveQuery.RatingFilter, cts.Token),
+                    await _options.Gateway.GetCollectionChildrenAsync(effectiveQuery.CollectionId, effectiveQuery.NormalizedPage, effectiveQuery.RatingFilter, timeoutCts.Token),
                 WorkshopBrowseMode.AuthorPublished when effectiveQuery.AuthorSteamId != 0 =>
-                    await _options.Gateway.GetAuthorPublishedAsync(effectiveQuery.AuthorSteamId, effectiveQuery, cts.Token),
-                _ => await _options.Gateway.BrowseAsync(effectiveQuery, cts.Token)
+                    await _options.Gateway.GetAuthorPublishedAsync(effectiveQuery.AuthorSteamId, effectiveQuery, timeoutCts.Token),
+                _ => await _options.Gateway.BrowseAsync(effectiveQuery, timeoutCts.Token)
             };
 
             if (_isClosed || cts.IsCancellationRequested || epoch != _requestEpoch) return;
@@ -317,11 +321,55 @@ public sealed partial class WorkshopBrowserWindow
                 _currentPageData = null;
                 _rawPageItems.Clear();
                 _visibleItems.Clear();
-                ShowEmptyState(
-                    UiText.Get("加载工坊内容失败"),
-                    FormatFriendlyError(ex),
-                    showBrowserFallback: true);
-                BackendBadgeText.Text = UiText.Get("离线 / 异常");
+                bool userCanceled = cts.IsCancellationRequested && !timeoutCts.IsCancellationRequested;
+                var diag = WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey, isUserCanceled: userCanceled);
+                ShowErrorEmptyState(diag, () => ExecuteBrowseAsync(query, pushHistory: false));
+                BackendBadgeText.Text = diag.CodeChipText;
+                BackendBadgeBorder.Visibility = Visibility.Visible;
+                ResultSummaryText.Text = "";
+            }
+        }
+        finally
+        {
+            if (epoch == _requestEpoch && !_isClosed)
+                SetSearchBusy(false);
+        }
+    }
+
+    private async Task RunWebOnlyRetryAsync()
+    {
+        if (_isClosed || _options.RetryWebOnlyAsync is not { } webRetry) return;
+        var query = BuildCurrentQuery(page: 1);
+        int epoch = Interlocked.Increment(ref _requestEpoch);
+        CancelActiveSearch();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        _searchCts = cts;
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(25));
+
+        ResetCoverFailureTracking();
+        ClearErrorEmptyState();
+        SetSearchBusy(true);
+        try
+        {
+            var page = await webRetry(query, timeoutCts.Token);
+            if (_isClosed || cts.IsCancellationRequested || epoch != _requestEpoch) return;
+            _currentPageData = page;
+            _rawPageItems = page.Items.Where(i => _ratingFilter.Allows(i.Item.Rating)).ToList();
+            RebuildVisibleItems();
+            CardsScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested || _isClosed || epoch != _requestEpoch) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed && epoch == _requestEpoch)
+            {
+                _currentPageData = null;
+                _rawPageItems.Clear();
+                _visibleItems.Clear();
+                var diag = WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey);
+                ShowErrorEmptyState(diag, RunWebOnlyRetryAsync);
+                BackendBadgeText.Text = diag.CodeChipText;
                 BackendBadgeBorder.Visibility = Visibility.Visible;
                 ResultSummaryText.Text = "";
             }
@@ -619,18 +667,8 @@ public sealed partial class WorkshopBrowserWindow
         q.AuthorSteamId,
         q.CollectionId);
 
-    private static string FormatFriendlyError(Exception ex) => ex switch
-    {
-        WorkshopHttpRateLimitException => UiText.Get("请求过于频繁（HTTP 429），请稍后再试或确认 Steam 客户端在线。"),
-        WorkshopHttpChallengeException => UiText.Get("工坊网页触发了验证页，无法自动访问；请稍后重试或改用浏览器打开。"),
-        System.Net.Http.HttpRequestException http when http.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized =>
-            UiText.Get("接口拒绝访问，请检查个人 Steam Web API Key 是否有效。"),
-        System.Net.Http.HttpRequestException => UiText.Get("网络连接失败，请检查网络或代理设置后重试。"),
-        TimeoutException or OperationCanceledException => UiText.Get("请求超时，请稍后重试。"),
-        System.IO.IOException or UnauthorizedAccessException => UiText.Get("读写本地文件失败，请检查文件权限后重试。"),
-        System.Text.Json.JsonException => UiText.Get("工坊返回数据格式异常，请稍后重试。"),
-        _ => UiText.Get("操作失败，请稍后重试或改用浏览器打开。")
-    };
+    private string FormatFriendlyError(Exception ex) =>
+        WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey).FormatCompactLine();
 
     private void EmptyOpenBrowserButton_Click(object sender, RoutedEventArgs e)
     {

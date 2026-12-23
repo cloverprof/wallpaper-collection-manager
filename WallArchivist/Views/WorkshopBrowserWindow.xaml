@@ -285,6 +285,7 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
@@ -350,14 +351,42 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Dismissible lightweight diagnostic banner (CDN / disk / Steam queue stall) -->
+                    <Border x:Name="DiagnosticBanner" Grid.Row="1" CornerRadius="7" Padding="10,6"
+                            BorderThickness="1" Visibility="Collapsed">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="DiagnosticBannerCodeBorder" Grid.Column="0" CornerRadius="4" Padding="6,2"
+                                    BorderThickness="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="DiagnosticBannerCodeText" FontFamily="Consolas" FontSize="11"
+                                           FontWeight="SemiBold" />
+                            </Border>
+                            <TextBlock x:Name="DiagnosticBannerMessageText" Grid.Column="1" FontSize="12"
+                                       TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <Button x:Name="DiagnosticBannerActionButton" Grid.Column="2" Height="26" Padding="10,0"
+                                    CornerRadius="5" FontSize="11.5" VerticalAlignment="Center" Visibility="Collapsed"
+                                    Click="DiagnosticBannerActionButton_Click" />
+                            <Button x:Name="DiagnosticBannerCloseButton" Grid.Column="3" Width="24" Height="24"
+                                    Padding="0" CornerRadius="5" Background="Transparent" BorderThickness="0"
+                                    VerticalAlignment="Center" Click="DiagnosticBannerCloseButton_Click">
+                                <FontIcon Glyph="&#xE711;" FontSize="10" />
+                            </Button>
+                        </Grid>
+                    </Border>
+
                     <!-- Active filter chips bar -->
-                    <ScrollViewer x:Name="ActiveChipsScroll" Grid.Row="1" HorizontalScrollBarVisibility="Auto"
+                    <ScrollViewer x:Name="ActiveChipsScroll" Grid.Row="2" HorizontalScrollBarVisibility="Auto"
                                   VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
                         <StackPanel x:Name="ActiveChipsHost" Orientation="Horizontal" Spacing="5" Padding="0,1" />
                     </ScrollViewer>
 
                     <!-- Virtualized ItemsRepeater 1:1 card grid + empty/error state -->
-                    <Grid Grid.Row="2">
+                    <Grid Grid.Row="3">
                         <ScrollViewer x:Name="CardsScrollViewer" VerticalScrollBarVisibility="Visible"
                                       HorizontalScrollBarVisibility="Disabled" Padding="2,2,4,2">
                             <ItemsRepeater x:Name="CardsRepeater" SizeChanged="CardsRepeater_SizeChanged" VerticalCacheLength="2">
@@ -374,17 +403,36 @@
 
                         <ProgressBar x:Name="SearchProgress" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed" />
                         <StackPanel x:Name="EmptyStatePanel" Padding="24,18" CornerRadius="10" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                    Spacing="8" MaxWidth="440" Visibility="Collapsed">
-                            <FontIcon x:Name="EmptyStateIcon" Glyph="&#xE721;" FontSize="32" HorizontalAlignment="Center" />
-                            <TextBlock x:Name="EmptyStateTitle" FontSize="16" TextWrapping="Wrap" FontWeight="SemiBold"
+                                    Spacing="8" MaxWidth="480" Visibility="Collapsed">
+                            <FontIcon x:Name="EmptyStateIcon" Glyph="&#xE721;" FontSize="30" HorizontalAlignment="Center" />
+                            <Border x:Name="EmptyErrorCodeBadge" CornerRadius="5" Padding="8,2" BorderThickness="1"
+                                    HorizontalAlignment="Center" Visibility="Collapsed">
+                                <TextBlock x:Name="EmptyErrorCodeText" FontFamily="Consolas" FontSize="11.5"
+                                           FontWeight="SemiBold" IsTextSelectionEnabled="True" />
+                            </Border>
+                            <TextBlock x:Name="EmptyStateTitle" FontSize="15.5" TextWrapping="Wrap" FontWeight="SemiBold"
                                        TextAlignment="Center" HorizontalAlignment="Center" />
-                            <TextBlock x:Name="EmptyStateSubtitle" FontSize="12.5" TextWrapping="Wrap"
+                            <TextBlock x:Name="EmptyStateSubtitle" FontSize="12.5" TextWrapping="Wrap" LineHeight="19"
                                        TextAlignment="Center" HorizontalAlignment="Center" />
                             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
+                                <Button x:Name="EmptyRetryButton" Height="30" Padding="13,0" CornerRadius="6"
+                                        Style="{StaticResource AccentButtonStyle}" Visibility="Collapsed"
+                                        Click="EmptyRetryButton_Click" />
+                                <Button x:Name="EmptyLaunchAppButton" Height="30" Padding="12,0" CornerRadius="6"
+                                        Visibility="Collapsed" Click="EmptyLaunchAppButton_Click" />
                                 <Button x:Name="EmptyResetFiltersButton" Height="30" Padding="12,0" CornerRadius="6"
                                         Click="EmptyResetFiltersButton_Click" />
                                 <Button x:Name="EmptyOpenBrowserButton" Height="30" Padding="12,0" CornerRadius="6"
                                         Visibility="Collapsed" Click="EmptyOpenBrowserButton_Click" />
+                            </StackPanel>
+                            <StackPanel x:Name="EmptyDiagFooterRow" Orientation="Horizontal" Spacing="10"
+                                        HorizontalAlignment="Center" Visibility="Collapsed">
+                                <Button x:Name="EmptyRetryWebButton" Height="26" Padding="9,0" CornerRadius="5"
+                                        FontSize="11.5" Background="Transparent" BorderThickness="1"
+                                        Visibility="Collapsed" Click="EmptyRetryWebButton_Click" />
+                                <Button x:Name="EmptyCopyDiagButton" Height="26" Padding="9,0" CornerRadius="5"
+                                        FontSize="11.5" Background="Transparent" BorderThickness="1"
+                                        Click="EmptyCopyDiagButton_Click" />
                             </StackPanel>
                         </StackPanel>
                     </Grid>

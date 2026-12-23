@@ -55,6 +55,8 @@ public sealed partial class WorkshopBrowserWindow
         public readonly Button Remove = new();
         public QueueEntry? Entry;
         public QueueItemState? LastState;
+        public bool LastStalled;
+        public string? LastErrorCode;
         public int LastPercent = -1;
         public ulong LastTotal;
 
@@ -119,10 +121,13 @@ public sealed partial class WorkshopBrowserWindow
         row.Action.Click += (_, _) =>
         {
             if (_isClosed || row.Entry is not { } entry) return;
-            if (entry.State == QueueItemState.Failed)
+            if (entry.State == QueueItemState.Failed || entry.IsStalled)
             {
                 entry.State = QueueItemState.Queued;
+                entry.IsStalled = false;
+                entry.ErrorCode = null;
                 entry.ErrorText = null;
+                entry.LastProgressUtc = DateTimeOffset.UtcNow;
                 _ = ProcessPendingQueueAsync();
             }
             else if (entry.State == QueueItemState.Queued && _queueEntries.IndexOf(entry) is int index && index > 0)
@@ -145,41 +150,52 @@ public sealed partial class WorkshopBrowserWindow
         if (row.Entry is not { } entry) return;
         int pct = (int)Math.Round(entry.ProgressPercent);
         bool failed = entry.State == QueueItemState.Failed;
-        row.Action.IsEnabled = failed || (entry.State == QueueItemState.Queued && _queueEntries.Count > 0 && _queueEntries[0] != entry);
-        if (row.LastState == entry.State && row.LastPercent == pct && row.LastTotal == entry.BytesTotal) return;
+        bool stalled = entry.IsStalled && !failed;
+        row.Action.IsEnabled = failed || stalled || (entry.State == QueueItemState.Queued && _queueEntries.Count > 0 && _queueEntries[0] != entry);
+        string? rowErrorKey = entry.ErrorCode;
+        if (row.LastState == entry.State && row.LastStalled == stalled && row.LastErrorCode == rowErrorKey
+            && row.LastPercent == pct && row.LastTotal == entry.BytesTotal)
+            return;
 
-        if (row.LastState != entry.State)
+        if (row.LastState != entry.State || row.LastStalled != stalled || row.LastErrorCode != rowErrorKey)
         {
-            var (glyph, tint) = entry.State switch
-            {
-                QueueItemState.Queued => ("\uE823", _textSecondaryBrush),
-                QueueItemState.Subscribing => ("\uE898", _accentBrush),
-                QueueItemState.Downloading => ("\uE896", _infoBlueBrush),
-                QueueItemState.Pending => ("\uE823", _warnAmberBrush),
-                QueueItemState.Installed => ("\uE73E", _safeGreenBrush),
-                _ => ("\uE783", _dangerRedBrush)
-            };
+            var (glyph, tint) = stalled
+                ? ("\uE7BA", _warnAmberBrush)
+                : entry.State switch
+                {
+                    QueueItemState.Queued => ("\uE823", _textSecondaryBrush),
+                    QueueItemState.Subscribing => ("\uE898", _accentBrush),
+                    QueueItemState.Downloading => ("\uE896", _infoBlueBrush),
+                    QueueItemState.Pending => ("\uE823", _warnAmberBrush),
+                    QueueItemState.Installed => ("\uE73E", _safeGreenBrush),
+                    _ => ("\uE783", _dangerRedBrush)
+                };
             row.Signal.Glyph = glyph;
             row.Signal.Foreground = row.State.Foreground = row.Bar.Foreground = tint;
-            row.Action.Content = new FontIcon { Glyph = failed ? "\uE72C" : "\uE74A", FontSize = 12 };
-            NameAction(row.Action, failed ? UiText.Get("重试") : UiText.Get("上移"));
+            row.Action.Content = new FontIcon { Glyph = (failed || stalled) ? "\uE72C" : "\uE74A", FontSize = 12 };
+            NameAction(row.Action, (failed || stalled) ? UiText.Get("重试") : UiText.Get("上移"));
             ToolTipService.SetToolTip(row.State, entry.ErrorText ?? "");
         }
-        row.State.Text = entry.State switch
-        {
-            QueueItemState.Queued => UiText.Get("排队中"),
-            QueueItemState.Subscribing => UiText.Get("提交订阅"),
-            QueueItemState.Downloading => entry.BytesTotal > 0 ? UiText.Format($"下载中 {pct}%") : UiText.Get("正在下载"),
-            QueueItemState.Pending => UiText.Get("等待下载"),
-            QueueItemState.Installed => UiText.Get("已入库"),
-            _ => UiText.Get("失败")
-        };
+
+        row.State.Text = stalled
+            ? (rowErrorKey is { Length: > 0 } sc ? UiText.Format($"等待 · {sc}") : UiText.Get("等待响应"))
+            : entry.State switch
+            {
+                QueueItemState.Queued => UiText.Get("排队中"),
+                QueueItemState.Subscribing => UiText.Get("提交订阅"),
+                QueueItemState.Downloading => entry.BytesTotal > 0 ? UiText.Format($"下载中 {pct}%") : UiText.Get("正在下载"),
+                QueueItemState.Pending => UiText.Get("等待下载"),
+                QueueItemState.Installed => UiText.Get("已入库"),
+                _ => rowErrorKey is { Length: > 0 } fc ? UiText.Format($"失败 · {fc}") : UiText.Get("失败")
+            };
         long bytes = entry.BytesTotal is > 0 and <= long.MaxValue ? (long)entry.BytesTotal : entry.EstimatedBytes;
         row.Size.Text = bytes > 0 ? WallpaperDiskSize.FormatCompact(bytes) : "—";
-        row.Bar.IsIndeterminate = entry.State == QueueItemState.Subscribing
-            || (entry.State == QueueItemState.Downloading && entry.BytesTotal == 0);
+        row.Bar.IsIndeterminate = !stalled && (entry.State == QueueItemState.Subscribing
+            || (entry.State == QueueItemState.Downloading && entry.BytesTotal == 0));
         row.Bar.Value = entry.State == QueueItemState.Installed ? 100 : entry.ProgressPercent;
         row.LastState = entry.State;
+        row.LastStalled = stalled;
+        row.LastErrorCode = rowErrorKey;
         row.LastPercent = pct;
         row.LastTotal = entry.BytesTotal;
     }

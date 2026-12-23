@@ -518,7 +518,7 @@ internal sealed class WorkshopDownloadQueue : IDisposable
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    MarkChunkFailed(chunkIds, ex.Message);
+                    MarkChunkFailed(chunkIds, WorkshopDiagnostics.Classify(ex).FormatCompactLine());
                 }
 
                 RaiseStateChanged();
@@ -708,7 +708,7 @@ internal sealed class WorkshopDownloadQueue : IDisposable
                 else if (result.Unconfirmed.Contains(id))
                 {
                     item.Status = WorkshopQueueItemStatus.Failed;
-                    item.FailureReason = "Steam did not confirm subscription.";
+                    item.FailureReason = $"[{WorkshopErrorCodes.SteamInitFailed}] Steam did not confirm subscription.";
                 }
                 else if (result.NotAttempted.Contains(id))
                 {
@@ -724,7 +724,7 @@ internal sealed class WorkshopDownloadQueue : IDisposable
                 else
                 {
                     item.Status = WorkshopQueueItemStatus.Failed;
-                    item.FailureReason = "Subscription status was not returned.";
+                    item.FailureReason = $"[{WorkshopErrorCodes.SteamInitFailed}] Subscription status was not returned.";
                 }
             }
 
