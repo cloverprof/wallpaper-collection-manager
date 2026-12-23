@@ -116,7 +116,7 @@ chinesesimplified.UpgradePreserveInfo=升级仅更新程序文件，绝不删除
 #endif
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:DesktopShortcutTask}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
+Name: "desktopicon"; Description: "{cm:DesktopShortcutTask}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
 ; Overwrite only application binaries & bundled assets.

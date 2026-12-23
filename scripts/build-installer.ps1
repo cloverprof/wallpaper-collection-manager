@@ -129,6 +129,61 @@ if (-not (Test-Path (Join-Path $StagingDir "WallArchivist.exe"))) {
     throw "Published payload missing WallArchivist.exe in $StagingDir"
 }
 
+# 4b. Fail-fast payload integrity assertions (never emit a stale or incomplete package)
+$runtimeConfigPath = Join-Path $StagingDir "WallArchivist.runtimeconfig.json"
+if (-not (Test-Path $runtimeConfigPath)) {
+    throw "Published payload missing WallArchivist.runtimeconfig.json: $runtimeConfigPath"
+}
+$runtimeConfig = Get-Content -Path $runtimeConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$runtimeOptionsProp = $runtimeConfig.PSObject.Properties["runtimeOptions"]
+$configPropsObj = if ($runtimeOptionsProp -and $null -ne $runtimeOptionsProp.Value) {
+    $runtimeOptionsProp.Value.PSObject.Properties["configProperties"]
+} else {
+    $null
+}
+$debuggerFlagProp = if ($configPropsObj -and $null -ne $configPropsObj.Value) {
+    $configPropsObj.Value.PSObject.Properties["System.Diagnostics.Debugger.IsSupported"]
+} else {
+    $null
+}
+if (-not $debuggerFlagProp -or ($debuggerFlagProp.Value -isnot [bool]) -or $debuggerFlagProp.Value) {
+    throw "Payload validation failed: WallArchivist.runtimeconfig.json must set `"System.Diagnostics.Debugger.IsSupported`": false."
+}
+
+$directMlHits = @(Get-ChildItem -Path $StagingDir -Filter "DirectML.dll" -Recurse -File -ErrorAction SilentlyContinue)
+if ($directMlHits.Count -gt 0) {
+    $paths = ($directMlHits | ForEach-Object { $_.FullName }) -join "; "
+    throw "Payload validation failed: DirectML.dll must be trimmed from published payload, found: $paths"
+}
+
+$modelsDir = Join-Path $StagingDir "Assets\Models"
+$modelFiles = if (Test-Path $modelsDir) { @(Get-ChildItem -Path $modelsDir -File) } else { @() }
+if ($modelFiles.Count -ne 5) {
+    $found = ($modelFiles | ForEach-Object { $_.Name }) -join ", "
+    throw "Payload validation failed: Assets\Models must contain exactly 5 files, found $($modelFiles.Count) ($found)."
+}
+
+$themesDir = Join-Path $StagingDir "Assets\Themes"
+$themePngs = if (Test-Path $themesDir) { @(Get-ChildItem -Path $themesDir -File -Filter "*.png") } else { @() }
+if ($themePngs.Count -ne 17) {
+    throw "Payload validation failed: Assets\Themes must contain exactly 17 PNG files, found $($themePngs.Count)."
+}
+
+$publishedRulesPath = Join-Path $StagingDir "Assets\ClassificationRules.json"
+$communityRulesPath = Join-Path $RepoRoot "community\community-classification.json"
+if (-not (Test-Path $publishedRulesPath)) {
+    throw "Payload validation failed: missing Assets\ClassificationRules.json at $publishedRulesPath"
+}
+if (-not (Test-Path $communityRulesPath)) {
+    throw "Payload validation failed: missing reference community\community-classification.json at $communityRulesPath"
+}
+$publishedRulesHash = (Get-FileHash -Path $publishedRulesPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$communityRulesHash = (Get-FileHash -Path $communityRulesPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($publishedRulesHash -ne $communityRulesHash) {
+    throw "Payload validation failed: Assets\ClassificationRules.json SHA-256 ($publishedRulesHash) does not match community\community-classification.json ($communityRulesHash)."
+}
+Write-Host "[WallArchivist] Payload checks passed (Debugger.IsSupported=false, DirectML trimmed, 5 model files, 17 theme PNGs, ClassificationRules SHA-256 verified)." -ForegroundColor Green
+
 # 5. Preserve / bundle wall_glass.dll if present
 $wallGlassCandidates = @()
 if (-not [string]::IsNullOrWhiteSpace($WallGlassPath)) {
