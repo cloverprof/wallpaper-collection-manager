@@ -227,25 +227,30 @@ internal sealed partial class WallpaperHdExportWindow : Window
             minWidthDip: 780, minHeightDip: 560);
     }
 
+    private void OnLiveGlassChanged()
+    {
+        if (_isClosed) return;
+        ApplyWindowMaterialAndTheme();
+    }
+
     private void ApplyWindowMaterialAndTheme()
     {
         var theme = ThemeService.Active;
-        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme);
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         if (_lastThemeSignature == signature)
             return;
 
+        WindowMaterialHelper.Sync(this, Root, ref _backdrop, OnLiveGlassChanged);
+        signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         _lastThemeSignature = signature;
-        WindowMaterialHelper.Sync(this, Root, ref _backdrop);
-        bool translucent = theme.Translucent && theme.Finish != WindowFinish.Solid;
-        bool isLight = theme.Mode == ElementTheme.Light;
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
 
-        _cardBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: false);
-        _subtleBrush = WindowMaterialHelper.CreateCardBrush(theme, subtle: true);
-        _cardBorderBrush = translucent
-            ? new SolidColorBrush(isLight
-                ? Color.FromArgb(36, 0, 0, 0)
-                : Color.FromArgb(44, 255, 255, 255))
-            : ThemeService.Brush("BorderBrush");
+        if (_cardBrush is null) _cardBrush = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.Card));
+        else WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
+        if (_subtleBrush is null) _subtleBrush = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle));
+        else WindowMaterialHelper.SetBrushColor(_subtleBrush, palette.PanelSubtle);
+        if (_cardBorderBrush is null) _cardBorderBrush = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.BorderHairline));
+        else WindowMaterialHelper.SetBrushColor(_cardBorderBrush, palette.BorderHairline);
 
         Border[] cards =
         [
@@ -1385,8 +1390,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         FilmstripPanel.Children.Clear();
         _previewBgra = null;
         _previewPngBytes = null;
-        try { SystemBackdrop = null; } catch { }
-        _backdrop = null;
+        WindowMaterialHelper.Detach(this, ref _backdrop);
         ClearUnpackResources();
     }
 

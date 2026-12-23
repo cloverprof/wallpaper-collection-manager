@@ -121,19 +121,20 @@ public sealed partial class BilibiliHarvestWindow : Window
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
     private bool _themeBindingsInitialized;
+    private LinearGradientBrush? _glassRimBrush;
 
-    // Theme-resolved owned brushes (Astra Section 2.6) — mutated in-place on genuine theme changes
+    // Theme-resolved owned brushes — mutated in-place on genuine theme or live-glass changes
     // so realized rows and XAML chrome never trigger brush detachment or allocation churn.
-    private readonly SolidColorBrush _panelBrush = new(Color.FromArgb(232, 20, 27, 38));
-    private readonly SolidColorBrush _panelSubtleBrush = new(Color.FromArgb(18, 255, 255, 255));
-    private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(232, 20, 27, 38));
-    private readonly SolidColorBrush _specStripBrush = new(Color.FromArgb(230, 36, 48, 64));
-    private readonly SolidColorBrush _coverFallbackBrush = new(Color.FromArgb(255, 22, 28, 36));
+    private readonly SolidColorBrush _panelBrush = new(Color.FromArgb(105, 18, 24, 34));
+    private readonly SolidColorBrush _panelSubtleBrush = new(Color.FromArgb(28, 255, 255, 255));
+    private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(81, 20, 27, 38));
+    private readonly SolidColorBrush _specStripBrush = new(Color.FromArgb(100, 28, 39, 54));
+    private readonly SolidColorBrush _coverFallbackBrush = new(Color.FromArgb(176, 22, 28, 36));
     private readonly SolidColorBrush _badgeOverlayBrush = new(Color.FromArgb(176, 0, 0, 0));
     private readonly SolidColorBrush _textPrimaryBrush = new(Color.FromArgb(255, 245, 247, 251));
-    private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(255, 212, 220, 231));
-    private readonly SolidColorBrush _borderHairlineBrush = new(Color.FromArgb(38, 255, 255, 255));
-    private readonly SolidColorBrush _tabActiveBgBrush = new(Color.FromArgb(28, 255, 255, 255));
+    private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(238, 214, 223, 236));
+    private readonly SolidColorBrush _borderHairlineBrush = new(Color.FromArgb(52, 255, 255, 255));
+    private readonly SolidColorBrush _tabActiveBgBrush = new(Color.FromArgb(36, 255, 255, 255));
     private readonly SolidColorBrush _tabAccentLineBrush = new(Color.FromArgb(255, 96, 165, 250));
     private readonly SolidColorBrush _dotExactBrush = new(Color.FromArgb(255, 101, 215, 164));
     private readonly SolidColorBrush _dotPendingBrush = new(Color.FromArgb(255, 255, 198, 107));
@@ -444,55 +445,40 @@ public sealed partial class BilibiliHarvestWindow : Window
             brush.Color = color;
     }
 
+    private void OnLiveGlassChanged()
+    {
+        if (_isClosed) return;
+        ApplyThemeResources();
+    }
+
     private void ApplyThemeResources()
     {
         var theme = ThemeService.Active;
-        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme);
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         if (_lastThemeSignature == signature)
             return;
 
+        WindowMaterialHelper.Sync(this, Root, ref _backdrop, OnLiveGlassChanged);
+        signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         _lastThemeSignature = signature;
-        bool light = signature.Material.IsLight;
-        bool translucent = signature.Material.Translucent && signature.Material.Finish != WindowFinish.Solid;
-        WindowMaterialHelper.Sync(this, Root, ref _backdrop);
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        bool light = palette.IsLight;
 
-        if (!translucent)
-        {
-            SetBrushColor(_panelBrush, WindowMaterialHelper.ToWinUiColor(signature.SurfaceColor));
-            SetBrushColor(_panelSubtleBrush, WindowMaterialHelper.ToWinUiColor(signature.SideColor));
-            SetBrushColor(_cardBrush, WindowMaterialHelper.ToWinUiColor(signature.SurfaceColor));
-            SetBrushColor(_specStripBrush, WindowMaterialHelper.ToWinUiColor(signature.SideColor));
-            SetBrushColor(_coverFallbackBrush, WindowMaterialHelper.ToWinUiColor(signature.SideColor));
-            SetBrushColor(_textPrimaryBrush, WindowMaterialHelper.ToWinUiColor(signature.TextPrimaryColor));
-            SetBrushColor(_textSecondaryBrush, WindowMaterialHelper.ToWinUiColor(signature.TextSecondaryColor));
-            SetBrushColor(_borderHairlineBrush, WindowMaterialHelper.ToWinUiColor(signature.BorderColor));
-            SetBrushColor(_tabActiveBgBrush, WindowMaterialHelper.ToWinUiColor(signature.SelectionColor));
-        }
-        else if (light)
-        {
-            SetBrushColor(_panelBrush, Color.FromArgb(230, 247, 249, 252));
-            SetBrushColor(_panelSubtleBrush, Color.FromArgb(196, 236, 241, 247));
-            SetBrushColor(_cardBrush, Color.FromArgb(235, 247, 249, 252));
-            SetBrushColor(_specStripBrush, Color.FromArgb(242, 230, 236, 244));
-            SetBrushColor(_coverFallbackBrush, Color.FromArgb(255, 224, 230, 238));
-            SetBrushColor(_textPrimaryBrush, Color.FromArgb(255, 20, 27, 38));
-            SetBrushColor(_textSecondaryBrush, Color.FromArgb(255, 59, 72, 90));
-            SetBrushColor(_borderHairlineBrush, Color.FromArgb(36, 20, 27, 38));
-            SetBrushColor(_tabActiveBgBrush, Color.FromArgb(30, 20, 27, 38));
-        }
-        else
-        {
-            // Dark glass values from Astra Section 2.6
-            SetBrushColor(_panelBrush, Color.FromArgb(232, 20, 27, 38));
-            SetBrushColor(_panelSubtleBrush, Color.FromArgb(18, 255, 255, 255));
-            SetBrushColor(_cardBrush, Color.FromArgb(232, 20, 27, 38));
-            SetBrushColor(_specStripBrush, Color.FromArgb(230, 36, 48, 64));
-            SetBrushColor(_coverFallbackBrush, Color.FromArgb(255, 22, 28, 36));
-            SetBrushColor(_textPrimaryBrush, Color.FromArgb(255, 245, 247, 251));
-            SetBrushColor(_textSecondaryBrush, Color.FromArgb(255, 212, 220, 231));
-            SetBrushColor(_borderHairlineBrush, Color.FromArgb(38, 255, 255, 255));
-            SetBrushColor(_tabActiveBgBrush, Color.FromArgb(28, 255, 255, 255));
-        }
+        SetBrushColor(_panelBrush, WindowMaterialHelper.ToWinUiColor(palette.Panel));
+        SetBrushColor(_panelSubtleBrush, WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle));
+        SetBrushColor(_cardBrush, WindowMaterialHelper.ToWinUiColor(palette.Card));
+        SetBrushColor(_specStripBrush, WindowMaterialHelper.ToWinUiColor(palette.SpecStrip));
+        SetBrushColor(_coverFallbackBrush, WindowMaterialHelper.ToWinUiColor(palette.CoverFallback));
+        SetBrushColor(_badgeOverlayBrush, WindowMaterialHelper.ToWinUiColor(palette.BadgeOverlay));
+        SetBrushColor(_textPrimaryBrush, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
+        SetBrushColor(_textSecondaryBrush, WindowMaterialHelper.ToWinUiColor(palette.TextSecondary));
+        SetBrushColor(_borderHairlineBrush, WindowMaterialHelper.ToWinUiColor(palette.BorderHairline));
+        SetBrushColor(_tabActiveBgBrush, WindowMaterialHelper.ToWinUiColor(palette.TabActiveBackground));
+
+        var chromeBorder = WindowMaterialHelper.UpdateGlassRimBrush(
+            ref _glassRimBrush, palette.IsTranslucent, light, _borderHairlineBrush);
+        TopPanelCard.BorderBrush = chromeBorder;
+        FooterCard.BorderBrush = chromeBorder;
 
         SetBrushColor(_tabAccentLineBrush, WindowMaterialHelper.ToWinUiColor(signature.PrimaryColor));
         SetBrushColor(_dotExactBrush, light ? Color.FromArgb(255, 9, 105, 61) : Color.FromArgb(255, 101, 215, 164));
@@ -504,7 +490,6 @@ public sealed partial class BilibiliHarvestWindow : Window
             _themeBindingsInitialized = true;
             WindowTitleText.Foreground = _textPrimaryBrush;
             TopPanelCard.Background = _panelBrush;
-            TopPanelCard.BorderBrush = _borderHairlineBrush;
             SourceDetailPanel.BorderBrush = _borderHairlineBrush;
             ModeSwitchContainer.Background = _panelSubtleBrush;
             ModeSwitchContainer.BorderBrush = _borderHairlineBrush;
@@ -518,7 +503,6 @@ public sealed partial class BilibiliHarvestWindow : Window
             AiStep3Card.BorderBrush = _borderHairlineBrush;
             TabBarBorder.BorderBrush = _borderHairlineBrush;
             FooterCard.Background = _panelBrush;
-            FooterCard.BorderBrush = _borderHairlineBrush;
 
             SourceSummaryText.Foreground = _textPrimaryBrush;
             ToggleSourceChevron.Foreground = _textSecondaryBrush;
@@ -2029,8 +2013,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         BatchActionsFlyout.Opening -= OnBatchActionsFlyoutOpening;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
 
-        try { SystemBackdrop = null; } catch (Exception ex) when (ex is not OutOfMemoryException) { }
-        _backdrop = null;
+        WindowMaterialHelper.Detach(this, ref _backdrop);
 
         if (_isExecuting)
         {

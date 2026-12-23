@@ -45,14 +45,15 @@ internal sealed class DesktopGlass
     internal bool Attached => _window != 0 && !_failed && _status > 0;
     internal int Status => _failed ? -1 : _status;
 
-    internal bool Apply(Window window, AppearanceSettings settings, bool day)
+    internal bool Apply(Window window, AppearanceSettings settings, bool day, bool preserveProcessFreeze = false)
     {
         if (!Available || _failed) return false;
         var handle = WindowNative.GetWindowHandle(window);
         try
         {
+            int freeze = settings.FreezeBehind && (_status > 0 || preserveProcessFreeze) ? 1 : 0;
             if (wa_glass_apply(handle, day ? 0 : 1, settings.Frost, settings.Tint, settings.Refraction,
-                settings.Saturation, settings.FreezeBehind && _status > 0 ? 1 : 0) < 0)
+                settings.Saturation, freeze) < 0)
             {
                 Stop(true);
                 return false;

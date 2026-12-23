@@ -11,8 +11,10 @@ using Windows.UI;
 namespace WallArchivist.Views;
 
 /// <summary>
-/// Applies the user's active window material (Glass/Acrylic/Blur/Mica/Solid + opacity + Low-Memory fallback)
-/// to standalone secondary windows so they match MainPage instead of rendering as opaque flat rectangles.
+/// One-stop material manager for standalone secondary windows.
+/// Applies the user's active window finish (including per-HWND wall_glass.dll DComp realtime liquid glass
+/// with automatic FrostedBackdrop fallback during startup, failure, Low-Memory, or High-Contrast modes)
+/// and provides a unified translucent surface palette so secondary windows match MainPage seamlessly.
 /// </summary>
 internal static class WindowMaterialHelper
 {
@@ -21,6 +23,10 @@ internal static class WindowMaterialHelper
         public WindowMaterialSignature? LastSignature;
         public SolidColorBrush? OwnedRootBrush;
         public Color? LastTitleBarForeground;
+        public DesktopGlass? LiveGlass;
+        public Action? LiveGlassChangedHandler;
+        public Action? OnLiveGlassStateChanged;
+        public bool IsDetached;
     }
 
     private static readonly ConditionalWeakTable<Window, WindowMaterialCache> WindowCaches = new();
@@ -29,17 +35,32 @@ internal static class WindowMaterialHelper
 
     internal static Color ToWinUiColor(ArgbColor color) => Color.FromArgb(color.A, color.R, color.G, color.B);
 
-    internal static WindowMaterialSignature CaptureMaterialSignature(ThemeService theme) => new(
+    internal static void SetBrushColor(SolidColorBrush brush, Color color)
+    {
+        if (brush.Color != color)
+            brush.Color = color;
+    }
+
+    internal static void SetBrushColor(SolidColorBrush brush, ArgbColor color) =>
+        SetBrushColor(brush, ToWinUiColor(color));
+
+    internal static bool IsLiveGlassAttached(Window? window) =>
+        window is not null
+        && WindowCaches.TryGetValue(window, out var cache)
+        && cache.LiveGlass is { Attached: true };
+
+    internal static WindowMaterialSignature CaptureMaterialSignature(ThemeService theme, Window? window = null) => new(
         IsLight: theme.Mode == ElementTheme.Light,
         Finish: theme.Finish,
         Translucent: theme.Translucent,
         CanvasColor: ToArgb(theme.CanvasColor),
         Surface: theme.Current.Surface,
         Frost: theme.Current.Frost,
-        Tint: theme.Current.Tint);
+        Tint: theme.Current.Tint,
+        LiveGlassAttached: IsLiveGlassAttached(window));
 
-    internal static SecondaryThemeSignature CaptureSecondaryThemeSignature(ThemeService theme) => new(
-        Material: CaptureMaterialSignature(theme),
+    internal static SecondaryThemeSignature CaptureSecondaryThemeSignature(ThemeService theme, Window? window = null) => new(
+        Material: CaptureMaterialSignature(theme, window),
         PrimaryColor: ToArgb(ThemeService.Brush("PrimaryBrush").Color),
         SurfaceColor: ToArgb(ThemeService.Brush("SurfaceBrush").Color),
         SideColor: ToArgb(ThemeService.Brush("SideBrush").Color),
@@ -48,12 +69,86 @@ internal static class WindowMaterialHelper
         BorderColor: ToArgb(ThemeService.Brush("BorderBrush").Color),
         SelectionColor: ToArgb(ThemeService.Brush("SelectionBrush").Color));
 
-    internal static void Sync(Window window, Panel root, ref SystemBackdrop? backdrop)
+    internal static SecondaryGlassSurfacePalette ComputeSurfacePalette(SecondaryThemeSignature signature) =>
+        SecondaryGlassSurfacePalette.Compute(signature);
+
+    /// <summary>
+    /// Updates a cached diagonal specular glass rim border brush in-place (zero allocation after first call).
+    /// Returns the solid hairline fallback when translucency is disabled.
+    /// </summary>
+    internal static Brush UpdateGlassRimBrush(
+        ref LinearGradientBrush? cached,
+        bool translucent,
+        bool light,
+        SolidColorBrush opaqueFallback)
+    {
+        if (!translucent)
+            return opaqueFallback;
+
+        byte top = light ? (byte)175 : (byte)76;
+        byte mid = light ? (byte)72 : (byte)26;
+        byte bottom = light ? (byte)128 : (byte)48;
+
+        if (cached is null || cached.GradientStops.Count != 3)
+        {
+            cached = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(1, 1)
+            };
+            cached.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Color.FromArgb(top, 255, 255, 255) });
+            cached.GradientStops.Add(new GradientStop { Offset = 0.45, Color = Color.FromArgb(mid, 255, 255, 255) });
+            cached.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Color.FromArgb(bottom, 255, 255, 255) });
+            return cached;
+        }
+
+        cached.GradientStops[0].Color = Color.FromArgb(top, 255, 255, 255);
+        cached.GradientStops[1].Color = Color.FromArgb(mid, 255, 255, 255);
+        cached.GradientStops[2].Color = Color.FromArgb(bottom, 255, 255, 255);
+        return cached;
+    }
+
+    /// <summary>
+    /// Synchronizes a standalone secondary window's DWM backdrop and optional per-HWND wall_glass.dll
+    /// DComp realtime liquid glass layer. Always call <see cref="Detach"/> in the window's Closed
+    /// (and Hide, if reusable) handler so native DComp targets and capture exclusions are released immediately.
+    /// </summary>
+    internal static void Sync(
+        Window window,
+        Panel root,
+        ref SystemBackdrop? backdrop,
+        Action? onLiveGlassChanged = null,
+        bool enableLiveGlass = true)
     {
         var theme = ThemeService.Active;
-        var signature = CaptureMaterialSignature(theme);
         var cache = WindowCaches.GetOrCreateValue(window);
+        cache.IsDetached = false;
+        if (onLiveGlassChanged is not null)
+            cache.OnLiveGlassStateChanged = onLiveGlassChanged;
 
+        bool light = theme.Mode == ElementTheme.Light;
+        var finish = theme.Finish;
+        bool wantsLiveGlass = enableLiveGlass
+            && finish == WindowFinish.Glass
+            && theme.Translucent
+            && theme.Current.RealtimeGlass
+            && DesktopGlass.Available;
+
+        bool live = false;
+        if (wantsLiveGlass)
+        {
+            var glass = EnsureLiveGlass(window, root, cache);
+            // Pass preserveProcessFreeze so a starting secondary window never temporarily clears
+            // process-wide freeze_when_behind while MainWindow is already running.
+            live = glass.Apply(window, theme.Current, light, preserveProcessFreeze: theme.Current.FreezeBehind)
+                && glass.Status > 0;
+        }
+        else if (cache.LiveGlass is { } existingGlass)
+        {
+            existingGlass.Stop();
+        }
+
+        var signature = CaptureMaterialSignature(theme, window);
         if (cache.LastSignature == signature
             && ReferenceEquals(window.SystemBackdrop, backdrop)
             && root.RequestedTheme == theme.Mode
@@ -63,17 +158,19 @@ internal static class WindowMaterialHelper
             return;
         }
 
-        bool light = signature.IsLight;
         if (root.RequestedTheme != theme.Mode)
             root.RequestedTheme = theme.Mode;
 
-        // Secondary windows use FrostedBackdrop for Acrylic/Blur/Glass because wall_glass.dll DComp
-        // capture targets the single main window. Solid / Low-Memory / High-Contrast stays opaque.
-        var finish = theme.Finish;
         SystemBackdrop? next = null;
         try
         {
-            if (finish == WindowFinish.Mica && MicaController.IsSupported())
+            if (finish == WindowFinish.Glass && live)
+            {
+                // Live wall_glass.dll draws its own DComp target behind WinUI; use transparent underlay
+                // so it never composites an opaque acrylic slab over the refracted desktop.
+                next = backdrop as GlassUnderlay ?? new GlassUnderlay();
+            }
+            else if (finish == WindowFinish.Mica && MicaController.IsSupported())
             {
                 next = backdrop as MicaBackdrop ?? new MicaBackdrop();
             }
@@ -95,7 +192,7 @@ internal static class WindowMaterialHelper
         {
             try
             {
-                next = backdrop as GlassUnderlay ?? new GlassUnderlay();
+                next = backdrop as FrostedBackdrop ?? new FrostedBackdrop();
             }
             catch (Exception fallbackEx) when (fallbackEx is COMException or InvalidOperationException)
             {
@@ -109,17 +206,18 @@ internal static class WindowMaterialHelper
             try { window.SystemBackdrop = next; }
             catch (Exception ex) when (ex is COMException or InvalidOperationException)
             {
+                cache.LiveGlass?.Stop();
                 next = null;
                 finish = WindowFinish.Solid;
+                live = false;
             }
             backdrop = next;
         }
 
-        var targetColor = ToWinUiColor(signature.ComputeRootBackgroundColor(finish));
+        var targetColor = ToWinUiColor(signature.ComputeRootBackgroundColor(finish, liveGlassAttached: live));
         if (cache.OwnedRootBrush is { } owned && ReferenceEquals(root.Background, owned))
         {
-            if (owned.Color != targetColor)
-                owned.Color = targetColor;
+            SetBrushColor(owned, targetColor);
         }
         else
         {
@@ -131,23 +229,88 @@ internal static class WindowMaterialHelper
         cache.LastSignature = signature;
     }
 
-    internal static SolidColorBrush CreateCardBrush(ThemeService theme, bool subtle = false)
+    private static DesktopGlass EnsureLiveGlass(Window window, Panel root, WindowMaterialCache cache)
     {
-        if (!theme.Translucent)
-            return ThemeService.Brush(subtle ? "SideBrush" : "SurfaceBrush");
+        if (cache.LiveGlass is { } existing)
+            return existing;
 
-        bool light = theme.Mode == ElementTheme.Light;
-        if (light)
+        var glass = new DesktopGlass();
+        var weakWindow = new WeakReference<Window>(window);
+        var weakRoot = new WeakReference<Panel>(root);
+        var weakCache = new WeakReference<WindowMaterialCache>(cache);
+
+        Action handler = () =>
         {
-            return new SolidColorBrush(subtle
-                ? Color.FromArgb(132, 255, 255, 255)
-                : Color.FromArgb(182, 255, 255, 255));
+            if (!weakWindow.TryGetTarget(out var w)
+                || !weakRoot.TryGetTarget(out var r)
+                || !weakCache.TryGetTarget(out var c)
+                || c.IsDetached)
+            {
+                return;
+            }
+
+            var dispatcher = r.DispatcherQueue;
+            if (dispatcher is null)
+                return;
+
+            dispatcher.TryEnqueue(() =>
+            {
+                if (c.IsDetached || !weakWindow.TryGetTarget(out var targetWin) || !weakRoot.TryGetTarget(out var targetRoot))
+                    return;
+
+                // Clear cached signature so both Sync and the window's theme handler observe the new live-glass state.
+                c.LastSignature = null;
+                if (c.OnLiveGlassStateChanged is { } callback)
+                {
+                    callback();
+                }
+                else
+                {
+                    SystemBackdrop? current = targetWin.SystemBackdrop;
+                    Sync(targetWin, targetRoot, ref current);
+                }
+            });
+        };
+
+        glass.Changed += handler;
+        cache.LiveGlass = glass;
+        cache.LiveGlassChangedHandler = handler;
+        return glass;
+    }
+
+    /// <summary>
+    /// Safely detaches this secondary window's wall_glass.dll DComp target and clears SystemBackdrop.
+    /// Never affects MainWindow or any other attached window.
+    /// </summary>
+    internal static void Detach(Window window, ref SystemBackdrop? backdrop)
+    {
+        if (WindowCaches.TryGetValue(window, out var cache))
+        {
+            cache.IsDetached = true;
+            cache.OnLiveGlassStateChanged = null;
+            if (cache.LiveGlass is { } glass)
+            {
+                if (cache.LiveGlassChangedHandler is { } handler)
+                    glass.Changed -= handler;
+                glass.Stop();
+            }
+            cache.LiveGlass = null;
+            cache.LiveGlassChangedHandler = null;
+            cache.LastSignature = null;
+            cache.LastTitleBarForeground = null;
+            WindowCaches.Remove(window);
         }
 
-        // Subtle translucent white tint so active glass/acrylic backdrop breathes cleanly in dark mode.
-        return new SolidColorBrush(subtle
-            ? Color.FromArgb(18, 255, 255, 255)
-            : Color.FromArgb(30, 255, 255, 255));
+        try { window.SystemBackdrop = null; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        backdrop = null;
+    }
+
+    internal static SolidColorBrush CreateCardBrush(ThemeService theme, bool subtle = false)
+    {
+        var signature = CaptureSecondaryThemeSignature(theme);
+        var palette = ComputeSurfacePalette(signature);
+        return new SolidColorBrush(ToWinUiColor(subtle ? palette.PanelSubtle : palette.Card));
     }
 
     internal static void ApplyTitleBarColors(Window window, Color foreground)
