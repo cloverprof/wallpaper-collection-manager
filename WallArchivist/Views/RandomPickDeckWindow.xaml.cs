@@ -393,10 +393,8 @@ public sealed partial class RandomPickDeckWindow : Window
     private void OnLiveGlassChanged()
     {
         if (_isClosed) return;
-        if (!ApplyThemeResources()) return;
-        if (_currentPool.Count == 0) return;
-        if (_isPkMode) RenderPk();
-        else RenderDeck();
+        // Owned surface brushes update in-place; never tear down and re-decode active deck/PK images on live-glass attach.
+        ApplyThemeResources();
     }
 
     private bool ApplyThemeResources()

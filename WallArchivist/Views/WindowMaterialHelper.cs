@@ -190,9 +190,25 @@ internal static class WindowMaterialHelper
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
+            if (live)
+            {
+                cache.LiveGlass?.Stop(true);
+                live = false;
+            }
             try
             {
-                next = backdrop as FrostedBackdrop ?? new FrostedBackdrop();
+                if (finish is WindowFinish.Acrylic or WindowFinish.Glass or WindowFinish.Blur
+                    && DesktopAcrylicController.IsSupported())
+                {
+                    var frosted = backdrop as FrostedBackdrop ?? new FrostedBackdrop();
+                    frosted.Configure(theme.Current, theme.CanvasColor, light);
+                    next = frosted;
+                }
+                else
+                {
+                    next = null;
+                    finish = WindowFinish.Solid;
+                }
             }
             catch (Exception fallbackEx) when (fallbackEx is COMException or InvalidOperationException)
             {
@@ -206,7 +222,7 @@ internal static class WindowMaterialHelper
             try { window.SystemBackdrop = next; }
             catch (Exception ex) when (ex is COMException or InvalidOperationException)
             {
-                cache.LiveGlass?.Stop();
+                cache.LiveGlass?.Stop(true);
                 next = null;
                 finish = WindowFinish.Solid;
                 live = false;
@@ -214,6 +230,7 @@ internal static class WindowMaterialHelper
             backdrop = next;
         }
 
+        signature = signature with { LiveGlassAttached = live };
         var targetColor = ToWinUiColor(signature.ComputeRootBackgroundColor(finish, liveGlassAttached: live));
         if (cache.OwnedRootBrush is { } owned && ReferenceEquals(root.Background, owned))
         {

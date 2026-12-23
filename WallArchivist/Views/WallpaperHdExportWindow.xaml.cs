@@ -274,14 +274,19 @@ internal sealed partial class WallpaperHdExportWindow : Window
         PreviewMetaPill.Background = _cardBrush;
         PreviewMetaPill.BorderBrush = _cardBorderBrush;
 
-        UpdateTitleBarCaptionColors();
-        _tourChrome?.UpdateTheme(ThemeService.Brush("TextPrimaryBrush").Color, ThemeService.Brush("PrimaryBrush"));
+        var titleFg = WindowMaterialHelper.ToWinUiColor(palette.TextPrimary);
+        WindowMaterialHelper.ApplyTitleBarColors(this, titleFg);
+        _tourChrome?.UpdateTheme(titleFg, ThemeService.Brush("PrimaryBrush"));
         UpdateToggleStyles();
         UpdateUnpackFilterStyles();
     }
 
-    private void UpdateTitleBarCaptionColors() =>
-        WindowMaterialHelper.ApplyTitleBarColors(this, ThemeService.Brush("TextPrimaryBrush").Color);
+    private void UpdateTitleBarCaptionColors()
+    {
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(
+            WindowMaterialHelper.CaptureSecondaryThemeSignature(ThemeService.Active, this));
+        WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
+    }
 
     private void OnThemeChanged(object? sender, EventArgs e)
     {
