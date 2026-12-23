@@ -168,6 +168,38 @@ internal interface IWorkshopSearchGateway
         uint page,
         CancellationToken ct);
 
+    /// <summary>
+    /// Backward-compatible extended browse entry point. Existing <see cref="IWorkshopSearchGateway"/>
+    /// implementations inherit this adapter over <see cref="SearchAsync"/> with truthful downgrade notices;
+    /// full browser gateways (<see cref="IWorkshopBrowserGateway"/>) override it directly.
+    /// </summary>
+    Task<WorkshopBrowsePage> BrowseAsync(WorkshopSearchQuery query, CancellationToken ct)
+    {
+        return DefaultBrowseAsync(this, query, ct);
+
+        static async Task<WorkshopBrowsePage> DefaultBrowseAsync(
+            IWorkshopSearchGateway self,
+            WorkshopSearchQuery req,
+            CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(req);
+            var legacySort = WorkshopQueryTypeMapper.ToLegacySort(req.Sort, out _, out _);
+            var reasons = WorkshopQueryTypeMapper.DescribeLegacySearchDowngrades(req, out string? notice);
+            var page = await self.SearchAsync(
+                req.SearchText,
+                legacySort,
+                req.BuildLegacySingleTypeTag(),
+                req.RatingFilter,
+                req.NormalizedPage,
+                token).ConfigureAwait(false);
+            return WorkshopBrowsePage.FromLegacyPage(
+                page,
+                backend: WorkshopSearchBackend.LegacyGateway,
+                downgradeNotice: notice,
+                downgradeReasons: reasons);
+        }
+    }
+
     Task<WorkshopDetailsLookupResult> QueryByIdsAsync(
         IReadOnlyList<ulong> ids,
         bool expandCollections,
