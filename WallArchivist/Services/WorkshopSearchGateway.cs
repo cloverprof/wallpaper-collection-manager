@@ -188,6 +188,8 @@ internal sealed class LiveWorkshopBrowserGateway : IWorkshopBrowserGateway
             query.NormalizedPage,
             ct).ConfigureAwait(false);
 
+        // Note: Wave 1A should return actual BackendSource from the underlying search call to avoid
+        // inferring HTTP->Native fallback via the global IsHttpBrowseCircuitOpen flag under concurrency.
         bool fellBackToNative = triedHttp && WorkshopSubscriptions.IsHttpBrowseCircuitOpen;
         WorkshopSearchBackend backend = triedHttp && !fellBackToNative
             ? WorkshopSearchBackend.HttpSsr
@@ -396,8 +398,16 @@ internal sealed class LiveWorkshopBrowserGateway : IWorkshopBrowserGateway
             expandedCollections += chunkResult.ExpandedCollections;
 
             int attemptedInChunk = chunk.Count(id => !chunkResult.NotAttempted.Contains(id));
-            reportedCompleted += attemptedInChunk > 0 || expandCollections ? (expandCollections ? chunk.Length : attemptedInChunk) : 0;
-            progress?.Report(Math.Min(reportedCompleted, distinct.Length));
+            bool chunkDidWork = attemptedInChunk > 0
+                || chunkResult.ExpandedCollections > 0
+                || chunkResult.Succeeded.Count > 0
+                || chunkResult.AlreadySubscribed.Count > 0
+                || chunkResult.Unconfirmed.Count > 0;
+            if (chunkDidWork)
+            {
+                reportedCompleted += expandCollections ? chunk.Length : attemptedInChunk;
+                progress?.Report(Math.Min(reportedCompleted, distinct.Length));
+            }
 
             // Stop early if an entire chunk failed to receive acknowledgement from Steam.
             if (chunkResult.Succeeded.Count == 0 && chunkResult.AlreadySubscribed.Count == 0 && chunkResult.Unconfirmed.Count > 0)

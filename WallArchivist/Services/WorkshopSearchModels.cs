@@ -274,7 +274,9 @@ internal sealed record WorkshopDateRange(DateTimeOffset? AfterUtc = null, DateTi
 /// <summary>
 /// Optional user-supplied Steam Web API key configuration. <see cref="ToString"/> redacts the secret.
 /// </summary>
-internal sealed record WorkshopApiKeyOptions(WorkshopApiKeyMode Mode, string? UserApiKey = null)
+internal sealed record WorkshopApiKeyOptions(
+    WorkshopApiKeyMode Mode,
+    [property: JsonIgnore] string? UserApiKey = null)
 {
     public static WorkshopApiKeyOptions Disabled { get; } = new(WorkshopApiKeyMode.Disabled);
 
@@ -792,6 +794,11 @@ internal static class WorkshopQueryTypeMapper
         {
             reasons |= WorkshopDowngradeReason.UserApiKeyUnsupported;
             notes.Add("User Web API channel unavailable");
+        }
+        if (query.FileSize is { IsRestricted: true })
+        {
+            reasons |= WorkshopDowngradeReason.ClientSideFileSizeFilter;
+            notes.Add("File-size filter is client-side only");
         }
         if (query.RequiredTags.Any(t => !string.IsNullOrWhiteSpace(t))
             || query.Categories.Any(t => !string.IsNullOrWhiteSpace(t))
