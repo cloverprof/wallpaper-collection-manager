@@ -11,6 +11,7 @@
   <ItemGroup>
     <Compile Include="..\..\WallArchivist\Classification\*.cs" Link="Classification\%(Filename)%(Extension)" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperEngineService.cs" Link="WallpaperEngineService.cs" />
+    <Compile Include="..\..\WallArchivist\Services\ExecutableIconExtractor.cs" Link="ExecutableIconExtractor.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperConfigSchema.cs" Link="WallpaperConfigSchema.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperConditionEvaluator.cs" Link="WallpaperConditionEvaluator.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperConfigStore.cs" Link="WallpaperConfigStore.cs" />

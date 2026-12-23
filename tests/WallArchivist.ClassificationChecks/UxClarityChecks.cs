@@ -12,6 +12,7 @@ internal static class UxClarityChecks
         TestRailHintStaleTickAndDismiss(check);
         TestRailHintPlacement(check);
         TestFirstRunWelcomePolicy(check);
+        TestExecutableIconExtractor(check);
     }
 
     private static void TestRailHintTimingAndSweep(Action<bool, string> check)
@@ -146,5 +147,98 @@ internal static class UxClarityChecks
             "Community update banner defers while welcome banner is visible");
         check(OnboardingState.ShouldShowCommunityUpdateBanner(firstRunBannerVisible: false),
             "Community update banner displays once welcome banner is dismissed");
+    }
+
+    private static void TestExecutableIconExtractor(Action<bool, string> check)
+    {
+        check(ExecutableIconExtractor.GetWallpaperEngineIconCandidates(null).Count == 0
+            && ExecutableIconExtractor.GetWallpaperEngineIconCandidates("   ").Count == 0
+            && ExecutableIconExtractor.TryExtractWallpaperEngineIcon(null) is null
+            && ExecutableIconExtractor.TryExtractIcon(@"Z:\__wallarchivist_missing__\wallpaper64.exe") is null,
+            "WE icon extractor returns null cleanly for missing or empty paths");
+
+        check(ExecutableIconExtractor.TryExtractIcon(Environment.ProcessPath, 0) is null
+            && ExecutableIconExtractor.TryExtractIcon(Environment.ProcessPath, -16) is null
+            && ExecutableIconExtractor.TryExtractIcon(Environment.ProcessPath, 512) is null,
+            "WE icon extractor rejects out-of-range target dimensions");
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"wa-icon-check-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string fakeText = Path.Combine(tempDir, "notes.txt");
+            File.WriteAllText(fakeText, "not an executable");
+            check(ExecutableIconExtractor.TryExtractIcon(fakeText) is null,
+                "WE icon extractor returns null for non-executable files without throwing");
+
+            string fakeExe32 = Path.Combine(tempDir, "wallpaper32.exe");
+            string fakeExe64 = Path.Combine(tempDir, "wallpaper64.exe");
+            string fakeLauncher = Path.Combine(tempDir, "launcher.exe");
+            File.WriteAllText(fakeExe32, "stub");
+            File.WriteAllText(fakeExe64, "stub");
+            File.WriteAllText(fakeLauncher, "stub");
+
+            var candidates = ExecutableIconExtractor.GetWallpaperEngineIconCandidates(fakeExe32);
+            check(candidates.Count == 3
+                && string.Equals(Path.GetFileName(candidates[0]), "wallpaper64.exe", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Path.GetFileName(candidates[1]), "wallpaper32.exe", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Path.GetFileName(candidates[2]), "launcher.exe", StringComparison.OrdinalIgnoreCase),
+                "WE icon candidates prefer wallpaper64.exe, wallpaper32.exe, then launcher.exe with deduplication");
+            check(ExecutableIconExtractor.TryExtractWallpaperEngineIcon(fakeExe32) is null,
+                "WE icon extractor falls back cleanly when stub executables lack PE icons");
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+
+        // Straight BGRA with RGB > A and non-zero RGB behind A=0 must premultiply cleanly.
+        byte[] straight =
+        [
+            200, 100, 50, 0,     // transparent with dirty RGB -> must zero out
+            255, 128, 0, 128,    // semi-transparent with R/B > A -> must premultiply
+            10, 20, 30, 255      // opaque -> must stay exact
+        ];
+        check(ExecutableIconExtractor.NormalizeToPremultipliedBgra(straight)
+            && straight[0] == 0 && straight[1] == 0 && straight[2] == 0 && straight[3] == 0
+            && straight[4] == 128 && straight[5] == 64 && straight[6] == 0 && straight[7] == 128
+            && straight[8] == 10 && straight[9] == 20 && straight[10] == 30 && straight[11] == 255,
+            "NormalizeToPremultipliedBgra zeroes transparent RGB and premultiplies semi-transparent edges");
+
+        // All-zero alpha without mask is rejected; with AND mask promotes black mask pixels to opaque.
+        byte[] noAlpha = [40, 80, 120, 0, 200, 200, 200, 0];
+        check(!ExecutableIconExtractor.NormalizeToPremultipliedBgra(noAlpha),
+            "NormalizeToPremultipliedBgra rejects fully transparent buffers with no mask");
+
+        byte[] mask = [0, 0, 0, 0, 255, 255, 255, 0];
+        check(ExecutableIconExtractor.NormalizeToPremultipliedBgra(noAlpha, mask)
+            && noAlpha[0] == 40 && noAlpha[1] == 80 && noAlpha[2] == 120 && noAlpha[3] == 255
+            && noAlpha[4] == 0 && noAlpha[5] == 0 && noAlpha[6] == 0 && noAlpha[7] == 0,
+            "NormalizeToPremultipliedBgra applies legacy AND mask when alpha channel is all zero");
+
+        // Optional local smoke check when Wallpaper Engine is installed (never fails if absent).
+        string? localWeExe = new WallpaperEngineService(new SteamLibraryService()).GetWallpaperEnginePath();
+        if (!string.IsNullOrEmpty(localWeExe))
+        {
+            var extracted = ExecutableIconExtractor.TryExtractWallpaperEngineIcon(localWeExe);
+            check(extracted is not null && extracted.Width >= 16 && extracted.Height >= 16
+                && extracted.BgraPremultipliedPixels.Length == extracted.Width * extracted.Height * 4
+                && HasTransparentAndOpaquePixels(extracted.BgraPremultipliedPixels),
+                "Live local Wallpaper Engine exe yields non-empty premultiplied icon with alpha");
+        }
+    }
+
+    private static bool HasTransparentAndOpaquePixels(ReadOnlySpan<byte> bgra)
+    {
+        bool hasTransparent = false;
+        bool hasVisible = false;
+        for (int i = 0; i < bgra.Length; i += 4)
+        {
+            byte b = bgra[i], g = bgra[i + 1], r = bgra[i + 2], a = bgra[i + 3];
+            if (b > a || g > a || r > a) return false;
+            if (a == 0) hasTransparent = true;
+            else hasVisible = true;
+        }
+        return hasTransparent && hasVisible;
     }
 }
