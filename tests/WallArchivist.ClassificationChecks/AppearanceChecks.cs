@@ -298,8 +298,12 @@ internal static class AppearanceChecks
             1200, 14, 8, 12,
             fresh with { CardInfoLayout = CardInfoLayout.Footer, CardTitleLines = 1 },
             rasterizationScale: 1.0);
-        check(footer2Metrics.FooterHeight > footer1Metrics.FooterHeight && footer1Metrics.FooterHeight >= 46,
-            "Footer layout reserves taller metadata bar for 2-line titles than 1-line titles");
+        check(footer2Metrics.FooterHeight > footer1Metrics.FooterHeight
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Compact) >= 47
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Compact) >= 63
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Standard) >= 51
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Standard) >= 69,
+            "Footer layout reserves non-clipping metadata height including 1 DIP top divider");
 
         var wideMetrics = CardLayoutSpec.ComputeGridMetrics(
             1200, 14, 8, 12,

@@ -117,13 +117,16 @@ internal sealed class CardCustomizationPanel
         fillRow.Children.Add(_fillSwitch);
         Root.Children.Add(fillRow);
 
-        Root.Children.Add(new TextBlock
+        if (!_compact)
         {
-            Text = UiText.Get("1:1 封面在 1:1 画框内默认零裁切；关闭铺满后，罕见横图与竖图也会完整显示。"),
-            FontSize = 11.5,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = ThemeService.Brush("TextSecondaryBrush")
-        });
+            Root.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("1:1 封面在 1:1 画框内默认零裁切；关闭铺满后，罕见横图与竖图也会完整显示。"),
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = ThemeService.Brush("TextSecondaryBrush")
+            });
+        }
 
         // Badges
         var badgeSection = new StackPanel { Spacing = 5 };

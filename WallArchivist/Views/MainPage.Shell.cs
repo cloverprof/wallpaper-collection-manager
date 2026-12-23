@@ -17,6 +17,7 @@ public sealed partial class MainPage
     private (bool Active, bool Mature, bool Unknown) _rotationPolicy;
     private int _coverIndex;
     private string? _lastScene;
+    private ElementTheme? _lastThemeMode;
     private CardStyleSignature? _lastCardStyle;
     private bool _readabilityHooked;
     private bool _railLoadedHooked;
@@ -1277,7 +1278,7 @@ public sealed partial class MainPage
             || prevStyle.TitleLines != nextCardStyle.TitleLines;
         bool cardStyleChanged = _lastCardStyle != nextCardStyle;
         if (resized || cardGeometryChanged) RecalculateGalleryColumns(WallpaperList.ActualWidth, refreshOnDecodeChange: false);
-        if (resized || _lastScene != prefs.Scene || cardStyleChanged) RefreshRealizedCards();
+        if (resized || _lastScene != prefs.Scene || _lastThemeMode != themes.Mode || cardStyleChanged) RefreshRealizedCards();
         InvalidateFilterStrip();
         RefreshPinnedSavedViews(force: true);
         if (resized)
@@ -1291,6 +1292,7 @@ public sealed partial class MainPage
             }
         }
         _lastScene = prefs.Scene;
+        _lastThemeMode = themes.Mode;
         _lastCardStyle = nextCardStyle;
         UpdateToolbarLayout();
         RefreshRailScrollFadeBrush();

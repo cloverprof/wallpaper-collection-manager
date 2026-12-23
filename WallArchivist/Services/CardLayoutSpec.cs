@@ -96,9 +96,10 @@ internal static class CardLayoutSpec
         if (layout != CardInfoLayout.Footer) return 0.0;
         int lines = ResolveTitleMaxLines(titleLines);
         bool compact = density == CardDensity.Compact;
+        // Include 1 DIP top divider border + padding + title line(s) + spacing + 16 DIP meta row without clipping.
         return lines <= 1
-            ? (compact ? 46.0 : 50.0)
-            : (compact ? 62.0 : 68.0);
+            ? (compact ? 48.0 : 52.0)
+            : (compact ? 64.0 : 70.0);
     }
 
     internal static double TitleFontSize(CardDensity density) =>

@@ -16,16 +16,9 @@ public sealed partial class WallpaperItem
     private static readonly SolidColorBrush OverlayTitleBrush = new(Color.FromArgb(248, 246, 249, 253));
     private static readonly SolidColorBrush OverlayMetaBrush = new(Color.FromArgb(218, 210, 220, 236));
     private static readonly SolidColorBrush OverlayFolderIconBrush = new(Color.FromArgb(236, 166, 206, 255));
-    private static readonly SolidColorBrush OverlayChipBrush = new(Color.FromArgb(92, 10, 15, 24));
-    private static readonly SolidColorBrush OverlayChipTextBrush = new(Color.FromArgb(232, 232, 238, 248));
-    private static readonly SolidColorBrush FooterChipDarkBrush = new(Color.FromArgb(32, 255, 255, 255));
-    private static readonly SolidColorBrush FooterChipLightBrush = new(Color.FromArgb(18, 0, 0, 0));
     private static readonly SolidColorBrush FolderPeekDarkBrush = new(Color.FromArgb(72, 255, 255, 255));
-    private static readonly SolidColorBrush FolderPeekDarkBorderBrush = new(Color.FromArgb(108, 255, 255, 255));
     private static readonly SolidColorBrush FolderPeekLightBrush = new(Color.FromArgb(42, 16, 24, 38));
-    private static readonly SolidColorBrush FolderPeekLightBorderBrush = new(Color.FromArgb(72, 16, 24, 38));
-    private static readonly SolidColorBrush R18PillBackgroundBrush = new(Color.FromArgb(204, 128, 26, 36));
-    private static readonly SolidColorBrush R18PillBorderBrush = new(Color.FromArgb(74, 255, 255, 255));
+    private static readonly SolidColorBrush R18PillBackgroundBrush = new(Color.FromArgb(184, 10, 15, 24));
     private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
     private static readonly Thickness FooterDividerThickness = new(0, 1, 0, 0);
     private static readonly Thickness ZeroThickness = new(0);
@@ -45,12 +38,11 @@ public sealed partial class WallpaperItem
             StartPoint = new Point(0, 0),
             EndPoint = new Point(0, 1)
         };
-        // Gentle transparent lead-in keeps faces clear while anchoring WCAG AAA contrast behind bright covers.
+        // Balanced 4-stop curve anchors crisp first-line readability without creating a heavy black bottom block.
         brush.GradientStops.Add(new GradientStop { Offset = 0.00, Color = Color.FromArgb(0, 7, 11, 18) });
-        brush.GradientStops.Add(new GradientStop { Offset = 0.24, Color = Color.FromArgb(62, 7, 11, 18) });
-        brush.GradientStops.Add(new GradientStop { Offset = 0.56, Color = Color.FromArgb(168, 7, 11, 18) });
-        brush.GradientStops.Add(new GradientStop { Offset = 0.84, Color = Color.FromArgb(224, 7, 11, 18) });
-        brush.GradientStops.Add(new GradientStop { Offset = 1.00, Color = Color.FromArgb(242, 7, 11, 18) });
+        brush.GradientStops.Add(new GradientStop { Offset = 0.30, Color = Color.FromArgb(120, 7, 11, 18) });
+        brush.GradientStops.Add(new GradientStop { Offset = 0.55, Color = Color.FromArgb(178, 7, 11, 18) });
+        brush.GradientStops.Add(new GradientStop { Offset = 1.00, Color = Color.FromArgb(208, 7, 11, 18) });
         return brush;
     }
 
@@ -80,8 +72,8 @@ public sealed partial class WallpaperItem
         }
 
         var compositor = visual.Compositor;
-        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
-        var anim = compositor.CreateScalarKeyFrameAnimation();
+        using var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
+        using var anim = compositor.CreateScalarKeyFrameAnimation();
         anim.InsertKeyFrame(1f, target, easing);
         anim.Duration = TimeSpan.FromMilliseconds(active ? 150 : 190);
         visual.StopAnimation("Opacity");
@@ -106,11 +98,10 @@ public sealed partial class WallpaperItem
             ? new CornerRadius(innerRadius)
             : new CornerRadius(innerRadius, innerRadius, 0, 0);
 
-        // Subtle stacked-sheet lip marks folders even in Overlay/Minimal without cluttering artwork.
+        // Subtle borderless stacked-sheet lip marks folders even in Overlay/Minimal without cluttering artwork.
         if (CardLayoutSpec.ShowsFolderTopPeek(isFolder, prefs.CardInfoLayout))
         {
             FolderPeek.Background = isLight ? FolderPeekLightBrush : FolderPeekDarkBrush;
-            FolderPeek.BorderBrush = isLight ? FolderPeekLightBorderBrush : FolderPeekDarkBorderBrush;
             FolderPeek.Visibility = Visibility.Visible;
         }
         else
@@ -140,10 +131,13 @@ public sealed partial class WallpaperItem
         // Reposition the single MetaHost between Overlay/Minimal (Row 0 bottom) and Footer (Row 1).
         if (isOverlay)
         {
+            var pad = isCompact ? OverlayMetaCompactPadding : OverlayMetaPadding;
             Grid.SetRow(MetaHost, 0);
             MetaHost.VerticalAlignment = VerticalAlignment.Bottom;
             MetaHost.Height = double.NaN;
-            MetaHost.Padding = isCompact ? OverlayMetaCompactPadding : OverlayMetaPadding;
+            // Fixed band height locks every card's scrim horizon onto one clean row datum.
+            MetaHost.MinHeight = pad.Top + pad.Bottom + (maxLines * titleLineHeight) + 3.0 + 16.0;
+            MetaHost.Padding = pad;
             MetaHost.CornerRadius = new CornerRadius(0, 0, innerRadius, innerRadius);
             MetaHost.Background = OverlayScrimBrush;
             MetaHost.BorderBrush = TransparentBrush;
@@ -152,10 +146,10 @@ public sealed partial class WallpaperItem
             TitleText.Foreground = OverlayTitleBrush;
             FolderCountText.Foreground = OverlayMetaBrush;
             FolderIcon.Foreground = OverlayFolderIconBrush;
-            TypeBadge.Background = OverlayChipBrush;
-            TypeBadgeText.Foreground = OverlayChipTextBrush;
-            SizeBadge.Background = OverlayChipBrush;
-            SizeBadgeText.Foreground = OverlayChipTextBrush;
+            TypeBadge.Background = TransparentBrush;
+            TypeBadgeText.Foreground = OverlayMetaBrush;
+            SizeBadge.Background = TransparentBrush;
+            SizeBadgeText.Foreground = OverlayMetaBrush;
             MetaStack.VerticalAlignment = VerticalAlignment.Bottom;
         }
         else
@@ -163,6 +157,7 @@ public sealed partial class WallpaperItem
             double footerHeight = CardLayoutSpec.MetadataBarHeight(prefs.CardInfoLayout, maxLines, prefs.CardDensity);
             Grid.SetRow(MetaHost, 1);
             MetaHost.VerticalAlignment = VerticalAlignment.Stretch;
+            MetaHost.MinHeight = 0;
             MetaHost.Height = footerHeight;
             MetaHost.Padding = isCompact ? FooterMetaCompactPadding : FooterMetaPadding;
             MetaHost.CornerRadius = new CornerRadius(0, 0, innerRadius, innerRadius);
@@ -171,20 +166,20 @@ public sealed partial class WallpaperItem
             MetaHost.BorderThickness = FooterDividerThickness;
 
             var secondaryBrush = ThemeService.Brush("TextSecondaryBrush");
-            var chipBrush = isLight ? FooterChipLightBrush : FooterChipDarkBrush;
             TitleText.Foreground = ThemeService.Brush("WallpaperTitleBrush");
             FolderCountText.Foreground = secondaryBrush;
             FolderIcon.Foreground = ThemeService.Brush("PrimaryBrush");
-            TypeBadge.Background = chipBrush;
+            TypeBadge.Background = TransparentBrush;
             TypeBadgeText.Foreground = secondaryBrush;
-            SizeBadge.Background = chipBrush;
+            SizeBadge.Background = TransparentBrush;
             SizeBadgeText.Foreground = secondaryBrush;
             MetaStack.VerticalAlignment = VerticalAlignment.Center;
         }
 
-        // Restrained R18 badge styling (top-left only when enabled & mature).
+        // Neutral R18 micro-badge (top-left only when enabled & mature).
         R18Badge.Background = R18PillBackgroundBrush;
-        R18Badge.BorderBrush = R18PillBorderBrush;
+        R18Badge.BorderBrush = TransparentBrush;
+        R18Badge.BorderThickness = ZeroThickness;
         UpdateRatingBadge(Cover);
 
         // Quiet bottom-row metadata (zero collisions with baked-in "4K HDR" top-corner art).

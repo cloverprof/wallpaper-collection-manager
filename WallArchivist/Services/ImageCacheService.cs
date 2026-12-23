@@ -69,11 +69,11 @@ public sealed class ImageCacheService : IImageCacheService
         int clamped = _limits.LowMemory
             ? Math.Clamp(decodeHeight, CardLayoutSpec.LowMemoryDecodeCompact, CardLayoutSpec.LowMemoryDecodeCap)
             : Math.Clamp(decodeHeight, CardLayoutSpec.MinDecodeNormal, CardLayoutSpec.MaxDecodeNormal);
-        bool heightChanged = _cardDecodeHeight != clamped;
+        bool heightChanged = EffectiveDecodeHeight != clamped;
         bool aspectChanged = _cardAspectRatio != aspectRatio;
-        if (!heightChanged && !aspectChanged) return false;
         _cardDecodeHeight = clamped;
         _cardAspectRatio = aspectRatio;
+        if (!heightChanged && !aspectChanged) return false;
         if (heightChanged) ClearCache();
         return heightChanged;
     }
