@@ -578,6 +578,7 @@ AiClassificationWorkflowChecks.Run(Check);
 ClassificationHistoryChecks.Run(Check);
 WorkshopDiscoveryChecks.Run(Check);
 WallArchivist.ClassificationChecks.WorkshopBackendChecks.Run(Check);
+WorkshopControllerChecks.Run(Check);
 ScreenshotImportChecks.Run(Check);
 BilibiliHarvestChecks.Run(Check);
 WallArchivist.ClassificationChecks.BilibiliHarvestV2Checks.Run(Check);
