@@ -81,6 +81,10 @@
     <Compile Include="..\..\WallArchivist\Services\BilibiliAiBridge.cs" Link="BilibiliAiBridge.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopSearchModels.cs" Link="WorkshopSearchModels.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopSearchGateway.cs" Link="WorkshopSearchGateway.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopBrowseController.cs" Link="WorkshopBrowseController.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopPreviewCache.cs" Link="WorkshopPreviewCache.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopDownloadQueue.cs" Link="WorkshopDownloadQueue.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopFilterPresets.cs" Link="WorkshopFilterPresets.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopSubscriptions*.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
