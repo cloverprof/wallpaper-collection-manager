@@ -125,10 +125,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (_suppressUiEvents || _isClosed) return;
         if (PreviewMotionCombo.SelectedItem is MotionOption option)
-        {
-            _motionMode = option.Mode;
-            ApplyMotionModeToRealizedCards();
-        }
+            SetMotionMode(option.Mode);
     }
 
     private void HideInstalledToggle_Click(object sender, RoutedEventArgs e)
@@ -228,17 +225,53 @@ public sealed partial class WorkshopBrowserWindow
 
         try
         {
-            WorkshopBrowsePage page = query.Mode switch
+            string querySig = BuildQuerySignature(query);
+            if (!string.Equals(_lastQuerySignature, querySig, StringComparison.Ordinal))
             {
-                WorkshopBrowseMode.Collections => await _options.Gateway.BrowseCollectionsAsync(query, cts.Token),
-                WorkshopBrowseMode.CollectionChildren when query.CollectionId != 0 =>
-                    await _options.Gateway.GetCollectionChildrenAsync(query.CollectionId, query.NormalizedPage, query.RatingFilter, cts.Token),
-                WorkshopBrowseMode.AuthorPublished when query.AuthorSteamId != 0 =>
-                    await _options.Gateway.GetAuthorPublishedAsync(query.AuthorSteamId, query, cts.Token),
-                _ => await _options.Gateway.BrowseAsync(query, cts.Token)
+                _lastQuerySignature = querySig;
+                _cursorByPage.Clear();
+            }
+
+            if (pushHistory && !string.IsNullOrWhiteSpace(query.SearchText))
+                _presetsStore?.RecordRecentSearch(query.SearchText, query.Mode);
+
+            var effectiveQuery = query;
+            if (_hasSavedApiKey && query.Mode is WorkshopBrowseMode.Items or WorkshopBrowseMode.Collections)
+            {
+                string? apiKey = WorkshopApiKeyVault.LoadApiKey(LocalDataPaths.ProfileDirectory);
+                if (string.IsNullOrWhiteSpace(apiKey))
+                {
+                    _hasSavedApiKey = false;
+                    UpdateApiKeyStatusUi();
+                }
+                else
+                {
+                    string cursor = query.NormalizedPage > 1
+                        && _cursorByPage.TryGetValue(query.NormalizedPage, out string? savedCursor)
+                        ? savedCursor
+                        : "*";
+                    effectiveQuery = query with
+                    {
+                        Cursor = cursor,
+                        ApiKeyOptions = new WorkshopApiKeyOptions(WorkshopApiKeyMode.UserProvidedOptional, apiKey)
+                    };
+                }
+            }
+
+            WorkshopBrowsePage page = effectiveQuery.Mode switch
+            {
+                WorkshopBrowseMode.Collections => await _options.Gateway.BrowseCollectionsAsync(effectiveQuery, cts.Token),
+                WorkshopBrowseMode.CollectionChildren when effectiveQuery.CollectionId != 0 =>
+                    await _options.Gateway.GetCollectionChildrenAsync(effectiveQuery.CollectionId, effectiveQuery.NormalizedPage, effectiveQuery.RatingFilter, cts.Token),
+                WorkshopBrowseMode.AuthorPublished when effectiveQuery.AuthorSteamId != 0 =>
+                    await _options.Gateway.GetAuthorPublishedAsync(effectiveQuery.AuthorSteamId, effectiveQuery, cts.Token),
+                _ => await _options.Gateway.BrowseAsync(effectiveQuery, cts.Token)
             };
 
             if (_isClosed || cts.IsCancellationRequested || epoch != _requestEpoch) return;
+
+            if (!string.IsNullOrWhiteSpace(page.NextCursor))
+                _cursorByPage[page.Page + 1u] = page.NextCursor;
 
             _currentPageData = page;
             _rawPageItems = page.Items.Where(i => _ratingFilter.Allows(i.Item.Rating)).ToList();
@@ -266,7 +299,7 @@ public sealed partial class WorkshopBrowserWindow
                 _visibleItems.Clear();
                 ShowEmptyState(
                     UiText.Get("加载工坊内容失败"),
-                    ex.Message,
+                    FormatFriendlyError(ex),
                     showBrowserFallback: true);
                 BackendBadgeText.Text = UiText.Get("离线 / 异常");
                 ResultSummaryText.Text = "";
@@ -423,6 +456,35 @@ public sealed partial class WorkshopBrowserWindow
         ResetAllFiltersSafe();
         _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
     }
+
+    private static string BuildQuerySignature(WorkshopSearchQuery q) => string.Join("|",
+        q.Mode,
+        q.SearchText,
+        string.Join(",", q.ExcludedTerms),
+        string.Join(",", q.RequiredTags),
+        string.Join(",", q.ExcludedTags),
+        string.Join(",", q.WallpaperTypes),
+        string.Join(",", q.Resolution?.Tags ?? []),
+        q.RatingFilter,
+        q.Sort,
+        q.TrendDays,
+        q.CreatedRange?.AfterUtc?.ToUnixTimeSeconds() ?? 0,
+        q.CreatedRange?.BeforeUtc?.ToUnixTimeSeconds() ?? 0,
+        q.AuthorSteamId,
+        q.CollectionId);
+
+    private static string FormatFriendlyError(Exception ex) => ex switch
+    {
+        WorkshopHttpRateLimitException => UiText.Get("请求过于频繁（HTTP 429），请稍后再试或确认 Steam 客户端在线。"),
+        WorkshopHttpChallengeException => UiText.Get("工坊网页触发了验证页，无法自动访问；请稍后重试或改用浏览器打开。"),
+        System.Net.Http.HttpRequestException http when http.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized =>
+            UiText.Get("接口拒绝访问，请检查个人 Steam Web API Key 是否有效。"),
+        System.Net.Http.HttpRequestException => UiText.Get("网络连接失败，请检查网络或代理设置后重试。"),
+        TimeoutException or OperationCanceledException => UiText.Get("请求超时，请稍后重试。"),
+        System.IO.IOException or UnauthorizedAccessException => UiText.Get("读写本地文件失败，请检查文件权限后重试。"),
+        System.Text.Json.JsonException => UiText.Get("工坊返回数据格式异常，请稍后重试。"),
+        _ => UiText.Get("操作失败，请稍后重试或改用浏览器打开。")
+    };
 
     private void EmptyOpenBrowserButton_Click(object sender, RoutedEventArgs e)
     {

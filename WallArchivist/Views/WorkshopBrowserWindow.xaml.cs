@@ -47,12 +47,14 @@ internal sealed class WorkshopBrowserWindowOptions
     public Func<ulong, string?>? GetCachedAuthorName { get; init; }
     public Func<string, bool>? SwitchWallpaper { get; init; }
     public Action<string>? OpenWallpaperLocation { get; init; }
+    public Action<IReadOnlyList<ulong>>? OnBeforeSubscribe { get; init; }
     public Func<CancellationToken, Task>? OnLibraryRefreshRequestedAsync { get; init; }
     public Action<string, string>? ShowToast { get; init; }
     public Func<bool>? IsLowMemoryMode { get; init; }
     public Func<string?>? GetDownloadDriveRoot { get; init; }
     public Func<Task>? OpenScreenshotModeFallbackAsync { get; init; }
     public Func<Task>? OpenSharePackImportAsync { get; init; }
+    public WorkshopFilterPresetsStore? PresetsStore { get; init; }
     public Func<IReadOnlyList<WorkshopBrowserPresetEntry>>? LoadPresets { get; init; }
     public Action<IReadOnlyList<WorkshopBrowserPresetEntry>>? SavePresets { get; init; }
     public UIElement? EmbeddedScreenshotView { get; init; }
@@ -93,6 +95,9 @@ public sealed partial class WorkshopBrowserWindow : Window
     private CancellationTokenSource? _searchCts;
     private DispatcherTimer? _searchDebounceTimer;
     private readonly List<BreadcrumbEntry> _history = [];
+    private readonly Dictionary<uint, string> _cursorByPage = [];
+    private string _lastQuerySignature = "";
+    private bool _hasSavedApiKey;
     private int _historyIndex = -1;
 
     private WorkshopBrowserTab _activeTab = WorkshopBrowserTab.Explore;
@@ -171,6 +176,8 @@ public sealed partial class WorkshopBrowserWindow : Window
             _motionMode = WorkshopPreviewMotionMode.Off;
 
         InitializeComponent();
+        _hasSavedApiKey = WorkshopApiKeyVault.HasSavedApiKey(LocalDataPaths.ProfileDirectory);
+        InitializePreviewPipeline();
         ConfigureWindowChrome();
         InitializeInteractiveTour();
         InitializeCommandOptions();
@@ -180,6 +187,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         InitializeQueueAndModes();
         ApplyLocalizedText();
         ApplyThemeResources();
+        UpdateApiKeyStatusUi();
 
         Root.Loaded += Root_Loaded;
         Root.SizeChanged += Root_SizeChanged;
@@ -273,18 +281,22 @@ public sealed partial class WorkshopBrowserWindow : Window
             };
             SortCombo.SelectedIndex = 2; // TrendingWeek
 
-            PreviewMotionCombo.ItemsSource = new MotionOption[]
-            {
+            MotionOption[] motionOptions =
+            [
                 new(WorkshopPreviewMotionMode.HoverOnly, UiText.Get("动图：悬停")),
                 new(WorkshopPreviewMotionMode.All, UiText.Get("动图：全部")),
                 new(WorkshopPreviewMotionMode.Off, UiText.Get("动图：关闭"))
-            };
-            PreviewMotionCombo.SelectedIndex = _motionMode switch
+            ];
+            PreviewMotionCombo.ItemsSource = motionOptions;
+            SettingsMotionCombo.ItemsSource = motionOptions;
+            int motionIdx = _motionMode switch
             {
                 WorkshopPreviewMotionMode.All => 1,
                 WorkshopPreviewMotionMode.Off => 2,
                 _ => 0
             };
+            PreviewMotionCombo.SelectedIndex = motionIdx;
+            SettingsMotionCombo.SelectedIndex = motionIdx;
 
             FlyoutRatingEveryone.Checked += (_, _) => OnRatingCheckChanged(FlyoutRatingEveryone, WallpaperRatingFilter.Everyone, true);
             FlyoutRatingEveryone.Unchecked += (_, _) => OnRatingCheckChanged(FlyoutRatingEveryone, WallpaperRatingFilter.Everyone, false);
@@ -322,6 +334,18 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         ShortcutsHeading.Text = UiText.Get("快捷键");
         ShortcutsBody.Text = UiText.Get("/  聚焦搜索框\nEsc  关闭详情或筛选抽屉\nCtrl+Shift+G  立即切回纯 G 级\n[ / ]  上一页 / 下一页\nAlt+← / →  后退 / 前进");
+
+        SettingsFlyoutHeading.Text = UiText.Get("工坊设置");
+        SettingsApiKeyHeading.Text = UiText.Get("个人 Steam Web API Key（可选）");
+        ApiKeyPasswordBox.PlaceholderText = UiText.Get("输入个人 Steam Web API Key…");
+        SaveApiKeyButton.Content = UiText.Get("保存密钥");
+        ClearApiKeyButton.Content = UiText.Get("清除密钥");
+        ApiKeyPrivacyNote.Text = UiText.Get("用于 QueryFiles/v1 cursor 深度翻页；仅使用 Windows DPAPI 本机加密保存，绝不写入预设或日志。");
+        SettingsMotionHeading.Text = UiText.Get("预览动图模式");
+        ToolTipService.SetToolTip(SettingsButton, UiText.Get("工坊设置"));
+        AutomationProperties.SetName(SettingsButton, UiText.Get("工坊设置"));
+        AutomationProperties.SetName(ApiKeyPasswordBox, UiText.Get("个人 Steam Web API Key（可选）"));
+        AutomationProperties.SetName(SettingsMotionCombo, UiText.Get("预览动图模式"));
 
         HideInstalledToggle.Content = UiText.Get("隐藏已入库");
         PrivacyBlurToggle.Content = UiText.Get("未知分级遮罩");
@@ -456,6 +480,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             ToggleFiltersButton.BorderBrush = _borderHairlineBrush;
             ShortcutsHelpButton.Background = _panelSubtleBrush;
             ShortcutsHelpButton.BorderBrush = _borderHairlineBrush;
+            SettingsButton.Foreground = _textPrimaryBrush;
             HideInstalledToggle.Background = _panelSubtleBrush;
             HideInstalledToggle.BorderBrush = _borderHairlineBrush;
             PrivacyBlurToggle.Background = _panelSubtleBrush;
@@ -543,8 +568,8 @@ public sealed partial class WorkshopBrowserWindow : Window
         {
             var nonClient = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
             var elements = _tourChrome is not null
-                ? new FrameworkElement[] { ModeSwitchContainer, _tourChrome.Root }
-                : new FrameworkElement[] { ModeSwitchContainer };
+                ? new FrameworkElement[] { ModeSwitchContainer, SettingsButton, _tourChrome.Root }
+                : new FrameworkElement[] { ModeSwitchContainer, SettingsButton };
             var rects = TourChromeHelper.ComputePassthroughRects(
                 Root,
                 Root.XamlRoot.RasterizationScale,
@@ -841,6 +866,70 @@ public sealed partial class WorkshopBrowserWindow : Window
         }
     }
 
+    internal void RefreshExternalLibraryState()
+    {
+        if (_isClosed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed) return;
+            RefreshRealizedCardStates();
+            if (_activeDetailItem is { } active) BindDetail(active);
+            UpdateSelectionSummary();
+        });
+    }
+
+    private void UpdateApiKeyStatusUi()
+    {
+        ApiKeyStatusText.Text = _hasSavedApiKey
+            ? UiText.Get("已保存个人 API Key（本机 DPAPI 加密）。")
+            : UiText.Get("未配置（默认使用免 Key Web SSR / Steam 本地通道）。");
+        ApiKeyStatusText.Foreground = _hasSavedApiKey ? _safeGreenBrush : _textSecondaryBrush;
+        ClearApiKeyButton.IsEnabled = _hasSavedApiKey;
+    }
+
+    private void SaveApiKeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        string raw = ApiKeyPasswordBox.Password.Trim();
+        ApiKeyPasswordBox.Password = "";
+        if (raw.Length == 0) { _options.ShowToast?.Invoke(UiText.Get("密钥不能为空"), UiText.Get("请输入有效的 Steam Web API Key 后再保存。")); return; }
+        try
+        {
+            WorkshopApiKeyVault.SaveApiKey(LocalDataPaths.ProfileDirectory, raw);
+            _hasSavedApiKey = true; _cursorByPage.Clear(); UpdateApiKeyStatusUi();
+            _options.ShowToast?.Invoke(UiText.Get("已保存个人 API Key"), UiText.Get("密钥已通过 Windows DPAPI 本机加密存储。"));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { _options.ShowToast?.Invoke(UiText.Get("保存密钥失败"), FormatFriendlyError(ex)); }
+    }
+
+    private void ClearApiKeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            WorkshopApiKeyVault.ClearApiKey(LocalDataPaths.ProfileDirectory);
+            _hasSavedApiKey = false; _cursorByPage.Clear(); ApiKeyPasswordBox.Password = ""; UpdateApiKeyStatusUi();
+            _options.ShowToast?.Invoke(UiText.Get("已清除个人 API Key"), UiText.Get("已切回免 Key Web SSR / Steam 本地通道。"));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { _options.ShowToast?.Invoke(UiText.Get("清除密钥失败"), FormatFriendlyError(ex)); }
+    }
+
+    private void SettingsMotionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_suppressUiEvents && !_isClosed && SettingsMotionCombo.SelectedItem is MotionOption option) SetMotionMode(option.Mode);
+    }
+
+    private void SetMotionMode(WorkshopPreviewMotionMode mode)
+    {
+        _motionMode = mode;
+        _suppressUiEvents = true;
+        try
+        {
+            int idx = mode switch { WorkshopPreviewMotionMode.All => 1, WorkshopPreviewMotionMode.Off => 2, _ => 0 };
+            PreviewMotionCombo.SelectedIndex = idx; SettingsMotionCombo.SelectedIndex = idx;
+        }
+        finally { _suppressUiEvents = false; }
+        ApplyMotionModeToRealizedCards();
+    }
+
     private bool IsTextInputFocused()
     {
         if (Root.XamlRoot is null) return false;
@@ -866,8 +955,8 @@ public sealed partial class WorkshopBrowserWindow : Window
             _tourChrome = null;
         }
 
-        DisposeCardsAndPreviewCache();
         ReleaseDetailHeroResources();
+        DisposeCardsAndPreviewCache();
 
         Root.Loaded -= Root_Loaded;
         Root.SizeChanged -= Root_SizeChanged;

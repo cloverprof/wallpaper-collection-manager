@@ -1,7 +1,5 @@
 using System.Globalization;
 using System.IO;
-using System.Net;
-using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI;
@@ -21,14 +19,12 @@ namespace WallArchivist.Views;
 
 public sealed partial class WorkshopBrowserWindow
 {
-    private const long MaxStaticPreviewBytes = 2L * 1024 * 1024;
-    private const long MaxGifPreviewBytes = 4L * 1024 * 1024;
-    private const long MaxPreviewCacheTotalBytes = 48L * 1024 * 1024;
-    private const int MaxStaticPreviewEntries = 96;
-    private const int MaxActiveGifStreams = 24;
-
-    private static readonly HttpClient CardPreviewProxyClient = CreateCardPreviewHttpClient(useProxy: true);
-    private static readonly HttpClient CardPreviewDirectClient = CreateCardPreviewHttpClient(useProxy: false);
+    private static WorkshopPreviewPlaybackMode ToPlaybackMode(WorkshopPreviewMotionMode mode) => mode switch
+    {
+        WorkshopPreviewMotionMode.All => WorkshopPreviewPlaybackMode.All,
+        WorkshopPreviewMotionMode.Off => WorkshopPreviewPlaybackMode.Off,
+        _ => WorkshopPreviewPlaybackMode.HoverOnly
+    };
 
     private sealed class BoundedPreviewEntry : IDisposable
     {
@@ -36,21 +32,24 @@ public sealed partial class WorkshopBrowserWindow
         public required bool IsAnimatedGif { get; init; }
         public required long AccountedBytes { get; init; }
         public InMemoryRandomAccessStream? BackingStream { get; private set; }
-        public long LastAccessTick { get; set; }
 
         public BoundedPreviewEntry(InMemoryRandomAccessStream? stream) => BackingStream = stream;
 
+        public void SetPlaying(bool play)
+        {
+            if (!IsAnimatedGif) return;
+            try
+            {
+                Bitmap.AutoPlay = play;
+                if (play) Bitmap.Play();
+                else Bitmap.Stop();
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        }
+
         public void StopAndDispose()
         {
-            if (IsAnimatedGif)
-            {
-                try
-                {
-                    Bitmap.AutoPlay = false;
-                    Bitmap.Stop();
-                }
-                catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
-            }
+            SetPlaying(false);
             Dispose();
         }
 
@@ -78,6 +77,8 @@ public sealed partial class WorkshopBrowserWindow
         public required TextBlock AuthorText { get; init; }
         public required TextBlock StatsText { get; init; }
         public WorkshopBrowseItem? BoundItem { get; set; }
+        public BoundedPreviewEntry? BoundPreview { get; set; }
+        public ulong PinnedGifId { get; set; }
         public CancellationTokenSource? LoadCts { get; set; }
         public DispatcherTimer? HoverGifTimer { get; set; }
         public int BindGeneration { get; set; }
@@ -104,16 +105,7 @@ public sealed partial class WorkshopBrowserWindow
 
         public UIElement GetElement(ElementFactoryGetArgs args)
         {
-            Border card;
-            if (_pool.Count > 0)
-            {
-                card = (Border)_pool.Pop();
-            }
-            else
-            {
-                card = _owner.CreateCardElement();
-            }
-
+            Border card = _pool.Count > 0 ? (Border)_pool.Pop() : _owner.CreateCardElement();
             if (card.Tag is CardHolder holder && args.Data is WorkshopBrowseItem item)
             {
                 _owner._realizedCards.Add(holder);
@@ -125,9 +117,7 @@ public sealed partial class WorkshopBrowserWindow
         public void RecycleElement(ElementFactoryRecycleArgs args)
         {
             if (args.Element is not Border card || card.Tag is not CardHolder holder) return;
-            holder.CancelLoads();
-            holder.BoundItem = null;
-            try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+            _owner.DetachCardHolder(holder);
             _owner._realizedCards.Remove(holder);
             if (!_owner._isClosed && _pool.Count < 24)
                 _pool.Push(card);
@@ -137,13 +127,23 @@ public sealed partial class WorkshopBrowserWindow
     }
 
     private readonly HashSet<CardHolder> _realizedCards = [];
-    private readonly Dictionary<ulong, BoundedPreviewEntry> _previewEntries = new();
-    private readonly Dictionary<ulong, Task<BoundedPreviewEntry?>> _inflightCardLoads = new();
-    private readonly SemaphoreSlim _cardPreviewGate = new(6);
-    private long _totalPreviewBytes;
-    private int _activeGifCount;
-    private bool _previewGateDisposed;
+    private readonly Dictionary<ulong, int> _pinnedGifCounts = new();
+    private WorkshopPreviewStreamDownloader? _previewDownloader;
+    private WorkshopPreviewCache<BoundedPreviewEntry>? _previewCache;
     private BrowserCardFactory? _cardFactory;
+
+    private void InitializePreviewPipeline()
+    {
+        var limits = new WorkshopPreviewCacheLimits();
+        _previewDownloader = new WorkshopPreviewStreamDownloader(limits);
+        _previewCache = new WorkshopPreviewCache<BoundedPreviewEntry>(
+            limits,
+            disposeResource: static e => e.StopAndDispose(),
+            stopGifCallback: static (_, e) => e.SetPlaying(false));
+        _previewCache.SetPlaybackMode(ToPlaybackMode(_motionMode));
+        if (_options.IsLowMemoryMode?.Invoke() == true)
+            _previewCache.SetLowMemory(true);
+    }
 
     private void InitializeCardsRepeater()
     {
@@ -344,8 +344,8 @@ public sealed partial class WorkshopBrowserWindow
             if (_isClosed) return;
             cardBorder.Background = _cardBrush;
             holder.HoverGifTimer?.Stop();
-            if (_motionMode == WorkshopPreviewMotionMode.HoverOnly && holder.BoundItem is { } bi)
-                SetCardGifPlaying(bi.Id, false);
+            if (_motionMode == WorkshopPreviewMotionMode.HoverOnly)
+                holder.BoundPreview?.SetPlaying(false);
         };
         cardBorder.Tapped += (_, args) =>
         {
@@ -373,9 +373,8 @@ public sealed partial class WorkshopBrowserWindow
 
     private void BindCard(CardHolder holder, WorkshopBrowseItem browseItem)
     {
-        holder.CancelLoads();
+        DetachCardHolder(holder);
         holder.BoundItem = browseItem;
-        holder.Cover.Source = null;
 
         var item = browseItem.Item;
         holder.TitleText.Text = string.IsNullOrWhiteSpace(item.Title) ? $"#{item.Id}" : item.Title;
@@ -505,305 +504,184 @@ public sealed partial class WorkshopBrowserWindow
             holder.HoverGifTimer.Tick += (_, _) =>
             {
                 holder.HoverGifTimer.Stop();
-                if (!_isClosed && _motionMode == WorkshopPreviewMotionMode.HoverOnly && holder.BoundItem is { } bi)
-                    SetCardGifPlaying(bi.Id, true);
+                if (!_isClosed && _motionMode == WorkshopPreviewMotionMode.HoverOnly)
+                    holder.BoundPreview?.SetPlaying(true);
             };
         }
         holder.HoverGifTimer.Stop();
         holder.HoverGifTimer.Start();
     }
 
-    private void SetCardGifPlaying(ulong id, bool play)
+    private void DetachCardHolder(CardHolder holder)
     {
-        if (!_previewEntries.TryGetValue(id, out var entry) || !entry.IsAnimatedGif) return;
-        try
+        holder.CancelLoads();
+        if (holder.PinnedGifId != 0)
         {
-            entry.Bitmap.AutoPlay = play;
-            if (play) entry.Bitmap.Play();
-            else entry.Bitmap.Stop();
+            UnpinGif(holder.PinnedGifId);
+            holder.PinnedGifId = 0;
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        holder.BoundPreview = null;
+        holder.BoundItem = null;
+        try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+    }
+
+    private void PinGif(ulong id)
+    {
+        _pinnedGifCounts.TryGetValue(id, out int count);
+        _pinnedGifCounts[id] = count + 1;
+        if (count == 0) _previewCache?.SetPinned(id, true);
+    }
+
+    private void UnpinGif(ulong id)
+    {
+        if (!_pinnedGifCounts.TryGetValue(id, out int count)) return;
+        if (count <= 1)
+        {
+            _pinnedGifCounts.Remove(id);
+            _previewCache?.SetPinned(id, false);
+        }
+        else
+        {
+            _pinnedGifCounts[id] = count - 1;
+        }
     }
 
     private void ApplyMotionModeToRealizedCards()
     {
-        bool playAll = _motionMode == WorkshopPreviewMotionMode.All;
-        foreach (var (id, entry) in _previewEntries)
+        var playbackMode = ToPlaybackMode(_motionMode);
+        if (playbackMode == WorkshopPreviewPlaybackMode.Off)
         {
-            if (!entry.IsAnimatedGif) continue;
-            try
+            // Detach live Image.Source BEFORE cache evicts/disposes GIF backing streams (prevents 0xc000027b).
+            foreach (var holder in _realizedCards)
             {
-                entry.Bitmap.AutoPlay = playAll;
-                if (playAll) entry.Bitmap.Play();
-                else entry.Bitmap.Stop();
+                if (holder.BoundPreview is { IsAnimatedGif: true })
+                {
+                    holder.HoverGifTimer?.Stop();
+                    if (holder.PinnedGifId != 0) { UnpinGif(holder.PinnedGifId); holder.PinnedGifId = 0; }
+                    holder.BoundPreview.SetPlaying(false);
+                    holder.BoundPreview = null;
+                    try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+                }
             }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+            _previewCache?.SetPlaybackMode(WorkshopPreviewPlaybackMode.Off);
+            return;
         }
+
+        _previewCache?.SetPlaybackMode(playbackMode);
+        bool playAll = playbackMode == WorkshopPreviewPlaybackMode.All;
+        foreach (var holder in _realizedCards)
+            holder.BoundPreview?.SetPlaying(playAll);
     }
 
     private void StopAllHoverGifs()
     {
         foreach (var holder in _realizedCards)
-            holder.HoverGifTimer?.Stop();
-        foreach (var entry in _previewEntries.Values)
         {
-            if (!entry.IsAnimatedGif) continue;
-            try
-            {
-                entry.Bitmap.AutoPlay = false;
-                entry.Bitmap.Stop();
-            }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+            holder.HoverGifTimer?.Stop();
+            holder.BoundPreview?.SetPlaying(false);
         }
     }
 
     private async Task LoadCardPreviewAsync(CardHolder holder, WorkshopBrowseItem browseItem, int gen, CancellationToken ct)
     {
-        if (_isClosed || ct.IsCancellationRequested) return;
+        if (_isClosed || ct.IsCancellationRequested || _previewCache is null || _previewDownloader is null) return;
         ulong id = browseItem.Id;
-        if (_previewEntries.TryGetValue(id, out var cached))
-        {
-            cached.LastAccessTick = Environment.TickCount64;
-            if (!_isClosed && !ct.IsCancellationRequested && holder.BindGeneration == gen)
-                holder.Cover.Source = cached.Bitmap;
-            return;
-        }
 
-        if (!_inflightCardLoads.TryGetValue(id, out var task))
-        {
-            task = FetchAndDecodeCardPreviewAsync(browseItem.Item, _windowCts.Token);
-            _inflightCardLoads[id] = task;
-        }
-
-        BoundedPreviewEntry? entry;
-        try
-        {
-            entry = await task.WaitAsync(ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed)
-        {
-            return;
-        }
-        finally
-        {
-            if (task.IsCompleted && _inflightCardLoads.TryGetValue(id, out var current) && ReferenceEquals(current, task))
-                _inflightCardLoads.Remove(id);
-        }
+        var entry = await _previewCache.GetOrLoadAsync(
+            id,
+            token => FetchAndDecodeCardPreviewAsync(browseItem.Item, token),
+            ct);
 
         if (entry is null || _isClosed || ct.IsCancellationRequested || holder.BindGeneration != gen)
             return;
+        if (!_ratingFilter.Allows(browseItem.Item.Rating))
+            return;
+
+        holder.BoundPreview = entry;
+        if (entry.IsAnimatedGif)
+        {
+            holder.PinnedGifId = id;
+            PinGif(id);
+            entry.SetPlaying(_motionMode == WorkshopPreviewMotionMode.All);
+        }
         holder.Cover.Source = entry.Bitmap;
     }
 
-    private async Task<BoundedPreviewEntry?> FetchAndDecodeCardPreviewAsync(WorkshopRemoteItem item, CancellationToken ct)
+    private async Task<WorkshopPreviewLoadResult<BoundedPreviewEntry>?> FetchAndDecodeCardPreviewAsync(
+        WorkshopRemoteItem item,
+        CancellationToken ct)
     {
-        if (_isClosed || _previewGateDisposed || ct.IsCancellationRequested) return null;
-        string url = WorkshopSubscriptions.BuildCardPreviewUrl(item.PreviewUrl, maxDimension: 512);
-        if (string.IsNullOrEmpty(url)) return null;
-
-        bool acquired = false;
-        byte[]? data;
-        try
-        {
-            await _cardPreviewGate.WaitAsync(ct);
-            acquired = true;
-            if (_isClosed || ct.IsCancellationRequested) return null;
-            data = await DownloadBoundedPreviewBytesAsync(url, ct);
-        }
-        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
-        {
-            return null;
-        }
-        finally
-        {
-            if (acquired)
-            {
-                try { _cardPreviewGate.Release(); } catch (ObjectDisposedException) { }
-            }
-        }
-
-        if (data is null || data.Length == 0 || _isClosed || ct.IsCancellationRequested)
+        if (_isClosed || ct.IsCancellationRequested || _previewDownloader is null) return null;
+        var dl = await _previewDownloader.DownloadCardPreviewAsync(item.PreviewUrl, ct).ConfigureAwait(false);
+        if (dl.RejectedOversize)
+            _previewCache?.RecordOversizeRejection();
+        if (dl.Bytes is null || dl.Bytes.Length == 0 || _isClosed || ct.IsCancellationRequested)
             return null;
 
-        bool isGif = IsGifHeader(data);
         bool lowMem = _options.IsLowMemoryMode?.Invoke() == true;
-        int decodeHeight = lowMem ? 160 : 288;
-        bool allowGifStream = isGif && !lowMem && _motionMode != WorkshopPreviewMotionMode.Off;
+        int decodeHeight = lowMem ? WorkshopPreviewCacheLimits.DefaultLowMemoryDecodeHeight : WorkshopPreviewCacheLimits.DefaultNormalDecodeHeight;
+        bool allowGifStream = dl.IsGif && !lowMem && _motionMode != WorkshopPreviewMotionMode.Off;
 
-        InMemoryRandomAccessStream? retainedStream = null;
-        try
+        var tcs = new TaskCompletionSource<WorkshopPreviewLoadResult<BoundedPreviewEntry>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool enqueued = DispatcherQueue.TryEnqueue(async () =>
         {
-            var bmp = new BitmapImage
-            {
-                DecodePixelHeight = decodeHeight,
-                DecodePixelType = DecodePixelType.Physical,
-                AutoPlay = allowGifStream && _motionMode == WorkshopPreviewMotionMode.All
-            };
-
-            if (allowGifStream)
-            {
-                // Keep GIF stream alive for the bitmap's lifetime to avoid WinUI 0xc000027b crashes.
-                retainedStream = new InMemoryRandomAccessStream();
-                await retainedStream.WriteAsync(data.AsBuffer());
-                await retainedStream.FlushAsync();
-                retainedStream.Seek(0);
-                await bmp.SetSourceAsync(retainedStream);
-            }
-            else
-            {
-                using var ms = new MemoryStream(data, writable: false);
-                using var ras = ms.AsRandomAccessStream();
-                await bmp.SetSourceAsync(ras);
-            }
-
             if (_isClosed || ct.IsCancellationRequested || !_ratingFilter.Allows(item.Rating))
             {
-                retainedStream?.Dispose();
-                return null;
+                tcs.TrySetResult(null);
+                return;
             }
-
-            if (_previewEntries.TryGetValue(item.Id, out var existing))
+            InMemoryRandomAccessStream? retainedStream = null;
+            try
             {
-                retainedStream?.Dispose();
-                return existing;
-            }
-
-            long accounted = data.Length + (decodeHeight * decodeHeight * 4L);
-            EvictPreviewCacheIfNeeded(accounted, allowGifStream);
-
-            var entry = new BoundedPreviewEntry(retainedStream)
-            {
-                Bitmap = bmp,
-                IsAnimatedGif = allowGifStream,
-                AccountedBytes = accounted,
-                LastAccessTick = Environment.TickCount64
-            };
-            retainedStream = null;
-
-            _previewEntries[item.Id] = entry;
-            _totalPreviewBytes += accounted;
-            if (allowGifStream) _activeGifCount++;
-            if (accounted > 0) GC.AddMemoryPressure(accounted);
-            return entry;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            retainedStream?.Dispose();
-            System.Diagnostics.Debug.WriteLine($"WorkshopBrowser preview decode skipped ({item.Id}): {ex.GetType().Name}");
-            return null;
-        }
-    }
-
-    private void EvictPreviewCacheIfNeeded(long incomingBytes, bool incomingIsGif)
-    {
-        bool lowMem = _options.IsLowMemoryMode?.Invoke() == true;
-        long maxBytes = lowMem ? MaxPreviewCacheTotalBytes / 2 : MaxPreviewCacheTotalBytes;
-        int maxEntries = lowMem ? MaxStaticPreviewEntries / 2 : MaxStaticPreviewEntries;
-        int maxGifs = lowMem ? 0 : MaxActiveGifStreams;
-
-        while (_previewEntries.Count > 0 &&
-               (_totalPreviewBytes + incomingBytes > maxBytes
-                || _previewEntries.Count >= maxEntries
-                || (incomingIsGif && _activeGifCount >= maxGifs)))
-        {
-            ulong victimId = 0;
-            long oldest = long.MaxValue;
-            foreach (var (id, entry) in _previewEntries)
-            {
-                if (incomingIsGif && _activeGifCount >= maxGifs && !entry.IsAnimatedGif)
-                    continue;
-                if (entry.IsAnimatedGif && IsGifCurrentlyBoundToRealizedCard(id, entry.Bitmap))
-                    continue;
-                if (entry.LastAccessTick < oldest)
+                var bmp = new BitmapImage
                 {
-                    oldest = entry.LastAccessTick;
-                    victimId = id;
-                }
-            }
-            if (victimId == 0) break;
-            if (!_previewEntries.Remove(victimId, out var victim)) break;
-            _totalPreviewBytes = Math.Max(0, _totalPreviewBytes - victim.AccountedBytes);
-            if (victim.IsAnimatedGif) _activeGifCount = Math.Max(0, _activeGifCount - 1);
-            if (victim.AccountedBytes > 0) GC.RemoveMemoryPressure(victim.AccountedBytes);
-            victim.StopAndDispose();
-        }
-    }
+                    DecodePixelHeight = decodeHeight,
+                    DecodePixelType = DecodePixelType.Physical,
+                    AutoPlay = allowGifStream && _motionMode == WorkshopPreviewMotionMode.All
+                };
 
-    private bool IsGifCurrentlyBoundToRealizedCard(ulong id, BitmapImage bitmap)
-    {
-        foreach (var holder in _realizedCards)
-        {
-            if (holder.BoundItem?.Id == id && ReferenceEquals(holder.Cover.Source, bitmap))
-                return true;
-        }
-        return false;
-    }
-
-    private static async Task<byte[]?> DownloadBoundedPreviewBytesAsync(string url, CancellationToken ct)
-    {
-        var (retry, data) = await TryReadBoundedAsync(CardPreviewProxyClient, url, ct).ConfigureAwait(false);
-        if (data is not null || !retry) return data;
-        return (await TryReadBoundedAsync(CardPreviewDirectClient, url, ct).ConfigureAwait(false)).Data;
-    }
-
-    private static async Task<(bool RetryFallback, byte[]? Data)> TryReadBoundedAsync(HttpClient client, string url, CancellationToken ct)
-    {
-        try
-        {
-            using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
-            {
-                int code = (int)resp.StatusCode;
-                bool retry = code >= 500;
-                return (retry, null);
-            }
-
-            long? contentLen = resp.Content.Headers.ContentLength;
-            if (contentLen is > MaxGifPreviewBytes) return (false, null);
-
-            await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            using var ms = new MemoryStream(contentLen is > 0 ? (int)Math.Min(contentLen.Value, MaxGifPreviewBytes) : 32768);
-            byte[] buf = new byte[16384];
-            bool checkedHeader = false;
-            long limit = MaxGifPreviewBytes;
-
-            while (true)
-            {
-                int read = await stream.ReadAsync(buf, ct).ConfigureAwait(false);
-                if (read == 0) break;
-                if (!checkedHeader && ms.Length + read >= 6)
+                if (allowGifStream)
                 {
-                    ms.Write(buf, 0, read);
-                    byte[] peek = ms.GetBuffer();
-                    bool isGif = peek[0] == (byte)'G' && peek[1] == (byte)'I' && peek[2] == (byte)'F'
-                        && peek[3] == (byte)'8' && (peek[4] == (byte)'7' || peek[4] == (byte)'9') && peek[5] == (byte)'a';
-                    limit = isGif ? MaxGifPreviewBytes : MaxStaticPreviewBytes;
-                    checkedHeader = true;
-                    if (ms.Length > limit) return (false, null);
-                    continue;
+                    retainedStream = new InMemoryRandomAccessStream();
+                    await retainedStream.WriteAsync(dl.Bytes.AsBuffer());
+                    await retainedStream.FlushAsync();
+                    retainedStream.Seek(0);
+                    await bmp.SetSourceAsync(retainedStream);
                 }
-                if (ms.Length + read > limit) return (false, null);
-                ms.Write(buf, 0, read);
+                else
+                {
+                    using var ms = new MemoryStream(dl.Bytes, writable: false);
+                    using var ras = ms.AsRandomAccessStream();
+                    await bmp.SetSourceAsync(ras);
+                }
+
+                if (_isClosed || ct.IsCancellationRequested || !_ratingFilter.Allows(item.Rating))
+                {
+                    retainedStream?.Dispose();
+                    tcs.TrySetResult(null);
+                    return;
+                }
+
+                long accounted = dl.Bytes.Length + (decodeHeight * decodeHeight * 4L);
+                var entry = new BoundedPreviewEntry(retainedStream)
+                {
+                    Bitmap = bmp,
+                    IsAnimatedGif = allowGifStream,
+                    AccountedBytes = accounted
+                };
+                retainedStream = null;
+                tcs.TrySetResult(new WorkshopPreviewLoadResult<BoundedPreviewEntry>(entry, accounted, allowGifStream));
             }
-            return (false, ms.ToArray());
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
-        {
-            return (true, null);
-        }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                retainedStream?.Dispose();
+                System.Diagnostics.Debug.WriteLine($"WorkshopBrowser preview decode skipped ({item.Id}): {ex.GetType().Name}");
+                tcs.TrySetResult(null);
+            }
+        });
+        if (!enqueued) return null;
+        return await tcs.Task.ConfigureAwait(false);
     }
-
-    private static HttpClient CreateCardPreviewHttpClient(bool useProxy) => new(new HttpClientHandler
-    {
-        UseCookies = false,
-        UseProxy = useProxy,
-        Proxy = useProxy ? HttpClient.DefaultProxy : null,
-        AutomaticDecompression = DecompressionMethods.All
-    }) { Timeout = TimeSpan.FromSeconds(8) };
-
-    private static bool IsGifHeader(byte[] data) =>
-        data.Length >= 6 && data[0] == (byte)'G' && data[1] == (byte)'I' && data[2] == (byte)'F'
-        && data[3] == (byte)'8' && (data[4] == (byte)'7' || data[4] == (byte)'9') && data[5] == (byte)'a';
 
     private void RebuildVisibleItems()
     {
@@ -861,11 +739,11 @@ public sealed partial class WorkshopBrowserWindow
             ? UiText.Format($"显示 {visible} / 本页 {rawCount} · 共 {totalMatching:N0}")
             : UiText.Format($"共 {totalMatching:N0} 项");
 
-        if (!string.IsNullOrWhiteSpace(page.DowngradeNotice))
+        if (page.DowngradeReasons != WorkshopDowngradeReason.None || !string.IsNullOrWhiteSpace(page.DowngradeNotice))
         {
             DowngradeNoticeBadge.Visibility = Visibility.Visible;
             DowngradeNoticeText.Text = UiText.Get("已降级");
-            ToolTipService.SetToolTip(DowngradeNoticeBadge, page.DowngradeNotice);
+            ToolTipService.SetToolTip(DowngradeNoticeBadge, FormatDowngradeNotice(page.DowngradeReasons));
         }
         else
         {
@@ -920,7 +798,31 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
-    private void DetachAndPurgePreviewEntries(IReadOnlyCollection<ulong> ids)
+    private static string FormatDowngradeNotice(WorkshopDowngradeReason reasons)
+    {
+        if (reasons == WorkshopDowngradeReason.None)
+            return UiText.Get("部分筛选条件已切换为本地过滤或降级接口。");
+
+        var parts = new List<string>(4);
+        if ((reasons & WorkshopDowngradeReason.HttpCircuitFallbackToNative) != 0)
+            parts.Add(UiText.Get("Web SSR 受限，已回退到 Steam 本地接口。"));
+        if ((reasons & WorkshopDowngradeReason.DateRangeUnsupported) != 0
+            || (reasons & WorkshopDowngradeReason.ClientSideDateFilter) != 0)
+            parts.Add(UiText.Get("日期范围已切换为本地过滤。"));
+        if ((reasons & WorkshopDowngradeReason.ClientSideFileSizeFilter) != 0)
+            parts.Add(UiText.Get("文件大小仅在当前页本地过滤。"));
+        if ((reasons & WorkshopDowngradeReason.MostFavoritedUnavailable) != 0)
+            parts.Add(UiText.Get("当前后端不支持按最多收藏排序，已自动切换相近排序。"));
+        if ((reasons & WorkshopDowngradeReason.TagGroupsOrUnsupported) != 0)
+            parts.Add(UiText.Get("部分多选标签条件已切换为本地过滤。"));
+        if ((reasons & WorkshopDowngradeReason.AuthorModeUnsupported) != 0)
+            parts.Add(UiText.Get("当前 Steam 接口不支持作者作品查询。"));
+        return parts.Count > 0
+            ? string.Join(" ", parts)
+            : UiText.Get("部分筛选条件已切换为本地过滤或降级接口。");
+    }
+
+    private void DetachPreviewElements(IReadOnlyCollection<ulong> ids)
     {
         if (ids.Count == 0) return;
         var idSet = ids as IReadOnlySet<ulong> ?? ids.ToHashSet();
@@ -929,63 +831,36 @@ public sealed partial class WorkshopBrowserWindow
             if (holder.BoundItem is { } bi && idSet.Contains(bi.Id))
             {
                 holder.CancelLoads();
+                if (holder.PinnedGifId != 0) { UnpinGif(holder.PinnedGifId); holder.PinnedGifId = 0; }
+                holder.BoundPreview = null;
                 try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
             }
         }
     }
 
-    private void PurgePreviewEntries(IEnumerable<ulong> ids)
-    {
-        foreach (ulong id in ids)
-        {
-            _inflightCardLoads.Remove(id);
-            if (!_previewEntries.Remove(id, out var entry)) continue;
-            _totalPreviewBytes = Math.Max(0, _totalPreviewBytes - entry.AccountedBytes);
-            if (entry.IsAnimatedGif) _activeGifCount = Math.Max(0, _activeGifCount - 1);
-            if (entry.AccountedBytes > 0) GC.RemoveMemoryPressure(entry.AccountedBytes);
-            entry.StopAndDispose();
-        }
-    }
+    private void PurgePreviewEntries(IEnumerable<ulong> ids) =>
+        _previewCache?.RemoveItems(ids);
 
     private void DisposeCardsAndPreviewCache()
     {
         foreach (var holder in _realizedCards.ToArray())
-        {
-            holder.CancelLoads();
-            holder.BoundItem = null;
-            try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-        }
+            DetachCardHolder(holder);
         _realizedCards.Clear();
+        _pinnedGifCounts.Clear();
         _visibleItems.Clear();
         CardsRepeater.ItemsSource = null;
         // Never set CardsRepeater.ItemTemplate = null (WinUI 3 throws ArgumentException("ItemTemplate")).
         _cardFactory?.Clear();
 
-        _inflightCardLoads.Clear();
-        foreach (var entry in _previewEntries.Values)
-            entry.StopAndDispose();
-        _previewEntries.Clear();
-        if (_totalPreviewBytes > 0)
-        {
-            GC.RemoveMemoryPressure(_totalPreviewBytes);
-            _totalPreviewBytes = 0;
-        }
-        _activeGifCount = 0;
-
-        if (!_previewGateDisposed)
-        {
-            _previewGateDisposed = true;
-            try { _cardPreviewGate.Dispose(); } catch (ObjectDisposedException) { }
-        }
+        _previewCache?.Dispose();
+        _previewCache = null;
+        _previewDownloader?.Dispose();
+        _previewDownloader = null;
     }
 
-    private static string LocalizedTypeName(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
+    private static string LocalizedTypeName(string? type)
     {
-        "scene" => UiText.Get("场景"),
-        "video" => UiText.Get("视频"),
-        "web" => UiText.Get("网页"),
-        "application" => UiText.Get("应用程序"),
-        "preset" => UiText.Get("预设"),
-        _ => ""
-    };
+        if (string.IsNullOrWhiteSpace(type)) return "";
+        return WorkshopFacetCatalog.GetDisplayName(type, !UiText.IsEnglish);
+    }
 }

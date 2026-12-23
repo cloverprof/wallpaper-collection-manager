@@ -15,11 +15,7 @@ public sealed partial class WorkshopBrowserWindow
         public override string ToString() => Label;
     }
 
-    private sealed record TagFacetDef(string Tag, string ZhLabel, string EnLabel)
-    {
-        public string DisplayLabel => UiText.IsEnglish ? EnLabel : ZhLabel;
-    }
-
+    private WorkshopFilterPresetsStore? _presetsStore;
     private readonly HashSet<string> _selectedTypes = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _includedTags = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _excludedTags = new(StringComparer.OrdinalIgnoreCase);
@@ -52,36 +48,34 @@ public sealed partial class WorkshopBrowserWindow
     private TextBox? _presetNameBox;
     private string? _primaryMonitorTag;
 
-    private static readonly TagFacetDef[] BuiltInGenreTags =
+    private static readonly string[] QuickResolutionFacetTags =
     [
-        new("Anime", "动漫", "Anime"),
-        new("Game", "游戏", "Game"),
-        new("Landscape", "风景", "Landscape"),
-        new("Sci-Fi", "科幻", "Sci-Fi"),
-        new("Cyberpunk", "赛博朋克", "Cyberpunk"),
-        new("Fantasy", "奇幻", "Fantasy"),
-        new("Abstract", "抽象", "Abstract"),
-        new("Nature", "自然", "Nature"),
-        new("Pixel art", "像素艺术", "Pixel Art"),
-        new("Relaxing", "治愈放松", "Relaxing"),
-        new("Technology", "科技", "Technology"),
-        new("Vehicle", "载具", "Vehicle")
-    ];
-
-    private static readonly TagFacetDef[] BuiltInFeatureTags =
-    [
-        new("Audio Responsive", "音频响应", "Audio Responsive"),
-        new("Customizable", "可自定义", "Customizable"),
-        new("Approved", "官方精选", "Approved"),
-        new("HDR", "HDR 高动态", "HDR"),
-        new("Media Integration", "媒体联动", "Media Integration"),
-        new("Puppet Warp", "骨骼动画", "Puppet Warp")
+        "3840 x 2160",
+        "2560 x 1440",
+        "1920 x 1080",
+        "Ultrawide Standard 2560 x 1080",
+        "Dual Monitor",
+        "Portrait",
+        "Dynamic resolution"
     ];
 
     private void InitializeFiltersPanel()
     {
         DetectPrimaryMonitorTag();
-        _savedPresets = _options.LoadPresets?.Invoke()?.ToList() ?? [];
+        _presetsStore = _options.PresetsStore
+            ?? (_options.LoadPresets is null && _options.SavePresets is null ? new WorkshopFilterPresetsStore() : null);
+
+        if (_presetsStore is not null)
+        {
+            var doc = _presetsStore.Load();
+            _savedPresets = doc.Presets
+                .Select(p => new WorkshopBrowserPresetEntry(p.Id, p.Name, p.Query.ToSearchQuery(doc.RememberQuestionable)))
+                .ToList();
+        }
+        else
+        {
+            _savedPresets = _options.LoadPresets?.Invoke()?.ToList() ?? [];
+        }
 
         var host = FilterSectionsHost;
         host.Children.Clear();
@@ -91,8 +85,8 @@ public sealed partial class WorkshopBrowserWindow
         host.Children.Add(BuildResolutionSection());
         host.Children.Add(BuildFileSizeSection());
         host.Children.Add(BuildTimeWindowSection());
-        host.Children.Add(BuildTriStateTagsSection(UiText.Get("题材标签"), BuiltInGenreTags));
-        host.Children.Add(BuildTriStateTagsSection(UiText.Get("特性标签"), BuiltInFeatureTags));
+        host.Children.Add(BuildTriStateTagsSection(UiText.Get("题材标签"), WorkshopFacetCatalog.Genres));
+        host.Children.Add(BuildTriStateTagsSection(UiText.Get("特性标签"), WorkshopFacetCatalog.Traits));
         host.Children.Add(BuildPresetsSection());
         RefreshSavedPresetsList();
     }
@@ -105,7 +99,10 @@ public sealed partial class WorkshopBrowserWindow
             int w = monitor.Bounds.Width;
             int h = monitor.Bounds.Height;
             if (w > 0 && h > 0)
-                _primaryMonitorTag = $"{w} x {h}";
+            {
+                var recommended = WorkshopFacetCatalog.RecommendResolutionTagsForMonitor(w, h, includeDynamic: false);
+                _primaryMonitorTag = recommended.Length > 0 ? recommended[0] : $"{w} x {h}";
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -133,27 +130,18 @@ public sealed partial class WorkshopBrowserWindow
                 CornerRadius = new CornerRadius(5),
                 Padding = new Thickness(5, 1, 5, 1),
                 Background = _infoBlueBgBrush,
-                Child = new TextBlock
-                {
-                    Text = badge,
-                    FontSize = 10,
-                    Foreground = _infoBlueBrush
-                }
+                Child = new TextBlock { Text = badge, FontSize = 10, Foreground = _infoBlueBrush }
             };
             Grid.SetColumn(badgeBorder, 1);
             header.Children.Add(badgeBorder);
         }
         stack.Children.Add(header);
         stack.Children.Add(body);
-
         return new Border
         {
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            BorderBrush = _borderHairlineBrush,
-            Background = _panelSubtleBrush,
-            Padding = new Thickness(9, 8, 9, 9),
-            Child = stack
+            CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
+            BorderBrush = _borderHairlineBrush, Background = _panelSubtleBrush,
+            Padding = new Thickness(9, 8, 9, 9), Child = stack
         };
     }
 
@@ -168,16 +156,7 @@ public sealed partial class WorkshopBrowserWindow
         stack.Children.Add(_railRatingQuestionable);
         stack.Children.Add(_railRatingMature);
         stack.Children.Add(_railRatingUnknown);
-
-        var hint = new TextBlock
-        {
-            Text = UiText.Get("默认仅显示 G 级，取消勾选立刻移出视图。"),
-            FontSize = 10.5,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = _textSecondaryBrush
-        };
-        stack.Children.Add(hint);
-
+        stack.Children.Add(new TextBlock { Text = UiText.Get("默认仅显示 G 级，取消勾选立刻移出视图。"), FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Foreground = _textSecondaryBrush });
         return BuildFilterSection(UiText.Get("年龄分级"), stack, UiText.Get("默认 G"));
     }
 
@@ -194,24 +173,17 @@ public sealed partial class WorkshopBrowserWindow
         var grid = new Grid { ColumnSpacing = 6, RowSpacing = 2 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        (string Tag, string Label)[] defs =
-        [
-            ("Scene", UiText.Get("场景")),
-            ("Video", UiText.Get("视频")),
-            ("Web", UiText.Get("网页")),
-            ("Application", UiText.Get("应用程序")),
-            ("Preset", UiText.Get("预设"))
-        ];
-        for (int i = 0; i < defs.Length; i++)
+        var defs = WorkshopFacetCatalog.Types;
+        for (int i = 0; i < defs.Count; i++)
         {
             int row = i / 2;
             while (grid.RowDefinitions.Count <= row)
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var (tag, label) = defs[i];
-            var cb = new CheckBox { Content = label, MinWidth = 0, FontSize = 12 };
-            cb.Checked += (_, _) => OnTypeCheckChanged(tag, true);
-            cb.Unchecked += (_, _) => OnTypeCheckChanged(tag, false);
-            _typeChecks[tag] = cb;
+            var def = defs[i];
+            var cb = new CheckBox { Content = def.GetDisplayName(!UiText.IsEnglish), MinWidth = 0, FontSize = 12 };
+            cb.Checked += (_, _) => OnTypeCheckChanged(def.Tag, true);
+            cb.Unchecked += (_, _) => OnTypeCheckChanged(def.Tag, false);
+            _typeChecks[def.Tag] = cb;
             Grid.SetRow(cb, row);
             Grid.SetColumn(cb, i % 2);
             grid.Children.Add(cb);
@@ -232,9 +204,10 @@ public sealed partial class WorkshopBrowserWindow
         var stack = new StackPanel { Spacing = 6 };
         if (!string.IsNullOrWhiteSpace(_primaryMonitorTag))
         {
+            string primaryLabel = WorkshopFacetCatalog.GetDisplayName(_primaryMonitorTag, !UiText.IsEnglish);
             var matchBtn = new ToggleButton
             {
-                Content = UiText.Format($"适配主屏（{_primaryMonitorTag}）"),
+                Content = UiText.Format($"适配主屏（{primaryLabel}）"),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 FontSize = 11.5,
                 Height = 28,
@@ -246,8 +219,11 @@ public sealed partial class WorkshopBrowserWindow
             matchBtn.Click += (_, _) =>
             {
                 if (_suppressUiEvents) return;
-                if (matchBtn.IsChecked == true) _selectedResolutionTags.Add(_primaryMonitorTag);
-                else _selectedResolutionTags.Remove(_primaryMonitorTag);
+                bool on = matchBtn.IsChecked == true;
+                if (WorkshopFacetCatalog.TryGetByTag(_primaryMonitorTag, out var pOpt) && pOpt is not null)
+                    ApplyResolutionFacetOption(pOpt, on);
+                else
+                    ToggleResTag(_primaryMonitorTag, on);
                 _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
             };
             _resChipButtons[_primaryMonitorTag] = matchBtn;
@@ -257,25 +233,19 @@ public sealed partial class WorkshopBrowserWindow
         var wrap = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
         wrap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         wrap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        (string Key, string Label, Action<bool> Apply)[] items =
-        [
-            ("3840 x 2160", "4K UHD", on => ToggleResTag("3840 x 2160", on)),
-            ("2560 x 1440", "2K QHD", on => ToggleResTag("2560 x 1440", on)),
-            ("1920 x 1080", "1080p", on => ToggleResTag("1920 x 1080", on)),
-            ("Ultrawide", UiText.Get("超宽屏"), on => ToggleAspect("21:9", "Ultrawide", on)),
-            ("Multi", UiText.Get("多屏"), on => _includeMultiMonitor = on),
-            ("Portrait", UiText.Get("竖屏"), on => _includePortrait = on),
-            ("Dynamic", UiText.Get("动态分辨率"), on => _includeDynamicRes = on)
-        ];
+        var items = QuickResolutionFacetTags
+            .Select(tag => WorkshopFacetCatalog.TryGetByTag(tag, out var opt) ? opt : null)
+            .OfType<WorkshopFacetOption>()
+            .ToArray();
         for (int i = 0; i < items.Length; i++)
         {
             int row = i / 2;
             while (wrap.RowDefinitions.Count <= row)
                 wrap.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var (key, label, apply) = items[i];
+            var opt = items[i];
             var tb = new ToggleButton
             {
-                Content = label,
+                Content = opt.GetDisplayName(!UiText.IsEnglish),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 FontSize = 11.5,
                 Height = 26,
@@ -288,16 +258,27 @@ public sealed partial class WorkshopBrowserWindow
             tb.Click += (_, _) =>
             {
                 if (_suppressUiEvents) return;
-                apply(tb.IsChecked == true);
+                ApplyResolutionFacetOption(opt, tb.IsChecked == true);
                 _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
             };
-            _resChipButtons[key] = tb;
+            _resChipButtons[opt.Tag] = tb;
             Grid.SetRow(tb, row);
             Grid.SetColumn(tb, i % 2);
             wrap.Children.Add(tb);
         }
         stack.Children.Add(wrap);
         return BuildFilterSection(UiText.Get("分辨率与宽高比"), stack);
+    }
+
+    private void ApplyResolutionFacetOption(WorkshopFacetOption opt, bool on)
+    {
+        if (opt.IsDynamic) _includeDynamicRes = on;
+        else if (opt.IsMultiMonitor) _includeMultiMonitor = on;
+        else if (opt.IsPortrait) _includePortrait = on;
+        else if (string.Equals(opt.AspectRatio, "21:9", StringComparison.OrdinalIgnoreCase))
+            ToggleAspect("21:9", opt.Tag, on);
+        else
+            ToggleResTag(opt.Tag, on);
     }
 
     private void ToggleResTag(string tag, bool on)
@@ -464,7 +445,7 @@ public sealed partial class WorkshopBrowserWindow
         return BuildFilterSection(UiText.Get("时间窗"), stack);
     }
 
-    private Border BuildTriStateTagsSection(string title, TagFacetDef[] defs)
+    private Border BuildTriStateTagsSection(string title, IReadOnlyList<WorkshopFacetOption> defs)
     {
         var stack = new StackPanel { Spacing = 5 };
         var hint = new TextBlock
@@ -479,7 +460,7 @@ public sealed partial class WorkshopBrowserWindow
         var grid = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < defs.Length; i++)
+        for (int i = 0; i < defs.Count; i++)
         {
             int row = i / 2;
             while (grid.RowDefinitions.Count <= row)
@@ -488,7 +469,7 @@ public sealed partial class WorkshopBrowserWindow
             var def = defs[i];
             var btn = new Button
             {
-                Content = def.DisplayLabel,
+                Content = def.GetDisplayName(!UiText.IsEnglish),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 FontSize = 11,
                 Height = 25,
@@ -549,8 +530,7 @@ public sealed partial class WorkshopBrowserWindow
     private void UpdateTagButtonVisual(string tag)
     {
         if (!_tagButtons.TryGetValue(tag, out var btn)) return;
-        var def = BuiltInGenreTags.Concat(BuiltInFeatureTags).FirstOrDefault(t => string.Equals(t.Tag, tag, StringComparison.OrdinalIgnoreCase));
-        string label = def?.DisplayLabel ?? tag;
+        string label = WorkshopFacetCatalog.GetDisplayName(tag, !UiText.IsEnglish);
         if (_includedTags.Contains(tag))
         {
             btn.Content = "+ " + label;
@@ -608,21 +588,31 @@ public sealed partial class WorkshopBrowserWindow
         if (name.Length == 0) return;
 
         // Hard safety invariant: never persist R-18 (Mature) or any UserApiKey into saved presets.
-        var safeQuery = BuildCurrentQuery(page: 1) with
+        var safeQuery = WorkshopFilterPresetsStore.SanitizeQueryForPersistence(BuildCurrentQuery(page: 1), allowRememberQuestionable: false);
+        if (_presetsStore is not null)
         {
-            RatingFilter = _ratingFilter & ~WallpaperRatingFilter.Mature,
-            ApiKeyOptions = null
-        };
-        if (safeQuery.RatingFilter == WallpaperRatingFilter.None)
-            safeQuery = safeQuery with { RatingFilter = WallpaperRatingFilter.Everyone };
+            var created = _presetsStore.UpsertPreset(name, safeQuery);
+            SyncPresetsFromStore();
+            if (_presetNameBox is not null) _presetNameBox.Text = "";
+            RefreshSavedPresetsList();
+            _options.ShowToast?.Invoke(UiText.Get("已保存筛选预设"), created.Name);
+            return;
+        }
 
-        var entry = new WorkshopBrowserPresetEntry(Guid.NewGuid().ToString("N")[..8], name, safeQuery);
-        _savedPresets.Insert(0, entry);
-        if (_savedPresets.Count > 12)
-            _savedPresets.RemoveRange(12, _savedPresets.Count - 12);
+        _savedPresets.Insert(0, new WorkshopBrowserPresetEntry(Guid.NewGuid().ToString("N")[..8], name, safeQuery));
+        if (_savedPresets.Count > 12) _savedPresets.RemoveRange(12, _savedPresets.Count - 12);
         _options.SavePresets?.Invoke(_savedPresets);
         if (_presetNameBox is not null) _presetNameBox.Text = "";
         RefreshSavedPresetsList();
+    }
+
+    private void SyncPresetsFromStore()
+    {
+        if (_presetsStore is null) return;
+        var doc = _presetsStore.GetSnapshot();
+        _savedPresets = doc.Presets
+            .Select(p => new WorkshopBrowserPresetEntry(p.Id, p.Name, p.Query.ToSearchQuery(doc.RememberQuestionable)))
+            .ToList();
     }
 
     private void RefreshSavedPresetsList()
@@ -675,8 +665,11 @@ public sealed partial class WorkshopBrowserWindow
             };
             delBtn.Click += (_, _) =>
             {
+                if (_presetsStore is not null)
+                    _presetsStore.DeletePreset(preset.Id);
                 _savedPresets.Remove(preset);
-                _options.SavePresets?.Invoke(_savedPresets);
+                if (_presetsStore is null)
+                    _options.SavePresets?.Invoke(_savedPresets);
                 RefreshSavedPresetsList();
             };
             grid.Children.Add(applyBtn);
@@ -755,7 +748,7 @@ public sealed partial class WorkshopBrowserWindow
         // rebuild visible list, and ONLY THEN dispose underlying GIF streams (prevents 0xc000027b).
         var removedIds = _rawPageItems.Where(item => !_ratingFilter.Allows(item.Item.Rating)).Select(item => item.Id).ToArray();
         if (removedIds.Length > 0)
-            DetachAndPurgePreviewEntries(removedIds);
+            DetachPreviewElements(removedIds);
         _rawPageItems.RemoveAll(item => !_ratingFilter.Allows(item.Item.Rating));
         _selectedIds.RemoveWhere(id => _rawPageItems.FirstOrDefault(i => i.Id == id) is null);
         if (_activeDetailItem is not null && !_ratingFilter.Allows(_activeDetailItem.Item.Rating))
@@ -847,11 +840,11 @@ public sealed partial class WorkshopBrowserWindow
         foreach (string type in _selectedTypes.ToArray())
             AddChip(LocalizedTypeName(type), () => { _selectedTypes.Remove(type); if (_typeChecks.TryGetValue(type, out var cb)) { _suppressUiEvents = true; cb.IsChecked = false; _suppressUiEvents = false; } _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
         foreach (string tag in _includedTags.ToArray())
-            AddChip($"+ {tag}", () => { _includedTags.Remove(tag); UpdateTagButtonVisual(tag); _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
+            AddChip($"+ {WorkshopFacetCatalog.GetDisplayName(tag, !UiText.IsEnglish)}", () => { _includedTags.Remove(tag); UpdateTagButtonVisual(tag); _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
         foreach (string tag in _excludedTags.ToArray())
-            AddChip($"− {tag}", () => { _excludedTags.Remove(tag); UpdateTagButtonVisual(tag); _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
+            AddChip($"− {WorkshopFacetCatalog.GetDisplayName(tag, !UiText.IsEnglish)}", () => { _excludedTags.Remove(tag); UpdateTagButtonVisual(tag); _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
         foreach (string res in _selectedResolutionTags.ToArray())
-            AddChip(res, () => { _selectedResolutionTags.Remove(res); if (_resChipButtons.TryGetValue(res, out var tb)) { _suppressUiEvents = true; tb.IsChecked = false; _suppressUiEvents = false; } _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
+            AddChip(WorkshopFacetCatalog.GetDisplayName(res, !UiText.IsEnglish), () => { _selectedResolutionTags.Remove(res); if (_resChipButtons.TryGetValue(res, out var tb)) { _suppressUiEvents = true; tb.IsChecked = false; _suppressUiEvents = false; } _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
         if (_maxSizeBytes is > 0)
             AddChip($"≤ {Math.Round(_maxSizeBytes.Value / (1024.0 * 1024.0))} MB", () => { _maxSizeBytes = null; if (_sizePresetCombo is not null) { _suppressUiEvents = true; _sizePresetCombo.SelectedIndex = 0; _suppressUiEvents = false; } RebuildVisibleItems(); });
         if (_selectedDateWindowDays > 0)
@@ -897,13 +890,17 @@ public sealed partial class WorkshopBrowserWindow
             }
             foreach (var (key, tb) in _resChipButtons)
             {
-                tb.IsChecked = key switch
+                if (WorkshopFacetCatalog.TryGetByTag(key, out var fOpt) && fOpt is not null)
                 {
-                    "Dynamic" => _includeDynamicRes,
-                    "Multi" => _includeMultiMonitor,
-                    "Portrait" => _includePortrait,
-                    _ => _selectedResolutionTags.Contains(key)
-                };
+                    tb.IsChecked = fOpt.IsDynamic ? _includeDynamicRes
+                        : fOpt.IsMultiMonitor ? _includeMultiMonitor
+                        : fOpt.IsPortrait ? _includePortrait
+                        : _selectedResolutionTags.Contains(key);
+                }
+                else
+                {
+                    tb.IsChecked = _selectedResolutionTags.Contains(key);
+                }
             }
 
             _minSizeBytes = q.FileSize?.MinBytes;

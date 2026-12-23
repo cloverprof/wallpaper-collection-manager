@@ -29,7 +29,7 @@ public sealed partial class WorkshopBrowserWindow
     private Button? _detailOpenPageBtn;
     private Button? _detailCopyLinkBtn;
     private CancellationTokenSource? _detailCts;
-    private long _detailHeroPressureBytes;
+    private ulong _detailHeroItemId;
 
     private void InitializeDetailDrawer()
     {
@@ -315,13 +315,13 @@ public sealed partial class WorkshopBrowserWindow
             }
             _activeDetailItem = detail;
             BindDetail(detail);
-            _ = LoadDetailHeroAsync(detail.Item.PreviewUrl, cts.Token);
+            _ = LoadDetailHeroAsync(detail.Id, detail.Item.PreviewUrl, cts.Token);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested || _isClosed) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!_isClosed && _detailDescText is not null)
-                _detailDescText.Text = ex.Message;
+                _detailDescText.Text = FormatFriendlyError(ex);
         }
     }
 
@@ -336,7 +336,7 @@ public sealed partial class WorkshopBrowserWindow
         CancelDetailLoad();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         _detailCts = cts;
-        _ = LoadDetailHeroAsync(browseItem.Item.PreviewUrl, cts.Token);
+        _ = LoadDetailHeroAsync(browseItem.Id, browseItem.Item.PreviewUrl, cts.Token);
 
         try
         {
@@ -445,7 +445,7 @@ public sealed partial class WorkshopBrowserWindow
                 btn.Click += (_, _) =>
                 {
                     if (extra.Kind == WorkshopPreviewKind.Image && !string.IsNullOrWhiteSpace(extra.Url))
-                        _ = LoadDetailHeroAsync(extra.Url, _detailCts?.Token ?? _windowCts.Token);
+                        _ = LoadDetailHeroAsync(detail.Id, extra.Url, _detailCts?.Token ?? _windowCts.Token);
                     else if (!string.IsNullOrWhiteSpace(extra.Url) && Uri.TryCreate(extra.Url, UriKind.Absolute, out var uri))
                         _ = Launcher.LaunchUriAsync(uri);
                 };
@@ -566,27 +566,23 @@ public sealed partial class WorkshopBrowserWindow
         BindDetail(bi);
     }
 
-    private async Task LoadDetailHeroAsync(string? rawUrl, CancellationToken ct)
+    private async Task LoadDetailHeroAsync(ulong itemId, string? rawUrl, CancellationToken ct)
     {
-        if (_isClosed || _detailHeroImage is null) return;
+        if (_isClosed || _detailHeroImage is null || _previewDownloader is null) return;
         if (string.IsNullOrWhiteSpace(rawUrl))
         {
             ReleaseDetailHeroResources();
             return;
         }
-        string url = WorkshopSubscriptions.BuildResizedPreviewUrl(rawUrl, 1280, 720, letterbox: false);
-        if (string.IsNullOrEmpty(url))
-        {
-            ReleaseDetailHeroResources();
-            return;
-        }
 
-        byte[]? data = await DownloadBoundedPreviewBytesAsync(url, ct);
-        if (data is null || data.Length == 0 || _isClosed || ct.IsCancellationRequested) return;
+        var dl = await _previewDownloader.DownloadDetailPreviewAsync(rawUrl, ct);
+        if (dl.RejectedOversize)
+            _previewCache?.RecordOversizeRejection();
+        if (dl.Bytes is null || dl.Bytes.Length == 0 || _isClosed || ct.IsCancellationRequested) return;
 
         try
         {
-            using var ms = new MemoryStream(data, writable: false);
+            using var ms = new MemoryStream(dl.Bytes, writable: false);
             using var ras = ms.AsRandomAccessStream();
             var bmp = new BitmapImage
             {
@@ -596,10 +592,18 @@ public sealed partial class WorkshopBrowserWindow
             };
             await bmp.SetSourceAsync(ras);
             if (_isClosed || ct.IsCancellationRequested) return;
+
+            long accounted = dl.Bytes.Length + (680L * 382L * 4L);
+            var heroEntry = new BoundedPreviewEntry(null)
+            {
+                Bitmap = bmp,
+                IsAnimatedGif = false,
+                AccountedBytes = accounted
+            };
             ReleaseDetailHeroResources();
+            _detailHeroItemId = itemId;
             _detailHeroImage.Source = bmp;
-            _detailHeroPressureBytes = data.Length + (680L * 382L * 4L);
-            GC.AddMemoryPressure(_detailHeroPressureBytes);
+            _previewCache?.SetDetailHero(itemId, heroEntry, accounted);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -621,10 +625,10 @@ public sealed partial class WorkshopBrowserWindow
         {
             try { _detailHeroImage.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         }
-        if (_detailHeroPressureBytes > 0)
+        if (_detailHeroItemId != 0)
         {
-            GC.RemoveMemoryPressure(_detailHeroPressureBytes);
-            _detailHeroPressureBytes = 0;
+            _detailHeroItemId = 0;
+            _previewCache?.ClearDetailHero();
         }
     }
 }

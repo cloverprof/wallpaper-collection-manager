@@ -756,6 +756,18 @@ internal static class WorkshopBackendChecks
             && childrenGOnly.Items[0].Id == 3920000101UL
             && childrenGOnly.IsClientFiltered,
             "LiveWorkshopBrowserGateway exposes full capabilities, enriched item details, and rating-filtered collection children");
+
+        // Verify terminal empty QueryFiles/v1 page clears next_cursor
+        using var emptyStream = new MemoryStream(Encoding.UTF8.GetBytes("""{ "response": { "total": 0, "next_cursor": "cursor-should-clear", "publishedfiledetails": [] } }"""));
+        var emptyPage = await WorkshopWebApiClient.ParseQueryFilesResponseAsync(
+            emptyStream,
+            new WorkshopSearchQuery { Cursor = "*" },
+            50u,
+            WorkshopDowngradeReason.None,
+            null,
+            CancellationToken.None);
+        check(emptyPage.NextCursor is null && emptyPage.Items.Count == 0,
+            "ParseQueryFilesResponseAsync clears next_cursor on terminal empty page (rawCount == 0)");
     }
 
     private static string BuildSsrHtml(string queryKeyName, string echoedSort, uint totalCount, object[] results)

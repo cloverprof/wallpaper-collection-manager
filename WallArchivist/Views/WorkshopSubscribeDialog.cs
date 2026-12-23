@@ -195,7 +195,12 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     public bool HasUnrefreshedDownloads => _hasUnrefreshedDownloads;
     public bool RequestedSharePackImport { get; private set; }
 
-    public WorkshopSubscribeDialog(MainViewModel viewModel, IWallpaperService? wallpaperService, XamlRoot root, Action onLibraryUpdated)
+    public WorkshopSubscribeDialog(
+        MainViewModel viewModel,
+        IWallpaperService? wallpaperService,
+        XamlRoot root,
+        Action onLibraryUpdated,
+        bool startInScreenshotMode = false)
     {
         _viewModel = viewModel;
         _wallpaperService = wallpaperService;
@@ -219,6 +224,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         UpdateLinksSummary();
         UpdateSelectionSummary();
         RenderEmptyState(UiText.Get("输入壁纸名称开始搜索比对，切换到“批量链接 / 合集订阅”，或点“从截图找壁纸”直接 Ctrl+V 粘贴截图。"));
+        if (startInScreenshotMode)
+            SwitchMode(DialogMode.Screenshot);
     }
 
     private void ConfigureSizing(XamlRoot root)

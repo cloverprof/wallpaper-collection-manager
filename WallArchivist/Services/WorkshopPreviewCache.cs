@@ -421,8 +421,9 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
             if (!_inflight.TryGetValue(itemId, out shared!))
             {
                 int gen = _generation;
+                CancellationToken disposeToken = _disposeCts.Token;
                 Task<TResource?> created = null!;
-                created = LoadSingleFlightAsync(itemId, gen, loader, () => created);
+                created = LoadSingleFlightAsync(itemId, gen, disposeToken, loader, () => created);
                 shared = created;
                 if (!shared.IsCompleted)
                     _inflight[itemId] = shared;
@@ -660,12 +661,13 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
     private async Task<TResource?> LoadSingleFlightAsync(
         ulong itemId,
         int generation,
+        CancellationToken disposeToken,
         Func<CancellationToken, Task<WorkshopPreviewLoadResult<TResource>?>> loader,
         Func<Task<TResource?>> selfProvider)
     {
         try
         {
-            var loaded = await loader(_disposeCts.Token).ConfigureAwait(false);
+            var loaded = await loader(disposeToken).ConfigureAwait(false);
             if (loaded is null) return null;
 
             var toDispose = new List<(ulong Id, TResource Resource, bool WasGif)>();
@@ -673,7 +675,7 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
 
             lock (_gate)
             {
-                if (_disposed || generation != _generation || _disposeCts.IsCancellationRequested)
+                if (_disposed || generation != _generation || disposeToken.IsCancellationRequested)
                 {
                     toDispose.Add((itemId, loaded.Resource, loaded.IsGif));
                     winner = null;

@@ -239,7 +239,6 @@ internal static partial class WorkshopSubscriptions
                 return GetCollectionChildrenNative(query.CollectionId, query.RatingFilter, cancellation);
 
             ulong handle;
-            var createAll = Export<ApiCreateAllQuery>("SteamAPI_ISteamUGC_CreateQueryAllUGCRequestPage");
             if (query.Mode == WorkshopBrowseMode.AuthorPublished)
             {
                 if (plan.AccountId32 == 0)
@@ -270,6 +269,7 @@ internal static partial class WorkshopSubscriptions
             }
             else
             {
+                var createAll = Export<ApiCreateAllQuery>("SteamAPI_ISteamUGC_CreateQueryAllUGCRequestPage");
                 // Uses SteamUgcQueryType (EUGCQuery) integer values exclusively.
                 handle = createAll(_ugc, (int)plan.QueryType, plan.MatchingUgcType, AppId, AppId, safePage);
             }
