@@ -30,6 +30,7 @@ public sealed partial class WallpaperItem : UserControl
     private readonly IImageCacheService? _imageCache;
     private readonly CoverCrossfadeStateMachine _crossfade = new();
     private bool _hovered;
+    private bool _isUnloaded;
     private int _coverIndex;
     private int _previewGeneration;
     private CancellationTokenSource? _previewCts;
@@ -54,6 +55,8 @@ public sealed partial class WallpaperItem : UserControl
         set => SetValue(EntryProperty, value);
     }
 
+    private bool CanMutateVisuals => !_isUnloaded && IsLoaded && !App.Current.IsExiting;
+
     public WallpaperItem()
     {
         InitializeComponent();
@@ -62,12 +65,14 @@ public sealed partial class WallpaperItem : UserControl
 
         Loaded += (_, _) =>
         {
-            if (Entry is not null && !_crossfade.HasDisplayedCover && _previewCts is null)
+            _isUnloaded = false;
+            if (!App.Current.IsExiting && Entry is not null && !_crossfade.HasDisplayedCover && _previewCts is null)
                 RefreshPreview();
         };
 
         Unloaded += (_, _) =>
         {
+            _isUnloaded = true;
             ClearDisplayedImages();
             ClearHover();
         };
@@ -97,9 +102,13 @@ public sealed partial class WallpaperItem : UserControl
 
     private void ClearLayer(Image layer, int zIndex)
     {
-        var visual = ElementCompositionPreview.GetElementVisual(layer);
-        visual.StopAnimation("Opacity");
-        visual.Opacity = 0f;
+        try
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(layer);
+            visual.StopAnimation("Opacity");
+            visual.Opacity = 0f;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
         layer.Visibility = Visibility.Collapsed;
         layer.Source = null;
         Canvas.SetZIndex(layer, zIndex);
@@ -167,10 +176,14 @@ public sealed partial class WallpaperItem : UserControl
             }
             batch.Dispose();
         }
-        ElementCompositionPreview.GetElementVisual(PreviewImage).StopAnimation("Opacity");
-        ElementCompositionPreview.GetElementVisual(StandbyImage).StopAnimation("Opacity");
-        if (_crossfade.HasDisplayedCover)
-            ElementCompositionPreview.GetElementVisual(LayerElement(_crossfade.ActiveLayer)).Opacity = 1f;
+        try
+        {
+            ElementCompositionPreview.GetElementVisual(PreviewImage).StopAnimation("Opacity");
+            ElementCompositionPreview.GetElementVisual(StandbyImage).StopAnimation("Opacity");
+            if (_crossfade.HasDisplayedCover)
+                ElementCompositionPreview.GetElementVisual(LayerElement(_crossfade.ActiveLayer)).Opacity = 1f;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
     }
 
     internal bool HasDisplayedCover => _crossfade.HasDisplayedCover;
@@ -250,7 +263,7 @@ public sealed partial class WallpaperItem : UserControl
 
     internal async void AdvanceCover()
     {
-        if (_hovered || Entry?.Covers is not { Count: > 1 } covers || _imageCache is null || _imageCache.IsPaused)
+        if (!CanMutateVisuals || _hovered || Entry?.Covers is not { Count: > 1 } covers || _imageCache is null || _imageCache.IsPaused)
             return;
 
         if (_previewCts is not null)
@@ -290,7 +303,7 @@ public sealed partial class WallpaperItem : UserControl
                     {
                         if (ReferenceEquals(_previewCts, cts)) _previewCts = null;
                     }
-                    if (!IsLoaded || generation != _previewGeneration || _hovered
+                    if (!CanMutateVisuals || generation != _previewGeneration || _hovered
                         || _crossfade.IsAnimating || _crossfade.PendingGeneration != 0
                         || _imageCache.IsPaused || !ReferenceEquals(Entry, entry))
                         return;
@@ -355,7 +368,7 @@ public sealed partial class WallpaperItem : UserControl
                     // Give the compositor one tick to commit the already-decoded texture at Opacity = 0
                     // before ramping opacity up so there is never a single-frame flash.
                     if (!DispatcherQueue.TryEnqueue(() => BeginScheduledCrossfade(standby, pendingGen, capturedEntry)))
-                        BeginScheduledCrossfade(standby, pendingGen, capturedEntry);
+                        CancelPendingPreview();
                     return;
                 }
             }
@@ -370,7 +383,7 @@ public sealed partial class WallpaperItem : UserControl
     {
         if (generation != _crossfade.PendingGeneration)
             return;
-        if (!IsLoaded || !ReferenceEquals(Entry, boundEntry))
+        if (!CanMutateVisuals || !ReferenceEquals(Entry, boundEntry))
         {
             CancelPendingPreview();
             return;
@@ -398,7 +411,7 @@ public sealed partial class WallpaperItem : UserControl
         var boundEntry = _pendingEntry;
         DetachStandbyWatchers();
 
-        if (!IsLoaded || standby is null || !ReferenceEquals(Entry, boundEntry))
+        if (!CanMutateVisuals || standby is null || !ReferenceEquals(Entry, boundEntry))
         {
             if (standby is not null) ClearLayer(standby, zIndex: 1);
             _crossfade.CancelPending();
@@ -479,7 +492,7 @@ public sealed partial class WallpaperItem : UserControl
 
             if (generation != _crossfade.PendingGeneration)
                 return;
-            if (!IsLoaded || !ReferenceEquals(Entry, boundEntry))
+            if (!CanMutateVisuals || !ReferenceEquals(Entry, boundEntry))
             {
                 CancelPendingPreview();
                 return;
@@ -514,6 +527,7 @@ public sealed partial class WallpaperItem : UserControl
         if (!ReferenceEquals(sender, _watchedActive)) return;
         int generation = _watchedActiveGeneration;
         DetachActiveWatchers();
+        if (!CanMutateVisuals) return;
         if (generation == _crossfade.Generation)
             PreviewPlaceholder.Visibility = Visibility.Collapsed;
     }
@@ -523,6 +537,7 @@ public sealed partial class WallpaperItem : UserControl
         if (!ReferenceEquals(sender, _watchedActive)) return;
         int generation = _watchedActiveGeneration;
         DetachActiveWatchers();
+        if (!CanMutateVisuals) return;
         if (generation == _crossfade.Generation)
             PreviewPlaceholder.Visibility = Visibility.Visible;
     }
@@ -531,7 +546,7 @@ public sealed partial class WallpaperItem : UserControl
     {
         string? identity = BuildItemIdentity(Entry);
         string? path = Cover?.PreviewPath;
-        if (_imageCache is null || _imageCache.IsPaused || string.IsNullOrWhiteSpace(path))
+        if (!CanMutateVisuals || _imageCache is null || _imageCache.IsPaused || string.IsNullOrWhiteSpace(path))
         {
             CancelPendingPreview();
             _crossfade.BindItem(identity, null, hasSource: false);
@@ -604,7 +619,7 @@ public sealed partial class WallpaperItem : UserControl
         {
             if (_imageCache is null) return;
             var thumbnail = await _imageCache.GetThumbnailAsync(path, cts.Token);
-            if (!IsLoaded || generation != _previewGeneration || cts.IsCancellationRequested || _imageCache.IsPaused) return;
+            if (!CanMutateVisuals || generation != _previewGeneration || cts.IsCancellationRequested || _imageCache.IsPaused) return;
             if (thumbnail is not null)
             {
                 var decision = _crossfade.BindItem(identity, path, hasSource: true);

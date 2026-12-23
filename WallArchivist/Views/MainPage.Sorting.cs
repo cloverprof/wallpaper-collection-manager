@@ -223,12 +223,13 @@ public sealed partial class MainPage
         try
         {
             bool updated = await ViewModel.RefreshDiskSizesAsync();
+            if (!CanTouchUi || !IsLoaded) return;
             if (updated && ViewModel.SortsByDiskSize) UpdateUI();
         }
         finally
         {
             _readingSortDiskSizes = false;
-            UpdateSortProgressIndicator();
+            if (CanTouchUi) UpdateSortProgressIndicator();
         }
     }
 
@@ -245,6 +246,7 @@ public sealed partial class MainPage
         try
         {
             var stats = await WorkshopSubscriptions.ReadSubscribedStatsAsync(WallpaperEngineExecutable());
+            if (!CanTouchUi || !IsLoaded) return;
             if (stats.Count > 0)
             {
                 ViewModel.SetWorkshopStats(stats);
@@ -262,7 +264,7 @@ public sealed partial class MainPage
             or System.Runtime.InteropServices.ExternalException or ArgumentException or NotSupportedException)
         {
             _subscriptionTimesFailedAt = DateTimeOffset.UtcNow;
-            if (ViewModel.NeedsWorkshopSortStats && (showFailureToast || !_shownWorkshopStatsUnavailableToast))
+            if (CanTouchUi && ViewModel.NeedsWorkshopSortStats && (showFailureToast || !_shownWorkshopStatsUnavailableToast))
             {
                 _shownWorkshopStatsUnavailableToast = true;
                 ShowToastNotification(UiText.Get("Steam 工坊数据暂不可用"), UiText.Get("当前将使用本地缓存或文件时间排序；确认 Steam 已登录后可重新应用排序。"));
@@ -271,7 +273,7 @@ public sealed partial class MainPage
         finally
         {
             _readingSortSubscriptionTimes = false;
-            UpdateSortProgressIndicator();
+            if (CanTouchUi) UpdateSortProgressIndicator();
         }
     }
 }

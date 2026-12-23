@@ -91,6 +91,7 @@ public sealed class ThemeService : IThemeService
 
     internal void StartBackdrop()
     {
+        if (_disposed || App.Current.IsExiting) return;
         _ready = true;
         if (Current.Finish != WindowFinish.Solid || (!Current.RailFollowWindowMaterial && Current.RailTranslucent))
             Apply(Current);
@@ -147,7 +148,7 @@ public sealed class ThemeService : IThemeService
 
     private void ApplyFinish(bool highContrast, bool day, bool preserveProcessFreeze = false)
     {
-        if (_disposed || _root is null || !_ready) return;
+        if (_disposed || _root is null || !_ready || App.Current.IsExiting) return;
         var window = App.Current.MainWindow;
         var finish = highContrast || Current.LowMemory || !_ui.AdvancedEffectsEnabled ? WindowFinish.Solid : Current.Finish;
         bool railOnlyBackdrop = false;
@@ -879,12 +880,12 @@ public sealed class ThemeService : IThemeService
     private void HighContrastChanged(AccessibilitySettings sender, object args) => Refresh();
     private void Refresh()
     {
-        if (_disposed) return;
+        if (_disposed || App.Current.IsExiting) return;
         var dispatcher = _dispatcher;
         if (dispatcher is null) return;
         dispatcher.TryEnqueue(() =>
         {
-            if (_disposed || _root is null) return;
+            if (_disposed || _root is null || App.Current.IsExiting) return;
             Apply(Current);
         });
     }
@@ -924,7 +925,7 @@ public sealed class ThemeService : IThemeService
 
     internal void Apply(AppearanceSettings settings)
     {
-        if (_disposed) return;
+        if (_disposed || App.Current.IsExiting) return;
         Current = settings.Normalize();
         if (SuppressFollowArtwork && !Current.FollowWallpaper)
             SuppressFollowArtwork = false;
@@ -1043,12 +1044,24 @@ public sealed class ThemeService : IThemeService
         }
     }
 
+    internal void PrepareShutdown()
+    {
+        _hidden = true;
+        Interlocked.Increment(ref _rehydrateGeneration);
+        Interlocked.Increment(ref _statsGeneration);
+        Draft = null;
+        ReleaseArtworkCache();
+        // Detach SystemBackdrop BEFORE stopping wall_glass.dll so GlassUnderlay never loses its native target mid-frame.
+        DetachSystemBackdrop();
+        Glass.Stop();
+    }
+
     public void Dispose()
     {
+        if (_disposed) return;
         _disposed = true;
-        Interlocked.Increment(ref _statsGeneration);
         Glass.Changed -= GlassChanged;
-        Glass.Stop();
+        PrepareShutdown();
         _ui.ColorValuesChanged -= ColorsChanged;
         _ui.AdvancedEffectsEnabledChanged -= EffectsChanged;
         if (_highContrastSubscribed)
@@ -1057,7 +1070,6 @@ public sealed class ThemeService : IThemeService
             try { _accessibility.HighContrastChanged -= HighContrastChanged; }
             catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         }
-        _backdrop = null;
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) _ui.AnimationsEnabledChanged -= MotionChanged;
         _dispatcher = null;
         _root = null;

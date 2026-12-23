@@ -232,7 +232,14 @@ public sealed partial class MainPage
             }
             ResumeWallpaperFollow(saved, original, themeEdited);
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-                _ = Task.Run(() => App.ReclaimMemory(compactLoh: true, trimWorkingSet: false)));
+            {
+                if (!CanTouchUi || App.Current.IsExiting) return;
+                _ = Task.Run(() =>
+                {
+                    if (!App.Current.IsExiting)
+                        App.ReclaimMemory(compactLoh: true, trimWorkingSet: false);
+                });
+            });
         }
 
         if (openCacheManager)

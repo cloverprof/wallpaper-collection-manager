@@ -75,7 +75,7 @@ internal sealed class SceneBackdrop : Grid
                     _root = root;
                     _root.Changed += RootChanged;
                 }
-                if (_layersDisposedOnUnload && !_suspended && _theme is { } theme)
+                if (_layersDisposedOnUnload && !_suspended && !App.Current.IsExiting && _theme is { } theme)
                 {
                     _layersDisposedOnUnload = false;
                     Show(theme, (int)Math.Round(_strength * 100), _art.Source as BitmapImage, _custom);
@@ -115,7 +115,7 @@ internal sealed class SceneBackdrop : Grid
         if (_collage is not null)
         {
             try { ElementCompositionPreview.SetElementChildVisual(_viewport, null); }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
             _collage.Dispose();
             _collage = null;
         }
@@ -153,7 +153,7 @@ internal sealed class SceneBackdrop : Grid
 
     internal void Show(SceneTheme? theme, int texture = 0, BitmapImage? thumbnail = null, AppearanceSettings? custom = null)
     {
-        if (_suspended) return;
+        if (_suspended || App.Current.IsExiting) return;
         _layersDisposedOnUnload = false;
         _custom = custom;
         _shade.Opacity = custom?.Shade / 100d ?? 0;
@@ -268,7 +268,7 @@ internal sealed class SceneBackdrop : Grid
 
     private void LayoutArt()
     {
-        if (_suspended || _theme?.Atlas is null || ActualWidth < 1 || ActualHeight < 1) return;
+        if (_suspended || App.Current.IsExiting || _theme?.Atlas is null || ActualWidth < 1 || ActualHeight < 1) return;
         double w = ActualWidth, h = ActualHeight;
         _viewport.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
         if (!_swatch) _inkTiles.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
@@ -307,7 +307,7 @@ internal sealed class SceneBackdrop : Grid
 
     private void RenderInk()
     {
-        if (_suspended || _root is null || _strength == 0 || _theme?.Atlas is null) return;
+        if (_suspended || App.Current.IsExiting || _root is null || _strength == 0 || _theme?.Atlas is null) return;
         double scale = _root.RasterizationScale;
         double dipW = ActualWidth;
         double dipH = ActualHeight;

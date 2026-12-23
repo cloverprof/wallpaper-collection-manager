@@ -7,6 +7,7 @@ namespace WallArchivist.Views;
 public sealed partial class MainPage
 {
     private readonly List<WallpaperItem> _rotatingCoverCards = [];
+    private readonly List<(Microsoft.UI.Dispatching.DispatcherQueueTimer Timer, Windows.Foundation.TypedEventHandler<Microsoft.UI.Dispatching.DispatcherQueueTimer, object> Handler)> _coverStaggerTimers = [];
 
     private void ConfigureCoverTimer()
     {
@@ -14,7 +15,19 @@ public sealed partial class MainPage
         _coverTimer.Tick += (_, _) => RotateVisibleCovers();
         App.Current.MainWindow.AppWindow.Changed += WindowVisibilityChanged;
         Loaded += (_, _) => UpdateCoverTimer();
-        Unloaded += (_, _) => _coverTimer.Stop();
+        Unloaded += (_, _) => StopCoverTimers();
+    }
+
+    private void StopCoverTimers()
+    {
+        _coverTimer.Stop();
+        for (int i = _coverStaggerTimers.Count - 1; i >= 0; i--)
+        {
+            var (timer, handler) = _coverStaggerTimers[i];
+            timer.Tick -= handler;
+            timer.Stop();
+        }
+        _coverStaggerTimers.Clear();
     }
 
     private static void PrepareCard(ListViewBase sender, ContainerContentChangingEventArgs args)
@@ -82,19 +95,28 @@ public sealed partial class MainPage
 
     private bool CanRunCovers()
     {
-        var window = App.Current.MainWindow.AppWindow;
-        return IsLoaded && !_previewsPaused && !ViewModel.IsLoading && !_isBatchMode &&
-            !_showingPendingReviews && IsShowingClassificationFolders &&
-            WallpaperSetsToggle.IsChecked != true && window.IsVisible &&
-            window.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized } &&
-            ThemeService.Active.Current.CanRotate && ThemeService.Active.Animations;
+        if (!CanTouchUi || !IsLoaded || _previewsPaused || ViewModel.IsLoading || _isBatchMode ||
+            _showingPendingReviews || !IsShowingClassificationFolders ||
+            WallpaperSetsToggle.IsChecked == true ||
+            !ThemeService.Active.Current.CanRotate || !ThemeService.Active.Animations)
+            return false;
+        try
+        {
+            var window = App.Current.MainWindow?.AppWindow;
+            return window is not null && window.IsVisible &&
+                window.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException)
+        {
+            return false;
+        }
     }
 
     private void UpdateCoverTimer()
     {
         if (!CanRunCovers())
         {
-            _coverTimer.Stop();
+            StopCoverTimers();
             return;
         }
         var plan = CoverRotationScheduler.ComputeTickPlan(ThemeService.Active.Current.IntervalSeconds, visibleRotatingCount: 0);
@@ -153,8 +175,14 @@ public sealed partial class MainPage
                     {
                         sender.Tick -= onTick;
                         sender.Stop();
+                        for (int k = _coverStaggerTimers.Count - 1; k >= 0; k--)
+                        {
+                            if (ReferenceEquals(_coverStaggerTimers[k].Timer, sender))
+                                _coverStaggerTimers.RemoveAt(k);
+                        }
                         if (CanRunCovers() && captured.IsLoaded) captured.AdvanceCover();
                     };
+                    _coverStaggerTimers.Add((timer, onTick));
                     timer.Tick += onTick;
                     timer.Start();
                 }

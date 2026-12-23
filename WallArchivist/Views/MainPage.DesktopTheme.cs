@@ -74,7 +74,7 @@ public sealed partial class MainPage
         string? displayTitle = null,
         ThemeArtwork? targetArtwork = null)
     {
-        if (!_inflightCacheKeys.TryAdd(wallpaperKey, 0)) return;
+        if (!CanTouchUi || !_inflightCacheKeys.TryAdd(wallpaperKey, 0)) return;
         var cache = ThemeCache;
         string normType = WallpaperThemeCacheStore.NormalizeType(wallpaperType);
         _ = Task.Run(async () =>
@@ -256,7 +256,8 @@ public sealed partial class MainPage
         _desktopHeartbeat.Tick -= DesktopHeartbeat_Tick;
         if (_windowHooked)
         {
-            App.Current.MainWindow.Activated -= MainWindow_DesktopFollowActivated;
+            try { App.Current.MainWindow.Activated -= MainWindow_DesktopFollowActivated; }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
             _windowHooked = false;
         }
         if (_desktopUnloadHooked)
@@ -356,6 +357,7 @@ public sealed partial class MainPage
             if (!queue.TryEnqueue(() =>
             {
                 Interlocked.Exchange(ref _desktopEnqueuePending, 0);
+                if (!CanTouchUi || !_following) return;
                 QueueDesktopRead(delayMs);
             }))
             {
@@ -366,7 +368,7 @@ public sealed partial class MainPage
 
     private void WallpaperSwitched(string projectJsonPath) => DispatcherQueue.TryEnqueue(() =>
     {
-        if (!_following) return;
+        if (!CanTouchUi || !_following) return;
         string? switchedDir = Path.GetDirectoryName(projectJsonPath);
         bool sameActive = !string.IsNullOrEmpty(switchedDir) && _activeFiles.Any(file =>
             StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(file.Replace('/', Path.DirectorySeparatorChar)), switchedDir));
@@ -422,7 +424,7 @@ public sealed partial class MainPage
         if (_readingDesktop) { QueueDesktopRead(220); return; }
         _readingDesktop = true;
         int revision = _desktopRevision;
-        bool Valid() => _following && !_editingAppearance && !_configuringDesktop && revision == _desktopRevision;
+        bool Valid() => CanTouchUi && _following && !_editingAppearance && !_configuringDesktop && revision == _desktopRevision;
         try
         {
             if (_engineSettings is null)

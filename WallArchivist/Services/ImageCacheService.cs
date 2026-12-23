@@ -10,6 +10,7 @@ namespace WallArchivist.Services;
 public interface IImageCacheService
 {
     bool IsPaused { get; }
+    bool IsShutdown { get; }
     ImageSource? GetThumbnail(string? imagePath);
     Task<ImageSource?> GetThumbnailAsync(string? imagePath, CancellationToken cancellationToken = default);
     Task<WriteableBitmap?> GetGifFallbackAsync(BitmapImage firstFrame);
@@ -17,9 +18,10 @@ public interface IImageCacheService
     bool SetLowMemory(bool enabled);
     bool SetCardDecodeTarget(int decodeHeight, CardAspectRatio aspectRatio);
     void ReleaseClearedResources();
+    void Shutdown();
 }
 
-public sealed class ImageCacheService : IImageCacheService
+public sealed class ImageCacheService : IImageCacheService, IDisposable
 {
     private sealed class Thumbnail(ImageSource source, LinkedListNode<string> node)
     {
@@ -46,10 +48,10 @@ public sealed class ImageCacheService : IImageCacheService
     private readonly LinkedList<string> _lruOrder = new();
     private readonly ConditionalWeakTable<ImageSource, NativePressureToken> _pressure = new();
     private readonly SemaphoreSlim _gifDecodeSlots = new(4);
-    private bool _paused;
-    private int _previewGeneration;
+    private readonly ImageCacheShutdownGuard _lifecycle = new();
 
-    public bool IsPaused => _paused;
+    public bool IsPaused => _lifecycle.IsPaused;
+    public bool IsShutdown => _lifecycle.IsShutdown;
 
     private int EffectiveDecodeHeight => _limits.LowMemory
         ? Math.Min(_cardDecodeHeight ?? _limits.DecodeHeight, CardLayoutSpec.LowMemoryDecodeCap)
@@ -80,11 +82,21 @@ public sealed class ImageCacheService : IImageCacheService
 
     private void ClearCache()
     {
-        _previewGeneration++;
+        _lifecycle.ResetGeneration();
         _cache.Clear();
         _lruOrder.Clear();
         lock (_inflightGifDecodes) _inflightGifDecodes.Clear();
     }
+
+    public void Shutdown()
+    {
+        if (!_lifecycle.Shutdown()) return;
+        _cache.Clear();
+        _lruOrder.Clear();
+        lock (_inflightGifDecodes) _inflightGifDecodes.Clear();
+    }
+
+    public void Dispose() => Shutdown();
 
     public void ReleaseClearedResources()
     {
@@ -94,9 +106,13 @@ public sealed class ImageCacheService : IImageCacheService
 
     public bool SetPaused(bool paused)
     {
-        if (_paused == paused) return false;
-        _paused = paused;
-        if (paused) ClearCache();
+        if (!_lifecycle.SetPaused(paused)) return false;
+        if (paused)
+        {
+            _cache.Clear();
+            _lruOrder.Clear();
+            lock (_inflightGifDecodes) _inflightGifDecodes.Clear();
+        }
         return true;
     }
 
@@ -125,7 +141,7 @@ public sealed class ImageCacheService : IImageCacheService
 
     public ImageSource? GetThumbnail(string? imagePath)
     {
-        if (_paused || string.IsNullOrWhiteSpace(imagePath)) return null;
+        if (!_lifecycle.CanStartDecode || string.IsNullOrWhiteSpace(imagePath)) return null;
 
         try
         {
@@ -152,11 +168,12 @@ public sealed class ImageCacheService : IImageCacheService
                 AutoPlay = false,
                 UriSource = new Uri(fullPath)
             };
+            if (!_lifecycle.CanStartDecode) return null;
             AddToCache(fullPath, thumbnail, EstimatedStaticBytes());
             return thumbnail;
         }
         catch (Exception error) when (error is ArgumentException or UriFormatException or IOException
-            or UnauthorizedAccessException or COMException)
+            or UnauthorizedAccessException or COMException or InvalidOperationException or ObjectDisposedException)
         {
             System.Diagnostics.Debug.WriteLine($"Could not load a wallpaper thumbnail: {error.Message}");
             return null;
@@ -165,7 +182,7 @@ public sealed class ImageCacheService : IImageCacheService
 
     public Task<ImageSource?> GetThumbnailAsync(string? imagePath, CancellationToken cancellationToken = default)
     {
-        if (_paused || cancellationToken.IsCancellationRequested || string.IsNullOrWhiteSpace(imagePath))
+        if (!_lifecycle.CanStartDecode || cancellationToken.IsCancellationRequested || string.IsNullOrWhiteSpace(imagePath))
             return Task.FromResult<ImageSource?>(null);
 
         if (GetThumbnail(imagePath) is { } immediate)
@@ -180,30 +197,37 @@ public sealed class ImageCacheService : IImageCacheService
 
         if (!IsGifPath(fullPath)) return Task.FromResult<ImageSource?>(null);
 
-        int generation = _previewGeneration;
+        var lease = _lifecycle.TryEnterDecode();
+        if (lease is null) return Task.FromResult<ImageSource?>(null);
+
         Task<ImageSource?> shared;
+        bool ownsLease = false;
         lock (_inflightGifDecodes)
         {
             if (!_inflightGifDecodes.TryGetValue(fullPath, out shared!))
             {
-                shared = RunSharedGifDecodeAsync(fullPath, generation);
+                ownsLease = true;
+                shared = RunSharedGifDecodeAsync(fullPath, lease);
                 if (!shared.IsCompleted)
                     _inflightGifDecodes[fullPath] = shared;
             }
         }
+        if (!ownsLease) lease.Dispose();
         return cancellationToken.CanBeCanceled
             ? AwaitWithCancellationAsync(shared, cancellationToken)
             : shared;
     }
 
-    private async Task<ImageSource?> RunSharedGifDecodeAsync(string fullPath, int generation)
+    private async Task<ImageSource?> RunSharedGifDecodeAsync(string fullPath, ImageCacheShutdownGuard.DecodeLease lease)
     {
         Task<ImageSource?>? self = null;
         try
         {
             await Task.Yield();
+            if (!_lifecycle.IsCurrent(lease.Generation) || lease.Token.IsCancellationRequested)
+                return null;
             lock (_inflightGifDecodes) _inflightGifDecodes.TryGetValue(fullPath, out self);
-            return await DecodeSingleGifFrameAsync(fullPath, generation, CancellationToken.None);
+            return await DecodeSingleGifFrameAsync(fullPath, lease.Generation, lease.Token);
         }
         finally
         {
@@ -216,6 +240,7 @@ public sealed class ImageCacheService : IImageCacheService
                     _inflightGifDecodes.Remove(fullPath);
                 }
             }
+            lease.Dispose();
         }
     }
 
@@ -239,7 +264,7 @@ public sealed class ImageCacheService : IImageCacheService
         {
             await _gifDecodeSlots.WaitAsync(cancellationToken);
             acquired = true;
-            if (_paused || _previewGeneration != generation || cancellationToken.IsCancellationRequested)
+            if (!_lifecycle.IsCurrent(generation) || cancellationToken.IsCancellationRequested)
                 return null;
             if (_cache.TryGetValue(fullPath, out var existing))
             {
@@ -249,8 +274,8 @@ public sealed class ImageCacheService : IImageCacheService
             }
 
             int height = EffectiveDecodeHeight;
-            softwareBitmap = await Task.Run(() => ReadSingleGifSoftwareBitmapAsync(fullPath, height), cancellationToken);
-            if (softwareBitmap is null || _paused || _previewGeneration != generation || cancellationToken.IsCancellationRequested)
+            softwareBitmap = await Task.Run(() => ReadSingleGifSoftwareBitmapAsync(fullPath, height, cancellationToken), cancellationToken);
+            if (softwareBitmap is null || !_lifecycle.IsCurrent(generation) || cancellationToken.IsCancellationRequested)
                 return null;
 
             int width = softwareBitmap.PixelWidth;
@@ -263,6 +288,9 @@ public sealed class ImageCacheService : IImageCacheService
             softwareBitmap.Dispose();
             softwareBitmap = null;
 
+            if (!_lifecycle.IsCurrent(generation) || cancellationToken.IsCancellationRequested)
+                return null;
+
             AddToCache(fullPath, bitmap, (long)width * pixelHeight * 4);
             return bitmap;
         }
@@ -270,7 +298,8 @@ public sealed class ImageCacheService : IImageCacheService
         {
             return null;
         }
-        catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException or COMException)
+        catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException
+            or COMException or InvalidOperationException or ObjectDisposedException)
         {
             System.Diagnostics.Debug.WriteLine($"Could not decode GIF thumbnail: {error.Message}");
             return null;
@@ -286,21 +315,25 @@ public sealed class ImageCacheService : IImageCacheService
         // All .gif previews now decode directly to a single visible frame via GetThumbnailAsync.
         Task.FromResult<WriteableBitmap?>(null);
 
-    private static async Task<SoftwareBitmap?> ReadSingleGifSoftwareBitmapAsync(string path, int maxHeight)
+    private static async Task<SoftwareBitmap?> ReadSingleGifSoftwareBitmapAsync(string path, int maxHeight, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var fileStream = new FileStream(path, FileMode.Open, FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete, bufferSize: 16384, useAsync: true);
         using var stream = fileStream.AsRandomAccessStream();
         var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, stream);
+        cancellationToken.ThrowIfCancellationRequested();
         if (decoder.FrameCount == 0) return null;
 
         var chosen = await decoder.GetFrameAsync(0);
+        cancellationToken.ThrowIfCancellationRequested();
         if (decoder.FrameCount > 1 && await IsNearlyBlankAsync(chosen))
         {
             uint count = decoder.FrameCount;
             uint[] sampleFrames = [1, count / 8, count / 4, count / 2, count - 1];
             foreach (uint index in sampleFrames.Distinct().Where(index => index > 0))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var candidate = await decoder.GetFrameAsync(index);
                 // GIFs can store partial updates. A replacement must contain the full image.
                 if (candidate.PixelWidth != chosen.PixelWidth || candidate.PixelHeight != chosen.PixelHeight
@@ -310,6 +343,7 @@ public sealed class ImageCacheService : IImageCacheService
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         if (chosen.PixelWidth == 0 || chosen.PixelHeight == 0) return null;
         double scale = Math.Min(1.0, maxHeight / (double)chosen.PixelHeight);
         var transform = new BitmapTransform

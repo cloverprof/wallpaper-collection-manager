@@ -38,9 +38,12 @@ namespace WallArchivist
         private bool _switchingWindowMode;
         private bool _cleanedUp;
         private bool _exiting;
+        private bool _quiescedForExit;
         private bool _closePromptOpen;
         private bool _backdropDeferred;
         private bool _desktopFxPaused;
+
+        internal bool IsExiting => _exiting || _cleanedUp;
 
         internal event EventHandler? WindowModeChanging;
         internal event EventHandler? WindowModeChanged;
@@ -161,12 +164,68 @@ namespace WallArchivist
             }
         }
 
-        internal void RequestExit()
+        internal void RequestExit(bool deferExit = false)
         {
             if (_exiting) return;
-            _exiting = true;
+            QuiesceForExit();
+            if (deferExit && window?.DispatcherQueue is { } queue
+                && queue.TryEnqueue(DispatcherQueuePriority.High, FinalizeDeferredExit))
+                return;
+            FinalizeDeferredExit();
+        }
+
+        private void FinalizeDeferredExit()
+        {
             Cleanup();
             Exit();
+        }
+
+        private void QuiesceForExit()
+        {
+            if (_quiescedForExit) return;
+            // Flush session state BEFORE MainPage teardown clears ItemsSource and child view state.
+            try { FlushSessionState(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"QuiesceForExit flush skipped: {ex.Message}");
+            }
+            _quiescedForExit = true;
+            _exiting = true;
+
+            static void SafeStep(string step, Action action)
+            {
+                try { action(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Quiesce step '{step}' skipped: {ex.Message}");
+                }
+            }
+
+            SafeStep("AppWindow.Unsubscribe", () =>
+            {
+                if (window?.AppWindow is { } appWindow)
+                {
+                    appWindow.Changed -= AppWindowChanged;
+                    appWindow.Closing -= MainWindowClosing;
+                }
+            });
+            SafeStep("AppInstance.Unregister", () =>
+            {
+                if (_instance is { IsCurrent: true })
+                {
+                    _instance.Activated -= RedirectedActivation;
+                    _instance.UnregisterKey();
+                }
+            });
+            SafeStep("AutoHideService", () => _autoHideService?.Stop());
+            SafeStep("DockMemoryReleaseTimer", () => _dockMemoryReleaseTimer?.Stop());
+            SafeStep("MainPage.BeginShutdown", () =>
+            {
+                if (window?.Content is Frame { Content: MainPage page })
+                    page.BeginShutdown(appExiting: true);
+            });
+            SafeStep("ImageCacheService.Shutdown", () => Services.GetService<IImageCacheService>()?.Shutdown());
+            SafeStep("ThemeService.PrepareShutdown", () => ThemeService.Active.PrepareShutdown());
         }
 
         internal void CloseDockMode()
@@ -205,7 +264,7 @@ namespace WallArchivist
                 _backdropDeferred = false;
                 window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
                 {
-                    if (!_cleanedUp) ThemeService.Active.StartBackdrop();
+                    if (!_cleanedUp && !_exiting) ThemeService.Active.StartBackdrop();
                 });
             }
             if (window.Content is Frame { Content: MainPage page })
@@ -223,9 +282,10 @@ namespace WallArchivist
                 // Reclaim finalized native WIC/D2D/DComp RCWs and compact LOH before trimming working set.
                 _dockMemoryReleaseTimer.Tick += (_, _) =>
                 {
-                    if (_previewsPaused && !_cleanedUp)
+                    if (_previewsPaused && !_cleanedUp && !_exiting)
                         _ = Task.Run(() =>
                         {
+                            if (_cleanedUp || _exiting) return;
                             LocalVisionModels.UnloadAllSharedSessions();
                             UiSoundService.Shared.ReleaseResourcesImmediate();
                             ReclaimMemory(compactLoh: true, trimWorkingSet: true);
@@ -411,7 +471,7 @@ namespace WallArchivist
                     SetDockPreviewsPaused(true);
                     window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
                     {
-                        if (!_cleanedUp && !_desktopFxPaused)
+                        if (!_cleanedUp && !_exiting && !_desktopFxPaused)
                             _fxCoordinator?.Start();
                     });
                 }
@@ -421,7 +481,7 @@ namespace WallArchivist
                     // WinUI needs a connected root before attaching the desktop composition target.
                     window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
                     {
-                        if (!_cleanedUp)
+                        if (!_cleanedUp && !_exiting)
                         {
                             ThemeService.Active.StartBackdrop();
                             if (!_desktopFxPaused) _fxCoordinator?.Start();
@@ -471,7 +531,9 @@ namespace WallArchivist
             switch (CurrentCloseBehavior)
             {
                 case CloseBehavior.Exit:
-                    RequestExit();
+                    // Defer Exit() one dispatcher turn after synchronously quiescing XAML images/CTSs/glass
+                    // so AppWindow.Closing unwinds cleanly without re-entrant teardown inside WM_CLOSE.
+                    RequestExit(deferExit: true);
                     return;
                 case CloseBehavior.MinimizeToTray:
                     FlushSessionState();
@@ -617,7 +679,7 @@ namespace WallArchivist
             string[] redirectArgs = SessionStateStore.SplitCommandLineArgs(launch.Arguments);
             window?.DispatcherQueue.TryEnqueue(() =>
             {
-                if (_cleanedUp) return;
+                if (_cleanedUp || _exiting) return;
                 var targetMode = SessionStateStore.ResolveRedirectedWindowMode(
                     redirectArgs,
                     _windowMode ?? SessionWindowMode.Dock);
@@ -687,7 +749,7 @@ namespace WallArchivist
                 _backdropDeferred = false;
                 window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
                 {
-                    if (!_cleanedUp) ThemeService.Active.StartBackdrop();
+                    if (!_cleanedUp && !_exiting) ThemeService.Active.StartBackdrop();
                 });
             }
             if (window.Content is Frame { Content: MainPage page })
@@ -832,7 +894,7 @@ namespace WallArchivist
         public void Cleanup()
         {
             if (_cleanedUp) return;
-            FlushSessionState();
+            QuiesceForExit();
             _cleanedUp = true;
 
             static void SafeTeardown(string step, Action action)
@@ -845,37 +907,6 @@ namespace WallArchivist
             }
 
             SafeTeardown("SessionStateStore", () => _sessionStateStore?.Dispose());
-            SafeTeardown("AppWindow.Unsubscribe", () =>
-            {
-                if (window?.AppWindow is { } appWindow)
-                {
-                    appWindow.Changed -= AppWindowChanged;
-                    appWindow.Closing -= MainWindowClosing;
-                }
-            });
-            SafeTeardown("AppInstance.Unregister", () =>
-            {
-                if (_instance is { IsCurrent: true })
-                {
-                    _instance.Activated -= RedirectedActivation;
-                    _instance.UnregisterKey();
-                }
-            });
-            SafeTeardown("AutoHideService", () => _autoHideService?.Stop());
-            SafeTeardown("DockMemoryReleaseTimer", () => _dockMemoryReleaseTimer?.Stop());
-
-            SafeTeardown("MainPage.ShutdownChildren", () =>
-            {
-                if (window?.Content is Frame { Content: MainPage page })
-                {
-                    page.StopFollowingWallpaper();
-                    page.ShutdownWallpaperConfigWindow();
-                    page.ShutdownRandomDeckWindow();
-                    page.ShutdownBilibiliHarvestWindow();
-                    page.ShutdownHdExportWindow();
-                    page.ShutdownStatsAndVaultWindow();
-                }
-            });
             SafeTeardown("WindowChrome.Reset", () =>
             {
                 if (_windowMode == SessionWindowMode.Dock && window is not null)

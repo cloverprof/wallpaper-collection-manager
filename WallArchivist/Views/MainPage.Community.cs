@@ -25,7 +25,7 @@ public sealed partial class MainPage
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var manifest = await ViewModel.CheckCommunityUpdateManifestSilentlyAsync(cts.Token);
-            if (manifest is null) return;
+            if (!CanTouchUi || !IsLoaded || manifest is null) return;
 
             string text = UiText.Format($"发现新版社区分类库 {manifest.Version}（{manifest.WorkCount:N0} 作品 · {manifest.ItemCount:N0} 条壁纸标签，不覆盖个人规则与手动标签）");
             if (OnboardingState.ShouldShowCommunityUpdateBanner(IsFirstRunWelcomeBannerVisible()))

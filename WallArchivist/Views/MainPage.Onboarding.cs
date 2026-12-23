@@ -43,9 +43,9 @@ public sealed partial class MainPage
 
     private async Task TryShowFirstRunWelcomeAsync()
     {
-        if (_onboardingDialogOpen || XamlRoot is null || !IsLoaded) return;
+        if (!CanTouchUi || _onboardingDialogOpen || XamlRoot is null || !IsLoaded) return;
         bool claimed = await Task.Run(() => OnboardingState.TryClaimFirstRun(LocalDataPaths.ProfileDirectory));
-        if (!claimed || !IsLoaded || XamlRoot is null) return;
+        if (!CanTouchUi || !claimed || !IsLoaded || XamlRoot is null) return;
 
         bool interacted = _firstRunUserInteracted
             || _folderPath.Depth > 0

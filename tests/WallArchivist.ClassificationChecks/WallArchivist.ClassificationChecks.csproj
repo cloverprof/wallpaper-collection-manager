@@ -62,6 +62,7 @@
     <Compile Include="..\..\WallArchivist\Services\WindowPlacementMath.cs" Link="WindowPlacementMath.cs" />
     <Compile Include="..\..\WallArchivist\Services\WindowMaterialState.cs" Link="WindowMaterialState.cs" />
     <Compile Include="..\..\WallArchivist\Services\HeaderCollapseController.cs" Link="HeaderCollapseController.cs" />
+    <Compile Include="..\..\WallArchivist\Services\ImageCacheShutdownGuard.cs" Link="ImageCacheShutdownGuard.cs" />
     <Compile Include="..\..\WallArchivist\Services\RailHintStateMachine.cs" Link="RailHintStateMachine.cs" />
     <Compile Include="..\..\WallArchivist\Services\CoverCrossfadeStateMachine.cs" Link="CoverCrossfadeStateMachine.cs" />
     <Compile Include="..\..\WallArchivist\Services\PkgTexUnpacker.cs" Link="PkgTexUnpacker.cs" />

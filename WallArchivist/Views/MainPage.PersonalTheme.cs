@@ -22,7 +22,7 @@ public sealed partial class MainPage
     {
         if (sender is not Image image || App.Current.Services.GetService(typeof(IImageCacheService)) is not IImageCacheService cache)
             return;
-        if (args.NewValue is not WallpaperInfo wallpaper || string.IsNullOrWhiteSpace(wallpaper.PreviewPath))
+        if (!CanTouchUi || args.NewValue is not WallpaperInfo wallpaper || string.IsNullOrWhiteSpace(wallpaper.PreviewPath))
         {
             image.Source = null;
             return;
@@ -34,7 +34,7 @@ public sealed partial class MainPage
             try
             {
                 var loaded = await cache.GetThumbnailAsync(wallpaper.PreviewPath);
-                if (ReferenceEquals(image.DataContext, wallpaper) && !cache.IsPaused)
+                if (CanTouchUi && image.IsLoaded && ReferenceEquals(image.DataContext, wallpaper) && !cache.IsPaused)
                     image.Source = loaded;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
