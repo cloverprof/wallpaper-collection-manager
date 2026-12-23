@@ -16,7 +16,7 @@
 
 <br />
 
-![WallArchivist v1.0.0 main gallery in dark translucent glass with separate sidebar opacity, 3-zone text readability, unclipped navigation rail, and categorized folders](media/v10-main-gallery.png)
+![WallArchivist v1.0.0: Open-source Wallpaper Engine workbench with built-in Workshop search, 1:1 liquid-glass gallery, auto classification, Bilibili import, and Desktop GPU FX](media/v10-hero-concept-en.png)
 
 </div>
 
@@ -75,6 +75,8 @@ Fresh installs launch with a curated translucent glass/acrylic preset and deskto
   - **Style & Scale (14)**: grand-epic, character-closeup, duo-group, ornate-painterly, anime-fresh, scifi-mecha, chinese-ink, high-fantasy, photorealistic, minimal-abstract, pixel-retro, dark-gothic, urban-city, nature-ecology
 - **Gallery Ergonomics**: Auto-collapsing 48 / 42 DIP sticky header with active context pills, 3-level sorting across 11 metrics, pinnable **Saved Views** (`Ctrl+1..9`), **Smart Hierarchical Display Prefixes** (3 modes, 5-layer anti-duplication), folder-aware multi-select, 20-step `Ctrl+Z` undo stack, and untagged contact-sheet export with diff-preview AI rule merging (see [AI Classification Protocol](AI-Classification.md)).
 
+![WallArchivist v1.0.0 main gallery in dark live liquid glass with 1:1 full-cover cards, bold category folder titles, and left-rail Wallpaper Engine shortcut](media/v10-main-gallery.png)
+
 <details>
 <summary>Query syntax & keyboard shortcuts reference</summary>
 
@@ -115,6 +117,9 @@ See [Classification & Advanced Query Syntax](library-classification.md) for the 
   - **Tri-State Tags & Faceted Filtering**: Include/exclude tri-state genre and trait tags, resolution/aspect filters (including dual/triple/ultrawide), neutral age-rating picker (G badge hidden by default), preset and custom MB size caps, 10 sort orders (`Relevance`, `Trending Day/Week/Month/Year`, `Most Subscribed`, `Most Favorited`, `Top Rated`, `Most Recent`, `Last Updated`), and saved filter presets.
   - **1:1 Square Cards, Hover GIFs & Collection Batch Subscribe**: Responsive `1:1` square cards with a unified bottom download-queue dock and free-disk-space bar; `HoverOnly` / `All` / `Off` animated preview modes backed by a bounded LRU cache (auto-degrading to static in Low-Memory Mode); expands Workshop collections for batch subscribing.
   - **`WA-*` Error Codes & Anti-Spin Timeouts**: Unified diagnostics across Steam (`WA-STM-001`–`004`), Wallpaper Engine (`WA-WE-001`–`003`), Workshop requests (`WA-WS-TIMEOUT`/`DNS`/`TLS`/`NET`/`429`/`403`/`401`/`404`/`5XX`/`PARSE`/`ERR`), image CDN (`WA-CDN-001`), and disk/IO (`WA-DISK-001`/`WA-IO-001`), with redacted diagnostic clipboard copy and anti-spinner timeouts. Network/CDN failures include a **Steamcommunity 302** reference link (noting potential hosts conflicts when running alongside a proxy).
+
+![Built-in Steam Workshop browser in a standalone liquid-glass window with tri-state filter rail, 5-column 1:1 cover grid, and compact download queue dock](media/v10-workshop-browser.png)
+
 - **Dual-Mode Bilibili Importer & Encrypted Credentials**:
   - **Official QR Login**: Generates standard QR codes using a pure C# ISO/IEC 18004 encoder to scan Watch Later and selected Favorite folders. Session cookies are encrypted at rest with **Windows DPAPI (`CurrentUser` scope)** and never written in plaintext or exported to backups/logs.
   - **JSON / AI-Agent Bridge**: Export pending video lists (`wallarchivist-bilibili-pending-v1`), supply hints via an external AI agent, and import results (`wallarchivist-bilibili-harvest-v1`, 8 MB safety cap) without signing in.
@@ -128,7 +133,7 @@ See [Classification & Advanced Query Syntax](library-classification.md) for the 
   - **Safe Controlled Cleanup**: Scanning is strictly read-only (with Dry-Run mode); optional cleanup removes only explicitly checked items after confirmed Steam subscription and logs cleanup history.
 - **Screenshot Batch Search & Bulk Links**: Press `Ctrl+V` in **Workshop -> Search & subscribe -> Find from Screenshots** to split multi-card screenshots locally, run offline Windows OCR, and score Steam covers without uploading raw screenshots. Includes type/size filters, GIF previews, owned dedup, unmatched numbered collage export, and bulk URL/collection/chat-log parsing.
 
-![Bilibili V2 Importer multi-candidate side-by-side comparison matrix showing author, subscribers, approval rating, specs, and Customizable traits](media/v10-bilibili-import.png)
+![Bilibili V2 Importer with automatic checkpoint restore, visual cover match scores, and side-by-side candidate review](media/v10-bilibili-import.png)
 
 ### 4. Full-Composite HD Exporter & Pure C# PKG/TEX Unpacker
 
