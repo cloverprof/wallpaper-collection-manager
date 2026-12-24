@@ -15,7 +15,8 @@ public enum CardInfoLayout
 {
     Overlay,
     Footer,
-    Minimal
+    Minimal,
+    CleanOverlay = 3
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -80,13 +81,36 @@ internal static class CardLayoutSpec
     // Shared static frosted-overlay & hover tokens (zero #070B12 black scrim, zero per-card brushes).
     internal static readonly ArgbColor FrostedLightTint = new(0x59, 0xFF, 0xFF, 0xFF);
     internal static readonly ArgbColor FrostedLightTitle = new(0xFF, 0x14, 0x18, 0x1F);
-    internal static readonly ArgbColor FrostedLightMeta = new(0xB3, 0x14, 0x18, 0x1F);
+    internal static readonly ArgbColor FrostedLightMeta = new(0xDE, 0x14, 0x18, 0x1F);
     internal static readonly ArgbColor FrostedLightSolidFallback = new(0xC7, 0xF2, 0xF4, 0xF8);
 
     internal static readonly ArgbColor FrostedDarkTint = new(0x47, 0x00, 0x00, 0x00);
     internal static readonly ArgbColor FrostedDarkTitle = new(0xFF, 0xF8, 0xFA, 0xFE);
     internal static readonly ArgbColor FrostedDarkMeta = new(0xE6, 0xE6, 0xEE, 0xF8);
     internal static readonly ArgbColor FrostedDarkSolidFallback = new(0xC7, 0x1A, 0x1F, 0x28);
+
+    // CleanOverlay ("极净叠加"): 1-byte packed (7-bit μ + 1-bit busy σ >= 0.18), 3 tiers, single shared 64x32 feathered scrim.
+    internal const double CleanOverlayDarkMaxLuma = 0.45;
+    internal const double CleanOverlayLightMinLuma = 0.62;
+    internal const double CleanOverlayBusyMinStdDev = 0.18;
+    internal const int CleanOverlayScrimWidth = 64;
+    internal const int CleanOverlayScrimHeight = 32;
+    internal const int CleanOverlayScrimCoreMinX = 8;
+    internal const int CleanOverlayScrimCoreMaxX = 55;
+    internal const int CleanOverlayScrimCoreMinY = 8;
+    internal const int CleanOverlayScrimCoreMaxY = 23;
+    internal const byte CleanOverlayScrimCoreAlpha = 158;
+    internal static readonly ArgbColor CleanOverlayScrimColor = new(CleanOverlayScrimCoreAlpha, 0x0A, 0x0F, 0x18);
+    internal static readonly ArgbColor CleanOverlayDarkTitle = new(0xFF, 0xFF, 0xFF, 0xFF);
+    internal static readonly ArgbColor CleanOverlayDarkMeta = new(0xDB, 0xFF, 0xFF, 0xFF);
+    internal static readonly ArgbColor CleanOverlayLightTitle = new(0xFF, 0x14, 0x18, 0x1F);
+    internal static readonly ArgbColor CleanOverlayLightMeta = new(0xD9, 0x14, 0x18, 0x1F);
+    internal static readonly ArgbColor CleanOverlayScrimTitle = new(0xFF, 0xFF, 0xFF, 0xFF);
+    internal static readonly ArgbColor CleanOverlayScrimMeta = new(0xE6, 0xFF, 0xFF, 0xFF);
+
+    // Footer ("题注") adaptive ink x 0.72 so glass text never washes out via TextSecondaryBrush.
+    internal static readonly ArgbColor FooterDarkInkMeta = new(0xB8, 0x14, 0x18, 0x1F);
+    internal static readonly ArgbColor FooterLightInkMeta = new(0xB8, 0xFF, 0xFF, 0xFF);
 
     internal static readonly ArgbColor FrostedTopHighlight = new(0x33, 0xFF, 0xFF, 0xFF);
     internal static readonly ArgbColor HoverBorderDark = new(96, 255, 255, 255);
@@ -138,22 +162,22 @@ internal static class CardLayoutSpec
 
     internal static double TitleFontSize(CardDensity density) => density switch
     {
-        CardDensity.Compact => 12.0,
-        CardDensity.Large => 14.0,
-        _ => 13.0
+        CardDensity.Compact => 12.5,
+        CardDensity.Large => 15.0,
+        _ => 13.5
     };
 
     internal static double TitleLineHeight(CardDensity density) => density switch
     {
-        CardDensity.Compact => 16.0,
-        CardDensity.Large => 19.0,
-        _ => 17.5
+        CardDensity.Compact => 17.0,
+        CardDensity.Large => 20.25,
+        _ => 18.25
     };
 
     internal static double MetaFontSize(CardDensity density) => density switch
     {
         CardDensity.Compact => 11.5,
-        CardDensity.Large => 12.5,
+        CardDensity.Large => 13.0,
         _ => 12.0
     };
 
@@ -255,13 +279,126 @@ internal static class CardLayoutSpec
                             + FolderMetaRowMinHeight(density));
     }
 
+    internal enum CleanOverlayTier
+    {
+        Scrim,
+        DarkCalm,
+        LightCalm
+    }
+
     internal static bool UsesOverlayInfo(CardInfoLayout layout) => layout != CardInfoLayout.Footer;
+
+    internal static bool UsesFrostedBand(CardInfoLayout layout) =>
+        layout is CardInfoLayout.Overlay or CardInfoLayout.Minimal;
+
+    internal static bool IsCleanOverlay(CardInfoLayout layout) => layout == CardInfoLayout.CleanOverlay;
 
     internal static bool RevealsInfoOnlyOnHover(CardInfoLayout layout) => layout == CardInfoLayout.Minimal;
 
     internal static bool ShowsFolderTopPeek(bool isFolder, CardInfoLayout layout) => isFolder;
 
     internal static bool IsLightCoverBottom(byte lumaByte) => (lumaByte / 255.0) >= FrostedLightThreshold;
+
+    internal static byte PackRegionLuma(double meanLuma, double stdDev)
+    {
+        double safeMean = double.IsFinite(meanLuma) ? Math.Clamp(meanLuma, 0.0, 1.0) : 0.0;
+        double safeStd = double.IsFinite(stdDev) ? Math.Clamp(stdDev, 0.0, 1.0) : 0.0;
+        int luma7 = Math.Clamp((int)Math.Round(safeMean * 127.0), 0, 127);
+        int busyBit = safeStd >= CleanOverlayBusyMinStdDev ? 1 : 0;
+        return (byte)((luma7 << 1) | busyBit);
+    }
+
+    internal static (double MeanLuma, bool IsBusy) UnpackRegionLuma(byte packed) =>
+        ((packed >> 1) / 127.0, (packed & 1) != 0);
+
+    internal static bool IsLightCoverBottomPacked(byte packed) =>
+        UnpackRegionLuma(packed).MeanLuma >= FrostedLightThreshold;
+
+    internal static CleanOverlayTier ResolveCleanOverlayTier(byte? packedSample)
+    {
+        if (packedSample is not { } packed) return CleanOverlayTier.Scrim;
+        var (mean, isBusy) = UnpackRegionLuma(packed);
+        if (isBusy) return CleanOverlayTier.Scrim;
+        if (mean <= CleanOverlayDarkMaxLuma) return CleanOverlayTier.DarkCalm;
+        if (mean >= CleanOverlayLightMinLuma) return CleanOverlayTier.LightCalm;
+        return CleanOverlayTier.Scrim;
+    }
+
+    /// <summary>
+    /// Samples the actual text landing zone (bottom 30% x left 75%; rows 22..31, cols 0..23 on a 32x32 thumbnail)
+    /// and packs mean perceptual luma (high 7 bits) + busy flag σ >= 0.18 (low 1 bit) into a single byte.
+    /// </summary>
+    internal static byte? ComputeBottomLeftRegionStats(ReadOnlySpan<byte> bgra, int width, int height)
+    {
+        if (width <= 0 || height <= 0) return null;
+        int required = checked(width * height * 4);
+        if (bgra.Length < required) return null;
+
+        int startY = Math.Clamp((int)Math.Floor(height * 0.70), 0, height - 1);
+        int endX = Math.Clamp((int)Math.Ceiling(width * 0.75), 1, width);
+        double sum = 0.0;
+        double sumSq = 0.0;
+        int count = 0;
+
+        for (int y = startY; y < height; y++)
+        {
+            int rowOffset = y * width * 4;
+            for (int x = 0; x < endX; x++)
+            {
+                int i = rowOffset + (x * 4);
+                if (bgra[i + 3] < 16) continue;
+                double luma = TextReadabilityMath.PerceptualLuma(bgra[i + 2], bgra[i + 1], bgra[i]);
+                sum += luma;
+                sumSq += luma * luma;
+                count++;
+            }
+        }
+
+        if (count == 0) return null;
+        double mean = sum / count;
+        double variance = Math.Max(0.0, (sumSq / count) - (mean * mean));
+        return PackRegionLuma(mean, Math.Sqrt(variance));
+    }
+
+    /// <summary>
+    /// Builds the single shared 64x32 BGRA8 premultiplied feathered scrim sprite for CleanOverlay:
+    /// #0A0F18 core (alpha 158) across x 8..55, y 8..23 fading outward with smoothstep to 0 at edges.
+    /// </summary>
+    internal static byte[] BuildCleanOverlayScrimBgra()
+    {
+        const int w = CleanOverlayScrimWidth;
+        const int h = CleanOverlayScrimHeight;
+        var buffer = new byte[w * h * 4];
+        double leftSpan = CleanOverlayScrimCoreMinX;
+        double rightSpan = (w - 1) - CleanOverlayScrimCoreMaxX;
+        double topSpan = CleanOverlayScrimCoreMinY;
+        double bottomSpan = (h - 1) - CleanOverlayScrimCoreMaxY;
+
+        for (int y = 0; y < h; y++)
+        {
+            double dy = y < CleanOverlayScrimCoreMinY
+                ? (CleanOverlayScrimCoreMinY - y) / topSpan
+                : (y > CleanOverlayScrimCoreMaxY ? (y - CleanOverlayScrimCoreMaxY) / bottomSpan : 0.0);
+            int rowOffset = y * w * 4;
+            for (int x = 0; x < w; x++)
+            {
+                double dx = x < CleanOverlayScrimCoreMinX
+                    ? (CleanOverlayScrimCoreMinX - x) / leftSpan
+                    : (x > CleanOverlayScrimCoreMaxX ? (x - CleanOverlayScrimCoreMaxX) / rightSpan : 0.0);
+                double dist = Math.Clamp(Math.Sqrt((dx * dx) + (dy * dy)), 0.0, 1.0);
+                double t = 1.0 - dist;
+                double smooth = t * t * (3.0 - (2.0 * t));
+                byte a = (byte)Math.Clamp((int)Math.Round(CleanOverlayScrimCoreAlpha * smooth), 0, 255);
+                int idx = rowOffset + (x * 4);
+                // WriteableBitmap expects premultiplied BGRA8.
+                buffer[idx] = (byte)Math.Round((CleanOverlayScrimColor.B * a) / 255.0);
+                buffer[idx + 1] = (byte)Math.Round((CleanOverlayScrimColor.G * a) / 255.0);
+                buffer[idx + 2] = (byte)Math.Round((CleanOverlayScrimColor.R * a) / 255.0);
+                buffer[idx + 3] = a;
+            }
+        }
+        return buffer;
+    }
 
     internal static byte? ComputeBottomStripLuma(ReadOnlySpan<byte> bgra, int width, int height, int sampleRows = 3)
     {
@@ -408,6 +545,21 @@ internal static class CardLayoutSpec
     internal static string FormatSingleMetaRight(bool showSize, string? sortBadge) =>
         showSize && !string.IsNullOrWhiteSpace(sortBadge) ? sortBadge.Trim() : "";
 
+    internal static string FormatSingleMetaInline(
+        bool showType,
+        string? typeLabel,
+        bool showSize,
+        string? diskSizeLabel,
+        bool showRating,
+        WallpaperContentRating rating,
+        string? sortBadge)
+    {
+        string left = FormatSingleMetaLeft(showType, typeLabel, showSize, diskSizeLabel, showRating, rating);
+        string right = FormatSingleMetaRight(showSize, sortBadge);
+        if (left.Length > 0 && right.Length > 0) return $"{left} · {right}";
+        return left.Length > 0 ? left : right;
+    }
+
     internal static string FormatFolderMetaRight(bool showSize, string? diskSizeLabel, string? sortBadge)
     {
         if (!showSize) return "";
@@ -415,6 +567,14 @@ internal static class CardLayoutSpec
         string? sort = !string.IsNullOrWhiteSpace(sortBadge) ? sortBadge.Trim() : null;
         if (size is not null && sort is not null) return $"{size} · {sort}";
         return size ?? sort ?? "";
+    }
+
+    internal static string FormatFolderMetaInline(string? shortCountLabel, bool showSize, string? diskSizeLabel, string? sortBadge)
+    {
+        string count = !string.IsNullOrWhiteSpace(shortCountLabel) ? shortCountLabel.Trim() : "";
+        string right = FormatFolderMetaRight(showSize, diskSizeLabel, sortBadge);
+        if (count.Length > 0 && right.Length > 0) return $"{count} · {right}";
+        return count.Length > 0 ? count : right;
     }
 
     internal static bool IsBadgeVisible(bool settingEnabled, string? value) =>

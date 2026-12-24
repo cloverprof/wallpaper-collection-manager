@@ -12,9 +12,19 @@ namespace WallArchivist.Views;
 
 public sealed partial class WorkshopBrowserWindow
 {
+    private static readonly SolidColorBrush HoverBorderDarkBrush = new(WindowMaterialHelper.ToWinUiColor(CardLayoutSpec.HoverBorderDark));
+    private static readonly SolidColorBrush HoverBorderLightBrush = new(WindowMaterialHelper.ToWinUiColor(CardLayoutSpec.HoverBorderLight));
+    private static readonly SolidColorBrush CoverBadgeBgBrush = new(Windows.UI.Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
+    private static readonly SolidColorBrush CoverBadgeTextBrush = new(Windows.UI.Color.FromArgb(0xFF, 0xF2, 0xF6, 0xFC));
+    private static readonly SolidColorBrush InstalledCheckBrush = new(Windows.UI.Color.FromArgb(0xFF, 0x6C, 0xCB, 0x5F));
+    private static readonly Thickness CardZeroThickness = new(0);
+    private static readonly Thickness CardOneThickness = new(1);
+    private static readonly Thickness CardTwoThickness = new(2);
+
     private readonly SolidColorBrush _raisedBrush = new();
     private readonly SolidColorBrush _veilBrush = new();
     private readonly SolidColorBrush _captionPlate = new();
+    private bool _isLightPalette;
     private readonly LinearGradientBrush _frost = new()
     {
         StartPoint = new(0, 0),
@@ -32,6 +42,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateOptics(SecondaryGlassSurfacePalette palette)
     {
+        _isLightPalette = palette.IsLight;
         WindowMaterialHelper.SetBrushColor(_raisedBrush, Surface(palette.Panel, 162, 218));
         WindowMaterialHelper.SetBrushColor(_veilBrush, palette.BadgeOverlay with { A = 110 });
         WindowMaterialHelper.SetBrushColor(_captionPlate, palette.PillBackground with { A = 210 });
@@ -66,7 +77,7 @@ public sealed partial class WorkshopBrowserWindow
 
     // Size to the actual repeater viewport for crisp 1:1 square covers (4-5 cards across at 1180-1380 DIP).
     private const double TargetCardWidth = 196;
-    private const double CardCaptionHeight = 60;
+    private const double CardCaptionHeight = 66;
     private void CardsRepeater_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         double width = e.NewSize.Width;
@@ -94,7 +105,14 @@ public sealed partial class WorkshopBrowserWindow
     {
         bool selected = _selectedIds.Contains(holder.BoundItem?.Id ?? 0);
         holder.Root.Background = holder.Hovered ? _cardHoverBrush : _cardBrush;
-        holder.Root.BorderBrush = selected ? _accentBrush : holder.Hovered ? _pillBorderBrush : _borderHairlineBrush;
+        holder.Root.BorderBrush = selected
+            ? _accentBrush
+            : holder.Hovered
+                ? (_isLightPalette ? HoverBorderLightBrush : HoverBorderDarkBrush)
+                : _borderHairlineBrush;
+        // Compensate 1px <-> 2px border delta with Padding so total card geometry never shifts.
+        holder.Root.BorderThickness = selected ? CardTwoThickness : CardOneThickness;
+        holder.Root.Padding = selected ? CardZeroThickness : CardOneThickness;
         holder.SelectPlate.Background = selected ? _captionPlate : _raisedBrush;
         holder.SelectPlate.BorderBrush = selected ? _accentBrush : _pillBorderBrush;
         holder.SelectPlate.Opacity = (selected || holder.Hovered || _selectedIds.Count > 0) ? 1 : 0;

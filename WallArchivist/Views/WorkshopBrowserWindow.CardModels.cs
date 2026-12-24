@@ -64,7 +64,9 @@ public sealed partial class WorkshopBrowserWindow
         public required FontIcon CoverFallbackIcon { get; init; }
         public required Border PrivacyScrim { get; init; }
         public required Border StatusBadge { get; init; }
+        public required FontIcon StatusIcon { get; init; }
         public required TextBlock StatusText { get; init; }
+        public required Border DownloadProgressBar { get; init; }
         public required Border RatingBadge { get; init; }
         public required TextBlock RatingText { get; init; }
         public required Border SelectPlate { get; init; }

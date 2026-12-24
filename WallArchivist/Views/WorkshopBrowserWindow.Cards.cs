@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -107,7 +108,21 @@ public sealed partial class WorkshopBrowserWindow
             Visibility = Visibility.Collapsed
         };
         var privacyScrim = CreatePrivacyFrost();
-        var statusText = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold };
+        var statusIcon = new FontIcon
+        {
+            Glyph = "\uE73E",
+            FontSize = 10,
+            Foreground = InstalledCheckBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed
+        };
+        var statusText = new TextBlock
+        {
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = CoverBadgeTextBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         var statusBadge = new Border
         {
             CornerRadius = new CornerRadius(4),
@@ -115,20 +130,42 @@ public sealed partial class WorkshopBrowserWindow
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(6, 0, 0, 6),
-            Background = _captionPlate,
+            Background = CoverBadgeBgBrush,
             Visibility = Visibility.Collapsed,
-            Child = statusText
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                Children = { statusIcon, statusText }
+            }
         };
 
-        var ratingText = new TextBlock { FontSize = 10, FontWeight = FontWeights.SemiBold };
+        var downloadProgressBar = new Border
+        {
+            Height = 2,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Background = _accentBrush,
+            IsHitTestVisible = false,
+            RenderTransformOrigin = new Windows.Foundation.Point(0, 0.5),
+            RenderTransform = new ScaleTransform { ScaleX = 0 },
+            Visibility = Visibility.Collapsed
+        };
+
+        var ratingText = new TextBlock
+        {
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = CoverBadgeTextBrush
+        };
         var ratingBadge = new Border
         {
             CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(5, 1, 5, 1),
+            Padding = new Thickness(6, 2, 6, 2),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 6, 6, 0),
-            Background = _captionPlate,
+            Background = CoverBadgeBgBrush,
             Visibility = Visibility.Collapsed,
             Child = ratingText
         };
@@ -154,18 +191,18 @@ public sealed partial class WorkshopBrowserWindow
         // True 1:1 square cover surface (matches 99.4% of Wallpaper Engine Workshop covers with zero cropping)
         var mediaFrame = new Border
         {
-            CornerRadius = new CornerRadius(9, 9, 0, 0),
+            CornerRadius = new CornerRadius(8, 8, 0, 0),
             Background = _coverFallbackBrush,
             Child = new Grid
             {
-                Children = { coverFallbackIcon, cover, privacyScrim, statusBadge, ratingBadge, selectPlate }
+                Children = { coverFallbackIcon, cover, privacyScrim, downloadProgressBar, statusBadge, ratingBadge, selectPlate }
             }
         };
 
         var titleText = new TextBlock
         {
-            FontSize = 12.5,
-            LineHeight = 16,
+            FontSize = 13,
+            LineHeight = 17.5,
             FontWeight = FontWeights.SemiBold,
             MaxLines = 2,
             TextWrapping = TextWrapping.Wrap,
@@ -174,19 +211,20 @@ public sealed partial class WorkshopBrowserWindow
         };
         var authorText = new TextBlock
         {
-            FontSize = 11,
+            FontSize = 12,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = _textSecondaryBrush
         };
         var metaText = new TextBlock
         {
-            FontSize = 11,
+            FontSize = 12,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = _textSecondaryBrush,
             HorizontalAlignment = HorizontalAlignment.Right
         };
+        Typography.SetNumeralAlignment(metaText, FontNumeralAlignment.Tabular);
         var statsText = new TextBlock { Visibility = Visibility.Collapsed };
 
         var infoBottom = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Bottom };
@@ -205,10 +243,10 @@ public sealed partial class WorkshopBrowserWindow
 
         var infoArea = new Border
         {
-            Background = _specStripBrush,
-            CornerRadius = new CornerRadius(0, 0, 9, 9),
+            Background = null,
+            CornerRadius = new CornerRadius(0, 0, 8, 8),
             Height = CardCaptionHeight,
-            Padding = new Thickness(8, 5, 8, 6),
+            Padding = new Thickness(8, 6, 8, 6),
             Child = infoGrid
         };
 
@@ -222,7 +260,8 @@ public sealed partial class WorkshopBrowserWindow
         var cardBorder = new Border
         {
             CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
+            BorderThickness = CardOneThickness,
+            Padding = CardOneThickness,
             BorderBrush = _borderHairlineBrush,
             Background = _cardBrush,
             Child = rootLayout
@@ -235,7 +274,9 @@ public sealed partial class WorkshopBrowserWindow
             CoverFallbackIcon = coverFallbackIcon,
             PrivacyScrim = privacyScrim,
             StatusBadge = statusBadge,
+            StatusIcon = statusIcon,
             StatusText = statusText,
+            DownloadProgressBar = downloadProgressBar,
             RatingBadge = ratingBadge,
             RatingText = ratingText,
             SelectBox = selectBox,
@@ -336,37 +377,48 @@ public sealed partial class WorkshopBrowserWindow
 
         if (installed)
         {
+            holder.StatusIcon.Visibility = Visibility.Visible;
             holder.StatusText.Text = UiText.Get("已入库");
-            holder.StatusText.Foreground = _safeGreenBrush;
+            holder.StatusText.Foreground = CoverBadgeTextBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
+            holder.DownloadProgressBar.Visibility = Visibility.Collapsed;
         }
         else if (downloading)
         {
             int pctInt = (int)Math.Clamp(Math.Round(pct), 0, 100);
-            holder.StatusText.Text = pctInt > 0 ? UiText.Format($"下载中 {pctInt}%") : UiText.Get("正在下载");
-            holder.StatusText.Foreground = _accentBrush;
+            holder.StatusIcon.Visibility = Visibility.Collapsed;
+            holder.StatusText.Text = pctInt > 0 ? $"{pctInt}%" : UiText.Get("正在下载");
+            holder.StatusText.Foreground = CoverBadgeTextBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
+            holder.DownloadProgressBar.Visibility = Visibility.Visible;
+            ((ScaleTransform)holder.DownloadProgressBar.RenderTransform).ScaleX = Math.Clamp(pct / 100.0, 0.0, 1.0);
         }
         else if (browseItem.IsCollection)
         {
+            holder.StatusIcon.Visibility = Visibility.Collapsed;
             holder.StatusText.Text = browseItem.NumChildren is { } nc
                 ? UiText.Format($"合集 · {nc}")
                 : UiText.Get("合集");
-            holder.StatusText.Foreground = _textPrimaryBrush;
+            holder.StatusText.Foreground = CoverBadgeTextBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
+            holder.DownloadProgressBar.Visibility = Visibility.Collapsed;
         }
         else if (queued)
         {
+            holder.StatusIcon.Visibility = Visibility.Collapsed;
             holder.StatusText.Text = UiText.Get("队列 / 已订阅");
-            holder.StatusText.Foreground = _textPrimaryBrush;
+            holder.StatusText.Foreground = CoverBadgeTextBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
+            holder.DownloadProgressBar.Visibility = Visibility.Collapsed;
         }
         else
         {
+            holder.StatusIcon.Visibility = Visibility.Collapsed;
             holder.StatusBadge.Visibility = Visibility.Collapsed;
+            holder.DownloadProgressBar.Visibility = Visibility.Collapsed;
         }
 
-        // Hide ubiquitous G badge; display non-G ratings neutrally without alarm colors.
+        // Hide ubiquitous G badge; display non-G ratings on the same unified dark translucent chip.
         if (item.Rating == WallpaperContentRating.Everyone)
         {
             holder.RatingBadge.Visibility = Visibility.Collapsed;
@@ -374,7 +426,7 @@ public sealed partial class WorkshopBrowserWindow
         else
         {
             holder.RatingText.Text = RatingLabel(item.Rating);
-            holder.RatingText.Foreground = _textSecondaryBrush;
+            holder.RatingText.Foreground = CoverBadgeTextBrush;
             holder.RatingBadge.Visibility = Visibility.Visible;
         }
 

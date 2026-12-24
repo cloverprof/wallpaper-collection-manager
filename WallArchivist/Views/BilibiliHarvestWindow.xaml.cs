@@ -130,7 +130,8 @@ public sealed partial class BilibiliHarvestWindow : Window
     private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(81, 20, 27, 38));
     private readonly SolidColorBrush _specStripBrush = new(Color.FromArgb(100, 28, 39, 54));
     private readonly SolidColorBrush _coverFallbackBrush = new(Color.FromArgb(176, 22, 28, 36));
-    private readonly SolidColorBrush _badgeOverlayBrush = new(Color.FromArgb(176, 0, 0, 0));
+    private readonly SolidColorBrush _badgeOverlayBrush = new(Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
+    private readonly SolidColorBrush _badgeTextBrush = new(Color.FromArgb(0xFF, 0xF2, 0xF6, 0xFC));
     private readonly SolidColorBrush _textPrimaryBrush = new(Color.FromArgb(255, 245, 247, 251));
     private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(238, 214, 223, 236));
     private readonly SolidColorBrush _borderHairlineBrush = new(Color.FromArgb(52, 255, 255, 255));
@@ -463,9 +464,13 @@ public sealed partial class BilibiliHarvestWindow : Window
         WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
         WindowMaterialHelper.SetBrushColor(_specStripBrush, palette.SpecStrip);
         WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, palette.CoverFallback);
-        WindowMaterialHelper.SetBrushColor(_badgeOverlayBrush, palette.BadgeOverlay);
+        var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
+        WindowMaterialHelper.SetBrushColor(_badgeOverlayBrush, Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
-        WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
+        WindowMaterialHelper.SetBrushColor(_textSecondaryBrush,
+            readability.UseDarkInk
+                ? Color.FromArgb(0xB8, 0x14, 0x18, 0x1F)
+                : Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
         WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
         WindowMaterialHelper.SetBrushColor(_tabActiveBgBrush, palette.TabActiveBackground);
 

@@ -316,13 +316,14 @@ internal static class AppearanceChecks
               && Math.Abs(squareMetrics.ItemHeight - (squareMetrics.ArtHeight + CardLayoutSpec.TopPeekReserve + CardLayoutSpec.VerticalMarginGutter)) < 0.001,
             $"1:1 Overlay grid metrics preserve exact square art box and equal gap (cols={squareMetrics.Columns}, art={squareMetrics.ArtWidth}x{squareMetrics.ArtHeight})");
 
-        // Exact borderless Footer ("题注") and snug Frosted Overlay ("磨砂叠加") heights.
-        check(CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Standard, hasFolders: false) == 66.0
-              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Standard, hasFolders: false) == 49.0
+        // Exact borderless Footer ("题注") and snug Frosted Overlay ("磨砂叠加") heights with upgraded typography (12.5/13.5/15, 17/18.25/20.25).
+        check(CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Standard, hasFolders: false) == 68.0
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Standard, hasFolders: false) == 50.0
               && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Standard, hasFolders: true) == 59.0
-              && CardLayoutSpec.OverlayMetaMinHeight(1, CardDensity.Standard, isFolder: false) == 51.0
-              && CardLayoutSpec.OverlayMetaMinHeight(1, CardDensity.Standard, isFolder: true) == 61.0,
-            "Caption (Footer) and Frosted Overlay heights match spec (single 66/49/51, folder 59/61)");
+              && CardLayoutSpec.OverlayMetaMinHeight(1, CardDensity.Standard, isFolder: false) == 52.0
+              && CardLayoutSpec.OverlayMetaMinHeight(1, CardDensity.Standard, isFolder: true) == 61.0
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.CleanOverlay, 2, CardDensity.Standard, hasFolders: false) == 0.0,
+            "Caption (Footer), Frosted Overlay, and CleanOverlay heights match spec (single 68/50/52, folder 59/61, clean 0)");
 
         var wideMetrics = CardLayoutSpec.ComputeGridMetrics(
             1200, 14, 8, 12,
@@ -349,14 +350,99 @@ internal static class AppearanceChecks
               && !CardLayoutSpec.ShowsFolderTopPeek(isFolder: false, CardInfoLayout.Overlay),
             "Folder top-peek indicator shows for folders across Footer/Overlay/Minimal and never for single wallpapers");
 
-        // Typography scale checks: single meta 11.5/12/12.5, folder meta 12.5/13.5/14.5.
-        check(CardLayoutSpec.MetaFontSize(CardDensity.Compact) == 11.5
+        // Typography scale checks: single title 12.5/13.5/15 (1.35x line height), meta 11.5/12/13, folder meta 12.5/13.5/14.5.
+        check(CardLayoutSpec.TitleFontSize(CardDensity.Compact) == 12.5
+              && CardLayoutSpec.TitleFontSize(CardDensity.Standard) == 13.5
+              && CardLayoutSpec.TitleFontSize(CardDensity.Large) == 15.0
+              && CardLayoutSpec.TitleLineHeight(CardDensity.Compact) == 17.0
+              && CardLayoutSpec.TitleLineHeight(CardDensity.Standard) == 18.25
+              && CardLayoutSpec.TitleLineHeight(CardDensity.Large) == 20.25
+              && CardLayoutSpec.MetaFontSize(CardDensity.Compact) == 11.5
               && CardLayoutSpec.MetaFontSize(CardDensity.Standard) == 12.0
-              && CardLayoutSpec.MetaFontSize(CardDensity.Large) == 12.5
+              && CardLayoutSpec.MetaFontSize(CardDensity.Large) == 13.0
               && CardLayoutSpec.FolderMetaFontSize(CardDensity.Compact) == 12.5
               && CardLayoutSpec.FolderMetaFontSize(CardDensity.Standard) == 13.5
               && CardLayoutSpec.FolderMetaFontSize(CardDensity.Large) == 14.5,
-            "Meta font scales match 11.5/12/12.5 (single) and 12.5/13.5/14.5 (folder)");
+            "Title/meta font scales match 12.5/13.5/15 (17/18.25/20.25), 11.5/12/13 (single), and 12.5/13.5/14.5 (folder)");
+
+        // CleanOverlay enum preservation, 7-bit μ + 1-bit busy flag packing, 32x32 bottom-left sampling, 3 tiers, and 64x32 feathered scrim sprite.
+        check((int)CardInfoLayout.CleanOverlay == 3
+              && (fresh with { CardInfoLayout = CardInfoLayout.CleanOverlay }).Normalize().CardInfoLayout == CardInfoLayout.CleanOverlay
+              && CardLayoutSpec.UsesOverlayInfo(CardInfoLayout.CleanOverlay)
+              && !CardLayoutSpec.UsesFrostedBand(CardInfoLayout.CleanOverlay)
+              && CardLayoutSpec.IsCleanOverlay(CardInfoLayout.CleanOverlay)
+              && CardLayoutSpec.ShowsFolderTopPeek(isFolder: true, CardInfoLayout.CleanOverlay),
+            "CleanOverlay=3 preserves enum order, survives Normalize(), and bypasses frosted band clone");
+
+        var (uDark, uDarkBusy) = CardLayoutSpec.UnpackRegionLuma(CardLayoutSpec.PackRegionLuma(0.45, 0.05));
+        var (uGray, uGrayBusy) = CardLayoutSpec.UnpackRegionLuma(CardLayoutSpec.PackRegionLuma(0.54, 0.05));
+        var (uLight, uLightBusy) = CardLayoutSpec.UnpackRegionLuma(CardLayoutSpec.PackRegionLuma(0.62, 0.17));
+        var (_, uExactBusy) = CardLayoutSpec.UnpackRegionLuma(CardLayoutSpec.PackRegionLuma(0.20, 0.18));
+        check(uDark <= 0.45 && !uDarkBusy
+              && uGray > 0.45 && uGray < 0.62 && !uGrayBusy
+              && uLight >= 0.62 && !uLightBusy
+              && uExactBusy
+              && CardLayoutSpec.ResolveCleanOverlayTier(CardLayoutSpec.PackRegionLuma(0.45, 0.17)) == CardLayoutSpec.CleanOverlayTier.DarkCalm
+              && CardLayoutSpec.ResolveCleanOverlayTier(CardLayoutSpec.PackRegionLuma(0.46, 0.0)) == CardLayoutSpec.CleanOverlayTier.Scrim
+              && CardLayoutSpec.ResolveCleanOverlayTier(CardLayoutSpec.PackRegionLuma(0.61, 0.0)) == CardLayoutSpec.CleanOverlayTier.Scrim
+              && CardLayoutSpec.ResolveCleanOverlayTier(CardLayoutSpec.PackRegionLuma(0.62, 0.0)) == CardLayoutSpec.CleanOverlayTier.LightCalm
+              && CardLayoutSpec.ResolveCleanOverlayTier(CardLayoutSpec.PackRegionLuma(0.10, 0.18)) == CardLayoutSpec.CleanOverlayTier.Scrim
+              && CardLayoutSpec.ResolveCleanOverlayTier(CardLayoutSpec.PackRegionLuma(0.95, 0.18)) == CardLayoutSpec.CleanOverlayTier.Scrim
+              && CardLayoutSpec.ResolveCleanOverlayTier(null) == CardLayoutSpec.CleanOverlayTier.Scrim,
+            "CleanOverlay 1-byte packing (7-bit μ + σ>=0.18) and all three tiers resolve accurately");
+
+        // Verify 32x32 sampling strictly inspects rows 22..31, cols 0..23 (ignores pure white outside landing zone).
+        byte[] sample32 = new byte[32 * 32 * 4];
+        for (int y = 0; y < 32; y++)
+        {
+            for (int x = 0; x < 32; x++)
+            {
+                int i = (y * 32 + x) * 4;
+                bool insideLanding = y >= 22 && x < 24;
+                byte v = insideLanding ? (byte)20 : (byte)255;
+                sample32[i] = sample32[i + 1] = sample32[i + 2] = v;
+                sample32[i + 3] = 255;
+            }
+        }
+        byte? darkZonePacked = CardLayoutSpec.ComputeBottomLeftRegionStats(sample32, 32, 32);
+        check(darkZonePacked is not null
+              && CardLayoutSpec.ResolveCleanOverlayTier(darkZonePacked) == CardLayoutSpec.CleanOverlayTier.DarkCalm
+              && !CardLayoutSpec.IsLightCoverBottomPacked(darkZonePacked.Value),
+            "32x32 landing-zone sampler inspects only rows 22..31 x cols 0..23");
+
+        // Flip bottom-left half black / half white -> high σ (>= 0.18) forces Scrim busy bit.
+        for (int y = 22; y < 32; y++)
+        {
+            for (int x = 0; x < 24; x++)
+            {
+                int i = (y * 32 + x) * 4;
+                byte v = x < 12 ? (byte)0 : (byte)255;
+                sample32[i] = sample32[i + 1] = sample32[i + 2] = v;
+            }
+        }
+        byte? busyPacked = CardLayoutSpec.ComputeBottomLeftRegionStats(sample32, 32, 32);
+        check(busyPacked is not null
+              && CardLayoutSpec.UnpackRegionLuma(busyPacked.Value).IsBusy
+              && CardLayoutSpec.ResolveCleanOverlayTier(busyPacked) == CardLayoutSpec.CleanOverlayTier.Scrim,
+            "Busy high-variance landing zone sets low bit and routes to Scrim tier");
+
+        byte[] scrimSprite = CardLayoutSpec.BuildCleanOverlayScrimBgra();
+        int coreIdx = (15 * 64 + 32) * 4;
+        int edgeLeftIdx = (15 * 64 + 0) * 4;
+        int edgeRightIdx = (15 * 64 + 63) * 4;
+        int edgeTopIdx = (0 * 64 + 32) * 4;
+        int edgeBotIdx = (31 * 64 + 32) * 4;
+        int midLeftIdx = (15 * 64 + 4) * 4;
+        check(scrimSprite.Length == 64 * 32 * 4
+              && scrimSprite[coreIdx + 3] == 158
+              && scrimSprite[edgeLeftIdx + 3] == 0
+              && scrimSprite[edgeRightIdx + 3] == 0
+              && scrimSprite[edgeTopIdx + 3] == 0
+              && scrimSprite[edgeBotIdx + 3] == 0
+              && scrimSprite[midLeftIdx + 3] > 0 && scrimSprite[midLeftIdx + 3] < 158
+              && CardLayoutSpec.FrostedLightMeta.A >= 220
+              && CardLayoutSpec.FrostedDarkMeta.A >= 220,
+            "64x32 feathered scrim sprite matches core α158 smoothstep -> 0 and overlay meta alpha >= 0.86");
 
         // Folder typography hierarchy: unmistakably larger than regular wallpapers, zero clipping in Overlay & Footer.
         foreach (var density in new[] { CardDensity.Compact, CardDensity.Standard, CardDensity.Large })
@@ -365,7 +451,7 @@ internal static class AppearanceChecks
             double folderTitle = CardLayoutSpec.FolderTitleFontSize(density);
             double folderLh = CardLayoutSpec.FolderTitleLineHeight(density);
             double folderMeta = CardLayoutSpec.FolderMetaFontSize(density);
-            check(folderTitle >= wallTitle + 5.0
+            check(folderTitle >= wallTitle + 4.5
                   && folderLh >= folderTitle * 1.30
                   && folderMeta >= 12.5
                   && folderMeta < folderTitle,
@@ -457,22 +543,31 @@ internal static class AppearanceChecks
               && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", false, "1.2G", false, WallpaperContentRating.Mature) == ""
               && CardLayoutSpec.FormatSingleMetaRight(true, "12万 订") == "12万 订"
               && CardLayoutSpec.FormatSingleMetaRight(false, "12万 订") == ""
+              && CardLayoutSpec.FormatSingleMetaInline(true, "视频", true, "1.2 GB", true, WallpaperContentRating.Mature, "12k 订") == "视频 · 1.2 GB · R18 · 12k 订"
+              && CardLayoutSpec.FormatSingleMetaInline(true, "视频", false, "1.2 GB", true, WallpaperContentRating.Mature, "12k 订") == "视频 · R18"
+              && CardLayoutSpec.FormatFolderMetaInline("12 张", true, "1.2G", "最高 12万") == "12 张 · 1.2G · 最高 12万"
+              && CardLayoutSpec.FormatFolderMetaInline("12 张", false, "1.2G", "最高 12万") == "12 张"
               && CardLayoutSpec.FormatFolderMetaRight(true, "1.2G", "最高 12万") == "1.2G · 最高 12万"
               && CardLayoutSpec.FormatFolderMetaRight(false, "1.2G", "最高 12万") == "",
-            "All three card metadata toggles compose single and folder text rows cleanly without pills");
+            "All three card metadata toggles compose single, inline, and folder text rows cleanly without pills");
 
-        // Verify zero #070B12 black scrim, zero R18Badge pill, and zero FolderIcon in card XAML/layout files.
+        // Verify zero #070B12 black scrim, zero R18Badge pill, zero FolderIcon, zero DropShadow/GetAlphaMask/TextSecondaryBrush in card layout code.
         string? repoRoot = FindRepoRootForCardChecks();
         if (repoRoot is not null)
         {
             string itemXaml = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.xaml"));
-            string itemLayout = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.Layout.cs"));
+            string itemLayoutCode = string.Join("\n", File.ReadAllLines(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.Layout.cs"))
+                .Where(line => !line.TrimStart().StartsWith("//", StringComparison.Ordinal)));
             check(!itemXaml.Contains("R18Badge", StringComparison.Ordinal)
                   && !itemXaml.Contains("FolderIcon", StringComparison.Ordinal)
                   && itemXaml.Contains("BandImage", StringComparison.Ordinal)
-                  && !itemLayout.Contains("070B12", StringComparison.OrdinalIgnoreCase)
-                  && !itemLayout.Contains("7, 11, 18", StringComparison.Ordinal),
-                "Card XAML/layout contains zero R18Badge, zero FolderIcon, zero #070B12 black scrim, and includes BandImage");
+                  && itemLayoutCode.Contains("s_cleanOverlayScrimBrush", StringComparison.Ordinal)
+                  && !itemLayoutCode.Contains("DropShadow", StringComparison.Ordinal)
+                  && !itemLayoutCode.Contains("GetAlphaMask", StringComparison.Ordinal)
+                  && !itemLayoutCode.Contains("TextSecondaryBrush", StringComparison.Ordinal)
+                  && !itemLayoutCode.Contains("070B12", StringComparison.OrdinalIgnoreCase)
+                  && !itemLayoutCode.Contains("7, 11, 18", StringComparison.Ordinal),
+                "Card XAML/layout uses shared scrim brush with zero R18Badge, FolderIcon, DropShadow, GetAlphaMask, TextSecondaryBrush, or #070B12 scrim");
         }
 
         check(!string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("scene"))

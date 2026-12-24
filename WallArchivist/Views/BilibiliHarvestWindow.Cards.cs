@@ -1071,7 +1071,13 @@ public sealed partial class BilibiliHarvestWindow
 
     private (Border Frame, ImageSlot Slot) CreateCoverPairSlot(string badgeLabel, double width, double height, Action onClicked)
     {
-        var img = new Image { Stretch = Stretch.UniformToFill };
+        bool isSquareFrame = width > 0 && height > 0 && Math.Abs(width - height) < 0.5;
+        var img = new Image
+        {
+            Stretch = isSquareFrame || ThemeService.Active.Current.FillPreviews
+                ? Stretch.UniformToFill
+                : Stretch.Uniform
+        };
         var placeholder = new TextBlock
         {
             Text = UiText.Get("暂无封面"),
@@ -1082,7 +1088,7 @@ public sealed partial class BilibiliHarvestWindow
         };
         var badge = new Border
         {
-            Height = 20,
+            Height = 18,
             Padding = new Thickness(6, 0, 6, 0),
             Margin = new Thickness(5, 5, 0, 0),
             CornerRadius = new CornerRadius(4),
@@ -1092,9 +1098,9 @@ public sealed partial class BilibiliHarvestWindow
             Child = new TextBlock
             {
                 Text = badgeLabel,
-                FontSize = 11.5,
+                FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = _whiteBrush,
+                Foreground = _badgeTextBrush,
                 VerticalAlignment = VerticalAlignment.Center
             }
         };
@@ -1752,12 +1758,12 @@ public sealed partial class BilibiliHarvestWindow
             Background = _specStripBrush
         };
         var grid = new Grid { ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(63) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var img = new Image { Stretch = Stretch.UniformToFill };
-        var frame = new Border { Width = 112, Height = 63, CornerRadius = new CornerRadius(5), Background = _coverFallbackBrush, Child = img };
+        var frame = new Border { Width = 63, Height = 63, CornerRadius = new CornerRadius(5), Background = _coverFallbackBrush, Child = img };
         var slot = new ImageSlot { Image = img, Frame = frame };
         ctrl.ExtraImageSlots.Add(slot);
         _coordinator.TryGetCachedPreviewBytes(ws.Id, out byte[]? cachedBytes);
@@ -2172,6 +2178,13 @@ public sealed partial class BilibiliHarvestWindow
                     var bitmap = new WriteableBitmap(w, h);
                     using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(pixels);
                     bitmap.Invalidate();
+                    if (!hd && !isBiliCover)
+                    {
+                        bool nonSquare = w > 0 && h > 0 && Math.Abs(((double)w / h) - 1.0) > 0.08;
+                        slot.Image.Stretch = nonSquare && !ThemeService.Active.Current.FillPreviews
+                            ? Stretch.Uniform
+                            : Stretch.UniformToFill;
+                    }
                     slot.Image.Source = bitmap;
                     if (slot.Placeholder is not null) slot.Placeholder.Visibility = Visibility.Collapsed;
                 }
