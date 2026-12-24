@@ -1,0 +1,245 @@
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using WallArchivist.Services;
+using Windows.System;
+using Windows.UI.Core;
+
+namespace WallArchivist.Views;
+
+public sealed partial class BilibiliHarvestWindow
+{
+    private readonly List<CandidateCardView> _cardPool = [];
+    private readonly List<CandidateCardView> _activeCards = [];
+    private BilibiliComparisonPlan? _currentWorkspacePlan;
+    private bool? _userPrefersCompact;
+    private bool _currentGridIsCompact;
+    private int _currentGridColumns = 4;
+    private int _focusedCandidateIndex = -1;
+    private int _hoveredCandidateIndex = -1;
+    private ulong _pulseWorkshopId;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _pulseTimer;
+    private BilibiliV3GridPlan _lastGridPlan;
+
+    private void OnCandidateViewportSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed) return;
+        ScheduleLayoutSync();
+    }
+
+    private void ArrangeCandidateGrid(bool force)
+    {
+        if (_activeTab == BilibiliTabKey.History || CurrentItem is not { } item) return;
+        double width = ResolveCandidateViewportWidth();
+        if (width <= 0) return;
+
+        bool isComp = item.Bucket == BilibiliHarvestBucket.SuspectedCompilation
+            || (item.CompilationEntries is { Count: > 0 });
+        int count = isComp ? (item.CompilationEntries?.Count ?? item.Candidates.Count) : item.Candidates.Count;
+        var plan = BilibiliComparisonLayout.ComputeV3GridPlan(width, count, isComp ? false : _userPrefersCompact);
+        if (!force && plan == _lastGridPlan) return;
+        _lastGridPlan = plan;
+        _currentGridIsCompact = plan.IsCompact;
+        _currentGridColumns = Math.Max(1, plan.Columns);
+        UpdateDensityToggleVisuals();
+
+        var snap = _coordinator.GetWorkspaceSnapshot(item.Key);
+        if (snap is null) return;
+        if (isComp) RenderCompilationWorkspace(item, snap);
+        else RenderCandidateGrid(item, snap);
+    }
+
+    private double ResolveCandidateViewportWidth()
+    {
+        double vw = CandidateScrollViewer.ViewportWidth;
+        if (vw > 40) return Math.Max(120, vw - CandidateScrollViewer.Padding.Left - CandidateScrollViewer.Padding.Right);
+        return Math.Max(120, _currentMetrics.WorkspaceWidth - 40);
+    }
+
+    private void RenderCandidateGrid(BilibiliHarvestItem item, WorkbenchWorkspaceSnapshot snap)
+    {
+        ReleaseActiveCards();
+        CandidateGridHost.Children.Clear();
+        CandidateGridHost.RowDefinitions.Clear();
+        CandidateGridHost.ColumnDefinitions.Clear();
+        _focusedCandidateIndex = -1;
+        _hoveredCandidateIndex = -1;
+
+        var eval = snap.Evaluation;
+        var plan = _currentWorkspacePlan = BilibiliComparisonPlan.Build(item, eval);
+        int count = plan.Items.Length;
+
+        var outer = new StackPanel { Spacing = 10 };
+        bool showSearchRow = snap.Bucket is BilibiliHarvestBucket.Unmatched
+            or BilibiliHarvestBucket.SuspectedFakeCloudOnly
+            || count == 0;
+        if (showSearchRow)
+        {
+            if (_wsSearchHost.Parent is Panel prev) prev.Children.Remove(_wsSearchHost);
+            outer.Children.Add(_wsSearchHost);
+        }
+
+        if (count == 0)
+        {
+            outer.Children.Add(new TextBlock
+            {
+                Text = snap.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper
+                    ? UiText.Get("其他视频")
+                    : UiText.Get("没找到对应的工坊作品"),
+                FontSize = 14,
+                Foreground = _textSecondaryBrush,
+                Margin = new Thickness(4, 24, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+            CandidateGridHost.Children.Add(outer);
+            return;
+        }
+
+        double availWidth = ResolveCandidateViewportWidth();
+        var gridPlan = BilibiliComparisonLayout.ComputeV3GridPlan(availWidth, count, _userPrefersCompact);
+        _lastGridPlan = gridPlan;
+        _currentGridIsCompact = gridPlan.IsCompact;
+        _currentGridColumns = Math.Max(1, gridPlan.Columns);
+        UpdateDensityToggleVisuals();
+
+        var grid = new Grid
+        {
+            ColumnSpacing = gridPlan.Gap,
+            RowSpacing = gridPlan.Gap,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        for (int c = 0; c < gridPlan.Columns; c++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int r = 0; r < gridPlan.Rows; r++)
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        int minVisual = Preferences.GetPolicyForBucket(item.Bucket).MinVisualPercent;
+        double scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
+        var wsTarget = BilibiliComparisonLayout.ResolveWorkshopListDecodeTarget(
+            Math.Max(172, gridPlan.CardWidth), scale);
+
+        for (int i = 0; i < count; i++)
+        {
+            var pres = plan.Items[i];
+            var card = RentCardView();
+            BindCandidateCard(card, item, pres, plan.Highlights, minVisual, gridPlan.IsCompact, gridPlan.CardWidth, wsTarget, i);
+            Grid.SetRow(card.Frame, i / gridPlan.Columns);
+            Grid.SetColumn(card.Frame, i % gridPlan.Columns);
+            grid.Children.Add(card.Frame);
+            _activeCards.Add(card);
+
+            if (_pulseWorkshopId != 0 && pres.WorkshopId == _pulseWorkshopId)
+                ApplyCardPulseVisual(card, true);
+        }
+
+        outer.Children.Add(grid);
+        CandidateGridHost.Children.Add(outer);
+        grid.PointerWheelChanged += OnCandidateGridWheel;
+        grid.KeyDown += OnCandidateGridKeyDown;
+    }
+
+    private void OnCandidateGridWheel(object sender, PointerRoutedEventArgs e)
+    {
+        bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(CoreVirtualKeyStates.Down);
+        if (!ctrl) return;
+        int delta = e.GetCurrentPoint(CandidateGridHost).Properties.MouseWheelDelta;
+        if (delta == 0) return;
+        e.Handled = true;
+        SetCompactMode(delta < 0);
+    }
+
+    private void OnCandidateGridKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (_activeCards.Count == 0) return;
+        int cur = _focusedCandidateIndex >= 0 ? _focusedCandidateIndex : 0;
+        int next = e.Key switch
+        {
+            VirtualKey.Right => Math.Min(_activeCards.Count - 1, cur + 1),
+            VirtualKey.Left => Math.Max(0, cur - 1),
+            VirtualKey.Down => Math.Min(_activeCards.Count - 1, cur + _currentGridColumns),
+            VirtualKey.Up => Math.Max(0, cur - _currentGridColumns),
+            _ => -1
+        };
+        if (next < 0) return;
+        e.Handled = true;
+        _focusedCandidateIndex = next;
+        _activeCards[next].Frame.Focus(FocusState.Keyboard);
+    }
+
+    private void SetCompactMode(bool? compact)
+    {
+        _userPrefersCompact = compact;
+        ArrangeCandidateGrid(force: true);
+    }
+
+    private void TriggerCardHighlightPulse(ulong workshopId)
+    {
+        _pulseWorkshopId = workshopId;
+        foreach (var card in _activeCards)
+        {
+            if (card.Presentation?.WorkshopId == workshopId)
+            {
+                card.Frame.StartBringIntoView();
+                ApplyCardPulseVisual(card, true);
+            }
+        }
+        if (_pulseTimer is null)
+        {
+            _pulseTimer = DispatcherQueue.CreateTimer();
+            _pulseTimer.IsRepeating = false;
+            _pulseTimer.Interval = TimeSpan.FromMilliseconds(600);
+            _pulseTimer.Tick += (_, _) =>
+            {
+                _pulseWorkshopId = 0;
+                foreach (var card in _activeCards)
+                    ApplyCardPulseVisual(card, false);
+            };
+        }
+        _pulseTimer.Stop();
+        _pulseTimer.Start();
+    }
+
+    private void ReleaseActiveCards()
+    {
+        foreach (var card in _activeCards)
+        {
+            if (card.Frame.Parent is Panel parent)
+                parent.Children.Remove(card.Frame);
+            card.Clear();
+            if (_cardPool.Count < 48)
+                _cardPool.Add(card);
+        }
+        _activeCards.Clear();
+    }
+
+    private CandidateCardView RentCardView()
+    {
+        if (_cardPool.Count > 0)
+        {
+            int last = _cardPool.Count - 1;
+            var view = _cardPool[last];
+            _cardPool.RemoveAt(last);
+            return view;
+        }
+        return CreateCandidateCardView();
+    }
+
+    private int ResolveInspectorCandidateIndex(BilibiliHarvestItem item)
+    {
+        var plan = _currentWorkspacePlan ?? BilibiliComparisonPlan.Build(item, _coordinator.EvaluateItem(item));
+        if (plan.TotalCount == 0) return -1;
+        if (_focusedCandidateIndex >= 0 && _focusedCandidateIndex < plan.TotalCount)
+            return _focusedCandidateIndex;
+        if (_hoveredCandidateIndex >= 0 && _hoveredCandidateIndex < plan.TotalCount)
+            return _hoveredCandidateIndex;
+        if (item.SelectedWorkshopIds.Count > 0)
+        {
+            int selRank = plan.FindDisplayRank(item.SelectedWorkshopIds[0]);
+            if (selRank >= 0) return selRank;
+        }
+        return 0;
+    }
+}

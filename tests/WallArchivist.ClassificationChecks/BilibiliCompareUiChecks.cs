@@ -262,17 +262,17 @@ internal static class BilibiliCompareUiChecks
             && settingsSrc.Contains("active.RecordPersisted(", StringComparison.Ordinal),
             "Settings Quick Settings flyout exposes inline 3-segment Color mode ToggleButtons wired to ThemeService + appearance.json with zero MenuFlyout/ToolTips");
 
-        string cardsSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Cards.cs"));
-        check(cardsSrc.Contains("SupportsInlineCleanupBar(BilibiliTabKey tab)", StringComparison.Ordinal)
-            && cardsSrc.Contains("BilibiliTabKey.SuspectedFakeCloudOnly or BilibiliTabKey.Unmatched", StringComparison.Ordinal)
-            && cardsSrc.Contains("UiText.Get(\"全部标为移出\")", StringComparison.Ordinal)
-            && cardsSrc.Contains("UiText.Get(\"全部保留\")", StringComparison.Ordinal)
-            && cardsSrc.Contains("确认执行", StringComparison.Ordinal)
-            && cardsSrc.Contains("历史", StringComparison.Ordinal)
-            && cardsSrc.Contains("_coordinator.SetCleanupForBucket(bucket.Value, markForRemoval)", StringComparison.Ordinal)
-            && cardsSrc.Contains("UpdateFooterSummary();", StringComparison.Ordinal)
-            && cardsSrc.Contains("PersistCheckpointNowIfIdle();", StringComparison.Ordinal),
-            "BilibiliHarvestWindow inline cleanup bar targets SuspectedFakeCloudOnly & Unmatched with 1-click mark/keep and checkpoint sync");
+        string biliWinSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Commands.cs"));
+        string wsSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Workspace.cs"));
+        string navSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Navigation.cs"));
+        check(navSrc.Contains("BatchSelectGroupButton", StringComparison.Ordinal)
+            && navSrc.Contains("BatchDeselectGroupButton", StringComparison.Ordinal)
+            && navSrc.Contains("BatchLookupGroupButton", StringComparison.Ordinal)
+            && wsSrc.Contains("SetCleanupChecked", StringComparison.Ordinal)
+            && biliWinSrc.Contains("_coordinator.SelectRecommended(", StringComparison.Ordinal)
+            && biliWinSrc.Contains("_coordinator.DeselectAll(", StringComparison.Ordinal)
+            && biliWinSrc.Contains("_coordinator.LookupCandidatesAsync(", StringComparison.Ordinal),
+            "BilibiliHarvestWindow V3 exposes flat left-rail batch controls and Track A cleanup/selection contracts");
 
         // Verify UiText.json carries exact paired EN translations for new Settings & cleanup-bar labels
         using var stream = typeof(UiText).Assembly.GetManifestResourceStream("WallArchivist.UiText.json");
@@ -299,47 +299,44 @@ internal static class BilibiliCompareUiChecks
         check(dir is not null, "Locate repository root for R5B scroll stability & Stage 3 compilation UI contracts");
         if (dir is null) return;
 
-        // 1. Scroll jitter elimination contract in XAML: Visible scrollbar + VerticalCacheLength >= 4
+        // 1. V3 full-width Master-Detail layout contract in XAML (no legacy CardsRepeater/1552 cap)
         string xamlSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.xaml"));
-        var cacheMatch = System.Text.RegularExpressions.Regex.Match(xamlSrc, @"x:Name=""CardsRepeater""[^>]*VerticalCacheLength=""(\d+)""");
-        int cacheLen = cacheMatch.Success && int.TryParse(cacheMatch.Groups[1].Value, out int parsedCache) ? parsedCache : 0;
-        check(xamlSrc.Contains("x:Name=\"CardsScrollViewer\" VerticalScrollBarVisibility=\"Visible\"", StringComparison.Ordinal)
-            && cacheLen >= 4,
-            $"R5B XAML locks CardsScrollViewer VerticalScrollBarVisibility=Visible and raises CardsRepeater VerticalCacheLength >= 4 (actual={cacheLen})");
+        check(!xamlSrc.Contains("MaxWidth=\"1552\"", StringComparison.Ordinal)
+            && !xamlSrc.Contains("CardsRepeater", StringComparison.Ordinal)
+            && xamlSrc.Contains("x:Name=\"WheelRoot\"", StringComparison.Ordinal)
+            && xamlSrc.Contains("x:Name=\"WheelSelectionFrame\"", StringComparison.Ordinal)
+            && xamlSrc.Contains("x:Name=\"CandidateScrollViewer\"", StringComparison.Ordinal)
+            && xamlSrc.Contains("x:Name=\"SpaceDrawerHost\"", StringComparison.Ordinal),
+            "V3 XAML uses full-width Master-Detail with pooled wheel root, responsive scroll viewer, and space drawer");
 
-        // 2. Comparison.cs Arrange >= 2.0 DIP debounce + ViewportWidth pass-1 measurement + Stage 3 Prioritize/Expand UI
-        string compSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Comparison.cs"));
-        check(compSrc.Contains("Math.Abs(width - lastWidth) < 2.0", StringComparison.Ordinal)
-            && compSrc.Contains("hasArranged", StringComparison.Ordinal)
-            && compSrc.Contains("ResolveComparisonBodyWidth()", StringComparison.Ordinal)
-            && compSrc.Contains("CardsScrollViewer.ViewportWidth", StringComparison.Ordinal),
-            "R5B Comparison.cs computes pass-1 body width from CardsScrollViewer.ViewportWidth and guards Arrange with >= 2.0 DIP threshold");
+        // 2. V3 Compilation version switcher & on-demand alternative lookup
+        string compUiSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Compilation.cs"));
+        check(compUiSrc.Contains("LookupAlternativesAsync", StringComparison.Ordinal)
+            && compUiSrc.Contains("SelectCompilationVersion", StringComparison.Ordinal)
+            && compUiSrc.Contains("OpenCompilationVersionFlyout", StringComparison.Ordinal)
+            && compUiSrc.Contains("UiText.Get(\"找其他版本\")", StringComparison.Ordinal)
+            && compUiSrc.Contains("其他版本 {altCount}", StringComparison.Ordinal)
+            && compUiSrc.Contains("UiText.Get(\"没找到其他版本\")", StringComparison.Ordinal),
+            "V3 Compilation.cs renders 4x2-first entry grid with on-demand alternative lookup and version-switcher popover");
 
-        check(compSrc.Contains("OnCompilationActionClicked(ctrl)", StringComparison.Ordinal)
-            && compSrc.Contains("PrioritizeCompilationItem(item)", StringComparison.Ordinal)
-            && compSrc.Contains("UiText.Get(\"优先搜索\")", StringComparison.Ordinal)
-            && compSrc.Contains("UiText.Get(\"立即搜索\")", StringComparison.Ordinal)
-            && compSrc.Contains("UiText.Get(\"正在搜索…\")", StringComparison.Ordinal)
-            && compSrc.Contains("UiText.Get(\"未在工坊找到匹配条目\")", StringComparison.Ordinal)
-            && compSrc.Contains("展开 {candCount} 张壁纸", StringComparison.Ordinal),
-            "R5B Comparison.cs renders Stage 3 compilation queue states, click-to-prioritize action, and expand-N-wallpapers transition");
+        // 3. V3 wheel pooled slots + render callback unsubscribe on settle
+        string wheelSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Wheel.cs"));
+        check(wheelSrc.Contains("V3WheelPoolSlotCount", StringComparison.Ordinal)
+            && wheelSrc.Contains("ComputeV3WheelTransform", StringComparison.Ordinal)
+            && wheelSrc.Contains("CompositionTarget.Rendering -= OnWheelCompositionTick;", StringComparison.Ordinal),
+            "V3 Wheel.cs uses fixed 9-slot pool with gentle-arc transforms and detaches render callback on settle");
 
-        // 3. Cards.cs fixed single-line text height so async FillAuthorAsync never mutates row height
-        string cardsSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Cards.cs"));
-        check(cardsSrc.Contains("LineStackingStrategy.BlockLineHeight", StringComparison.Ordinal)
-            && cardsSrc.Contains("Height = lineHeight", StringComparison.Ordinal)
-            && cardsSrc.Contains("LineHeight = lineHeight", StringComparison.Ordinal),
-            "R5B Cards.cs locks single-line Height/LineHeight on CreateSpecText so async author updates never shift row height");
-
-        // 4. BilibiliHarvestWindow.xaml.cs auto-start & clean teardown contract
+        // 4. V3 AuthAndScan & Restore auto-start compilation queue and clean teardown
+        string authSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.AuthAndScan.cs"));
+        string restoreSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Restore.cs"));
         string winSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.xaml.cs"));
-        int startCalls = System.Text.RegularExpressions.Regex.Matches(winSrc, @"StartBackgroundCompilationQueue\(").Count;
-        int cancelCalls = System.Text.RegularExpressions.Regex.Matches(winSrc, @"CancelBackgroundCompilationQueue\(\)").Count;
-        check(startCalls >= 5
-            && cancelCalls >= 4
-            && winSrc.Contains("RunBackgroundCompilationQueueAsync", StringComparison.Ordinal)
-            && winSrc.Contains("ScheduleBackgroundCheckpointFlush(isComplete: _scanCompletedCleanly)", StringComparison.Ordinal),
-            $"R5B BilibiliHarvestWindow.xaml.cs auto-starts Stage 3 on scan/resume/import/restore, flushes checkpoint per compilation, and tears down cleanly (starts={startCalls}, cancels={cancelCalls})");
+        check(authSrc.Contains("StartBackgroundCompilationQueue()", StringComparison.Ordinal)
+            && authSrc.Contains("CancelBackgroundCompilationQueue()", StringComparison.Ordinal)
+            && restoreSrc.Contains("StartBackgroundCompilationQueue()", StringComparison.Ordinal)
+            && winSrc.Contains("DisposeWheel();", StringComparison.Ordinal)
+            && winSrc.Contains("DisposeImagePipeline();", StringComparison.Ordinal)
+            && winSrc.Contains("CancelBackgroundCompilationQueue();", StringComparison.Ordinal),
+            "V3 window manages compilation queue lifecycle, wheel teardown, and image cache disposal cleanly");
 
         // 5. UiText.json exact paired EN/ZH entries for all new Stage 3 strings
         using var stream = typeof(UiText).Assembly.GetManifestResourceStream("WallArchivist.UiText.json");

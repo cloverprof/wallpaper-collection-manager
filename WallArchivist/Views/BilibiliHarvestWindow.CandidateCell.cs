@@ -5,503 +5,438 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Services;
-using Windows.UI;
 using static WallArchivist.Services.BilibiliCompareViewModel;
 
 namespace WallArchivist.Views;
 
 public sealed partial class BilibiliHarvestWindow
 {
-    private sealed class CandidateCell
+    private sealed class CandidateCardView
     {
-        public int PoolIndex = -1;
-        public int DisplayRank = -1;
-        public CandidatePresentation? Presentation;
-        public bool IsHovered;
-        public bool IsSelected;
-
         public required Border Frame;
-        public required Border CoverBorder;
+        public required Border CoverHost;
         public required ImageSlot Cover;
-        public required Grid BodyGrid;
-        public required Grid MetricGrid;
-        public required Grid ExcludedSeparator;
-
-        public required TextBlock CoverLabel;
-        public required TextBlock CoverValue;
-        public required TextBlock CoverUnit;
-        public required Grid CoverBarTrack;
-        public required Border CoverBarFill;
-
-        public required TextBlock SubsLabel;
-        public required TextBlock SubsValue;
-        public required StackPanel VotesRow;
-        public required TextBlock VotesLabel;
-        public required TextBlock VotesValue;
-        public required TextBlock VotesUnit;
-        public required TextBlock SizeLabel;
-        public required TextBlock SizeValue;
-        public required TextBlock SizeUnit;
-
-        public required HyperlinkButton Title;
+        public required HyperlinkButton TitleLink;
         public required TextBlock TitleText;
-        public required TextBlock MetaLine;
-        public required Button Select;
-        public required TextBlock Status;
-        public CancellationTokenSource? Lookup;
-        public Action? PendingDelayedFetch;
+        public required TextBlock MetaText;
+        public required Grid MetricRow;
+        public required TextBlock CoverMetric;
+        public required TextBlock SubsMetric;
+        public required TextBlock SizeMetric;
+        public required TextBlock FilterHint;
+        public required Button ActionButton;
+        public required TextBlock HardStatus;
 
-        public void CancelLookup()
+        public BilibiliHarvestItem? BoundItem;
+        public CandidatePresentation? Presentation;
+        public int DisplayIndex = -1;
+        public bool IsSelected;
+        public bool IsHovered;
+        public bool IsPulsing;
+        public CancellationTokenSource? AuthorCts;
+
+        public void CancelAuthor()
         {
-            var cts = Lookup;
-            Lookup = null;
+            var cts = AuthorCts;
+            AuthorCts = null;
             if (cts is null) return;
             try { cts.Cancel(); } catch (ObjectDisposedException) { }
         }
 
         public void Clear()
         {
-            Cover.CancelAndClear();
-            CancelLookup();
-            PendingDelayedFetch = null;
-            ToolTipService.SetToolTip(MetaLine, null);
-            ToolTipService.SetToolTip(CoverBarTrack, null);
-            ToolTipService.SetToolTip(SubsValue, null);
-            ToolTipService.SetToolTip(VotesRow, null);
-            ToolTipService.SetToolTip(SizeValue, null);
-            PoolIndex = -1;
-            DisplayRank = -1;
+            CancelAuthor();
+            Cover.ClearAll();
+            BoundItem = null;
             Presentation = null;
-            IsHovered = false;
+            DisplayIndex = -1;
             IsSelected = false;
+            IsHovered = false;
+            IsPulsing = false;
         }
     }
 
-    private static void SetTabular(TextBlock tb) =>
-        Typography.SetNumeralAlignment(tb, FontNumeralAlignment.Tabular);
-
-    private CandidateCell NewCell(RowController ctrl, int slotIndex, bool showExcludedSeparator)
+    private CandidateCardView CreateCandidateCardView()
     {
-        var (link, title) = CreateSingleLineTitleLink(13.5, FontWeights.SemiBold);
-        var select = ActionButton("");
-        select.MinHeight = 30;
-        select.Height = 30;
+        var cover = CreateImageSlot(cornerRadius: 8);
+        cover.Image.Stretch = Stretch.Uniform;
 
-        var coverSlot = CreateCoverPairSlot("", double.NaN, double.NaN, () => _ = InspectRowAsync(ctrl, slotIndex)).Slot;
-        coverSlot.Frame.HorizontalAlignment = HorizontalAlignment.Stretch;
-        coverSlot.Frame.VerticalAlignment = VerticalAlignment.Stretch;
-        coverSlot.Frame.Background = _transparentBrush;
-        coverSlot.Frame.CornerRadius = new CornerRadius(6);
-        coverSlot.Image.Stretch = Stretch.Uniform;
-        if (coverSlot.Badge?.Parent is Border badgeBorder)
-            badgeBorder.Visibility = Visibility.Collapsed;
-
-        var coverBorder = new Border
+        var coverHost = new Border
         {
-            Width = 184,
-            Height = 184,
             CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(2),
-            BorderBrush = _transparentBrush,
             Background = _transparentBrush,
-            Child = coverSlot.Frame
+            Child = cover.Frame
         };
 
-        var coverLabel = Caption(UiText.Get("封面"), 11.5);
-        var coverValue = CreateSpecText(14, FontWeights.SemiBold);
-        var coverUnit = Caption("", 11.5);
-        SetTabular(coverValue);
-        var coverBarFill = new Border
+        var titleText = new TextBlock
         {
-            CornerRadius = new CornerRadius(1.5),
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _textPrimaryBrush,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        var titleLink = new HyperlinkButton
+        {
+            Content = titleText,
+            Padding = new Thickness(0),
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            RenderTransform = new ScaleTransform { ScaleX = 0 }
+            HorizontalContentAlignment = HorizontalAlignment.Left
         };
-        var coverBarTrack = new Grid
+
+        var metaText = new TextBlock
         {
-            Height = 3,
-            CornerRadius = new CornerRadius(1.5),
-            Background = _borderHairlineBrush,
-            Margin = new Thickness(0, 2, 0, 0)
+            FontSize = 13,
+            Foreground = _textSecondaryBrush,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis
         };
-        coverBarTrack.Children.Add(coverBarFill);
 
-        var subsLabel = Caption(UiText.Get("订阅"), 11.5);
-        var subsValue = CreateSpecText(14, FontWeights.SemiBold);
-        SetTabular(subsValue);
+        var coverMetric = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.NoWrap };
+        var subsMetric = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.NoWrap, HorizontalAlignment = HorizontalAlignment.Center };
+        var sizeMetric = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.NoWrap, HorizontalAlignment = HorizontalAlignment.Right };
+        Typography.SetNumeralAlignment(coverMetric, FontNumeralAlignment.Tabular);
+        Typography.SetNumeralAlignment(subsMetric, FontNumeralAlignment.Tabular);
+        Typography.SetNumeralAlignment(sizeMetric, FontNumeralAlignment.Tabular);
 
-        var votesLabel = Caption(UiText.Get("好评"), 11.5);
-        var votesValue = CreateSpecText(14, FontWeights.SemiBold);
-        var votesUnit = Caption("", 11.5);
-        SetTabular(votesValue);
-        var votesRow = new StackPanel { Spacing = 0 };
-        var votesValLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
-        votesValLine.Children.Add(votesValue);
-        votesValLine.Children.Add(votesUnit);
-        votesRow.Children.Add(votesLabel);
-        votesRow.Children.Add(votesValLine);
+        var metricRow = new Grid { ColumnSpacing = 6 };
+        metricRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        metricRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        metricRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(coverMetric, 0);
+        Grid.SetColumn(subsMetric, 1);
+        Grid.SetColumn(sizeMetric, 2);
+        metricRow.Children.Add(coverMetric);
+        metricRow.Children.Add(subsMetric);
+        metricRow.Children.Add(sizeMetric);
 
-        var sizeLabel = Caption(UiText.Get("体积"), 11.5);
-        var sizeValue = CreateSpecText(14, FontWeights.SemiBold);
-        var sizeUnit = Caption("", 11.5);
-        SetTabular(sizeValue);
-
-        var coverValLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
-        coverValLine.Children.Add(coverValue);
-        coverValLine.Children.Add(coverUnit);
-
-        var sizeValLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
-        sizeValLine.Children.Add(sizeValue);
-        sizeValLine.Children.Add(sizeUnit);
-
-        var metricStack = new StackPanel
+        var filterHint = new TextBlock
         {
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center,
+            FontSize = 11.5,
+            Foreground = _dotPendingBrush,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Visibility = Visibility.Collapsed
+        };
+
+        var actionBtn = new Button
+        {
+            Height = 34,
+            CornerRadius = new CornerRadius(6),
+            FontSize = 13,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        var coverGroup = new StackPanel { Spacing = 0 };
-        coverGroup.Children.Add(coverLabel);
-        coverGroup.Children.Add(coverValLine);
-        coverGroup.Children.Add(coverBarTrack);
-        metricStack.Children.Add(coverGroup);
+        var hardStatus = new TextBlock
+        {
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed
+        };
+        var actionHost = new Grid { MinHeight = 34 };
+        actionHost.Children.Add(hardStatus);
+        actionHost.Children.Add(actionBtn);
 
-        var subsGroup = new StackPanel { Spacing = 0 };
-        subsGroup.Children.Add(subsLabel);
-        subsGroup.Children.Add(subsValue);
-        metricStack.Children.Add(subsGroup);
-
-        metricStack.Children.Add(votesRow);
-
-        var sizeGroup = new StackPanel { Spacing = 0 };
-        sizeGroup.Children.Add(sizeLabel);
-        sizeGroup.Children.Add(sizeValLine);
-        metricStack.Children.Add(sizeGroup);
-
-        var metricGrid = new Grid { Width = BilibiliComparisonLayout.MetricColumnWidth };
-        metricGrid.Children.Add(metricStack);
-
-        var bodyGrid = Columns(BilibiliComparisonLayout.CoverMetricGap, 184, BilibiliComparisonLayout.MetricColumnWidth);
-        Place(bodyGrid, coverBorder, 0);
-        Place(bodyGrid, metricGrid, 1);
-
-        var metaLine = Caption("", 12);
-        var status = CreateSpecText(12, FontWeights.SemiBold);
-        status.HorizontalAlignment = HorizontalAlignment.Center;
-
-        var actionHost = new Grid { MinHeight = 30 };
-        actionHost.Children.Add(status);
-        actionHost.Children.Add(select);
-
-        var stack = new StackPanel { Spacing = 4 };
-        stack.Children.Add(bodyGrid);
-        title.Height = 20;
-        stack.Children.Add(title);
-        stack.Children.Add(metaLine);
+        var stack = new StackPanel { Spacing = 6 };
+        stack.Children.Add(coverHost);
+        stack.Children.Add(titleLink);
+        stack.Children.Add(metaText);
+        stack.Children.Add(metricRow);
+        stack.Children.Add(filterHint);
         stack.Children.Add(actionHost);
 
         var frame = new Border
         {
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(8),
+            BorderThickness = new Thickness(1.5),
+            Background = _cardBrush,
+            BorderBrush = _borderHairlineBrush,
             IsTabStop = true,
             UseSystemFocusVisuals = true,
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(2, 4, 2, 4),
-            Background = _transparentBrush,
-            BorderThickness = new Thickness(0),
             Child = stack
         };
 
-        var sepLine = new Border
-        {
-            Width = 1,
-            Background = _borderHairlineBrush,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Margin = new Thickness(0, 2, 0, 4)
-        };
-        var sepTag = new Border
-        {
-            Background = _cardBrush,
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(4, 0, 4, 0),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(6, -18, 0, 0),
-            Child = new TextBlock
-            {
-                Text = UiText.Get("未达标"),
-                FontSize = 11.5,
-                Foreground = _dotPendingBrush,
-                TextWrapping = TextWrapping.NoWrap
-            }
-        };
-        var sepHost = new Grid
-        {
-            Visibility = Visibility.Collapsed,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Margin = new Thickness(-8, 0, 0, 0),
-            IsHitTestVisible = false
-        };
-        Canvas.SetZIndex(sepHost, 2);
-        sepHost.Children.Add(sepLine);
-        sepHost.Children.Add(sepTag);
-        if (!showExcludedSeparator)
-            sepHost.Visibility = Visibility.Collapsed;
-
-        var cell = new CandidateCell
+        var view = new CandidateCardView
         {
             Frame = frame,
-            CoverBorder = coverBorder,
-            Cover = coverSlot,
-            BodyGrid = bodyGrid,
-            MetricGrid = metricGrid,
-            ExcludedSeparator = sepHost,
-            CoverLabel = coverLabel,
-            CoverValue = coverValue,
-            CoverUnit = coverUnit,
-            CoverBarTrack = coverBarTrack,
-            CoverBarFill = coverBarFill,
-            SubsLabel = subsLabel,
-            SubsValue = subsValue,
-            VotesRow = votesRow,
-            VotesLabel = votesLabel,
-            VotesValue = votesValue,
-            VotesUnit = votesUnit,
-            SizeLabel = sizeLabel,
-            SizeValue = sizeValue,
-            SizeUnit = sizeUnit,
-            Title = link,
-            TitleText = title,
-            MetaLine = metaLine,
-            Select = select,
-            Status = status
+            CoverHost = coverHost,
+            Cover = cover,
+            TitleLink = titleLink,
+            TitleText = titleText,
+            MetaText = metaText,
+            MetricRow = metricRow,
+            CoverMetric = coverMetric,
+            SubsMetric = subsMetric,
+            SizeMetric = sizeMetric,
+            FilterHint = filterHint,
+            ActionButton = actionBtn,
+            HardStatus = hardStatus
         };
 
+        coverHost.Tapped += (_, e) =>
+        {
+            e.Handled = true;
+            if (view.BoundItem is { } item && view.DisplayIndex >= 0)
+            {
+                _focusedCandidateIndex = view.DisplayIndex;
+                OpenInspectorForCurrent(item, view.DisplayIndex);
+            }
+        };
         frame.PointerEntered += (_, _) =>
         {
-            cell.IsHovered = true;
-            UpdateCellSurfaceBrush(cell);
+            view.IsHovered = true;
+            _hoveredCandidateIndex = view.DisplayIndex;
+            UpdateCardSurface(view);
         };
         frame.PointerExited += (_, _) =>
         {
-            cell.IsHovered = false;
-            UpdateCellSurfaceBrush(cell);
-        };
-        select.Click += (_, _) =>
-        {
-            if (ctrl.BoundItem is { } item && cell.Presentation is { } pres)
-                HandleCandidateAction(ctrl, item, pres);
+            view.IsHovered = false;
+            if (_hoveredCandidateIndex == view.DisplayIndex) _hoveredCandidateIndex = -1;
+            UpdateCardSurface(view);
         };
         frame.GotFocus += (_, _) =>
         {
-            if (ctrl.BoundItem is { } item && cell.PoolIndex >= 0)
-                RememberActiveCandidate(item, cell.PoolIndex);
+            if (view.DisplayIndex >= 0) _focusedCandidateIndex = view.DisplayIndex;
         };
-
-        ctrl.Cells.Add(cell);
-        return cell;
+        actionBtn.Click += (_, _) =>
+        {
+            if (view.BoundItem is { } item && view.Presentation is { } pres)
+                HandleCardActionClick(item, pres);
+        };
+        return view;
     }
 
-    private void UpdateCellSurfaceBrush(CandidateCell cell)
-    {
-        if (cell.IsSelected)
-        {
-            cell.Frame.Background = _selectedTintBrush;
-            cell.CoverBorder.BorderBrush = _tabAccentLineBrush;
-        }
-        else if (cell.IsHovered)
-        {
-            cell.Frame.Background = _cardHoverBrush;
-            cell.CoverBorder.BorderBrush = _transparentBrush;
-        }
-        else
-        {
-            cell.Frame.Background = _transparentBrush;
-            cell.CoverBorder.BorderBrush = _transparentBrush;
-        }
-    }
-
-    private void ApplyCellMetrics(
-        CandidateCell cell,
+    private void BindCandidateCard(
+        CandidateCardView card,
         BilibiliHarvestItem item,
         CandidatePresentation pres,
         GroupMetricHighlights highlights,
-        int minVisualPercent)
+        int minVisualPercent,
+        bool compact,
+        double cardWidthDip,
+        DecodeTarget decodeTarget,
+        int displayIndex)
     {
         var ranked = pres.Candidate;
         var ws = ranked.Item;
+        card.BoundItem = item;
+        card.Presentation = pres;
+        card.DisplayIndex = displayIndex;
+
+        double previewWidth = Math.Max(140, cardWidthDip - 16);
+        double previewHeight = Math.Min(Math.Round(previewWidth * 0.5625), compact ? 136 : 204);
+        card.CoverHost.Height = previewHeight;
+        card.Cover.Skeleton.Background = _skeletonBrush;
+
+        string url = WorkshopSubscriptions.BuildCardPreviewUrl(ws.PreviewUrl, 512);
+        _coordinator.TryGetCardPreview(ws.Id, out var bytes);
+        if (bytes is null) _coordinator.TryGetCachedPreviewBytes(ws.Id, out bytes);
+        BindImageSlot(
+            card.Cover,
+            isBiliCover: false,
+            identity: ws.Id.ToString(),
+            updatedUnix: ws.UpdatedUnix,
+            url: string.IsNullOrEmpty(url) ? ws.PreviewUrl : url,
+            cachedBytes: bytes,
+            target: decodeTarget,
+            cacheWorkshopId: ws.Id);
+
+        card.TitleText.Text = string.IsNullOrWhiteSpace(ws.Title) ? $"#{ws.Id}" : ws.Title;
+        card.TitleText.FontSize = compact ? 13 : 15;
+        card.TitleText.Foreground = _textPrimaryBrush;
+        BindExternalOpenButton(card.TitleLink, $"https://steamcommunity.com/sharedfiles/filedetails/?id={ws.Id}");
+
+        string typeText = LocalizeWallpaperType(BilibiliCandidateRanker.NormalizeWallpaperType(ws.WallpaperType, ws.Tags));
+        string resText = NormalizeResolution(ws.Resolution);
+        string author = ws.CreatorName ?? _options.Gateway.GetCachedAuthorName(ws.OwnerSteamId) ?? "";
+        string sizeStr = ws.FileSizeBytes > 0 ? FormatFileSize(ws.FileSizeBytes) : "—";
+        string subsStr = FormatCompactCount(ws.Subscriptions, ws.HasSubscriptionCount);
         var origin = item.GetCandidateMatchOrigin(ranked);
+        var coverMetric = BilibiliCandidateDecision.FormatCoverMetric(ranked, minVisualPercent, origin);
+        string coverShort = coverMetric.BarState is CoverBarState.DirectId
+            ? UiText.Get("工坊 ID")
+            : coverMetric.BarState is CoverBarState.Unverified
+                ? UiText.Get("还没比较封面")
+                : $"{UiText.Get("封面")} {coverMetric.ValueNumber}{coverMetric.ValueUnit}";
 
-        // 1. Cover metric (strictly 3 DIP bar: green eligible / amber below threshold / hidden direct ID or unverified)
-        var coverDisplay = BilibiliCandidateDecision.FormatCoverMetric(ranked, minVisualPercent, origin);
-        cell.CoverLabel.Text = coverDisplay.Label;
-        cell.CoverLabel.Foreground = coverDisplay.BarState == CoverBarState.BelowThreshold
-            ? _dotPendingBrush
-            : _textSecondaryBrush;
-        cell.CoverValue.Text = coverDisplay.ValueNumber;
-        cell.CoverUnit.Text = coverDisplay.ValueUnit;
-        cell.CoverUnit.Foreground = _textSecondaryBrush;
-
-        bool bestVis = coverDisplay.BarState == CoverBarState.Eligible && highlights.IsBestVisual(ws.Id);
-        cell.CoverValue.Foreground = coverDisplay.BarState switch
+        if (compact)
         {
-            CoverBarState.BelowThreshold => _dotPendingBrush,
-            CoverBarState.Unverified or CoverBarState.DirectId => _textSecondaryBrush,
-            _ when bestVis => _tabAccentLineBrush,
-            _ => _textPrimaryBrush
-        };
-        cell.CoverValue.FontWeight = coverDisplay.BarState is CoverBarState.Unverified or CoverBarState.DirectId
-            ? FontWeights.Normal
-            : FontWeights.SemiBold;
-
-        cell.CoverBarTrack.Visibility = coverDisplay.ShowProgressBar ? Visibility.Visible : Visibility.Collapsed;
-        if (coverDisplay.ShowProgressBar)
-        {
-            cell.CoverBarFill.Background = coverDisplay.BarState == CoverBarState.Eligible
-                ? _dotExactBrush
-                : _dotPendingBrush;
-            ((ScaleTransform)cell.CoverBarFill.RenderTransform).ScaleX = Math.Clamp(coverDisplay.FillFraction, 0.0, 1.0);
+            card.MetaText.Visibility = Visibility.Visible;
+            card.MetaText.Text = $"{typeText} · {sizeStr}   {coverShort}";
+            card.MetaText.Foreground = _textSecondaryBrush;
+            card.MetricRow.Visibility = Visibility.Collapsed;
+            var vote = FormatVoteSummary(ws.VotesUp, ws.VotesDown, ws.HasVoteCounts);
+            string tip = string.Join(" · ", new[] { author, resText, subsStr, vote.IsRated ? vote.FullText : "" }.Where(s => s.Length > 0 && s != "—"));
+            ToolTipService.SetToolTip(card.Frame, string.IsNullOrWhiteSpace(tip) ? null : tip);
         }
-        ToolTipService.SetToolTip(cell.CoverBarTrack, coverDisplay.Tooltip);
-        ToolTipService.SetToolTip(cell.CoverValue, bestVis
-            ? coverDisplay.Tooltip + "\n" + UiText.Get("本组封面相似度最高")
-            : coverDisplay.Tooltip);
-
-        // 2. Subscriptions (no arrow symbols; accent SemiBold if best!)
-        string subsText = FormatCompactCount(ws.Subscriptions, ws.HasSubscriptionCount);
-        bool bestSubs = subsText != "—" && highlights.IsBestSubscriptions(ws.Id);
-        cell.SubsValue.Text = subsText;
-        cell.SubsValue.Foreground = bestSubs ? _tabAccentLineBrush : (subsText == "—" ? _textSecondaryBrush : _textPrimaryBrush);
-        cell.SubsValue.FontWeight = bestSubs ? FontWeights.SemiBold : FontWeights.Normal;
-        string subsTip = subsText == "—" ? UiText.Get("订阅数未知") : UiText.Format($"订阅数 {ws.Subscriptions:N0}");
-        if (bestSubs) subsTip += "\n" + UiText.Get("本组订阅数最高");
-        ToolTipService.SetToolTip(cell.SubsValue, subsTip);
-
-        // 3. Approval votes (entire row hidden when whole group has no reliable votes!)
-        var voteDisplay = GroupMetricHighlights.FormatMetricVote(
-            ws.VotesUp, ws.VotesDown, ws.HasVoteCounts, highlights.HasAnyVotes);
-        cell.VotesRow.Visibility = voteDisplay.ShowRow ? Visibility.Visible : Visibility.Collapsed;
-        if (voteDisplay.ShowRow)
+        else
         {
-            bool bestVotes = voteDisplay.IsRated && highlights.IsBestApproval(ws.Id);
-            cell.VotesValue.Text = voteDisplay.Number;
-            cell.VotesUnit.Text = voteDisplay.Unit;
-            cell.VotesUnit.Foreground = _textSecondaryBrush;
-            cell.VotesValue.Foreground = bestVotes ? _tabAccentLineBrush : (voteDisplay.IsRated ? _textPrimaryBrush : _textSecondaryBrush);
-            cell.VotesValue.FontWeight = bestVotes ? FontWeights.SemiBold : FontWeights.Normal;
-            string voteTip = bestVotes ? voteDisplay.Tooltip + "\n" + UiText.Get("本组好评率最高") : voteDisplay.Tooltip;
-            ToolTipService.SetToolTip(cell.VotesRow, voteTip);
+            var metaParts = new List<string>(3);
+            if (typeText != "—") metaParts.Add(typeText);
+            if (resText != "—") metaParts.Add(resText);
+            if (!string.IsNullOrWhiteSpace(author)) metaParts.Add(author);
+            card.MetaText.Visibility = Visibility.Visible;
+            card.MetaText.Text = string.Join(" · ", metaParts);
+            card.MetaText.Foreground = _textSecondaryBrush;
+            card.MetricRow.Visibility = Visibility.Visible;
+
+            bool bestVis = coverMetric.BarState == CoverBarState.Eligible && highlights.IsBestVisual(ws.Id);
+            card.CoverMetric.Text = coverShort;
+            card.CoverMetric.Foreground = coverMetric.BarState == CoverBarState.BelowThreshold
+                ? _dotPendingBrush
+                : (bestVis ? _tabAccentLineBrush : _textPrimaryBrush);
+            ToolTipService.SetToolTip(card.CoverMetric, coverMetric.Tooltip);
+
+            bool bestSubs = subsStr != "—" && highlights.IsBestSubscriptions(ws.Id);
+            card.SubsMetric.Text = subsStr == "—" ? "—" : $"{subsStr} {UiText.Get("订阅")}";
+            card.SubsMetric.Foreground = bestSubs ? _tabAccentLineBrush : _textSecondaryBrush;
+
+            bool bestSize = sizeStr != "—" && highlights.IsBestSize(ws.Id);
+            card.SizeMetric.Text = sizeStr;
+            card.SizeMetric.Foreground = bestSize ? _tabAccentLineBrush : _textSecondaryBrush;
+            ToolTipService.SetToolTip(card.Frame, null);
+
+            if (ws.OwnerSteamId != 0 && string.IsNullOrWhiteSpace(ws.CreatorName))
+            {
+                card.CancelAuthor();
+                var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+                card.AuthorCts = cts;
+                _ = ResolveCardAuthorAsync(card, ws, typeText, resText, cts);
+            }
         }
 
-        // 4. Cross-format unified file size (split tabular number + 11.5 secondary unit; NO quality claims!)
-        var (sizeNum, sizeUnit) = GroupMetricHighlights.FormatSizeSplit(ws.FileSizeBytes);
-        bool bestSize = sizeNum != "—" && highlights.IsBestSize(ws.Id);
-        cell.SizeValue.Text = sizeNum;
-        cell.SizeUnit.Text = sizeUnit;
-        cell.SizeUnit.Foreground = _textSecondaryBrush;
-        cell.SizeValue.Foreground = bestSize ? _tabAccentLineBrush : (sizeNum == "—" ? _textSecondaryBrush : _textPrimaryBrush);
-        cell.SizeValue.FontWeight = bestSize ? FontWeights.SemiBold : FontWeights.Normal;
-        ToolTipService.SetToolTip(cell.SizeValue, highlights.GetSizeTooltip(ws.Id, (ulong)Math.Max(0, ws.FileSizeBytes)));
-    }
+        // Honest filter note strictly when excluded (never block manual soft override).
+        bool showHint = !pres.IsEligible && !pres.Decision.IsHardBlocked;
+        card.FilterHint.Visibility = showHint ? Visibility.Visible : Visibility.Collapsed;
+        if (showHint)
+            card.FilterHint.Text = LocalizeFilterReason(pres.Decision);
 
-    private void ApplyCellActionState(CandidateCell cell, BilibiliHarvestItem item, CandidatePresentation pres)
-    {
-        var ws = pres.Candidate.Item;
-        var decision = pres.Decision;
         bool selected = IsCandidateSelected(item, ws.Id);
-        cell.IsSelected = selected;
-        UpdateCellSurfaceBrush(cell);
+        card.IsSelected = selected;
+        card.IsPulsing = _pulseWorkshopId == ws.Id;
+        UpdateCardSurface(card);
 
-        var button = cell.Select;
-        var status = cell.Status;
-        bool busy = _isScanning || _isExecuting;
-
-        if (decision.IsHardBlocked)
+        if (pres.Decision.IsHardBlocked)
         {
-            button.Visibility = Visibility.Collapsed;
-            status.Visibility = Visibility.Visible;
-            status.Text = decision.PrimaryReasonText;
-            bool isOwnedOrSub = decision.HardReasons.Any(r =>
-                r is CandidateExclusionReasonKind.AlreadyOwned or CandidateExclusionReasonKind.AlreadySubscribed);
-            status.Foreground = isOwnedOrSub ? _dotExactBrush : _dotConflictBrush;
-            ToolTipService.SetToolTip(status, decision.PrimaryReasonText);
-            return;
-        }
-
-        status.Visibility = Visibility.Collapsed;
-        button.Visibility = Visibility.Visible;
-        button.IsEnabled = !busy;
-
-        var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
-        var defaultStyle = (Style)Application.Current.Resources["DefaultButtonStyle"];
-
-        if (selected)
-        {
-            button.Content = UiText.Get("✓ 已选");
-            button.Style = accentStyle;
-            ToolTipService.SetToolTip(button, null);
-        }
-        else if (decision.CanOverrideSoft)
-        {
-            button.Content = UiText.Get("仍选此项");
-            button.Style = defaultStyle;
-            ToolTipService.SetToolTip(button, decision.PrimaryReasonText);
+            card.ActionButton.Visibility = Visibility.Collapsed;
+            card.HardStatus.Visibility = Visibility.Visible;
+            card.HardStatus.Text = pres.Decision.HardReasons.Any(r =>
+                r is CandidateExclusionReasonKind.AlreadyOwned or CandidateExclusionReasonKind.AlreadySubscribed)
+                ? UiText.Get("已在库中")
+                : pres.Decision.PrimaryReasonText;
+            card.HardStatus.Foreground = pres.Decision.HardReasons.Any(r =>
+                r is CandidateExclusionReasonKind.AlreadyOwned or CandidateExclusionReasonKind.AlreadySubscribed)
+                ? _dotExactBrush
+                : _dotConflictBrush;
         }
         else
         {
-            button.Content = UiText.Get("选择");
-            button.Style = defaultStyle;
-            ToolTipService.SetToolTip(button, null);
+            card.HardStatus.Visibility = Visibility.Collapsed;
+            card.ActionButton.Visibility = Visibility.Visible;
+            card.ActionButton.IsEnabled = !_isScanning && !_isExecuting;
+            card.ActionButton.Height = compact ? 30 : 34;
+            var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+            var defaultStyle = (Style)Application.Current.Resources["DefaultButtonStyle"];
+            if (selected)
+            {
+                card.ActionButton.Content = UiText.Get("✓ 已选");
+                card.ActionButton.Style = accentStyle;
+            }
+            else if (pres.Decision.CanOverrideSoft)
+            {
+                card.ActionButton.Content = UiText.Get("仍然选择");
+                card.ActionButton.Style = defaultStyle;
+            }
+            else
+            {
+                card.ActionButton.Content = UiText.Get("选择");
+                card.ActionButton.Style = defaultStyle;
+            }
+            AutomationProperties.SetName(card.ActionButton, $"{card.TitleText.Text}, {sizeStr}, {card.ActionButton.Content}");
         }
-
-        AutomationProperties.SetName(button, $"{pres.DisplayRank + 1}. {ws.Title}, {Specs(ws)}, {cell.SizeValue.Text}{cell.SizeUnit.Text}, {button.Content}");
     }
 
-    private void HandleCandidateAction(RowController ctrl, BilibiliHarvestItem item, CandidatePresentation pres)
+    private async Task ResolveCardAuthorAsync(
+        CandidateCardView card,
+        WorkshopRemoteItem ws,
+        string typeText,
+        string resText,
+        CancellationTokenSource cts)
     {
-        if (_isClosed || _isScanning || _isExecuting) return;
-        var ws = pres.Candidate.Item;
-        if (pres.Decision.IsHardBlocked) return;
-
-        bool alreadySelected = IsCandidateSelected(item, ws.Id);
-        if (alreadySelected)
+        using var _ = cts;
+        try
         {
-            PushSingleUndo(BilibiliHarvestCoordinator.CaptureSingleItemSnapshot(item));
-            if (!_coordinator.TryToggleCandidate(item, ws.Id)) return;
+            string? author = await _authors.ResolveAsync(ws, cts.Token);
+            if (_isClosed || cts.Token.IsCancellationRequested || string.IsNullOrWhiteSpace(author)) return;
+            if (!ReferenceEquals(card.Presentation?.Candidate.Item, ws)) return;
+            var parts = new List<string>(3);
+            if (typeText != "—") parts.Add(typeText);
+            if (resText != "—") parts.Add(resText);
+            parts.Add(author);
+            card.MetaText.Text = string.Join(" · ", parts);
         }
-        else if (pres.Decision.CanOverrideSoft)
+        catch (OperationCanceledException) { }
+        catch (Exception) { }
+        finally
         {
-            // Opus #437 #5: Direct soft override with NO modal popup, immediately undoable via inline link or Ctrl+Z!
-            if (!_coordinator.TrySelectCandidateWithSoftOverride(item, ws.Id, pres.Decision.SoftReasons, out var undoItem))
-                return;
-            if (undoItem is not null)
-                PushSingleUndo(undoItem);
+            if (ReferenceEquals(card.AuthorCts, cts)) card.AuthorCts = null;
+        }
+    }
+
+    private static string LocalizeFilterReason(CandidateDecision decision)
+    {
+        if (decision.SoftReasons.Contains(CandidateExclusionReasonKind.BelowMinVisual))
+            return UiText.Get("相似度低于筛选值");
+        return string.IsNullOrWhiteSpace(decision.PrimaryReasonText)
+            ? UiText.Get("不符合筛选条件")
+            : decision.PrimaryReasonText;
+    }
+
+    private void UpdateCardSurface(CandidateCardView card)
+    {
+        if (card.IsSelected || card.IsPulsing)
+        {
+            card.Frame.Background = _selectedTintBrush;
+            card.Frame.BorderBrush = _tabAccentLineBrush;
+            card.Frame.BorderThickness = new Thickness(card.IsPulsing ? 2.5 : 1.5);
+        }
+        else if (card.IsHovered)
+        {
+            card.Frame.Background = _cardHoverBrush;
+            card.Frame.BorderBrush = _borderHairlineBrush;
+            card.Frame.BorderThickness = new Thickness(1);
         }
         else
         {
-            PushSingleUndo(BilibiliHarvestCoordinator.CaptureSingleItemSnapshot(item));
-            if (!_coordinator.TryToggleCandidate(item, ws.Id)) return;
+            card.Frame.Background = _cardBrush;
+            card.Frame.BorderBrush = _borderHairlineBrush;
+            card.Frame.BorderThickness = new Thickness(1);
         }
+    }
 
-        RememberActiveCandidate(item, pres.PoolIndex);
+    private void ApplyCardPulseVisual(CandidateCardView card, bool pulsing)
+    {
+        card.IsPulsing = pulsing;
+        UpdateCardSurface(card);
+    }
+
+    private void HandleCardActionClick(BilibiliHarvestItem item, CandidatePresentation pres)
+    {
+        if (_isClosed || _isScanning || _isExecuting || pres.Decision.IsHardBlocked) return;
+        ulong wsId = pres.WorkshopId;
+        bool alreadySelected = IsCandidateSelected(item, wsId);
+
+        WorkbenchMutationResult res = alreadySelected
+            ? _coordinator.DeselectCandidate(item.Key, wsId)
+            : _coordinator.SelectCandidate(
+                item.Key,
+                wsId,
+                pres.Decision.CanOverrideSoft ? WorkbenchSelectionMode.SoftOverride : WorkbenchSelectionMode.Normal);
+
+        if (!res.Succeeded) return;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
-        UpdateSelection(ctrl, item);
-        UpdateFooterSummary();
-        PersistCheckpointNowIfIdle();
-    }
-
-    private static string FormatCompactMeta(WorkshopRemoteItem ws, string author)
-    {
-        string type = LocalizeWallpaperType(BilibiliCandidateRanker.NormalizeWallpaperType(ws.WallpaperType, ws.Tags));
-        string res = NormalizeResolution(ws.Resolution);
-        string rating = FormatContentRating(ws.Rating);
-        var parts = new List<string>(4);
-        if (type != "—") parts.Add(type);
-        if (res != "—") parts.Add(res);
-        parts.Add(rating);
-        if (!string.IsNullOrWhiteSpace(author) && author != "—")
-            parts.Add(author.Trim());
-        return string.Join(" · ", parts);
+        AfterItemMutated(item);
     }
 }

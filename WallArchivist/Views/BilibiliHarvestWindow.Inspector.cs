@@ -1,246 +1,430 @@
+using Microsoft.UI.Input;
 using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using WallArchivist.Services;
 using Windows.System;
+using Windows.UI.Core;
+using static WallArchivist.Services.BilibiliCompareViewModel;
 
 namespace WallArchivist.Views;
 
 public sealed partial class BilibiliHarvestWindow
 {
-    private async Task InspectRowAsync(RowController ctrl, int position = -1)
+    private bool _isInspectorOpen;
+    private BilibiliHarvestItem? _inspectorItem;
+    private CompilationEntry? _inspectorCompilationEntry;
+    private RankedCandidateResult[] _inspectorCandidates = [];
+    private int _inspectorActiveIdx;
+    private int _inspectorSelectedRefIdx = -1;
+    private CancellationTokenSource? _inspectorCts;
+    private double _inspectorZoom = 1.0;
+
+    private TextBlock _inspHeaderText = null!;
+    private Button _inspFitBtn = null!;
+    private Button _inspCloseBtn = null!;
+    private Grid _inspPanes = null!;
+    private ScrollViewer _inspSrcScroll = null!;
+    private ScrollViewer _inspRefScroll = null!;
+    private ScrollViewer _inspCurScroll = null!;
+    private ImageSlot _inspSrcSlot = null!;
+    private ImageSlot _inspRefSlot = null!;
+    private ImageSlot _inspCurSlot = null!;
+    private TextBlock _inspSrcCaption = null!;
+    private TextBlock _inspRefCaption = null!;
+    private TextBlock _inspCurCaption = null!;
+    private Button _inspPickBtn = null!;
+    private StackPanel _inspStrip = null!;
+    private readonly List<ImageSlot> _inspThumbSlots = [];
+    private StackPanel _inspRefPane = null!;
+
+    private void InitializeInspector()
     {
-        if (ctrl.BoundItem is not { } item || _isDialogOpen || _isClosed) return;
-        int index = position >= 0 && position < ctrl.Cells.Count ? ctrl.Cells[position].PoolIndex : GetActiveCandidateIndex(item);
-        try
-        {
-            var plan = ctrl.Page?.Plan ?? BuildPlanForItem(item);
-            await ShowComparisonInspectorAsync(item, plan, index);
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            if (!_isClosed) _options.ShowToast(UiText.Get("封面放大对比"), error.Message);
-        }
-    }
+        var root = new Grid { RowSpacing = 12 };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-    private async Task ShowComparisonInspectorAsync(BilibiliHarvestItem item, BilibiliComparisonPlan plan, int indexInPool)
-    {
-        var pool = item.Candidates;
-        var items = plan.Items;
-        int count = items.Length;
-        int active = count == 0 ? -1 : Math.Max(0, plan.FindDisplayRankByPoolIndex(indexInPool));
-        int pinned = -1;
-        double width = Math.Clamp(Root.ActualWidth - 128, 520, 1450);
-        double height = Math.Min(width * 0.285, Math.Max(170, Root.ActualHeight - 390));
-        var body = new StackPanel { Width = width, Spacing = 10 };
-        var toolbar = Columns(12, 0, -1);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        var pin = ActionButton(UiText.Get("固定对照"));
-        Place(toolbar, buttons, 0);
-        Place(toolbar, pin, 1);
-        if (count > 1) body.Children.Add(toolbar);
+        var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _inspHeaderText = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
+        _inspFitBtn = new Button { Content = UiText.Get("恢复原图比例"), Height = 30, CornerRadius = new CornerRadius(6) };
+        _inspFitBtn.Click += (_, _) => SetInspectorZoom(1.0);
+        _inspCloseBtn = new Button { Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }, Width = 30, Height = 30, Padding = new Thickness(0), CornerRadius = new CornerRadius(6) };
+        _inspCloseBtn.Click += (_, _) => CloseInspector();
+        Grid.SetColumn(_inspFitBtn, 1);
+        Grid.SetColumn(_inspCloseBtn, 2);
+        header.Children.Add(_inspHeaderText);
+        header.Children.Add(_inspFitBtn);
+        header.Children.Add(_inspCloseBtn);
+        Grid.SetRow(header, 0);
+        root.Children.Add(header);
 
-        var panes = Columns(10, 0, -1, 0);
-        body.Children.Add(panes);
-        var dialog = new ContentDialog
-        {
-            Title = UiText.Get("封面放大对比"),
-            Content = body,
-            MaxWidth = width + 72,
-            RequestedTheme = Root.ActualTheme,
-            CloseButtonText = UiText.Get("关闭")
-        };
-        dialog.Resources["ContentDialogMaxWidth"] = width + 72;
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
-        var slots = new List<ImageSlot>();
+        _inspPanes = new Grid { ColumnSpacing = 14 };
+        _inspPanes.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _inspPanes.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
+        _inspPanes.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        (StackPanel Panel, ImageSlot Image, TextBlock Title, TextBlock Detail) Pane(int column, string label)
+        (StackPanel Pane, ScrollViewer Scroll, ImageSlot Slot, TextBlock Caption) MakePane(string label, int col)
         {
-            var panel = new StackPanel { Spacing = 4 };
-            var (frame, slot) = CreateCoverPairSlot(label, double.NaN, height, () => { });
-            slot.Image.Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform;
-            slots.Add(slot);
-            var zoom = new ScrollViewer
+            var slot = CreateImageSlot(cornerRadius: 8);
+            slot.Image.Stretch = Stretch.Uniform;
+            var scroll = new ScrollViewer
             {
-                Height = height,
-                Content = frame,
+                Content = slot.Frame,
                 ZoomMode = ZoomMode.Enabled,
-                MinZoomFactor = 1,
-                MaxZoomFactor = 4,
-                HorizontalScrollMode = ScrollMode.Enabled,
-                VerticalScrollMode = ScrollMode.Enabled,
+                MinZoomFactor = 1f,
+                MaxZoomFactor = 4f,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Hidden
             };
-            zoom.SizeChanged += (_, e) =>
-            {
-                double targetWidth = e.NewSize.Width;
-                if (targetWidth <= 0 || (!double.IsNaN(frame.Width) && Math.Abs(frame.Width - targetWidth) < 2.0))
-                    return;
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (_isClosed || lifetime.IsCancellationRequested) return;
-                    if (double.IsNaN(frame.Width) || Math.Abs(frame.Width - targetWidth) >= 2.0)
-                        frame.Width = targetWidth;
-                });
-            };
-            frame.DoubleTapped += (_, e) =>
-            {
-                var point = e.GetPosition(frame);
-                if (zoom.ZoomFactor > 1) zoom.ChangeView(0, 0, 1);
-                else zoom.ChangeView(Math.Max(0, 2 * point.X - zoom.ActualWidth / 2),
-                    Math.Max(0, 2 * point.Y - height / 2), 2);
-                e.Handled = true;
-            };
-            ToolTipService.SetToolTip(frame, UiText.Get("双击放大或还原"));
-            panel.Children.Add(zoom);
-            var title = CreateSpecText(14, FontWeights.SemiBold);
-            var detail = Caption();
-            panel.Children.Add(title);
-            panel.Children.Add(detail);
-            Place(panes, panel, column);
-            return (panel, slot, title, detail);
+            scroll.PointerWheelChanged += OnInspectorWheel;
+            var cap = new TextBlock { FontSize = 12.5, Foreground = _textSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis };
+            var head = new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = _textSecondaryBrush };
+            var pane = new StackPanel { Spacing = 6 };
+            pane.Children.Add(head);
+            pane.Children.Add(new Border { Child = scroll, CornerRadius = new CornerRadius(8), Background = _cardBrush });
+            pane.Children.Add(cap);
+            Grid.SetColumn(pane, col);
+            _inspPanes.Children.Add(pane);
+            return (pane, scroll, slot, cap);
         }
 
-        var source = Pane(0, UiText.Get("B站"));
-        var reference = Pane(1, UiText.Get("已固定"));
-        var current = Pane(2, UiText.Get("当前候选"));
-        source.Title.Text = item.Video.Title;
-        source.Detail.Text = item.Video.OwnerName;
-        ToolTipService.SetToolTip(source.Title, source.Title.Text);
-        _coordinator.TryGetDisplayCoverBytes(item.Video.CoverUrl, 1280, out var thumb);
-        AttachImageToSlot(source.Image, item.Key, thumb, item.Video.CoverUrl, true,
-            new DecodeTarget(1280, 1280, PreviewPurpose.InspectorTwoPane), lifetime.Token);
+        (_, _inspSrcScroll, _inspSrcSlot, _inspSrcCaption) = MakePane(UiText.Get("B站原封面"), 0);
+        (_inspRefPane, _inspRefScroll, _inspRefSlot, _inspRefCaption) = MakePane(UiText.Get("当前选择"), 1);
+        (_, _inspCurScroll, _inspCurSlot, _inspCurCaption) = MakePane(UiText.Get("对比封面"), 2);
+        Grid.SetRow(_inspPanes, 1);
+        root.Children.Add(_inspPanes);
 
-        void ShowCandidate((StackPanel Panel, ImageSlot Image, TextBlock Title, TextBlock Detail) pane, int index)
+        var actionRow = new Grid { ColumnSpacing = 12 };
+        actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actionRow.Children.Add(new TextBlock
         {
-            pane.Panel.Visibility = index < 0 ? Visibility.Collapsed : Visibility.Visible;
-            if (index < 0)
-            {
-                pane.Image.CancelAndClear();
-                return;
-            }
-            var pres = items[index];
-            var candidate = pres.Candidate;
-            var ws = candidate.Item;
-            string tag = pres.IsEligible ? "" : " · " + pres.PrimaryExclusionText;
-            pane.Title.Text = $"{index + 1}   {ws.Title}";
-            pane.Detail.Text = $"{Specs(ws)}   ·   {BilibiliCompareViewModel.FormatFileSize(ws.FileSizeBytes)}   ·   {MatchLabel(candidate)}{tag}";
-            ToolTipService.SetToolTip(pane.Title, pane.Title.Text);
-            string updated = ws.UpdatedUnix > 0
-                ? DateTimeOffset.FromUnixTimeSeconds(ws.UpdatedUnix).ToLocalTime().ToString("yyyy-MM-dd") : "—";
-            string votes = BilibiliCompareViewModel.FormatVoteSummary(ws.VotesUp, ws.VotesDown, ws.HasVoteCounts).FullText;
-            string traits = string.Join(" · ", TraitLabels(ws));
-            ToolTipService.SetToolTip(pane.Detail, $"{pane.Detail.Text}\n{votes}   ·   {updated}\n{traits}".TrimEnd());
+            Text = UiText.Get("按空格返回"),
+            FontSize = 12,
+            Foreground = _textSecondaryBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        _inspPickBtn = new Button
+        {
+            Content = UiText.Get("选择"),
+            Height = 34,
+            Padding = new Thickness(18, 0, 18, 0),
+            CornerRadius = new CornerRadius(6),
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        _inspPickBtn.Click += (_, _) => SelectInspectorActiveCandidate();
+        Grid.SetColumn(_inspPickBtn, 1);
+        actionRow.Children.Add(_inspPickBtn);
+        Grid.SetRow(actionRow, 2);
+        root.Children.Add(actionRow);
+
+        _inspStrip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
+        var stripScroll = new ScrollViewer
+        {
+            Content = _inspStrip,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        Grid.SetRow(stripScroll, 3);
+        root.Children.Add(stripScroll);
+
+        InspectorOverlay.Child = root;
+        InspectorOverlay.RenderTransform = new ScaleTransform { ScaleX = 1, ScaleY = 1 };
+        InspectorOverlay.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+    }
+
+    private void OpenInspectorForCurrent(BilibiliHarvestItem item, int explicitIndex = -1)
+    {
+        if (_isClosed || item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper) return;
+        var plan = _currentWorkspacePlan ?? BilibiliComparisonPlan.Build(item, _coordinator.EvaluateItem(item));
+        _inspectorItem = item;
+        _inspectorCompilationEntry = null;
+        _inspectorCandidates = plan.Items.Select(p => p.Candidate).ToArray();
+        _inspectorActiveIdx = explicitIndex >= 0 && explicitIndex < _inspectorCandidates.Length
+            ? explicitIndex
+            : Math.Max(0, ResolveInspectorCandidateIndex(item));
+        _inspectorSelectedRefIdx = item.SelectedWorkshopIds.Count > 0
+            ? Array.FindIndex(_inspectorCandidates, c => c.Item.Id == item.SelectedWorkshopIds[0])
+            : -1;
+        ShowInspectorOverlay();
+    }
+
+    private void OpenInspectorForCompilationEntry(BilibiliHarvestItem item, CompilationEntry entry, RankedCandidateResult initial)
+    {
+        if (_isClosed) return;
+        _inspectorItem = item;
+        _inspectorCompilationEntry = entry;
+        _inspectorCandidates = entry.Candidates.ToArray();
+        _inspectorActiveIdx = Math.Max(0, Array.FindIndex(_inspectorCandidates, c => c.Item.Id == initial.Item.Id));
+        _inspectorSelectedRefIdx = entry.SelectedWorkshopId is { } sid
+            ? Array.FindIndex(_inspectorCandidates, c => c.Item.Id == sid)
+            : -1;
+        ShowInspectorOverlay();
+    }
+
+    private void ShowInspectorOverlay()
+    {
+        if (_inspectorItem is null) return;
+        _inspectorCts?.Cancel();
+        _inspectorCts?.Dispose();
+        _inspectorCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+
+        _isInspectorOpen = true;
+        InspectorOverlay.Visibility = Visibility.Visible;
+        UpdateInspectorLayout();
+        RenderInspectorContent();
+        BuildInspectorStrip();
+
+        if (ThemeService.Active.Animations)
+        {
+            var sb = new Storyboard();
+            var fade = new DoubleAnimation { From = 0.0, To = 1.0, Duration = TimeSpan.FromMilliseconds(120) };
+            Storyboard.SetTarget(fade, InspectorOverlay);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            sb.Children.Add(fade);
+            var sx = new DoubleAnimation { From = 0.985, To = 1.0, Duration = TimeSpan.FromMilliseconds(120) };
+            Storyboard.SetTarget(sx, (ScaleTransform)InspectorOverlay.RenderTransform);
+            Storyboard.SetTargetProperty(sx, "ScaleX");
+            var sy = new DoubleAnimation { From = 0.985, To = 1.0, Duration = TimeSpan.FromMilliseconds(120) };
+            Storyboard.SetTarget(sy, (ScaleTransform)InspectorOverlay.RenderTransform);
+            Storyboard.SetTargetProperty(sy, "ScaleY");
+            sb.Children.Add(sx);
+            sb.Children.Add(sy);
+            sb.Begin();
+        }
+        else
+        {
+            InspectorOverlay.Opacity = 1.0;
+        }
+        _inspCloseBtn.Focus(FocusState.Programmatic);
+    }
+
+    private void CloseInspector()
+    {
+        if (!_isInspectorOpen) return;
+        _isInspectorOpen = false;
+        InspectorOverlay.Visibility = Visibility.Collapsed;
+        _inspectorCts?.Cancel();
+        _inspectorCts?.Dispose();
+        _inspectorCts = null;
+        _inspSrcSlot.ClearAll();
+        _inspRefSlot.ClearAll();
+        _inspCurSlot.ClearAll();
+        foreach (var t in _inspThumbSlots) t.ClearAll();
+        _inspThumbSlots.Clear();
+        _inspStrip.Children.Clear();
+    }
+
+    private void UpdateInspectorLayout()
+    {
+        double h = Math.Max(180, WorkspaceBorder.ActualHeight - 200);
+        if (h < 180) h = 400;
+        bool threePane = _inspRefPane.Visibility == Visibility.Visible;
+        double totalW = Math.Max(360, WorkspaceBorder.ActualWidth - 36);
+        int panes = threePane ? 3 : 2;
+        double paneW = Math.Max(160, Math.Floor((totalW - (panes - 1) * 14) / panes));
+
+        _inspSrcScroll.Height = h;
+        _inspRefScroll.Height = h;
+        _inspCurScroll.Height = h;
+        _inspSrcSlot.Frame.Width = paneW;
+        _inspSrcSlot.Frame.Height = h;
+        _inspRefSlot.Frame.Width = paneW;
+        _inspRefSlot.Frame.Height = h;
+        _inspCurSlot.Frame.Width = paneW;
+        _inspCurSlot.Frame.Height = h;
+    }
+
+    private void RenderInspectorContent()
+    {
+        if (_inspectorItem is not { } item || _inspectorCts is not { } cts) return;
+        bool threePane = _inspectorSelectedRefIdx >= 0
+            && _inspectorSelectedRefIdx != _inspectorActiveIdx
+            && _currentMetrics.WorkspaceWidth >= 1000;
+        _inspPanes.ColumnDefinitions[1].Width = threePane ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        _inspRefPane.Visibility = threePane ? Visibility.Visible : Visibility.Collapsed;
+        UpdateInspectorLayout();
+
+        _inspHeaderText.Text = _inspectorCompilationEntry is { } ce
+            ? $"{UiText.Get("对比封面")} · {ce.RawTitle}"
+            : $"{UiText.Get("对比封面")} · {item.Video.Title}";
+
+        var target = BilibiliComparisonLayout.ResolveInspectorDecodeTarget(isThreePane: threePane);
+        _coordinator.TryGetDisplayCoverBytes(item.Video.CoverUrl, target.PixelWidth, out var srcBytes);
+        BindImageSlot(_inspSrcSlot, true, item.Video.CoverUrl ?? item.Key, 0, item.Video.CoverUrl, srcBytes, target, externalCt: cts.Token);
+        _inspSrcCaption.Text = $"{item.Video.OwnerName} · {item.Video.SourceName}";
+
+        if (threePane && _inspectorSelectedRefIdx >= 0 && _inspectorSelectedRefIdx < _inspectorCandidates.Length)
+        {
+            var refCand = _inspectorCandidates[_inspectorSelectedRefIdx];
+            var rws = refCand.Item;
+            _coordinator.TryGetCachedPreviewBytes(rws.Id, out var refBytes);
+            BindImageSlot(_inspRefSlot, false, rws.Id.ToString(), rws.UpdatedUnix, rws.PreviewUrl, refBytes, target, externalCt: cts.Token);
+            _inspRefCaption.Text = $"{rws.Title} · {FormatFileSize(rws.FileSizeBytes)}";
+        }
+        else
+        {
+            _inspRefSlot.ClearAll();
+        }
+
+        if (_inspectorCandidates.Length > 0 && _inspectorActiveIdx >= 0 && _inspectorActiveIdx < _inspectorCandidates.Length)
+        {
+            var cur = _inspectorCandidates[_inspectorActiveIdx];
+            var ws = cur.Item;
+            _coordinator.TryGetCachedPreviewBytes(ws.Id, out var curBytes);
+            BindImageSlot(_inspCurSlot, false, ws.Id.ToString(), ws.UpdatedUnix, ws.PreviewUrl, curBytes, target, externalCt: cts.Token);
+            string type = LocalizeWallpaperType(BilibiliCandidateRanker.NormalizeWallpaperType(ws.WallpaperType, ws.Tags));
+            string res = NormalizeResolution(ws.Resolution);
+            string sz = ws.FileSizeBytes > 0 ? FormatFileSize(ws.FileSizeBytes) : "—";
+            string vis = cur.VisualScore is { } vs ? $" · {UiText.Get("封面相似度")} {Math.Round(vs * 100)}%" : "";
+            _inspCurCaption.Text = $"{ws.Title} · {type} · {res} · {sz}{vis}";
+
+            bool alreadySelected = _inspectorCompilationEntry is { } cEnt
+                ? cEnt.SelectedWorkshopId == ws.Id
+                : IsCandidateSelected(item, ws.Id);
+            _inspPickBtn.Content = alreadySelected ? UiText.Get("✓ 已选") : UiText.Get("选择");
+            _inspPickBtn.IsEnabled = !cur.HasTitleConflict && !_isScanning && !_isExecuting;
+        }
+        else
+        {
+            _inspCurSlot.ClearAll();
+            _inspCurCaption.Text = UiText.Get("没找到对应的工坊作品");
+            _inspPickBtn.IsEnabled = false;
+        }
+
+        SetInspectorZoom(1.0);
+    }
+
+    private void BuildInspectorStrip()
+    {
+        foreach (var t in _inspThumbSlots) t.ClearAll();
+        _inspThumbSlots.Clear();
+        _inspStrip.Children.Clear();
+        if (_inspectorCandidates.Length <= 1 || _inspectorCts is not { } cts) return;
+
+        var thumbTarget = new DecodeTarget(128, 80, PreviewPurpose.WorkshopList);
+        for (int i = 0; i < _inspectorCandidates.Length; i++)
+        {
+            int idx = i;
+            var ws = _inspectorCandidates[i].Item;
+            var slot = CreateImageSlot(cornerRadius: 6);
+            slot.Frame.Width = 76;
+            slot.Frame.Height = 48;
+            slot.Image.Stretch = Stretch.UniformToFill;
             _coordinator.TryGetCachedPreviewBytes(ws.Id, out var bytes);
-            var target = BilibiliComparisonLayout.ResolveInspectorDecodeTarget(isThreePane: pinned >= 0);
-            AttachImageToSlot(pane.Image, $"hd:{ws.Id}", bytes, ws.PreviewUrl, false, target, lifetime.Token);
-        }
+            string url = WorkshopSubscriptions.BuildCardPreviewUrl(ws.PreviewUrl, 256);
+            BindImageSlot(slot, false, ws.Id.ToString(), ws.UpdatedUnix, string.IsNullOrEmpty(url) ? ws.PreviewUrl : url, bytes, thumbTarget, externalCt: cts.Token);
+            _inspThumbSlots.Add(slot);
 
-        int firstButton = -1;
-        void Switch(int next)
-        {
-            if (next == pinned && pinned >= 0) pinned = active;
-            active = next;
-            panes.ColumnDefinitions[1].Width = pinned < 0 ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-            if (count == 0) Grid.SetColumnSpan(source.Panel, 3);
-            ShowCandidate(reference, pinned);
-            ShowCandidate(current, active);
-            pin.Content = pinned < 0 ? UiText.Get("固定对照") : UiText.Get("取消固定");
-            if (active < 0) return;
-
-            int start = Math.Clamp(active - 4, 0, Math.Max(0, count - 10));
-            if (firstButton != start)
+            var border = new Border
             {
-                firstButton = start;
-                buttons.Children.Clear();
-                for (int i = start; i < Math.Min(start + 10, count); i++)
-                {
-                    int index = i;
-                    var button = ActionButton((i + 1).ToString());
-                    button.MinWidth = 36;
-                    ToolTipService.SetToolTip(button, items[i].Candidate.Item.Title);
-                    button.Click += (_, _) => Switch(index);
-                    buttons.Children.Add(button);
-                }
-            }
-            for (int i = 0; i < buttons.Children.Count; i++)
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(idx == _inspectorActiveIdx ? 2 : 1),
+                BorderBrush = idx == _inspectorActiveIdx ? _tabAccentLineBrush : _borderHairlineBrush,
+                Child = slot.Frame
+            };
+            border.Tapped += (_, e) =>
             {
-                ((Button)buttons.Children[i]).Style = (Style)Application.Current.Resources[
-                    i + start == active ? "AccentButtonStyle" : "DefaultButtonStyle"];
-            }
-
-            var pres = items[active];
-            var decision = pres.Decision;
-            dialog.PrimaryButtonText = decision.CanOverrideSoft
-                ? UiText.Get("仍选此项并关闭")
-                : UiText.Get("选择并关闭");
-            dialog.IsPrimaryButtonEnabled = !decision.IsHardBlocked
-                && BilibiliCompareViewModel.ResolveCardTemplate(item) is BilibiliCardTemplateKind.Comparison or BilibiliCardTemplateKind.Compilation;
-        }
-
-        pin.Click += (_, _) =>
-        {
-            if (pinned < 0)
-            {
-                pinned = active;
-                Switch((active + 1) % count);
-            }
-            else
-            {
-                pinned = -1;
-                Switch(active);
-            }
-        };
-        dialog.PreviewKeyDown += (_, e) =>
-        {
-            int digit = e.Key == VirtualKey.Number0 ? 9 : (int)e.Key - (int)VirtualKey.Number1;
-            if (digit >= 0 && digit < Math.Min(count, 10)) Switch(digit);
-            else if (count > 1 && e.Key is VirtualKey.Left or VirtualKey.Right)
-                Switch((active + count + (e.Key == VirtualKey.Left ? -1 : 1)) % count);
-            else return;
-            e.Handled = true;
-        };
-
-        try
-        {
-            Switch(active);
-            if (await TryShowDialogAsync(dialog) == ContentDialogResult.Primary && active >= 0
-                && ReferenceEquals(item.Candidates, pool))
-            {
-                var chosen = items[active];
-                if (!chosen.Decision.IsHardBlocked && !item.SelectedWorkshopIds.Contains(chosen.WorkshopId))
-                {
-                    if (chosen.Decision.CanOverrideSoft)
-                    {
-                        if (_coordinator.TrySelectCandidateWithSoftOverride(item, chosen.WorkshopId, chosen.Decision.SoftReasons, out var undoItem)
-                            && undoItem is not null)
-                        {
-                            PushSingleUndo(undoItem);
-                        }
-                    }
-                    else
-                    {
-                        PushSingleUndo(BilibiliHarvestCoordinator.CaptureSingleItemSnapshot(item));
-                        _coordinator.TryToggleCandidate(item, chosen.WorkshopId);
-                    }
-                    RememberActiveCandidate(item, chosen.PoolIndex);
-                    foreach (var row in _realizedControllers)
-                    {
-                        if (ReferenceEquals(row.BoundItem, item))
-                        {
-                            if (row.Page is not null) MovePageFocus(row, active, focus: false);
-                            UpdateSelection(row, item);
-                        }
-                    }
-                    UpdateFooterSummary();
-                    PersistCheckpointNowIfIdle();
-                }
-            }
-        }
-        finally
-        {
-            lifetime.Cancel();
-            foreach (var slot in slots) slot.CancelAndClear();
+                e.Handled = true;
+                _inspectorActiveIdx = idx;
+                RenderInspectorContent();
+                HighlightInspectorStrip();
+            };
+            _inspStrip.Children.Add(border);
         }
     }
+
+    private void HighlightInspectorStrip()
+    {
+        for (int i = 0; i < _inspStrip.Children.Count; i++)
+        {
+            if (_inspStrip.Children[i] is Border b)
+            {
+                bool active = i == _inspectorActiveIdx;
+                b.BorderThickness = new Thickness(active ? 2 : 1);
+                b.BorderBrush = active ? _tabAccentLineBrush : _borderHairlineBrush;
+            }
+        }
+    }
+
+    private void OnInspectorWheel(object sender, PointerRoutedEventArgs e)
+    {
+        bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(CoreVirtualKeyStates.Down);
+        if (!ctrl) return;
+        e.Handled = true;
+        int delta = e.GetCurrentPoint(InspectorOverlay).Properties.MouseWheelDelta;
+        SetInspectorZoom(Math.Clamp(_inspectorZoom + (delta > 0 ? 0.25 : -0.25), 1.0, 4.0));
+    }
+
+    private void SetInspectorZoom(double factor)
+    {
+        _inspectorZoom = Math.Clamp(factor, 1.0, 4.0);
+        float z = (float)_inspectorZoom;
+        _inspSrcScroll.ChangeView(null, null, z, disableAnimation: true);
+        _inspRefScroll.ChangeView(null, null, z, disableAnimation: true);
+        _inspCurScroll.ChangeView(null, null, z, disableAnimation: true);
+    }
+
+    private void HandleInspectorKeyDown(KeyRoutedEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case VirtualKey.Space:
+            case VirtualKey.Escape:
+                CloseInspector();
+                e.Handled = true;
+                break;
+            case VirtualKey.Left:
+                if (_inspectorCandidates.Length > 1)
+                {
+                    _inspectorActiveIdx = (_inspectorActiveIdx + _inspectorCandidates.Length - 1) % _inspectorCandidates.Length;
+                    RenderInspectorContent();
+                    HighlightInspectorStrip();
+                    e.Handled = true;
+                }
+                break;
+            case VirtualKey.Right:
+                if (_inspectorCandidates.Length > 1)
+                {
+                    _inspectorActiveIdx = (_inspectorActiveIdx + 1) % _inspectorCandidates.Length;
+                    RenderInspectorContent();
+                    HighlightInspectorStrip();
+                    e.Handled = true;
+                }
+                break;
+            case VirtualKey.Number0:
+                SetInspectorZoom(1.0);
+                e.Handled = true;
+                break;
+            case VirtualKey.Enter:
+                SelectInspectorActiveCandidate();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void SelectInspectorActiveCandidate()
+    {
+        if (_inspectorItem is not { } item || _inspectorActiveIdx < 0 || _inspectorActiveIdx >= _inspectorCandidates.Length)
+            return;
+        var ws = _inspectorCandidates[_inspectorActiveIdx].Item;
+        var res = _inspectorCompilationEntry is { } entry
+            ? _coordinator.SelectCompilationVersion(item.Key, entry.EntryId, ws.Id)
+            : _coordinator.SelectCandidate(item.Key, ws.Id, WorkbenchSelectionMode.Normal);
+        if (!res.Succeeded) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        CloseInspector();
+        AfterItemMutated(item);
+    }
+
+    private void DisposeInspector() => CloseInspector();
 }

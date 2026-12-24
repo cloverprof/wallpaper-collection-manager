@@ -1,0 +1,194 @@
+using Microsoft.UI;
+using Microsoft.UI.Xaml.Media;
+using WallArchivist.Services;
+using Windows.UI;
+
+namespace WallArchivist.Views;
+
+public sealed partial class BilibiliHarvestWindow
+{
+    private SystemBackdrop? _backdrop;
+    private SecondaryThemeSignature? _lastThemeSignature;
+    private bool _themeBindingsInitialized;
+    private LinearGradientBrush? _glassRimBrush;
+
+    // Theme-resolved owned brushes mutated in-place (zero allocation / zero tree rebuild on theme switch).
+    private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
+    private readonly SolidColorBrush _panelBrush = new(Color.FromArgb(105, 18, 24, 34));
+    private readonly SolidColorBrush _panelSubtleBrush = new(Color.FromArgb(28, 255, 255, 255));
+    private readonly SolidColorBrush _railBrush = new(Color.FromArgb(88, 18, 24, 34));
+    private readonly SolidColorBrush _workspaceBrush = new(Color.FromArgb(72, 16, 22, 32));
+    private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(84, 22, 29, 41));
+    private readonly SolidColorBrush _cardHoverBrush = new(Color.FromArgb(118, 34, 46, 63));
+    private readonly SolidColorBrush _skeletonBrush = new(Color.FromArgb(52, 255, 255, 255));
+    private readonly SolidColorBrush _selectedTintBrush = new(Color.FromArgb(0x1F, 96, 165, 250));
+    private readonly SolidColorBrush _selectionFrameBgBrush = new(Color.FromArgb(0x28, 96, 165, 250));
+    private readonly SolidColorBrush _drawerBrush = new(Color.FromArgb(228, 20, 26, 36));
+    private readonly SolidColorBrush _inspectorBgBrush = new(Color.FromArgb(236, 14, 19, 28));
+    private readonly SolidColorBrush _textPrimaryBrush = new(Color.FromArgb(255, 245, 247, 251));
+    private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(238, 214, 223, 236));
+    private readonly SolidColorBrush _borderHairlineBrush = new(Color.FromArgb(52, 255, 255, 255));
+    private readonly SolidColorBrush _tabActiveBgBrush = new(Color.FromArgb(36, 255, 255, 255));
+    private readonly SolidColorBrush _tabAccentLineBrush = new(Color.FromArgb(255, 96, 165, 250));
+    private readonly SolidColorBrush _dotExactBrush = new(Color.FromArgb(255, 101, 215, 164));
+    private readonly SolidColorBrush _dotPendingBrush = new(Color.FromArgb(255, 255, 198, 107));
+    private readonly SolidColorBrush _dotConflictBrush = new(Color.FromArgb(255, 255, 137, 137));
+    private readonly SolidColorBrush _segSceneBrush = new(Color.FromArgb(255, 96, 165, 250));
+    private readonly SolidColorBrush _segVideoBrush = new(Color.FromArgb(255, 136, 189, 255));
+    private readonly SolidColorBrush _segWebBrush = new(Color.FromArgb(255, 178, 214, 255));
+    private readonly SolidColorBrush _segOtherBrush = new(Color.FromArgb(255, 148, 163, 184));
+
+    private void OnLiveGlassChanged()
+    {
+        if (_isClosed) return;
+        ApplyThemeResources();
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        if (_isClosed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed) return;
+            ApplyThemeResources();
+        });
+    }
+
+    private void UpdateTitleBarCaptionColors() =>
+        WindowMaterialHelper.ApplyTitleBarColors(this, _textPrimaryBrush.Color);
+
+    private void ApplyThemeResources()
+    {
+        var theme = ThemeService.Active;
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
+        if (_lastThemeSignature == signature)
+            return;
+
+        WindowMaterialHelper.Sync(this, Root, ref _backdrop, OnLiveGlassChanged);
+        signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
+        _lastThemeSignature = signature;
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        bool light = palette.IsLight;
+        bool highContrast = theme.IsHighContrast;
+        var accent = signature.PrimaryColor;
+
+        // Reconfigure image cache budget dynamically when LowMemory flips.
+        ApplyImageCacheBudget(theme.Current.LowMemory);
+
+        WindowMaterialHelper.SetBrushColor(_panelBrush, palette.Panel);
+        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, palette.PanelSubtle);
+        WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, palette.CardHover);
+        WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
+        WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
+        WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
+        WindowMaterialHelper.SetBrushColor(_tabActiveBgBrush, palette.TabActiveBackground);
+        WindowMaterialHelper.SetBrushColor(_tabAccentLineBrush, accent);
+
+        byte railAlpha = highContrast ? (byte)255 : (palette.IsTranslucent ? (byte)(light ? 132 : 96) : (byte)255);
+        byte wsAlpha = highContrast ? (byte)255 : (palette.IsTranslucent ? (byte)(light ? 112 : 78) : (byte)255);
+        WindowMaterialHelper.SetBrushColor(_railBrush, Color.FromArgb(railAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
+        WindowMaterialHelper.SetBrushColor(_workspaceBrush, Color.FromArgb(wsAlpha, palette.Card.R, palette.Card.G, palette.Card.B));
+        WindowMaterialHelper.SetBrushColor(_skeletonBrush, light ? Color.FromArgb(30, 15, 23, 42) : Color.FromArgb(34, 255, 255, 255));
+        WindowMaterialHelper.SetBrushColor(_selectedTintBrush, Color.FromArgb(light ? (byte)0x1E : (byte)0x20, accent.R, accent.G, accent.B));
+        WindowMaterialHelper.SetBrushColor(_selectionFrameBgBrush, Color.FromArgb(highContrast ? (byte)0x42 : (light ? (byte)0x24 : (byte)0x2A), accent.R, accent.G, accent.B));
+
+        byte overlayAlpha = highContrast ? (byte)255 : (palette.IsTranslucent ? (byte)(light ? 236 : 228) : (byte)255);
+        WindowMaterialHelper.SetBrushColor(_drawerBrush, Color.FromArgb(overlayAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
+        WindowMaterialHelper.SetBrushColor(_inspectorBgBrush, Color.FromArgb(highContrast ? (byte)255 : (byte)250, palette.Panel.R, palette.Panel.G, palette.Panel.B));
+
+        WindowMaterialHelper.SetBrushColor(_dotExactBrush, light ? Color.FromArgb(255, 9, 105, 61) : Color.FromArgb(255, 101, 215, 164));
+        WindowMaterialHelper.SetBrushColor(_dotPendingBrush, light ? Color.FromArgb(255, 139, 72, 0) : Color.FromArgb(255, 255, 198, 107));
+        WindowMaterialHelper.SetBrushColor(_dotConflictBrush, light ? Color.FromArgb(255, 170, 31, 31) : Color.FromArgb(255, 255, 137, 137));
+
+        // 3 DIP type-share segments derived from active accent luminance steps.
+        WindowMaterialHelper.SetBrushColor(_segSceneBrush, Color.FromArgb(255, accent.R, accent.G, accent.B));
+        WindowMaterialHelper.SetBrushColor(_segVideoBrush, ShiftColor(accent, light ? 36 : -38));
+        WindowMaterialHelper.SetBrushColor(_segWebBrush, ShiftColor(accent, light ? 78 : -78));
+        WindowMaterialHelper.SetBrushColor(_segOtherBrush, light ? Color.FromArgb(255, 100, 116, 139) : Color.FromArgb(255, 148, 163, 184));
+
+        var chromeBorder = highContrast
+            ? _borderHairlineBrush
+            : WindowMaterialHelper.UpdateGlassRimBrush(ref _glassRimBrush, palette.IsTranslucent, light, _borderHairlineBrush);
+
+        TopPanelCard.BorderBrush = chromeBorder;
+        LeftRailBorder.BorderBrush = chromeBorder;
+        WorkspaceBorder.BorderBrush = chromeBorder;
+        FooterCard.BorderBrush = chromeBorder;
+        SpaceDrawerPanel.BorderBrush = chromeBorder;
+
+        if (!_themeBindingsInitialized)
+        {
+            _themeBindingsInitialized = true;
+            WindowTitleText.Foreground = _textPrimaryBrush;
+            SourceDrawerTitleText.Foreground = _textPrimaryBrush;
+            TopPanelCard.Background = _panelBrush;
+            LeftRailBorder.Background = _railBrush;
+            WorkspaceBorder.Background = _workspaceBrush;
+            FooterCard.Background = _panelBrush;
+            SpaceDrawerPanel.Background = _drawerBrush;
+            InspectorOverlay.Background = _inspectorBgBrush;
+            RestoreStatusText.Foreground = _textSecondaryBrush;
+            ModeSwitchContainer.Background = _panelSubtleBrush;
+            ModeSwitchContainer.BorderBrush = _borderHairlineBrush;
+            QrLoginCard.Background = _panelSubtleBrush;
+            QrLoginCard.BorderBrush = _borderHairlineBrush;
+            AiStep1Card.Background = _panelSubtleBrush;
+            AiStep1Card.BorderBrush = _borderHairlineBrush;
+            AiStep2Card.Background = _panelSubtleBrush;
+            AiStep2Card.BorderBrush = _borderHairlineBrush;
+            AiStep3Card.Background = _panelSubtleBrush;
+            AiStep3Card.BorderBrush = _borderHairlineBrush;
+            SourceSummaryText.Foreground = _textPrimaryBrush;
+            ToggleSourceChevron.Foreground = _textSecondaryBrush;
+            ProgressStatusText.Foreground = _textSecondaryBrush;
+            MaxScanLabel.Foreground = _textSecondaryBrush;
+            QrLoginHeading.Foreground = _textPrimaryBrush;
+            QrPrivacyHint.Foreground = _textSecondaryBrush;
+            AccountNicknameText.Foreground = _textPrimaryBrush;
+            AccountUidText.Foreground = _textSecondaryBrush;
+            SourceSelectionHint.Foreground = _textSecondaryBrush;
+            AiStep1Title.Foreground = _textPrimaryBrush;
+            AiStep1Desc.Foreground = _textSecondaryBrush;
+            AiStep2Title.Foreground = _textPrimaryBrush;
+            AiStep2Desc.Foreground = _textSecondaryBrush;
+            AiStep3Title.Foreground = _textPrimaryBrush;
+            AiStep3Desc.Foreground = _textSecondaryBrush;
+            EmptyStateTitle.Foreground = _textPrimaryBrush;
+            EmptyStateSubtitle.Foreground = _textSecondaryBrush;
+            WheelEmptyText.Foreground = _textSecondaryBrush;
+            WheelSelectionFrame.Background = _selectionFrameBgBrush;
+            WheelSelectionFrame.BorderBrush = _tabAccentLineBrush;
+            WheelSelectionAccentBar.Background = _tabAccentLineBrush;
+            RailBatchBar.BorderBrush = _borderHairlineBrush;
+            RailJumpButton.Foreground = _textSecondaryBrush;
+            FooterCountText.Foreground = _textPrimaryBrush;
+            FooterBreakdownText.Foreground = _textSecondaryBrush;
+            FooterSizeText.Foreground = _textPrimaryBrush;
+            FooterChevronIcon.Foreground = _textSecondaryBrush;
+            FooterRemovalText.Foreground = _textSecondaryBrush;
+            FooterSegmentTrack.Background = _skeletonBrush;
+            FooterBarScene.Background = _segSceneBrush;
+            FooterBarVideo.Background = _segVideoBrush;
+            FooterBarWeb.Background = _segWebBrush;
+            FooterBarOther.Background = _segOtherBrush;
+            SourceStatusDot.Fill = _account is { IsLoggedIn: true } ? _dotExactBrush : _dotPendingBrush;
+        }
+
+        UpdateTitleBarCaptionColors();
+        _tourChrome?.UpdateTheme(_textPrimaryBrush.Color, _tabAccentLineBrush);
+        ApplyBilibiliPresetBarTheme();
+        UpdateModeVisuals();
+        UpdateBucketVisuals();
+        RefreshWheelTheme();
+        RefreshToolbarVisuals();
+        if (_activeRestoredCheckpoint is not null)
+            UpdateRestoreBannerVisuals(_activeRestoredCheckpoint);
+    }
+
+    private static Color ShiftColor(ArgbColor c, int delta) => Color.FromArgb(
+        255,
+        (byte)Math.Clamp(c.R + delta, 0, 255),
+        (byte)Math.Clamp(c.G + delta, 0, 255),
+        (byte)Math.Clamp(c.B + delta, 0, 255));
+}
