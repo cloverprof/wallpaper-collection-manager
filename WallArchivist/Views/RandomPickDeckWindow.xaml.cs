@@ -16,6 +16,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -66,16 +67,26 @@ public sealed partial class RandomPickDeckWindow : Window
     private readonly List<Image> _activeImages = [];
     private readonly List<(Grid Frame, double Ratio)> _aspectFrames = [];
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
-    private readonly SolidColorBrush _pillDarkBg = new(Color.FromArgb(182, 16, 20, 28));
-    private readonly SolidColorBrush _pillR18Bg = new(Color.FromArgb(205, 178, 42, 62));
-    private readonly SolidColorBrush _pillUnplayedBg = new(Color.FromArgb(205, 38, 128, 92));
+    // Unified cover corner badge spec: #B30A0F18, radius 4, white 11 SemiBold.
+    private readonly SolidColorBrush _pillDarkBg = new(Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
+    private readonly SolidColorBrush _pillHairlineBorder = new(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
+    private readonly SolidColorBrush _pillR18Bg = new(Color.FromArgb(0xD9, 0xB2, 0x2A, 0x3E));
+    private readonly SolidColorBrush _pillUnplayedBg = new(Color.FromArgb(0xD9, 0x26, 0x80, 0x5C));
     private readonly SolidColorBrush _pillWhiteFg = new(Colors.White);
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
+    private bool _lastFillPreviews;
+    private TextShadowHelper? _textShadowHelper;
     private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(81, 20, 27, 38));
+    private readonly SolidColorBrush _cardHoverBrush = new(Color.FromArgb(108, 30, 40, 56));
     private readonly SolidColorBrush _cardSubtleBrush = new(Color.FromArgb(28, 255, 255, 255));
+    private readonly SolidColorBrush _coverFallbackBrush = new(Color.FromArgb(180, 14, 18, 26));
     private readonly SolidColorBrush _cardBorderBrush = new(Color.FromArgb(52, 255, 255, 255));
+    private readonly SolidColorBrush _hoverBorderBrush = new(WindowMaterialHelper.ToWinUiColor(CardLayoutSpec.HoverBorderDark));
+    private readonly SolidColorBrush _textPrimaryBrush = new(Colors.White);
+    private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(230, 210, 218, 232));
     private LinearGradientBrush? _glassRimBrush;
+    private LinearGradientBrush? _footerScrimBrush;
     private CancellationTokenSource? _decodeCts;
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
@@ -367,7 +378,7 @@ public sealed partial class RandomPickDeckWindow : Window
     }
 
     private void UpdateTitleBarCaptionColors() =>
-        WindowMaterialHelper.ApplyTitleBarColors(this, ThemeService.Brush("TextPrimaryBrush").Color);
+        WindowMaterialHelper.ApplyTitleBarColors(this, _textPrimaryBrush.Color);
 
     private void ApplyLocalizedText()
     {
@@ -400,26 +411,66 @@ public sealed partial class RandomPickDeckWindow : Window
     private bool ApplyThemeResources()
     {
         var theme = ThemeService.Active;
+        bool fillPreviews = theme.Current.FillPreviews;
         var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
-        if (_lastThemeSignature == signature)
+        if (_lastThemeSignature == signature && _lastFillPreviews == fillPreviews)
             return false;
+
+        _lastFillPreviews = fillPreviews;
 
         WindowMaterialHelper.Sync(this, Root, ref _backdrop, OnLiveGlassChanged);
         signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         _lastThemeSignature = signature;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
         WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, palette.CardHover);
         WindowMaterialHelper.SetBrushColor(_cardSubtleBrush, palette.PanelSubtle);
+        WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, palette.CoverFallback);
         WindowMaterialHelper.SetBrushColor(_cardBorderBrush, palette.BorderHairline);
+        WindowMaterialHelper.SetBrushColor(_hoverBorderBrush, palette.IsLight ? CardLayoutSpec.HoverBorderLight : CardLayoutSpec.HoverBorderDark);
+        WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
+        WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
+
+        Typography.SetNumeralAlignment(Root, FontNumeralAlignment.Tabular);
+
         var rim = WindowMaterialHelper.UpdateGlassRimBrush(
             ref _glassRimBrush, palette.IsTranslucent, palette.IsLight, _cardBorderBrush);
         TopStripCard.Background = _cardBrush;
         TopStripCard.BorderBrush = rim;
         ModeSwitchCard.Background = _cardSubtleBrush;
+        ModeSwitchCard.BorderBrush = _cardBorderBrush;
+        ScopeBadge.BorderBrush = _cardBorderBrush;
         PoolDrawerHost.Background = _cardBrush;
         PoolDrawerHost.BorderBrush = rim;
+        PkVsBadge.Background = _cardBrush;
+
+        WindowTitleText.Foreground = _textPrimaryBrush;
+        BatchSizeLabel.Foreground = _textSecondaryBrush;
+        PkSubtitleText.Foreground = _textSecondaryBrush;
+        EmptyStateIcon.Foreground = _textSecondaryBrush;
+        EmptyStateTitle.Foreground = _textPrimaryBrush;
+        EmptyStateSubtitle.Foreground = _textSecondaryBrush;
+        PkWinnerHeading.Foreground = _textPrimaryBrush;
+        PkRunnerUpText.Foreground = _textSecondaryBrush;
+        FooterHintText.Foreground = _textSecondaryBrush;
+        FooterStatsText.Foreground = _textSecondaryBrush;
+
+        var footerBar = FooterHintText.Parent is Grid g && g.Parent is Border b ? b : null;
+        if (footerBar is not null)
+            footerBar.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _footerScrimBrush, palette, bottomToTop: true) ?? _transparentBrush;
+
+        var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
+        WindowMaterialHelper.ApplyReadabilityTextShadows(
+            ref _textShadowHelper,
+            Root,
+            "DeckTextShadowHost",
+            readability,
+            [WindowTitleText, FooterHintText, FooterStatsText, PkWinnerHeading, PkRunnerUpText, EmptyStateTitle, EmptyStateSubtitle]);
+        if (Root.Children.OfType<Canvas>().FirstOrDefault(c => c.Name == "DeckTextShadowHost") is { } shadowHost)
+            Grid.SetRowSpan(shadowHost, 5);
+
         UpdateTitleBarCaptionColors();
-        _tourChrome?.UpdateTheme(WindowMaterialHelper.ToWinUiColor(palette.TextPrimary), ThemeService.Brush("PrimaryBrush"));
+        _tourChrome?.UpdateTheme(_textPrimaryBrush.Color, ThemeService.Brush("PrimaryBrush"));
         UpdateToggleStyles();
         UpdateScopeButtonVisual();
         if (_isPoolDrawerOpen) RefreshPoolDrawerContent();
@@ -469,17 +520,17 @@ public sealed partial class RandomPickDeckWindow : Window
         var selectionBrush = ThemeService.Brush("SelectionBrush");
         var primaryBrush = ThemeService.Brush("PrimaryBrush");
         var transparent = _transparentBrush;
-        var borderBrush = ThemeService.Brush("BorderBrush");
+        var borderBrush = _cardBorderBrush;
 
         DeckModeButton.Background = !_isPkMode ? selectionBrush : transparent;
-        DeckModeButton.Foreground = !_isPkMode ? primaryBrush : ThemeService.Brush("TextSecondaryBrush");
+        DeckModeButton.Foreground = !_isPkMode ? primaryBrush : _textSecondaryBrush;
         PkModeButton.Background = _isPkMode ? selectionBrush : transparent;
-        PkModeButton.Foreground = _isPkMode ? primaryBrush : ThemeService.Brush("TextSecondaryBrush");
+        PkModeButton.Foreground = _isPkMode ? primaryBrush : _textSecondaryBrush;
 
         UnplayedFirstToggle.IsChecked = _unplayedFirst;
         UnplayedFirstToggle.Background = _unplayedFirst ? selectionBrush : transparent;
         UnplayedFirstToggle.BorderBrush = _unplayedFirst ? primaryBrush : borderBrush;
-        UnplayedFirstToggle.Foreground = _unplayedFirst ? primaryBrush : ThemeService.Brush("TextPrimaryBrush");
+        UnplayedFirstToggle.Foreground = _unplayedFirst ? primaryBrush : _textPrimaryBrush;
 
         foreach (var btn in BatchButtons())
         {
@@ -487,7 +538,7 @@ public sealed partial class RandomPickDeckWindow : Window
             btn.IsChecked = active;
             btn.Background = active ? selectionBrush : transparent;
             btn.BorderBrush = active ? primaryBrush : borderBrush;
-            btn.Foreground = active ? primaryBrush : ThemeService.Brush("TextPrimaryBrush");
+            btn.Foreground = active ? primaryBrush : _textPrimaryBrush;
         }
         bool isCustom = !RandomPickDeckService.SupportedBatchSizes.Contains(_batchSize);
         if (CustomBatchSizeBox is not null)
@@ -739,13 +790,14 @@ public sealed partial class RandomPickDeckWindow : Window
     {
         var wp = slot.Wallpaper;
         bool isPinned = slot.IsPinned;
-        var radius = ThemeService.Active.Current.Theme.Radius;
+        var radius = Math.Clamp(ThemeService.Active.Current.Theme.Radius, 6, 12);
+        var imageStretch = ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
 
         var cardBorder = new Border
         {
-            CornerRadius = new CornerRadius(Math.Max(10, radius)),
-            Background = ThemeService.Brush("SurfaceBrush"),
-            BorderBrush = ThemeService.Brush(isPinned ? "PrimaryBrush" : "BorderBrush"),
+            CornerRadius = new CornerRadius(radius),
+            Background = _cardBrush,
+            BorderBrush = isPinned ? ThemeService.Brush("PrimaryBrush") : _cardBorderBrush,
             BorderThickness = new Thickness(isPinned ? 2 : 1),
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
@@ -755,13 +807,13 @@ public sealed partial class RandomPickDeckWindow : Window
         cardStack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         cardStack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        // 16:9 Preview Container
+        // 1:1 Square Preview Container (prevents cropping square Workshop covers)
         var artHost = new Grid
         {
-            Background = ThemeService.Brush("SideBrush"),
-            CornerRadius = new CornerRadius(Math.Max(9, radius - 1), Math.Max(9, radius - 1), 0, 0)
+            Background = _coverFallbackBrush,
+            CornerRadius = new CornerRadius(Math.Max(5, radius - 1), Math.Max(5, radius - 1), 0, 0)
         };
-        _aspectFrames.Add((artHost, 9.0 / 16.0));
+        _aspectFrames.Add((artHost, 1.0));
 
         var placeholder = new FontIcon
         {
@@ -770,13 +822,13 @@ public sealed partial class RandomPickDeckWindow : Window
             Opacity = 0.45,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = ThemeService.Brush("TextSecondaryBrush")
+            Foreground = _textSecondaryBrush
         };
         artHost.Children.Add(placeholder);
 
         var image = new Image
         {
-            Stretch = Stretch.UniformToFill,
+            Stretch = imageStretch,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch
         };
@@ -785,35 +837,30 @@ public sealed partial class RandomPickDeckWindow : Window
         artHost.Children.Add(image);
         RegisterBoundedImage(image, placeholder, wp.PreviewPath, DeckDecodeWidth, generation, token);
 
-        // Subtle bottom gradient scrim for badge readability? Top badges use translucent dark pills.
         var topLeftBadges = BuildBadgeStrip(wp);
         topLeftBadges.HorizontalAlignment = HorizontalAlignment.Left;
         topLeftBadges.VerticalAlignment = VerticalAlignment.Top;
         topLeftBadges.Margin = new Thickness(8, 8, 8, 0);
         artHost.Children.Add(topLeftBadges);
 
-        // Pin / Lock Toggle Button (top-right)
+        // Pin / Lock Toggle Button (top-right, unified #B30A0F18 radius 4 badge)
         var pinButton = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 8, 8, 0),
-            Padding = isPinned ? new Thickness(9, 4, 9, 4) : new Thickness(7, 5, 7, 5),
-            CornerRadius = new CornerRadius(14),
+            Padding = isPinned ? new Thickness(8, 3, 8, 3) : new Thickness(6, 4, 6, 4),
+            CornerRadius = new CornerRadius(4),
             BorderThickness = new Thickness(1),
-            Background = isPinned
-                ? ThemeService.Brush("SelectionBrush")
-                : new SolidColorBrush(Color.FromArgb(168, 16, 20, 28)),
-            BorderBrush = isPinned
-                ? ThemeService.Brush("PrimaryBrush")
-                : new SolidColorBrush(Color.FromArgb(90, 255, 255, 255))
+            Background = isPinned ? ThemeService.Brush("SelectionBrush") : _pillDarkBg,
+            BorderBrush = isPinned ? ThemeService.Brush("PrimaryBrush") : _pillHairlineBorder
         };
-        var pinForeground = isPinned ? ThemeService.Brush("PrimaryBrush") : new SolidColorBrush(Colors.White);
+        var pinForeground = isPinned ? ThemeService.Brush("PrimaryBrush") : _pillWhiteFg;
         var pinContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         pinContent.Children.Add(new FontIcon
         {
             Glyph = isPinned ? "\uE718" : "\uE840",
-            FontSize = 11.5,
+            FontSize = 11,
             Foreground = pinForeground
         });
         if (isPinned)
@@ -851,7 +898,7 @@ public sealed partial class RandomPickDeckWindow : Window
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = ThemeService.Brush("TextPrimaryBrush")
+            Foreground = _textPrimaryBrush
         };
         ToolTipService.SetToolTip(titleText, BuildWallpaperTooltip(wp));
         footer.Children.Add(titleText);
@@ -872,16 +919,16 @@ public sealed partial class RandomPickDeckWindow : Window
             Width = 30,
             Height = 30,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(7),
-            Background = wp.IsFavorite ? ThemeService.Brush("SelectionBrush") : new SolidColorBrush(Colors.Transparent),
-            BorderBrush = ThemeService.Brush(wp.IsFavorite ? "PrimaryBrush" : "BorderBrush"),
+            CornerRadius = new CornerRadius(6),
+            Background = wp.IsFavorite ? ThemeService.Brush("SelectionBrush") : _transparentBrush,
+            BorderBrush = wp.IsFavorite ? ThemeService.Brush("PrimaryBrush") : _cardBorderBrush,
             BorderThickness = new Thickness(1)
         };
         var favGlyph = new FontIcon
         {
             Glyph = wp.IsFavorite ? "\uEB52" : "\uEB51",
             FontSize = 12.5,
-            Foreground = ThemeService.Brush(wp.IsFavorite ? "PrimaryBrush" : "TextSecondaryBrush")
+            Foreground = wp.IsFavorite ? ThemeService.Brush("PrimaryBrush") : _textSecondaryBrush
         };
         favBtn.Content = favGlyph;
         ToolTipService.SetToolTip(favBtn, wp.IsFavorite ? UiText.Get("取消本地收藏") : UiText.Get("加入本地收藏"));
@@ -891,9 +938,9 @@ public sealed partial class RandomPickDeckWindow : Window
             UiSoundService.Shared.Play(UiSoundCue.Tap);
             bool nowFav = _options.ToggleFavorite(wp);
             favGlyph.Glyph = nowFav ? "\uEB52" : "\uEB51";
-            favGlyph.Foreground = ThemeService.Brush(nowFav ? "PrimaryBrush" : "TextSecondaryBrush");
-            favBtn.Background = nowFav ? ThemeService.Brush("SelectionBrush") : new SolidColorBrush(Colors.Transparent);
-            favBtn.BorderBrush = ThemeService.Brush(nowFav ? "PrimaryBrush" : "BorderBrush");
+            favGlyph.Foreground = nowFav ? ThemeService.Brush("PrimaryBrush") : _textSecondaryBrush;
+            favBtn.Background = nowFav ? ThemeService.Brush("SelectionBrush") : _transparentBrush;
+            favBtn.BorderBrush = nowFav ? ThemeService.Brush("PrimaryBrush") : _cardBorderBrush;
             string nextTip = nowFav ? UiText.Get("取消本地收藏") : UiText.Get("加入本地收藏");
             ToolTipService.SetToolTip(favBtn, nextTip);
             AutomationProperties.SetName(favBtn, nextTip);
@@ -907,15 +954,15 @@ public sealed partial class RandomPickDeckWindow : Window
             Width = 30,
             Height = 30,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(7),
-            Background = new SolidColorBrush(Colors.Transparent),
-            BorderBrush = ThemeService.Brush("BorderBrush"),
+            CornerRadius = new CornerRadius(6),
+            Background = _transparentBrush,
+            BorderBrush = _cardBorderBrush,
             BorderThickness = new Thickness(1),
             Content = new FontIcon
             {
                 Glyph = "\uE8A7",
                 FontSize = 12,
-                Foreground = ThemeService.Brush("TextSecondaryBrush")
+                Foreground = _textSecondaryBrush
             }
         };
         ToolTipService.SetToolTip(locateBtn, UiText.Get("在主列表中定位此壁纸"));
@@ -934,15 +981,15 @@ public sealed partial class RandomPickDeckWindow : Window
             Width = 30,
             Height = 30,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(7),
-            Background = new SolidColorBrush(Colors.Transparent),
-            BorderBrush = ThemeService.Brush("BorderBrush"),
+            CornerRadius = new CornerRadius(6),
+            Background = _transparentBrush,
+            BorderBrush = _cardBorderBrush,
             BorderThickness = new Thickness(1),
             Content = new FontIcon
             {
                 Glyph = "\uE710",
                 FontSize = 12,
-                Foreground = ThemeService.Brush("TextSecondaryBrush")
+                Foreground = _textSecondaryBrush
             }
         };
         ToolTipService.SetToolTip(groupBtn, UiText.Get("加入分组 / 壁纸集"));
@@ -1020,14 +1067,15 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private Border BuildPkDuelCard(WallpaperInfo wp, bool isLeft, int generation, CancellationToken token)
     {
-        var radius = Math.Max(12, ThemeService.Active.Current.Theme.Radius + 2);
+        var radius = Math.Clamp(ThemeService.Active.Current.Theme.Radius + 2, 8, 12);
+        var imageStretch = ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
         var card = new Border
         {
             CornerRadius = new CornerRadius(radius),
-            Background = ThemeService.Brush("SurfaceBrush"),
-            BorderBrush = ThemeService.Brush("BorderBrush"),
-            BorderThickness = new Thickness(1.5),
-            HorizontalAlignment = HorizontalAlignment.Stretch
+            Background = _cardBrush,
+            BorderBrush = _cardBorderBrush,
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = isLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left
         };
         AttachHoverElevation(card, isPinned: false);
 
@@ -1037,10 +1085,10 @@ public sealed partial class RandomPickDeckWindow : Window
 
         var artHost = new Grid
         {
-            Background = ThemeService.Brush("SideBrush"),
+            Background = _coverFallbackBrush,
             CornerRadius = new CornerRadius(radius - 1, radius - 1, 0, 0)
         };
-        _aspectFrames.Add((artHost, 9.0 / 16.0));
+        _aspectFrames.Add((artHost, 1.0));
 
         var placeholder = new FontIcon
         {
@@ -1049,13 +1097,13 @@ public sealed partial class RandomPickDeckWindow : Window
             Opacity = 0.4,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = ThemeService.Brush("TextSecondaryBrush")
+            Foreground = _textSecondaryBrush
         };
         artHost.Children.Add(placeholder);
 
         var image = new Image
         {
-            Stretch = Stretch.UniformToFill,
+            Stretch = imageStretch,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch
         };
@@ -1070,23 +1118,23 @@ public sealed partial class RandomPickDeckWindow : Window
         badges.Margin = new Thickness(10, 10, 10, 0);
         artHost.Children.Add(badges);
 
-        // Key hint pill
+        // Unified corner badge key hint (#B30A0F18, radius 4, white 11 SemiBold)
         var keyPill = new Border
         {
             HorizontalAlignment = isLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(10),
-            Padding = new Thickness(10, 4, 10, 4),
-            CornerRadius = new CornerRadius(12),
-            Background = new SolidColorBrush(Color.FromArgb(182, 16, 20, 28)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(100, 255, 255, 255)),
+            Padding = new Thickness(8, 3, 8, 3),
+            CornerRadius = new CornerRadius(4),
+            Background = _pillDarkBg,
+            BorderBrush = _pillHairlineBorder,
             BorderThickness = new Thickness(1),
             Child = new TextBlock
             {
                 Text = isLeft ? UiText.Get("← 选左边") : UiText.Get("选右边 →"),
-                FontSize = 11.5,
+                FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Colors.White)
+                Foreground = _pillWhiteFg
             }
         };
         artHost.Children.Add(keyPill);
@@ -1101,7 +1149,7 @@ public sealed partial class RandomPickDeckWindow : Window
             FontSize = 15,
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = ThemeService.Brush("TextPrimaryBrush")
+            Foreground = _textPrimaryBrush
         });
         string meta = BuildMetaLine(wp);
         if (!string.IsNullOrEmpty(meta))
@@ -1111,7 +1159,7 @@ public sealed partial class RandomPickDeckWindow : Window
                 Text = meta,
                 FontSize = 12,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Foreground = ThemeService.Brush("TextSecondaryBrush")
+                Foreground = _textSecondaryBrush
             });
         }
         Grid.SetRow(footer, 1);
@@ -1126,14 +1174,15 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private Border BuildPkWinnerCard(WallpaperInfo winner, int generation, CancellationToken token)
     {
-        var radius = Math.Max(14, ThemeService.Active.Current.Theme.Radius + 4);
+        var radius = Math.Clamp(ThemeService.Active.Current.Theme.Radius + 2, 10, 12);
+        var imageStretch = ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
         var card = new Border
         {
             CornerRadius = new CornerRadius(radius),
-            Background = ThemeService.Brush("SurfaceBrush"),
+            Background = _cardBrush,
             BorderBrush = ThemeService.Brush("PrimaryBrush"),
             BorderThickness = new Thickness(2),
-            HorizontalAlignment = HorizontalAlignment.Stretch
+            HorizontalAlignment = HorizontalAlignment.Center
         };
 
         var stack = new Grid();
@@ -1142,10 +1191,10 @@ public sealed partial class RandomPickDeckWindow : Window
 
         var artHost = new Grid
         {
-            Background = ThemeService.Brush("SideBrush"),
+            Background = _coverFallbackBrush,
             CornerRadius = new CornerRadius(radius - 2, radius - 2, 0, 0)
         };
-        _aspectFrames.Add((artHost, 9.0 / 16.0));
+        _aspectFrames.Add((artHost, 1.0));
 
         var placeholder = new FontIcon
         {
@@ -1154,13 +1203,13 @@ public sealed partial class RandomPickDeckWindow : Window
             Opacity = 0.4,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = ThemeService.Brush("TextSecondaryBrush")
+            Foreground = _textSecondaryBrush
         };
         artHost.Children.Add(placeholder);
 
         var image = new Image
         {
-            Stretch = Stretch.UniformToFill,
+            Stretch = imageStretch,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch
         };
@@ -1189,7 +1238,7 @@ public sealed partial class RandomPickDeckWindow : Window
             FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = ThemeService.Brush("TextPrimaryBrush")
+            Foreground = _textPrimaryBrush
         });
         string meta = BuildMetaLine(winner);
         if (!string.IsNullOrEmpty(meta))
@@ -1199,7 +1248,7 @@ public sealed partial class RandomPickDeckWindow : Window
                 Text = meta,
                 FontSize = 12,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Foreground = ThemeService.Brush("TextSecondaryBrush")
+                Foreground = _textSecondaryBrush
             });
         }
         Grid.SetColumn(infoStack, 0);
@@ -1212,7 +1261,7 @@ public sealed partial class RandomPickDeckWindow : Window
         {
             Height = 36,
             Padding = new Thickness(12, 0, 12, 0),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(6),
             Content = UiText.Get("定位到主列表")
         };
         locateBtn.Click += (_, _) =>
@@ -1316,11 +1365,11 @@ public sealed partial class RandomPickDeckWindow : Window
         {
             if (_isClosed) return;
             bool emphasize = hovered || focused;
-            control.Background = emphasize ? ThemeService.Brush("SelectionBrush") : _cardSubtleBrush;
-            control.BorderBrush = ThemeService.Brush(emphasize ? "PrimaryBrush" : "BorderBrush");
+            control.Background = emphasize ? _cardHoverBrush : _cardSubtleBrush;
+            control.BorderBrush = emphasize ? _hoverBorderBrush : _cardBorderBrush;
             control.BorderThickness = new Thickness(1);
-            control.Foreground = ThemeService.Brush(emphasize ? "PrimaryBrush" : "TextPrimaryBrush");
-            labelText.Foreground = ThemeService.Brush(emphasize ? "PrimaryBrush" : "TextPrimaryBrush");
+            control.Foreground = _textPrimaryBrush;
+            labelText.Foreground = _textPrimaryBrush;
         }
 
         RefreshVisual();
@@ -1391,12 +1440,12 @@ public sealed partial class RandomPickDeckWindow : Window
     private static Border MakePill(string text, Brush bg, Brush fg) => new()
     {
         Background = bg,
-        CornerRadius = new CornerRadius(6),
+        CornerRadius = new CornerRadius(4),
         Padding = new Thickness(6, 2, 6, 2),
         Child = new TextBlock
         {
             Text = text,
-            FontSize = 11.5,
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = fg
         }
@@ -1441,12 +1490,15 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private void AttachHoverElevation(Border card, bool isPinned)
     {
-        if (!ThemeService.Active.Animations) return;
-        ElementCompositionPreview.SetIsTranslationEnabled(card, true);
+        bool animate = ThemeService.Active.Animations;
+        if (animate)
+            ElementCompositionPreview.SetIsTranslationEnabled(card, true);
         card.PointerEntered += (_, _) =>
         {
             if (_suppressPkHoverAnimation || _isClosed) return;
-            card.BorderBrush = ThemeService.Brush("PrimaryBrush");
+            if (!isPinned)
+                card.BorderBrush = _hoverBorderBrush;
+            if (!animate) return;
             var visual = ElementCompositionPreview.GetElementVisual(card);
             var anim = visual.Compositor.CreateVector3KeyFrameAnimation();
             anim.InsertKeyFrame(1f, new Vector3(0f, -2.5f, 0f));
@@ -1456,7 +1508,8 @@ public sealed partial class RandomPickDeckWindow : Window
         card.PointerExited += (_, _) =>
         {
             if (_isClosed) return;
-            card.BorderBrush = ThemeService.Brush(isPinned ? "PrimaryBrush" : "BorderBrush");
+            card.BorderBrush = isPinned ? ThemeService.Brush("PrimaryBrush") : _cardBorderBrush;
+            if (!animate) return;
             var visual = ElementCompositionPreview.GetElementVisual(card);
             var anim = visual.Compositor.CreateVector3KeyFrameAnimation();
             anim.InsertKeyFrame(1f, Vector3.Zero);
@@ -1515,6 +1568,35 @@ public sealed partial class RandomPickDeckWindow : Window
     private void UpdateAspectFrames()
     {
         if (_isClosed) return;
+
+        // Keep 1:1 PK cards cleanly bounded by available vertical stage height so nothing clips at 1120x740 or 820x560.
+        if (_isPkMode && PkArenaPanel.ActualHeight > 120)
+        {
+            double arenaH = PkArenaPanel.ActualHeight;
+            double arenaW = PkArenaPanel.ActualWidth;
+            if (PkWinnerStage.Visibility == Visibility.Visible && PkWinnerCardHost.Child is Border winnerCard)
+            {
+                double maxWinnerDim = Math.Max(180, Math.Min(Math.Min(520, arenaW - 40), arenaH - 196));
+                if (!double.IsFinite(winnerCard.Width) || Math.Abs(winnerCard.Width - maxWinnerDim) > 0.5)
+                    winnerCard.Width = maxWinnerDim;
+                if (winnerCard.Child is Grid winnerGrid && winnerGrid.Children.Count > 0 && winnerGrid.Children[0] is Grid winnerArt)
+                {
+                    double artH = Math.Max(80, Math.Round(maxWinnerDim - 4));
+                    if (!double.IsFinite(winnerArt.Height) || Math.Abs(winnerArt.Height - artH) > 0.5)
+                        winnerArt.Height = artH;
+                }
+            }
+            else if (PkMatchStage.Visibility == Visibility.Visible)
+            {
+                double colW = arenaW > 120 ? Math.Max(180, (arenaW - 74) * 0.5) : 440;
+                double maxDuelDim = Math.Max(180, Math.Min(colW, arenaH - 134));
+                double artH = Math.Max(80, Math.Round(maxDuelDim - 2));
+                ResizePkCard(PkLeftCardHost, maxDuelDim, artH);
+                ResizePkCard(PkRightCardHost, maxDuelDim, artH);
+            }
+            return;
+        }
+
         foreach (var (frame, ratio) in _aspectFrames)
         {
             double width = frame.ActualWidth;
@@ -1522,6 +1604,18 @@ public sealed partial class RandomPickDeckWindow : Window
             double height = Math.Max(80, Math.Round(width * ratio));
             if (!double.IsFinite(frame.Height) || Math.Abs(frame.Height - height) > 0.5)
                 frame.Height = height;
+        }
+    }
+
+    private static void ResizePkCard(Border host, double cardWidth, double artHeight)
+    {
+        if (host.Child is not Border duelCard) return;
+        if (!double.IsFinite(duelCard.Width) || Math.Abs(duelCard.Width - cardWidth) > 0.5)
+            duelCard.Width = cardWidth;
+        if (duelCard.Child is Grid duelGrid && duelGrid.Children.Count > 0 && duelGrid.Children[0] is Grid duelArt)
+        {
+            if (!double.IsFinite(duelArt.Height) || Math.Abs(duelArt.Height - artHeight) > 0.5)
+                duelArt.Height = artHeight;
         }
     }
 
@@ -1712,6 +1806,8 @@ public sealed partial class RandomPickDeckWindow : Window
         Root.SizeChanged -= Root_SizeChanged;
         TitleBarTourHost.SizeChanged -= TitleBarTourHost_SizeChanged;
         Root.KeyDown -= Root_KeyDown;
+        try { _textShadowHelper?.Clear(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        _textShadowHelper = null;
         ReleaseActiveImages();
         DeckGridHost.Children.Clear();
         PkLeftCardHost.Child = null;

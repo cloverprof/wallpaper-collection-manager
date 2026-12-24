@@ -229,8 +229,8 @@ public sealed partial class RandomPickDeckWindow
         bool customActive = _poolFilter.BaseMode == DeckPoolBaseMode.CustomPool && _poolFilter.HasAnyCustomSelection;
         bool highlight = _isPoolDrawerOpen || customActive;
         ScopeDrawerButton.Background = highlight ? ThemeService.Brush("SelectionBrush") : _transparentBrush;
-        ScopeDrawerButton.BorderBrush = ThemeService.Brush(highlight ? "PrimaryBrush" : "BorderBrush");
-        ScopeDrawerButton.Foreground = ThemeService.Brush(highlight ? "PrimaryBrush" : "TextPrimaryBrush");
+        ScopeDrawerButton.BorderBrush = highlight ? ThemeService.Brush("PrimaryBrush") : _cardBorderBrush;
+        ScopeDrawerButton.Foreground = highlight ? ThemeService.Brush("PrimaryBrush") : _textPrimaryBrush;
         ScopeDrawerButtonLabel.Text = customActive
             ? UiText.Format($"范围 ({_poolFilter.TotalSelectedCount})")
             : UiText.Get("抽取范围");
@@ -256,7 +256,7 @@ public sealed partial class RandomPickDeckWindow
             Padding = new Thickness(2),
             CornerRadius = new CornerRadius(8),
             Background = _cardSubtleBrush,
-            BorderBrush = ThemeService.Brush("BorderBrush"),
+            BorderBrush = _cardBorderBrush,
             BorderThickness = new Thickness(1)
         };
         var modeStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
@@ -284,9 +284,9 @@ public sealed partial class RandomPickDeckWindow
         var countBadge = new Border
         {
             Padding = new Thickness(9, 4, 9, 4),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(6),
             Background = ThemeService.Brush("SelectionBrush"),
-            BorderBrush = ThemeService.Brush("BorderBrush"),
+            BorderBrush = _cardBorderBrush,
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -322,9 +322,9 @@ public sealed partial class RandomPickDeckWindow
             Width = 28,
             Height = 28,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(7),
+            CornerRadius = new CornerRadius(6),
             Background = _transparentBrush,
-            Content = new FontIcon { Glyph = "\uE70E", FontSize = 11, Foreground = ThemeService.Brush("TextSecondaryBrush") }
+            Content = new FontIcon { Glyph = "\uE70E", FontSize = 11, Foreground = _textSecondaryBrush }
         };
         ToolTipService.SetToolTip(collapseBtn, UiText.Get("收起范围面板"));
         AutomationProperties.SetName(collapseBtn, UiText.Get("收起范围面板"));
@@ -490,9 +490,9 @@ public sealed partial class RandomPickDeckWindow
     {
         var selection = ThemeService.Brush("SelectionBrush");
         var primary = ThemeService.Brush("PrimaryBrush");
-        var border = ThemeService.Brush("BorderBrush");
-        var textPrimary = ThemeService.Brush("TextPrimaryBrush");
-        var textSecondary = ThemeService.Brush("TextSecondaryBrush");
+        var border = _cardBorderBrush;
+        var textPrimary = _textPrimaryBrush;
+        var textSecondary = _textSecondaryBrush;
 
         void PaintMode(ToggleButton? btn, bool active)
         {
@@ -607,9 +607,9 @@ public sealed partial class RandomPickDeckWindow
         var bar = new Border
         {
             Padding = new Thickness(10, 6, 10, 6),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(6),
             Background = ThemeService.Brush("SelectionBrush"),
-            BorderBrush = ThemeService.Brush("BorderBrush"),
+            BorderBrush = _cardBorderBrush,
             BorderThickness = new Thickness(1),
             Child = new StackPanel
             {
@@ -623,7 +623,7 @@ public sealed partial class RandomPickDeckWindow
                         Text = UiText.Get("尚未建立视觉色调与氛围索引：请先在主界面「规则与数据 → 扫描色调与氛围…」执行一次扫描。"),
                         FontSize = 12,
                         TextWrapping = TextWrapping.Wrap,
-                        Foreground = ThemeService.Brush("TextPrimaryBrush")
+                        Foreground = _textPrimaryBrush
                     }
                 }
             }
@@ -637,7 +637,7 @@ public sealed partial class RandomPickDeckWindow
         {
             Text = text,
             FontSize = 12,
-            Foreground = ThemeService.Brush("TextSecondaryBrush"),
+            Foreground = _textSecondaryBrush,
             Margin = new Thickness(2, 4, 2, 4)
         });
     }
@@ -662,7 +662,7 @@ public sealed partial class RandomPickDeckWindow
             Text = heading,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeService.Brush("TextSecondaryBrush")
+            Foreground = _textSecondaryBrush
         });
 
         if (filtered.Count == 0)
@@ -673,7 +673,7 @@ public sealed partial class RandomPickDeckWindow
                 {
                     Text = emptyMessage,
                     FontSize = 12,
-                    Foreground = ThemeService.Brush("TextSecondaryBrush")
+                    Foreground = _textSecondaryBrush
                 });
             }
             _poolContentHost!.Children.Add(section);
@@ -696,9 +696,9 @@ public sealed partial class RandomPickDeckWindow
         var wrap = new DeckChipWrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
         var selectionBrush = ThemeService.Brush("SelectionBrush");
         var primaryBrush = ThemeService.Brush("PrimaryBrush");
-        var borderBrush = ThemeService.Brush("BorderBrush");
-        var textPrimary = ThemeService.Brush("TextPrimaryBrush");
-        var textSecondary = ThemeService.Brush("TextSecondaryBrush");
+        var borderBrush = _cardBorderBrush;
+        var textPrimary = _textPrimaryBrush;
+        var textSecondary = _textSecondaryBrush;
 
         foreach (var item in display)
         {
@@ -709,7 +709,7 @@ public sealed partial class RandomPickDeckWindow
             var chip = new ToggleButton
             {
                 Padding = new Thickness(10, 5, 10, 5),
-                CornerRadius = new CornerRadius(14),
+                CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(1),
                 IsChecked = isSelected,
                 Background = isSelected ? selectionBrush : _transparentBrush,
