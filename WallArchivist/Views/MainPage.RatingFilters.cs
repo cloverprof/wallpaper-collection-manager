@@ -83,7 +83,7 @@ public sealed partial class MainPage
         AgeRatingFlyout.Hide();
         if (enabled)
         {
-            _searchBeforeSceneryMode = SearchBox.Text;
+            _searchBeforeSceneryMode = _searchChips.EffectiveQuery;
             SetBatchMode(false);
             if (WallpaperSetsToggle.IsChecked == true) SetWallpaperSetsOpen(false);
             SetPendingReviewsVisible(false);
@@ -95,8 +95,7 @@ public sealed partial class MainPage
             ? Visibility.Visible : Visibility.Collapsed;
         SceneryModePanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         string search = enabled ? "" : _searchBeforeSceneryMode;
-        SearchBox.Text = search;
-        ViewModel.SearchText = search;
+        RestoreSearchStateFromCombined(search, updateUi: false);
         RefreshAgeRatingFilters();
         UpdateToolbarLayout();
         UpdateUI(resetScroll: true);

@@ -157,17 +157,13 @@ public sealed partial class MainPage
         if (_showingPendingReviews) SetPendingReviewsVisible(false);
         if (ViewModel.GeneralSceneryOnly) SetGeneralSceneryOnly(false);
 
-        string current = SearchBox.Text?.Trim() ?? "";
-        var tokens = current.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        bool alreadyHas = tokens.Any(t =>
-            string.Equals(t, "is:cached", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(t, "is:已缓存", StringComparison.OrdinalIgnoreCase));
-        string nextSearch = alreadyHas ? current : (current.Length == 0 ? "is:cached" : $"{current} is:cached");
-
-        _searchDebounceTimer?.Stop();
-        SearchBox.Text = nextSearch;
-        ViewModel.SearchText = nextSearch;
-        UpdateUI(resetScroll: true);
+        bool alreadyHas = _searchChips.ContainsActiveToken("is:cached")
+            || _searchChips.ContainsActiveToken("is:已缓存")
+            || _searchChips.ContainsActiveToken("状态:已缓存");
+        if (!alreadyHas)
+            AddCommittedSearchToken("is:cached", updateUi: true);
+        else
+            UpdateUI(resetScroll: true);
     }
 
     private async void ThemeCacheManager_Click(object sender, RoutedEventArgs e)

@@ -49,7 +49,7 @@ public sealed partial class MainPage
 
         bool interacted = _firstRunUserInteracted
             || _folderPath.Depth > 0
-            || !string.IsNullOrEmpty(SearchBox.Text)
+            || HasActiveSearchQuery
             || !string.IsNullOrEmpty(ClassificationFolderSearch.Text)
             || WallpaperSetsToggle.IsChecked == true
             || _showingPendingReviews

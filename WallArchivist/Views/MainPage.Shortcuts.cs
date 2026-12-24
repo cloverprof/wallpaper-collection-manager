@@ -26,32 +26,32 @@ public sealed partial class MainPage
         var header = new StackPanel { Spacing = 3 };
         header.Children.Add(new TextBlock
         {
-            Text = UiText.Get("高级检索语法"),
+            Text = UiText.Get("搜索与筛选小贴士"),
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = ThemeService.Brush("TextPrimaryBrush")
         });
         header.Children.Add(new TextBlock
         {
-            Text = UiText.Get("点击标签快速插入或移除，支持多词空格 AND 与 -排除词。"),
+            Text = UiText.Get("输入关键词按回车会变成下方独立标签，可连续叠加；点标签上的 × 或点下方按钮即可添加/移除。关键词前加减号（如 -横屏）表示排除。"),
             FontSize = 12,
             Foreground = ThemeService.Brush("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap
         });
         root.Children.Add(header);
 
-        var chipButtons = new List<(string Token, Button Btn, TextBlock Label)>();
+        var chipButtons = new List<(string Token, Button Btn, TextBlock PrimaryLabel, TextBlock HintLabel)>();
 
         void RefreshChipStyles()
         {
-            var currentTokens = (SearchBox.Text ?? "")
-                .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            foreach (var (tok, btn, lbl) in chipButtons)
+            foreach (var (tok, btn, primaryLbl, hintLbl) in chipButtons)
             {
-                bool active = !tok.EndsWith(':') && currentTokens.Any(t => string.Equals(t, tok, StringComparison.OrdinalIgnoreCase));
+                bool isPrefixTok = tok.EndsWith(':') || tok.EndsWith('：');
+                bool active = !isPrefixTok && _searchChips.ContainsActiveToken(tok);
                 btn.Background = active ? ThemeService.Brush("SelectionBrush") : ThemeService.Brush("SurfaceBrush");
                 btn.BorderBrush = active ? ThemeService.Brush("PrimaryBrush") : ThemeService.Brush("BorderBrush");
-                lbl.Foreground = active ? ThemeService.Brush("PrimaryBrush") : ThemeService.Brush("TextPrimaryBrush");
+                primaryLbl.Foreground = active ? ThemeService.Brush("PrimaryBrush") : ThemeService.Brush("TextPrimaryBrush");
+                hintLbl.Foreground = active ? ThemeService.Brush("PrimaryBrush") : ThemeService.Brush("TextSecondaryBrush");
             }
         }
 
@@ -76,54 +76,47 @@ public sealed partial class MainPage
                 for (int col = 0; col < 2 && i + col < items.Length; col++)
                 {
                     var (token, desc) = items[i + col];
-                    var codeText = new TextBlock
-                    {
-                        Text = token,
-                        FontSize = 12,
-                        FontWeight = FontWeights.SemiBold,
-                        FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI")
-                    };
-                    var descText = new TextBlock
+                    var primaryText = new TextBlock
                     {
                         Text = UiText.Get(desc),
                         FontSize = 12,
-                        Foreground = ThemeService.Brush("TextSecondaryBrush"),
+                        FontWeight = FontWeights.SemiBold,
                         TextTrimming = TextTrimming.CharacterEllipsis
                     };
-                    var stack = new Grid { ColumnSpacing = 6 };
-                    stack.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    stack.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    Grid.SetColumn(descText, 1);
-                    stack.Children.Add(codeText);
-                    stack.Children.Add(descText);
+                    var hintText = new TextBlock
+                    {
+                        Text = token,
+                        FontSize = 11,
+                        Opacity = 0.85,
+                        FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI"),
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    };
+                    var stack = new StackPanel { Spacing = 1 };
+                    stack.Children.Add(primaryText);
+                    stack.Children.Add(hintText);
 
                     var btn = new Button
                     {
                         Content = stack,
                         HorizontalAlignment = HorizontalAlignment.Stretch,
                         HorizontalContentAlignment = HorizontalAlignment.Left,
-                        Padding = new Thickness(8, 5, 8, 5),
+                        Padding = new Thickness(9, 5, 9, 5),
                         CornerRadius = new CornerRadius(7),
                         BorderThickness = new Thickness(1)
                     };
+                    ToolTipService.SetToolTip(btn, token);
                     string capturedToken = token;
                     btn.Click += (_, _) =>
                     {
-                        SearchBox.Text = WallpaperSearchQuery.ToggleSyntaxToken(SearchBox.Text ?? "", capturedToken);
-                        if (capturedToken.EndsWith(':'))
-                        {
+                        ToggleSearchSyntaxChip(capturedToken, out bool isPrefix);
+                        if (isPrefix)
                             flyout.Hide();
-                            SearchBox.Focus(FocusState.Programmatic);
-                            SearchBox.Select(SearchBox.Text.Length, 0);
-                        }
                         else
-                        {
                             RefreshChipStyles();
-                        }
                     };
                     Grid.SetColumn(btn, col);
                     row.Children.Add(btn);
-                    chipButtons.Add((token, btn, codeText));
+                    chipButtons.Add((token, btn, primaryText, hintText));
                 }
                 rows.Children.Add(row);
             }
@@ -131,28 +124,46 @@ public sealed partial class MainPage
             root.Children.Add(section);
         }
 
-        AddSection("类型与体积",
-        [
-            ("type:video", "视频壁纸"),
-            ("type:scene", "场景壁纸"),
-            ("type:web", "网页壁纸"),
-            ("size:<50m", "小于 50 MB"),
-            ("size:>100m", "大于 100 MB")
-        ]);
-
-        AddSection("状态与排除",
-        [
-            ("is:unclassified", "未分类"),
-            ("is:fav", "本地收藏"),
-            ("is:manual", "人工覆盖"),
-            ("is:cached", "已有主题缓存"),
-            ("is:themed", "已调主题取景"),
-            ("-r18", "排除 R18"),
-            ("-web", "排除网页")
-        ]);
-
         bool en = UiText.IsEnglish;
-        AddSection("视觉色调与氛围",
+        AddSection("按类型和文件大小",
+        en
+            ? [
+                ("type:video", "视频壁纸"),
+                ("type:scene", "场景壁纸"),
+                ("type:web", "网页壁纸"),
+                ("size:<50m", "小于 50 MB"),
+                ("size:>100m", "大于 100 MB")
+            ]
+            : [
+                ("类型:视频", "视频壁纸"),
+                ("类型:场景", "场景壁纸"),
+                ("类型:网页", "网页壁纸"),
+                ("大小:<50m", "小于 50 MB"),
+                ("大小:>100m", "大于 100 MB")
+            ]);
+
+        AddSection("按状态或排除",
+        en
+            ? [
+                ("is:unclassified", "仅看未分类"),
+                ("is:fav", "仅看本地收藏"),
+                ("is:manual", "手动改过标签"),
+                ("is:cached", "已缓存主题色"),
+                ("is:themed", "已调主题取景"),
+                ("-r18", "排除 R-18"),
+                ("-web", "排除网页壁纸")
+            ]
+            : [
+                ("状态:未分类", "仅看未分类"),
+                ("状态:收藏", "仅看本地收藏"),
+                ("状态:手动", "手动改过标签"),
+                ("状态:已缓存", "已缓存主题色"),
+                ("状态:已调主题", "已调主题取景"),
+                ("-r18", "排除 R-18"),
+                ("-类型:网页", "排除网页壁纸")
+            ]);
+
+        AddSection("按画面色调与氛围",
         en
             ? [
                 ("tone:blue", "蓝调 / 青蓝"),
@@ -175,7 +186,7 @@ public sealed partial class MainPage
                 ("风格:厚涂", "厚涂华丽")
             ]);
 
-        AddSection("指定字段（点击后继续输入词）",
+        AddSection("按指定项目查找（点后继续输入）",
         en
             ? [
                 ("work:", "作品名"),
@@ -187,10 +198,10 @@ public sealed partial class MainPage
                 ("style:", "场面与画风")
             ]
             : [
-                ("work:", "作品名"),
-                ("char:", "角色名"),
-                ("author:", "作者名"),
-                ("tag:", "原始标签"),
+                ("作品:", "作品名"),
+                ("角色:", "角色名"),
+                ("作者:", "作者名"),
+                ("标签:", "原始标签"),
                 ("色调:", "主色调"),
                 ("氛围:", "情绪氛围"),
                 ("风格:", "场面与画风")
@@ -201,13 +212,13 @@ public sealed partial class MainPage
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         footer.Children.Add(new TextBlock
         {
-            Text = UiText.Get("也可直接粘贴工坊链接或数字 ID（如 2948102345）。"),
+            Text = UiText.Get("也可以直接粘贴 Steam 工坊链接或数字编号，例如 2948102345。"),
             FontSize = 12,
             Foreground = ThemeService.Brush("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         });
-        if (!string.IsNullOrWhiteSpace(SearchBox.Text))
+        if (HasActiveSearchQuery)
         {
             var clearBtn = new Button
             {
@@ -218,7 +229,7 @@ public sealed partial class MainPage
             };
             clearBtn.Click += (_, _) =>
             {
-                SearchBox.Text = "";
+                ClearAllSearchState(updateUi: true);
                 flyout.Hide();
             };
             Grid.SetColumn(clearBtn, 1);

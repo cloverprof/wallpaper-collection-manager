@@ -263,10 +263,14 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
             string bundledText = ReadRuleText(defaultsPath);
             var bundledRules = ClassificationRules.Parse(bundledText);
             string bundledSha = CommunityClassification.ComputeSha256(bundledText);
+            var bundledManifest = TryReadBundledManifest(defaultsPath);
             var bundledState = state with
             {
-                Source = "bundled", Sha256 = bundledSha, InstalledVersion = null,
-                InstalledRevision = 0, UpdatedAt = null
+                Source = "bundled",
+                Sha256 = bundledSha,
+                InstalledVersion = bundledManifest?.Version,
+                InstalledRevision = bundledManifest?.Revision ?? 0,
+                UpdatedAt = bundledManifest?.UpdatedAt
             };
             return new(bundledRules, bundledState, bundledSha, false,
                 hasDownloaded ? UiText.Get("社区分类缓存无法读取，已回退到随包内置版本。") : null);
@@ -275,6 +279,30 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
         {
             System.Diagnostics.Debug.WriteLine($"Could not read bundled community baseline {defaultsPath}: {error.Message}");
             return new(new ClassificationRules(ClassificationRules.CurrentVersion, [], [], null), state with { Source = "bundled" }, "", false, null);
+        }
+    }
+
+    private static CommunityPackManifest? TryReadBundledManifest(string defaultsPath)
+    {
+        string? dir = Path.GetDirectoryName(defaultsPath);
+        if (string.IsNullOrEmpty(dir)) return null;
+        string manifestPath = Path.Combine(dir, "CommunityManifest.json");
+        if (!File.Exists(manifestPath)) return null;
+        try
+        {
+            using var stream = new FileStream(manifestPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length <= 0 || stream.Length > 256 * 1024) return null;
+            var manifest = JsonSerializer.Deserialize<CommunityPackManifest>(stream, ClassificationRules.JsonOptions);
+            if (manifest is null
+                || !string.Equals(manifest.Format, CommunityPackManifest.CurrentFormat, StringComparison.OrdinalIgnoreCase)
+                || string.IsNullOrWhiteSpace(manifest.Version))
+                return null;
+            return manifest;
+        }
+        catch (Exception error) when (IsRuleReadFailure(error))
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not read bundled community manifest {manifestPath}: {error.Message}");
+            return null;
         }
     }
 

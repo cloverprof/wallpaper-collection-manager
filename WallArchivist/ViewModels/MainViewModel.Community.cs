@@ -93,7 +93,10 @@ public partial class MainViewModel
     {
         if (!_communityState.Enabled) return null;
         string checkedSha = _communitySha256;
-        var manifest = await CommunityClassification.CheckManifestOnlyAsync(checkedSha, cancellationToken);
+        string? checkedVersion = _communityState.InstalledVersion;
+        DateTimeOffset? checkedUpdatedAt = _communityState.UpdatedAt;
+        var manifest = await CommunityClassification.CheckManifestOnlyAsync(
+            checkedSha, cancellationToken, currentVersion: checkedVersion, currentUpdatedAt: checkedUpdatedAt);
         return _communityState.Enabled && _communitySha256 == checkedSha ? manifest : null;
     }
 
@@ -102,7 +105,9 @@ public partial class MainViewModel
         bool forceDirect,
         CancellationToken cancellationToken)
     {
-        var result = await CommunityClassification.CheckAndDownloadAsync(_communitySha256, forceDirect, cancellationToken);
+        var result = await CommunityClassification.CheckAndDownloadAsync(
+            _communitySha256, forceDirect, cancellationToken,
+            currentVersion: _communityState.InstalledVersion, currentUpdatedAt: _communityState.UpdatedAt);
         if (result.Updated && result.PackJson is not null)
         {
             await WithClassificationUpdateAsync(async () =>
@@ -132,7 +137,7 @@ public partial class MainViewModel
         var status = GetCommunityCatalogStatus();
         return new CommunityOnlineSyncOutcome(
             result.Updated,
-            result.Manifest.Version,
+            result.Updated ? result.Manifest.Version : status.VersionLabel,
             status.WorkCount,
             status.CharacterCount,
             status.SceneryCount,

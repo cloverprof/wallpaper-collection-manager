@@ -616,6 +616,7 @@ WallArchivist.ClassificationChecks.TourStateMachineChecks.Run(Check);
 WallArchivist.ClassificationChecks.WallpaperFxChecks.Run(Check);
 WallArchivist.ClassificationChecks.DockAndStudioSidebarChecks.Run(Check);
 WallArchivist.ClassificationChecks.ImageCacheShutdownChecks.Run(Check);
+WallArchivist.ClassificationChecks.SearchChipsAndCommunityVersionChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");
