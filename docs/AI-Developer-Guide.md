@@ -1,0 +1,118 @@
+# WallArchivist AI 开发者指引（架构、排坑与扩展）
+
+这份文档随仓库公开，方便有本地 AI Harness（Claude Code、Codex、Antigravity、Cursor、DeepSeek 等）的开源用户直接让 AI 看懂代码结构、修 bug 或加自定义功能。先读完本页，再按需求跳转到具体模块。
+
+[AI 分类执行协议](AI-Classification.md) · [AI 补标签教程](AI-Classification-Tutorial.md) · [社区分类库](Community-Classification.md) · [分类与检索规则](library-classification.md)
+
+## 1. 给 AI Harness 的快速起步提示
+
+把仓库打开后，可以直接给你的 AI 助手发这段话：
+
+```text
+请先阅读 docs/AI-Developer-Guide.md，遵守里面的工程红线与本机数据安全要求。
+我要改动的功能是：<描述目标>。
+改动前先用最小搜索确认相关文件，改完后运行 ClassificationChecks 和 Release x64 编译验证；
+不要触碰用户的 Library 或 Steam 工坊原始文件，不要创建桌面快捷方式，也不要擅自发 B 站外网请求。
+```
+
+如果任务涉及看图识别未分类壁纸或截图，提醒助手：接 DeepSeek API 时务必使用支持原生识图的 `deepseek-flash`（DeepSeek-V4.1-Flash，兼容 OpenAI/Anthropic 接口，约 384 tokens/图），不要用旧纯文本 `deepseek-chat` 或 `deepseek-reasoner`。
+
+## 2. 技术栈与目录结构
+
+- **框架**：`.NET 10`（`net10.0-windows10.0.19041.0`）+ `WinUI 3`（模块化 `Windows App SDK 1.8`，非打包模式 `WindowsPackageType=None`），支持简体中文与英文（`WallArchivist/Assets/UiText.json`）。
+- **核心目录**：
+  - `WallArchivist/Classification/`：规则引擎、索引、壁纸集 V2、智能集查询、分享包、撤销栈、健康巡检、社区词库校验与合并。
+  - `WallArchivist/Services/`：本机路径、外观与主题预设、材质状态、B 站导入与封面匹配 V2、创意工坊三通道、原生 GPU 滤镜、高清导出与 PKG/TEX 解包、三层数据保险箱、离线视觉推理。
+  - `WallArchivist/ViewModels/`：主窗口视图模型及分类、社区、视觉、壁纸集、备份拆分文件。
+  - `WallArchivist/Views/`：主页面（按模块拆分为 `MainPage.*.cs`）、壁纸卡片（`WallpaperItem.*.cs`）、8 个独立子窗口与共享控件。
+  - `WallArchivist/Assets/`：`ClassificationRules.json`（与 `community/community-classification.json` 字节一致）、`UiText.json`、主题图集与 `Models/` 下的 5 个离线视觉资产。
+  - `native/WallGlass/`：可选 Rust 原生实时桌面折射模块（`wall_glass.dll`）。
+  - `community/`：社区分类库 `community-classification.json`、`manifest.json`（当前 `v2026.12.24.3`：178 作品、978 角色、21 景色、1,638 条目）与投稿目录。
+  - `tests/WallArchivist.ClassificationChecks/`：纯 .NET 回归测试套件、静态源码守卫检查（`MenuFlyoutGuardChecks`、`NativeImageStreamGuardChecks`）以及 `CommunityCli`。
+  - `scripts/`：打包、邮件收稿与镜像同步脚本。
+
+## 3. 核心模块地图
+
+| 模块 | 关键文件 | 当前实现要点 |
+| --- | --- | --- |
+| 主界面、卡片布局与 5 层字形阴影 | `Views/MainPage.*.cs`, `Views/WallpaperItem.xaml`, `Views/WallpaperItem.Layout.cs`, `Views/WallpaperItem.GlyphShadow.cs`, `Services/CardLayoutSpec.cs` | 默认 `1:1` 封面，支持 `Footer`（题注）/ `Overlay`（磨砂叠加）/ `CleanOverlay`（极净叠加）/ `Minimal`（纯图）。`CleanOverlay` 用统一白字加 5 层 GPU `DropShadow`（4 向 1px 膨胀近似 + 1 层软阴影，低占用退化 2 层），共享单个 `TextBlock.GetAlphaMask()`。`Overlay`/`Minimal` 使用 48px 缩略图裁剪出的轻薄磨砂底条并遵循浅/深主题极性锁 |
+| 液态玻璃与子窗口材质 | `native/WallGlass/`, `Services/DesktopGlass.cs`, `Services/WindowMaterialState.cs`, `Views/WindowMaterialHelper.cs` | 可选 `wall_glass.dll` 提供 DComp 实时折射，默认关闭；8 个独立窗口统一接入 `WindowMaterialHelper`，单槽位让渡防止主/子窗口抢占折射，不可用或低占用模式自动回退 `FrostedBackdrop` |
+| 分类引擎与视觉 V2 | `Classification/ClassificationFolderPath.cs`, `Classification/ClassificationIndex.cs`, `Services/VisualStyleTaxonomy.cs`, `Services/VisualStyleIndex.cs`, `Services/VisualPixelStyleAnalyzer.cs`, `Services/VisualVibeClassifier.cs` | 13 个活跃维度（9 常规 + 4 视觉；已移除 `Mood`）。双栏无滚动条分组选单（`ClassificationRegularColumn` / `ClassificationVisualColumn`）。色调 12 桶含 `multicolor` / `unclassified`，画风 14 类 + `unclassified` 严格门槛。`ShowTopicWorksInWorkView` 控制“按作品”视图是否显示 `topic-*` 夹 |
+| 5 个内置离线视觉资产 | `Assets/Models/`, `Services/LocalVisionSessionPool.cs`, `Services/LocalFaceDetector.cs`, `Services/LocalVisualClassifier.cs` | 共 5 个文件：**3 个 ONNX 模型**（`anime_face_v1.4_n.onnx` 12.1 MB、`tinyclip_vit8m_uint8.onnx` 24.3 MB、`yunet_2023mar.onnx` 0.23 MB）+ **2 个 FP16 文本向量库**（`visual-scenery-bank.json` 35 KB、`visual-vibe-bank.json` 38 KB）。纯 CPU `OnnxRuntime` 1.22.0，按需加载，空闲 18 秒自动卸载 |
+| 壁纸集 V2（手动 + 智能集） | `Classification/WallpaperSetStore.cs`, `Classification/SmartSetQuery.cs`, `Views/WallpaperSetsView.*.cs` | `wallpaper-sets.json`（`CurrentVersion = 2`），统一 `Manual`（可嵌套）与 `SmartFilter` 动态智能集、置顶 `Ctrl+1..9`，自动无损迁移 V1 与旧 `saved-views.json` |
+| 主题预设与共享 `PresetBar` | `Services/ThemePresetStore.cs`, `Services/AppearanceSettings.cs`, `Views/MainPage.Appearance.Presets.cs`, `Views/PresetBar.cs` | `theme-presets.json`（上限 200 套，引用计数底图存于 `theme-presets/`），切换不覆盖卡片布局和系统行为。`PresetBar` 是跨窗口复用的 30 DIP 紧凑预设条（内置 `UiFlyouts` 菜单和行内编辑浮层，不嵌套 `ContentDialog`） |
+| `7 + 更多` 批量栏与 6 模式阵列封面轮换 | `Services/BatchToolbarModel.cs`, `Views/MainPage.BatchToolbar.cs`, `Classification/FolderCoverRotation.cs`, `Services/CoverCrossfadeStateMachine.cs`, `Views/MainPage.Appearance.cs` | 窄窗自动溢出进“更多”，支持批量展开文件夹与按需“恢复自动封面（N 个文件夹）”。封面轮换支持 6 种模式（`Random` / `RowWave` / `ColumnWave` / `DiagonalWave` / `Sequential` / `Checkerboard`）与 5 档时长（300–1500 ms）及 4×3 点阵实时预览 |
+| 20 步撤销栈 | `Classification/LibraryUndoManager.cs`, `ViewModels/MainViewModel.Classification.cs`, `Views/MainPage.Shell.cs` | `MaxEntries = 20`，`Ctrl+Z` 与分类状态条右侧“撤销”按钮共用，覆盖标签、分组、R-18、暂时隐藏、文件夹封面设置/恢复（含批量）及隐藏/恢复分类 |
+| B 站收藏工作台 V2 与封面匹配 V2 | `Services/BilibiliHarvestCoordinator.cs`, `Services/BilibiliHarvestCheckpointStore.cs`, `Services/BilibiliCoverFeatures.cs`, `Services/BilibiliCoverAlignment.cs`, `Services/BilibiliCoverMatcher.cs`, `Services/BilibiliCandidateDecision.cs`, `Views/BilibiliHarvestWindow.*.cs` | 三层候选工作台、好评指标高亮、软排除覆盖撤销、3→10 候选补充。`BilibiliCoverMatcher` V2 为纯 .NET 双向局部重合算法（12×12 → 24×24 → 40×40 由粗到细、WIC 解码、角标掩码、Huber 水印离群抑制 ≤12%、低纹理/低梯度/四象限防误判）。断点文件 `bilibili-harvest-checkpoint.json` 已升至 `CurrentVersion = 3`（`CurrentDiscoveryVersion = 2`、`CurrentVisualScorerVersion = 2`），顶部状态菜单提供“重新计算封面”（`RescoreCoversAsync`）复用缓存图重算且保留手动选择 |
+| 创意工坊三通道 | `Services/WorkshopSearchGateway.cs`, `Services/WorkshopNativeQueryAdapter.cs`, `Services/WorkshopSsrParser.cs`, `Services/WorkshopWebApiClient.cs`, `Views/WorkshopBrowserWindow.*.cs` | 原生 `ISteamUGC`、Web SSR 与可选 Web API Key（DPAPI `CurrentUser` 加密），统一 `WA-*` 诊断码 |
+| Studio V2 与桌面 GPU 滤镜 | `Views/WallpaperConfigPanel.*.cs`, `Services/WallpaperFxProfile.cs`, `Services/DesktopWorkerWHost.cs`, `Services/DesktopFxRenderer.cs` | 4 标签工作台、36 DIP `StudioScrubberBar`、`wallpaper-fx.json` 配方，纯 C# P/Invoke 调用 `d3d11.dll` / `dcomp.dll` / `d3dcompiler_47.dll`，零外部插件，静态配置仅渲染 1 帧 |
+| 高清导出与 PKG/TEX 解包 | `Services/WallpaperHdExporter.cs`, `Services/PkgTexUnpacker.cs`, `Views/WallpaperHdExportWindow.*.cs` | Image/Video/Scene/Web 四类导出，纯 C# 流式解析 `.pkg`/`.mpkg` 与 `.tex` |
+| 三层数据保险箱 | `Services/PersonalDataVaultService.cs`, `Services/LibraryBackupStore.cs` | `AutoBackup\` 滚动日快照、单文件 `.wallarchivist-backup.zip`（38 项个人文件 + 预设底图，逐文件 SHA-256，上限 80 MB，排除缓存与 DPAPI 凭据）、可选云盘同步镜像 |
+
+## 4. 本机数据路径与安全边界
+
+所有用户数据位置统一通过 `Services/LocalDataPaths.cs` 解析：
+1. `--profile "<dir>"`
+2. `WALLARCHIVIST_DATA_DIRECTORY`（兼容旧 `WALLPAPERDOCK_DATA_DIRECTORY`）
+3. `WallArchivist.exe` 旁的 `WallArchivist.profile.txt`（便携版）
+4. `%LOCALAPPDATA%\WallArchivist`（安装版默认）
+
+写任何个人 JSON 都走 `ClassificationStore.WriteAtomic(path, json, keepBackup: true)`（临时文件替换 + `.previous` 快照），不要用裸 `File.WriteAllText` 覆盖正式配置。`classification.manual.json` 是用户手动编辑，任何自动扫描、视觉索引或社区更新逻辑都不得写入或覆盖它。
+
+## 5. 硬工程红线与避坑表
+
+下面这些约束有的是血泪闪退经验，有的已经写进 `tests/WallArchivist.ClassificationChecks` 的静态扫描守卫，破线会直接挂 CI 或引发线上崩盘：
+
+| 红线 | 正确做法 | 原因 / 守卫 |
+| --- | --- | --- |
+| 零 `.AsRandomAccessStream(` | 统一走 `NativeImageStreamGuard` / 原生 WinRT 流 API | `.NET 10` 非打包 WinUI 3 下易触发早关与解码竞态；由 `NativeImageStreamGuardChecks` 全量扫描生产 `.cs` |
+| 零裸 `new MenuFlyout(` | C# 里调用 `UiFlyouts.CreateMenu(...)`，XAML 里每个 `<MenuFlyout>` 必须配 `UiFlyouts.Decorate(...)` | 保证全站亚克力令牌、低占用与高对比度回退一致；由 `MenuFlyoutGuardChecks` 全量扫描 `.cs` 与 `.xaml` |
+| 严禁 `Dispose()` `TextBlock.GetAlphaMask()` 返回的笔刷 | 只在卸载时把 `shadow.Mask = null` 并清空托管引用 | 该 `CompositionBrush` 归 `TextBlock` 缓存所有；释放一次后同一控件永远返回已关闭对象导致阴影消失 |
+| 字形阴影尺寸必须绑定 `RenderSize` | 优先取 `_target.RenderSize`（退回 `ActualWidth`/`ActualHeight`），不要只依赖 `IsLoaded` 门控 | WinUI 3 的 `GetAlphaMask()` 铺满排版框 `RenderSize` 而非紧凑文字宽，用 `ActualWidth` 会横向压扁；布局/模式切换后 `IsLoaded` 可能滞后 |
+| 独立窗口统一走 `WindowMaterialHelper` | `Sync` 会自动调 `WindowChrome.DisableBorder` 与单槽位折射让渡；在 `Closed` / `Hide` 时务必调用 `Detach`；标题栏按钮色走 `ApplyTitleBarColors` | 防止原生 `DComp` 目标与桌面捕获排除句柄泄漏，防止主子窗口双折射卡顿 |
+| 零未经触发的 B 站外网请求 | 只有用户明确点击登录、扫描、补充候选等操作才请求 B 站接口；重算封面复用缓存图，不重拉 B 站列表 | 保护账号风控与隐私；测试阶段一律用离线样本或 mock |
+| 严禁触碰 `Library` 原文件与创建桌面快捷方式 | 测试与开发全部使用临时目录或 `--profile "<临时目录>"`，严禁移动/修改用户工坊媒体或往桌面丢 `.lnk` | 避免破坏用户壁纸库和桌面环境 |
+| 单文件 `< 1,000` 行纪律 | 新功能按职责拆到 partial 类或独立 Service（如 `BilibiliHarvestWindow.CandidateCell.cs`）；存量超千行大文件只做必要增量改动，不继续无限膨胀 | 保持 AI 与人类都易读、易审校、少合并冲突（注：现有若干历史文件超过 1,000 行，新增文件与拆模块时应守住 `< 1,000` 行上限） |
+| 保持双语 `UiText.json` 成对 | 每次新增或修改 `UiText.Get("...")`、`UiText.Format($"...")` 或 `Resources` 键，同步补齐 `WallArchivist/Assets/UiText.json` 的 `English` 项 | `ClassificationChecks` 会静态扫描全部 `.cs` 与 `UiText.json`，缺一条英文翻译就会报错 |
+| 文档示例 JSON 可直接导入 | `docs/AI-Classification.md` 与 `docs/library-classification.md` 中的每一个 ```` ```json ```` 代码块都会被 `Program.cs` 的 `CheckGuideExamples()` 当作补丁解析测试 | 放非补丁 JSON 示例时请改用 `text` 围栏，避免破坏单测 |
+| 保持内置底包字节一致 | 更新 `community/community-classification.json` 时同步更新 `WallArchivist/Assets/ClassificationRules.json` 和 `community/manifest.json` | `CharacterGroupingChecks` 校验两者字节完全一致，`--validate-community` 校验 SHA-256 |
+
+## 6. 标准构建、单测与校验命令
+
+环境需要 **Windows 10/11 x64** 和 **.NET 10 SDK**（仓库 `scripts/build-installer.ps1` 也会自动探测便携 SDK 目录）。
+
+```powershell
+# 1. Release x64 零警告编译（跳过完整自包含 publish，适合日常迭代）
+dotnet build WallArchivist/WallArchivist.csproj -c Release -p:Platform=x64 -p:TreatWarningsAsErrors=true
+
+# 2. 跑核心回归测试与静态源码守卫（含 MenuFlyout、AsRandomAccessStream、UiText 双语、文档 JSON 示例）
+dotnet run --project tests/WallArchivist.ClassificationChecks -c Release
+
+# 3. 校验社区分类库结构、工坊 ID 与 SHA-256 清单
+dotnet run --project tests/WallArchivist.ClassificationChecks -c Release -- --validate-community community
+
+# 4. 校验 Python 发布与收稿脚本单元测试
+python -m unittest discover -s tests -p "test_*.py"
+```
+
+如需构建自包含便携包或安装包：
+
+```powershell
+# 可选：先编译原生实时桌面折射模块（需要 Rust 工具链）
+./native/WallGlass/Build.ps1
+
+# 发布自包含包并编译 Inno Setup 安装器（仅发版时执行）
+powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -BuildPortableZip
+```
+
+用隔离资料库试运行而不影响日常配置：
+
+```powershell
+WallArchivist.exe --profile "$env:TEMP\WallArchivist-DevProfile" --windowed
+```
+
+## 7. 给想贡献 PR 的开发者
+
+- 提 bug 修复或功能 PR 前，确认以上第 1–3 条命令全部通过。
+- 只改文档时，确认相对路径无死链、UTF-8 编码干净、不破坏 `CheckGuideExamples()`，并跑一遍 `ClassificationChecks`。
+- 提交社区分类标签请走“分享与贡献 → 导出社区分类贡献包…”，不要把完整个人备份、截图拼图或 `bilibili-session.local.dat` 提交到仓库。
