@@ -212,9 +212,18 @@ public sealed partial class MainPage
 
     internal SavedGalleryFolder[] ResolveRestorableClassificationFolders(IEnumerable<SavedGalleryFolder>? savedFolders)
     {
+        var savedList = savedFolders as IReadOnlyCollection<SavedGalleryFolder> ?? savedFolders?.ToArray();
         var hidden = ViewModel.HiddenClassificationFolders.Select(h => h.Key).ToHashSet();
+        if (!ViewModel.ShowTopicWorksInWorkView && savedList is not null)
+        {
+            foreach (var folder in savedList)
+            {
+                if (folder is not null && ClassificationDirectorySettings.IsGenericTopicWork(folder.Key))
+                    hidden.Add(folder.Key);
+            }
+        }
         var validated = SessionStateStore.ResolveValidFolderBreadcrumbs(
-            savedFolders,
+            savedList,
             path => ViewModel.AllLibraryWallpapersInFolder(path).Length > 0,
             hidden);
 
@@ -319,7 +328,10 @@ public sealed partial class MainPage
             bool IsInFolder(WallpaperInfo wallpaper, IReadOnlySet<FacetKey> keys) =>
                 ViewModel.IsInClassificationFolder(wallpaper, kind, keys);
             var covers = ThemeService.Active.Current.CanRotate && ThemeService.Active.Animations ? new FolderCoverRotation(ThemeService.Active.Current) : null;
-            var contents = new ClassificationFolderContents(ViewModel.ClassificationFolderOptions(kind, query, scope, rotation: covers),
+            var visibleOptions = ClassificationDirectorySettings.ApplyTopicWorkView(
+                ViewModel.ClassificationFolderOptions(kind, query, scope, rotation: covers),
+                kind, ViewModel.ShowTopicWorksInWorkView);
+            var contents = new ClassificationFolderContents(visibleOptions,
                 _folderPath.Depth > 0 ? scope : null, IsInFolder);
             bool searching = !string.IsNullOrWhiteSpace(query);
             if (VisualStyleTaxonomy.IsVisualFacet(kind) && ViewModel.VisualStyleIndexedCount == 0)
@@ -360,6 +372,8 @@ public sealed partial class MainPage
         ToolTipService.SetToolTip(ClassificationShowWallpapers, directory is not null
             ? UiText.Get("直接浏览当前范围的所有壁纸，包括子分类里的壁纸。") : UiText.Get("按当前分组方式返回分类文件夹。"));
         ClassificationRestoreHiddenAction.IsEnabled = canNavigate && ViewModel.HiddenClassificationFolders.Count > 0;
+        ClassificationShowTopicWorksAction.IsChecked = ViewModel.ShowTopicWorksInWorkView;
+        ClassificationShowTopicWorksAction.IsEnabled = canNavigate;
         FolderTotal.Text = directory is { FolderCount: > 0 } ? directory.FolderCount.ToString("N0") : "";
         bool canJump = directory is { FolderCount: > 0, DirectWallpaperCount: > 0 };
         ClassificationJumpToWallpapers.Visibility = canJump ? Visibility.Visible : Visibility.Collapsed;
@@ -623,6 +637,43 @@ public sealed partial class MainPage
         }
         catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"删除分组失败。{ex.Message}")); }
         finally { _editingClassification = false; }
+    }
+
+    private void ClassificationShowTopicWorks_Click(object sender, RoutedEventArgs e)
+    {
+        bool show = ClassificationShowTopicWorksAction.IsChecked;
+        bool previous = ViewModel.ShowTopicWorksInWorkView;
+        try
+        {
+            ViewModel.SetShowTopicWorksInWorkView(show);
+        }
+        catch (Exception ex) when (IsClassificationError(ex))
+        {
+            ClassificationShowTopicWorksAction.IsChecked = previous;
+            ShowClassificationNotice(UiText.Format($"显示设置保存失败。{ex.Message}"));
+            return;
+        }
+
+        if (!show)
+        {
+            int topicDepth = TopicWorkDepth(_folderPath.Folders);
+            if (topicDepth >= 0)
+            {
+                GoToClassificationFolder(topicDepth);
+                return;
+            }
+        }
+        UpdateUI(resetScroll: true);
+    }
+
+    private static int TopicWorkDepth(IReadOnlyList<FacetOption> folders)
+    {
+        for (int i = 0; i < folders.Count; i++)
+        {
+            if (ClassificationDirectorySettings.IsGenericTopicWork(folders[i].Key))
+                return i;
+        }
+        return -1;
     }
 
     private async void ClassificationRestoreHidden_Click(object sender, RoutedEventArgs e)

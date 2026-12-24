@@ -48,6 +48,13 @@ public partial class MainViewModel
     internal ClassificationRules CurrentClassificationRules => _classificationRules;
     internal IReadOnlyList<HiddenClassificationFolder> HiddenClassificationFolders => _directorySettings.HiddenFolders;
     internal IReadOnlyDictionary<int, FacetKind> ClassificationFolderGroupings => _directorySettings.Groupings;
+    internal bool ShowTopicWorksInWorkView => _directorySettings.ShowTopicWorksInWorkView;
+
+    internal void SetShowTopicWorksInWorkView(bool show)
+    {
+        if (_directorySettings.ShowTopicWorksInWorkView == show) return;
+        SaveDirectorySettings(_directorySettings with { ShowTopicWorksInWorkView = show });
+    }
     private GallerySortRule[]? _activeViewSortOverride;
     internal IReadOnlyList<GallerySortRule> GallerySortRules => _activeViewSortOverride ?? _directorySettings.SortRules;
     internal bool HasActiveViewSortOverride => _activeViewSortOverride is not null;

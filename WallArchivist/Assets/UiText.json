@@ -186,7 +186,9 @@
     "Text_MoveTo": "移到…",
     "Text_RemoveFromThisSet": "移出此集",
     "Text_Undo": "撤销",
-    "Text_UndoCtrlZ": "撤销 (Ctrl+Z)"
+    "Text_UndoCtrlZ": "撤销 (Ctrl+Z)",
+    "Text_ShowTopicWorksInWorkView": "在「按作品」中显示泛题材文件夹",
+    "Text_ShowTopicWorksInWorkViewTip": "如「题材 · 风景」；关闭不影响搜索与标签"
   },
   "English": {
     "\n\n将跳过 {0:N0} 张本地壁纸。": "\n\nLocal wallpapers to skip: {0:N0}.",
@@ -4182,6 +4184,9 @@
     "恢复 {0:N0} 个文件夹的自动封面": "Restore auto covers for {0:N0} folders",
     "恢复 {0:N0} 个隐藏分类": "Restore {0:N0} hidden categories",
     "已撤销：{0}": "Undone: {0}",
-    "撤销 (Ctrl+Z)": "Undo (Ctrl+Z)"
+    "撤销 (Ctrl+Z)": "Undo (Ctrl+Z)",
+    "在「按作品」中显示泛题材文件夹": "Show generic topic folders in By Work",
+    "如「题材 · 风景」；关闭不影响搜索与标签": "e.g. \"Topic · Scenery\". Search and tags are unaffected.",
+    "显示设置保存失败。{0}": "Could not save display preference. {0}"
   }
 }

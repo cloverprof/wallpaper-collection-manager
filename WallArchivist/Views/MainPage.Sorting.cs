@@ -55,10 +55,13 @@ public sealed partial class MainPage
     private WallpaperGalleryEntry[] SortGalleryEntries(WallpaperGalleryEntry[] entries)
     {
         var rules = ViewModel.GallerySortRules;
-        if (entries.Length < 2 || rules.Count == 0) return entries;
+        if (entries.Length < 2) return entries;
+        bool hasTopicWorkFolders = entries.Any(entry =>
+            entry.Folder is { Key: var key } && ClassificationDirectorySettings.IsGenericTopicWork(key));
+        if (rules.Count == 0 && !hasTopicWorkFolders) return entries;
 
-        // Keep the folder section before the direct wallpaper section.
-        var sorted = entries.OrderBy(entry => entry.Folder is null);
+        // Keep specific IP work folders before generic topic-* folders, and all folders before direct wallpapers.
+        var sorted = entries.OrderBy(entry => ClassificationDirectorySettings.WorkFolderSortBucket(entry.Folder?.Key));
         foreach (var rule in rules)
         {
             sorted = rule.Field switch
