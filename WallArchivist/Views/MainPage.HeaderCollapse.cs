@@ -32,29 +32,33 @@ public sealed partial class MainPage
         Sort
     }
 
-    // Collapsed sticky header surface/ink uses the exact same adaptive luminance signal as the sidebar rail
-    // (ThemeService.IsLightAdaptiveSurface) so bright frosted desktops never show a dark top bar next to dark rail text.
-    private static readonly Color SceneCollapsedDarkTopColor = Color.FromArgb(0xC0, 0x14, 0x18, 0x22);
-    private static readonly Color SceneCollapsedDarkBottomColor = Color.FromArgb(0x9C, 0x14, 0x18, 0x22);
-    private static readonly Color SceneCollapsedHairlineColor = Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF);
-    private static readonly Color SceneCollapsedCaptionColor = Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF);
-    private static readonly Color SceneCollapsedLightSurfaceColor = Color.FromArgb(0xB8, 0xF4, 0xF6, 0xFA);
+    // Collapsed sticky header intentionally adds NO heavy darkening/whitening slab over the window
+    // material or scene banner so brightness stays continuous with the expanded header and rail.
+    // Contrast is carried by polarity-locked ink, the 1 DIP hairline, and tight Composition glyph shadows.
+    // Only extreme opposite-polarity banners receive a restrained CanvasColor veil so unshadowed
+    // right-side compact/caption icons stay legible.
+    private static readonly Color SceneCollapsedDarkHairlineColor = Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF);
+    private static readonly Color SceneCollapsedDarkCaptionColor = Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF);
     private static readonly Color SceneCollapsedLightHairlineColor = Color.FromArgb(0x1F, 0x00, 0x00, 0x00);
     private static readonly Color SceneCollapsedLightForegroundColor = Color.FromArgb(0xFF, 0x14, 0x18, 0x1F);
     private static readonly Color SceneCollapsedLightCaptionColor = Color.FromArgb(0xD9, 0x1F, 0x27, 0x33);
-    private static readonly LinearGradientBrush SceneCollapsedDarkGradientBrush = CreateSceneCollapsedDarkBrush();
+    private static readonly SolidColorBrush CollapsedTransparentSurfaceBrush = new(Microsoft.UI.Colors.Transparent);
+    private const byte CollapsedDarkExtremeSnowScrimAlpha = 0x59; // ~35%, only when dark-mode caption luma >= 0.78
+    private const byte CollapsedLightExtremeDarkScrimAlpha = 0x66; // ~40%, only when light-mode caption luma <= 0.22
+    private const double CollapsedLightExtremeDarkMaxLuma = 0.22;
     private const byte CompactAccentFillAlpha = 36; // ~14 %
 
-    private static LinearGradientBrush CreateSceneCollapsedDarkBrush()
+    internal static byte ComputeCollapsedSceneScrimAlpha(
+        bool useLightBar,
+        double bannerCaptionLuma,
+        bool isHighContrast)
     {
-        var brush = new LinearGradientBrush
-        {
-            StartPoint = new Windows.Foundation.Point(0, 0),
-            EndPoint = new Windows.Foundation.Point(0, 1)
-        };
-        brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = SceneCollapsedDarkTopColor });
-        brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = SceneCollapsedDarkBottomColor });
-        return brush;
+        if (isHighContrast || !double.IsFinite(bannerCaptionLuma))
+            return 0;
+        double luma = Math.Clamp(bannerCaptionLuma, 0d, 1d);
+        if (!useLightBar)
+            return luma >= TextReadabilityMath.DarkModeBrightZoneMinLuma ? CollapsedDarkExtremeSnowScrimAlpha : (byte)0;
+        return luma <= CollapsedLightExtremeDarkMaxLuma ? CollapsedLightExtremeDarkScrimAlpha : (byte)0;
     }
 
     private readonly HeaderCollapseController _headerCollapse = new();
@@ -77,7 +81,6 @@ public sealed partial class MainPage
     private FontFamily? _heroHeadingFont, _heroCaptionFont;
     private Brush? _heroHeadingBrush, _heroCaptionBrush;
     private SolidColorBrush? _sceneSurfaceBrush, _sceneHairlineBrush, _sceneForegroundBrush, _sceneCaptionBrush;
-    private SolidColorBrush? _translucentSurfaceBrush;
     private Brush? _collapsedSurfaceBrush, _collapsedHairlineBrush, _collapsedForegroundBrush, _collapsedCaptionBrush;
     private SolidColorBrush? _compactAccentFillBrush;
     private Style? _sceneButtonStyle, _compactHeaderButtonStyle;
@@ -329,40 +332,36 @@ public sealed partial class MainPage
         bool useLightBar = themes.IsLightAdaptiveSurface();
         if (themes.ShowScene)
         {
-            _sceneSurfaceBrush ??= new SolidColorBrush();
             _sceneHairlineBrush ??= new SolidColorBrush();
             _sceneForegroundBrush ??= new SolidColorBrush();
             _sceneCaptionBrush ??= new SolidColorBrush();
-            if (useLightBar)
+            byte scrimAlpha = ComputeCollapsedSceneScrimAlpha(
+                useLightBar,
+                themes.CurrentReadabilityStats.BannerCaption.MeanLuma,
+                themes.IsHighContrast);
+            if (scrimAlpha == 0)
             {
-                _sceneSurfaceBrush.Color = SceneCollapsedLightSurfaceColor;
-                _collapsedSurfaceBrush = _sceneSurfaceBrush;
+                _collapsedSurfaceBrush = CollapsedTransparentSurfaceBrush;
             }
             else
             {
-                _collapsedSurfaceBrush = SceneCollapsedDarkGradientBrush;
+                var canvas = themes.CanvasColor;
+                _sceneSurfaceBrush ??= new SolidColorBrush();
+                _sceneSurfaceBrush.Color = Color.FromArgb(scrimAlpha, canvas.R, canvas.G, canvas.B);
+                _collapsedSurfaceBrush = _sceneSurfaceBrush;
             }
-            _sceneHairlineBrush.Color = useLightBar ? SceneCollapsedLightHairlineColor : SceneCollapsedHairlineColor;
+            _sceneHairlineBrush.Color = useLightBar ? SceneCollapsedLightHairlineColor : SceneCollapsedDarkHairlineColor;
             _sceneForegroundBrush.Color = useLightBar ? SceneCollapsedLightForegroundColor : Microsoft.UI.Colors.White;
-            _sceneCaptionBrush.Color = useLightBar ? SceneCollapsedLightCaptionColor : SceneCollapsedCaptionColor;
+            _sceneCaptionBrush.Color = useLightBar ? SceneCollapsedLightCaptionColor : SceneCollapsedDarkCaptionColor;
             _collapsedHairlineBrush = _sceneHairlineBrush;
             _collapsedForegroundBrush = _sceneForegroundBrush;
             _collapsedCaptionBrush = _sceneCaptionBrush;
         }
         else
         {
-            var canvas = themes.CanvasColor;
-            byte alpha = useLightBar ? (byte)245 : (byte)235; // ~96 % / ~92 %
-            if (themes.Translucent)
-            {
-                _translucentSurfaceBrush ??= new SolidColorBrush();
-                _translucentSurfaceBrush.Color = Color.FromArgb(alpha, canvas.R, canvas.G, canvas.B);
-                _collapsedSurfaceBrush = _translucentSurfaceBrush;
-            }
-            else
-            {
-                _collapsedSurfaceBrush = ThemeService.Brush("BackgroundBrush");
-            }
+            _collapsedSurfaceBrush = themes.Translucent
+                ? CollapsedTransparentSurfaceBrush
+                : ThemeService.Brush("BackgroundBrush");
             _collapsedHairlineBrush = ThemeService.Brush("BorderBrush");
             _collapsedForegroundBrush = ThemeService.Brush("TextPrimaryBrush");
             _collapsedCaptionBrush = ThemeService.Brush("TextSecondaryBrush");
@@ -372,11 +371,78 @@ public sealed partial class MainPage
         _compactAccentFillBrush.Color = Color.FromArgb(CompactAccentFillAlpha, accent.R, accent.G, accent.B);
     }
 
+    private void SyncCollapsedSkyShade(bool collapsed)
+    {
+        if (SkyShade is null) return;
+        var themes = ThemeService.Active;
+        if (!themes.ShowScene || themes.SuppressFollowArtwork)
+        {
+            SkyShade.Opacity = 0d;
+            return;
+        }
+        // Collapsed Light Mode bars lock dark charcoal ink (#14181F); never leave a dark SkyShade beneath it.
+        if (collapsed && themes.IsLightAdaptiveSurface())
+        {
+            SkyShade.Opacity = 0d;
+            return;
+        }
+        var titleDecision = themes.BannerTitleReadability;
+        SkyShade.Opacity = titleDecision.UseDarkInk ? 0d : (titleDecision.UseShadow ? 0.55 : 1d);
+    }
+
+    private static TextReadabilityDecision ResolveCollapsedHeaderShadowDecision(ThemeService themes)
+    {
+        var prefs = themes.Current;
+        if (themes.IsHighContrast || prefs.LowMemory || prefs.TextReadability == TextReadabilityMode.Off)
+            return new TextReadabilityDecision(themes.IsLightAdaptiveSurface(), false, TextReadabilityMath.DarkShadowColor, 0f, 0f);
+
+        if (!themes.ShowScene || themes.SuppressFollowArtwork)
+            return themes.BannerTitleReadability;
+
+        bool useLightBar = themes.IsLightAdaptiveSurface();
+        var titleStats = themes.CurrentReadabilityStats.BannerTitle;
+        if (!useLightBar)
+        {
+            float opacity = FolderChromeReadabilityMath.ComputeShadowOpacity(titleStats.MeanLuma, titleStats.LumaStdDev);
+            if (themes.Translucent && prefs.Surface < 55)
+                opacity = Math.Max(opacity, 0.44f);
+            if (prefs.TextReadability == TextReadabilityMode.AlwaysShadow)
+                opacity = Math.Max(opacity, TextReadabilityMath.AlwaysShadowDarkOpacity);
+            return new TextReadabilityDecision(
+                UseDarkInk: false,
+                UseShadow: true,
+                ShadowColor: TextReadabilityMath.DarkShadowColor,
+                ShadowBlurRadius: FolderChromeReadabilityMath.TightShadowBlurRadius,
+                ShadowOpacity: opacity,
+                ShadowOffsetY: FolderChromeReadabilityMath.TightShadowDropOffsetY,
+                TightGlyphShadow: true);
+        }
+
+        bool needsLightHalo = prefs.TextReadability == TextReadabilityMode.AlwaysShadow
+            || titleStats.MeanLuma < 0.72
+            || titleStats.LumaStdDev >= FolderChromeReadabilityMath.TightShadowBusyMinStdDev;
+        if (!needsLightHalo)
+            return new TextReadabilityDecision(true, false, TextReadabilityMath.LightShadowColor, 0f, 0f);
+
+        float lightOpacity = prefs.TextReadability == TextReadabilityMode.AlwaysShadow
+            ? TextReadabilityMath.AlwaysShadowLightOpacity
+            : 0.54f;
+        return new TextReadabilityDecision(
+            UseDarkInk: true,
+            UseShadow: true,
+            ShadowColor: TextReadabilityMath.LightShadowColor,
+            ShadowBlurRadius: FolderChromeReadabilityMath.TightShadowBlurRadius,
+            ShadowOpacity: lightOpacity,
+            ShadowOffsetY: FolderChromeReadabilityMath.TightShadowDropOffsetY,
+            TightGlyphShadow: true);
+    }
+
     private void ApplyCollapsedSurface(bool collapsed, double height)
     {
         if (!collapsed)
         {
             CollapsedSurface.Visibility = Visibility.Collapsed;
+            SyncCollapsedSkyShade(collapsed: false);
             return;
         }
         if (_collapsedSurfaceBrush is null) RefreshCollapsedChromeBrushes();
@@ -384,6 +450,7 @@ public sealed partial class MainPage
         CollapsedSurface.Background = _collapsedSurfaceBrush;
         CollapsedSurface.BorderBrush = _collapsedHairlineBrush;
         CollapsedSurface.Visibility = Visibility.Visible;
+        SyncCollapsedSkyShade(collapsed: true);
     }
 
     /// <summary>Collapsed bars use the functional UI font; the expanded hero keeps the theme's fonts.</summary>
