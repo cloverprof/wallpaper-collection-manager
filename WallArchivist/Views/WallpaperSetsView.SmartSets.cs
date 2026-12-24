@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 using WallArchivist.ViewModels;
@@ -298,5 +299,214 @@ public sealed partial class WallpaperSetsView
     {
         if (sender is TextBlock tb)
             tb.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+    }
+
+    private WallpaperSetRow[] SelectedSetRows() =>
+        SetDirectoryList.SelectedItems.OfType<WallpaperSetRow>().Where(static r => !r.IsSectionHeader).ToArray();
+
+    private void UpdateMultiSelectBarState()
+    {
+        if (SelectSetRowsButton.IsChecked != true) return;
+        var selectedRows = SelectedSetRows();
+        int count = selectedRows.Length;
+        bool inManualFolder = _folderId.HasValue;
+        bool allSelectedAreSmart = !inManualFolder && count > 0
+            && selectedRows.All(static r => r.Folder?.Kind == WallpaperSetKind.SmartFilter);
+
+        if (allSelectedAreSmart)
+        {
+            // Smart sets are filter-driven: expose only "Copy as manual set" and "Add to playlist".
+            SelectAllSetRowsButton.Visibility = Visibility.Collapsed;
+            FreezeSelectedSmartSetsButton.Visibility = Visibility.Visible;
+            FreezeSelectedSmartSetsButton.IsEnabled = true;
+            AddSelectedToPlaylistButton.IsEnabled = true;
+            ManualSetMultiActionsRow.Visibility = Visibility.Collapsed;
+            SetPlaylistSelectionText.Text = UiText.Format($"已选 {count:N0} 个智能集");
+            return;
+        }
+
+        SelectAllSetRowsButton.Visibility = Visibility.Visible;
+        SelectAllSetRowsButton.Content = count > 0 && count == SetDirectoryList.Items.Count
+            ? UiText.Get("清空选择")
+            : UiText.Get("全选");
+        FreezeSelectedSmartSetsButton.Visibility = Visibility.Collapsed;
+        FreezeSelectedSmartSetsButton.IsEnabled = false;
+        AddSelectedToPlaylistButton.IsEnabled = count > 0;
+
+        if (inManualFolder)
+        {
+            ManualSetMultiActionsRow.Visibility = Visibility.Visible;
+            bool hasMoveTarget = count > 0 && ResolveBulkMoveTargets(_folderId!.Value, selectedRows).Length > 0;
+            MoveSelectedSetRowsButton.IsEnabled = hasMoveTarget;
+            ToolTipService.SetToolTip(MoveSelectedSetRowsButton,
+                count > 0 && !hasMoveTarget
+                    ? UiText.Get("先在这个壁纸集中新建其他文件夹。")
+                    : UiText.Get("把所选项目移到其他手动集或文件夹。"));
+            RemoveSelectedFromSetButton.IsEnabled = count > 0;
+            SetPlaylistSelectionText.Text = count == 0
+                ? UiText.Get("选择要整理或加入播放列表的项目")
+                : UiText.Format($"已选 {count:N0} 项");
+        }
+        else
+        {
+            ManualSetMultiActionsRow.Visibility = Visibility.Collapsed;
+            SetPlaylistSelectionText.Text = count == 0
+                ? UiText.Get("选择要加入播放列表的项目")
+                : UiText.Format($"已选 {count:N0} 项");
+        }
+    }
+
+    private MoveTarget[] ResolveBulkMoveTargets(Guid fromId, WallpaperSetRow[] selectedRows)
+    {
+        var folders = selectedRows.Select(static r => r.Folder).OfType<WallpaperSetFolder>().ToArray();
+        if (folders.Length > 0)
+        {
+            HashSet<Guid>? common = null;
+            foreach (var folder in folders)
+            {
+                var allowed = _store.MoveTargets(fromId, folder.Id).Select(static f => f.Id).ToHashSet();
+                if (common is null) common = allowed;
+                else common.IntersectWith(allowed);
+            }
+            if (common is null || common.Count == 0) return [];
+            return common.Select(id => new MoveTarget(id, string.Join(" › ", _store.PathTo(id).Select(static n => n.Name))))
+                .OrderBy(static t => t.Label, StringComparer.CurrentCultureIgnoreCase)
+                .ToArray();
+        }
+
+        Guid currentRoot = _store.PathTo(fromId)[0].Id;
+        var sameSet = new List<MoveTarget>();
+        var otherSets = new List<MoveTarget>();
+        foreach (var folder in _store.ManualFolders)
+        {
+            if (folder.Id == fromId) continue;
+            var path = _store.PathTo(folder.Id);
+            var target = new MoveTarget(folder.Id, string.Join(" › ", path.Select(static n => n.Name)));
+            if (path[0].Id == currentRoot) sameSet.Add(target);
+            else otherSets.Add(target);
+        }
+        return sameSet.OrderBy(static t => t.Label, StringComparer.CurrentCultureIgnoreCase)
+            .Concat(otherSets.OrderBy(static t => t.Label, StringComparer.CurrentCultureIgnoreCase))
+            .ToArray();
+    }
+
+    private void MoveSelectedSetRows_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || !_loaded || _folderId is not { } fromId || sender is not FrameworkElement anchor) return;
+        var selectedRows = SelectedSetRows();
+        if (selectedRows.Length == 0) return;
+
+        var targets = ResolveBulkMoveTargets(fromId, selectedRows);
+        if (targets.Length == 0)
+        {
+            SetStatus(UiText.Get("先在这个壁纸集中新建其他文件夹。"));
+            return;
+        }
+
+        var folderIds = selectedRows.Select(static r => r.Folder?.Id).OfType<Guid>().ToArray();
+        var itemKeys = selectedRows.Select(static r => r.Item?.Key).OfType<string>().ToArray();
+        Guid currentRoot = _store.PathTo(fromId)[0].Id;
+
+        var menu = UiFlyouts.CreateMenu(FlyoutPlacementMode.BottomEdgeAlignedLeft);
+        bool addedOtherSetSeparator = false;
+        bool hasSameSet = false;
+        foreach (var target in targets)
+        {
+            bool isOtherSet = _store.PathTo(target.Id)[0].Id != currentRoot;
+            if (!isOtherSet) hasSameSet = true;
+            if (isOtherSet && hasSameSet && !addedOtherSetSeparator)
+            {
+                menu.Items.Add(new MenuFlyoutSeparator());
+                addedOtherSetSeparator = true;
+            }
+            var item = new MenuFlyoutItem
+            {
+                Text = target.Label,
+                Icon = new SymbolIcon(Symbol.Folder)
+            };
+            Guid destinationId = target.Id;
+            string destinationLabel = target.Label;
+            item.Click += (_, _) =>
+            {
+                int moved = 0;
+                ChangeDirectory(() =>
+                {
+                    moved = _store.MoveItemsAndFolders(fromId, destinationId, folderIds, itemKeys);
+                    _onSetsChanged?.Invoke();
+                });
+                if (moved > 0) SetStatus(UiText.Format($"已移到「{destinationLabel}」（{moved:N0} 项）。"));
+            };
+            menu.Items.Add(item);
+        }
+        menu.ShowAt(anchor);
+    }
+
+    private async void RemoveSelectedFromSet_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || !_loaded || _folderId is not { } fromId) return;
+        var selectedRows = SelectedSetRows();
+        if (selectedRows.Length == 0) return;
+
+        var folderIds = selectedRows.Select(static r => r.Folder?.Id).OfType<Guid>().ToArray();
+        var itemKeys = selectedRows.Select(static r => r.Item?.Key).OfType<string>().ToArray();
+
+        if (folderIds.Length > 0)
+        {
+            string body = itemKeys.Length > 0
+                ? UiText.Format($"将移除 {itemKeys.Length:N0} 张壁纸引用，并删除 {folderIds.Length:N0} 个子文件夹及其引用。")
+                : UiText.Format($"将删除选中的 {folderIds.Length:N0} 个子文件夹及其引用。");
+            var dialog = SetDialog(UiText.Get("移出此集"),
+                new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap },
+                UiText.Get("移除"), ContentDialogButton.Close);
+            try
+            {
+                if (await TryShowSetDialogAsync(dialog) != ContentDialogResult.Primary) return;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                SetStatus(UiText.Format($"无法保存壁纸集。{ex.Message}"));
+                return;
+            }
+        }
+
+        int removedItems = 0;
+        ChangeDirectory(() =>
+        {
+            if (itemKeys.Length > 0)
+                removedItems = _store.RemoveWallpapers(fromId, itemKeys);
+            foreach (var fid in folderIds)
+                _store.RemoveFolder(fid);
+            _onSetsChanged?.Invoke();
+        });
+        int totalRemoved = removedItems + folderIds.Length;
+        if (totalRemoved > 0) SetStatus(UiText.Format($"已移出 {totalRemoved:N0} 项。"));
+    }
+
+    private void FreezeSelectedSmartSets_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || !_loaded) return;
+        var smartSets = SelectedSetRows()
+            .Select(static r => r.Folder)
+            .OfType<WallpaperSetFolder>()
+            .Where(static f => f.Kind == WallpaperSetKind.SmartFilter && f.SmartQuery is not null)
+            .ToArray();
+        if (smartSets.Length == 0) return;
+
+        int frozen = 0;
+        ChangeDirectory(() =>
+        {
+            foreach (var smart in smartSets)
+            {
+                var items = _model.EvaluateSmartSet(smart.SmartQuery!, respectCurrentAgeRatings: true)
+                    .Select(MainViewModel.ToWallpaperSetItem)
+                    .Where(static item => !string.IsNullOrWhiteSpace(item.Key))
+                    .ToArray();
+                string copyName = UiText.Format($"{smart.Name}（手动）");
+                _store.FreezeSmartSetToManual(smart.Id, copyName, items);
+                frozen++;
+            }
+            _onSetsChanged?.Invoke();
+        });
+        if (frozen > 0) SetStatus(UiText.Format($"已复制 {frozen:N0} 个智能集为手动集。"));
     }
 }

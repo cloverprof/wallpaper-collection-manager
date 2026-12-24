@@ -209,8 +209,21 @@
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <Button x:Name="SelectAllSetRowsButton" Content="{StaticResource Text_SelectAll}" MinHeight="34" CornerRadius="8"
                             Click="SelectAllSetRows_Click" />
+                    <Button x:Name="FreezeSelectedSmartSetsButton" Content="{StaticResource Text_CopyAsManualSet}" MinHeight="34" CornerRadius="8"
+                            Click="FreezeSelectedSmartSets_Click" Visibility="Collapsed" IsEnabled="False" />
                     <Button x:Name="AddSelectedToPlaylistButton" Content="{StaticResource Text_AddToPlaylist}" MinHeight="34" CornerRadius="8"
                             Style="{ThemeResource AccentButtonStyle}" Click="AddSelectedToPlaylist_Click" IsEnabled="False" />
+                </StackPanel>
+                <StackPanel x:Name="ManualSetMultiActionsRow" Orientation="Horizontal" Spacing="6" Visibility="Collapsed">
+                    <Button x:Name="MoveSelectedSetRowsButton" MinHeight="34" CornerRadius="8"
+                            Click="MoveSelectedSetRows_Click" IsEnabled="False">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <TextBlock Text="{StaticResource Text_MoveTo}" VerticalAlignment="Center" />
+                            <FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="RemoveSelectedFromSetButton" Content="{StaticResource Text_RemoveFromThisSet}" MinHeight="34" CornerRadius="8"
+                            Click="RemoveSelectedFromSet_Click" IsEnabled="False" />
                 </StackPanel>
                 <TextBlock x:Name="SetPlaylistSelectionText" Foreground="{ThemeResource TextSecondaryBrush}" />
             </StackPanel>

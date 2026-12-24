@@ -96,7 +96,7 @@ public sealed partial class MainPage
         var panel = new WallpaperConfigPanel(wallpaperService, monitorService, ConfigStore, ViewModel)
         {
             FilteredWallpapersProvider = () => ViewModel.Wallpapers.ToArray(),
-            SelectedWallpapersProvider = () => SelectedGalleryWallpapers().ToArray()
+            SelectedWallpapersProvider = () => ResolveSelectedBatchWallpapers()
         };
         panel.SetHostContext(isFloatingMode, hostProvider);
         panel.SetSidebarDockAvailable(!ShouldFallbackConfigToFloating());
@@ -145,6 +145,13 @@ public sealed partial class MainPage
             : ShowConfigInFloatingWindow();
 
         await panel.LoadWallpaperAsync(wallpaper, monitorIndex);
+    }
+
+    internal async Task OpenBatchWallpaperConfigAsync()
+    {
+        var selected = ResolveSelectedBatchWallpapers();
+        if (selected.Length == 0) return;
+        await OpenWallpaperConfigAsync(selected[0]);
     }
 
     private async void WallpaperConfigButton_Click(object sender, RoutedEventArgs e)

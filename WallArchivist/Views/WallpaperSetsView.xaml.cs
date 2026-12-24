@@ -1036,14 +1036,7 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private void SetDirectorySelection_Changed(object sender, SelectionChangedEventArgs e) => UpdatePlaylistSelection();
 
-    private void UpdatePlaylistSelection()
-    {
-        if (SelectSetRowsButton.IsChecked != true) return;
-        int count = SetDirectoryList.SelectedItems.Count;
-        SetPlaylistSelectionText.Text = count == 0 ? UiText.Get("选择要加入播放列表的项目") : UiText.Format($"已选 {count:N0} 项");
-        SelectAllSetRowsButton.Content = count > 0 && count == SetDirectoryList.Items.Count ? UiText.Get("清空选择") : UiText.Get("全选");
-        AddSelectedToPlaylistButton.IsEnabled = count > 0;
-    }
+    private void UpdatePlaylistSelection() => UpdateMultiSelectBarState();
 
     private void SelectAllSetRows_Click(object sender, RoutedEventArgs e)
     {
