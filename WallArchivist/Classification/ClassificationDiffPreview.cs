@@ -11,7 +11,8 @@ internal sealed record ClassificationImpactDiff(
     int GainedCount,
     int ChangedCount,
     int LostCount,
-    WallpaperDiffSample[] Samples)
+    WallpaperDiffSample[] Samples,
+    int StrippedRatingOverrides = 0)
 {
     public bool HasLocalImpact => GainedCount > 0 || ChangedCount > 0 || LostCount > 0;
 
@@ -49,6 +50,13 @@ internal sealed record ClassificationImpactDiff(
         else
         {
             lines.Add(UiText.Get("本库当前已下载壁纸的分类结果无变化。"));
+        }
+
+        if (StrippedRatingOverrides > 0)
+        {
+            lines.Add(UiText.IsEnglish
+                ? $"Note: {StrippedRatingOverrides:N0} rating override(s) in this full rules file are ignored; use incremental merge to review rating suggestions."
+                : $"注意：完整规则导入会忽略其中的 {StrippedRatingOverrides:N0} 条分级覆盖；如需应用分级建议请改用「增量合并（推荐）」。");
         }
 
         return string.Join("\n", lines);

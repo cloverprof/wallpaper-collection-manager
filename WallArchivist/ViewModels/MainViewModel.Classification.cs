@@ -1219,20 +1219,30 @@ public partial class MainViewModel
         return hasRealWork && !tags.Any(t => t.Key.Kind == FacetKind.Character && t.Key.Id.Length > 0);
     }
 
+    internal int LastImportStrippedRatingOverrides { get; private set; }
+
     public async Task ImportClassificationRulesAsync(string json)
     {
         if (System.Text.Encoding.UTF8.GetByteCount(json) > ClassificationStore.MaxRuleBytes)
             throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
         var parsed = await Task.Run(() => ClassificationRules.Parse(json));
         var (personal, visualOverrides) = parsed.ExtractAndStripVisualOverrides();
-        (personal, _) = personal.ExtractAndStripRatingOverrides();
+        var (cleanedPersonal, ratingOverrides) = personal.ExtractAndStripRatingOverrides();
+        personal = cleanedPersonal;
+        LastImportStrippedRatingOverrides = ratingOverrides.Length;
+        if (ratingOverrides.Length > 0)
+            System.Diagnostics.Debug.WriteLine($"Full rule import stripped {ratingOverrides.Length} rating override(s) from classification.rules.json.");
         await WithClassificationUpdateAsync(async () =>
         {
             if (visualOverrides.Length > 0)
                 await Task.Run(() => _visualStyleIndex.ApplyVisualOverrides(visualOverrides, save: true));
             var effective = CommunityClassification.Combine(_communityRules, personal, _communityState);
             await RebuildClassificationAsync(effective, _workshopCache, savePersonalRules: personal, resetHistoryMatches: true);
-            ClassificationNotice = null;
+            ClassificationNotice = ratingOverrides.Length > 0
+                ? (UiText.IsEnglish
+                    ? $"Ignored {ratingOverrides.Length:N0} rating override(s) from the full rules file; use incremental merge to review rating suggestions."
+                    : $"完整规则导入已忽略其中的 {ratingOverrides.Length:N0} 条分级覆盖；如需应用分级建议请改用「增量合并（推荐）」。")
+                : null;
             SetClassificationFilters([]);
         });
     }
@@ -1258,16 +1268,27 @@ public partial class MainViewModel
         if (System.Text.Encoding.UTF8.GetByteCount(rawText) > ClassificationStore.MaxRuleBytes)
             throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
         var activeCommunity = _communityState.Enabled ? _communityRules : null;
-        var nextPersonal = fullReplace
-            ? ClassificationRules.Parse(rawText).ExtractAndStripVisualOverrides().CleanedRules.ExtractAndStripRatingOverrides().CleanedRules
-            : CommunityClassification.MergePatchWithOverrides(_personalRules, activeCommunity, rawText).PersonalRules;
+        int strippedRatingOverrides = 0;
+        ClassificationRules nextPersonal;
+        if (fullReplace)
+        {
+            var visualCleaned = ClassificationRules.Parse(rawText).ExtractAndStripVisualOverrides().CleanedRules;
+            var ratingStripped = visualCleaned.ExtractAndStripRatingOverrides();
+            nextPersonal = ratingStripped.CleanedRules;
+            strippedRatingOverrides = ratingStripped.RatingOverrides.Length;
+        }
+        else
+        {
+            nextPersonal = CommunityClassification.MergePatchWithOverrides(_personalRules, activeCommunity, rawText).PersonalRules;
+        }
         var nextEffective = CommunityClassification.Combine(_communityRules, nextPersonal, _communityState);
         var wallpapers = _wallpapers.Where(w => w.ProjectJsonPath is not null).ToArray();
         var inputs = wallpapers.Select(w => IndexInput(w, _workshopCache)).ToArray();
         var byPath = wallpapers.ToDictionary(w => w.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
         return ClassificationDiffPreview.ComputeImpact(
             inputs, _classificationRules, nextEffective, _wallpaperTagOverrides,
-            input => byPath.TryGetValue(input.Key, out var wp) ? ClassificationFolderCover.IdentityOf(wp) : null);
+            input => byPath.TryGetValue(input.Key, out var wp) ? ClassificationFolderCover.IdentityOf(wp) : null)
+            with { StrippedRatingOverrides = strippedRatingOverrides };
     }
 
     internal async Task RollbackPreviousPersonalRulesAsync()
@@ -1366,17 +1387,26 @@ public partial class MainViewModel
             .ToDictionary(w => w.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
 
         var metadataChanges = new List<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)>(directChanges.Length);
-        var touched = new List<WallpaperInfo>(directChanges.Length);
+        var touched = new List<(WallpaperInfo Wallpaper, ArchiveRating? Rating, RatingSource? Source)>(directChanges.Length);
         foreach (var change in directChanges)
         {
             if (!byPath.TryGetValue(change.ProjectJsonPath, out var wp)) continue;
-            wp.RefinedRating = change.Rating;
-            wp.RatingSource = change.Source;
             metadataChanges.Add((change.ProjectJsonPath, change.Rating, change.Source));
-            touched.Add(wp);
+            touched.Add((wp, change.Rating, change.Source));
         }
         if (metadataChanges.Count > 0)
-            ApplyPersistedRatingChanges(metadataChanges, touched);
+        {
+            _favoritesService.SetRefinedRatingBatch(metadataChanges);
+            foreach (var (wp, rating, source) in touched)
+            {
+                wp.RefinedRating = rating;
+                wp.RatingSource = source;
+                UpdateHistoryRating(wp);
+                if (wp.ProjectJsonPath is { } path)
+                    _classificationIndex?.UpdateRatingTag(path, wp.EffectiveArchiveRating, WallpaperContentRatings.FormatOriginNote(wp));
+            }
+            FilterWallpapers(forceNotify: true);
+        }
     }
 
     internal async Task RenameClassificationCategoryAsync(FacetKey key, string newName, bool keepOldNameAsAlias)

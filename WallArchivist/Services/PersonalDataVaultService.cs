@@ -486,6 +486,7 @@ public sealed class PersonalDataVaultService : IDisposable
                     }
                 }
             }
+            CleanupStalePresetArtwork(targetProfile, restoredSet);
         }
         catch (Exception rollbackEx) when (rollbackEx is not OutOfMemoryException)
         {
@@ -937,7 +938,9 @@ public sealed class PersonalDataVaultService : IDisposable
                 "favorites.json" or "groups.json" or "playlists.json" => MergeStringArrayJson(localBytes, importedBytes),
                 "playlist_contents.json" => MergePlaylistContentsJson(localBytes, importedBytes),
                 "classification.workshop.json" => MergeWorkshopCacheJson(localBytes, importedBytes),
-                "metadata.json" or "categories.json" or "classification.history.json" =>
+                "visual-style-index.json" => VisualStyleIndex.MergeJsonBytes(localBytes, importedBytes),
+                "metadata.json" => MergeMetadataJson(localBytes, importedBytes),
+                "categories.json" or "classification.history.json" =>
                     MergeJsonObjectUnion(localBytes, importedBytes),
                 "appearance.json" => MergeAppearanceJson(localBytes, importedBytes),
                 "session-state.json" => MergeSessionStateJson(localBytes, importedBytes),
@@ -1294,6 +1297,163 @@ public sealed class PersonalDataVaultService : IDisposable
         return Encoding.UTF8.GetBytes(local.ToJsonString(ClassificationRules.JsonOptions));
     }
 
+    private static byte[] MergeMetadataJson(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = JsonNode.Parse(StripUtf8Bom(localBytes)) as JsonObject;
+        var imported = JsonNode.Parse(StripUtf8Bom(importedBytes)) as JsonObject;
+        if (local is null) return importedBytes;
+        if (imported is null) return localBytes;
+
+        foreach (var (impKey, impNode) in imported)
+        {
+            if (impNode is null) continue;
+            string? existingKey = local.Select(kv => kv.Key)
+                .FirstOrDefault(k => StringComparer.OrdinalIgnoreCase.Equals(k, impKey));
+
+            if (existingKey is null || local[existingKey] is null)
+            {
+                local[impKey] = impNode.DeepClone();
+                continue;
+            }
+
+            if (local[existingKey] is not JsonObject locObj || impNode is not JsonObject impObj)
+                continue;
+
+            MergeMetadataEntryFields(locObj, impObj);
+        }
+
+        return Encoding.UTF8.GetBytes(local.ToJsonString(ClassificationRules.JsonOptions));
+    }
+
+    private static void MergeMetadataEntryFields(JsonObject local, JsonObject imported)
+    {
+        static bool TryFindProp(JsonObject obj, string targetName, out string? actualKey, out JsonNode? value)
+        {
+            foreach (var kv in obj)
+            {
+                if (StringComparer.OrdinalIgnoreCase.Equals(kv.Key, targetName))
+                {
+                    actualKey = kv.Key;
+                    value = kv.Value;
+                    return true;
+                }
+            }
+            actualKey = null;
+            value = null;
+            return false;
+        }
+
+        static string? ReadString(JsonNode? node)
+        {
+            if (node is not JsonValue val) return null;
+            return val.TryGetValue<string>(out var s) ? s : null;
+        }
+
+        static bool HasEffectiveRefinedRating(JsonObject obj, out string? ratingText)
+        {
+            ratingText = null;
+            if (TryFindProp(obj, "RefinedRating", out _, out var rNode) && rNode is not null)
+            {
+                string? s = ReadString(rNode);
+                if (!string.IsNullOrWhiteSpace(s) && !string.Equals(s, "Unknown", StringComparison.OrdinalIgnoreCase))
+                {
+                    ratingText = s;
+                    return true;
+                }
+                if (rNode is JsonValue rv && rv.TryGetValue<int>(out int num) && num > 0 && Enum.IsDefined((ArchiveRating)num))
+                {
+                    ratingText = ((ArchiveRating)num).ToString();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        static bool IsTrueBool(JsonObject obj, string propName) =>
+            TryFindProp(obj, propName, out _, out var bNode)
+            && bNode is JsonValue bv
+            && bv.TryGetValue<bool>(out bool b)
+            && b;
+
+        bool locHasRefined = HasEffectiveRefinedRating(local, out string? locRatingText);
+        bool locLegacyR18 = IsTrueBool(local, "IsR18");
+        bool impHasRefined = HasEffectiveRefinedRating(imported, out string? impRatingText);
+        bool impLegacyR18 = IsTrueBool(imported, "IsR18");
+
+        if (!locHasRefined && !locLegacyR18)
+        {
+            if (impHasRefined && TryFindProp(imported, "RefinedRating", out var impRatingKey, out var impRatingNode) && impRatingNode is not null)
+            {
+                TryFindProp(local, "RefinedRating", out var locRatingKey, out _);
+                local[locRatingKey ?? impRatingKey!] = impRatingNode.DeepClone();
+                if (TryFindProp(imported, "RatingSource", out var impSrcKey, out var impSrcNode) && impSrcNode is not null)
+                {
+                    TryFindProp(local, "RatingSource", out var locSrcKey, out _);
+                    local[locSrcKey ?? impSrcKey!] = impSrcNode.DeepClone();
+                }
+                if (TryFindProp(local, "IsR18", out var locIsR18Key, out _) && locIsR18Key is not null)
+                    local[locIsR18Key] = false;
+            }
+            else if (impLegacyR18 && TryFindProp(imported, "IsR18", out var impIsR18Key, out _))
+            {
+                TryFindProp(local, "IsR18", out var locIsR18Key, out _);
+                local[locIsR18Key ?? impIsR18Key!] = true;
+            }
+        }
+        else if (locHasRefined && impHasRefined
+            && string.Equals(locRatingText, impRatingText, StringComparison.OrdinalIgnoreCase)
+            && (!TryFindProp(local, "RatingSource", out var locSrcKey2, out var locSrcVal2) || locSrcVal2 is null)
+            && TryFindProp(imported, "RatingSource", out var impSrcKey2, out var impSrcVal2) && impSrcVal2 is not null)
+        {
+            local[locSrcKey2 ?? impSrcKey2!] = impSrcVal2.DeepClone();
+        }
+
+        // Preserve local Alias / explicit empty DisplayNameOverride (which intentionally restores original title).
+        bool locHasAlias = TryFindProp(local, "Alias", out _, out var locAliasNode)
+            && !string.IsNullOrWhiteSpace(ReadString(locAliasNode));
+        bool locHasOverride = TryFindProp(local, "DisplayNameOverride", out _, out var locOvrNode)
+            && locOvrNode is not null;
+        if (!locHasAlias && !locHasOverride)
+        {
+            if (TryFindProp(imported, "Alias", out var impAliasKey, out var impAliasNode)
+                && !string.IsNullOrWhiteSpace(ReadString(impAliasNode)))
+            {
+                TryFindProp(local, "Alias", out var locAliasKey, out _);
+                local[locAliasKey ?? impAliasKey!] = impAliasNode!.DeepClone();
+            }
+            if (TryFindProp(imported, "DisplayNameOverride", out var impOvrKey, out var impOvrNode)
+                && impOvrNode is not null)
+            {
+                TryFindProp(local, "DisplayNameOverride", out var locOvrKey, out _);
+                local[locOvrKey ?? impOvrKey!] = impOvrNode.DeepClone();
+            }
+        }
+
+        bool locHasGroups = TryFindProp(local, "Groups", out var locGroupsKey, out var locGroupsNode)
+            && locGroupsNode is JsonArray { Count: > 0 };
+        if (!locHasGroups
+            && TryFindProp(imported, "Groups", out var impGroupsKey, out var impGroupsNode)
+            && impGroupsNode is JsonArray { Count: > 0 })
+        {
+            local[locGroupsKey ?? impGroupsKey!] = impGroupsNode.DeepClone();
+        }
+
+        foreach (var (impField, impFieldVal) in imported)
+        {
+            if (impFieldVal is null) continue;
+            if (StringComparer.OrdinalIgnoreCase.Equals(impField, "RefinedRating")
+                || StringComparer.OrdinalIgnoreCase.Equals(impField, "RatingSource")
+                || StringComparer.OrdinalIgnoreCase.Equals(impField, "IsR18")
+                || StringComparer.OrdinalIgnoreCase.Equals(impField, "Alias")
+                || StringComparer.OrdinalIgnoreCase.Equals(impField, "DisplayNameOverride")
+                || StringComparer.OrdinalIgnoreCase.Equals(impField, "Groups"))
+                continue;
+
+            if (!TryFindProp(local, impField, out var existingFieldKey, out var existingFieldVal) || existingFieldVal is null)
+                local[existingFieldKey ?? impField] = impFieldVal.DeepClone();
+        }
+    }
+
     private static byte[] MergeAppearanceJson(byte[] localBytes, byte[] importedBytes)
     {
         var local = JsonSerializer.Deserialize<AppearanceSettings>(localBytes, ClassificationRules.JsonOptions)?.Normalize();
@@ -1478,6 +1638,7 @@ public sealed class PersonalDataVaultService : IDisposable
         if (!Directory.Exists(profileRoot)) return list;
 
         byte[]? themePresetsBytes = null;
+        byte[]? appearanceBytes = null;
         foreach (string rel in CuratedRelativeFiles)
         {
             string fullPath = Path.Combine(profileRoot, rel.Replace('/', Path.DirectorySeparatorChar));
@@ -1492,22 +1653,26 @@ public sealed class PersonalDataVaultService : IDisposable
                 list.Add(new CollectedPayloadFile(rel, bytes, mtime));
                 if (StringComparer.OrdinalIgnoreCase.Equals(rel, ThemePresetStore.FileName))
                     themePresetsBytes = bytes;
+                else if (StringComparer.OrdinalIgnoreCase.Equals(rel, AppearanceSettings.FileName))
+                    appearanceBytes = bytes;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 Debug.WriteLine($"Skipping unreadable curated file {fullPath}: {ex.Message}");
             }
         }
-        CollectReferencedPresetArtwork(profileRoot, themePresetsBytes, list);
+        CollectReferencedPresetArtwork(profileRoot, themePresetsBytes, appearanceBytes, list);
         return list;
     }
 
     private static void CollectReferencedPresetArtwork(
         string profileRoot,
         byte[]? themePresetsBytes,
+        byte[]? appearanceBytes,
         List<CollectedPayloadFile> target)
     {
         var referencedIds = ThemePresetStore.CollectReferencedArtworkIds(themePresetsBytes);
+        CollectAppearanceArtworkId(appearanceBytes, referencedIds);
         if (referencedIds.Count == 0) return;
 
         long runningTotal = target.Sum(c => (long)c.Bytes.Length);
@@ -1539,6 +1704,21 @@ public sealed class PersonalDataVaultService : IDisposable
             {
                 Debug.WriteLine($"Skipping unreadable preset artwork {fullPath}: {ex.Message}");
             }
+        }
+    }
+
+    private static void CollectAppearanceArtworkId(byte[]? appearanceBytes, HashSet<string> referencedIds)
+    {
+        if (appearanceBytes is null || appearanceBytes.Length == 0) return;
+        try
+        {
+            var appearance = JsonSerializer.Deserialize<AppearanceSettings>(StripUtf8Bom(appearanceBytes), ClassificationRules.JsonOptions);
+            if (appearance is { Personal: true, ArtworkId: { } id } && AppearanceSettings.ValidId(id))
+                referencedIds.Add(id.ToLowerInvariant());
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            Debug.WriteLine($"Could not inspect appearance artwork ID: {ex.Message}");
         }
     }
 

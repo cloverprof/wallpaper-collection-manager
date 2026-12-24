@@ -1202,12 +1202,7 @@ namespace WallArchivist.ViewModels
             }
             if (changes.Count == 0) return 0;
 
-            foreach (var (wallpaper, _, _) in snapshot)
-            {
-                wallpaper.RefinedRating = normalizedRating;
-                wallpaper.RatingSource = normalizedSource;
-            }
-            ApplyPersistedRatingChanges(changes, snapshot.Select(s => s.Wallpaper));
+            ApplyPersistedRatingChanges(changes, snapshot, normalizedRating, normalizedSource);
 
             if (recordUndo)
             {
@@ -1225,26 +1220,35 @@ namespace WallArchivist.ViewModels
         {
             if (snapshot.Length == 0) return;
             var changes = new List<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)>(snapshot.Length);
-            var touched = new List<WallpaperInfo>(snapshot.Length);
+            foreach (var (wallpaper, prevRating, prevSource) in snapshot)
+            {
+                if (string.IsNullOrEmpty(wallpaper.ProjectJsonPath)) continue;
+                changes.Add((wallpaper.ProjectJsonPath, prevRating, prevSource));
+            }
+            if (changes.Count == 0) return;
+            _favoritesService.SetRefinedRatingBatch(changes);
             foreach (var (wallpaper, prevRating, prevSource) in snapshot)
             {
                 if (string.IsNullOrEmpty(wallpaper.ProjectJsonPath)) continue;
                 wallpaper.RefinedRating = prevRating;
                 wallpaper.RatingSource = prevSource;
-                changes.Add((wallpaper.ProjectJsonPath, prevRating, prevSource));
-                touched.Add(wallpaper);
+                UpdateHistoryRating(wallpaper);
+                _classificationIndex?.UpdateRatingTag(wallpaper.ProjectJsonPath, wallpaper.EffectiveArchiveRating, WallpaperContentRatings.FormatOriginNote(wallpaper));
             }
-            if (changes.Count == 0) return;
-            ApplyPersistedRatingChanges(changes, touched);
+            FilterWallpapers(forceNotify: true);
         }
 
         private void ApplyPersistedRatingChanges(
             List<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)> changes,
-            IEnumerable<WallpaperInfo> touched)
+            List<(WallpaperInfo Wallpaper, ArchiveRating? PreviousRating, RatingSource? PreviousSource)> snapshot,
+            ArchiveRating? newRating,
+            RatingSource? newSource)
         {
             _favoritesService.SetRefinedRatingBatch(changes);
-            foreach (var wp in touched)
+            foreach (var (wp, _, _) in snapshot)
             {
+                wp.RefinedRating = newRating;
+                wp.RatingSource = newSource;
                 UpdateHistoryRating(wp);
                 if (wp.ProjectJsonPath is { } path)
                     _classificationIndex?.UpdateRatingTag(path, wp.EffectiveArchiveRating, WallpaperContentRatings.FormatOriginNote(wp));

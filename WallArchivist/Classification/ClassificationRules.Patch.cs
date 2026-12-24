@@ -393,6 +393,9 @@ public sealed partial record ClassificationRules
                 resolvedRating,
                 resolvedRatingBasis);
 
+            if (!normalizedPatch.HasSemanticContent && resolvedVisual is null && resolvedRating is null)
+                continue;
+
             if (items.TryGetValue(itemId, out var prev) && normalizedPatch.ReplaceTitleWorksAndCharacters != true)
             {
                 items[itemId] = MergeItemLabels(prev, normalizedPatch);
@@ -401,7 +404,7 @@ public sealed partial record ClassificationRules
             {
                 items[itemId] = normalizedPatch;
             }
-            if (normalizedPatch.HasSemanticContent || (resolvedVisual is null && resolvedRating is null))
+            if (normalizedPatch.HasSemanticContent)
                 upsertedItems++;
         }
 
@@ -482,6 +485,8 @@ public sealed partial record ClassificationRules
         if (TryGetPropertyIgnoreCase(target, "version", out var verProp)
             && (verProp.ValueKind != JsonValueKind.Number || !verProp.TryGetInt32(out int v) || v != CurrentVersion))
             throw new InvalidDataException(UiText.Get("规则文件的 version 必须为 1。"));
+
+        RejectRemovedVisualFields(target);
 
         var parsed = target.Deserialize<ClassificationRules>(JsonOptions)
             ?? throw new InvalidDataException(UiText.Get("无法解析规则 JSON。"));

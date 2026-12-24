@@ -630,6 +630,7 @@ WallArchivist.ClassificationChecks.StatusBarUndoChecks.Run(Check);
 WallArchivist.ClassificationChecks.TopicWorkToggleChecks.Run(Check);
 WallArchivist.ClassificationChecks.ArchiveRatingChecks.Run(Check);
 WallArchivist.ClassificationChecks.TagOrganizerChecks.Run(Check);
+WallArchivist.ClassificationChecks.PreReleaseVaultShareChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");

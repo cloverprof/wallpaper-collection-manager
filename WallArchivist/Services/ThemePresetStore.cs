@@ -78,7 +78,7 @@ internal sealed record ThemePresetSettings
         return this with
         {
             Scene = resolvedScene,
-            ArtworkId = validArtwork ? ArtworkId!.ToLowerInvariant() : null,
+            ArtworkId = resolvedScene == SceneTheme.CustomId && validArtwork ? ArtworkId!.ToLowerInvariant() : null,
             ArtworkTint = AppearanceSettings.Hex(ArtworkTint),
             ArtworkAccent = AppearanceSettings.Hex(ArtworkAccent),
             ArtworkAspect = double.IsFinite(ArtworkAspect) ? Math.Clamp(ArtworkAspect, .01, 100) : 16d / 9,

@@ -5,7 +5,11 @@ using WallArchivist.Classification;
 
 namespace WallArchivist.Services;
 
-internal sealed record LibraryBackup(int Version, DateTimeOffset CreatedAt, Dictionary<string, JsonElement> Files);
+internal sealed record LibraryBackup(
+    int Version,
+    DateTimeOffset CreatedAt,
+    Dictionary<string, JsonElement> Files,
+    Dictionary<string, string>? PresetArtworkBase64 = null);
 
 internal sealed class LibraryBackupStore(string profile)
 {
@@ -23,11 +27,12 @@ internal sealed class LibraryBackupStore(string profile)
     private const string Playback = "playback_config.json";
     private const string ThemeOverrides = WallpaperThemeOverrideStore.FileName;
     private const string ThemePresets = ThemePresetStore.FileName;
+    private const string Appearance = AppearanceSettings.FileName;
     private const string WallpaperSets = WallpaperSetStore.FileName;
     private static readonly string[] RequiredSections =
         [Rules, Manual, DirectorySettings, Favorites, Metadata, Categories, Groups, Playlists, PlaylistContents, Playback];
     private static readonly string[] Sections =
-        [Rules, Manual, DirectorySettings, Favorites, Metadata, Categories, Groups, Playlists, PlaylistContents, Playback, ThemeOverrides, ThemePresets, WallpaperSets];
+        [Rules, Manual, DirectorySettings, Favorites, Metadata, Categories, Groups, Playlists, PlaylistContents, Playback, ThemeOverrides, ThemePresets, Appearance, WallpaperSets];
     private static readonly JsonSerializerOptions Json = ClassificationRules.JsonOptions;
 
     private sealed record PlaybackSettings(string? CurrentPlayingPlaylist = null, int PlayInterval = 300,
@@ -97,13 +102,65 @@ internal sealed class LibraryBackupStore(string profile)
     public LibraryBackup Capture(string currentRules)
     {
         var files = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        byte[]? themePresetsBytes = null;
+        byte[]? appearanceBytes = null;
         foreach (string name in Sections)
         {
             string path = Path.Combine(profile, name);
             string contents = name == Rules ? currentRules : File.Exists(path) ? ReadBounded(path) : DefaultSection(name);
             files[name] = Normalize(name, JsonSerializer.Deserialize<JsonElement>(contents, Json), WorkshopWallpaperReference.ForPath);
+            if (name == ThemePresets) themePresetsBytes = Encoding.UTF8.GetBytes(files[name].GetRawText());
+            else if (name == Appearance) appearanceBytes = Encoding.UTF8.GetBytes(files[name].GetRawText());
         }
-        return new(Version, DateTimeOffset.UtcNow, files);
+        var artwork = CaptureReferencedArtwork(profile, themePresetsBytes, appearanceBytes, files);
+        return new(Version, DateTimeOffset.UtcNow, files, artwork);
+    }
+
+    private static Dictionary<string, string>? CaptureReferencedArtwork(
+        string profileDir,
+        byte[]? themePresetsBytes,
+        byte[]? appearanceBytes,
+        Dictionary<string, JsonElement> files)
+    {
+        var ids = ThemePresetStore.CollectReferencedArtworkIds(themePresetsBytes);
+        if (appearanceBytes is { Length: > 0 })
+        {
+            try
+            {
+                var appearance = JsonSerializer.Deserialize<AppearanceSettings>(appearanceBytes, Json);
+                if (appearance is { Personal: true, ArtworkId: { } artId } && AppearanceSettings.ValidId(artId))
+                    ids.Add(artId.ToLowerInvariant());
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException) { }
+        }
+        if (ids.Count == 0) return null;
+
+        long approxJsonBytes = files.Values.Sum(v => (long)Encoding.UTF8.GetByteCount(v.GetRawText())) + 4096;
+        Dictionary<string, string>? map = null;
+        foreach (string id in ids.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+        {
+            string fullPath = ThemePresetStore.PresetArtworkPath(profileDir, id);
+            if (!File.Exists(fullPath))
+            {
+                string legacyPath = AppearanceSettings.LegacyArtworkPath(profileDir, id);
+                if (!File.Exists(legacyPath)) continue;
+                fullPath = legacyPath;
+            }
+            var info = new FileInfo(fullPath);
+            if (!info.Exists || info.Length == 0 || info.Length > PersonalDataVaultService.MaxSinglePresetArtworkBytes) continue;
+            long encodedEstimate = ((info.Length + 2) / 3) * 4 + 128;
+            if (approxJsonBytes + encodedEstimate > MaxBackupBytes - 65_536) break;
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(fullPath);
+                if (bytes.Length == 0) continue;
+                string rel = $"{ThemePresetStore.ArtworkPathPrefix}{id}.png";
+                (map ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))[rel] = Convert.ToBase64String(bytes);
+                approxJsonBytes += encodedEstimate;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return map;
     }
 
     public static void Write(string path, LibraryBackup backup)
@@ -126,10 +183,23 @@ internal sealed class LibraryBackupStore(string profile)
         {
             if (backup.Files.TryGetValue(name, out var element))
                 normalized[name] = Normalize(name, element, WorkshopWallpaperReference.ForPath);
-            else
+            else if (name != Appearance)
                 normalized[name] = Normalize(name, JsonSerializer.Deserialize<JsonElement>(DefaultSection(name), Json), WorkshopWallpaperReference.ForPath);
         }
-        return backup with { Files = normalized };
+        Dictionary<string, string>? validatedArtwork = null;
+        if (backup.PresetArtworkBase64 is { Count: > 0 })
+        {
+            validatedArtwork = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (rel, b64) in backup.PresetArtworkBase64)
+            {
+                if (!ThemePresetStore.IsPresetArtworkRelativePath(rel) || string.IsNullOrWhiteSpace(b64))
+                    throw new InvalidDataException(UiText.Get("备份项目的格式不正确。"));
+                try { _ = Convert.FromBase64String(b64); }
+                catch (FormatException) { throw new InvalidDataException(UiText.Get("备份项目的格式不正确。")); }
+                validatedArtwork[rel] = b64;
+            }
+        }
+        return backup with { Files = normalized, PresetArtworkBase64 = validatedArtwork };
     }
 
     public string Restore(LibraryBackup backup, string currentRules, IReadOnlyList<WallpaperInfo> library)
@@ -171,8 +241,26 @@ internal sealed class LibraryBackupStore(string profile)
         }
 
         var applied = new List<string>();
+        var createdArtwork = new List<string>();
         try
         {
+            if (backup.PresetArtworkBase64 is { Count: > 0 })
+            {
+                string artDir = ThemePresetStore.ArtworkDirectoryPath(profile);
+                Directory.CreateDirectory(artDir);
+                foreach (var (rel, b64) in backup.PresetArtworkBase64)
+                {
+                    if (!ThemePresetStore.IsPresetArtworkRelativePath(rel)) continue;
+                    string id = Path.GetFileNameWithoutExtension(rel);
+                    string target = ThemePresetStore.PresetArtworkPath(profile, id);
+                    if (File.Exists(target)) continue;
+                    byte[] pngBytes = Convert.FromBase64String(b64);
+                    string temp = $"{target}.{Guid.NewGuid():N}.tmp";
+                    File.WriteAllBytes(temp, pngBytes);
+                    File.Move(temp, target, overwrite: true);
+                    createdArtwork.Add(target);
+                }
+            }
             foreach (string name in Sections)
             {
                 if (!replacement.TryGetValue(name, out string? content)) continue;
@@ -183,6 +271,14 @@ internal sealed class LibraryBackupStore(string profile)
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             var rollbackErrors = new List<Exception>();
+            foreach (string artPath in createdArtwork)
+            {
+                try { if (File.Exists(artPath)) File.Delete(artPath); }
+                catch (Exception rollbackError) when (rollbackError is IOException or UnauthorizedAccessException)
+                {
+                    rollbackErrors.Add(rollbackError);
+                }
+            }
             foreach (string name in applied.AsEnumerable().Reverse())
             {
                 try
@@ -220,6 +316,8 @@ internal sealed class LibraryBackupStore(string profile)
             Playback => JsonSerializer.SerializeToElement(Read<PlaybackSettings>(value) with { IsPlaying = false }),
             ThemeOverrides => SerializeThemeOverrides(value, map),
             ThemePresets => ThemePresetStore.NormalizeDocumentJson(value),
+            Appearance => JsonSerializer.SerializeToElement(
+                (value.Deserialize<AppearanceSettings>(Json) ?? new AppearanceSettings()).Normalize(), Json),
             WallpaperSets => WallpaperSetStore.NormalizeDocumentJson(value),
             _ => throw new InvalidDataException(UiText.Get("备份含无法识别的项目。"))
         };
@@ -287,6 +385,7 @@ internal sealed class LibraryBackupStore(string profile)
         Favorites or Groups or Playlists => "[]",
         Playback => "{\"PlayInterval\":300,\"PlayOrder\":\"Sequential\",\"IsPlaying\":false}",
         ThemePresets => "{\"version\":1,\"presets\":[]}",
+        Appearance => "{}",
         _ => "{}"
     };
 

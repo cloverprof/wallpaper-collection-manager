@@ -222,10 +222,24 @@ internal sealed class WorkshopFilterPresetsStore
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> ExternalReloadGenerations =
+        new(StringComparer.OrdinalIgnoreCase);
+
     private readonly string _filePath;
     private readonly TimeProvider _timeProvider;
     private readonly object _gate = new();
     private WorkshopFilterPresetsDocument _document = new();
+    private long _seenExternalGeneration;
+
+    internal static void NotifyExternalFileChanged(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        string normalized = Path.GetFullPath(filePath);
+        ExternalReloadGenerations.AddOrUpdate(normalized, 1, (_, current) => current + 1);
+    }
+
+    private static long CurrentExternalGeneration(string fullPath) =>
+        ExternalReloadGenerations.TryGetValue(fullPath, out long gen) ? gen : 0;
 
     public WorkshopFilterPresetsStore()
         : this(LocalDataPaths.ProfileDirectory, TimeProvider.System) { }
@@ -270,10 +284,14 @@ internal sealed class WorkshopFilterPresetsStore
 
     public WorkshopFilterPresetsDocument Load()
     {
+        long gen = CurrentExternalGeneration(_filePath);
         var loaded = TryReadAtomic(_filePath);
         var normalized = NormalizeDocument(loaded ?? new WorkshopFilterPresetsDocument());
         lock (_gate)
+        {
             _document = normalized;
+            _seenExternalGeneration = gen;
+        }
         return normalized;
     }
 
@@ -407,6 +425,13 @@ internal sealed class WorkshopFilterPresetsStore
 
         lock (_gate)
         {
+            long currentGen = CurrentExternalGeneration(_filePath);
+            if (currentGen != _seenExternalGeneration)
+            {
+                var reloaded = TryReadAtomic(_filePath);
+                _document = NormalizeDocument(reloaded ?? new WorkshopFilterPresetsDocument());
+                _seenExternalGeneration = currentGen;
+            }
             _document = NormalizeDocument(_document with
             {
                 LastBrowseState = state,

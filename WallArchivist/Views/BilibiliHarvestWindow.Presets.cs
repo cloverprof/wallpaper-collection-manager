@@ -11,6 +11,16 @@ public sealed partial class BilibiliHarvestWindow
     private PresetBar? _candidatePresetBar;
     private bool _preferencesLoaded;
 
+    internal void ReloadPresetsFromDisk()
+    {
+        if (_isClosed) return;
+        _preferencesLoaded = true;
+        _coordinator.SetCandidatePreferences(_preferenceStore.Load());
+        if (!_isScanning && !_isExecuting)
+            ApplyRememberedScanOptionsToUi();
+        RefreshBilibiliPresetBar();
+    }
+
     private void EnsureCandidatePreferencesLoaded()
     {
         if (_preferencesLoaded) return;

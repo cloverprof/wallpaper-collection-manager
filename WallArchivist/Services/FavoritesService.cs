@@ -313,29 +313,22 @@ namespace WallArchivist.Services
 
         public void SetRefinedRatingBatch(IEnumerable<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)> changes)
         {
-            try
+            if (UpdateMetadata(dict =>
             {
-                if (UpdateMetadata(dict =>
+                bool changed = false;
+                foreach (var (projectJsonPath, rating, source) in changes)
                 {
-                    bool changed = false;
-                    foreach (var (projectJsonPath, rating, source) in changes)
-                    {
-                        if (string.IsNullOrWhiteSpace(projectJsonPath)) continue;
-                        var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
-                        var existing = dict.GetValueOrDefault(key) ?? EmptyMetadata;
-                        var updated = existing.WithRefinedRating(rating, source);
-                        if (updated == existing) continue;
-                        dict[key] = updated;
-                        changed = true;
-                    }
-                    return changed;
-                }, keepBackup: true) is not null)
-                    OnDataChanged("metadata");
-            }
-            catch (Exception ex) when (IsReadFailure(ex))
-            {
-                System.Diagnostics.Debug.WriteLine($"FavoritesService.SetRefinedRatingBatch failed: {ex.Message}");
-            }
+                    if (string.IsNullOrWhiteSpace(projectJsonPath)) continue;
+                    var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
+                    var existing = dict.GetValueOrDefault(key) ?? EmptyMetadata;
+                    var updated = existing.WithRefinedRating(rating, source);
+                    if (updated == existing) continue;
+                    dict[key] = updated;
+                    changed = true;
+                }
+                return changed;
+            }, keepBackup: true) is not null)
+                OnDataChanged("metadata");
         }
 
         public List<string>? GetGroups(string projectJsonPath)
