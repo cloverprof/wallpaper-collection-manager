@@ -121,7 +121,7 @@ public sealed partial class SimilarWallpapersWindow
             resBadges.Add((UiText.Get("较低"), _warnBrush, _warnBgBrush));
         specsPanel.Children.Add(CreateSpecRow(UiText.Get("预览"), resText, diffs.ResolutionDiff, resBadges));
 
-        string ratingText = SimilarWallpaperCompareModel.FormatRatingShort(snapshot.Rating);
+        string ratingText = SimilarWallpaperCompareModel.FormatArchiveRating(snapshot.Rating);
         if (ratingText.Length == 0) ratingText = UiText.Get("未知");
         specsPanel.Children.Add(CreateSpecRow(UiText.Get("分级"), ratingText, diffs.RatingDiff, []));
 

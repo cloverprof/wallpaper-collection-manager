@@ -81,7 +81,7 @@
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <TextBlock Grid.Column="3" Text="{x:Bind ShortcutHint}" Visibility="{x:Bind ShortcutHintVisibility}"
-                           FontSize="10.5" Opacity="0.6" VerticalAlignment="Center" Margin="4,0,0,0"
+                           FontSize="10.5" VerticalAlignment="Center" Margin="4,0,0,0"
                            Foreground="{ThemeResource TextSecondaryBrush}" />
             </Grid>
         </DataTemplate>

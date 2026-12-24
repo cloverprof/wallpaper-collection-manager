@@ -660,7 +660,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             new(
                 Id: "ws-search-safe",
                 Title: UiText.Get("一框多用与安全分级"),
-                Body: UiText.Get("可搜词、排除词或直接粘贴工坊链接/ID。默认仅显示 G 级，按 Ctrl+Shift+G 秒回安全模式。"),
+                Body: UiText.Get("可搜词、排除词或直接粘贴工坊链接/ID。默认继承主库年龄分级，按 Ctrl+Shift+G 秒回仅全年龄。"),
                 ResolveTarget: () => SearchInput),
             new(
                 Id: "ws-filters",

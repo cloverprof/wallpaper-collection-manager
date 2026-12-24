@@ -57,7 +57,7 @@
                     <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
                                VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
                     <TextBlock x:Name="HeaderWallpaperTitle" FontSize="12.5" MaxWidth="360"
-                               TextTrimming="CharacterEllipsis" Opacity="0.82"
+                               TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
             </Grid>
