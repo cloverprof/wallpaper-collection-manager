@@ -46,10 +46,14 @@ public sealed partial class WorkshopBrowserWindow
 
     private void StopPreviewEntryOnUiThread(ulong id, BoundedPreviewEntry entry)
     {
+        if (_isClosed) return;
         if (DispatcherQueue.HasThreadAccess)
             entry.SetPlaying(false);
         else
-            DispatcherQueue.TryEnqueue(() => entry.SetPlaying(false));
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_isClosed) entry.SetPlaying(false);
+            });
     }
 
     private void DisposePreviewEntryOnUiThread(BoundedPreviewEntry entry)
@@ -59,30 +63,48 @@ public sealed partial class WorkshopBrowserWindow
             DetachAndDisposeEntryOnUiThread(entry);
             return;
         }
-        if (!DispatcherQueue.TryEnqueue(() => DetachAndDisposeEntryOnUiThread(entry)))
-            entry.StopAndDispose();
+        if (_isClosed)
+        {
+            entry.Dispose();
+            return;
+        }
+        if (!DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isClosed)
+                {
+                    entry.Dispose();
+                    return;
+                }
+                DetachAndDisposeEntryOnUiThread(entry);
+            }))
+        {
+            entry.Dispose();
+        }
     }
 
     private void DetachAndDisposeEntryOnUiThread(BoundedPreviewEntry entry)
     {
-        foreach (var holder in _realizedCards)
+        if (!_isClosed)
         {
-            if (ReferenceEquals(holder.BoundPreview, entry) || ReferenceEquals(holder.Cover.Source, entry.Bitmap))
+            foreach (var holder in _realizedCards)
             {
-                holder.HoverGifTimer?.Stop();
-                if (holder.PinnedGifId != 0)
+                if (ReferenceEquals(holder.BoundPreview, entry) || ReferenceEquals(holder.Cover.Source, entry.Bitmap))
                 {
-                    UnpinGif(holder.PinnedGifId);
-                    holder.PinnedGifId = 0;
+                    holder.HoverGifTimer?.Stop();
+                    if (holder.PinnedGifId != 0)
+                    {
+                        UnpinGif(holder.PinnedGifId);
+                        holder.PinnedGifId = 0;
+                    }
+                    holder.BoundPreview = null;
+                    try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
                 }
-                holder.BoundPreview = null;
-                try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
             }
-        }
-        if (_detailHeroImage is not null && ReferenceEquals(_detailHeroImage.Source, entry.Bitmap))
-        {
-            try { _detailHeroImage.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-            _detailHeroItemId = 0;
+            if (_detailHeroImage is not null && ReferenceEquals(_detailHeroImage.Source, entry.Bitmap))
+            {
+                try { _detailHeroImage.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+                _detailHeroItemId = 0;
+            }
         }
         entry.StopAndDispose();
     }
@@ -667,6 +689,7 @@ public sealed partial class WorkshopBrowserWindow
         using var ctRegistration = ct.CanBeCanceled
             ? ct.Register(static state => ((TaskCompletionSource<WorkshopPreviewLoadResult<BoundedPreviewEntry>?>)state!).TrySetResult(null), tcs)
             : default;
+        if (_isClosed || ct.IsCancellationRequested) return null;
         bool enqueued = DispatcherQueue.TryEnqueue(async () =>
         {
             if (_isClosed || ct.IsCancellationRequested || !CanPreview(item.Rating))
@@ -695,7 +718,21 @@ public sealed partial class WorkshopBrowserWindow
                 {
                     retainedStream = new InMemoryRandomAccessStream();
                     await retainedStream.WriteAsync(dl.Bytes.AsBuffer());
+                    if (_isClosed || ct.IsCancellationRequested || !CanPreview(item.Rating))
+                    {
+                        retainedStream.Dispose();
+                        retainedStream = null;
+                        tcs.TrySetResult(null);
+                        return;
+                    }
                     await retainedStream.FlushAsync();
+                    if (_isClosed || ct.IsCancellationRequested || !CanPreview(item.Rating))
+                    {
+                        retainedStream.Dispose();
+                        retainedStream = null;
+                        tcs.TrySetResult(null);
+                        return;
+                    }
                     retainedStream.Seek(0);
                     await bmp.SetSourceAsync(retainedStream);
                 }

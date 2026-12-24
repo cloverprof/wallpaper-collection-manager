@@ -15,6 +15,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private async void AnimateQueueDrawer()
     {
+        if (_isClosed) return;
         int transition = ++_dockTransition;
         QueueDrawerPanel.IsHitTestVisible = _queueExpanded;
         if (_queueExpanded)
@@ -36,6 +37,7 @@ public sealed partial class WorkshopBrowserWindow
             visual.StopAnimation("Translation");
             visual.Properties.InsertVector3("Translation", Vector3.Zero);
         }
+        if (_isClosed) return;
         QueueDrawerPanel.Visibility = Visibility.Collapsed;
     }
 

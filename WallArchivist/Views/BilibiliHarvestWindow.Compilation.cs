@@ -246,20 +246,53 @@ public sealed partial class BilibiliHarvestWindow
                 string sz = ws.FileSizeBytes > 0 ? FormatFileSize(ws.FileSizeBytes) : "—";
                 string subs = FormatCompactCount(ws.Subscriptions, ws.HasSubscriptionCount);
 
-                var row = new Grid { ColumnSpacing = 10 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+                var row = new Grid { ColumnSpacing = 8, RowSpacing = 2 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-                row.Children.Add(new TextBlock { Text = active ? "✓" : "", Foreground = _dotExactBrush, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-                var tType = new TextBlock { Text = type, FontSize = 12.5, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
-                var tRes = new TextBlock { Text = res, FontSize = 12.5, Foreground = _textSecondaryBrush, VerticalAlignment = VerticalAlignment.Center };
-                var tSz = new TextBlock { Text = sz, FontSize = 12.5, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
-                var tSubs = new TextBlock { Text = subs == "—" ? "—" : $"{subs} {UiText.Get("订阅")}", FontSize = 12, Foreground = _textSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-                Grid.SetColumn(tType, 1); Grid.SetColumn(tRes, 2); Grid.SetColumn(tSz, 3); Grid.SetColumn(tSubs, 4);
-                row.Children.Add(tType); row.Children.Add(tRes); row.Children.Add(tSz); row.Children.Add(tSubs);
+                var tCheck = new TextBlock { Text = active ? "✓" : "", Foreground = _dotExactBrush, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetRowSpan(tCheck, 2);
+                row.Children.Add(tCheck);
+
+                var tTitle = new TextBlock
+                {
+                    Text = string.IsNullOrWhiteSpace(ws.Title) ? $"#{ws.Id}" : ws.Title,
+                    FontSize = 12.5,
+                    FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = _textPrimaryBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxLines = 1
+                };
+                Grid.SetColumn(tTitle, 1);
+                row.Children.Add(tTitle);
+
+                var metaRow = new Grid { ColumnSpacing = 8 };
+                metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var tMeta = new TextBlock
+                {
+                    Text = $"{type} · {res} · {sz}",
+                    FontSize = 11.5,
+                    Foreground = _textSecondaryBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var tSubs = new TextBlock
+                {
+                    Text = subs == "—" ? "—" : $"{subs} {UiText.Get("订阅")}",
+                    FontSize = 11.5,
+                    Foreground = _textSecondaryBrush,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(tSubs, 1);
+                metaRow.Children.Add(tMeta);
+                metaRow.Children.Add(tSubs);
+                Grid.SetColumn(metaRow, 1);
+                Grid.SetRow(metaRow, 1);
+                row.Children.Add(metaRow);
 
                 var btn = new Button
                 {

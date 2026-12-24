@@ -130,6 +130,7 @@ public sealed partial class SimilarWallpapersWindow : Window
         Root.PreviewKeyDown += Root_PreviewKeyDown;
         CardsScrollViewer.SizeChanged += CardsScrollViewer_SizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
+        AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
 
         RebuildGroupPicker();
@@ -155,8 +156,7 @@ public sealed partial class SimilarWallpapersWindow : Window
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = true;
 
-        try { AppWindow.SetIcon(App.AppIconPath); }
-        catch (Exception ex) when (ex is IOException or ArgumentException or COMException) { }
+        WindowMaterialHelper.ApplySharedIcon(this, App.AppIconPath);
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarDragArea);
@@ -875,9 +875,17 @@ public sealed partial class SimilarWallpapersWindow : Window
         _ => ""
     };
 
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (args.Cancel) return;
+        _isClosed = true;
+        WindowMaterialHelper.ClearTitleBarSafely(this);
+    }
+
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        AppWindow.Closing -= OnAppWindowClosing;
         _renderGeneration++;
         try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }
 

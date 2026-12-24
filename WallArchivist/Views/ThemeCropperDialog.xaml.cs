@@ -196,12 +196,14 @@ public sealed partial class ThemeCropperDialog : Window
             if (args.DidSizeChange || args.DidPositionChange)
                 UpdateTitleBarPassthrough();
         };
-        AppWindow.Closing += (_, _) =>
+        AppWindow.Closing += (_, args) =>
         {
+            if (args.Cancel) return;
             // Ensure X-button close marks finished and re-enables owner BEFORE HWND destruction
             // so MainWindow retains z-order and queued ThemeChanged callbacks never touch a closed window.
             _finished = true;
             _result.TrySetResult(null);
+            WindowMaterialHelper.ClearTitleBarSafely(this);
             RestoreOwner();
         };
         Closed += (_, _) =>
@@ -250,8 +252,7 @@ public sealed partial class ThemeCropperDialog : Window
         presenter.IsResizable = true;
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = false;
-        try { AppWindow.SetIcon(App.AppIconPath); }
-        catch (Exception ex) when (ex is System.IO.IOException or ArgumentException or COMException) { }
+        WindowMaterialHelper.ApplySharedIcon(this, App.AppIconPath);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarArea);
         // Owned by the main window so it stays above it; the owner is disabled while the cropper is open.

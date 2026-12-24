@@ -75,8 +75,7 @@ internal sealed class WallpaperConfigWindow : Window
         AppWindow.SetPresenter(_presenter);
         AppWindow.IsShownInSwitchers = true;
 
-        try { AppWindow.SetIcon(App.AppIconPath); }
-        catch (Exception ex) when (ex is System.IO.IOException or ArgumentException or COMException) { }
+        WindowMaterialHelper.ApplySharedIcon(this, App.AppIconPath);
 
 
         _panelHost = new Border();
