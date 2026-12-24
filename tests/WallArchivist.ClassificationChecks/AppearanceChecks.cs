@@ -216,36 +216,58 @@ internal static class AppearanceChecks
 
     private static void RunCardLayoutAndPersistenceChecks(string directory, Action<bool, string> check)
     {
-        // Backward compatibility: legacy appearance.json omitting card fields defaults to 1:1 full cover + Overlay + 2 lines.
+        // Backward compatibility: legacy appearance.json omitting card fields defaults to 1:1 full cover + Footer ("题注") + 2 lines.
         File.WriteAllText(Path.Combine(directory, AppearanceSettings.FileName), """{"scene":"city"}""");
         var legacy = AppearanceSettings.Read(directory);
         check(legacy is
         {
             CardAspectRatio: CardAspectRatio.Square,
-            CardInfoLayout: CardInfoLayout.Overlay,
+            CardInfoLayout: CardInfoLayout.Footer,
+            CardLayoutUserSet: false,
             CardDensity: CardDensity.Standard,
             CardTitleLines: 2,
             CardShowTypeBadge: true,
             CardShowSizeBadge: true,
             CardShowRatingBadge: true,
             FillPreviews: true
-        }, "Legacy appearance.json defaults to 1:1 Square cover, Overlay layout, Standard density, 2 title lines, and badges on");
+        }, "Legacy appearance.json defaults to 1:1 Square cover, Footer (Caption) layout, Standard density, 2 title lines, and badges on");
 
-        // Fresh install defaults also use 1:1 Square full covers.
+        // CardLayoutUserSet migration matrix:
+        // - Old default "Overlay" without CardLayoutUserSet migrates to Footer.
+        File.WriteAllText(Path.Combine(directory, AppearanceSettings.FileName), """{"scene":"city","cardInfoLayout":"Overlay"}""");
+        var legacyOverlay = AppearanceSettings.Read(directory);
+        check(legacyOverlay is { CardInfoLayout: CardInfoLayout.Footer, CardLayoutUserSet: false },
+            "Legacy Overlay without CardLayoutUserSet migrates automatically to Footer (Caption)");
+
+        // - Explicit legacy "Minimal" (never a default) is preserved even without CardLayoutUserSet.
+        File.WriteAllText(Path.Combine(directory, AppearanceSettings.FileName), """{"scene":"city","cardInfoLayout":"Minimal"}""");
+        var legacyMinimal = AppearanceSettings.Read(directory);
+        check(legacyMinimal.CardInfoLayout == CardInfoLayout.Minimal,
+            "Legacy Minimal choice is preserved during migration");
+
+        // - Explicit user-chosen "Overlay" with CardLayoutUserSet=true is never overwritten.
+        File.WriteAllText(Path.Combine(directory, AppearanceSettings.FileName), """{"scene":"city","cardInfoLayout":"Overlay","cardLayoutUserSet":true}""");
+        var explicitOverlay = AppearanceSettings.Read(directory);
+        check(explicitOverlay is { CardInfoLayout: CardInfoLayout.Overlay, CardLayoutUserSet: true },
+            "Explicit Overlay with CardLayoutUserSet=true is preserved");
+
+        // Fresh install defaults also use 1:1 Square full covers + Footer ("题注").
         var fresh = AppearanceSettings.CreateFreshInstallDefault(glassModuleAvailable: false);
         check(fresh is
         {
             CardAspectRatio: CardAspectRatio.Square,
-            CardInfoLayout: CardInfoLayout.Overlay,
+            CardInfoLayout: CardInfoLayout.Footer,
+            CardLayoutUserSet: false,
             CardDensity: CardDensity.Standard,
             CardTitleLines: 2
-        }, "Fresh install defaults use 1:1 Square covers and 2-line Overlay layout");
+        }, "Fresh install defaults use 1:1 Square covers and 2-line Footer (Caption) layout");
 
         // Full round-trip serialization of every card customization field.
         var customCard = fresh with
         {
             CardAspectRatio = CardAspectRatio.FourThree,
-            CardInfoLayout = CardInfoLayout.Footer,
+            CardInfoLayout = CardInfoLayout.Overlay,
+            CardLayoutUserSet = true,
             CardDensity = CardDensity.Large,
             CardTitleLines = 1,
             FillPreviews = false,
@@ -255,7 +277,7 @@ internal static class AppearanceChecks
         };
         customCard.Save(directory);
         var loaded = AppearanceSettings.Read(directory);
-        check(loaded == customCard.Normalize(), "All custom card fields round-trip cleanly through appearance.json");
+        check(loaded == customCard.Normalize(), "All custom card fields including CardLayoutUserSet round-trip cleanly through appearance.json");
 
         // Enum & title line validation / clamping.
         var clamped = (customCard with
@@ -268,13 +290,17 @@ internal static class AppearanceChecks
         check(clamped is
         {
             CardAspectRatio: CardAspectRatio.Square,
-            CardInfoLayout: CardInfoLayout.Overlay,
+            CardInfoLayout: CardInfoLayout.Footer,
             CardDensity: CardDensity.Standard,
             CardTitleLines: 2
-        }, "Invalid card enums fall back cleanly and CardTitleLines clamps to 1..2");
+        }, "Invalid card enums fall back cleanly to Footer and CardTitleLines clamps to 1..2");
 
         var oneLine = (customCard with { CardTitleLines = 0 }).Normalize();
         check(oneLine.CardTitleLines == 1, "CardTitleLines lower bound clamps to 1");
+
+        // Equal horizontal & vertical tile gaps (14 DIP == 14 DIP).
+        check(Math.Abs((CardLayoutSpec.VerticalMarginGutter + CardLayoutSpec.TopPeekReserve) - CardLayoutSpec.ItemGutter) < 0.001,
+            $"Grid horizontal and vertical tile spacing are equal ({CardLayoutSpec.ItemGutter} == {CardLayoutSpec.VerticalMarginGutter}+{CardLayoutSpec.TopPeekReserve})");
 
         // Pure layout math invariants: 1:1 artwork slot is truly square (ArtWidth == ArtHeight).
         var squareMetrics = CardLayoutSpec.ComputeGridMetrics(
@@ -282,28 +308,21 @@ internal static class AppearanceChecks
             leftPadding: 14,
             rightPadding: 8,
             scrollbarWidth: 12,
-            fresh,
+            fresh with { CardInfoLayout = CardInfoLayout.Overlay },
             rasterizationScale: 1.25);
         check(squareMetrics.Columns >= 4
               && squareMetrics.ArtWidth == squareMetrics.ArtHeight
               && squareMetrics.FooterHeight == 0
-              && Math.Abs(squareMetrics.ItemHeight - (squareMetrics.ArtHeight + CardLayoutSpec.TopPeekReserve + CardLayoutSpec.ItemGutter)) < 0.001,
-            $"1:1 Overlay grid metrics preserve exact square art box (cols={squareMetrics.Columns}, art={squareMetrics.ArtWidth}x{squareMetrics.ArtHeight})");
+              && Math.Abs(squareMetrics.ItemHeight - (squareMetrics.ArtHeight + CardLayoutSpec.TopPeekReserve + CardLayoutSpec.VerticalMarginGutter)) < 0.001,
+            $"1:1 Overlay grid metrics preserve exact square art box and equal gap (cols={squareMetrics.Columns}, art={squareMetrics.ArtWidth}x{squareMetrics.ArtHeight})");
 
-        var footer2Metrics = CardLayoutSpec.ComputeGridMetrics(
-            1200, 14, 8, 12,
-            fresh with { CardInfoLayout = CardInfoLayout.Footer, CardTitleLines = 2 },
-            rasterizationScale: 1.0);
-        var footer1Metrics = CardLayoutSpec.ComputeGridMetrics(
-            1200, 14, 8, 12,
-            fresh with { CardInfoLayout = CardInfoLayout.Footer, CardTitleLines = 1 },
-            rasterizationScale: 1.0);
-        check(footer2Metrics.FooterHeight > footer1Metrics.FooterHeight
-              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Compact) >= 47
-              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Compact) >= 63
-              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Standard) >= 51
-              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Standard) >= 69,
-            "Footer layout reserves non-clipping metadata height including 1 DIP top divider");
+        // Exact borderless Footer ("题注") and snug Frosted Overlay ("磨砂叠加") heights.
+        check(CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Standard, hasFolders: false) == 66.0
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Standard, hasFolders: false) == 49.0
+              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Standard, hasFolders: true) == 59.0
+              && CardLayoutSpec.OverlayMetaMinHeight(1, CardDensity.Standard, isFolder: false) == 51.0
+              && CardLayoutSpec.OverlayMetaMinHeight(1, CardDensity.Standard, isFolder: true) == 61.0,
+            "Caption (Footer) and Frosted Overlay heights match spec (single 66/49/51, folder 59/61)");
 
         var wideMetrics = CardLayoutSpec.ComputeGridMetrics(
             1200, 14, 8, 12,
@@ -322,11 +341,22 @@ internal static class AppearanceChecks
                  < CardLayoutSpec.EstimateStaticBytes(squareMetrics.DecodeHeight, CardAspectRatio.Widescreen),
             "Low memory caps decode target <= 160px and 1:1 memory estimate is smaller than 16:9");
 
+        // Folder top-peek shows in ALL layouts because FolderIcon is removed.
         check(CardLayoutSpec.ShowsFolderTopPeek(isFolder: true, CardInfoLayout.Overlay)
               && CardLayoutSpec.ShowsFolderTopPeek(isFolder: true, CardInfoLayout.Minimal)
-              && !CardLayoutSpec.ShowsFolderTopPeek(isFolder: true, CardInfoLayout.Footer)
+              && CardLayoutSpec.ShowsFolderTopPeek(isFolder: true, CardInfoLayout.Footer)
+              && !CardLayoutSpec.ShowsFolderTopPeek(isFolder: false, CardInfoLayout.Footer)
               && !CardLayoutSpec.ShowsFolderTopPeek(isFolder: false, CardInfoLayout.Overlay),
-            "Folder top-peek indicator shows only for folders in Overlay/Minimal layouts");
+            "Folder top-peek indicator shows for folders across Footer/Overlay/Minimal and never for single wallpapers");
+
+        // Typography scale checks: single meta 11.5/12/12.5, folder meta 12.5/13.5/14.5.
+        check(CardLayoutSpec.MetaFontSize(CardDensity.Compact) == 11.5
+              && CardLayoutSpec.MetaFontSize(CardDensity.Standard) == 12.0
+              && CardLayoutSpec.MetaFontSize(CardDensity.Large) == 12.5
+              && CardLayoutSpec.FolderMetaFontSize(CardDensity.Compact) == 12.5
+              && CardLayoutSpec.FolderMetaFontSize(CardDensity.Standard) == 13.5
+              && CardLayoutSpec.FolderMetaFontSize(CardDensity.Large) == 14.5,
+            "Meta font scales match 11.5/12/12.5 (single) and 12.5/13.5/14.5 (folder)");
 
         // Folder typography hierarchy: unmistakably larger than regular wallpapers, zero clipping in Overlay & Footer.
         foreach (var density in new[] { CardDensity.Compact, CardDensity.Standard, CardDensity.Large })
@@ -337,7 +367,7 @@ internal static class AppearanceChecks
             double folderMeta = CardLayoutSpec.FolderMetaFontSize(density);
             check(folderTitle >= wallTitle + 5.0
                   && folderLh >= folderTitle * 1.30
-                  && folderMeta >= 12.0
+                  && folderMeta >= 12.5
                   && folderMeta < folderTitle,
                 $"Folder typography scale ({density}) stays bold, clear, and non-clipping ({folderTitle}/{folderLh}, meta {folderMeta} vs wallpaper {wallTitle})");
 
@@ -346,7 +376,7 @@ internal static class AppearanceChecks
                 double wallFooter = CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, lines, density, hasFolders: false);
                 double folderFooter = CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, lines, density, hasFolders: true);
                 var (fTop, fBot) = CardLayoutSpec.FolderFooterPadding(density);
-                double minFolderFooter = 1.0 + fTop + fBot + (lines * folderLh) + CardLayoutSpec.FolderMetaSpacing(density) + CardLayoutSpec.FolderMetaRowMinHeight(density);
+                double minFolderFooter = fTop + fBot + (lines * folderLh) + CardLayoutSpec.FolderMetaSpacing(density) + CardLayoutSpec.FolderMetaRowMinHeight(density);
                 check(folderFooter > wallFooter && folderFooter >= minFolderFooter,
                     $"Folder footer ({density}, {lines}L) reserves non-clipping height ({folderFooter} >= {minFolderFooter}, wall {wallFooter})");
             }
@@ -360,17 +390,90 @@ internal static class AppearanceChecks
                     hasFolders: true);
                 double overlayMin = CardLayoutSpec.OverlayMetaMinHeight(2, density, isFolder: true, aspect);
                 check(overlayMin <= metrics.ArtHeight,
-                    $"Folder overlay 2L scrim ({density}, {aspect}) fits inside art frame ({overlayMin} <= {metrics.ArtHeight})");
+                    $"Folder overlay 2L band ({density}, {aspect}) fits inside art frame ({overlayMin} <= {metrics.ArtHeight})");
             }
         }
 
-        check(CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Compact, hasFolders: false) == 48.0
-              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Compact, hasFolders: false) == 64.0
-              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Standard, hasFolders: false) == 52.0
-              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Standard, hasFolders: false) == 70.0
-              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Large, hasFolders: false) == 52.0
-              && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Large, hasFolders: false) == 70.0,
-            "Wallpaper-only Footer bar heights remain completely unchanged");
+        // Bottom-strip perceptual luma sampling & 0.55 frosted threshold + solid fallback tokens.
+        byte[] topWhiteBottomBlack = new byte[4 * 6 * 4];
+        byte[] topBlackBottomWhite = new byte[4 * 6 * 4];
+        byte[] allTransparent = new byte[4 * 4 * 4];
+        for (int y = 0; y < 6; y++)
+        {
+            for (int x = 0; x < 4; x++)
+            {
+                int i = (y * 4 + x) * 4;
+                byte aVal = y < 3 ? (byte)255 : (byte)0;
+                byte bVal = y < 3 ? (byte)0 : (byte)255;
+                topWhiteBottomBlack[i] = topWhiteBottomBlack[i + 1] = topWhiteBottomBlack[i + 2] = aVal;
+                topWhiteBottomBlack[i + 3] = 255;
+                topBlackBottomWhite[i] = topBlackBottomWhite[i + 1] = topBlackBottomWhite[i + 2] = bVal;
+                topBlackBottomWhite[i + 3] = 255;
+            }
+        }
+        var darkBottom = CardLayoutSpec.ComputeBottomStripLuma(topWhiteBottomBlack, 4, 6, sampleRows: 3);
+        var lightBottom = CardLayoutSpec.ComputeBottomStripLuma(topBlackBottomWhite, 4, 6, sampleRows: 3);
+        check(darkBottom == 0 && !CardLayoutSpec.IsLightCoverBottom(darkBottom.Value)
+              && lightBottom == 255 && CardLayoutSpec.IsLightCoverBottom(lightBottom.Value)
+              && CardLayoutSpec.ComputeBottomStripLuma(allTransparent, 4, 4, 3) is null
+              && CardLayoutSpec.ComputeBottomStripLuma([], 0, 0, 3) is null
+              && !CardLayoutSpec.IsLightCoverBottom(140)
+              && CardLayoutSpec.IsLightCoverBottom(141),
+            "Bottom-strip luma samples only bottom rows, handles empty/transparent input, and flips at >= 0.55");
+
+        check(CardLayoutSpec.FrostedLightTint == new ArgbColor(0x59, 0xFF, 0xFF, 0xFF)
+              && CardLayoutSpec.FrostedDarkTint == new ArgbColor(0x47, 0x00, 0x00, 0x00)
+              && CardLayoutSpec.FrostedLightSolidFallback == new ArgbColor(0xC7, 0xF2, 0xF4, 0xF8)
+              && CardLayoutSpec.FrostedDarkSolidFallback == new ArgbColor(0xC7, 0x1A, 0x1F, 0x28)
+              && CardLayoutSpec.FrostedTopHighlight == new ArgbColor(0x33, 0xFF, 0xFF, 0xFF),
+            "Frosted overlay glass tints, highlight hairline, and low-memory solid fallback tokens match spec");
+
+        // ShortCountLabel vs CountLabel & KnownSizeCount tracking in ClassificationIndex.
+        var optionSample = new FacetOption(new FacetKey(FacetKind.Work, "demo"), "Demo", 12);
+        check(optionSample.ShortCountLabel == "12 张" && optionSample.CountLabel == "12 张壁纸",
+            "FacetOption ShortCountLabel uses compact count while CountLabel remains full for accessibility");
+
+        var indexRules = new ClassificationRules(1, [new WorkRule("w1", "DemoWork", null, null)], null, null);
+        var idx = new ClassificationIndex(
+            [
+                new ClassificationInput("a.json", "1", "DemoWork A", null, "scene", [], [], null, null),
+                new ClassificationInput("b.json", "2", "DemoWork B", null, "video", [], [], null, null)
+            ],
+            indexRules);
+        var opts = idx.Options(
+            FacetKind.Work,
+            ["a.json", "b.json"],
+            [],
+            metricsFor: k => new WallpaperSortMetrics(0, k == "a.json" ? 1_073_741_824L : 0L, 0, 0, 0, 0, 0, false));
+        check(opts.Count == 1 && opts[0].TotalBytes == 1_073_741_824L && opts[0].KnownSizeCount == 1,
+            "ClassificationIndex aggregates TotalBytes and KnownSizeCount independently of sort order");
+
+        // Three-toggle metadata composition matrix (Type / Size / Rating) + no duplicate DiskSize sort badge.
+        check(CardLayoutSpec.FormatSingleMetaLeft(true, "视频", true, "1.2G", true, WallpaperContentRating.Mature) == "视频 · 1.2G · R18"
+              && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, WallpaperContentRating.Questionable) == "场景 · 836M · PG-13"
+              && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, WallpaperContentRating.Everyone) == "场景 · 836M"
+              && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", true, "1.2G", false, WallpaperContentRating.Mature) == "1.2G"
+              && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", false, "1.2G", true, WallpaperContentRating.Mature) == "R18"
+              && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", false, "1.2G", false, WallpaperContentRating.Mature) == ""
+              && CardLayoutSpec.FormatSingleMetaRight(true, "12万 订") == "12万 订"
+              && CardLayoutSpec.FormatSingleMetaRight(false, "12万 订") == ""
+              && CardLayoutSpec.FormatFolderMetaRight(true, "1.2G", "最高 12万") == "1.2G · 最高 12万"
+              && CardLayoutSpec.FormatFolderMetaRight(false, "1.2G", "最高 12万") == "",
+            "All three card metadata toggles compose single and folder text rows cleanly without pills");
+
+        // Verify zero #070B12 black scrim, zero R18Badge pill, and zero FolderIcon in card XAML/layout files.
+        string? repoRoot = FindRepoRootForCardChecks();
+        if (repoRoot is not null)
+        {
+            string itemXaml = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.xaml"));
+            string itemLayout = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.Layout.cs"));
+            check(!itemXaml.Contains("R18Badge", StringComparison.Ordinal)
+                  && !itemXaml.Contains("FolderIcon", StringComparison.Ordinal)
+                  && itemXaml.Contains("BandImage", StringComparison.Ordinal)
+                  && !itemLayout.Contains("070B12", StringComparison.OrdinalIgnoreCase)
+                  && !itemLayout.Contains("7, 11, 18", StringComparison.Ordinal),
+                "Card XAML/layout contains zero R18Badge, zero FolderIcon, zero #070B12 black scrim, and includes BandImage");
+        }
 
         check(!string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("scene"))
               && !string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("video"))
@@ -378,5 +481,17 @@ internal static class AppearanceChecks
             "Wallpaper type labels resolve known WE types cleanly and skip unknown types");
 
         File.Delete(Path.Combine(directory, AppearanceSettings.FileName));
+    }
+
+    private static string? FindRepoRootForCardChecks()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        return null;
     }
 }

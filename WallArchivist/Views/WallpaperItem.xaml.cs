@@ -73,6 +73,7 @@ public sealed partial class WallpaperItem : UserControl
         Unloaded += (_, _) =>
         {
             _isUnloaded = true;
+            _selected = false;
             ClearDisplayedImages();
             ClearHover();
         };
@@ -194,7 +195,8 @@ public sealed partial class WallpaperItem : UserControl
         _crossfade.BindItem(null, null, hasSource: false);
         ClearLayer(PreviewImage, zIndex: 0);
         ClearLayer(StandbyImage, zIndex: 1);
-        PreviewPlaceholder.Visibility = Visibility.Visible;
+        ClearFrostedBand();
+        PreviewPlaceholder.Visibility = Visibility.Collapsed;
     }
 
     internal void CancelPendingPreview()
@@ -241,7 +243,6 @@ public sealed partial class WallpaperItem : UserControl
                 if (images[i] == Cover) { _coverIndex = i; break; }
         bool isFolder = entry?.Folder is not null;
         TitleText.Text = entry?.Name ?? "";
-        FolderCountText.Text = entry?.Folder?.CountLabel ?? "";
         PreviewPlaceholder.Symbol = isFolder ? Symbol.Folder : Symbol.Pictures;
         AutomationProperties.SetName(this, entry?.AccessibleName ?? "");
         ApplyAppearance();
@@ -328,6 +329,7 @@ public sealed partial class WallpaperItem : UserControl
                         ClearLayer(LayerElement(clearSlot), zIndex: 1);
                     Cover = next;
                     UpdateRatingBadge(next);
+                    UpdateCoverBandAndLuma(ThemeService.Active.Current, next.PreviewPath, entry);
                     if (alreadyDecoded)
                     {
                         DetachActiveWatchers();
@@ -399,6 +401,7 @@ public sealed partial class WallpaperItem : UserControl
         {
             Cover = next;
             UpdateRatingBadge(next);
+            UpdateCoverBandAndLuma(ThemeService.Active.Current, next.PreviewPath, Entry);
         }
         PreviewPlaceholder.Visibility = Visibility.Collapsed;
     }
@@ -552,7 +555,11 @@ public sealed partial class WallpaperItem : UserControl
             _crossfade.BindItem(identity, null, hasSource: false);
             ClearLayer(PreviewImage, zIndex: 0);
             ClearLayer(StandbyImage, zIndex: 1);
-            PreviewPlaceholder.Visibility = Visibility.Visible;
+            ClearFrostedBand();
+            // Show placeholder icon only when preview path is genuinely missing; stay blank during pause/recycle.
+            PreviewPlaceholder.Visibility = CanMutateVisuals && _imageCache is not null && !_imageCache.IsPaused && string.IsNullOrWhiteSpace(path)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
             return;
         }
 
@@ -575,6 +582,7 @@ public sealed partial class WallpaperItem : UserControl
                 }
                 if (IsSourceDecoded(thumbnail))
                     PreviewPlaceholder.Visibility = Visibility.Collapsed;
+                UpdateCoverBandAndLuma(ThemeService.Active.Current, path, Entry);
                 return;
             }
 
@@ -585,16 +593,12 @@ public sealed partial class WallpaperItem : UserControl
             if (decision.ClearLayer is { } standbySlot)
                 ClearLayer(LayerElement(standbySlot), zIndex: 1);
 
+            PreviewPlaceholder.Visibility = Visibility.Collapsed;
             if (IsSourceDecoded(thumbnail))
-            {
                 DetachActiveWatchers();
-                PreviewPlaceholder.Visibility = Visibility.Collapsed;
-            }
             else
-            {
-                PreviewPlaceholder.Visibility = Visibility.Visible;
                 WatchActiveImage(active, decision.Generation);
-            }
+            UpdateCoverBandAndLuma(ThemeService.Active.Current, path, Entry);
             return;
         }
 
@@ -602,14 +606,20 @@ public sealed partial class WallpaperItem : UserControl
         _crossfade.BindItem(identity, null, hasSource: false);
         ClearLayer(PreviewImage, zIndex: 0);
         ClearLayer(StandbyImage, zIndex: 1);
-        PreviewPlaceholder.Visibility = Visibility.Visible;
+        ClearFrostedBand();
 
         if (Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
         {
+            // Keep clean Art background while GIF decodes; icon only appears if decode fails.
+            PreviewPlaceholder.Visibility = Visibility.Collapsed;
             int generation = _previewGeneration;
             var cts = new CancellationTokenSource();
             _previewCts = cts;
             _ = LoadAsyncPreviewAsync(identity, path, generation, cts);
+        }
+        else
+        {
+            PreviewPlaceholder.Visibility = Visibility.Visible;
         }
     }
 
@@ -628,6 +638,11 @@ public sealed partial class WallpaperItem : UserControl
                 if (decision.ClearLayer is { } standbySlot)
                     ClearLayer(LayerElement(standbySlot), zIndex: 1);
                 PreviewPlaceholder.Visibility = Visibility.Collapsed;
+                UpdateCoverBandAndLuma(ThemeService.Active.Current, path, Entry);
+            }
+            else
+            {
+                PreviewPlaceholder.Visibility = Visibility.Visible;
             }
         }
         catch (OperationCanceledException) { }

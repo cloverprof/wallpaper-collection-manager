@@ -307,7 +307,7 @@ public partial class MainViewModel
 
     private WallpaperSortMetrics SortMetricsOf(WallpaperInfo wallpaper) => new(
         SubscriptionTimeOf(wallpaper),
-        SortsByDiskSize ? DiskSizeOf(wallpaper) : 0,
+        DiskSizeOf(wallpaper),
         CreationTimeOf(wallpaper),
         UpdateTimeOf(wallpaper),
         WorkshopSubscribersOf(wallpaper),
@@ -376,13 +376,24 @@ public partial class MainViewModel
         _diskSizes = map;
     }
 
+    internal string? FormatWallpaperDiskSizeLabel(WallpaperInfo wallpaper) =>
+        DiskSizeOf(wallpaper) is > 0 and var bytes ? WallpaperDiskSize.FormatCompact(bytes) : null;
+
+    internal string? FormatFolderDiskSizeLabel(FacetOption folder)
+    {
+        if (folder.TotalBytes <= 0) return null;
+        string formatted = WallpaperDiskSize.FormatCompact(folder.TotalBytes);
+        return folder.KnownSizeCount > 0 && folder.KnownSizeCount < folder.Count ? $"≥{formatted}" : formatted;
+    }
+
     internal string? FormatWallpaperSizeBadge(WallpaperInfo wallpaper)
     {
         var active = ActiveBadgeSortField();
         switch (active)
         {
             case GallerySortField.DiskSize:
-                return DiskSizeOf(wallpaper) is > 0 and var bytes ? WallpaperDiskSize.FormatCompact(bytes) : null;
+                // Disk size is always shown on the left side via DiskSizeLabel; suppress duplicate sort badge.
+                return null;
             case GallerySortField.WorkshopSubscribers:
             {
                 ulong subs = WorkshopSubscribersOf(wallpaper);
@@ -421,7 +432,8 @@ public partial class MainViewModel
         switch (active)
         {
             case GallerySortField.DiskSize:
-                return folder.TotalBytes > 0 ? WallpaperDiskSize.FormatCompact(folder.TotalBytes) : null;
+                // Folder total size is always shown via FormatFolderDiskSizeLabel; avoid duplicating it.
+                return null;
             case GallerySortField.WorkshopSubscribers:
             {
                 if (folder.MaxSubscribers == 0) return null;
@@ -795,11 +807,10 @@ public partial class MainViewModel
         else
         {
             var byPath = scope.ToDictionary(wallpaper => wallpaper.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
-            bool needMetrics = GallerySortRules.Any(r => r.Field is not (GallerySortField.WallpaperCount or GallerySortField.Name or GallerySortField.Random));
             options = _classificationIndex?.Options(kind, scope.Select(wallpaper => wallpaper.ProjectJsonPath!),
                 filters, query, limit: int.MaxValue,
                 coverPriority: (folder, path) => CoverPriority(folder, byPath[path]),
-                metricsFor: needMetrics ? path => SortMetricsOf(byPath[path]) : null) ?? [];
+                metricsFor: path => SortMetricsOf(byPath[path])) ?? [];
         }
         if (HiddenClassificationFolders.Count == 0) return options;
 
@@ -811,7 +822,6 @@ public partial class MainViewModel
         Func<FacetKey, WallpaperInfo, int> coverPriority, IReadOnlyList<FacetKey> filters)
     {
         var normalizedQuery = TextKey.Normalize(query);
-        bool needMetrics = GallerySortRules.Any(r => r.Field is not (GallerySortField.WallpaperCount or GallerySortField.Name or GallerySortField.Random));
         return scope.SelectMany(wallpaper => Preferences(wallpaper).DistinctBy(PreferenceKey)
                 .Select(preference => (Name: preference, Wallpaper: wallpaper)))
             .GroupBy(entry => PreferenceKey(entry.Name), StringComparer.Ordinal)
@@ -822,17 +832,18 @@ public partial class MainViewModel
             {
                 var key = new FacetKey(FacetKind.Preference, group.Key);
                 var cover = group.MinBy(entry => coverPriority(key, entry.Wallpaper));
-                var metricsList = needMetrics ? group.Select(entry => SortMetricsOf(entry.Wallpaper)).ToArray() : [];
+                var metricsList = group.Select(entry => SortMetricsOf(entry.Wallpaper)).ToArray();
                 return new FacetOption(key, group.First().Name, group.Count(), cover.Wallpaper.ProjectJsonPath)
                 {
-                    LatestSubscriptionTime = needMetrics ? metricsList.Max(m => m.SubscriptionTime) : 0,
-                    TotalBytes = needMetrics ? metricsList.Sum(m => m.DiskBytes) : 0,
-                    LatestCreationTime = needMetrics ? metricsList.Max(m => m.CreationTime) : 0,
-                    LatestUpdateTime = needMetrics ? metricsList.Max(m => m.UpdateTime) : 0,
-                    MaxSubscribers = needMetrics ? metricsList.Max(m => m.Subscribers) : 0,
-                    MaxFavorites = needMetrics ? metricsList.Max(m => m.Favorites) : 0,
-                    BestScore = needMetrics ? metricsList.Max(m => m.Score) : 0.0,
-                    ApprovedCount = needMetrics ? metricsList.Count(m => m.IsApproved) : 0
+                    LatestSubscriptionTime = metricsList.Max(m => m.SubscriptionTime),
+                    TotalBytes = metricsList.Sum(m => m.DiskBytes),
+                    KnownSizeCount = metricsList.Count(m => m.DiskBytes > 0),
+                    LatestCreationTime = metricsList.Max(m => m.CreationTime),
+                    LatestUpdateTime = metricsList.Max(m => m.UpdateTime),
+                    MaxSubscribers = metricsList.Max(m => m.Subscribers),
+                    MaxFavorites = metricsList.Max(m => m.Favorites),
+                    BestScore = metricsList.Max(m => m.Score),
+                    ApprovedCount = metricsList.Count(m => m.IsApproved)
                 };
             })
             .OrderByDescending(option => option.Count).ThenBy(option => option.Name).ToArray();

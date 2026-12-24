@@ -12,6 +12,9 @@ public interface IImageCacheService
     bool IsPaused { get; }
     bool IsShutdown { get; }
     ImageSource? GetThumbnail(string? imagePath);
+    ImageSource? GetFrostedBandThumbnail(string? imagePath);
+    byte? TryGetBottomLuma(string? imagePath);
+    Task<byte?> SampleBottomLumaAsync(string? imagePath, CancellationToken cancellationToken = default);
     Task<ImageSource?> GetThumbnailAsync(string? imagePath, CancellationToken cancellationToken = default);
     Task<WriteableBitmap?> GetGifFallbackAsync(BitmapImage firstFrame);
     bool SetPaused(bool paused);
@@ -29,6 +32,12 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
         public LinkedListNode<string> Node { get; } = node;
     }
 
+    private sealed class LumaEntry(byte luma, LinkedListNode<string> node)
+    {
+        public byte Luma { get; set; } = luma;
+        public LinkedListNode<string> Node { get; } = node;
+    }
+
     private sealed class NativePressureToken
     {
         private readonly long _bytes;
@@ -40,14 +49,23 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
         ~NativePressureToken() => GC.RemoveMemoryPressure(_bytes);
     }
 
+    private const int BandCacheCapacity = 128;
+
     private AppearanceSettings _limits = new();
     private int? _cardDecodeHeight;
     private CardAspectRatio _cardAspectRatio = CardAspectRatio.Square;
     private readonly Dictionary<string, Thumbnail> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Thumbnail> _bandCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, LumaEntry> _bottomLumaCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Task<ImageSource?>> _inflightGifDecodes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Task<byte?>> _inflightLumaSamples = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<string> _lruOrder = new();
+    private readonly LinkedList<string> _bandLruOrder = new();
+    private readonly LinkedList<string> _lumaLruOrder = new();
+    private readonly object _lumaLock = new();
     private readonly ConditionalWeakTable<ImageSource, NativePressureToken> _pressure = new();
     private readonly SemaphoreSlim _gifDecodeSlots = new(4);
+    private readonly SemaphoreSlim _lumaDecodeSlots = new(2);
     private readonly ImageCacheShutdownGuard _lifecycle = new();
 
     public bool IsPaused => _lifecycle.IsPaused;
@@ -85,7 +103,10 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
         _lifecycle.ResetGeneration();
         _cache.Clear();
         _lruOrder.Clear();
+        _bandCache.Clear();
+        _bandLruOrder.Clear();
         lock (_inflightGifDecodes) _inflightGifDecodes.Clear();
+        lock (_inflightLumaSamples) _inflightLumaSamples.Clear();
     }
 
     public void Shutdown()
@@ -93,7 +114,15 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
         if (!_lifecycle.Shutdown()) return;
         _cache.Clear();
         _lruOrder.Clear();
+        _bandCache.Clear();
+        _bandLruOrder.Clear();
+        lock (_lumaLock)
+        {
+            _bottomLumaCache.Clear();
+            _lumaLruOrder.Clear();
+        }
         lock (_inflightGifDecodes) _inflightGifDecodes.Clear();
+        lock (_inflightLumaSamples) _inflightLumaSamples.Clear();
     }
 
     public void Dispose() => Shutdown();
@@ -111,7 +140,10 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
         {
             _cache.Clear();
             _lruOrder.Clear();
+            _bandCache.Clear();
+            _bandLruOrder.Clear();
             lock (_inflightGifDecodes) _inflightGifDecodes.Clear();
+            lock (_inflightLumaSamples) _inflightLumaSamples.Clear();
         }
         return true;
     }
@@ -178,6 +210,225 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
             System.Diagnostics.Debug.WriteLine($"Could not load a wallpaper thumbnail: {error.Message}");
             return null;
         }
+    }
+
+    private void AddToBandCache(string fullPath, ImageSource source)
+    {
+        if (_bandCache.TryGetValue(fullPath, out var existing))
+        {
+            _bandLruOrder.Remove(existing.Node);
+            _bandCache.Remove(fullPath);
+        }
+        while (_bandCache.Count >= BandCacheCapacity && _bandLruOrder.First is { } oldest)
+        {
+            _bandCache.Remove(oldest.Value);
+            _bandLruOrder.RemoveFirst();
+        }
+        var node = _bandLruOrder.AddLast(fullPath);
+        _bandCache.Add(fullPath, new Thumbnail(source, node));
+    }
+
+    public ImageSource? GetFrostedBandThumbnail(string? imagePath)
+    {
+        if (!_lifecycle.CanStartDecode || _limits.LowMemory || string.IsNullOrWhiteSpace(imagePath)) return null;
+        try
+        {
+            string fullPath = Path.GetFullPath(imagePath);
+            if (_bandCache.TryGetValue(fullPath, out var cached))
+            {
+                _bandLruOrder.Remove(cached.Node);
+                _bandLruOrder.AddLast(cached.Node);
+                return cached.Source;
+            }
+            if (IsGifPath(fullPath) || !File.Exists(fullPath)) return null;
+
+            // 20px-wide cover decode (~1.6 KB) stretched with bilinear filtering creates a zero-cost frosted band.
+            var band = new BitmapImage
+            {
+                DecodePixelWidth = CardLayoutSpec.FrostedDecodeWidth,
+                DecodePixelType = DecodePixelType.Physical,
+                CreateOptions = BitmapCreateOptions.IgnoreImageCache,
+                AutoPlay = false,
+                UriSource = new Uri(fullPath)
+            };
+            if (!_lifecycle.CanStartDecode) return null;
+            AddToBandCache(fullPath, band);
+            return band;
+        }
+        catch (Exception error) when (error is ArgumentException or UriFormatException or IOException
+            or UnauthorizedAccessException or COMException or InvalidOperationException or ObjectDisposedException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not load frosted band thumbnail: {error.Message}");
+            return null;
+        }
+    }
+
+    public byte? TryGetBottomLuma(string? imagePath)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath)) return null;
+        string fullPath;
+        try { fullPath = Path.GetFullPath(imagePath); }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+
+        lock (_lumaLock)
+        {
+            if (!_bottomLumaCache.TryGetValue(fullPath, out var entry)) return null;
+            _lumaLruOrder.Remove(entry.Node);
+            _lumaLruOrder.AddLast(entry.Node);
+            return entry.Luma;
+        }
+    }
+
+    private void StoreBottomLuma(string fullPath, byte luma)
+    {
+        lock (_lumaLock)
+        {
+            if (_bottomLumaCache.TryGetValue(fullPath, out var existing))
+            {
+                existing.Luma = luma;
+                _lumaLruOrder.Remove(existing.Node);
+                _lumaLruOrder.AddLast(existing.Node);
+                return;
+            }
+            while (_bottomLumaCache.Count >= CardLayoutSpec.BottomLumaCacheCapacity && _lumaLruOrder.First is { } oldest)
+            {
+                _bottomLumaCache.Remove(oldest.Value);
+                _lumaLruOrder.RemoveFirst();
+            }
+            var node = _lumaLruOrder.AddLast(fullPath);
+            _bottomLumaCache.Add(fullPath, new LumaEntry(luma, node));
+        }
+    }
+
+    public Task<byte?> SampleBottomLumaAsync(string? imagePath, CancellationToken cancellationToken = default)
+    {
+        if (!_lifecycle.CanStartDecode || cancellationToken.IsCancellationRequested || string.IsNullOrWhiteSpace(imagePath))
+            return Task.FromResult<byte?>(null);
+
+        string fullPath;
+        try { fullPath = Path.GetFullPath(imagePath); }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return Task.FromResult<byte?>(null);
+        }
+
+        if (TryGetBottomLuma(fullPath) is { } cached)
+            return Task.FromResult<byte?>(cached);
+
+        var lease = _lifecycle.TryEnterDecode();
+        if (lease is null) return Task.FromResult<byte?>(null);
+
+        Task<byte?> shared;
+        bool ownsLease = false;
+        lock (_inflightLumaSamples)
+        {
+            if (!_inflightLumaSamples.TryGetValue(fullPath, out shared!))
+            {
+                ownsLease = true;
+                shared = RunSharedBottomLumaAsync(fullPath, lease);
+                if (!shared.IsCompleted)
+                    _inflightLumaSamples[fullPath] = shared;
+            }
+        }
+        if (!ownsLease) lease.Dispose();
+        return cancellationToken.CanBeCanceled
+            ? AwaitLumaWithCancellationAsync(shared, cancellationToken)
+            : shared;
+    }
+
+    private async Task<byte?> RunSharedBottomLumaAsync(string fullPath, ImageCacheShutdownGuard.DecodeLease lease)
+    {
+        Task<byte?>? self = null;
+        bool acquired = false;
+        try
+        {
+            await Task.Yield();
+            if (!_lifecycle.IsCurrent(lease.Generation) || lease.Token.IsCancellationRequested)
+                return null;
+            lock (_inflightLumaSamples) _inflightLumaSamples.TryGetValue(fullPath, out self);
+            await _lumaDecodeSlots.WaitAsync(lease.Token).ConfigureAwait(false);
+            acquired = true;
+            if (!_lifecycle.IsCurrent(lease.Generation) || lease.Token.IsCancellationRequested)
+                return null;
+            if (TryGetBottomLuma(fullPath) is { } existing)
+                return existing;
+
+            byte? luma = await Task.Run(() => ReadBottomLumaAsync(fullPath, lease.Token), lease.Token).ConfigureAwait(false);
+            if (luma is { } value && _lifecycle.IsCurrent(lease.Generation))
+                StoreBottomLuma(fullPath, value);
+            return luma;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException
+            or COMException or InvalidOperationException or ObjectDisposedException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not sample cover bottom luma: {error.Message}");
+            return null;
+        }
+        finally
+        {
+            if (acquired) _lumaDecodeSlots.Release();
+            lock (_inflightLumaSamples)
+            {
+                if (self is not null
+                    && _inflightLumaSamples.TryGetValue(fullPath, out var current)
+                    && ReferenceEquals(current, self))
+                {
+                    _inflightLumaSamples.Remove(fullPath);
+                }
+            }
+            lease.Dispose();
+        }
+    }
+
+    private static async Task<byte?> AwaitLumaWithCancellationAsync(Task<byte?> shared, CancellationToken cancellationToken)
+    {
+        try { return await shared.WaitAsync(cancellationToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return null; }
+    }
+
+    private static async Task<byte?> ReadBottomLumaAsync(string fullPath, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var info = new FileInfo(fullPath);
+        if (!info.Exists || info.Length <= 0 || !NativeImageStreamGuard.IsReadableSize((ulong)info.Length))
+            return null;
+
+        // Native WinRT StorageFile stream avoids FileStream.AsRandomAccessStream() managed callbacks.
+        using var stream = await ThemeArtwork.OpenNativeReadStreamAsync(fullPath, cancellationToken).ConfigureAwait(false);
+        var decoder = IsGifPath(fullPath)
+            ? await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, stream).AsTask(cancellationToken).ConfigureAwait(false)
+            : await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        uint srcW = decoder.PixelWidth;
+        uint srcH = decoder.PixelHeight;
+        if (srcW == 0 || srcH == 0) return null;
+
+        const uint target = 32u;
+        var transform = new BitmapTransform
+        {
+            ScaledWidth = Math.Min(target, srcW),
+            ScaledHeight = Math.Min(target, srcH),
+            InterpolationMode = BitmapInterpolationMode.Linear
+        };
+        var pixels = await decoder.GetPixelDataAsync(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Straight,
+            transform,
+            ExifOrientationMode.IgnoreExifOrientation,
+            ColorManagementMode.DoNotColorManage).AsTask(cancellationToken).ConfigureAwait(false);
+        byte[] data = pixels.DetachPixelData();
+        return CardLayoutSpec.ComputeBottomStripLuma(
+            data,
+            (int)transform.ScaledWidth,
+            (int)transform.ScaledHeight,
+            sampleRows: 3);
     }
 
     public Task<ImageSource?> GetThumbnailAsync(string? imagePath, CancellationToken cancellationToken = default)

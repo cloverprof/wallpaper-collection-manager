@@ -47,6 +47,15 @@ public sealed partial class ThemeService : IThemeService
     internal TextReadabilityDecision RailReadability { get; private set; } = new(false, false, TextReadabilityMath.DarkShadowColor, 0f, 0f);
     internal bool HeaderCollapsedForCaption { get; private set; }
 
+    /// <summary>
+    /// Single adaptive light/dark signal shared by the sidebar rail, collapsed header bar,
+    /// titlebar caption buttons, and Footer ("题注") gallery card text.
+    /// </summary>
+    internal bool IsLightAdaptiveSurface() =>
+        ShowScene && !SuppressFollowArtwork && Current.Personal
+            ? RailReadability.UseDarkInk
+            : Mode == ElementTheme.Light;
+
     private readonly record struct ReadabilityCacheKey(
         string AssetKey,
         int FocusX,
