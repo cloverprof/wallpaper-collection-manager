@@ -1179,8 +1179,8 @@ public sealed partial class MainPage
         {
             CollapsedSurface.Background = _collapsedSurfaceBrush;
             CollapsedSurface.BorderBrush = _collapsedHairlineBrush;
-            ApplyHeaderButtonChrome(collapsed: true, App.Current.IsDockMode || Workspace.ActualWidth is > 0 and < 530);
         }
+        ApplyHeaderButtonChrome(collapsed, App.Current.IsDockMode || Workspace.ActualWidth is > 0 and < 530);
         SyncTitleBarCaptionForActiveSurface();
         ApplyRailReadability(themes);
         ApplyGlassCaptionTargets(themes);

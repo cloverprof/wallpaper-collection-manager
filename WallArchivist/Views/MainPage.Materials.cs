@@ -57,10 +57,12 @@ public sealed partial class MainPage
         return cached;
     }
 
-    private static LinearGradientBrush UpdateFolderWashTail(ref LinearGradientBrush? cached, Color bg, double scrimAlpha)
+    private static LinearGradientBrush UpdateFolderWashTail(ref LinearGradientBrush? cached, Color bg, double scrimAlpha, bool light)
     {
         if (scrimAlpha <= 0.001)
-            return UpdateGlaze(ref cached, bg, false, (0, 112), (.32, 50), (.74, 9), (1, 0));
+            return light
+                ? UpdateGlaze(ref cached, bg, false, (0, 214), (.36, 158), (.74, 72), (1, 0))
+                : UpdateGlaze(ref cached, bg, false, (0, 112), (.32, 50), (.74, 9), (1, 0));
 
         var bgRgb = new RgbColor(bg.R, bg.G, bg.B);
         var stops = FolderChromeReadabilityMath.ComputeScrimStops(scrimAlpha);
@@ -100,7 +102,7 @@ public sealed partial class MainPage
         double scrimAlpha = ClassificationPanel?.Visibility == Visibility.Visible
             ? theme.FolderChromeReadability.ScrimAlpha
             : 0.0;
-        WashTail.Background = UpdateFolderWashTail(ref _washTailBrush, theme.CanvasColor, scrimAlpha);
+        WashTail.Background = UpdateFolderWashTail(ref _washTailBrush, theme.CanvasColor, scrimAlpha, theme.Mode == ElementTheme.Light);
     }
 
     internal void ReleaseBackdropComposition()
@@ -146,9 +148,13 @@ public sealed partial class MainPage
             WindowFinish.Glass => 58,
             _ => 92
         };
-        int opacity = body + (int)((248 - body) * settings.Surface / 100d);
-        if (theme.Mode == ElementTheme.Light) opacity = Math.Max(134, opacity);
-        if (theme.Glass.Attached) opacity = (int)Math.Round(settings.Surface * 2.55);
+        bool light = theme.Mode == ElementTheme.Light;
+        bool liveGlass = theme.Glass.Attached;
+        int opacity = liveGlass
+            ? (int)Math.Round(settings.Surface * 2.55)
+            : body + (int)((248 - body) * settings.Surface / 100d);
+        if (light) opacity = Math.Max(liveGlass ? 198 : 178, opacity);
+        else if (liveGlass) opacity = Math.Max(136, opacity);
         if (theme.Translucent)
         {
             var tintColor = Color.FromArgb((byte)opacity, bg.R, bg.G, bg.B);
@@ -164,9 +170,26 @@ public sealed partial class MainPage
         if (!theme.Translucent && !railOnlyGlass) MainGrid.Background = ThemeService.Brush("BackgroundBrush");
         if (Shell.Content is Panel contentPanel)
             contentPanel.Background = railOnlyGlass ? ThemeService.Brush("BackgroundBrush") : null;
+        int paneTop = rail.PaneAlphaTop, paneMid = rail.PaneAlphaMid, paneBottom = rail.PaneAlphaBottom;
+        if (rail.IsTranslucent)
+        {
+            if (light)
+            {
+                int lightPaneFloor = liveGlass ? 202 : 186;
+                paneTop = Math.Max(paneTop, lightPaneFloor + 6);
+                paneMid = Math.Max(paneMid, lightPaneFloor);
+                paneBottom = Math.Max(paneBottom, lightPaneFloor + 8);
+            }
+            else if (liveGlass)
+            {
+                paneTop = Math.Max(paneTop, 134);
+                paneMid = Math.Max(paneMid, 124);
+                paneBottom = Math.Max(paneBottom, 138);
+            }
+        }
         Shell.PaneBackground = !inline || !rail.IsTranslucent
             ? ThemeService.Brush("SideBrush")
-            : UpdateGlaze(ref _paneGlazeBrush, side, true, (0, rail.PaneAlphaTop), (.52, rail.PaneAlphaMid), (1, rail.PaneAlphaBottom));
+            : UpdateGlaze(ref _paneGlazeBrush, side, true, (0, paneTop), (.52, paneMid), (1, paneBottom));
         if (overlayChanged && _railArt is not null && theme.ShowScene)
             _railArt.RefreshLook(settings, theme.Translucent);
         _bend = glass && !theme.Glass.Attached && theme.ShowScene ? settings.Refraction : 0;
@@ -186,7 +209,13 @@ public sealed partial class MainPage
             ? Visibility.Visible : Visibility.Collapsed;
         RefreshFolderChromeWash(theme);
         if (theme.Translucent)
-            Horizon.Background = UpdateGlaze(ref _horizonBrush, bg, false, (0, 0), (.42, 61), (.68, 96), (1, 112));
+        {
+            Horizon.Background = light
+                ? UpdateGlaze(ref _horizonBrush, bg, false, (0, 0), (.35, 138), (.65, 208), (1, 228))
+                : liveGlass
+                    ? UpdateGlaze(ref _horizonBrush, bg, false, (0, 0), (.42, 74), (.68, 114), (1, 138))
+                    : UpdateGlaze(ref _horizonBrush, bg, false, (0, 0), (.42, 61), (.68, 96), (1, 112));
+        }
         LayoutBanner();
         LayoutRims();
     }

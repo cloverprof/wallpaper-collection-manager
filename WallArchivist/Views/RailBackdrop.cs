@@ -28,7 +28,7 @@ internal sealed class RailBackdrop
     private SpriteVisual? _scrim;
     private string? _key;
     private bool _full;
-    private (bool Translucent, bool Light, Color Tint, double Luma,
+    private (bool Translucent, bool Light, bool LiveGlass, Color Tint, double Luma,
         WindowFinish Finish, int Surface,
         bool FollowWindow, bool RailTranslucent, int RailSurface, int RailArtOpacity,
         bool DarkInk, bool UseShadow)? _look;
@@ -395,7 +395,8 @@ internal sealed class RailBackdrop
             double regionPerceptual = Math.Clamp(themes.CurrentReadabilityStats.Rail.MeanLuma, 0d, 1d);
             luma = regionPerceptual <= 0.04045 ? regionPerceptual / 12.92 : Math.Pow((regionPerceptual + 0.055) / 1.055, 2.4);
         }
-        var look = (backdropAvailable, light, tint, luma, themes.Finish, normalized.Surface,
+        bool liveGlass = themes.Glass.Attached;
+        var look = (backdropAvailable, light, liveGlass, tint, luma, themes.Finish, normalized.Surface,
             normalized.RailFollowWindowMaterial, normalized.RailTranslucent, normalized.RailSurface, normalized.RailArtworkOpacity,
             darkInk, railReadability.UseShadow);
         if (_look == look) return;
@@ -403,7 +404,10 @@ internal sealed class RailBackdrop
         var compositor = ElementCompositionPreview.GetElementVisual(_host).Compositor;
         if (_full)
         {
-            if (_art is not null) _art.Opacity = rail.ArtOpacity;
+            float artOpacity = light && rail.IsTranslucent
+                ? Math.Min(rail.ArtOpacity, liveGlass ? 0.24f : 0.30f)
+                : rail.ArtOpacity;
+            if (_art is not null) _art.Opacity = artOpacity;
             if (_scrimBrush is null) return;
             _scrimBrush.ColorStops.Clear();
             // When Zone 2 chose dark charcoal ink on calm bright white opaque artwork (zero shadow), keep
@@ -411,7 +415,11 @@ internal sealed class RailBackdrop
             double brightMin = light ? TextReadabilityMath.BrightZoneMinLuma : TextReadabilityMath.DarkModeBrightZoneMinLuma;
             bool calmBrightDarkInk = darkInk && !railReadability.UseShadow && !rail.IsTranslucent
                 && themes.CurrentReadabilityStats.Rail.MeanLuma > brightMin;
-            double scrimScale = calmBrightDarkInk ? Math.Min(rail.ScrimScale, 0.22) : rail.ScrimScale;
+            double scrimScale = calmBrightDarkInk
+                ? Math.Min(rail.ScrimScale, 0.22)
+                : light && rail.IsTranslucent
+                    ? Math.Max(rail.ScrimScale, liveGlass ? 0.84 : 0.72)
+                    : rail.ScrimScale;
             bool scrimLight = light;
             foreach (var (pos, alpha) in RailTransparencyMath.ScrimProfile(scrimLight, luma, rail.IsTranslucent, scrimScale))
                 _scrimBrush.ColorStops.Add(compositor.CreateColorGradientStop(pos,
