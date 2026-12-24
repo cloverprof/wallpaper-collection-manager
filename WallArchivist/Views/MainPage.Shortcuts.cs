@@ -33,7 +33,7 @@ public sealed partial class MainPage
         });
         header.Children.Add(new TextBlock
         {
-            Text = UiText.Get("输入关键词按回车会变成下方独立标签，可连续叠加；点标签上的 × 或点下方按钮即可添加/移除。关键词前加减号（如 -横屏）表示排除。"),
+            Text = UiText.Get("输入关键词按回车会变成下方独立标签，可连续叠加；点标签上的 × 或点下方按钮即可添加/移除。词前加 -（如 -横屏）表示排除。"),
             FontSize = 12,
             Foreground = ThemeService.Brush("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap
