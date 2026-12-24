@@ -37,6 +37,8 @@ internal static class BilibiliComparisonLayout
 {
     public const double MetricColumnWidth = 96.0;
     public const double CoverMetricGap = 8.0;
+    public const double CellPaddingX = 4.0; // CandidateCell frame.Padding = (2, 4, 2, 4)
+    public const double CellFixedWidthOverhead = CellPaddingX + CoverMetricGap + MetricColumnWidth; // 108.0
     public const double CandidateGap = 16.0;
     public const double SourceToCandidatesGap = 16.0;
     public const double MinSquareSide = 168.0;
@@ -56,6 +58,15 @@ internal static class BilibiliComparisonLayout
         return Math.Clamp(raw, MinSourceWidth, MaxSourceWidth);
     }
 
+    public static double ComputeTotalRowWidth(ComparisonRowLayout layout)
+    {
+        int slots = Math.Max(1, layout.VisibleSlots);
+        double cellWidth = layout.SquareSide + CellPaddingX + CoverMetricGap + layout.MetricWidth;
+        double gaps = Math.Max(0, slots - 1) * CandidateGap;
+        double sourceGap = layout.SourceWidth > 0 ? SourceToCandidatesGap : 0.0;
+        return layout.SourceWidth + sourceGap + slots * cellWidth + gaps;
+    }
+
     public static ComparisonRowLayout ComputeRowLayout(
         double rootWidthDip,
         double innerWidthDip,
@@ -64,31 +75,76 @@ internal static class BilibiliComparisonLayout
         double effectiveRoot = rootWidthDip > 0 ? rootWidthDip : Math.Max(920.0, innerWidthDip + 64.0);
         double rowMaxWidth = ResolveRowMaxWidth(effectiveRoot);
         double sourceWidth = ResolveSourceWidth(effectiveRoot);
-        double sourceHeight = Math.Round(sourceWidth * 9.0 / 16.0);
 
         double inner = innerWidthDip > 0
             ? innerWidthDip
-            : Math.Min(rowMaxWidth, Math.Max(0, effectiveRoot - 44.0)) - 20.0;
+            : Math.Max(0.0, Math.Min(rowMaxWidth, Math.Max(0.0, effectiveRoot - 44.0)) - 20.0);
 
-        double candidateArea = Math.Max(MinSquareSide + CoverMetricGap + MetricColumnWidth, inner - sourceWidth - SourceToCandidatesGap);
-        int maxColsToCheck = candidateCount <= 0 ? 1 : Math.Min(candidateCount, 4);
-
+        double minSingleRowWidth = MinSourceWidth + SourceToCandidatesGap + MinSquareSide + CellFixedWidthOverhead;
+        double metricWidth = MetricColumnWidth;
+        double candidateArea;
         int slots = 1;
-        for (int cols = maxColsToCheck; cols >= 2; cols--)
+        double finalColWidth;
+        double finalSquare;
+
+        if (inner >= minSingleRowWidth)
         {
-            double colWidth = (candidateArea - (cols - 1) * CandidateGap) / cols;
-            double square = colWidth - MetricColumnWidth - CoverMetricGap;
-            double minRequired = cols == 4 ? MinFourthColumnSquareSide : MinSquareSide;
-            if (square >= minRequired)
+            double maxSourceForSingle = Math.Max(MinSourceWidth, inner - SourceToCandidatesGap - MinSquareSide - CellFixedWidthOverhead);
+            sourceWidth = Math.Min(sourceWidth, Math.Floor(maxSourceForSingle));
+            candidateArea = Math.Max(0.0, inner - sourceWidth - SourceToCandidatesGap);
+
+            int maxColsToCheck = candidateCount <= 0 ? 1 : Math.Min(candidateCount, 4);
+            for (int cols = maxColsToCheck; cols >= 2; cols--)
             {
-                slots = cols;
-                break;
+                double colWidth = Math.Floor((candidateArea - (cols - 1) * CandidateGap) / cols);
+                double square = colWidth - CellFixedWidthOverhead;
+                double minRequired = cols == 4 ? MinFourthColumnSquareSide : MinSquareSide;
+                if (square >= minRequired)
+                {
+                    slots = cols;
+                    break;
+                }
+            }
+
+            finalColWidth = Math.Floor((candidateArea - (slots - 1) * CandidateGap) / slots);
+            double maxAllowedSquare = Math.Max(0.0, Math.Floor(finalColWidth - CellFixedWidthOverhead));
+            finalSquare = Math.Min(maxAllowedSquare, Math.Clamp(maxAllowedSquare, MinSquareSide, MaxSquareSide));
+        }
+        else
+        {
+            // Ultra-narrow viewport fallback (< 580 DIP): shrink source/square/metric proportionally
+            // so total row width strictly stays <= inner and never pumps parent layout.
+            const double minCompactSquare = 64.0;
+            const double minCompactSource = 96.0;
+            double minCompactRow = minCompactSource + SourceToCandidatesGap + minCompactSquare + CellFixedWidthOverhead;
+            if (inner >= minCompactRow)
+            {
+                double maxSource = inner - SourceToCandidatesGap - minCompactSquare - CellFixedWidthOverhead;
+                sourceWidth = Math.Floor(Math.Clamp(inner * 0.42, minCompactSource, Math.Min(sourceWidth, maxSource)));
+                candidateArea = Math.Max(0.0, inner - sourceWidth - SourceToCandidatesGap);
+                finalColWidth = Math.Floor(candidateArea);
+                finalSquare = Math.Clamp(Math.Floor(finalColWidth - CellFixedWidthOverhead), 0.0, MaxSquareSide);
+            }
+            else if (inner >= SourceToCandidatesGap + CellPaddingX + CoverMetricGap)
+            {
+                sourceWidth = 0.0;
+                candidateArea = Math.Floor(inner);
+                finalColWidth = candidateArea;
+                double budget = Math.Max(0.0, candidateArea - CellPaddingX - CoverMetricGap);
+                metricWidth = Math.Floor(Math.Min(MetricColumnWidth, budget));
+                finalSquare = Math.Max(0.0, Math.Floor(budget - metricWidth));
+            }
+            else
+            {
+                sourceWidth = 0.0;
+                candidateArea = Math.Max(0.0, Math.Floor(inner));
+                finalColWidth = candidateArea;
+                metricWidth = 0.0;
+                finalSquare = 0.0;
             }
         }
 
-        double finalColWidth = (candidateArea - (slots - 1) * CandidateGap) / slots;
-        double finalSquare = Math.Clamp(Math.Floor(finalColWidth - MetricColumnWidth - CoverMetricGap), MinSquareSide, MaxSquareSide);
-
+        double sourceHeight = Math.Round(sourceWidth * 9.0 / 16.0);
         return new ComparisonRowLayout(
             RowMaxWidth: rowMaxWidth,
             SourceWidth: sourceWidth,
@@ -97,7 +153,7 @@ internal static class BilibiliComparisonLayout
             VisibleSlots: slots,
             ColumnWidth: finalColWidth,
             SquareSide: finalSquare,
-            MetricWidth: MetricColumnWidth);
+            MetricWidth: metricWidth);
     }
 
     public static int ResolveWorkshopListDecodeSide(double squareDip, double rasterizationScale)

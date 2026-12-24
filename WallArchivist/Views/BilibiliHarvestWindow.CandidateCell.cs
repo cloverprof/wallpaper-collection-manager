@@ -87,15 +87,19 @@ public sealed partial class BilibiliHarvestWindow
         select.MinHeight = 30;
         select.Height = 30;
 
-        var coverSlot = CreateCoverPairSlot("", 184, 184, () => _ = InspectRowAsync(ctrl, slotIndex)).Slot;
+        var coverSlot = CreateCoverPairSlot("", double.NaN, double.NaN, () => _ = InspectRowAsync(ctrl, slotIndex)).Slot;
+        coverSlot.Frame.HorizontalAlignment = HorizontalAlignment.Stretch;
+        coverSlot.Frame.VerticalAlignment = VerticalAlignment.Stretch;
         coverSlot.Frame.Background = _transparentBrush;
-        coverSlot.Frame.CornerRadius = new CornerRadius(8);
+        coverSlot.Frame.CornerRadius = new CornerRadius(6);
         coverSlot.Image.Stretch = Stretch.Uniform;
         if (coverSlot.Badge?.Parent is Border badgeBorder)
             badgeBorder.Visibility = Visibility.Collapsed;
 
         var coverBorder = new Border
         {
+            Width = 184,
+            Height = 184,
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(2),
             BorderBrush = _transparentBrush,
@@ -154,7 +158,7 @@ public sealed partial class BilibiliHarvestWindow
         {
             Spacing = 6,
             VerticalAlignment = VerticalAlignment.Center,
-            Width = BilibiliComparisonLayout.MetricColumnWidth
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
         var coverGroup = new StackPanel { Spacing = 0 };
         coverGroup.Children.Add(coverLabel);
@@ -177,7 +181,7 @@ public sealed partial class BilibiliHarvestWindow
         var metricGrid = new Grid { Width = BilibiliComparisonLayout.MetricColumnWidth };
         metricGrid.Children.Add(metricStack);
 
-        var bodyGrid = Columns(BilibiliComparisonLayout.CoverMetricGap, -1, BilibiliComparisonLayout.MetricColumnWidth);
+        var bodyGrid = Columns(BilibiliComparisonLayout.CoverMetricGap, 184, BilibiliComparisonLayout.MetricColumnWidth);
         Place(bodyGrid, coverBorder, 0);
         Place(bodyGrid, metricGrid, 1);
 
@@ -201,7 +205,7 @@ public sealed partial class BilibiliHarvestWindow
             IsTabStop = true,
             UseSystemFocusVisuals = true,
             CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(4),
+            Padding = new Thickness(2, 4, 2, 4),
             Background = _transparentBrush,
             BorderThickness = new Thickness(0),
             Child = stack

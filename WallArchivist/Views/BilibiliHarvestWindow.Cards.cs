@@ -95,7 +95,7 @@ public sealed partial class BilibiliHarvestWindow
         public CompilationGroup? Group { get; set; }
         public CandidatePage? Page;
         public ComparisonRowLayout? LastLayout { get; set; }
-        public Action? ArrangeAction { get; set; }
+        public Action<bool>? ArrangeAction { get; set; }
         public bool DeferredFetch;
         public bool InViewport { get; set; }
         public CheckBox? CleanupCheck { get; set; }
@@ -242,6 +242,7 @@ public sealed partial class BilibiliHarvestWindow
         _rowFactory = new HarvestRowFactory(this);
         CardsRepeater.ItemTemplate = _rowFactory;
         CardsRepeater.ItemsSource = _activeRows;
+        CardsScrollViewer.SizeChanged += OnCardsScrollViewerSizeChanged;
         double previousOffset = 0;
         CardsScrollViewer.ViewChanged += (_, _) =>
         {
@@ -648,8 +649,12 @@ public sealed partial class BilibiliHarvestWindow
             var tab = TabOrder[i];
             if (!_tabControls.TryGetValue(tab, out var tc)) continue;
             bool tuck = compact && i >= 6 && tab != _activeTab;
-            tc.Button.Visibility = tuck ? Visibility.Collapsed : Visibility.Visible;
-            TabGrid.ColumnDefinitions[i].Width = tuck ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            var targetVis = tuck ? Visibility.Collapsed : Visibility.Visible;
+            if (tc.Button.Visibility != targetVis)
+                tc.Button.Visibility = targetVis;
+            var targetColWidth = tuck ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            if (TabGrid.ColumnDefinitions[i].Width != targetColWidth)
+                TabGrid.ColumnDefinitions[i].Width = targetColWidth;
             if (tuck) overflowTabs.Add(tab);
         }
 
@@ -1123,7 +1128,7 @@ public sealed partial class BilibiliHarvestWindow
     private void UpdateRealizedCoverSizes(BilibiliCoverSize _)
     {
         foreach (var ctrl in _realizedControllers)
-            ctrl.ArrangeAction?.Invoke();
+            ctrl.ArrangeAction?.Invoke(true);
     }
 
     private void RefreshRealizedRowSelections()

@@ -160,10 +160,8 @@ public sealed partial class BilibiliHarvestWindow
         if (ctrl.Cells.Count > 0)
         {
             var cell = ctrl.Cells[0];
-            cell.Cover.Frame.Width = layout.SquareSide;
-            cell.Cover.Frame.Height = layout.SquareSide;
-            cell.CoverBorder.Width = layout.SquareSide + 4;
-            cell.CoverBorder.Height = layout.SquareSide + 4;
+            cell.CoverBorder.Width = layout.SquareSide;
+            cell.CoverBorder.Height = layout.SquareSide;
         }
     }
 
@@ -193,14 +191,24 @@ public sealed partial class BilibiliHarvestWindow
         var header = Columns(8, -1, -1, 0, -1, -1);
         header.Height = 26;
 
-        var candidates = Columns(BilibiliComparisonLayout.CandidateGap, 0, 0, 0, 0);
+        // Interleaved 4 cell columns (0, 2, 4, 6) + 3 gap columns (1, 3, 5) with ColumnSpacing=0
+        // so hidden columns contribute strictly 0 DIP width and 0 DIP phantom spacing.
+        var candidates = new Grid { ColumnSpacing = 0 };
+        for (int i = 0; i < 4; i++)
+        {
+            if (i > 0)
+                candidates.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(BilibiliComparisonLayout.CandidateGap) });
+            candidates.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        }
+        var cellWrappers = new Grid[4];
         for (int i = 0; i < 4; i++)
         {
             var cell = NewCell(ctrl, i, showExcludedSeparator: i > 0);
             var wrapper = new Grid();
             if (i > 0) wrapper.Children.Add(cell.ExcludedSeparator);
             wrapper.Children.Add(cell.Frame);
-            Place(candidates, wrapper, i);
+            cellWrappers[i] = wrapper;
+            Place(candidates, wrapper, i * 2);
         }
 
         var page = CreatePage(ctrl, candidates);
@@ -222,66 +230,99 @@ public sealed partial class BilibiliHarvestWindow
         double lastWidth = 0;
         int lastCount = -1;
         int lastSlots = -1;
+        int lastDecodeSide = -1;
         bool hasArranged = false;
-        void Arrange(double width)
+        void Arrange(double width, bool rebindOnChange)
         {
+            if (width <= 0) return;
             int count = ctrl.Page is { Order.Length: > 0 } p ? p.Order.Length : (ctrl.BoundItem?.Candidates.Count ?? 3);
-            if (width <= 0 && Root.ActualWidth <= 0) return;
             var layout = BilibiliComparisonLayout.ComputeRowLayout(Root.ActualWidth, width, count);
             if (hasArranged && Math.Abs(width - lastWidth) < 2.0 && count == lastCount && layout.VisibleSlots == lastSlots)
                 return;
+
+            double scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
+            int decodeSide = BilibiliComparisonLayout.ResolveWorkshopListDecodeSide(layout.SquareSide, scale);
+            bool slotsChanged = !hasArranged || layout.VisibleSlots != lastSlots;
+            bool decodeChanged = !hasArranged || decodeSide != lastDecodeSide;
 
             hasArranged = true;
             lastWidth = width;
             lastCount = count;
             lastSlots = layout.VisibleSlots;
+            lastDecodeSide = decodeSide;
             ctrl.LastLayout = layout;
 
-            body.ColumnDefinitions[0].Width = new GridLength(layout.SourceWidth);
+            var sourceColWidth = new GridLength(layout.SourceWidth);
+            if (body.ColumnDefinitions[0].Width != sourceColWidth)
+                body.ColumnDefinitions[0].Width = sourceColWidth;
+            double sourceGap = layout.SourceWidth > 0 ? BilibiliComparisonLayout.SourceToCandidatesGap : 0.0;
+            if (body.ColumnSpacing != sourceGap)
+                body.ColumnSpacing = sourceGap;
             if (ctrl.BiliCover is { } bili)
             {
-                bili.Frame.Width = layout.SourceWidth;
-                bili.Frame.Height = layout.SourceHeight;
+                if (bili.Frame.Width != layout.SourceWidth) bili.Frame.Width = layout.SourceWidth;
+                if (bili.Frame.Height != layout.SourceHeight) bili.Frame.Height = layout.SourceHeight;
             }
+            var sourceVis = layout.SourceWidth > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (sourceStack.Visibility != sourceVis)
+                sourceStack.Visibility = sourceVis;
 
             for (int i = 0; i < ctrl.Cells.Count; i++)
             {
                 var cell = ctrl.Cells[i];
                 bool showCol = i < layout.VisibleSlots;
-                candidates.ColumnDefinitions[i].Width = showCol
-                    ? (layout.VisibleSlots == 1 ? new GridLength(1, GridUnitType.Star) : new GridLength(1, GridUnitType.Star))
-                    : new GridLength(0);
-                cell.Cover.Frame.Width = layout.SquareSide;
-                cell.Cover.Frame.Height = layout.SquareSide;
-                cell.CoverBorder.Width = layout.SquareSide + 4;
-                cell.CoverBorder.Height = layout.SquareSide + 4;
-                cell.BodyGrid.ColumnDefinitions[0].Width = new GridLength(layout.SquareSide + 4);
-                cell.BodyGrid.ColumnDefinitions[1].Width = new GridLength(layout.MetricWidth);
+                var cellColWidth = showCol ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+                if (candidates.ColumnDefinitions[i * 2].Width != cellColWidth)
+                    candidates.ColumnDefinitions[i * 2].Width = cellColWidth;
+                if (i > 0)
+                {
+                    var gapColWidth = showCol ? new GridLength(BilibiliComparisonLayout.CandidateGap) : new GridLength(0);
+                    if (candidates.ColumnDefinitions[i * 2 - 1].Width != gapColWidth)
+                        candidates.ColumnDefinitions[i * 2 - 1].Width = gapColWidth;
+                }
+                var wrapVis = showCol ? Visibility.Visible : Visibility.Collapsed;
+                if (cellWrappers[i].Visibility != wrapVis)
+                    cellWrappers[i].Visibility = wrapVis;
+
+                if (cell.CoverBorder.Width != layout.SquareSide) cell.CoverBorder.Width = layout.SquareSide;
+                if (cell.CoverBorder.Height != layout.SquareSide) cell.CoverBorder.Height = layout.SquareSide;
+                var coverColWidth = new GridLength(layout.SquareSide);
+                if (cell.BodyGrid.ColumnDefinitions[0].Width != coverColWidth)
+                    cell.BodyGrid.ColumnDefinitions[0].Width = coverColWidth;
+                var metricColWidth = new GridLength(layout.MetricWidth);
+                if (cell.BodyGrid.ColumnDefinitions[1].Width != metricColWidth)
+                    cell.BodyGrid.ColumnDefinitions[1].Width = metricColWidth;
+                if (cell.MetricGrid.Width != layout.MetricWidth)
+                    cell.MetricGrid.Width = layout.MetricWidth;
             }
 
             page.Slots = layout.VisibleSlots;
-            if (ctrl.BoundItem is { } item)
+            if (rebindOnChange && (slotsChanged || decodeChanged) && ctrl.BoundItem is { } item)
             {
                 BindPageCells(ctrl, item, CandidateBindMode.AllowVisibleFetch);
                 UpdateSelection(ctrl, item);
             }
         }
 
-        ctrl.ArrangeAction = () => Arrange(ResolveComparisonBodyWidth());
-        Arrange(ResolveComparisonBodyWidth());
-        body.SizeChanged += (_, e) => Arrange(e.NewSize.Width);
+        // Driven strictly from outer viewport resize (CardsScrollViewer/Root) coalesced via DispatcherQueue;
+        // never subscribe to body.SizeChanged so child layout cannot re-enter and pump its own width.
+        ctrl.ArrangeAction = rebindOnChange => Arrange(ResolveComparisonBodyWidth(), rebindOnChange);
+        Arrange(ResolveComparisonBodyWidth(), rebindOnChange: false);
         return ctrl;
     }
 
     private double ResolveComparisonBodyWidth()
     {
-        double maxRow = BilibiliComparisonLayout.ResolveRowMaxWidth(Root.ActualWidth);
+        double rootWidth = Root.ActualWidth;
+        double maxRow = BilibiliComparisonLayout.ResolveRowMaxWidth(rootWidth);
         double hostWidth = CardsScrollViewer.ViewportWidth > 0
             ? Math.Min(maxRow, Math.Max(0, CardsScrollViewer.ViewportWidth - CardsScrollViewer.Padding.Left - CardsScrollViewer.Padding.Right))
             : CardsRepeater.ActualWidth;
-        if (hostWidth <= 0 && Root.ActualWidth > 0)
-            hostWidth = Math.Min(maxRow, Math.Max(0, Root.ActualWidth - 44));
-        return Math.Max(520, hostWidth - 26);
+        if (hostWidth <= 0 && rootWidth > 0)
+            hostWidth = Math.Min(maxRow, Math.Max(0, rootWidth - 44));
+        if (hostWidth <= 0)
+            return 0;
+        return Math.Max(0, hostWidth - 26);
     }
 
     // Child rows participate in the same StackLayout as their parent.
@@ -387,7 +428,7 @@ public sealed partial class BilibiliHarvestWindow
         if (ctrl.Page is not null)
         {
             PreparePage(ctrl, item);
-            ctrl.ArrangeAction?.Invoke();
+            ctrl.ArrangeAction?.Invoke(false);
         }
         BindPageCells(ctrl, item, mode);
     }

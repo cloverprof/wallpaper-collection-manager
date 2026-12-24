@@ -194,6 +194,64 @@ internal static class BilibiliWorkbenchV2Checks
         check(l920.VisibleSlots == 1 && l920.SquareSide >= 168,
             $"920x620 drops column count instead of cramming <168 squares (slots={l920.VisibleSlots}, sq={l920.SquareSide})");
 
+        // Hard mathematical invariant across 320..3840 widths and 0..10 candidates:
+        // total rendered row width (including cell padding, metric column, cover-metric gap,
+        // source-to-candidates gap, and inter-column gaps) MUST NEVER exceed inner available width.
+        int[] extraWidths = [320, 480, 579, 580, 640, 768, 920, 1024, 1040, 1080, 1200, 1280, 1366, 1440, 1552, 1600, 1680, 1920, 2560, 3840];
+        var sweepWidths = Enumerable.Range(0, (3840 - 320) / 8 + 1)
+            .Select(i => 320 + i * 8)
+            .Concat(extraWidths)
+            .Distinct()
+            .OrderBy(w => w)
+            .ToArray();
+        string? firstViolation = null;
+        foreach (int rootW in sweepWidths)
+        {
+            double maxRow = BilibiliComparisonLayout.ResolveRowMaxWidth(rootW);
+            double defaultInner = Math.Max(0.0, Math.Min(maxRow, Math.Max(0.0, rootW - 44.0)) - 26.0);
+            double[] innerCandidates = [defaultInner, Math.Min(maxRow, rootW)];
+            foreach (double inner in innerCandidates)
+            {
+                for (int candCount = 0; candCount <= 10; candCount++)
+                {
+                    var layout = BilibiliComparisonLayout.ComputeRowLayout(rootW, inner, candCount);
+                    double total = BilibiliComparisonLayout.ComputeTotalRowWidth(layout);
+                    bool valid = layout.VisibleSlots is >= 1 and <= 4
+                        && layout.SourceWidth >= 0 && layout.SourceHeight >= 0
+                        && layout.SquareSide >= 0 && layout.MetricWidth >= 0
+                        && total <= inner + 0.0001;
+                    if (!valid && firstViolation is null)
+                        firstViolation = $"root={rootW}, inner={inner:0.#}, cands={candCount}, slots={layout.VisibleSlots}, src={layout.SourceWidth}, sq={layout.SquareSide}, metric={layout.MetricWidth}, total={total:0.#}";
+                }
+            }
+        }
+        check(firstViolation is null,
+            firstViolation is null
+                ? $"ComparisonLayout invariant holds across {sweepWidths.Length} widths (320..3840) x 0..10 candidates: totalWidth <= availableWidth"
+                : $"ComparisonLayout invariant VIOLATED: {firstViolation}");
+
+        // Static anti-regression guards against LayoutCycleException feedback loops
+        var repoDir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repoDir is not null && !File.Exists(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Comparison.cs")))
+            repoDir = repoDir.Parent;
+        check(repoDir is not null, "Locate repo root for Bilibili layout cycle guards");
+        if (repoDir is not null)
+        {
+            string compSrc = File.ReadAllText(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Comparison.cs"));
+            string winSrc = File.ReadAllText(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.xaml.cs"));
+            string cardsSrc = File.ReadAllText(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Cards.cs"));
+            string inspSrc = File.ReadAllText(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Inspector.cs"));
+            check(!compSrc.Contains("body.SizeChanged +=", StringComparison.Ordinal)
+                && !compSrc.Contains("layout.SquareSide + 4", StringComparison.Ordinal)
+                && compSrc.Contains("new Grid { ColumnSpacing = 0 }", StringComparison.Ordinal)
+                && winSrc.Contains("ScheduleRowLayoutSync()", StringComparison.Ordinal)
+                && winSrc.Contains("Interlocked.Exchange(ref _rowLayoutSyncQueued, 1)", StringComparison.Ordinal)
+                && winSrc.Contains("CardsScrollViewer.SizeChanged -= OnCardsScrollViewerSizeChanged", StringComparison.Ordinal)
+                && cardsSrc.Contains("CardsScrollViewer.SizeChanged += OnCardsScrollViewerSizeChanged", StringComparison.Ordinal)
+                && inspSrc.Contains("Math.Abs(frame.Width - targetWidth) < 2.0", StringComparison.Ordinal),
+                "BilibiliHarvestWindow eliminates body.SizeChanged feedback loop, uses zero-phantom-gap columns, coalesces viewport resize via DispatcherQueue, and guards Inspector zoom.SizeChanged");
+        }
+
         // Explicit DecodeTarget fixes 9/16 square decode bug & decouples HD from >512px
         var sqTarget = BilibiliComparisonLayout.ResolveWorkshopListDecodeTarget(224, 2.0);
         var (sw, sh) = BilibiliComparisonLayout.ComputeScaledSize(512, 512, sqTarget);

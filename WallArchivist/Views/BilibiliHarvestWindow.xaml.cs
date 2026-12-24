@@ -346,13 +346,36 @@ public sealed partial class BilibiliHarvestWindow : Window
         return TopSummaryBar;
     }
 
+    private int _rowLayoutSyncQueued;
+
+    private void OnCardsScrollViewerSizeChanged(object sender, SizeChangedEventArgs e) =>
+        ScheduleRowLayoutSync();
+
+    private void ScheduleRowLayoutSync()
+    {
+        if (_isClosed) return;
+        if (Interlocked.Exchange(ref _rowLayoutSyncQueued, 1) != 0)
+            return;
+
+        bool queued = DispatcherQueue.TryEnqueue(() =>
+        {
+            Interlocked.Exchange(ref _rowLayoutSyncQueued, 0);
+            if (_isClosed) return;
+            double maxRow = BilibiliComparisonLayout.ResolveRowMaxWidth(Root.ActualWidth);
+            if (CardsRepeater.MaxWidth != maxRow)
+                CardsRepeater.MaxWidth = maxRow;
+            UpdateRealizedCoverSizes(_currentCoverSize);
+        });
+        if (!queued)
+            Interlocked.Exchange(ref _rowLayoutSyncQueued, 0);
+    }
+
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (_isClosed) return;
-        CardsRepeater.MaxWidth = BilibiliComparisonLayout.ResolveRowMaxWidth(e.NewSize.Width);
         UpdateTabOverflowLayout();
         UpdateTitleBarPassthroughRects();
-        UpdateRealizedCoverSizes(_currentCoverSize);
+        ScheduleRowLayoutSync();
     }
 
     private void UpdateTitleBarCaptionColors() =>
@@ -2072,6 +2095,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         Root.Loaded -= Root_Loaded;
         Root.SizeChanged -= Root_SizeChanged;
         Root.PreviewKeyDown -= Root_PreviewKeyDown;
+        CardsScrollViewer.SizeChanged -= OnCardsScrollViewerSizeChanged;
         TitleBarTourHost.SizeChanged -= TitleBarTourHost_SizeChanged;
         BatchActionsFlyout.Opening -= OnBatchActionsFlyoutOpening;
         RestoreStatusFlyout.Opening -= OnRestoreStatusFlyoutOpening;
