@@ -127,6 +127,7 @@ public sealed partial class MainPage
     private readonly KeyboardAccelerator _backShortcut = new() { Key = VirtualKey.Left, Modifiers = VirtualKeyModifiers.Menu };
     private readonly KeyboardAccelerator _forwardShortcut = new() { Key = VirtualKey.Right, Modifiers = VirtualKeyModifiers.Menu };
     private readonly KeyboardAccelerator _randomShortcut = new() { Key = VirtualKey.R, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
+    private readonly KeyboardAccelerator _publicModeShortcut = new() { Key = VirtualKey.G, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
     private readonly KeyboardAccelerator _escapeShortcut = new() { Key = VirtualKey.Escape };
     private readonly KeyboardAccelerator _undoShortcut = new() { Key = VirtualKey.Z, Modifiers = VirtualKeyModifiers.Control };
     private readonly KeyboardAccelerator _helpShortcut = new() { Key = VirtualKey.F1 };
@@ -258,6 +259,15 @@ public sealed partial class MainPage
             OpenRandomPickDeck();
             args.Handled = true;
         };
+        _publicModeShortcut.Invoked += (_, args) =>
+        {
+            if (!Available() || _editingSceneryShortcut) return;
+            if (XamlRoot is { } r && FocusManager.GetFocusedElement(r) is DependencyObject focused
+                && FindParentOfType<TextBox>(focused) is not null)
+                return;
+            args.Handled = true;
+            TogglePublicMode(showToast: true);
+        };
         _escapeShortcut.Invoked += (_, args) =>
         {
             if (!NoModalPopup()) return;
@@ -358,6 +368,7 @@ public sealed partial class MainPage
         MainGrid.KeyboardAccelerators.Add(_backShortcut);
         MainGrid.KeyboardAccelerators.Add(_forwardShortcut);
         MainGrid.KeyboardAccelerators.Add(_randomShortcut);
+        MainGrid.KeyboardAccelerators.Add(_publicModeShortcut);
         MainGrid.KeyboardAccelerators.Add(_escapeShortcut);
         MainGrid.KeyboardAccelerators.Add(_undoShortcut);
         MainGrid.KeyboardAccelerators.Add(_helpShortcut);
@@ -442,6 +453,7 @@ public sealed partial class MainPage
         _backShortcut.IsEnabled = Free(_backShortcut);
         _forwardShortcut.IsEnabled = Free(_forwardShortcut);
         _randomShortcut.IsEnabled = Free(_randomShortcut);
+        _publicModeShortcut.IsEnabled = Free(_publicModeShortcut);
         _undoShortcut.IsEnabled = Free(_undoShortcut);
         _helpShortcut.IsEnabled = Free(_helpShortcut);
         _shortcutsSlashShortcut.IsEnabled = Free(_shortcutsSlashShortcut);

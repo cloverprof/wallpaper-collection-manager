@@ -320,6 +320,7 @@ public sealed partial class MainPage
             AddGroup("检索与视图",
             [
                 ("Ctrl + F / K", "聚焦搜索框（壁纸库与壁纸集通用）"),
+                ("Ctrl + Shift + G", "一键开关公共场合模式（仅全年龄）"),
                 ("Ctrl + 1 .. 9", "切换侧栏置顶的已保存视图"),
                 ("Esc", "关闭弹窗、清空多选或退出当前模式")
             ]);

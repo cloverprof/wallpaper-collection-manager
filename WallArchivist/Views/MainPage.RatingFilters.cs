@@ -94,7 +94,31 @@ public sealed partial class MainPage
     private void PublicModeToggle_Click(object sender, RoutedEventArgs e)
     {
         if (_refreshingRatingFilters || ViewModel.GeneralSceneryOnly) return;
-        bool enable = PublicModeToggle.IsChecked == true;
+        ApplyPublicMode(PublicModeToggle.IsChecked == true);
+    }
+
+    internal void TogglePublicMode(bool showToast = false)
+    {
+        if (ViewModel.IsLoading) return;
+        if (ViewModel.GeneralSceneryOnly)
+        {
+            if (showToast)
+                ShowToastNotification(UiText.Get("公共场合模式"), UiText.Get("当前已在全年龄风景模式。"));
+            return;
+        }
+        bool enable = ViewModel.AgeRatings != WallpaperRatingFilter.Everyone;
+        ApplyPublicMode(enable);
+        if (showToast)
+        {
+            UiSoundService.Shared.Play(enable ? UiSoundCue.Confirm : UiSoundCue.SoftBack);
+            ShowToastNotification(
+                UiText.Get("公共场合模式"),
+                enable ? UiText.Get("已切换为仅显示全年龄壁纸。") : UiText.Get("已恢复之前的年龄分级筛选。"));
+        }
+    }
+
+    private void ApplyPublicMode(bool enable)
+    {
         if (enable)
         {
             if (ViewModel.AgeRatings != WallpaperRatingFilter.Everyone)

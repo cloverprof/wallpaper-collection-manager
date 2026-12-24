@@ -496,5 +496,19 @@ internal static class TagOrganizerChecks
         check(reviewCs.Contains("ViewModel.RatingSuggestionOf(w) is not null", StringComparison.Ordinal)
             && reviewCs.Contains("if (confirmable == 0)", StringComparison.Ordinal),
             "A21 #1: Pending review batch confirm reports skipped rating suggestions accurately");
+
+        // B5: MainPage Ctrl+Shift+G Public Mode boss key matches WorkshopBrowserWindow
+        string shortcutsCs = File.ReadAllText(Path.Combine(root, "Views", "MainPage.Shortcuts.cs"));
+        string ratingCs = File.ReadAllText(Path.Combine(root, "Views", "MainPage.RatingFilters.cs"));
+        check(shellCs.Contains("_publicModeShortcut = new() { Key = VirtualKey.G, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };", StringComparison.Ordinal)
+            && shellCs.Contains("_publicModeShortcut.IsEnabled = Free(_publicModeShortcut);", StringComparison.Ordinal)
+            && shellCs.Contains("TogglePublicMode(showToast: true);", StringComparison.Ordinal)
+            && ratingCs.Contains("internal void TogglePublicMode(bool showToast = false)", StringComparison.Ordinal)
+            && shortcutsCs.Contains("Ctrl + Shift + G", StringComparison.Ordinal)
+            && en.TryGetProperty("一键开关公共场合模式（仅全年龄）", out _)
+            && en.TryGetProperty("已切换为仅显示全年龄壁纸。", out _)
+            && en.TryGetProperty("已恢复之前的年龄分级筛选。", out _)
+            && en.TryGetProperty("当前已在全年龄风景模式。", out _),
+            "B5: MainPage Ctrl+Shift+G Public Mode shortcut, help entry, and translations are wired");
     }
 }

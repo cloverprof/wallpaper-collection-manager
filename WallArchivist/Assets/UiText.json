@@ -113,7 +113,7 @@
     "Text_PlaylistWallpapers": "播放列表壁纸",
     "Text_Playlists": "播放列表",
     "Text_PublicMode": "公共场合模式",
-    "Text_PublicModeTip": "一键仅显示全年龄壁纸，再次点击恢复之前勾选的分级。",
+    "Text_PublicModeTip": "一键仅显示全年龄壁纸，再次点击恢复之前勾选的分级（Ctrl+Shift+G）。",
     "Text_RandomPickDeck": "随机抽选",
     "Text_RandomPickDeckTip": "随机抽选（打开抽一批挑选 / 二选一对比窗口 · Ctrl+Shift+R）",
     "Text_RandomPickFromFilter": "随机换一张",
@@ -429,7 +429,7 @@
     "「规则与数据 → 壁纸库检查」包含相似壁纸对比与只读健康检查。": "Rules & data → Library checks includes similar-wallpaper comparison and a read-only health check.",
     "一框多用与安全分级": "Unified search and rating safety",
     "一次性按当前标签建议确认列表里显示的全部待确认壁纸。": "Confirm all visible wallpapers in the list with their current suggested tags.",
-    "一键仅显示全年龄壁纸，再次点击恢复之前勾选的分级。": "Show only Everyone-rated wallpapers. Click again to restore your previous rating selection.",
+    "一键仅显示全年龄壁纸，再次点击恢复之前勾选的分级（Ctrl+Shift+G）。": "Show Everyone wallpapers only. Click again to restore your previous selection (Ctrl+Shift+G).",
     "一键切换侧边栏置顶的已保存视图": "Switch to a pinned Saved View in the sidebar",
     "一键勾选当前列表中尚未订阅的壁纸。": "Select all unsubscribed wallpapers in the current list.",
     "一键回滚上一版个人规则、手动标签、社区库或还原前自动备份。": "Roll back to the previous personal rules, manual tags, community pack, or automatic pre-restore backup.",
@@ -4369,6 +4369,10 @@
     "这 {0:N0} 张壁纸包含待确认分级建议，请逐张打开确认。": "These {0:N0} wallpapers have pending rating suggestions. Open and confirm each one individually.",
     "确定按当前标签结果批量确认其中 {0:N0} 张待确认壁纸吗？其余 {1:N0} 张含分级建议，已自动跳过，需逐张确认。": "Confirm {0:N0} pending wallpapers using their current tags? The other {1:N0} include rating suggestions and were skipped for individual review.",
     "已确认 {0:N0} 张壁纸；其余 {1:N0} 张含分级建议，已跳过。": "Confirmed {0:N0} wallpapers; skipped {1:N0} with pending rating suggestions.",
-    "没有可批量确认的壁纸（含分级建议的条目需逐张确认）。": "No wallpapers could be batch-confirmed (items with rating suggestions require individual review)."
+    "没有可批量确认的壁纸（含分级建议的条目需逐张确认）。": "No wallpapers could be batch-confirmed (items with rating suggestions require individual review).",
+    "一键开关公共场合模式（仅全年龄）": "Toggle Public Mode (Everyone only)",
+    "已切换为仅显示全年龄壁纸。": "Switched to Everyone wallpapers only.",
+    "已恢复之前的年龄分级筛选。": "Restored previous age rating filters.",
+    "当前已在全年龄风景模式。": "Already in Everyone scenery mode."
   }
 }
