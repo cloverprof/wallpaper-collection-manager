@@ -130,16 +130,47 @@ internal static class BilibiliV3UiChecks
         string inspSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Inspector.cs"));
         string compUiSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Compilation.cs"));
         string execSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.ExecutionBar.cs"));
+        string gridSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.CandidateGrid.cs"));
+        string wsSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Workspace.cs"));
+        string xamlSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml"));
+        string wheelSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Wheel.cs"));
+        string bindSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.ImageBinding.cs"));
+        string filterSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.FilterBar.cs"));
         check(drawerSrc.Contains("GetExecutionSummary()", StringComparison.Ordinal)
             && drawerSrc.Contains("ItemsLargestFirst", StringComparison.Ordinal)
             && drawerSrc.Contains("TriggerCardHighlightPulse", StringComparison.Ordinal)
             && drawerSrc.Contains("DeselectCandidate", StringComparison.Ordinal)
             && drawerSrc.Contains("_drawerLastRemoveCount", StringComparison.Ordinal)
+            && drawerSrc.Contains("CloseInspector();", StringComparison.Ordinal)
             && inspSrc.Contains("WorkspaceContentGrid.Visibility = Visibility.Collapsed", StringComparison.Ordinal)
             && compUiSrc.Contains("var liveEntry = entry;", StringComparison.Ordinal)
             && compUiSrc.Contains("flyout.Closed += (_, _) =>", StringComparison.Ordinal)
-            && execSrc.Contains("订阅成功后移出视频", StringComparison.Ordinal),
-            "V3 SpaceDrawer/Inspector/Compilation/ExecutionBar satisfy anti-bleed, live-entry, deferred-rebind, multi-source undo, and source-agnostic copy contracts");
+            && execSrc.Contains("订阅成功后移出视频", StringComparison.Ordinal)
+            && execSrc.Contains("订阅失败的视频会保留在原列表", StringComparison.Ordinal)
+            && !execSrc.Contains("订阅失败的视频会保留在稍后再看", StringComparison.Ordinal),
+            "V3 SpaceDrawer/Inspector/Compilation/ExecutionBar satisfy anti-bleed, mutual exclusion, live-entry, deferred-rebind, multi-source undo, and source-agnostic copy contracts");
+
+        // Round 1 P0/P1/P2 regressions: zero _wsSearchHost reparenting, collapsed cover/toolbar for IgnoredNonWallpaper,
+        // wheel ShowErrorOverlay=false, zero Task.Delay(12) polling, reused RectangleGeometry, clean teardown, and V3 copy.
+        check(xamlSrc.Contains("x:Name=\"WorkspaceSearchHost\"", StringComparison.Ordinal)
+            && !gridSrc.Contains("_wsSearchHost", StringComparison.Ordinal)
+            && !compUiSrc.Contains("_wsSearchHost", StringComparison.Ordinal)
+            && !gridSrc.Contains("prev.Children.Remove(", StringComparison.Ordinal)
+            && !compUiSrc.Contains("prev.Children.Remove(", StringComparison.Ordinal)
+            && wsSrc.Contains("WorkspaceToolbarHost.Visibility = isIgnored ? Visibility.Collapsed : Visibility.Visible;", StringComparison.Ordinal)
+            && wheelSrc.Contains("slot.CoverFrame.Visibility = Visibility.Collapsed;", StringComparison.Ordinal)
+            && wheelSrc.Contains("showErrorOverlay: false", StringComparison.Ordinal)
+            && wheelSrc.Contains("_wheelClipGeometry.Rect =", StringComparison.Ordinal)
+            && bindSrc.Contains("public bool ShowErrorOverlay", StringComparison.Ordinal)
+            && !cacheSrc.Contains("Task.Delay(12)", StringComparison.Ordinal)
+            && cacheSrc.Contains("_decodeGate.Dispose()", StringComparison.Ordinal)
+            && cacheSrc.Contains("_downloadGate.Dispose()", StringComparison.Ordinal)
+            && winSrc.Contains("DisposePulseTimer();", StringComparison.Ordinal)
+            && winSrc.Contains("ClearDrawerThumbs();", StringComparison.Ordinal)
+            && winSrc.Contains("_wsSourceCover?.ClearAll();", StringComparison.Ordinal)
+            && filterSrc.Contains("可订阅与需要确认共用规则", StringComparison.Ordinal)
+            && filterSrc.Contains("total == 0 ? UiText.Get(\"全选\")", StringComparison.Ordinal),
+            "Round 1 regressions fixed: zero _wsSearchHost reparenting, IgnoredNonWallpaper folds cover/toolbar, wheel suppresses error overlay, zero decode polling, full teardown, and V3 copy");
     }
 
     private static void RunLocalizationChecks(Action<bool, string> check)
@@ -172,7 +203,8 @@ internal static class BilibiliV3UiChecks
             "对比封面", "按空格放大对比", "按空格返回", "查看并执行", "待订阅的壁纸", "按体积从大到小",
             "定位", "取消这项订阅计划", "上次使用了旧版封面识别", "用新版算法重算封面",
             "跳过并保留视频", "订阅成功后从稍后再看移出", "所选壁纸全部订阅成功后移出",
-            "找其他版本", "选择版本", "没找到其他版本"
+            "找其他版本", "选择版本", "没找到其他版本",
+            "对比封面 [Space]", "可订阅与需要确认共用规则", "订阅失败的视频会保留在原列表"
         ];
         var missing = requiredKeys.Where(k => !en.TryGetProperty(k, out var val) || string.IsNullOrWhiteSpace(val.GetString())).ToArray();
         check(missing.Length == 0, $"UiText.json contains all V3 Section 08 EN/ZH pairs (missing: {string.Join(", ", missing)})");

@@ -177,6 +177,7 @@ public sealed partial class BilibiliHarvestWindow
 
         UpdateTitleBarCaptionColors();
         _tourChrome?.UpdateTheme(_textPrimaryBrush.Color, _tabAccentLineBrush);
+        ApplyTopBarButtonContrast(light, highContrast);
         ApplyBilibiliPresetBarTheme();
         UpdateModeVisuals();
         UpdateBucketVisuals();
@@ -184,6 +185,43 @@ public sealed partial class BilibiliHarvestWindow
         RefreshToolbarVisuals();
         if (_activeRestoredCheckpoint is not null)
             UpdateRestoreBannerVisuals(_activeRestoredCheckpoint);
+    }
+
+    private void ApplyTopBarButtonContrast(bool light, bool highContrast)
+    {
+        if (light && !highContrast)
+        {
+            CompactRescanButton.Background = _cardHoverBrush;
+            CompactRescanButton.Foreground = _textPrimaryBrush;
+            CompactRescanButton.BorderBrush = _borderHairlineBrush;
+            CompactRescanButton.BorderThickness = new Microsoft.UI.Xaml.Thickness(1);
+            CompactRescanLabel.Foreground = _textPrimaryBrush;
+            if (_tourChrome is not null)
+            {
+                _tourChrome.HelpButton.Background = _cardHoverBrush;
+                _tourChrome.HelpButton.BorderBrush = _borderHairlineBrush;
+                _tourChrome.HelpButton.BorderThickness = new Microsoft.UI.Xaml.Thickness(1);
+                if (_tourChrome.HelpButton.Content is Microsoft.UI.Xaml.Controls.Grid g
+                    && g.Children.Count > 0
+                    && g.Children[0] is Microsoft.UI.Xaml.Controls.FontIcon fi)
+                {
+                    fi.Opacity = 1.0;
+                }
+            }
+            return;
+        }
+
+        CompactRescanButton.ClearValue(Microsoft.UI.Xaml.Controls.Control.BackgroundProperty);
+        CompactRescanButton.ClearValue(Microsoft.UI.Xaml.Controls.Control.ForegroundProperty);
+        CompactRescanButton.ClearValue(Microsoft.UI.Xaml.Controls.Control.BorderBrushProperty);
+        CompactRescanButton.ClearValue(Microsoft.UI.Xaml.Controls.Control.BorderThicknessProperty);
+        CompactRescanLabel.ClearValue(Microsoft.UI.Xaml.Controls.TextBlock.ForegroundProperty);
+        if (_tourChrome is not null)
+        {
+            _tourChrome.HelpButton.Background = _transparentBrush;
+            _tourChrome.HelpButton.BorderBrush = _transparentBrush;
+            _tourChrome.HelpButton.BorderThickness = new Microsoft.UI.Xaml.Thickness(0);
+        }
     }
 
     private static Color ShiftColor(ArgbColor c, int delta) => Color.FromArgb(

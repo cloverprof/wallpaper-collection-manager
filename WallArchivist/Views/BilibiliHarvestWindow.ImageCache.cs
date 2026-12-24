@@ -127,13 +127,21 @@ public sealed partial class BilibiliHarvestWindow
         }
     }
 
+    private sealed class SingleFlightDecodeEntry
+    {
+        public required CancellationTokenSource Cts { get; init; }
+        public required Task<(byte[] Pixels, int Width, int Height)?> Task { get; init; }
+        public int Waiters;
+    }
+
     private readonly DecodedImageLruCache _decodedCache = new();
-    private readonly Dictionary<string, Task<(byte[] Pixels, int Width, int Height)?>> _singleFlightDecodes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SingleFlightDecodeEntry> _singleFlightDecodes = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _decodeGate = new(2, 2);
+    private readonly SemaphoreSlim _lowMemoryDecodeGate = new(1, 1);
     private readonly SemaphoreSlim _downloadGate = new(4, 4);
     private int _maxConcurrentDecodes = 2;
-    private int _activeDecodes;
     private bool _lowMemoryImageMode;
+    private int _imagePipelineDisposed;
 
     private void InitializeImagePipeline()
     {
@@ -149,9 +157,21 @@ public sealed partial class BilibiliHarvestWindow
 
     private void DisposeImagePipeline()
     {
+        if (Interlocked.Exchange(ref _imagePipelineDisposed, 1) != 0)
+            return;
         _decodedCache.Clear();
-        _singleFlightDecodes.Clear();
+        lock (_singleFlightDecodes)
+        {
+            foreach (var entry in _singleFlightDecodes.Values)
+            {
+                try { entry.Cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            _singleFlightDecodes.Clear();
+        }
         DisposeImageTimers();
+        try { _decodeGate.Dispose(); } catch (ObjectDisposedException) { }
+        try { _lowMemoryDecodeGate.Dispose(); } catch (ObjectDisposedException) { }
+        try { _downloadGate.Dispose(); } catch (ObjectDisposedException) { }
     }
 
     private static string BuildLogicalImageKey(bool isBiliCover, string identityOrUrl, ulong updatedUnix) =>
@@ -166,51 +186,106 @@ public sealed partial class BilibiliHarvestWindow
         DecodeTarget target,
         CancellationToken ct)
     {
-        Task<(byte[] Pixels, int Width, int Height)?> inflight;
-        bool created = false;
+        if (Volatile.Read(ref _imagePipelineDisposed) != 0 || _isClosed)
+            return null;
+        ct.ThrowIfCancellationRequested();
+
+        SingleFlightDecodeEntry entry;
         lock (_singleFlightDecodes)
         {
-            if (!_singleFlightDecodes.TryGetValue(cacheKey, out inflight!))
+            if (!_singleFlightDecodes.TryGetValue(cacheKey, out entry!))
             {
-                inflight = RunDecodedWorkerAsync(imageBytes, target);
-                _singleFlightDecodes[cacheKey] = inflight;
-                created = true;
+                var entryCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+                var task = RunDecodedWorkerAsync(imageBytes, target, entryCts.Token);
+                entry = new SingleFlightDecodeEntry { Cts = entryCts, Task = task, Waiters = 1 };
+                _singleFlightDecodes[cacheKey] = entry;
+            }
+            else
+            {
+                entry.Waiters++;
             }
         }
 
         try
         {
-            return await inflight.WaitAsync(ct);
+            return await entry.Task.WaitAsync(ct);
         }
         finally
         {
-            if (created)
+            bool cancelAndDispose = false;
+            lock (_singleFlightDecodes)
             {
-                lock (_singleFlightDecodes)
-                    _singleFlightDecodes.Remove(cacheKey);
+                entry.Waiters--;
+                if (entry.Waiters <= 0)
+                {
+                    if (_singleFlightDecodes.TryGetValue(cacheKey, out var cur) && ReferenceEquals(cur, entry))
+                        _singleFlightDecodes.Remove(cacheKey);
+                    cancelAndDispose = true;
+                }
+            }
+            if (cancelAndDispose)
+            {
+                try { entry.Cts.Cancel(); } catch (ObjectDisposedException) { }
+                if (entry.Task.IsCompleted)
+                {
+                    try { entry.Cts.Dispose(); } catch (ObjectDisposedException) { }
+                }
+                else
+                {
+                    _ = entry.Task.ContinueWith(
+                        static (_, state) =>
+                        {
+                            try { ((CancellationTokenSource)state!).Dispose(); } catch (ObjectDisposedException) { }
+                        },
+                        entry.Cts,
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
             }
         }
     }
 
     private async Task<(byte[] Pixels, int Width, int Height)?> RunDecodedWorkerAsync(
         byte[] imageBytes,
-        DecodeTarget target)
+        DecodeTarget target,
+        CancellationToken ct)
     {
-        while (Interlocked.Increment(ref _activeDecodes) > _maxConcurrentDecodes)
-        {
-            Interlocked.Decrement(ref _activeDecodes);
-            await Task.Delay(12).ConfigureAwait(false);
-            if (_isClosed) return null;
-        }
-        await _decodeGate.WaitAsync().ConfigureAwait(false);
+        if (Volatile.Read(ref _imagePipelineDisposed) != 0 || _isClosed || ct.IsCancellationRequested)
+            return null;
+
+        bool acquiredLowMem = false;
+        bool acquiredDecode = false;
         try
         {
-            return await Task.Run(() => DecodeSingleFrameAsync(imageBytes, target, CancellationToken.None)).ConfigureAwait(false);
+            if (_maxConcurrentDecodes <= 1)
+            {
+                await _lowMemoryDecodeGate.WaitAsync(ct).ConfigureAwait(false);
+                acquiredLowMem = true;
+            }
+            await _decodeGate.WaitAsync(ct).ConfigureAwait(false);
+            acquiredDecode = true;
+
+            if (Volatile.Read(ref _imagePipelineDisposed) != 0 || _isClosed)
+                return null;
+            ct.ThrowIfCancellationRequested();
+
+            return await Task.Run(() => DecodeSingleFrameAsync(imageBytes, target, ct), ct).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _imagePipelineDisposed) != 0 || _isClosed)
+        {
+            return null;
         }
         finally
         {
-            _decodeGate.Release();
-            Interlocked.Decrement(ref _activeDecodes);
+            if (acquiredDecode)
+            {
+                try { _decodeGate.Release(); } catch (ObjectDisposedException) { }
+            }
+            if (acquiredLowMem)
+            {
+                try { _lowMemoryDecodeGate.Release(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -233,16 +308,19 @@ public sealed partial class BilibiliHarvestWindow
         using var ras = await ThemeArtwork.ToNativeMemoryStreamAsync(imageBytes).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         var decoder = await BitmapDecoder.CreateAsync(ras);
+        ct.ThrowIfCancellationRequested();
         if (decoder.FrameCount == 0)
             return null;
 
         var chosen = await decoder.GetFrameAsync(0);
+        ct.ThrowIfCancellationRequested();
         if (IsGifBytes(imageBytes) && decoder.FrameCount > 1 && await IsGifFrameNearlyBlankAsync(chosen))
         {
             uint count = decoder.FrameCount;
             uint[] sampleFrames = [1, count / 8, count / 4, count / 2, count - 1];
             foreach (uint index in sampleFrames.Distinct().Where(idx => idx > 0))
             {
+                ct.ThrowIfCancellationRequested();
                 var candidate = await decoder.GetFrameAsync(index);
                 if (candidate.PixelWidth != chosen.PixelWidth || candidate.PixelHeight != chosen.PixelHeight
                     || await IsGifFrameNearlyBlankAsync(candidate))
@@ -252,6 +330,7 @@ public sealed partial class BilibiliHarvestWindow
             }
         }
 
+        ct.ThrowIfCancellationRequested();
         if (chosen.PixelWidth == 0 || chosen.PixelHeight == 0)
             return null;
 

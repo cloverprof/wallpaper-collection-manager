@@ -32,11 +32,75 @@ internal static class WindowMaterialHelper
     }
 
     private static readonly ConditionalWeakTable<Window, WindowMaterialCache> WindowCaches = new();
+    private static readonly object SharedIconLock = new();
+    private static readonly Dictionary<string, (nint Small, nint Big)> SharedIcons = new(StringComparer.OrdinalIgnoreCase);
     private static nint s_liveGlassSlotOwner;
+
+    private const uint WmSetIcon = 0x0080;
+    private const nuint IconSmall = 0;
+    private const nuint IconBig = 1;
+    private const uint ImageIcon = 1;
+    private const uint LrLoadFromFile = 0x0010;
+    private const int SmCxIcon = 11;
+    private const int SmCyIcon = 12;
+    private const int SmCxSmIcon = 49;
+    private const int SmCySmIcon = 50;
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindow(nint hwnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint LoadImageW(nint hInst, string name, uint type, int cx, int cy, uint fuLoad);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessageW(nint hWnd, uint msg, nuint wParam, nint lParam);
+
+    /// <summary>
+    /// Applies a process-cached Win32 HICON via WM_SETICON instead of AppWindow.SetIcon(path),
+    /// which leaks ~30 GDI objects per created/closed secondary Window in Windows App SDK 1.8.
+    /// Ownership of the cached HICON handles stays with WindowMaterialHelper for the process lifetime.
+    /// </summary>
+    internal static void ApplySharedIcon(Window window, string iconPath)
+    {
+        if (string.IsNullOrWhiteSpace(iconPath))
+            return;
+        try
+        {
+            nint hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+            if (hwnd == 0) return;
+
+            uint dpi = GetDpiForWindow(hwnd);
+            if (dpi == 0) dpi = 96u;
+            int smallCx = Math.Max(16, GetSystemMetricsForDpi(SmCxSmIcon, dpi));
+            int smallCy = Math.Max(16, GetSystemMetricsForDpi(SmCySmIcon, dpi));
+            int bigCx = Math.Max(32, GetSystemMetricsForDpi(SmCxIcon, dpi));
+            int bigCy = Math.Max(32, GetSystemMetricsForDpi(SmCyIcon, dpi));
+            string cacheKey = $"{iconPath}|{smallCx}x{smallCy}|{bigCx}x{bigCy}";
+
+            (nint Small, nint Big) handles;
+            lock (SharedIconLock)
+            {
+                if (!SharedIcons.TryGetValue(cacheKey, out handles))
+                {
+                    nint small = LoadImageW(0, iconPath, ImageIcon, smallCx, smallCy, LrLoadFromFile);
+                    nint big = LoadImageW(0, iconPath, ImageIcon, bigCx, bigCy, LrLoadFromFile);
+                    handles = (small, big);
+                    if (small != 0 || big != 0)
+                        SharedIcons[cacheKey] = handles;
+                }
+            }
+
+            if (handles.Small != 0)
+                _ = SendMessageW(hwnd, WmSetIcon, IconSmall, handles.Small);
+            if (handles.Big != 0)
+                _ = SendMessageW(hwnd, WmSetIcon, IconBig, handles.Big);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or ArgumentException or COMException or InvalidOperationException) { }
+    }
 
     private static bool TryAcquireLiveGlassSlot(nint hwnd)
     {

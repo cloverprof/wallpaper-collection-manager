@@ -22,9 +22,8 @@ public sealed partial class BilibiliHarvestWindow
         var entries = snap.CompilationEntries;
         if (entries.Length == 0)
         {
+            WorkspaceSearchHost.Visibility = Visibility.Visible;
             var stack = new StackPanel { Spacing = 10 };
-            if (_wsSearchHost.Parent is Panel prev) prev.Children.Remove(_wsSearchHost);
-            stack.Children.Add(_wsSearchHost);
             stack.Children.Add(new TextBlock
             {
                 Text = item.NeedsCompilationResolution
@@ -38,6 +37,7 @@ public sealed partial class BilibiliHarvestWindow
             CandidateGridHost.Children.Add(stack);
             return;
         }
+        WorkspaceSearchHost.Visibility = Visibility.Collapsed;
 
         double availW = ResolveCandidateViewportWidth();
         // Prioritize 4x2 grid for 8-item compilations on 1280+ DIP windows!

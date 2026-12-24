@@ -110,7 +110,7 @@ public sealed partial class BilibiliHarvestWindow
         });
         body.Children.Add(new TextBlock
         {
-            Text = UiText.Get("订阅失败的视频会保留在稍后再看"),
+            Text = UiText.Get("订阅失败的视频会保留在原列表"),
             FontSize = 12,
             Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.Wrap

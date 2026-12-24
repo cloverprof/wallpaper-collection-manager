@@ -416,7 +416,7 @@ namespace WallArchivist
                     }
                     catch (Exception ex) when (ex is not OutOfMemoryException)
                     {
-                        DiagnosticsExporter.WriteBoundedCrashLog("App.RedirectActivationToAsync", ex);
+                        DiagnosticsExporter.WriteBoundedCrashLog("App.RedirectActivationToAsync", ex, overrideLogPath: ResolveCrashLogPath());
                         System.Diagnostics.Debug.WriteLine($"Single-instance redirect failed: {ex.Message}");
                     }
                     Exit();
@@ -491,7 +491,7 @@ namespace WallArchivist
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                DiagnosticsExporter.WriteBoundedCrashLog("App.OnLaunched", ex);
+                DiagnosticsExporter.WriteBoundedCrashLog("App.OnLaunched", ex, overrideLogPath: ResolveCrashLogPath());
                 System.Diagnostics.Debug.WriteLine($"OnLaunched failed: {ex}");
                 try { Cleanup(); } catch { }
                 Exit();
@@ -1099,20 +1099,37 @@ namespace WallArchivist
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool EmptyWorkingSet(nint process);
 
+        private static string? ResolveCrashLogPath()
+        {
+            try
+            {
+                string[] args = Environment.GetCommandLineArgs();
+                int idx = Array.FindIndex(args, a => a.Equals("--profile", StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0 && idx + 1 < args.Length
+                    && !string.IsNullOrWhiteSpace(args[idx + 1])
+                    && !args[idx + 1].StartsWith("--", StringComparison.Ordinal))
+                {
+                    return Path.Combine(LocalDataPaths.ProfileDirectory, DiagnosticsExporter.CrashLogFileName);
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            return null;
+        }
+
         private void App_UnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
         {
-            DiagnosticsExporter.WriteBoundedCrashLog("App.UnhandledException", e.Exception, e.Message);
+            DiagnosticsExporter.WriteBoundedCrashLog("App.UnhandledException", e.Exception, e.Message, overrideLogPath: ResolveCrashLogPath());
         }
 
         private void CurrentDomain_UnhandledException(object sender, System.UnhandledExceptionEventArgs e)
         {
             var ex = e.ExceptionObject as Exception;
-            DiagnosticsExporter.WriteBoundedCrashLog("AppDomain.UnhandledException", ex, ex is null ? e.ExceptionObject?.ToString() : null);
+            DiagnosticsExporter.WriteBoundedCrashLog("AppDomain.UnhandledException", ex, ex is null ? e.ExceptionObject?.ToString() : null, overrideLogPath: ResolveCrashLogPath());
         }
 
         private void TaskScheduler_UnobservedTaskException(object? sender, System.Threading.Tasks.UnobservedTaskExceptionEventArgs e)
         {
-            DiagnosticsExporter.WriteBoundedCrashLog("TaskScheduler.UnobservedTaskException", e.Exception);
+            DiagnosticsExporter.WriteBoundedCrashLog("TaskScheduler.UnobservedTaskException", e.Exception, overrideLogPath: ResolveCrashLogPath());
         }
     }
 }

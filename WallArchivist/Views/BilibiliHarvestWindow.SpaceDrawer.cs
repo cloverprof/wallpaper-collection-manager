@@ -110,6 +110,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void OpenSpaceDrawer()
     {
+        CloseInspector();
         _isSpaceDrawerOpen = true;
         _drawerLastRemoveCount = 0;
         _drawerUndoBar.Visibility = Visibility.Collapsed;

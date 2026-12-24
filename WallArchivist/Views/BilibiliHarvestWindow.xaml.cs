@@ -129,8 +129,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = true;
 
-        try { AppWindow.SetIcon(App.AppIconPath); }
-        catch (Exception ex) when (ex is System.IO.IOException or ArgumentException or COMException) { }
+        WindowMaterialHelper.ApplySharedIcon(this, App.AppIconPath);
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarArea);
@@ -374,12 +373,16 @@ public sealed partial class BilibiliHarvestWindow : Window
         int totalCount = _coordinator.CurrentScanTotal;
 
         _isClosed = true;
+        Closed -= Window_Closed;
         try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }
         StopQrPolling();
         CancelBackgroundCompilationQueue();
         CancelBatchLookup();
         CancelRescore();
         CancelScan();
+        DisposePulseTimer();
+        ClearDrawerThumbs();
+        _wsSourceCover?.ClearAll();
         DisposeWheel();
         DisposeInspector();
         ReleaseActiveCards();
@@ -434,6 +437,16 @@ public sealed partial class BilibiliHarvestWindow : Window
         }
 
         WindowMaterialHelper.Detach(this, ref _backdrop);
+        try
+        {
+            InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
+                .SetRegionRects(NonClientRegionKind.Passthrough, []);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException) { }
+        try { SetTitleBar(null); } catch (Exception) { }
+        try { ExtendsContentIntoTitleBar = false; } catch (Exception) { }
+        try { AppWindow.TitleBar.ResetToDefault(); } catch (Exception) { }
+        try { Content = null; } catch (Exception) { }
         if (_isExecuting) _disposeDeferredUntilExecutionEnds = true;
         else DisposeCoordinatorAndClients();
     }
