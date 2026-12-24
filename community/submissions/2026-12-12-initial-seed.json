@@ -7192,7 +7192,8 @@
         "name": "大模型拟人",
         "aliases": [
           "大模型娘",
-          "LLM personification"
+          "LLM personification",
+          "AI拟人"
         ],
         "characters": [
           {
@@ -7210,13 +7211,15 @@
             "name": "DeepSeek",
             "aliases": [
               "DeepSeek 娘",
+              "DeepSeek娘",
+              "DeepSeek-chan",
               "DS 娘",
               "大肥鱼",
               "鲸鱼娘",
               "深度求索"
             ],
             "requiresWork": false,
-            "matchWholeWords": false,
+            "matchWholeWords": true,
             "matchTitle": false
           },
           {
@@ -23959,7 +23962,6 @@
       },
       "3816944768": {
         "workIds": [
-          "blade-runner",
           "llm-personification"
         ],
         "characters": [
@@ -23967,7 +23969,8 @@
             "workId": "llm-personification",
             "characterId": "deepseek"
           }
-        ]
+        ],
+        "replaceTitleWorksAndCharacters": true
       },
       "3817627760": {
         "workIds": [
@@ -24036,7 +24039,6 @@
       },
       "3820359181": {
         "workIds": [
-          "blade-runner",
           "llm-personification"
         ],
         "characters": [
@@ -24044,7 +24046,8 @@
             "workId": "llm-personification",
             "characterId": "deepseek"
           }
-        ]
+        ],
+        "replaceTitleWorksAndCharacters": true
       },
       "3820915689": {
         "characters": [
