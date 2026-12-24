@@ -14,11 +14,11 @@ public sealed partial class MainPage
 {
     private readonly RailHintStateMachine _railHintState = new();
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _railHintTimer;
-    private readonly Dictionary<string, (FrameworkElement Element, Func<(string Title, string Description)> Resolve, FontIcon? TrailingIcon)> _railHintTargets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (FrameworkElement Element, Func<(string Title, string Description)> Resolve, TextBlock? TrailingIcon)> _railHintTargets = new(StringComparer.Ordinal);
+    private readonly HashSet<TextBlock> _activeTrailingIcons = [];
     private readonly List<Action> _railHintDetachActions = [];
     private readonly List<Action> _pinnedHintDetachActions = [];
     private readonly List<string> _pinnedHintIds = [];
-    private readonly AccessibilitySettings _railAccessibility = new();
     private bool _railHintsInitialized;
     private bool _railPaneAnimating;
     private bool _railFlyoutOpen;
@@ -91,7 +91,7 @@ public sealed partial class MainPage
 
         App.Current.MainWindow.Activated += MainWindow_ActivatedForRailHints;
         ThemeService.Active.ThemeChanged += RailHints_ThemeChanged;
-        ApplyTrailingIconsRestOpacity();
+        ApplyTrailingIconVisuals();
     }
 
     private void ReleaseRailHints()
@@ -115,6 +115,7 @@ public sealed partial class MainPage
             detach();
         _railHintDetachActions.Clear();
         _railHintTargets.Clear();
+        _activeTrailingIcons.Clear();
 
         if (RailScrollViewer is not null)
             RailScrollViewer.ViewChanged -= RailScrollViewer_ViewChanged;
@@ -139,7 +140,7 @@ public sealed partial class MainPage
         string id,
         FrameworkElement element,
         Func<(string Title, string Description)> resolver,
-        FontIcon? trailingIcon = null)
+        TextBlock? trailingIcon = null)
     {
         AttachRailHintTarget(id, element, resolver, trailingIcon, _railHintDetachActions);
         var (_, desc) = resolver();
@@ -174,7 +175,7 @@ public sealed partial class MainPage
         string id,
         FrameworkElement element,
         Func<(string Title, string Description)> resolver,
-        FontIcon? trailingIcon,
+        TextBlock? trailingIcon,
         List<Action> detachList)
     {
         _railHintTargets[id] = (element, resolver, trailingIcon);
@@ -248,19 +249,21 @@ public sealed partial class MainPage
         });
     }
 
-    private void SetTrailingIconActive(FontIcon? icon, bool active)
+    private void SetTrailingIconActive(TextBlock? icon, bool active)
     {
         if (icon is null) return;
-        icon.Opacity = _railAccessibility.HighContrast || active ? 1.0 : 0.72;
+        if (active) _activeTrailingIcons.Add(icon);
+        else _activeTrailingIcons.Remove(icon);
+        UpdateTrailingIconForeground(icon, ThemeService.Active);
     }
 
-    private void ApplyTrailingIconsRestOpacity()
+    private void ApplyTrailingIconVisuals()
     {
-        double rest = _railAccessibility.HighContrast ? 1.0 : 0.72;
+        var themes = ThemeService.Active;
         foreach (var entry in _railHintTargets.Values)
         {
             if (entry.TrailingIcon is { } icon)
-                icon.Opacity = rest;
+                UpdateTrailingIconForeground(icon, themes);
         }
     }
 
@@ -519,6 +522,6 @@ public sealed partial class MainPage
     private void RailHints_ThemeChanged(object? sender, EventArgs args) =>
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (CanTouchUi) ApplyTrailingIconsRestOpacity();
+            if (CanTouchUi) ApplyTrailingIconVisuals();
         });
 }

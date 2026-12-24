@@ -41,11 +41,11 @@
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Padding" Value="12,0,9,0" />
         </Style>
-        <Style x:Key="RailTrailingIcon" TargetType="FontIcon">
+        <Style x:Key="RailTrailingIcon" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{ThemeResource SymbolThemeFontFamily}" />
             <Setter Property="FontSize" Value="11" />
             <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
-            <Setter Property="Opacity" Value="0.72" />
+            <Setter Property="TextAlignment" Value="Center" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="HorizontalAlignment" Value="Center" />
             <Setter Property="IsHitTestVisible" Value="False" />
@@ -55,7 +55,7 @@
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Margin" Value="12,11,0,4" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="CharacterSpacing" Value="60" />
+            <Setter Property="CharacterSpacing" Value="40" />
         </Style>
         <Style x:Key="SceneButton" TargetType="Button">
             <Setter Property="Background" Value="#99091120" />
@@ -190,7 +190,7 @@
                                         </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE710;" FontSize="16" />
                                         <TextBlock Grid.Column="1" Margin="12,0,4,0" Text="{StaticResource Text_SubscribeFromWorkshop}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_SubscribeFromWorkshop}" />
-                                        <FontIcon x:Name="SubscribeWorkshopTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Glyph="&#xE712;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock x:Name="SubscribeWorkshopTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Text="&#xE712;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
                                     </Grid>
                                 </Button>
                                 <Button x:Name="BilibiliHarvestButton" Style="{StaticResource RailToolButton}" Click="BilibiliHarvestButton_Click"
@@ -203,7 +203,7 @@
                                         </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE714;" FontSize="16" />
                                         <TextBlock Grid.Column="1" Margin="12,0,4,0" Text="{StaticResource Text_BilibiliHarvest}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_BilibiliHarvest}" />
-                                        <FontIcon x:Name="BilibiliHarvestTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Glyph="&#xE8A7;" FontSize="11" AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock x:Name="BilibiliHarvestTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Text="&#xE8A7;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
                                     </Grid>
                                 </Button>
                                 <Button x:Name="CheckWorkshopButton" Style="{StaticResource NavButton}" Click="CheckWorkshopButton_Click"
@@ -241,7 +241,7 @@
                                         </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE8AC;" FontSize="16" />
                                         <TextBlock Grid.Column="1" Margin="12,0,4,0" Text="{StaticResource Text_BatchRename}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_BatchRename}" />
-                                        <FontIcon x:Name="GalleryNamingTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Glyph="&#xE712;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock x:Name="GalleryNamingTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Text="&#xE712;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
                                     </Grid>
                                 </Button>
                                 <Button x:Name="ClassificationDataButton" Style="{StaticResource RailToolButton}"
@@ -254,7 +254,7 @@
                                         </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE8F1;" FontSize="16" />
                                         <TextBlock Grid.Column="1" Margin="12,0,4,0" Text="{StaticResource Text_RulesData}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_RulesData}" />
-                                        <FontIcon x:Name="ClassificationDataTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Glyph="&#xE76C;" FontSize="10" AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock x:Name="ClassificationDataTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Text="&#xE76C;" FontSize="11" AutomationProperties.AccessibilityView="Raw" />
                                     </Grid>
                                     <Button.Flyout>
                                         <MenuFlyout Placement="RightEdgeAlignedTop">
@@ -315,7 +315,7 @@
                                         </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="&#xE768;" FontSize="16" />
                                         <TextBlock Grid.Column="1" Margin="12,0,4,0" Text="{StaticResource Text_Playlists}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_Playlists}" />
-                                        <FontIcon x:Name="SchedulePlayTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Glyph="&#xE712;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock x:Name="SchedulePlayTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Text="&#xE712;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
                                     </Grid>
                                 </Button>
                                 <Button x:Name="WallpaperConfigButton" Style="{StaticResource RailToolButton}" Click="WallpaperConfigButton_Click"
@@ -328,7 +328,7 @@
                                         </Grid.ColumnDefinitions>
                                         <FontIcon x:Name="WallpaperConfigLeftIcon" Glyph="&#xE9E9;" FontSize="16" />
                                         <TextBlock x:Name="WallpaperConfigLabel" Grid.Column="1" Margin="12,0,4,0" Text="{StaticResource Text_WallpaperConfig}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_WallpaperConfig}" />
-                                        <FontIcon x:Name="WallpaperConfigTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Glyph="&#xE8A7;" FontSize="11" AutomationProperties.AccessibilityView="Raw" />
+                                        <TextBlock x:Name="WallpaperConfigTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Text="&#xE8A7;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
                                     </Grid>
                                 </Button>
                                 <TextBlock x:Name="PlaybackStatusText" Margin="40,0,6,2" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" TextTrimming="CharacterEllipsis" Visibility="Collapsed"
@@ -337,9 +337,10 @@
                             </ScrollViewer>
                             <Border x:Name="RailBottomFade" Height="28" VerticalAlignment="Bottom" Margin="-12,0"
                                     IsHitTestVisible="False" Visibility="Collapsed">
-                                <FontIcon Glyph="&#xE70D;" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                                          Margin="0,0,0,3" Foreground="{StaticResource TextSecondaryBrush}" Opacity="0.72"
-                                          IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock x:Name="RailBottomFadeChevron" FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                           Text="&#xE70D;" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                           Margin="0,0,0,3" Foreground="{StaticResource TextSecondaryBrush}"
+                                           IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
                             </Border>
                         </Grid>
                         <StackPanel Grid.Row="2" Spacing="2" Margin="0,4,0,10">
@@ -358,7 +359,7 @@
                                            Visibility="Collapsed" IsHitTestVisible="False"
                                            AutomationProperties.AccessibilityView="Raw" />
                                     <TextBlock Grid.Column="1" Margin="12,0,4,0" FontSize="13" Text="{StaticResource Text_OpenWe}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_OpenWallpaperEngine}" />
-                                    <FontIcon x:Name="OpenWallpaperEngineTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Glyph="&#xE8A7;" FontSize="11" AutomationProperties.AccessibilityView="Raw" />
+                                    <TextBlock x:Name="OpenWallpaperEngineTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Text="&#xE8A7;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
                                 </Grid>
                             </Button>
                             <Button x:Name="SettingsButton" Style="{StaticResource RailToolButton}" Click="SettingsButton_Click"
@@ -371,7 +372,7 @@
                                     </Grid.ColumnDefinitions>
                                     <FontIcon Glyph="&#xE713;" FontSize="16" />
                                     <TextBlock Grid.Column="1" Margin="12,0,4,0" Text="{StaticResource Text_Settings}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_Settings}" />
-                                    <FontIcon x:Name="SettingsTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Glyph="&#xE76C;" FontSize="10" AutomationProperties.AccessibilityView="Raw" />
+                                    <TextBlock x:Name="SettingsTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Text="&#xE76C;" FontSize="11" AutomationProperties.AccessibilityView="Raw" />
                                 </Grid>
                             </Button>
                         </StackPanel>
