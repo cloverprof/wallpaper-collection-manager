@@ -585,6 +585,7 @@ BilibiliHarvestChecks.Run(Check);
 WallArchivist.ClassificationChecks.BilibiliHarvestV2Checks.Run(Check);
 WallArchivist.ClassificationChecks.BilibiliCandidateRankerChecks.Run(Check);
 WallArchivist.ClassificationChecks.BilibiliCompareUiChecks.Run(Check);
+WallArchivist.ClassificationChecks.BilibiliCoverMatcherChecks.Run(Check);
 WallpaperSharePackChecks.Run(Check);
 GallerySortingChecks.Run(Check);
 CommunityClassificationChecks.Run(Check);
