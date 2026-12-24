@@ -1109,16 +1109,16 @@ public sealed partial class MainPage
             _heroHeadingBrush = _heroAdaptiveHeadingBrush;
             _heroCaptionBrush = _heroAdaptiveCaptionBrush;
 
-            // Suppress dark wash overlays whenever dark charcoal ink is active so bright white
-            // wallpapers render crisp charcoal text without muddy gray shading.
-            SkyShade.Opacity = titleDecision.UseDarkInk ? 0d : (titleDecision.UseShadow ? 0.55 : 1d);
+            // Suppress dark wash overlays whenever dark charcoal ink is active (or collapsed Light Mode)
+            // so bright white wallpapers and light compact bars never render muddy gray shading.
+            SyncCollapsedSkyShade(_headerCollapse.IsCollapsed);
             CaptionShade.Opacity = captionDecision.UseDarkInk ? 0d : 1d;
         }
         else
         {
             _heroHeadingBrush = ThemeService.Brush("TextPrimaryBrush");
             _heroCaptionBrush = ThemeService.Brush("TextSecondaryBrush");
-            SkyShade.Opacity = 0d;
+            SyncCollapsedSkyShade(_headerCollapse.IsCollapsed);
             CaptionShade.Opacity = 0d;
         }
 
@@ -1231,15 +1231,13 @@ public sealed partial class MainPage
         }
     }
 
+    private TextBlock[]? _bannerShadowTargets;
+    private HashSet<TextBlock>? _bannerCaptionShadowTargets;
+
     private void ApplyBannerTextShadow(bool collapsed)
     {
-        if (collapsed)
-        {
-            _bannerShadow?.Clear();
-            return;
-        }
-
-        var decision = ThemeService.Active.BannerTitleReadability;
+        var themes = ThemeService.Active;
+        var decision = collapsed ? ResolveCollapsedHeaderShadowDecision(themes) : themes.BannerTitleReadability;
         if (!decision.UseShadow)
         {
             _bannerShadow?.Clear();
@@ -1251,7 +1249,14 @@ public sealed partial class MainPage
             var host = TextShadowHelper.EnsureBehindHost(MastheadTitleGrid, "MastheadTextShadowHost", insertIndex: 0);
             _bannerShadow = new TextShadowHelper(host);
         }
-        _bannerShadow.Apply(decision, [LibraryHeading, LibraryCaption]);
+        _bannerShadowTargets ??= [LibraryHeading, LibraryCaption];
+        _bannerCaptionShadowTargets ??= [LibraryCaption];
+        _bannerShadow.Apply(
+            decision,
+            _bannerShadowTargets,
+            singleLayerFallback: themes.Current.LowMemory,
+            secondaryTargets: collapsed && decision.TightGlyphShadow ? _bannerCaptionShadowTargets : null,
+            secondaryOpacityScale: GlassSecondaryShadowScale);
     }
 
     private void UpdateGlassInkBrushes(ThemeService themes)

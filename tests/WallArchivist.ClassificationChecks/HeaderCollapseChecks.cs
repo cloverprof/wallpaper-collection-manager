@@ -195,6 +195,52 @@ internal static class HeaderCollapseChecks
         check(ThrowsOutOfRange(() => _ = new HeaderCollapseController(manualExpandRelapseDelta: 0)),
             "Non-positive manual expand relapse delta is rejected");
 
+        // 12. Collapsed sticky header surface tint & readability source guards
+        string repoSrc = NativeImageStreamGuardChecks.FindProductionSourceRoot();
+        string headerSrc = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.HeaderCollapse.cs"));
+        string shellSrc = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.Shell.cs"));
+
+        check(!headerSrc.Contains("SceneCollapsedDarkTopColor", StringComparison.Ordinal)
+              && !headerSrc.Contains("SceneCollapsedDarkBottomColor", StringComparison.Ordinal)
+              && !headerSrc.Contains("SceneCollapsedDarkGradientBrush", StringComparison.Ordinal)
+              && !headerSrc.Contains("SceneCollapsedLightSurfaceColor", StringComparison.Ordinal)
+              && !headerSrc.Contains("0xC0, 0x14, 0x18, 0x22", StringComparison.Ordinal)
+              && !headerSrc.Contains("0x9C, 0x14, 0x18, 0x22", StringComparison.Ordinal)
+              && !headerSrc.Contains("0xB8, 0xF4, 0xF6, 0xFA", StringComparison.Ordinal)
+              && !headerSrc.Contains("(byte)245", StringComparison.Ordinal)
+              && !headerSrc.Contains("(byte)235", StringComparison.Ordinal),
+            "Collapsed header removes heavy hardcoded dark/light scrim slabs and opaque translucent overrides");
+
+        check(headerSrc.Contains("CollapsedTransparentSurfaceBrush = new(Microsoft.UI.Colors.Transparent)", StringComparison.Ordinal)
+              && headerSrc.Contains("ComputeCollapsedSceneScrimAlpha(", StringComparison.Ordinal)
+              && headerSrc.Contains("CollapsedDarkExtremeSnowScrimAlpha = 0x59", StringComparison.Ordinal)
+              && headerSrc.Contains("CollapsedLightExtremeDarkScrimAlpha = 0x66", StringComparison.Ordinal)
+              && headerSrc.Contains("TextReadabilityMath.DarkModeBrightZoneMinLuma", StringComparison.Ordinal)
+              && (headerSrc.Contains("themes.Translucent\n                ? CollapsedTransparentSurfaceBrush", StringComparison.Ordinal)
+                  || headerSrc.Contains("themes.Translucent\r\n                ? CollapsedTransparentSurfaceBrush", StringComparison.Ordinal)),
+            "Collapsed header stays transparent on normal scenes and translucent chrome, with restrained CanvasColor veil only on extreme opposite-polarity banners");
+
+        check(headerSrc.Contains("private void SyncCollapsedSkyShade(bool collapsed)", StringComparison.Ordinal)
+              && headerSrc.Contains("if (collapsed && themes.IsLightAdaptiveSurface())", StringComparison.Ordinal)
+              && headerSrc.Contains("private static TextReadabilityDecision ResolveCollapsedHeaderShadowDecision(ThemeService themes)", StringComparison.Ordinal)
+              && headerSrc.Contains("TightGlyphShadow: true", StringComparison.Ordinal),
+            "Collapsed header disables SkyShade in Light Mode and uses tight glyph shadow policy for contrast");
+
+        check(shellSrc.Contains("SyncCollapsedSkyShade(_headerCollapse.IsCollapsed)", StringComparison.Ordinal)
+              && shellSrc.Contains("ResolveCollapsedHeaderShadowDecision(themes)", StringComparison.Ordinal)
+              && shellSrc.Contains("_bannerShadowTargets ??= [LibraryHeading, LibraryCaption]", StringComparison.Ordinal)
+              && shellSrc.Contains("_bannerCaptionShadowTargets ??= [LibraryCaption]", StringComparison.Ordinal)
+              && shellSrc.Contains("secondaryOpacityScale: GlassSecondaryShadowScale", StringComparison.Ordinal)
+              && !shellSrc.Contains("if (collapsed)\r\n        {\r\n            _bannerShadow?.Clear();", StringComparison.Ordinal)
+              && !shellSrc.Contains("if (collapsed)\n        {\n            _bannerShadow?.Clear();", StringComparison.Ordinal),
+            "MainPage.Shell.cs wires collapsed SkyShade sync, cached tight glyph shadow targets, and 0.8x caption shadow scale");
+
+        check(!headerSrc.Contains(".AsRandomAccessStream(", StringComparison.Ordinal)
+              && !headerSrc.Contains("new MenuFlyout(", StringComparison.Ordinal)
+              && !shellSrc.Contains(".AsRandomAccessStream(", StringComparison.Ordinal)
+              && !shellSrc.Contains("new MenuFlyout(", StringComparison.Ordinal),
+            "Header collapse and shell files keep zero .AsRandomAccessStream( and zero bare new MenuFlyout(");
+
         Console.WriteLine("Header collapse checks passed.");
     }
 }
