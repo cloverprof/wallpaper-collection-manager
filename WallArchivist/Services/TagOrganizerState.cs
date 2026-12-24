@@ -89,7 +89,7 @@ internal static class TagOrganizerTaxonomy
     [
         ("构图与人数", ["grand-epic", "character-closeup", "duo-group"]),
         ("绘画与表现", ["ornate-painterly", "anime-fresh", "chinese-ink", "photorealistic", "minimal-abstract", "pixel-retro"]),
-        ("题材与氛围", ["scifi-mecha", "high-fantasy", "dark-gothic", "urban-city", "nature-ecology"]),
+        ("题材与场景", ["scifi-mecha", "high-fantasy", "dark-gothic", "urban-city", "nature-ecology"]),
         ("其他", [VisualStyleTaxonomy.UnclassifiedId])
     ];
 

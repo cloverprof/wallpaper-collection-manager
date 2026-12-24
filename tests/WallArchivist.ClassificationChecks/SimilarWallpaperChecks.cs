@@ -237,13 +237,38 @@ internal static class SimilarWallpaperChecks
 
         string wsFilters = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Filters.cs"));
         string wsMain = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
+        string wsSub = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs"));
         string simWin = File.ReadAllText(Path.Combine(viewsDir, "SimilarWallpapersWindow.xaml.cs"));
         string simCards = File.ReadAllText(Path.Combine(viewsDir, "SimilarWallpapersWindow.Cards.cs"));
+        string statsWin = File.ReadAllText(Path.Combine(viewsDir, "UsageStatsWindow.cs"));
+        string settingsCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Settings.cs"));
+        string appearanceCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Appearance.cs"));
+        string cropperCs = File.ReadAllText(Path.Combine(viewsDir, "ThemeCropperDialog.xaml.cs"));
+        string facetCat = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "WorkshopFacetCatalog.cs"));
         check(!wsFilters.Contains("仅显示大众级（G）壁纸", StringComparison.Ordinal)
             && !wsMain.Contains("默认仅显示 G 级，按 Ctrl+Shift+G 秒回安全模式。", StringComparison.Ordinal)
+            && wsMain.Contains("遮罩非全年龄", StringComparison.Ordinal)
+            && !wsMain.Contains("遮罩非 G", StringComparison.Ordinal)
             && simWin.Contains("Rating: wallpaper.EffectiveArchiveRating", StringComparison.Ordinal)
-            && simCards.Contains("FormatArchiveRating(snapshot.Rating)", StringComparison.Ordinal),
-            "Secondary windows align with 4-tier ArchiveRating and current inheritance copy");
+            && simCards.Contains("FormatArchiveRating(snapshot.Rating)", StringComparison.Ordinal)
+            && simCards.Contains("if (ratingText.Length == 0) ratingText = UiText.Get(\"未分级\");", StringComparison.Ordinal)
+            && !wsSub.Contains("大众级（G）", StringComparison.Ordinal)
+            && !wsSub.Contains("家长指导级（PG-13）", StringComparison.Ordinal)
+            && !wsSub.Contains("ColorHelper.FromArgb(0xB8,", StringComparison.Ordinal)
+            && !settingsCs.Contains("Color.FromArgb(184,", StringComparison.Ordinal)
+            && facetCat.Contains("\"全年龄 (G)\"", StringComparison.Ordinal)
+            && facetCat.Contains("\"轻度擦边 (PG-13)\"", StringComparison.Ordinal)
+            && appearanceCs.Contains("轮播允许敏感分级（工作场所不宜 / R-18）", StringComparison.Ordinal),
+            "Secondary windows align with 4-tier ArchiveRating, contrast tokens, and current wording");
+
+        check(cfgWin.Contains("FlushOpacitySave();", StringComparison.Ordinal)
+            && cfgWin.Contains("_opacitySaveTimer.Tick -= OpacitySaveTimer_Tick;", StringComparison.Ordinal)
+            && cropperCs.Contains("_tourChrome.Root.LayoutUpdated += TourChromeRoot_LayoutUpdated;", StringComparison.Ordinal)
+            && cropperCs.Contains("_tourChrome.Root.LayoutUpdated -= TourChromeRoot_LayoutUpdated;", StringComparison.Ordinal)
+            && wsMain.Contains("if (theme.IsHighContrast)", StringComparison.Ordinal)
+            && simWin.Contains("if (theme.IsHighContrast)", StringComparison.Ordinal)
+            && statsWin.Contains("if (themes.IsHighContrast)", StringComparison.Ordinal),
+            "A16/A20: Opacity flush, ThemeCropper LayoutUpdated unsubscribe, and high-contrast fallbacks are wired");
     }
 
     public static void EvalOfflineDataset(string jsonPath)

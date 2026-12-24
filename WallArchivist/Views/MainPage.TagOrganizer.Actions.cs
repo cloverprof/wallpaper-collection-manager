@@ -553,6 +553,11 @@ public sealed partial class MainPage
 
             if (changed <= 0) return;
             _tagOrganizer.AddRecent(value.Dimension, value);
+            if (value.Dimension == TagOrganizerDimension.WallpaperSet)
+            {
+                _wallpaperSetsView?.ReloadFromDisk();
+                RefreshPinnedSavedViews(force: true);
+            }
 
             string valueLabel = value.IsRestoreRating ? UiText.Get("工坊原分级") : value.Label;
             foreach (var wp in targets)

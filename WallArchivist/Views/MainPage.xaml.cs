@@ -457,12 +457,12 @@ namespace WallArchivist.Views
             EmptySecondaryActionButton.Visibility = Visibility.Collapsed;
             if (showEmpty && sceneryOnly)
             {
-                GalleryEmptyTitle.Text = UiText.Get("没有找到大众级风景壁纸");
+                GalleryEmptyTitle.Text = UiText.Get("没有找到全年龄风景壁纸");
                 bool hasSearch = HasActiveSearchQuery;
                 GalleryEmptyHint.Text = hasSearch
-                    ? UiText.Get("清空搜索可查看所有大众级风景壁纸。")
-                    : UiText.Get("此模式显示带景色主题标签的已下载大众级壁纸。");
-                SetEmptyRecovery(hasSearch ? UiText.Get("清空搜索") : UiText.Get("退出大众级风景模式"), () =>
+                    ? UiText.Get("清空搜索可查看所有全年龄风景壁纸。")
+                    : UiText.Get("此模式显示带景色主题标签的已下载全年龄壁纸。");
+                SetEmptyRecovery(hasSearch ? UiText.Get("清空搜索") : UiText.Get("退出全年龄风景模式"), () =>
                 {
                     if (hasSearch) ClearAllSearchState(updateUi: true);
                     else SetGeneralSceneryOnly(false);

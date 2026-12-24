@@ -70,8 +70,8 @@ public sealed partial class MainPage
             if (refinedCount > 0)
                 RefinedRatingsLink.Content = UiText.Format($"其中 {refinedCount:N0} 张已修正");
 
-            string description = sceneryOnly ? UiText.Get("正在显示大众级风景。退出此模式可恢复年龄分级勾选。")
-                : UiText.Get("可同时勾选多个年龄分级。在菜单下方可直接打开大众级风景模式。");
+            string description = sceneryOnly ? UiText.Get("正在显示全年龄风景。退出此模式可恢复年龄分级勾选。")
+                : UiText.Get("可同时勾选多个年龄分级。在菜单下方可直接打开全年龄风景模式。");
             AutomationProperties.SetHelpText(AgeRatingButton, description);
             ToolTipService.SetToolTip(AgeRatingButton, description);
         }
@@ -181,7 +181,7 @@ public sealed partial class MainPage
             AutomationProperties.SetLiveSetting(error, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
             var dialog = new ContentDialog
             {
-                XamlRoot = root, Title = UiText.Get("大众级风景快捷键"), PrimaryButtonText = UiText.Get("保存"), CloseButtonText = UiText.Get("取消"),
+                XamlRoot = root, Title = UiText.Get("全年龄风景快捷键"), PrimaryButtonText = UiText.Get("保存"), CloseButtonText = UiText.Get("取消"),
                 IsPrimaryButtonEnabled = false, DefaultButton = ContentDialogButton.Primary,
                 Content = new StackPanel
                 {
@@ -260,7 +260,7 @@ public sealed partial class MainPage
         _sceneryAccelerator = null;
         SceneryShortcutButton.Content = shortcut is null ? UiText.Get("设置快捷键…") : UiText.Format($"快捷键 {DescribeShortcut(shortcut)}");
         ClearSceneryShortcutButton.IsEnabled = shortcut is not null;
-        ToolTipService.SetToolTip(SceneryShortcutButton, UiText.Format($"设置大众级风景快捷键。当前键位为{DescribeShortcut(shortcut)}。"));
+        ToolTipService.SetToolTip(SceneryShortcutButton, UiText.Format($"设置全年龄风景快捷键。当前键位为{DescribeShortcut(shortcut)}。"));
         if (shortcut is null) { UpdateBrowsingKeys(); return; }
         var modifiers = VirtualKeyModifiers.None;
         if (shortcut.Control) modifiers |= VirtualKeyModifiers.Control;

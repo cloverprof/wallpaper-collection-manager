@@ -393,7 +393,7 @@ public partial class MainViewModel
             {
                 _visualStyleIndex.RestoreEntries(capturedPrev, save: true);
                 SyncVisualStyleTagsInIndex(capturedTouched);
-                if (refreshFilter) FilterWallpapers(forceNotify: true);
+                FilterWallpapers(forceNotify: true);
             });
         }
         return patches.Count;
@@ -504,7 +504,8 @@ public partial class MainViewModel
                 var keysToUndo = toAdd.Select(x => x.Key).ToArray();
                 UndoManager.Push(
                     UiText.Format($"加入壁纸集「{setLabel}」（{added:N0} 张）"),
-                    () => GetWallpaperSetsStore().RemoveWallpapers(setId, keysToUndo));
+                    () => GetWallpaperSetsStore().RemoveWallpapers(setId, keysToUndo),
+                    UndoEffects.WallpaperSets);
             }
             return added;
         }
@@ -523,7 +524,8 @@ public partial class MainViewModel
                 var restoreItems = toRemove;
                 UndoManager.Push(
                     UiText.Format($"移出壁纸集「{setLabel}」（{removed:N0} 张）"),
-                    () => GetWallpaperSetsStore().AddWallpapers(setId, restoreItems));
+                    () => GetWallpaperSetsStore().AddWallpapers(setId, restoreItems),
+                    UndoEffects.WallpaperSets);
             }
             return removed;
         }

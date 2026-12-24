@@ -901,7 +901,7 @@ public partial class MainViewModel
             string description = wallpaperIdentity is null
                 ? UiText.Format($"恢复「{label}」的自动封面")
                 : UiText.Format($"设为「{label}」的封面");
-            UndoManager.Push(description, () => RestoreSingleFolderCover(pathSnapshot, previous));
+            UndoManager.Push(description, () => RestoreSingleFolderCover(pathSnapshot, previous), UndoEffects.GridStructure);
         }
         return true;
     }
@@ -915,7 +915,8 @@ public partial class MainViewModel
         var snapshot = removedCovers;
         UndoManager.Push(
             UiText.Format($"恢复 {removed:N0} 个文件夹的自动封面"),
-            () => RestoreClassificationFolderCovers(snapshot));
+            () => RestoreClassificationFolderCovers(snapshot),
+            UndoEffects.GridStructure);
         return removed;
     }
 
@@ -939,7 +940,7 @@ public partial class MainViewModel
             HiddenFolders = [.. HiddenClassificationFolders, new(option.Key, option.Name)]
         });
         var key = option.Key;
-        UndoManager.Push(UiText.Format($"隐藏「{option.Name}」"), () => UnhideClassificationFolder(key));
+        UndoManager.Push(UiText.Format($"隐藏「{option.Name}」"), () => UnhideClassificationFolder(key), UndoEffects.GridStructure);
         return true;
     }
 
@@ -952,7 +953,7 @@ public partial class MainViewModel
         {
             HiddenFolders = HiddenClassificationFolders.Where(folder => !restored.Contains(folder.Key)).ToArray()
         });
-        UndoManager.Push(UiText.Format($"恢复 {removed.Length:N0} 个隐藏分类"), () => RestoreHiddenEntries(removed));
+        UndoManager.Push(UiText.Format($"恢复 {removed.Length:N0} 个隐藏分类"), () => RestoreHiddenEntries(removed), UndoEffects.GridStructure);
         return removed.Length;
     }
 

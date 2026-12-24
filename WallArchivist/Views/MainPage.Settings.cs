@@ -274,8 +274,7 @@ public sealed partial class MainPage
     {
         if (themes.IsHighContrast)
             return ThemeService.Brush("TextPrimaryBrush").Color;
-        byte ink = light ? (byte)0x14 : (byte)0xF5;
-        return Color.FromArgb(184, ink, ink, ink);
+        return ThemeService.Brush("TextSecondaryBrush").Color;
     }
 
     private static Color ComputeSettingsSeparatorColor(ThemeService themes, bool light)

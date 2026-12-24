@@ -183,7 +183,7 @@ public sealed partial class ThemeCropperDialog : Window
         TourEntryHost.Child = _tourChrome.Root;
         TitleBarArea.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
         TourEntryHost.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
-        _tourChrome.Root.LayoutUpdated += (_, _) => UpdateTitleBarPassthrough();
+        _tourChrome.Root.LayoutUpdated += TourChromeRoot_LayoutUpdated;
 
         Root.Loaded += (_, _) =>
         {
@@ -210,8 +210,12 @@ public sealed partial class ThemeCropperDialog : Window
             ThemeService.Active.ThemeChanged -= OnThemeChanged;
             _tourController?.Dispose();
             _tourController = null;
-            _tourChrome?.Dispose();
-            _tourChrome = null;
+            if (_tourChrome is not null)
+            {
+                _tourChrome.Root.LayoutUpdated -= TourChromeRoot_LayoutUpdated;
+                _tourChrome.Dispose();
+                _tourChrome = null;
+            }
             _result.TrySetResult(null);
             RestoreOwner();
             Stage.ReleaseCursor();
@@ -220,6 +224,8 @@ public sealed partial class ThemeCropperDialog : Window
         };
         SelectTarget(request.StartWithRail ? RailIndex : BannerIndex);
     }
+
+    private void TourChromeRoot_LayoutUpdated(object? sender, object e) => UpdateTitleBarPassthrough();
 
     private static void AutomationPropertiesHelper(UIElement element, string name) =>
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(element, name);

@@ -579,7 +579,7 @@ namespace WallArchivist.ViewModels
             FilterWallpapers();
         }
 
-        private void FilterWallpapers(bool forceNotify = false)
+        internal void FilterWallpapers(bool forceNotify = false)
         {
             var next = FilterWallpapersSinglePass();
             bool sameRef = ReferenceEquals(_filteredWallpapers, next);
@@ -1138,7 +1138,7 @@ namespace WallArchivist.ViewModels
                     {
                         RemoveWallpapersFromGroup(snapshot, groupName, recordUndo: false);
                         RefreshGroupsAndFilter();
-                    });
+                    }, WallArchivist.Classification.UndoEffects.GridStructure);
                 }
             }
             return paths.Count;
@@ -1169,7 +1169,7 @@ namespace WallArchivist.ViewModels
                     {
                         AddWallpapersToGroup(snapshot, groupName, recordUndo: false);
                         RefreshGroupsAndFilter();
-                    });
+                    }, WallArchivist.Classification.UndoEffects.GridStructure);
                 }
             }
             return paths.Count;
@@ -1278,7 +1278,7 @@ namespace WallArchivist.ViewModels
                         _removedWorkshopProjects.ExceptWith(hiddenPaths);
                         RefreshClassificationReviews();
                         FilterWallpapers(forceNotify: true);
-                    });
+                    }, WallArchivist.Classification.UndoEffects.GridStructure);
                 }
                 else
                 {

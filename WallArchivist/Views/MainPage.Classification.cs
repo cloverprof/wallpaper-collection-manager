@@ -243,6 +243,7 @@ public sealed partial class MainPage
         try { ViewModel.SaveClassificationGrouping(_folderPath.Depth, kind); }
         catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"分组方式保存失败。{ex.Message}")); }
         _showFolderWallpapers = false;
+        if (_tagOrganizer.IsActive) _tagOrganizer.ClearPendingRemovals();
         UpdateClassificationNavigation();
         UpdateUI(resetScroll: true);
     }
@@ -276,6 +277,7 @@ public sealed partial class MainPage
     private void ClassificationShowWallpapers_Click(object sender, RoutedEventArgs e)
     {
         _showFolderWallpapers = !_showFolderWallpapers;
+        if (_tagOrganizer.IsActive) _tagOrganizer.ClearPendingRemovals();
         UpdateUI(resetScroll: true);
     }
 
@@ -764,6 +766,7 @@ public sealed partial class MainPage
                 return;
             }
         }
+        if (_tagOrganizer.IsActive) _tagOrganizer.ClearPendingRemovals();
         UpdateUI(resetScroll: true);
     }
 

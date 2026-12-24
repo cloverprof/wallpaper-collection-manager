@@ -12,7 +12,7 @@
 
 ```text
 帮我给 WallArchivist 补分类，直接走本地只读模式，不用我手动导批次或拼图。
-推荐前置步骤：确认我已在软件里跑过一遍内置 23 MB 离线小模型扫描，你只对未分类或误判壁纸做扫尾。
+推荐前置步骤：确认我已在软件里跑过一遍内置 36.69 MB（5 份内置视觉资产）离线小模型扫描，你只对未分类或误判壁纸做扫尾。
 先读当前目录的 AI-Classification.md（仓库内位于 docs/AI-Classification.md）。
 按 LocalDataPaths 顺序定位 Profile 目录（安装版默认 %LOCALAPPDATA%\WallArchivist），只读现行分类规则（classification.community.json 或同级 Assets\ClassificationRules.json、classification.rules.json、classification.manual.json）以及 visual-style-index.json。
 通过 Steam 的 libraryfolders.vdf 找到所有工坊库，按十进制 WorkshopId 只读 <SteamLibrary>\steamapps\workshop\content\431960\<WorkshopId>\ 下的 project.json 和原始封面 preview.*（GIF 仅读单帧，严禁改名或修改原文件，严禁执行壁纸脚本）。
@@ -45,7 +45,7 @@
 
 ## 1. 先检查更新与备份，认清本机数据目录
 
-1. 先点“规则与数据 → 检查更新社区分类库…”。当前内置社区库为 `v2026.12.24.3`（178 部作品，其中 7 个 `topic-*` 泛题材文件夹；978 个角色、21 类景色、1,638 条已归类工坊 ID）。如果只有零星几张错标，直接右键“编辑标签…”更快。
+1. 先点“规则与数据 → 检查更新社区分类库…”。当前内置社区库为 `v2026.12.24.4`（178 部作品，其中 7 个 `topic-*` 泛题材文件夹；978 个角色、21 类景色、1,638 条已归类工坊 ID）。如果只有零星几张错标，直接右键“编辑标签…”更快。
 2. 连续合并多批规则前，先在“规则与数据 → 备份与还原 → 导出配置备份”或“使用统计 → 数据保险箱”留一份快照。
 3. 本机数据目录按 `WallArchivist/Services/LocalDataPaths.cs` 顺序解析（**绝不存放在 Wallpaper Engine 的原始工坊目录里**）：
    - 启动参数 `--profile "<目录>"`
@@ -117,7 +117,7 @@ dotnet run --project tests/WallArchivist.ClassificationChecks -c Release -- --va
 ## 5. 视觉分类 V2 纠偏锁定、4 大标准 `customTags` 与泛题材开关
 
 - **视觉分类 V2 与 `patch.json` 纠偏锁定（推荐“先小模型、后 AI 扫尾”）**：
-  - 先在软件内跑一遍内置约 23 MB 小模型扫描，自动填齐 4 个视觉维度（加上 9 个常规维度，共 **13 个维度**；已移除“按情绪氛围”）：
+  - 先在软件内跑一遍内置 36.69 MB（5 份内置视觉资产）小模型扫描，自动填齐 4 个视觉维度（加上 9 个常规维度，共 **13 个维度**；已移除“按情绪氛围”）：
     - **视觉色调**（12 项）：8 种主色 + 黑白 + 素白 + **多彩** + **未分类**。
     - **明暗度**（3 项）：暗色、中性、明亮。
     - **画面繁简**（3 项）：简洁、适中、丰富。

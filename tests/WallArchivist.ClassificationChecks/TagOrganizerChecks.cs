@@ -21,6 +21,7 @@ internal static class TagOrganizerChecks
         CheckVisualStyleLockAndUndoRoundTrip(check);
         CheckManualSetIsolationAndTriStateHelper(check);
         CheckUiTextBilingualCoverage(check);
+        CheckOrganizerRefreshUndoAndSweepGuards(check);
     }
 
     private static void CheckDimensionsAndCycling(Action<bool, string> check)
@@ -430,5 +431,70 @@ internal static class TagOrganizerChecks
             check(!Regex.IsMatch(src, @"\bnew\s+MenuFlyout\s*[({]"), $"{rel} contains zero bare new MenuFlyout()");
             check(!src.Contains(".AsRandomAccessStream(", StringComparison.Ordinal), $"{rel} contains zero .AsRandomAccessStream(");
         }
+    }
+
+    private static void CheckOrganizerRefreshUndoAndSweepGuards(Action<bool, string> check)
+    {
+        var undo = new LibraryUndoManager();
+        undo.Push("style", () => { });
+        undo.Push("hide", () => { }, UndoEffects.GridStructure);
+        undo.Push("set", () => { }, UndoEffects.WallpaperSets);
+        check(undo.TryUndo(out var d1, out var e1) && d1 == "set" && e1 == UndoEffects.WallpaperSets,
+            "LibraryUndoManager surfaces WallpaperSets undo effect");
+        check(undo.TryUndo(out var d2, out var e2) && d2 == "hide" && e2 == UndoEffects.GridStructure,
+            "LibraryUndoManager surfaces GridStructure undo effect");
+        check(undo.TryUndo(out var d3, out var e3) && d3 == "style" && e3 == UndoEffects.None,
+            "LibraryUndoManager defaults to UndoEffects.None");
+
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
+            dir = dir.Parent;
+        if (dir is null) return;
+
+        string root = Path.Combine(dir.FullName, "WallArchivist");
+        string orgCs = File.ReadAllText(Path.Combine(root, "Views", "MainPage.TagOrganizer.cs"));
+        string orgActions = File.ReadAllText(Path.Combine(root, "Views", "MainPage.TagOrganizer.Actions.cs"));
+        string orgVm = File.ReadAllText(Path.Combine(root, "ViewModels", "MainViewModel.TagOrganizer.cs"));
+        string shellCs = File.ReadAllText(Path.Combine(root, "Views", "MainPage.Shell.cs"));
+        string classCs = File.ReadAllText(Path.Combine(root, "Views", "MainPage.Classification.cs"));
+        string reviewCs = File.ReadAllText(Path.Combine(root, "Views", "MainPage.ClassificationReview.cs"));
+        string deckCs = File.ReadAllText(Path.Combine(root, "Views", "RandomPickDeckWindow.xaml.cs"));
+        string stateCs = File.ReadAllText(Path.Combine(root, "Services", "TagOrganizerState.cs"));
+
+        // A7: FilterWallpapers runs on Refresh/Exit/Escape and Style undo; WallpaperSet refreshes sidebar
+        check(orgCs.Split("ViewModel.FilterWallpapers(forceNotify: true);").Length - 1 >= 3
+            && !orgVm.Contains("if (refreshFilter) FilterWallpapers(forceNotify: true);\r\n            });", StringComparison.Ordinal)
+            && !orgVm.Contains("if (refreshFilter) FilterWallpapers(forceNotify: true);\n            });", StringComparison.Ordinal)
+            && orgActions.Contains("_wallpaperSetsView?.ReloadFromDisk();", StringComparison.Ordinal)
+            && orgActions.Contains("RefreshPinnedSavedViews(force: true);", StringComparison.Ordinal),
+            "A7: TagOrganizer refreshes filter on refresh/exit/escape/style-undo and reloads wallpaper sets");
+
+        // A8: PerformUndo refreshes grid during TagOrganizer for GridStructure effects and reloads sets for WallpaperSets
+        check(shellCs.Contains("TryUndo(out string description, out var effects)", StringComparison.Ordinal)
+            && shellCs.Contains("UndoEffects.GridStructure) != 0", StringComparison.Ordinal)
+            && shellCs.Contains("UndoEffects.WallpaperSets) != 0", StringComparison.Ordinal),
+            "A8: PerformUndo refreshes grid and wallpaper sets appropriately while TagOrganizer is active");
+
+        // A9: Classification grouping / show wallpapers / show topic works clear pending removals
+        check(classCs.Split("_tagOrganizer.ClearPendingRemovals()").Length - 1 >= 5,
+            "A9: Classification view switches clear pending organizer removals");
+
+        // A18 & A19: Remove old mood wording/dead keys and ensure community error EN translations exist
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "Assets", "UiText.json")));
+        var en = doc.RootElement.GetProperty("English");
+        check(deckCs.Contains("色调与画风", StringComparison.Ordinal)
+            && !deckCs.Contains("色调氛围", StringComparison.Ordinal)
+            && stateCs.Contains("题材与场景", StringComparison.Ordinal)
+            && !stateCs.Contains("题材与氛围", StringComparison.Ordinal)
+            && !en.TryGetProperty("扫描视觉色调与氛围", out _)
+            && !en.TryGetProperty("扫描视觉色调与氛围…", out _)
+            && en.TryGetProperty("无法连接社区分类库更新源：{0}", out _)
+            && en.TryGetProperty("无法从剪贴板链接下载社区分类包：{0}", out _),
+            "A18/A19: Mood copy cleaned, dead UiText keys removed, and community update errors translated");
+
+        // A21 #1: Batch confirm skips RatingSuggestion entries accurately and alerts when all skipped
+        check(reviewCs.Contains("ViewModel.RatingSuggestionOf(w) is not null", StringComparison.Ordinal)
+            && reviewCs.Contains("if (confirmable == 0)", StringComparison.Ordinal),
+            "A21 #1: Pending review batch confirm reports skipped rating suggestions accurately");
     }
 }

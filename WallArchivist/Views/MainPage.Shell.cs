@@ -396,14 +396,21 @@ public sealed partial class MainPage
         if (ViewModel.IsLoading || _batchOperationRunning || _editingClassification) return;
         try
         {
-            if (!ViewModel.UndoManager.TryUndo(out string description))
+            if (!ViewModel.UndoManager.TryUndo(out string description, out var effects))
             {
                 SyncClassificationNoticeUndoButton();
                 return;
             }
             UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            if ((effects & WallArchivist.Classification.UndoEffects.WallpaperSets) != 0)
+            {
+                _wallpaperSetsView?.ReloadFromDisk();
+                RefreshPinnedSavedViews(force: true);
+            }
             if (_tagOrganizer.IsActive)
             {
+                if ((effects & WallArchivist.Classification.UndoEffects.GridStructure) != 0)
+                    UpdateUI(resetScroll: false);
                 SyncOrganizerPendingAfterUndo();
                 RefreshRealizedOrganizerCards();
                 RefreshTagOrganizerBar();
@@ -710,7 +717,7 @@ public sealed partial class MainPage
         AllWallpapersTab.IsChecked = browsing && !folders;
         LibraryHeading.Text = sets ? UiText.Get("壁纸集")
             : _showingPendingReviews ? UiText.Get("待确认标签")
-            : scenery ? UiText.Get("大众级风景")
+            : scenery ? UiText.Get("全年龄风景")
             : folders ? _folderPath.Folders.LastOrDefault()?.Name ?? UiText.Get("壁纸库")
             : UiText.Get("全部壁纸");
         LibraryCaption.Text = sets ? UiText.Get("手动整理的收藏")
