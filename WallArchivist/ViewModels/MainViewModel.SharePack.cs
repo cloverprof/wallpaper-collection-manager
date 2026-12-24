@@ -109,7 +109,7 @@ public partial class MainViewModel
         bool includeSetStructure)
     {
         var eligible = scope.Wallpapers
-            .Where(w => WorkshopSubscriptions.IdOf(w) != 0 && chosenRatings.Allows(w.EffectiveRating))
+            .Where(w => WorkshopSubscriptions.IdOf(w) != 0 && chosenRatings.Allows(w.EffectiveArchiveRating))
             .ToArray();
 
         WallpaperSetImport? setTree = null;

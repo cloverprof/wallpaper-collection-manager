@@ -7,10 +7,12 @@ internal sealed record SavedGalleryFolder(FacetKey Key, string Name);
 internal sealed record SavedGalleryView(string Name, SavedGalleryFolder[] Folders, Dictionary<int, FacetKind> Groupings,
     int RatingMode, bool MissingCharacterOnly, string SearchText, string FolderSearch, bool ClassificationOpen,
     bool ShowWallpapers, GallerySortRule[] SortRules, WallpaperRatingFilter? AgeRatings = null,
-    bool UnclassifiedOnly = false, bool Pinned = false, bool ThemeCachedOnly = false)
+    bool UnclassifiedOnly = false, bool Pinned = false, bool ThemeCachedOnly = false,
+    int RatingFilterVersion = 0)
 {
-    public WallpaperRatingFilter GetAgeRatings() => AgeRatings is { } filter && (filter & ~WallpaperRatingFilter.All) == 0
-        ? filter : WallpaperContentRatings.FromLegacyFilter(RatingMode);
+    public WallpaperRatingFilter GetAgeRatings() => AgeRatings is { } filter
+        ? WallpaperContentRatings.MigrateLegacyFilter(filter, RatingFilterVersion)
+        : WallpaperContentRatings.FromLegacyFilter(RatingMode);
 
     public static SavedGalleryView[] Normalize(IEnumerable<SavedGalleryView>? views) =>
         (views ?? []).OfType<SavedGalleryView>()
@@ -27,6 +29,8 @@ internal sealed record SavedGalleryView(string Name, SavedGalleryFolder[] Folder
                 .ToDictionary(pair => pair.Key, pair => pair.Value),
             SearchText = view.SearchText ?? "",
             FolderSearch = view.FolderSearch ?? "",
+            AgeRatings = view.AgeRatings is { } raw ? WallpaperContentRatings.MigrateLegacyFilter(raw, view.RatingFilterVersion) : null,
+            RatingFilterVersion = WallpaperContentRatings.CurrentFilterVersion,
             SortRules = GallerySortRule.Normalize(view.SortRules)
         }).DistinctBy(view => view.Name, StringComparer.OrdinalIgnoreCase).ToArray();
 }

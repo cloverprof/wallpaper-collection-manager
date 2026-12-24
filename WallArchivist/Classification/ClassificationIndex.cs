@@ -6,7 +6,8 @@ public enum FacetKind
     ColorTone, Brightness, Complexity,
     /// <summary>Legacy deprecated dimension kept solely so StyleScale stays at numeric value 13 and old JSON deserializes cleanly.</summary>
     Mood,
-    StyleScale
+    StyleScale,
+    Rating
 }
 public readonly record struct FacetKey(FacetKind Kind, string Id);
 public sealed record ClassificationTag(FacetKey Key, string Name, string Evidence,
@@ -39,7 +40,8 @@ public sealed record FacetOption(FacetKey Key, string Name, int Count, string? C
 
 public sealed record ClassificationInput(
     string Key, string? WorkshopId, string Title, string? Alias, string? Type,
-    IReadOnlyList<string> WorkshopTags, IReadOnlyList<string> Preferences, string? AuthorId, string? AuthorName);
+    IReadOnlyList<string> WorkshopTags, IReadOnlyList<string> Preferences, string? AuthorId, string? AuthorName,
+    Services.ArchiveRating EffectiveRating = Services.ArchiveRating.Unknown, string? RatingEvidence = null);
 
 public sealed class ClassificationIndex
 {
@@ -311,6 +313,10 @@ public sealed class ClassificationIndex
             Add(FacetKind.Author, authorKey, authorName, authorKey.Length == 0 ? "缺少作者资料" : "工坊作者");
             string type = TextKey.Normalize(input.Type);
             Add(FacetKind.Type, type, TypeName(type), "壁纸项目");
+            Add(FacetKind.Rating,
+                Services.WallpaperContentRatings.ToStableId(input.EffectiveRating),
+                Services.WallpaperContentRatings.DisplayName(input.EffectiveRating),
+                string.IsNullOrWhiteSpace(input.RatingEvidence) ? "有效分级" : input.RatingEvidence);
             foreach (var tag in input.WorkshopTags)
                 if (!string.IsNullOrWhiteSpace(tag))
                     Add(FacetKind.WorkshopTag, TextKey.Normalize(tag), tag, "工坊标签");
@@ -339,6 +345,37 @@ public sealed class ClassificationIndex
 
     internal IEnumerable<ClassificationTag> GetAutomaticTags(string key) =>
         _entries.TryGetValue(key, out var entry) ? entry.AutomaticTags : [];
+
+    internal void UpdateRatingTag(string key, Services.ArchiveRating rating, string? evidence = null)
+    {
+        if (!_entries.TryGetValue(key, out var entry)) return;
+        var nextTag = new ClassificationTag(
+            new FacetKey(FacetKind.Rating, Services.WallpaperContentRatings.ToStableId(rating)),
+            Services.WallpaperContentRatings.DisplayName(rating),
+            string.IsNullOrWhiteSpace(evidence) ? "有效分级" : evidence);
+
+        entry.AutomaticTags = ReplaceRatingTag(entry.AutomaticTags, nextTag);
+        entry.Tags = ReplaceRatingTag(entry.Tags, nextTag);
+
+        static ClassificationTag[] ReplaceRatingTag(ClassificationTag[] tags, ClassificationTag replacement)
+        {
+            for (int i = 0; i < tags.Length; i++)
+            {
+                if (tags[i].Key.Kind == FacetKind.Rating)
+                {
+                    if (tags[i].Key == replacement.Key && tags[i].Name == replacement.Name && tags[i].Evidence == replacement.Evidence)
+                        return tags;
+                    var copy = (ClassificationTag[])tags.Clone();
+                    copy[i] = replacement;
+                    return copy;
+                }
+            }
+            var expanded = new ClassificationTag[tags.Length + 1];
+            Array.Copy(tags, expanded, tags.Length);
+            expanded[^1] = replacement;
+            return expanded;
+        }
+    }
 
     internal IEnumerable<ClassificationTag> EditableTags() => _entries.Values.SelectMany(entry => entry.Tags)
         .Concat(_namedTags.Values).Concat(_entries.Values.SelectMany(entry => entry.AutomaticTags))

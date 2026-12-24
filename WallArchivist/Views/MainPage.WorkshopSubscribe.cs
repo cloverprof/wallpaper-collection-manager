@@ -42,9 +42,7 @@ public sealed partial class MainPage
             PresetsStore = new WorkshopFilterPresetsStore(),
             InitialRatingFilter = ViewModel.GeneralSceneryOnly
                 ? WallArchivist.Services.WallpaperRatingFilter.Everyone
-                : (ViewModel.AgeRatings == WallArchivist.Services.WallpaperRatingFilter.None
-                    ? WallArchivist.Services.WallpaperRatingFilter.Everyone
-                    : ViewModel.AgeRatings),
+                : WallArchivist.Services.WallpaperContentRatings.ToWorkshopFilter(ViewModel.AgeRatings),
             IsLocallyInstalled = id => ViewModel.FindInstalledWallpaperByWorkshopId(id) is not null,
             ResolveLocalProjectPath = id => ViewModel.FindInstalledWallpaperByWorkshopId(id)?.ProjectJsonPath,
             GetCachedAuthorName = ownerId => ViewModel.CachedWorkshopAuthorName(ownerId),

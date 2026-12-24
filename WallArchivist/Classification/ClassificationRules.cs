@@ -67,8 +67,13 @@ public sealed record ItemLabels(
     string[]? WorkIds, CharacterReference[]? Characters, string[]? SceneryIds, string[]? CustomTags,
     VisualEvidence? Vision = null, Dictionary<string, string>? WorkEvidence = null,
     bool? ReplaceTitleWorksAndCharacters = null,
-    ItemVisualPatch? Visual = null)
+    ItemVisualPatch? Visual = null,
+    string? Rating = null,
+    string? RatingBasis = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool HasRatingOverride => Rating is not null || RatingBasis is not null;
+
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool HasSemanticContent =>
         (WorkIds is { Length: > 0 })
@@ -78,6 +83,16 @@ public sealed record ItemLabels(
         || Vision is not null
         || (WorkEvidence is { Count: > 0 })
         || ReplaceTitleWorksAndCharacters == true;
+
+    internal void ValidateRating(string itemId)
+    {
+        if (Rating is not null && !WallpaperContentRatings.TryParsePatchRating(Rating, out _))
+            throw new InvalidDataException(UiText.Format($"项目 {itemId} 的分级 rating 无效：{Rating}（仅支持 safe / mild / nsfw / adult）"));
+        if (RatingBasis is not null && !WallpaperContentRatings.TryParseRatingBasis(RatingBasis, out _))
+            throw new InvalidDataException(UiText.Format($"项目 {itemId} 的分级依据 ratingBasis 无效：{RatingBasis}（仅支持 cover / full）"));
+        if (Rating is null && RatingBasis is not null)
+            throw new InvalidDataException(UiText.Format($"项目 {itemId} 指定了 ratingBasis 但缺少 rating 字段。"));
+    }
 }
 
 public sealed partial record ClassificationRules(
@@ -153,6 +168,7 @@ public sealed partial record ClassificationRules(
                 && (!ValidText(vision.Source) || vision.Clue?.Length > 240))
                 throw new InvalidDataException(UiText.Format($"项目 {id} 的视觉依据无效。"));
             labels.Visual?.Validate(id);
+            labels.ValidateRating(id);
         }
     }
 

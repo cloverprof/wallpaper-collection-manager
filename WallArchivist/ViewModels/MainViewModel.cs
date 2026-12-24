@@ -285,14 +285,15 @@ namespace WallArchivist.ViewModels
                     {
                         wallpaper.Alias = meta.Alias;
                         wallpaper.DisplayNameOverride = meta.DisplayNameOverride;
-                        wallpaper.IsR18 = meta.IsR18;
+                        (wallpaper.RefinedRating, wallpaper.RatingSource) = meta.ResolveRefinedRating();
                         wallpaper.Groups = meta.Groups != null ? new List<string>(meta.Groups) : null;
                     }
                     else
                     {
                         wallpaper.Alias = null;
                         wallpaper.DisplayNameOverride = null;
-                        wallpaper.IsR18 = false;
+                        wallpaper.RefinedRating = null;
+                        wallpaper.RatingSource = null;
                         wallpaper.Groups = null;
                     }
                 }
@@ -459,13 +460,13 @@ namespace WallArchivist.ViewModels
         public R18FilterMode R18Mode
         {
             get => AgeRatings == WallpaperRatingFilter.Mature ? R18FilterMode.Only
-                : AgeRatings.Allows(WallpaperContentRating.Mature) ? R18FilterMode.All : R18FilterMode.Hide;
+                : (AgeRatings & (WallpaperRatingFilter.Nsfw | WallpaperRatingFilter.Mature)) != 0 ? R18FilterMode.All : R18FilterMode.Hide;
             set => AgeRatings = WallpaperContentRatings.FromLegacyFilter((int)value);
         }
 
         public bool ShowR18
         {
-            get => AgeRatings.Allows(WallpaperContentRating.Mature);
+            get => (AgeRatings & (WallpaperRatingFilter.Nsfw | WallpaperRatingFilter.Mature)) != 0;
             set => R18Mode = value ? R18FilterMode.All : R18FilterMode.Hide;
         }
 
@@ -587,10 +588,29 @@ namespace WallArchivist.ViewModels
                 OnPropertyChanged(nameof(Wallpapers));
         }
 
-        internal bool MatchesContentRating(WallpaperInfo wallpaper) => AgeRatings.Allows(wallpaper.EffectiveRating);
+        internal bool MatchesContentRating(WallpaperInfo wallpaper) => AgeRatings.Allows(wallpaper.EffectiveArchiveRating);
+
+        internal (int Safe, int Mild, int Nsfw, int Adult, int Unknown, int RefinedCount) GetArchiveRatingCounts()
+        {
+            int safe = 0, mild = 0, nsfw = 0, adult = 0, unknown = 0, refined = 0;
+            for (int i = 0; i < _wallpapers.Count; i++)
+            {
+                var wp = _wallpapers[i];
+                if (wp.IsRatingRefined) refined++;
+                switch (wp.EffectiveArchiveRating)
+                {
+                    case ArchiveRating.Safe: safe++; break;
+                    case ArchiveRating.Mild: mild++; break;
+                    case ArchiveRating.Nsfw: nsfw++; break;
+                    case ArchiveRating.Adult: adult++; break;
+                    default: unknown++; break;
+                }
+            }
+            return (safe, mild, nsfw, adult, unknown, refined);
+        }
 
         private bool MatchesGeneralScenery(WallpaperInfo wallpaper) =>
-            wallpaper.EffectiveRating == WallpaperContentRating.Everyone && wallpaper.ProjectJsonPath is { } path
+            wallpaper.EffectiveArchiveRating == ArchiveRating.Safe && wallpaper.ProjectJsonPath is { } path
             && _classificationIndex?.GetTags(path).Any(tag => tag.Key.Kind == Classification.FacetKind.Scenery) == true;
 
         protected bool SetProperty<T>(ref T storage, T value, [CallerMemberName] string? propertyName = null)
@@ -1155,33 +1175,81 @@ namespace WallArchivist.ViewModels
             return paths.Count;
         }
 
-        public int SetWallpapersR18(IEnumerable<WallpaperInfo> wallpapers, bool isR18, bool recordUndo = true)
+        public int SetWallpapersR18(IEnumerable<WallpaperInfo> wallpapers, bool isR18, bool recordUndo = true) =>
+            SetWallpapersArchiveRating(
+                wallpapers,
+                isR18 ? ArchiveRating.Adult : null,
+                isR18 ? RatingSource.Manual : null,
+                recordUndo);
+
+        internal int SetWallpapersArchiveRating(
+            IEnumerable<WallpaperInfo> wallpapers,
+            ArchiveRating? refinedRating,
+            RatingSource? source = RatingSource.Manual,
+            bool recordUndo = true)
         {
-            var touched = new List<WallpaperInfo>();
-            var paths = new List<string>();
+            ArchiveRating? normalizedRating = refinedRating is { } r && r != ArchiveRating.Unknown && Enum.IsDefined(r) ? r : null;
+            RatingSource? normalizedSource = normalizedRating is null ? null : (source ?? RatingSource.Manual);
+
+            var snapshot = new List<(WallpaperInfo Wallpaper, ArchiveRating? PreviousRating, RatingSource? PreviousSource)>();
+            var changes = new List<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)>();
             foreach (var wallpaper in wallpapers)
             {
                 if (wallpaper is null || string.IsNullOrEmpty(wallpaper.ProjectJsonPath)) continue;
-                if (wallpaper.IsR18 == isR18) continue;
-                wallpaper.IsR18 = isR18;
-                touched.Add(wallpaper);
-                paths.Add(wallpaper.ProjectJsonPath);
+                if (wallpaper.RefinedRating == normalizedRating && wallpaper.RatingSource == normalizedSource) continue;
+                snapshot.Add((wallpaper, wallpaper.RefinedRating, wallpaper.RatingSource));
+                changes.Add((wallpaper.ProjectJsonPath, normalizedRating, normalizedSource));
             }
-            if (paths.Count > 0)
+            if (changes.Count == 0) return 0;
+
+            foreach (var (wallpaper, _, _) in snapshot)
             {
-                _favoritesService.SetR18Batch(paths, isR18);
-                foreach (var wp in touched) UpdateHistoryRating(wp);
-                FilterWallpapers(forceNotify: true);
-                if (recordUndo)
-                {
-                    var snapshot = touched.ToArray();
-                    string desc = isR18
-                        ? UiText.Format($"标记 R18（{snapshot.Length:N0} 张）")
-                        : UiText.Format($"取消 R18 标记（{snapshot.Length:N0} 张）");
-                    UndoManager.Push(desc, () => SetWallpapersR18(snapshot, !isR18, recordUndo: false));
-                }
+                wallpaper.RefinedRating = normalizedRating;
+                wallpaper.RatingSource = normalizedSource;
             }
-            return paths.Count;
+            ApplyPersistedRatingChanges(changes, snapshot.Select(s => s.Wallpaper));
+
+            if (recordUndo)
+            {
+                var captured = snapshot.ToArray();
+                string desc = normalizedRating is { } target
+                    ? UiText.Format($"设置分级为「{WallpaperContentRatings.DisplayName(target)}」（{captured.Length:N0} 张）")
+                    : UiText.Format($"恢复工坊原分级（{captured.Length:N0} 张）");
+                UndoManager.Push(desc, () => RestoreArchiveRatingSnapshot(captured));
+            }
+            return changes.Count;
+        }
+
+        private void RestoreArchiveRatingSnapshot(
+            (WallpaperInfo Wallpaper, ArchiveRating? PreviousRating, RatingSource? PreviousSource)[] snapshot)
+        {
+            if (snapshot.Length == 0) return;
+            var changes = new List<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)>(snapshot.Length);
+            var touched = new List<WallpaperInfo>(snapshot.Length);
+            foreach (var (wallpaper, prevRating, prevSource) in snapshot)
+            {
+                if (string.IsNullOrEmpty(wallpaper.ProjectJsonPath)) continue;
+                wallpaper.RefinedRating = prevRating;
+                wallpaper.RatingSource = prevSource;
+                changes.Add((wallpaper.ProjectJsonPath, prevRating, prevSource));
+                touched.Add(wallpaper);
+            }
+            if (changes.Count == 0) return;
+            ApplyPersistedRatingChanges(changes, touched);
+        }
+
+        private void ApplyPersistedRatingChanges(
+            List<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)> changes,
+            IEnumerable<WallpaperInfo> touched)
+        {
+            _favoritesService.SetRefinedRatingBatch(changes);
+            foreach (var wp in touched)
+            {
+                UpdateHistoryRating(wp);
+                if (wp.ProjectJsonPath is { } path)
+                    _classificationIndex?.UpdateRatingTag(path, wp.EffectiveArchiveRating, WallpaperContentRatings.FormatOriginNote(wp));
+            }
+            FilterWallpapers(forceNotify: true);
         }
 
         public int RemoveWallpapers(IEnumerable<WallpaperInfo> wallpapers, bool temporaryHide = false)

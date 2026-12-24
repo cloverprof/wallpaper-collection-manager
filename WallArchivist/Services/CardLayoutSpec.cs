@@ -520,12 +520,11 @@ internal static class CardLayoutSpec
         };
     }
 
-    internal static string FormatRatingText(WallpaperContentRating rating) => rating switch
-    {
-        WallpaperContentRating.Mature => "R18",
-        WallpaperContentRating.Questionable => "PG-13",
-        _ => ""
-    };
+    internal static string FormatRatingText(ArchiveRating rating) =>
+        WallpaperContentRatings.ShortBadge(rating);
+
+    internal static string FormatRatingText(WallpaperContentRating rating) =>
+        FormatRatingText(WallpaperContentRatings.ToArchiveRating(rating));
 
     internal static string FormatSingleMetaLeft(
         bool showType,
@@ -533,7 +532,7 @@ internal static class CardLayoutSpec
         bool showSize,
         string? diskSizeLabel,
         bool showRating,
-        WallpaperContentRating rating)
+        ArchiveRating rating)
     {
         string? part1 = showType && !string.IsNullOrWhiteSpace(typeLabel) ? typeLabel.Trim() : null;
         string? part2 = showSize && !string.IsNullOrWhiteSpace(diskSizeLabel) ? diskSizeLabel.Trim() : null;
@@ -552,6 +551,15 @@ internal static class CardLayoutSpec
         return string.Join(" · ", parts);
     }
 
+    internal static string FormatSingleMetaLeft(
+        bool showType,
+        string? typeLabel,
+        bool showSize,
+        string? diskSizeLabel,
+        bool showRating,
+        WallpaperContentRating rating) =>
+        FormatSingleMetaLeft(showType, typeLabel, showSize, diskSizeLabel, showRating, WallpaperContentRatings.ToArchiveRating(rating));
+
     /// <summary>
     /// Secondary sort metric shares the CardShowSizeBadge toggle ("显示大小或排序指标"):
     /// disk size sits on the left via DiskSizeLabel, while non-size sort metrics (subs/favs/score/date) sit on the right.
@@ -565,7 +573,7 @@ internal static class CardLayoutSpec
         bool showSize,
         string? diskSizeLabel,
         bool showRating,
-        WallpaperContentRating rating,
+        ArchiveRating rating,
         string? sortBadge)
     {
         string left = FormatSingleMetaLeft(showType, typeLabel, showSize, diskSizeLabel, showRating, rating);
@@ -573,6 +581,16 @@ internal static class CardLayoutSpec
         if (left.Length > 0 && right.Length > 0) return $"{left} · {right}";
         return left.Length > 0 ? left : right;
     }
+
+    internal static string FormatSingleMetaInline(
+        bool showType,
+        string? typeLabel,
+        bool showSize,
+        string? diskSizeLabel,
+        bool showRating,
+        WallpaperContentRating rating,
+        string? sortBadge) =>
+        FormatSingleMetaInline(showType, typeLabel, showSize, diskSizeLabel, showRating, WallpaperContentRatings.ToArchiveRating(rating), sortBadge);
 
     internal static string FormatFolderMetaRight(bool showSize, string? diskSizeLabel, string? sortBadge)
     {

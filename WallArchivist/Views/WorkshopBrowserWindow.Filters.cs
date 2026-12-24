@@ -148,10 +148,10 @@ public sealed partial class WorkshopBrowserWindow
     private Border BuildRatingSection()
     {
         var stack = new StackPanel { Spacing = 4 };
-        _railRatingEveryone = MakeRatingCheck(UiText.Get("大众级（G）"), WallpaperRatingFilter.Everyone, true);
-        _railRatingQuestionable = MakeRatingCheck(UiText.Get("家长指导级（PG-13）"), WallpaperRatingFilter.Questionable, false);
-        _railRatingMature = MakeRatingCheck(UiText.Get("限制级（R-18）"), WallpaperRatingFilter.Mature, false);
-        _railRatingUnknown = MakeRatingCheck(UiText.Get("未知分级"), WallpaperRatingFilter.Unknown, false);
+        _railRatingEveryone = MakeRatingCheck(UiText.Get("全年龄"), WallpaperRatingFilter.Everyone, true);
+        _railRatingQuestionable = MakeRatingCheck(UiText.Get("轻度擦边"), WallpaperRatingFilter.Questionable, false);
+        _railRatingMature = MakeRatingCheck("R-18", WallpaperRatingFilter.Mature, false);
+        _railRatingUnknown = MakeRatingCheck(UiText.Get("未分级"), WallpaperRatingFilter.Unknown, false);
         stack.Children.Add(_railRatingEveryone);
         stack.Children.Add(_railRatingQuestionable);
         stack.Children.Add(_railRatingMature);
@@ -694,9 +694,9 @@ public sealed partial class WorkshopBrowserWindow
 
         RatingSafetyLabel.Text = (hasG && hasPg && hasR18 && hasUnk) ? UiText.Get("全分级")
             : hasR18 ? UiText.Get("含 R-18")
-            : hasPg ? UiText.Get("含 PG-13")
-            : hasUnk ? UiText.Get("含未知")
-            : UiText.Get("仅 G");
+            : hasPg ? UiText.Get("含轻度擦边")
+            : hasUnk ? UiText.Get("含未分级")
+            : UiText.Get("仅全年龄");
         RatingSafetyPillButton.Background = _pillBgBrush;
         RatingSafetyPillButton.Foreground = _textPrimaryBrush;
         RatingSafetyPillButton.BorderBrush = _pillBorderBrush;

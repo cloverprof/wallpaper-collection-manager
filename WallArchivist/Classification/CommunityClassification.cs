@@ -372,29 +372,69 @@ internal static class CommunityClassification
         ClassificationRules? community,
         string rawText)
     {
-        var (merged, summary) = MergePatchIntoPersonal(personal, community, rawText);
-        if (summary.VisualOverrides == 0)
-            return (merged, summary, []);
+        var (cleaned, summary, visuals, _) = MergePatchWithOverrides(personal, community, rawText);
+        return (cleaned, summary, visuals);
+    }
 
+    internal static (
+        ClassificationRules PersonalRules,
+        PatchMergeSummary Summary,
+        KeyValuePair<string, ItemVisualPatch>[] VisualOverrides,
+        ItemRatingPatch[] RatingOverrides) MergePatchWithOverrides(
+        ClassificationRules personal,
+        ClassificationRules? community,
+        string rawText)
+    {
+        var (merged, summary) = MergePatchIntoPersonal(personal, community, rawText);
         var (cleaned, _) = merged.ExtractAndStripVisualOverrides();
+        (cleaned, _) = cleaned.ExtractAndStripRatingOverrides();
+
+        if (summary.VisualOverrides == 0 && summary.RatingOverrides == 0)
+            return (cleaned, summary, [], []);
+
         var rawPatch = ClassificationRules.ParsePatchPayload(ClassificationRules.ExtractJsonPayload(rawText));
-        var visualByKey = new Dictionary<string, ItemVisualPatch>(StringComparer.OrdinalIgnoreCase);
+        var visualByKey = summary.VisualOverrides > 0
+            ? new Dictionary<string, ItemVisualPatch>(StringComparer.OrdinalIgnoreCase)
+            : null;
+        var ratingById = summary.RatingOverrides > 0
+            ? new Dictionary<string, ItemRatingPatch>(StringComparer.Ordinal)
+            : null;
+
         foreach (var (rawKey, rawLabels) in rawPatch.Items ?? [])
         {
-            if (rawLabels?.Visual is not { } rawVisual) continue;
-            if (!rawVisual.HasAnyDimension && rawVisual.Lock is null) continue;
+            if (rawLabels is null) continue;
             string itemId = (rawKey ?? "").Trim();
             if (itemId.StartsWith("workshop:", StringComparison.OrdinalIgnoreCase))
                 itemId = itemId["workshop:".Length..].Trim();
             if (!ulong.TryParse(itemId, out ulong numericId) || numericId == 0) continue;
-            string key = VisualStyleIndex.KeyOf(numericId.ToString(), null)!;
-            var normalized = rawVisual.Normalize();
-            normalized.Validate(numericId.ToString());
-            visualByKey[key] = visualByKey.TryGetValue(key, out var prev)
-                ? ClassificationRules.MergeVisualPatches(prev, normalized)!
-                : normalized;
+            string canonicalId = numericId.ToString();
+
+            if (visualByKey is not null && rawLabels.Visual is { } rawVisual && (rawVisual.HasAnyDimension || rawVisual.Lock is not null))
+            {
+                string key = VisualStyleIndex.KeyOf(canonicalId, null)!;
+                var normalized = rawVisual.Normalize();
+                normalized.Validate(canonicalId);
+                visualByKey[key] = visualByKey.TryGetValue(key, out var prev)
+                    ? ClassificationRules.MergeVisualPatches(prev, normalized)!
+                    : normalized;
+            }
+
+            if (ratingById is not null && rawLabels.Rating is not null)
+            {
+                rawLabels.ValidateRating(canonicalId);
+                if (WallpaperContentRatings.TryParsePatchRating(rawLabels.Rating, out var rating)
+                    && WallpaperContentRatings.TryParseRatingBasis(rawLabels.RatingBasis, out string basis))
+                {
+                    ratingById[canonicalId] = new ItemRatingPatch(canonicalId, rating, basis);
+                }
+            }
         }
-        return (cleaned, summary, visualByKey.ToArray());
+
+        return (
+            cleaned,
+            summary,
+            visualByKey?.ToArray() ?? [],
+            ratingById?.Values.ToArray() ?? []);
     }
 
     public static (ClassificationRules PersonalRules, PatchMergeSummary Summary) MergePatchIntoPersonal(
@@ -753,7 +793,8 @@ internal static class CommunityClassification
         {
             if (rawItem.CustomTags is { Length: > 0 })
                 strippedCustomTagItems++;
-            if (rawItem.Vision is not null || rawItem.Visual is not null || rawItem.WorkEvidence is { Count: > 0 }
+            if (rawItem.Vision is not null || rawItem.Visual is not null || rawItem.HasRatingOverride
+                || rawItem.WorkEvidence is { Count: > 0 }
                 || (rawItem.Characters ?? []).Any(c => !string.IsNullOrWhiteSpace(c.Evidence)))
                 strippedEvidenceCount++;
 

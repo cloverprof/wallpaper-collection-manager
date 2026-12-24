@@ -51,6 +51,11 @@ internal sealed class ClassificationTagEditor
     };
     private readonly TextBlock _nameText = new() { FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _metaText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _ratingOriginText = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly Border _ratingSuggestionBanner = new() { CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 8, 10, 8), Visibility = Visibility.Collapsed };
+    private readonly TextBlock _ratingSuggestionText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly CheckBox _acceptRatingSuggestion = new() { MinWidth = 0, FontSize = 12 };
+    private PendingRatingSuggestion? _activeRatingSuggestion;
     private readonly Image _coverImage = new() { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly FontIcon _coverPlaceholder = new() { Glyph = "\uEB9F", FontSize = 30, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly List<Image> _batchImages = [];
@@ -94,7 +99,16 @@ internal sealed class ClassificationTagEditor
         _empty.Foreground = secondaryBrush;
         _noResults.Foreground = secondaryBrush;
         _metaText.Foreground = secondaryBrush;
+        _ratingOriginText.Foreground = secondaryBrush;
         _coverPlaceholder.Foreground = secondaryBrush;
+        _ratingSuggestionBanner.Background = ReviewSetVisuals.ResolveCardBrush();
+        _ratingSuggestionBanner.BorderBrush = ReviewSetVisuals.ResolveHoverBorderBrush();
+        _ratingSuggestionBanner.BorderThickness = new Thickness(1);
+        _ratingSuggestionBanner.Child = new StackPanel
+        {
+            Spacing = 4,
+            Children = { _ratingSuggestionText, _acceptRatingSuggestion }
+        };
 
         if (batch) _empty.Text = UiText.Get("搜索并加入要添加的标签");
         else if (_isReviewMode) _empty.Text = UiText.Get("暂无匹配标签。可以补标签，也可以确认留空。");
@@ -117,6 +131,7 @@ internal sealed class ClassificationTagEditor
         searchSection.Children.Add(_createPanel);
 
         var editorColumn = new StackPanel { Spacing = 12 };
+        editorColumn.Children.Add(_ratingSuggestionBanner);
         editorColumn.Children.Add(currentSection);
         editorColumn.Children.Add(searchSection);
         editorColumn.Children.Add(_error);
@@ -324,6 +339,7 @@ internal sealed class ClassificationTagEditor
         leftPane.Children.Add(coverFrame);
         leftPane.Children.Add(_nameText);
         leftPane.Children.Add(_metaText);
+        leftPane.Children.Add(_ratingOriginText);
 
         if (stacked)
         {
@@ -452,6 +468,24 @@ internal sealed class ClassificationTagEditor
             string meta = ReviewSetVisuals.FormatWallpaperMeta(wallpaper);
             _metaText.Text = meta;
             _metaText.Visibility = meta.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            string? origin = WallpaperContentRatings.FormatOriginNote(wallpaper);
+            _ratingOriginText.Text = origin ?? "";
+            _ratingOriginText.Visibility = origin is null ? Visibility.Collapsed : Visibility.Visible;
+            _activeRatingSuggestion = _isReviewMode ? _viewModel.RatingSuggestionOf(wallpaper) : null;
+            if (_activeRatingSuggestion is { } rs)
+            {
+                _ratingSuggestionText.Text = rs.IsManualConflict
+                    ? UiText.Format($"AI 分级建议：{rs.Reason}（当前手动：{WallpaperContentRatings.DisplayName(rs.WorkshopMappedRating)} → 建议：{WallpaperContentRatings.DisplayName(rs.ProposedRating)}）")
+                    : UiText.Format($"分级降级建议：{rs.Reason}");
+                _acceptRatingSuggestion.Content = UiText.Format($"采纳建议分级（{WallpaperContentRatings.DisplayName(rs.ProposedRating)}）");
+                _acceptRatingSuggestion.IsChecked = false;
+                _ratingSuggestionBanner.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _acceptRatingSuggestion.IsChecked = false;
+                _ratingSuggestionBanner.Visibility = Visibility.Collapsed;
+            }
             LoadSingleCoverAsync(wallpaper.PreviewPath);
         }
 
@@ -751,7 +785,10 @@ internal sealed class ClassificationTagEditor
         {
             if (_isReviewMode && _reviewRevision is not null)
             {
-                _viewModel.ConfirmWallpaperReview(_activeWallpaper, _reviewRevision, _original, _selected);
+                ArchiveRating? acceptedRating = _activeRatingSuggestion is { } rs && _acceptRatingSuggestion.IsChecked == true
+                    ? rs.ProposedRating
+                    : null;
+                _viewModel.ConfirmWallpaperReview(_activeWallpaper, _reviewRevision, _original, _selected, acceptedRating);
                 if (_reviewIndex >= 0 && _reviewIndex < _reviewQueue.Count)
                     _reviewQueue.RemoveAt(_reviewIndex);
                 if (AdvanceAfterRemoveCurrent())

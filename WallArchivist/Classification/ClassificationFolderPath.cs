@@ -14,7 +14,8 @@ internal sealed class ClassificationFolderPath
         FacetKind.WorkshopTag,
         FacetKind.Preference,
         FacetKind.TitleKeyword,
-        FacetKind.Custom
+        FacetKind.Custom,
+        FacetKind.Rating
     ];
 
     internal static readonly FacetKind[] VisualDimensions =
@@ -148,11 +149,12 @@ internal sealed record ClassificationFolderCover(FacetKey[] Path, string Wallpap
         if (string.IsNullOrEmpty(wallpaper.PreviewPath)) return int.MaxValue;
         if (preferredIdentity is not null && string.Equals(IdentityOf(wallpaper), preferredIdentity, StringComparison.OrdinalIgnoreCase))
             return -1;
-        return wallpaper.EffectiveRating switch
+        return wallpaper.EffectiveArchiveRating switch
         {
-            WallpaperContentRating.Everyone => 0,
-            WallpaperContentRating.Questionable => 1,
-            WallpaperContentRating.Mature => 3,
+            ArchiveRating.Safe => 0,
+            ArchiveRating.Mild => 1,
+            ArchiveRating.Nsfw => 3,
+            ArchiveRating.Adult => 4,
             _ => 2
         };
     }

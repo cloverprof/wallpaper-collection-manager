@@ -71,13 +71,8 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
-    private static string RatingLabel(WallpaperContentRating rating) => rating switch
-    {
-        WallpaperContentRating.Everyone => "G",
-        WallpaperContentRating.Questionable => "PG-13",
-        WallpaperContentRating.Mature => "R-18",
-        _ => UiText.Get("未知")
-    };
+    private static string RatingLabel(WallpaperContentRating rating) =>
+        WallpaperContentRatings.WorkshopDisplayName(rating);
 
     private void ReconcileRating(WorkshopBrowseItem detail)
     {

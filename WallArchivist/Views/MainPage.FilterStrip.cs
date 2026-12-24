@@ -414,16 +414,8 @@ public sealed partial class MainPage
         return $"{ShortSortFieldName(primary.Field)}{arrow}{extra}";
     }
 
-    private static string FormatCompactRatings(WallpaperRatingFilter ratings)
-    {
-        if (ratings == WallpaperRatingFilter.None) return UiText.Get("未选");
-        var parts = new List<string>(4);
-        if ((ratings & WallpaperRatingFilter.Everyone) != 0) parts.Add("G");
-        if ((ratings & WallpaperRatingFilter.Questionable) != 0) parts.Add("PG-13");
-        if ((ratings & WallpaperRatingFilter.Mature) != 0) parts.Add("R-18");
-        if ((ratings & WallpaperRatingFilter.Unknown) != 0) parts.Add("?");
-        return string.Join(" / ", parts);
-    }
+    private static string FormatCompactRatings(WallpaperRatingFilter ratings) =>
+        WallpaperContentRatings.FormatCompactFilterSummary(ratings);
 
     internal static string ShortSortFieldName(GallerySortField field) => field switch
     {

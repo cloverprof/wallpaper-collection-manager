@@ -1421,8 +1421,8 @@ public sealed partial class RandomPickDeckWindow : Window
         if (!string.IsNullOrEmpty(typeLabel))
             strip.Children.Add(MakePill(typeLabel, _pillDarkBg, _pillWhiteFg));
 
-        if (wp.EffectiveRating == WallpaperContentRating.Mature)
-            strip.Children.Add(MakePill("R18", _pillR18Bg, _pillWhiteFg));
+        if (CardLayoutSpec.FormatRatingText(wp.EffectiveArchiveRating) is { Length: > 0 } ratingBadge)
+            strip.Children.Add(MakePill(ratingBadge, wp.EffectiveArchiveRating == ArchiveRating.Adult ? _pillR18Bg : _pillDarkBg, _pillWhiteFg));
 
         if (_options.FormatSizeBadge(wp) is { Length: > 0 } sizeBadge)
             strip.Children.Add(MakePill(sizeBadge, _pillDarkBg, _pillWhiteFg));

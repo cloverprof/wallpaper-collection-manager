@@ -109,11 +109,11 @@
   - `committedTokens`：`string[]`（已提交检索 chip，如排除词 `-xxx`、维度词等）
   - `folderSearch`：`string`
   - `classificationOpen` / `showWallpapers` / `missingCharacterOnly` / `unclassifiedOnly` / `themeCachedOnly`：`bool`
-  - `ageRatings`：`WallpaperRatingFilter` **整数位掩码**（`1` = Everyone，`2` = Questionable，`4` = Mature，`8` = Unknown，`15` = All）
+  - `ageRatings`：`WallpaperRatingFilter` **整数位掩码**（`1` = 全年龄/Safe，`2` = 轻度擦边/Mild，`4` = R-18/Adult，`8` = 未分级/Unknown，`16` = 工作场所不宜/Nsfw，`31` = All；配合 `ratingFilterVersion: 2`，旧存档 `< 2` 中含 `4` 会自动扩展为 `4 | 16 = 20` 偏严无损迁移）
   - `workshopFavoriteFilter`：`bool`；`workshopFavoriteIds`：`ulong[] | null`（上限 `50000`，未开启过滤写 `null`）
   - `sortRules`：`[{ "field": <GallerySortField整数>, "descending": bool }] | null`（**区分语义**：`null` 表示继承全局排序，`[]` 表示显式恢复默认顺序）
 - **常用整数枚举速查**：
-  - `FacetKind`：`0` Work，`1` Character，`2` Author，`3` Type，`4` Scenery，`5` WorkshopTag，`6` Preference，`7` TitleKeyword，`8` Custom，`9` ColorTone，`10` Brightness，`11` Complexity，~~`12` Mood（已弃用仅占位）~~，`13` StyleScale
+  - `FacetKind`：`0` Work，`1` Character，`2` Author，`3` Type，`4` Scenery，`5` WorkshopTag，`6` Preference，`7` TitleKeyword，`8` Custom，`9` ColorTone，`10` Brightness，`11` Complexity，~~`12` Mood（已弃用仅占位）~~，`13` StyleScale，`14` Rating
   - `GallerySortField`：`0` WallpaperCount，`1` Name，`2` SubscriptionTime，`3` DiskSize，`4` CreationTime，`5` UpdateTime，`6` WorkshopSubscribers，`7` WorkshopFavorites，`8` WorkshopScore，`9` ApprovedTrophy，`10` Random
 
 最小结构示例（`CheckGuideExamples()` 仅校验 `AI-Classification.md` 与 `library-classification.md`，此处示例不会干扰单测）：

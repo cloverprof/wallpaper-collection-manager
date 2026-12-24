@@ -521,24 +521,14 @@ public sealed partial class WallpaperSetsView : UserControl
             var ratings = _model.AgeRatings;
             SetEveryoneRating.IsChecked = (ratings & WallpaperRatingFilter.Everyone) != 0;
             SetGuidanceRating.IsChecked = (ratings & WallpaperRatingFilter.Questionable) != 0;
+            SetNsfwRating.IsChecked = (ratings & WallpaperRatingFilter.Nsfw) != 0;
             SetMatureRating.IsChecked = (ratings & WallpaperRatingFilter.Mature) != 0;
             SetUnknownRating.IsChecked = (ratings & WallpaperRatingFilter.Unknown) != 0;
             SetRatingButton.Content = ratings == WallpaperRatingFilter.All
                 ? UiText.Get("筛选")
-                : FormatCompactRatingBadge(ratings);
+                : WallpaperContentRatings.FormatCompactFilterSummary(ratings);
         }
         finally { _syncingRatingChecks = false; }
-    }
-
-    private static string FormatCompactRatingBadge(WallpaperRatingFilter ratings)
-    {
-        if (ratings == WallpaperRatingFilter.None) return UiText.Get("未选");
-        var parts = new List<string>(4);
-        if ((ratings & WallpaperRatingFilter.Everyone) != 0) parts.Add("G");
-        if ((ratings & WallpaperRatingFilter.Questionable) != 0) parts.Add("PG");
-        if ((ratings & WallpaperRatingFilter.Mature) != 0) parts.Add("R18");
-        if ((ratings & WallpaperRatingFilter.Unknown) != 0) parts.Add("?");
-        return string.Join("/", parts);
     }
 
     private void SetRating_Changed(object sender, RoutedEventArgs e)
@@ -547,6 +537,7 @@ public sealed partial class WallpaperSetsView : UserControl
         var next = WallpaperRatingFilter.None;
         if (SetEveryoneRating.IsChecked == true) next |= WallpaperRatingFilter.Everyone;
         if (SetGuidanceRating.IsChecked == true) next |= WallpaperRatingFilter.Questionable;
+        if (SetNsfwRating.IsChecked == true) next |= WallpaperRatingFilter.Nsfw;
         if (SetMatureRating.IsChecked == true) next |= WallpaperRatingFilter.Mature;
         if (SetUnknownRating.IsChecked == true) next |= WallpaperRatingFilter.Unknown;
         _model.AgeRatings = next;

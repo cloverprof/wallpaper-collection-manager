@@ -548,16 +548,17 @@ internal static class AppearanceChecks
             "ClassificationIndex aggregates TotalBytes and KnownSizeCount independently of sort order");
 
         // Three-toggle metadata composition matrix (Type / Size / Rating) + no duplicate DiskSize sort badge.
-        check(CardLayoutSpec.FormatSingleMetaLeft(true, "视频", true, "1.2G", true, WallpaperContentRating.Mature) == "视频 · 1.2G · R18"
-              && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, WallpaperContentRating.Questionable) == "场景 · 836M · PG-13"
+        check(CardLayoutSpec.FormatSingleMetaLeft(true, "视频", true, "1.2G", true, WallpaperContentRating.Mature) == "视频 · 1.2G · R-18"
+              && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, WallpaperContentRating.Questionable) == "场景 · 836M · 擦边"
+              && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, ArchiveRating.Nsfw) == "场景 · 836M · NSFW"
               && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, WallpaperContentRating.Everyone) == "场景 · 836M"
               && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", true, "1.2G", false, WallpaperContentRating.Mature) == "1.2G"
-              && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", false, "1.2G", true, WallpaperContentRating.Mature) == "R18"
+              && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", false, "1.2G", true, WallpaperContentRating.Mature) == "R-18"
               && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", false, "1.2G", false, WallpaperContentRating.Mature) == ""
               && CardLayoutSpec.FormatSingleMetaRight(true, "12万 订") == "12万 订"
               && CardLayoutSpec.FormatSingleMetaRight(false, "12万 订") == ""
-              && CardLayoutSpec.FormatSingleMetaInline(true, "视频", true, "1.2 GB", true, WallpaperContentRating.Mature, "12k 订") == "视频 · 1.2 GB · R18 · 12k 订"
-              && CardLayoutSpec.FormatSingleMetaInline(true, "视频", false, "1.2 GB", true, WallpaperContentRating.Mature, "12k 订") == "视频 · R18"
+              && CardLayoutSpec.FormatSingleMetaInline(true, "视频", true, "1.2 GB", true, WallpaperContentRating.Mature, "12k 订") == "视频 · 1.2 GB · R-18 · 12k 订"
+              && CardLayoutSpec.FormatSingleMetaInline(true, "视频", false, "1.2 GB", true, WallpaperContentRating.Mature, "12k 订") == "视频 · R-18"
               && CardLayoutSpec.FormatFolderMetaInline("12 张", true, "1.2G", "最高 12万") == "12 张 · 1.2G · 最高 12万"
               && CardLayoutSpec.FormatFolderMetaInline("12 张", false, "1.2G", "最高 12万") == "12 张"
               && CardLayoutSpec.FormatFolderMetaRight(true, "1.2G", "最高 12万") == "1.2G · 最高 12万"

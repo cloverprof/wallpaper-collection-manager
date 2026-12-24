@@ -336,12 +336,12 @@ public sealed partial class WorkshopBrowserWindow : Window
         SearchSubmitLabel.Text = UiText.Get("搜索");
 
         RatingFlyoutHeading.Text = UiText.Get("年龄分级过滤");
-        FlyoutRatingEveryone.Content = UiText.Get("大众级（G）");
-        FlyoutRatingQuestionable.Content = UiText.Get("家长指导级（PG-13）");
-        FlyoutRatingMature.Content = UiText.Get("限制级（R-18）");
-        FlyoutRatingUnknown.Content = UiText.Get("未知分级");
-        ResetSafeGLabel.Text = UiText.Get("仅看 G 级（Ctrl+Shift+G）");
-        RatingFlyoutSafetyNote.Text = UiText.Get("默认继承主库年龄分级；R-18 不会写入预设。");
+        FlyoutRatingEveryone.Content = UiText.Get("全年龄");
+        FlyoutRatingQuestionable.Content = UiText.Get("轻度擦边");
+        FlyoutRatingMature.Content = "R-18";
+        FlyoutRatingUnknown.Content = UiText.Get("未分级");
+        ResetSafeGLabel.Text = UiText.Get("仅看全年龄（Ctrl+Shift+G）");
+        RatingFlyoutSafetyNote.Text = UiText.Get("默认继承主库分级（工作场所不宜按 R-18 映射）；R-18 不会写入预设。");
 
         ShortcutsHeading.Text = UiText.Get("快捷键");
         ShortcutsBody.Text = UiText.Get("/  聚焦搜索框\nEsc  关闭详情或筛选抽屉\nCtrl+Shift+G  立即切回纯 G 级\n[ / ]  上一页 / 下一页\nAlt+← / →  后退 / 前进");

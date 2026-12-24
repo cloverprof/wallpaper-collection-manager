@@ -28,6 +28,7 @@ namespace WallArchivist.Services
         bool IsR18(string projectJsonPath);
         void SetR18(string projectJsonPath, bool isR18);
         void SetR18Batch(IEnumerable<string> projectJsonPaths, bool isR18);
+        void SetRefinedRatingBatch(IEnumerable<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)> changes);
         List<string>? GetGroups(string projectJsonPath);
         void AddGroupToWallpaper(string projectJsonPath, string groupName);
         void AddGroupToWallpapers(IEnumerable<string> projectJsonPaths, string groupName);
@@ -65,6 +66,14 @@ namespace WallArchivist.Services
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? DisplayNameOverride { get; init; }
 
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonConverter(typeof(JsonStringEnumConverter<ArchiveRating>))]
+        public ArchiveRating? RefinedRating { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonConverter(typeof(JsonStringEnumConverter<RatingSource>))]
+        public RatingSource? RatingSource { get; init; }
+
         internal string? CustomDisplayName => ResolveDisplayName(Alias, DisplayNameOverride);
 
         internal static string? ResolveDisplayName(string? legacyAlias, string? displayNameOverride)
@@ -75,6 +84,27 @@ namespace WallArchivist.Services
 
         internal WallpaperMetadata WithDisplayName(string? name) =>
             this with { DisplayNameOverride = name ?? (string.IsNullOrWhiteSpace(Alias) ? null : "") };
+
+        internal (ArchiveRating? Rating, RatingSource? Source) ResolveRefinedRating()
+        {
+            if (RefinedRating is { } r && r != ArchiveRating.Unknown && Enum.IsDefined(r))
+                return (r, RatingSource is { } s && Enum.IsDefined(s) ? s : Services.RatingSource.Manual);
+            if (IsR18)
+                return (ArchiveRating.Adult, Services.RatingSource.Manual);
+            return (null, null);
+        }
+
+        internal WallpaperMetadata NormalizeLegacy()
+        {
+            if (IsR18 && RefinedRating is null)
+                return this with { IsR18 = false, RefinedRating = ArchiveRating.Adult, RatingSource = Services.RatingSource.Manual };
+            return this;
+        }
+
+        internal WallpaperMetadata WithRefinedRating(ArchiveRating? rating, RatingSource? source) =>
+            rating is { } r && r != ArchiveRating.Unknown && Enum.IsDefined(r)
+                ? this with { IsR18 = false, RefinedRating = r, RatingSource = source is { } s && Enum.IsDefined(s) ? s : Services.RatingSource.Manual }
+                : this with { IsR18 = false, RefinedRating = null, RatingSource = null };
     }
 
     public class FavoritesService : IFavoritesService
@@ -163,7 +193,7 @@ namespace WallArchivist.Services
                 if (metadata.Values.Any(item => item is null))
                     throw new InvalidDataException("壁纸元数据格式有误。");
                 var normalized = new Dictionary<string, WallpaperMetadata>(StringComparer.OrdinalIgnoreCase);
-                foreach (var (k, v) in metadata) normalized[k] = v;
+                foreach (var (k, v) in metadata) normalized[k] = v.NormalizeLegacy();
                 return normalized;
             }
             catch (FileNotFoundException) { return new Dictionary<string, WallpaperMetadata>(StringComparer.OrdinalIgnoreCase); }
@@ -257,8 +287,11 @@ namespace WallArchivist.Services
             {
                 var dict = LoadAllMetadata();
                 projectJsonPath = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
-                if (dict.ContainsKey(projectJsonPath))
-                    return dict[projectJsonPath].IsR18;
+                if (dict.TryGetValue(projectJsonPath, out var meta))
+                {
+                    var (rating, source) = meta.ResolveRefinedRating();
+                    return rating == ArchiveRating.Adult && source == Services.RatingSource.Manual;
+                }
             }
             catch (Exception ex) when (IsReadFailure(ex))
             {
@@ -274,18 +307,25 @@ namespace WallArchivist.Services
 
         public void SetR18Batch(IEnumerable<string> projectJsonPaths, bool isR18)
         {
+            SetRefinedRatingBatch(projectJsonPaths.Select(p =>
+                (p, isR18 ? (ArchiveRating?)ArchiveRating.Adult : null, isR18 ? (RatingSource?)Services.RatingSource.Manual : null)));
+        }
+
+        public void SetRefinedRatingBatch(IEnumerable<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)> changes)
+        {
             try
             {
                 if (UpdateMetadata(dict =>
                 {
                     bool changed = false;
-                    foreach (var projectJsonPath in projectJsonPaths)
+                    foreach (var (projectJsonPath, rating, source) in changes)
                     {
                         if (string.IsNullOrWhiteSpace(projectJsonPath)) continue;
                         var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
                         var existing = dict.GetValueOrDefault(key) ?? EmptyMetadata;
-                        if (existing.IsR18 == isR18) continue;
-                        dict[key] = existing with { IsR18 = isR18 };
+                        var updated = existing.WithRefinedRating(rating, source);
+                        if (updated == existing) continue;
+                        dict[key] = updated;
                         changed = true;
                     }
                     return changed;
@@ -294,7 +334,7 @@ namespace WallArchivist.Services
             }
             catch (Exception ex) when (IsReadFailure(ex))
             {
-                System.Diagnostics.Debug.WriteLine($"FavoritesService.SetR18Batch failed: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"FavoritesService.SetRefinedRatingBatch failed: {ex.Message}");
             }
         }
 

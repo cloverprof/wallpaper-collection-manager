@@ -23,8 +23,19 @@ namespace WallArchivist.Services
         public string[] WorkshopTags { get; init; } = [];
         internal WallpaperContentRating ProjectRating { get; init; }
         internal WallpaperContentRating WorkshopRating { get; set; }
-        internal WallpaperContentRating EffectiveRating => IsR18 ? WallpaperContentRating.Mature
-            : WallpaperContentRatings.Stricter(ProjectRating, WorkshopRating);
+        internal WallpaperContentRating RawWorkshopRating =>
+            WallpaperContentRatings.Stricter(ProjectRating, WorkshopRating);
+        internal ArchiveRating WorkshopMappedRating =>
+            WallpaperContentRatings.ToArchiveRating(RawWorkshopRating);
+        internal ArchiveRating? RefinedRating { get; set; }
+        internal RatingSource? RatingSource { get; set; }
+        internal ArchiveRating EffectiveArchiveRating =>
+            WallpaperContentRatings.ResolveEffectiveRating(RawWorkshopRating, RefinedRating, RatingSource);
+        internal RatingSource? EffectiveRatingSource =>
+            WallpaperContentRatings.ResolveEffectiveRatingSource(RawWorkshopRating, RefinedRating, RatingSource);
+        internal bool IsRatingRefined => EffectiveArchiveRating != WorkshopMappedRating;
+        internal WallpaperContentRating EffectiveRating =>
+            WallpaperContentRatings.ToWorkshopRating(EffectiveArchiveRating);
 
         // 新增元数据字段（UI / 本地设置）
         public string? Alias { get; set; }
@@ -33,7 +44,24 @@ namespace WallArchivist.Services
         internal string OriginalDisplayName => string.IsNullOrWhiteSpace(Title) ? UiText.Get("未命名壁纸") : Title;
         [JsonIgnore]
         public string DisplayName => CustomDisplayName ?? OriginalDisplayName;
-        public bool IsR18 { get; set; }
+        [JsonIgnore]
+        public bool IsR18
+        {
+            get => RefinedRating == ArchiveRating.Adult && RatingSource == Services.RatingSource.Manual;
+            set
+            {
+                if (value)
+                {
+                    RefinedRating = ArchiveRating.Adult;
+                    RatingSource = Services.RatingSource.Manual;
+                }
+                else if (RefinedRating == ArchiveRating.Adult && RatingSource == Services.RatingSource.Manual)
+                {
+                    RefinedRating = null;
+                    RatingSource = null;
+                }
+            }
+        }
         public bool IsApproved { get; init; }
         internal uint LocalCreatedUnix { get; init; }
         internal uint LocalModifiedUnix { get; init; }

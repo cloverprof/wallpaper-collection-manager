@@ -209,10 +209,10 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         int r18Count = workshopItems.Count(w => w.EffectiveRating == WallpaperContentRating.Mature);
         int unkCount = workshopItems.Count(w => w.EffectiveRating == WallpaperContentRating.Unknown);
 
-        _rateG.Content = UiText.Format($"大众级（G）（{gCount:N0}）");
-        _ratePg13.Content = UiText.Format($"家长指导级（PG-13）（{pgCount:N0}）");
-        _rateR18.Content = UiText.Format($"限制级（R-18）（{r18Count:N0}）");
-        _rateUnknown.Content = UiText.Format($"分级未知（{unkCount:N0}）");
+        _rateG.Content = UiText.Format($"全年龄（{gCount:N0}）");
+        _ratePg13.Content = UiText.Format($"轻度擦边（{pgCount:N0}）");
+        _rateR18.Content = UiText.Format($"R-18（{r18Count:N0}）");
+        _rateUnknown.Content = UiText.Format($"未分级（{unkCount:N0}）");
 
         var filter = SelectedRatings();
         var eligible = workshopItems.Where(w => filter.Allows(w.EffectiveRating)).ToArray();
@@ -468,10 +468,10 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         int r18Count = _pack.Items.Count(i => WallpaperSharePack.ParseRating(i.Rating) == WallpaperContentRating.Mature);
         int unkCount = _pack.Items.Count(i => WallpaperSharePack.ParseRating(i.Rating) == WallpaperContentRating.Unknown);
 
-        SetupRatingCheck(_rateG, UiText.Format($"大众级（G）（{gCount:N0}）"), gCount, defaultChecked: gCount > 0, UiText.Get("包含分享包中的大众级（G）壁纸。"));
-        SetupRatingCheck(_ratePg13, UiText.Format($"家长指导级（PG-13）（{pgCount:N0}）"), pgCount, defaultChecked: pgCount > 0, UiText.Get("包含分享包中的家长指导级（PG-13）壁纸。"));
-        SetupRatingCheck(_rateR18, UiText.Format($"限制级（R-18）（{r18Count:N0}）"), r18Count, defaultChecked: r18Count > 0, UiText.Get("包含分享包中的限制级（R-18）壁纸；若不想下载可在此直接取消勾选。"));
-        SetupRatingCheck(_rateUnknown, UiText.Format($"分级未知（{unkCount:N0}）"), unkCount, defaultChecked: unkCount > 0, UiText.Get("包含分享包中未标明分级的壁纸。"));
+        SetupRatingCheck(_rateG, UiText.Format($"全年龄（{gCount:N0}）"), gCount, defaultChecked: gCount > 0, UiText.Get("包含分享包中的全年龄壁纸。"));
+        SetupRatingCheck(_ratePg13, UiText.Format($"轻度擦边（{pgCount:N0}）"), pgCount, defaultChecked: pgCount > 0, UiText.Get("包含分享包中的轻度擦边壁纸。"));
+        SetupRatingCheck(_rateR18, UiText.Format($"R-18（{r18Count:N0}）"), r18Count, defaultChecked: r18Count > 0, UiText.Get("包含分享包中的 R-18 壁纸；若不想下载可在此直接取消勾选。"));
+        SetupRatingCheck(_rateUnknown, UiText.Format($"未分级（{unkCount:N0}）"), unkCount, defaultChecked: unkCount > 0, UiText.Get("包含分享包中未标明分级的壁纸。"));
 
         bool hasRules = _pack.Rules is not null
             || _pack.Items.Any(i => (i.WorkIds?.Length ?? 0) > 0 || (i.Characters?.Length ?? 0) > 0
