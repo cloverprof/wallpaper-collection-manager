@@ -703,7 +703,7 @@ internal sealed partial class UsageStatsWindow : Window
 
         var image = new Image
         {
-            Stretch = ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform,
+            Stretch = Stretch.Uniform,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch
         };

@@ -911,7 +911,7 @@ internal sealed class ScreenshotImportCoordinator
             return null;
         }
 
-        string url = WorkshopSubscriptions.BuildResizedPreviewUrl(item.PreviewUrl, 320, 200);
+        string url = WorkshopSubscriptions.BuildCardPreviewUrl(item.PreviewUrl, 512);
         if (!_previewBytesCache.TryGetValue(item.Id, out byte[]? bytes))
         {
             await _previewDownloadGate.WaitAsync(ct);

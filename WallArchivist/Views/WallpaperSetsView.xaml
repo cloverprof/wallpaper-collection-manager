@@ -22,7 +22,7 @@
                     <Grid>
                         <SymbolIcon Symbol="{x:Bind Icon}" Foreground="{ThemeResource TextSecondaryBrush}"
                                     Visibility="{x:Bind FallbackIconVisibility}" />
-                        <Image x:Name="SetThumbnail" Stretch="UniformToFill"
+                        <Image x:Name="SetThumbnail" Stretch="Uniform"
                                Visibility="{x:Bind SingleThumbnailVisibility}"
                                Loaded="Thumbnail_Loaded"
                                DataContextChanged="Thumbnail_DataContextChanged"
@@ -41,16 +41,16 @@
                                 <ColumnDefinition Width="40" />
                             </Grid.ColumnDefinitions>
                             <Border Grid.Row="0" Grid.Column="0" Width="40" Height="40" CornerRadius="4" Background="{ThemeResource SideBrush}">
-                                <Image Stretch="UniformToFill" />
+                                <Image Stretch="Uniform" />
                             </Border>
                             <Border Grid.Row="0" Grid.Column="1" Width="40" Height="40" CornerRadius="4" Background="{ThemeResource SideBrush}">
-                                <Image Stretch="UniformToFill" />
+                                <Image Stretch="Uniform" />
                             </Border>
                             <Border Grid.Row="1" Grid.Column="0" Width="40" Height="40" CornerRadius="4" Background="{ThemeResource SideBrush}">
-                                <Image Stretch="UniformToFill" />
+                                <Image Stretch="Uniform" />
                             </Border>
                             <Border Grid.Row="1" Grid.Column="1" Width="40" Height="40" CornerRadius="4" Background="{ThemeResource SideBrush}">
-                                <Image Stretch="UniformToFill" />
+                                <Image Stretch="Uniform" />
                             </Border>
                         </Grid>
                     </Grid>

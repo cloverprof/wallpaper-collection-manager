@@ -1071,12 +1071,11 @@ public sealed partial class BilibiliHarvestWindow
 
     private (Border Frame, ImageSlot Slot) CreateCoverPairSlot(string badgeLabel, double width, double height, Action onClicked)
     {
-        bool isSquareFrame = width > 0 && height > 0 && Math.Abs(width - height) < 0.5;
         var img = new Image
         {
-            Stretch = isSquareFrame || ThemeService.Active.Current.FillPreviews
-                ? Stretch.UniformToFill
-                : Stretch.Uniform
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
         };
         var placeholder = new TextBlock
         {
@@ -1181,10 +1180,10 @@ public sealed partial class BilibiliHarvestWindow
 
         var outerStack = new StackPanel { Spacing = 6 };
         var mainGrid = new Grid { ColumnSpacing = 12 };
-        mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+        mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(144) });
         mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var (biliFrame, biliSlot) = CreateCoverPairSlot(UiText.Get("B站"), 120, 68, () => _ = InspectRowAsync(ctrl));
+        var (biliFrame, biliSlot) = CreateCoverPairSlot(UiText.Get("B站"), 144, 81, () => _ = InspectRowAsync(ctrl));
         ctrl.BiliCover = biliSlot;
         Grid.SetColumn(biliFrame, 0);
         mainGrid.Children.Add(biliFrame);
@@ -1758,17 +1757,17 @@ public sealed partial class BilibiliHarvestWindow
             Background = _specStripBrush
         };
         var grid = new Grid { ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(63) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var img = new Image { Stretch = Stretch.UniformToFill };
-        var frame = new Border { Width = 63, Height = 63, CornerRadius = new CornerRadius(5), Background = _coverFallbackBrush, Child = img };
+        var img = new Image { Stretch = Stretch.Uniform };
+        var frame = new Border { Width = 96, Height = 64, CornerRadius = new CornerRadius(5), Background = _coverFallbackBrush, Child = img };
         var slot = new ImageSlot { Image = img, Frame = frame };
         ctrl.ExtraImageSlots.Add(slot);
         _coordinator.TryGetCachedPreviewBytes(ws.Id, out byte[]? cachedBytes);
-        string resized = WorkshopSubscriptions.BuildResizedPreviewUrl(ws.PreviewUrl, 320, 200);
-        AttachImageToSlot(slot, $"ws-prev:{ws.Id}", cachedBytes, string.IsNullOrEmpty(resized) ? ws.PreviewUrl : resized, false, CoverDecodeWidth, cacheWorkshopId: ws.Id);
+        string resized = WorkshopSubscriptions.BuildCardPreviewUrl(ws.PreviewUrl, 512);
+        AttachImageToSlot(slot, $"ws-prev:{ws.Id}", cachedBytes, string.IsNullOrEmpty(resized) ? ws.PreviewUrl : resized, false, 512, cacheWorkshopId: ws.Id);
 
         var (titleBtn, titleText) = CreateSingleLineTitleLink(13, FontWeights.SemiBold);
         BindLinkButton(titleBtn, titleText, string.IsNullOrWhiteSpace(ws.Title) ? $"Workshop {ws.Id}" : ws.Title,
@@ -2178,13 +2177,7 @@ public sealed partial class BilibiliHarvestWindow
                     var bitmap = new WriteableBitmap(w, h);
                     using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(pixels);
                     bitmap.Invalidate();
-                    if (!hd && !isBiliCover)
-                    {
-                        bool nonSquare = w > 0 && h > 0 && Math.Abs(((double)w / h) - 1.0) > 0.08;
-                        slot.Image.Stretch = nonSquare && !ThemeService.Active.Current.FillPreviews
-                            ? Stretch.Uniform
-                            : Stretch.UniformToFill;
-                    }
+                    slot.Image.Stretch = Stretch.Uniform;
                     slot.Image.Source = bitmap;
                     if (slot.Placeholder is not null) slot.Placeholder.Visibility = Visibility.Collapsed;
                 }

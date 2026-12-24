@@ -161,20 +161,20 @@ internal static class WindowMaterialStateChecks
             && (sigLiveDark with { BackdropLuma = 0.8 }) != sigLiveDark,
             "Refraction, Saturation, and BackdropLuma invalidate WindowMaterialSignature cleanly");
 
-        // 8. SecondaryGlassSurfacePalette keeps readable floors at Surface=0 and stays airy (never ~232 pseudo-solid).
+        // 8. SecondaryGlassSurfacePalette enforces readable opacity floors even at Surface=0, Frost=0.
         var darkSec = new SecondaryThemeSignature(sigLiveDark, accentA, surface, side, textPrimary, textSecondary, border, selection);
         var darkPalette = SecondaryGlassSurfacePalette.Compute(darkSec);
         check(darkPalette.IsTranslucent && !darkPalette.IsLight,
             "Dark glass signature produces translucent dark SecondaryGlassSurfacePalette");
-        check(darkPalette.Panel.A is >= 115 and <= 165 && darkPalette.Card.A is >= 95 and <= 145 && darkPalette.SpecStrip.A <= 160,
-            "Dark glass Panel/Card/SpecStrip stay translucent and readable (never ~232 pseudo-solid)");
+        check(darkPalette.Panel.A is >= 148 and <= 216 && darkPalette.Card.A is >= 150 and <= 208 && darkPalette.SpecStrip.A is >= 146 and <= 210,
+            $"Dark glass Panel/Card/SpecStrip stay translucent within floored bounds (got {darkPalette.Panel.A}/{darkPalette.Card.A}/{darkPalette.SpecStrip.A})");
         check(darkPalette.BorderHairline.A >= 56 && darkPalette.TextPrimary.A == 255 && darkPalette.TextSecondary.A >= 240,
             "Dark glass palette keeps crisp hairline rim and high-legibility text alphas");
 
         var darkZeroPalette = SecondaryGlassSurfacePalette.Compute(darkSec with { Material = sigLiveDarkZero });
         var darkBrightPalette = SecondaryGlassSurfacePalette.Compute(darkSec with { Material = liveDarkBright });
-        check(darkZeroPalette.Panel.A >= 110 && darkZeroPalette.Card.A >= 90 && darkZeroPalette.PillBackground.A >= 130,
-            "Dark glass palette keeps readable Panel/Card/Pill floors even at Surface=0, Tint=0");
+        check(darkZeroPalette.Panel.A >= 148 && darkZeroPalette.Card.A >= 150 && darkZeroPalette.SpecStrip.A >= 146 && darkZeroPalette.PillBackground.A >= 130,
+            $"Dark glass palette keeps readable Panel/Card/SpecStrip/Pill floors even at Surface=0, Tint=0 (got {darkZeroPalette.Panel.A}/{darkZeroPalette.Card.A}/{darkZeroPalette.SpecStrip.A})");
         check(darkBrightPalette.Panel.A > darkZeroPalette.Panel.A && darkBrightPalette.Card.A > darkZeroPalette.Card.A,
             "Dark glass palette boosts surface alpha automatically when BackdropLuma is bright");
 
@@ -184,8 +184,20 @@ internal static class WindowMaterialStateChecks
         var lightPalette = SecondaryGlassSurfacePalette.Compute(darkSec with { Material = lightSig });
         check(lightPalette.IsTranslucent && lightPalette.IsLight,
             "Light glass signature produces translucent light SecondaryGlassSurfacePalette");
-        check(lightPalette.Panel.A is >= 155 and <= 195 && lightPalette.Card.A is >= 140 and <= 185 && lightPalette.PanelSubtle.A <= 125,
-            "Light glass Panel/Card/PanelSubtle stay airy instead of 230-242 pseudo-solid");
+        check(lightPalette.Panel.A is >= 164 and <= 228 && lightPalette.Card.A is >= 160 and <= 218 && lightPalette.SpecStrip.A is >= 158 and <= 222 && lightPalette.PanelSubtle.A <= 125,
+            $"Light glass Panel/Card/SpecStrip stay airy within floored bounds (got {lightPalette.Panel.A}/{lightPalette.Card.A}/{lightPalette.SpecStrip.A})");
+
+        // Explicit Surface=0, Frost=0 extreme floor checks (dark & light, with and without LiveGlassAttached).
+        var darkExtremeSig = sigGlassDark with { Surface = 0, Frost = 0, Tint = 0, LiveGlassAttached = false, BackdropLuma = null };
+        var darkExtremePalette = SecondaryGlassSurfacePalette.Compute(darkSec with { Material = darkExtremeSig });
+        check(darkExtremePalette.Panel.A >= 148 && darkExtremePalette.Card.A >= 150 && darkExtremePalette.SpecStrip.A >= 146,
+            $"Dark translucent Surface=0, Frost=0 enforces Panel>=148, Card>=150, SpecStrip>=146 (got {darkExtremePalette.Panel.A}/{darkExtremePalette.Card.A}/{darkExtremePalette.SpecStrip.A})");
+
+        var lightExtremeSig = lightSig with { Surface = 0, Frost = 0, Tint = 0, LiveGlassAttached = false, BackdropLuma = null };
+        var lightExtremePalette = SecondaryGlassSurfacePalette.Compute(darkSec with { Material = lightExtremeSig });
+        check(lightExtremePalette.Panel.A >= 164 && lightExtremePalette.Card.A >= 160 && lightExtremePalette.SpecStrip.A >= 158
+            && lightExtremePalette.Panel.A >= 148 && lightExtremePalette.Card.A >= 150,
+            $"Light translucent Surface=0, Frost=0 enforces Panel>=164, Card>=160, SpecStrip>=158 (got {lightExtremePalette.Panel.A}/{lightExtremePalette.Card.A}/{lightExtremePalette.SpecStrip.A})");
 
         var solidSec = darkSec with { Material = sigGlassDark with { Finish = WindowFinish.Solid, Translucent = false } };
         var solidPalette = SecondaryGlassSurfacePalette.Compute(solidSec);
@@ -200,16 +212,18 @@ internal static class WindowMaterialStateChecks
             darkSec with { Material = sigLiveDark with { Surface = 95, Frost = 85 } });
         var lowSurfacePalette = SecondaryGlassSurfacePalette.Compute(
             darkSec with { Material = sigLiveDark with { Surface = 0, Frost = 0 } });
+        check(lowSurfacePalette.Panel.A >= 148 && lowSurfacePalette.Card.A >= 150 && lowSurfacePalette.SpecStrip.A >= 146,
+            "Low-surface live-glass dark palette enforces Panel>=148, Card>=150, SpecStrip>=146");
         check(highSurfacePalette.Panel.A > darkPalette.Panel.A && darkPalette.Panel.A > lowSurfacePalette.Panel.A
             && highSurfacePalette.Card.A > darkPalette.Card.A && darkPalette.Card.A > lowSurfacePalette.Card.A,
             "SecondaryGlassSurfacePalette scales Panel and Card opacity monotonically with Surface/Frost");
 
-        // 9. Contrast sanity: worst-case Surface=0, Tint=0 dark chrome over pure white stays readable (>= 0.63).
+        // 9. Contrast sanity: worst-case Surface=0, Tint=0 dark chrome over pure white stays comfortably readable.
         double zeroCardCombo = 1d - (1d - liveDarkZeroBg.A / 255d) * (1d - darkZeroPalette.Card.A / 255d);
         double zeroPanelCombo = 1d - (1d - liveDarkZeroBg.A / 255d) * (1d - darkZeroPalette.Panel.A / 255d);
         double defaultPanelCombo = 1d - (1d - liveDarkBg.A / 255d) * (1d - darkPalette.Panel.A / 255d);
-        check(zeroCardCombo >= 0.63 && zeroPanelCombo >= 0.67 && defaultPanelCombo <= 0.84,
-            "Combined root+surface dark glaze stays readable even at Surface=0 and translucent at default Surface=38");
+        check(zeroCardCombo >= 0.74 && zeroPanelCombo >= 0.74 && defaultPanelCombo <= 0.90,
+            $"Combined root+surface dark glaze stays readable at Surface=0 and translucent at default Surface=38 (got {zeroCardCombo:F2}/{zeroPanelCombo:F2}/{defaultPanelCombo:F2})");
 
         // 10. SecondaryGlassLook softens extreme refraction/saturation and enforces frost/tint floors monotonically.
         var extremeLook = SecondaryGlassLook.Compute(frost: 0, tint: 0, refraction: 69, saturation: 68, isLight: false);

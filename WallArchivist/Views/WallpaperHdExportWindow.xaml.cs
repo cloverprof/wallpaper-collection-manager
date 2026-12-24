@@ -747,7 +747,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         var candidates = WallpaperHdExporter.ComputeCandidateTimestamps(duration);
         foreach (double t in candidates)
         {
-            var img = new Image { Width = 84, Height = 48, Stretch = Stretch.UniformToFill };
+            var img = new Image { Width = 84, Height = 48, Stretch = Stretch.Uniform };
             var overlay = new Border
             {
                 Background = new SolidColorBrush(Color.FromArgb(140, 0, 0, 0)),

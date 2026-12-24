@@ -396,7 +396,7 @@ internal sealed partial class WallpaperHdExportWindow
         public string DimensionsText => Entry.Width > 0 && Entry.Height > 0 ? $"{Entry.Width} × {Entry.Height}" : "—";
         public bool CanPreview => Entry.Category is PkgEntryCategory.Texture or PkgEntryCategory.Image;
         public bool ThumbnailAttempted { get; set; }
-        public Stretch PreviewStretch => ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
+        public Stretch PreviewStretch => Stretch.Uniform;
 
         public string CategoryLabel => Entry.Category switch
         {

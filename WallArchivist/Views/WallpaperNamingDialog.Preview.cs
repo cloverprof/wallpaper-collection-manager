@@ -30,7 +30,7 @@ internal sealed partial class WallpaperNamingDialog
     private SolidColorBrush _accentBrush = new(Color.FromArgb(255, 245, 247, 251));
     private SolidColorBrush _thumbFallbackBrush = new(Color.FromArgb(40, 128, 128, 128));
     private CornerRadius _cardCornerRadius = new(10);
-    private Stretch _previewStretch = Stretch.UniformToFill;
+    private Stretch _previewStretch = Stretch.Uniform;
 
     private void RefreshThemeTokens()
     {
@@ -53,7 +53,7 @@ internal sealed partial class WallpaperNamingDialog
         WindowMaterialHelper.SetBrushColor(_accentBrush, accent);
         WindowMaterialHelper.SetBrushColor(_thumbFallbackBrush, WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle));
 
-        _previewStretch = theme.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
+        _previewStretch = Stretch.Uniform;
         if (Application.Current?.Resources.TryGetValue("CardCornerRadius", out var radiusRes) == true)
         {
             if (radiusRes is CornerRadius cr) _cardCornerRadius = cr;

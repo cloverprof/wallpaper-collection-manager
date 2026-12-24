@@ -879,9 +879,9 @@ internal sealed partial class WorkshopSubscribeDialog
 
         var coverImg = new Image
         {
-            Height = 118,
-            Stretch = previewStretch,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            Height = 148,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center
         };
         if (_sourceCoverBitmaps.TryGetValue(card.Key, out var srcBmp))
@@ -895,7 +895,7 @@ internal sealed partial class WorkshopSubscribeDialog
             CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Height = 118,
+            Height = 148,
             Content = coverImg
         };
         ToolTipService.SetToolTip(coverBtn, UiText.Get("点击放大查看原截图封面。"));
@@ -1156,7 +1156,7 @@ internal sealed partial class WorkshopSubscribeDialog
 
         var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(128) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -1192,9 +1192,9 @@ internal sealed partial class WorkshopSubscribeDialog
 
         var thumbImg = new Image
         {
-            Width = 72,
-            Height = 72,
-            Stretch = previewStretch
+            Width = 128,
+            Height = 90,
+            Stretch = Stretch.Uniform
         };
         if (TryGetCachedBitmap(item.Id, out var cachedBmp))
         {
@@ -1205,15 +1205,15 @@ internal sealed partial class WorkshopSubscribeDialog
             byte[]? preloaded = _screenshotCoordinator is not null &&
                 _screenshotCoordinator.TryGetCachedPreviewBytes(item.Id, out var cachedBytes) && cachedBytes is { Length: > 0 }
                 ? cachedBytes : null;
-            _ = LoadWorkshopPreviewAsync(item, thumbImg, decodeHeight: 144, preloaded, _screenshotRenderCts.Token);
+            _ = LoadWorkshopPreviewAsync(item, thumbImg, decodeHeight: 180, preloaded, _screenshotRenderCts.Token);
         }
 
         var thumbBtn = new Button
         {
             Padding = new Thickness(0),
             BorderThickness = new Thickness(0),
-            Width = 72,
-            Height = 72,
+            Width = 128,
+            Height = 90,
             CornerRadius = new CornerRadius(6),
             Background = cardBrush,
             Content = thumbImg
@@ -1394,7 +1394,7 @@ internal sealed partial class WorkshopSubscribeDialog
                 byte[]? preloaded = _screenshotCoordinator is not null &&
                     _screenshotCoordinator.TryGetCachedPreviewBytes(candidate.Item.Id, out var cachedBytes) && cachedBytes is { Length: > 0 }
                     ? cachedBytes : null;
-                _ = LoadWorkshopPreviewAsync(candidate.Item, candImg, decodeHeight: 192, preloaded, _screenshotRenderCts.Token);
+                _ = LoadWorkshopPreviewAsync(candidate.Item, candImg, decodeHeight: 320, preloaded, _screenshotRenderCts.Token);
             }
             rightCol.Children.Add(new Border
             {
