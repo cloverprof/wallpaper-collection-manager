@@ -27,75 +27,117 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Compact 36 DIP Custom Title Bar (TitleBarArea = drag region; TitleBarTourHost outside drag region) -->
-        <Grid Grid.Row="0" Height="36" Background="Transparent">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="144" />
-            </Grid.ColumnDefinitions>
-            <Grid x:Name="TitleBarArea" Grid.Column="0" Padding="16,0,8,0" Background="Transparent">
-                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <FontIcon Glyph="&#xE714;" FontSize="14" Foreground="{StaticResource PrimaryBrush}" />
-                    <TextBlock x:Name="WindowTitleText" FontSize="13.5" FontWeight="SemiBold"
-                               VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
-                </StackPanel>
-            </Grid>
-            <Grid x:Name="TitleBarTourHost" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0" />
-        </Grid>
+        <!-- Row 0: Unified 38 DIP Title / Source / Status / Single Primary Scan Action Bar + Collapsible Setup Drawer -->
+        <Grid Grid.Row="0" Background="Transparent">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="38" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-        <!-- Row 1: Collapsible 40 DIP Source Summary / Live Progress Bar + Expandable Setup Controls -->
-        <Border x:Name="TopPanelCard" Grid.Row="1" Margin="16,0,16,4" CornerRadius="10"
-                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
-            <StackPanel>
-                <!-- Always-visible 40 DIP Summary / Progress Header -->
-                <Grid x:Name="TopSummaryBar" Height="40" Padding="10,0,8,0">
+            <Grid x:Name="TopSummaryBar" Grid.Row="0" Background="Transparent">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="144" />
+                </Grid.ColumnDefinitions>
+
+                <Grid x:Name="TitleBarArea" Grid.Column="0" Padding="16,0,8,0" Background="Transparent">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- Left: Source Summary + Toggle Expand/Collapse -->
-                    <Button x:Name="ToggleSourcePanelButton" Grid.Column="0" Height="28" Padding="6,0,8,0"
-                            CornerRadius="6" Background="Transparent" BorderThickness="0"
+                    <!-- Brand & Title -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <FontIcon Glyph="&#xE714;" FontSize="14" Foreground="{StaticResource PrimaryBrush}" />
+                        <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
+                    </StackPanel>
+
+                    <!-- Source Dropdown Trigger -->
+                    <Button x:Name="ToggleSourcePanelButton" Grid.Column="1" Height="26" Padding="8,0,8,0"
+                            Margin="0,0,8,0" CornerRadius="6" Background="Transparent" BorderThickness="0"
                             VerticalAlignment="Center" Click="ToggleSourcePanelButton_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                             <Ellipse x:Name="SourceStatusDot" Width="7" Height="7" VerticalAlignment="Center" />
                             <TextBlock x:Name="SourceSummaryText" FontSize="12.5" FontWeight="SemiBold"
-                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="220" />
-                            <FontIcon x:Name="ToggleSourceChevron" Glyph="&#xE70E;" FontSize="10"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="210" />
+                            <FontIcon x:Name="ToggleSourceChevron" Glyph="&#xE70D;" FontSize="9.5"
                                       VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
 
-                    <!-- Middle: Single-line Scan Progress / Current Video Title -->
-                    <TextBlock x:Name="ProgressStatusText" Grid.Column="1" Margin="10,0,10,0"
+                    <!-- Clickable Restored Timestamp / Status Menu -->
+                    <Button x:Name="RestoreStatusButton" Grid.Column="2" Height="24" Padding="6,0"
+                            Margin="0,0,6,0" CornerRadius="5" Background="Transparent" BorderThickness="0"
+                            VerticalAlignment="Center" Visibility="Collapsed">
+                        <TextBlock x:Name="RestoreStatusText" FontSize="12" VerticalAlignment="Center" />
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="RestoreStatusFlyout" Placement="BottomEdgeAlignedLeft" />
+                        </Button.Flyout>
+                    </Button>
+
+                    <!-- Lightweight Legacy 3-Candidate Supplement Hint -->
+                    <Button x:Name="LegacySupplementButton" Grid.Column="3" Height="24" Padding="8,0"
+                            CornerRadius="12" FontSize="11.5" BorderThickness="1"
+                            VerticalAlignment="Center" Visibility="Collapsed"
+                            Click="LegacySupplementButton_Click">
+                        <TextBlock x:Name="LegacySupplementLabel" FontSize="11.5" FontWeight="SemiBold" />
+                    </Button>
+
+                    <!-- Live Scan Progress Text (sits cleanly in the middle when scanning) -->
+                    <TextBlock x:Name="ProgressStatusText" Grid.Column="4" Margin="10,0,10,0"
                                FontSize="12" VerticalAlignment="Center"
                                TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
 
-                    <!-- Right: Compact Rescan / Cancel Actions -->
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <Button x:Name="CompactRescanButton" Height="26" Padding="10,0" CornerRadius="6"
+                    <!-- Single Primary Scan / Resume / Stop Entry -->
+                    <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,6,0">
+                        <Button x:Name="CompactRescanButton" Height="26" Padding="11,0" CornerRadius="6"
                                 FontSize="12" Visibility="Collapsed" Click="CompactRescanButton_Click">
-                            <TextBlock x:Name="CompactRescanLabel" FontSize="12" />
+                            <TextBlock x:Name="CompactRescanLabel" FontSize="12" FontWeight="SemiBold" />
                         </Button>
-                        <Button x:Name="CancelScanButton" Height="26" Padding="10,0" CornerRadius="6"
+                        <Button x:Name="CancelScanButton" Height="26" Padding="11,0" CornerRadius="6"
                                 FontSize="12" Visibility="Collapsed" Click="CancelScanButton_Click">
                             <TextBlock x:Name="CancelScanLabel" FontSize="12" />
                         </Button>
                     </StackPanel>
 
-                    <!-- Slim 3px Progress Bar docked at bottom of summary row -->
-                    <ProgressBar x:Name="ScanProgressBar" Grid.ColumnSpan="3" Height="3"
-                                 Margin="-10,0,-8,0" VerticalAlignment="Bottom"
-                                 Minimum="0" Maximum="100" Value="0" IsIndeterminate="False"
-                                 Visibility="Collapsed" />
+                    <!-- Tour / Overflow Chrome -->
+                    <Grid x:Name="TitleBarTourHost" Grid.Column="6" VerticalAlignment="Center" />
                 </Grid>
 
-                <!-- Collapsible Detail Panel: Mode Switch, Filters, QR Login, Folder Checklist, AI Bridge -->
-                <StackPanel x:Name="SourceDetailPanel" Padding="12,8,12,12" Spacing="10"
-                            BorderThickness="0,1,0,0" BorderBrush="{StaticResource BorderBrush}">
+                <!-- Slim 3 DIP Progress Bar docked at bottom of Row 0 -->
+                <ProgressBar x:Name="ScanProgressBar" Grid.ColumnSpan="2" Height="3"
+                             VerticalAlignment="Bottom"
+                             Minimum="0" Maximum="100" Value="0" IsIndeterminate="False"
+                             Visibility="Collapsed" />
+            </Grid>
+
+            <!-- Collapsible Setup Drawer ("来源与扫描设置"): 0 DIP when collapsed -->
+            <Border x:Name="TopPanelCard" Grid.Row="1" Margin="16,2,16,4" CornerRadius="10"
+                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                    Visibility="Collapsed">
+                <StackPanel x:Name="SourceDetailPanel" Padding="12,10,12,12" Spacing="10">
+                    <!-- Drawer Header -->
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="SourceDrawerTitleText" Grid.Column="0" FontSize="12.5" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                        <Button x:Name="CloseSourceDrawerButton" Grid.Column="2" Width="26" Height="26" Padding="0"
+                                CornerRadius="6" Background="Transparent" BorderThickness="0"
+                                Click="ToggleSourcePanelButton_Click">
+                            <FontIcon Glyph="&#xE70E;" FontSize="10.5" />
+                        </Button>
+                    </Grid>
+
                     <!-- Mode Switch & Filters Row -->
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -231,11 +273,11 @@
                                     <StackPanel x:Name="SourceChecklistHost" Spacing="4" />
                                 </ScrollViewer>
 
-                                <Button x:Name="StartScanButton" Grid.Column="1" Height="36" Padding="18,0" CornerRadius="8"
+                                <Button x:Name="StartScanButton" Grid.Column="1" Height="34" Padding="18,0" CornerRadius="8"
                                         VerticalAlignment="Bottom" Style="{StaticResource AccentButtonStyle}"
                                         Click="StartScanButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="7">
-                                        <FontIcon Glyph="&#xE721;" FontSize="13.5" />
+                                        <FontIcon Glyph="&#xE721;" FontSize="13" />
                                         <TextBlock x:Name="StartScanLabel" FontSize="12.5" FontWeight="SemiBold" />
                                     </StackPanel>
                                 </Button>
@@ -304,11 +346,11 @@
                         </Border>
                     </Grid>
                 </StackPanel>
-            </StackPanel>
-        </Border>
+            </Border>
+        </Grid>
 
-        <!-- Row 2: Single Unified 40 DIP Equal-Width 8-Tab Bar (progressive disclosure: shown once scan/checkpoint/history exists) -->
-        <Border x:Name="TabBarBorder" Grid.Row="2" Height="40" Margin="16,0,16,4"
+        <!-- Row 1: Clean 36 DIP Underline Tab Bar (no heavy filled tab rectangles) -->
+        <Border x:Name="TabBarBorder" Grid.Row="1" Height="36" Margin="16,0,16,0"
                 Visibility="Collapsed"
                 BorderThickness="0,0,0,1" BorderBrush="{StaticResource BorderBrush}">
             <Grid x:Name="TabGrid">
@@ -321,9 +363,21 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
+                <Button x:Name="TabOverflowButton" Grid.Column="8" Width="32" Height="28" Padding="0"
+                        CornerRadius="6" Background="Transparent" BorderThickness="0"
+                        VerticalAlignment="Center" Visibility="Collapsed">
+                    <FontIcon Glyph="&#xE712;" FontSize="13" />
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="TabOverflowFlyout" Placement="BottomEdgeAlignedRight" />
+                    </Button.Flyout>
+                </Button>
             </Grid>
         </Border>
+
+        <!-- Row 2: Slim 38 DIP Comparison Toolbar / Inline Cleanup Bar Host -->
+        <Grid x:Name="ToolbarRowHost" Grid.Row="2" Margin="16,0,16,0" />
 
         <!-- Row 3: Virtualized Comparison Card List / Empty State -->
         <Grid x:Name="ResultListHost" Grid.Row="3" Margin="16,0,16,0">
@@ -338,21 +392,21 @@
             </StackPanel>
 
             <ScrollViewer x:Name="CardsScrollViewer" VerticalScrollBarVisibility="Visible"
-                          HorizontalScrollBarVisibility="Disabled" Padding="0,2,4,6"
+                          HorizontalScrollBarVisibility="Disabled" Padding="0,6,4,6"
                           Visibility="Collapsed">
                 <ItemsRepeater x:Name="CardsRepeater" VerticalCacheLength="4" MaxWidth="1552">
                     <ItemsRepeater.Layout>
-                        <StackLayout Orientation="Vertical" Spacing="6" />
+                        <StackLayout Orientation="Vertical" Spacing="10" />
                     </ItemsRepeater.Layout>
                 </ItemsRepeater>
             </ScrollViewer>
         </Grid>
 
-        <!-- Row 4: Compact Bottom Action Footer (progressive disclosure: shown once scan/checkpoint/history exists) -->
-        <Border x:Name="FooterCard" Grid.Row="4" MinHeight="48" MaxHeight="64" Margin="16,4,16,12" Padding="12,8" CornerRadius="10"
+        <!-- Row 4: Fixed 52 DIP Bottom Action Footer (only place for "批量选择 ▾") -->
+        <Border x:Name="FooterCard" Grid.Row="4" Height="52" Margin="16,4,16,10" Padding="14,0" CornerRadius="10"
                 Visibility="Collapsed"
                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
-            <Grid ColumnSpacing="8">
+            <Grid ColumnSpacing="8" VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -361,7 +415,7 @@
                 </Grid.ColumnDefinitions>
 
                 <TextBlock x:Name="FooterSummaryText" Grid.Column="0" FontSize="12.5" FontWeight="Medium"
-                           VerticalAlignment="Center" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                           VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
 
                 <Button x:Name="BatchActionsButton" Grid.Column="1" Height="32" Padding="12,0" CornerRadius="7"
                         IsEnabled="False">

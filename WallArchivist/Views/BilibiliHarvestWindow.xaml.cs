@@ -68,14 +68,6 @@ public sealed partial class BilibiliHarvestWindow : Window
     private const int CheckpointFlushItemInterval = 10;
     private const long CheckpointFlushTimeIntervalMs = 5000;
 
-    private Border? _restoreBannerBorder;
-    private FontIcon? _restoreBannerIcon;
-    private TextBlock? _restoreBannerText;
-    private Button? _restorePrimaryButton;
-    private TextBlock? _restorePrimaryLabel;
-    private Button? _restoreClearButton;
-    private TextBlock? _restoreClearLabel;
-
     private Border? _tabCleanupBarBorder;
     private FontIcon? _tabCleanupBarIcon;
     private TextBlock? _tabCleanupBarText;
@@ -128,6 +120,8 @@ public sealed partial class BilibiliHarvestWindow : Window
     private readonly SolidColorBrush _panelBrush = new(Color.FromArgb(105, 18, 24, 34));
     private readonly SolidColorBrush _panelSubtleBrush = new(Color.FromArgb(28, 255, 255, 255));
     private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(81, 20, 27, 38));
+    private readonly SolidColorBrush _cardHoverBrush = new(Color.FromArgb(105, 32, 43, 58));
+    private readonly SolidColorBrush _selectedTintBrush = new(Color.FromArgb(0x14, 96, 165, 250));
     private readonly SolidColorBrush _specStripBrush = new(Color.FromArgb(100, 28, 39, 54));
     private readonly SolidColorBrush _coverFallbackBrush = new(Color.FromArgb(176, 22, 28, 36));
     private readonly SolidColorBrush _badgeOverlayBrush = new(Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
@@ -186,7 +180,11 @@ public sealed partial class BilibiliHarvestWindow : Window
         UpdateFooterSummary();
 
         UiFlyouts.Decorate(BatchActionsFlyout);
+        UiFlyouts.Decorate(RestoreStatusFlyout);
+        UiFlyouts.Decorate(TabOverflowFlyout);
         BatchActionsFlyout.Opening += OnBatchActionsFlyoutOpening;
+        RestoreStatusFlyout.Opening += OnRestoreStatusFlyoutOpening;
+        Root.PreviewKeyDown += Root_PreviewKeyDown;
         Root.Loaded += Root_Loaded;
         Root.SizeChanged += Root_SizeChanged;
         TitleBarTourHost.SizeChanged += TitleBarTourHost_SizeChanged;
@@ -223,10 +221,10 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         WindowMaterialHelper.PositionSecondaryWindow(
             this, owner,
-            preferredWidthDip: 1180, preferredHeightDip: 780,
+            preferredWidthDip: 1280, preferredHeightDip: 780,
             minWidthDip: 920, minHeightDip: 620);
 
-        _currentCoverSize = BilibiliCompareViewModel.ResolveCoverSize(1180);
+        _currentCoverSize = BilibiliCompareViewModel.ResolveCoverSize(1280);
     }
 
     private void InitializeInteractiveTour()
@@ -258,21 +256,43 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private void UpdateTitleBarPassthroughRects()
     {
-        if (_isClosed || _tourChrome is null || !Root.IsLoaded || Root.XamlRoot is null)
+        if (_isClosed || !Root.IsLoaded || Root.XamlRoot is null)
             return;
         try
         {
             var nonClient = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+            var interactive = new List<FrameworkElement>(6)
+            {
+                ToggleSourcePanelButton,
+                RestoreStatusButton,
+                LegacySupplementButton,
+                CompactRescanButton,
+                CancelScanButton
+            };
+            if (_tourChrome is not null)
+                interactive.Add(_tourChrome.Root);
             var rects = TourChromeHelper.ComputePassthroughRects(
                 Root,
                 Root.XamlRoot.RasterizationScale,
-                _tourChrome.Root);
+                interactive.ToArray());
             nonClient.SetRegionRects(NonClientRegionKind.Passthrough, rects);
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException)
         {
             // Ignore transient window teardown or DPI transition errors
         }
+    }
+
+    private void Root_PreviewKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.Z) return;
+        bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (!ctrlDown) return;
+        var (isTextInput, _) = InspectKeyOrigin(e.OriginalSource, Root);
+        if (isTextInput) return;
+        if (ExecuteUndo())
+            e.Handled = true;
     }
 
     private void StartInteractiveTour()
@@ -329,14 +349,10 @@ public sealed partial class BilibiliHarvestWindow : Window
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (_isClosed) return;
+        CardsRepeater.MaxWidth = BilibiliComparisonLayout.ResolveRowMaxWidth(e.NewSize.Width);
+        UpdateTabOverflowLayout();
         UpdateTitleBarPassthroughRects();
-        var next = BilibiliCompareViewModel.ResolveCoverSize(e.NewSize.Width);
-        if (Math.Abs(next.Width - _currentCoverSize.Width) < 0.5
-            && Math.Abs(next.Height - _currentCoverSize.Height) < 0.5)
-            return;
-
-        _currentCoverSize = next;
-        UpdateRealizedCoverSizes(next);
+        UpdateRealizedCoverSizes(_currentCoverSize);
     }
 
     private void UpdateTitleBarCaptionColors() =>
@@ -388,6 +404,8 @@ public sealed partial class BilibiliHarvestWindow : Window
     private void ApplyLocalizedText()
     {
         WindowTitleText.Text = UiText.Get("B 站收藏导入");
+        SourceDrawerTitleText.Text = UiText.Get("来源与扫描设置");
+        AutomationProperties.SetName(CloseSourceDrawerButton, UiText.Get("收起来源与扫描设置"));
 
         BuiltInModeLabel.Text = UiText.Get("扫码导入");
         AiBridgeModeLabel.Text = UiText.Get("JSON 导入");
@@ -466,6 +484,9 @@ public sealed partial class BilibiliHarvestWindow : Window
         WindowMaterialHelper.SetBrushColor(_panelBrush, palette.Panel);
         WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, palette.PanelSubtle);
         WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, palette.CardHover);
+        WindowMaterialHelper.SetBrushColor(_selectedTintBrush,
+            Color.FromArgb(0x14, signature.PrimaryColor.R, signature.PrimaryColor.G, signature.PrimaryColor.B));
         WindowMaterialHelper.SetBrushColor(_specStripBrush, palette.SpecStrip);
         WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, palette.CoverFallback);
         WindowMaterialHelper.SetBrushColor(_badgeOverlayBrush, Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
@@ -491,7 +512,12 @@ public sealed partial class BilibiliHarvestWindow : Window
         {
             _themeBindingsInitialized = true;
             WindowTitleText.Foreground = _textPrimaryBrush;
+            SourceDrawerTitleText.Foreground = _textPrimaryBrush;
             TopPanelCard.Background = _panelBrush;
+            RestoreStatusText.Foreground = _textSecondaryBrush;
+            LegacySupplementButton.Background = _selectedTintBrush;
+            LegacySupplementButton.BorderBrush = _tabAccentLineBrush;
+            LegacySupplementLabel.Foreground = _tabAccentLineBrush;
             SourceDetailPanel.BorderBrush = _borderHairlineBrush;
             ModeSwitchContainer.Background = _panelSubtleBrush;
             ModeSwitchContainer.BorderBrush = _borderHairlineBrush;
@@ -525,19 +551,6 @@ public sealed partial class BilibiliHarvestWindow : Window
             EmptyStateSubtitle.Foreground = _textSecondaryBrush;
             FooterSummaryText.Foreground = _textPrimaryBrush;
             SourceStatusDot.Fill = _account is { IsLoggedIn: true } ? _dotExactBrush : _dotPendingBrush;
-            if (_restoreBannerBorder is not null)
-            {
-                _restoreBannerBorder.Background = _panelSubtleBrush;
-                _restoreBannerBorder.BorderBrush = _borderHairlineBrush;
-            }
-            if (_restoreBannerText is not null)
-                _restoreBannerText.Foreground = _textPrimaryBrush;
-            if (_restoreClearButton is not null)
-            {
-                _restoreClearButton.Background = _transparentBrush;
-                _restoreClearButton.BorderBrush = _borderHairlineBrush;
-                _restoreClearButton.Foreground = _textSecondaryBrush;
-            }
             if (_tabCleanupBarBorder is not null)
             {
                 _tabCleanupBarBorder.Background = _panelSubtleBrush;
@@ -583,11 +596,33 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private void UpdateSourcePanelVisibility()
     {
-        SourceDetailPanel.Visibility = _sourcePanelExpanded ? Visibility.Visible : Visibility.Collapsed;
+        TopPanelCard.Visibility = _sourcePanelExpanded ? Visibility.Visible : Visibility.Collapsed;
         ToggleSourceChevron.Glyph = _sourcePanelExpanded ? "\uE70E" : "\uE70D";
-        CompactRescanButton.Visibility = !_sourcePanelExpanded && !_isScanning && !_isExecuting && _account is { IsLoggedIn: true }
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+
+        bool hasPartialResume = _activeRestoredCheckpoint is { IsComplete: false } cp && GetRemainingQueueCount(cp) > 0;
+        bool showHeaderAction = !_sourcePanelExpanded && !_isScanning && !_isExecuting
+            && (_account is { IsLoggedIn: true } || _mode == HarvestMode.AiBridge || hasPartialResume);
+
+        CompactRescanButton.Visibility = showHeaderAction ? Visibility.Visible : Visibility.Collapsed;
+        if (showHeaderAction)
+        {
+            if (hasPartialResume)
+            {
+                CompactRescanLabel.Text = UiText.Get("继续扫描");
+                CompactRescanButton.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+            }
+            else if (_mode == HarvestMode.AiBridge)
+            {
+                CompactRescanLabel.Text = UiText.Get("继续导入");
+                CompactRescanButton.Style = (Style)Application.Current.Resources["DefaultButtonStyle"];
+            }
+            else
+            {
+                CompactRescanLabel.Text = UiText.Get("重新扫描");
+                CompactRescanButton.Style = (Style)Application.Current.Resources["DefaultButtonStyle"];
+            }
+        }
+        UpdateTitleBarPassthroughRects();
     }
 
     private void UpdateSourceSummaryHeader()
@@ -645,8 +680,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         ImportAiClipboardButton.IsEnabled = enabled;
         ImportAiFileButton.IsEnabled = enabled;
         CompactRescanButton.IsEnabled = enabled;
-        if (_restorePrimaryButton is not null) _restorePrimaryButton.IsEnabled = enabled;
-        if (_restoreClearButton is not null) _restoreClearButton.IsEnabled = enabled;
+        LegacySupplementButton.IsEnabled = enabled;
         if (_watchLaterCheck is not null) _watchLaterCheck.IsEnabled = enabled;
         foreach (var cb in _folderCheckBoxes)
             cb.IsEnabled = enabled;
@@ -1152,8 +1186,21 @@ public sealed partial class BilibiliHarvestWindow : Window
         _ = RefreshQrCodeAsync();
     }
 
-    private void CompactRescanButton_Click(object sender, RoutedEventArgs e) =>
+    private void CompactRescanButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeRestoredCheckpoint is { IsComplete: false } cp && GetRemainingQueueCount(cp) > 0)
+        {
+            _ = ResumeFromCheckpointAsync(cp);
+            return;
+        }
+        if (_mode == HarvestMode.AiBridge)
+        {
+            _sourcePanelExpanded = true;
+            UpdateSourcePanelVisibility();
+            return;
+        }
         StartScanButton_Click(sender, e);
+    }
 
     private async void StartScanButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1981,6 +2028,9 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         _isClosed = true;
         try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }
+        try { _voteHydrationCts?.Cancel(); _voteHydrationCts?.Dispose(); _voteHydrationCts = null; } catch (ObjectDisposedException) { }
+        try { _excludedPreviewTimer?.Stop(); _excludedPreviewTimer = null; } catch (Exception) { }
+        try { _voteScrollTimer?.Stop(); _voteScrollTimer = null; } catch (Exception) { }
         StopQrPolling();
         CancelBackgroundCompilationQueue();
         CancelScan();
@@ -2024,8 +2074,10 @@ public sealed partial class BilibiliHarvestWindow : Window
         try { AccountAvatarImage.Source = null; } catch (Exception ex) when (ex is not OutOfMemoryException) { }
         Root.Loaded -= Root_Loaded;
         Root.SizeChanged -= Root_SizeChanged;
+        Root.PreviewKeyDown -= Root_PreviewKeyDown;
         TitleBarTourHost.SizeChanged -= TitleBarTourHost_SizeChanged;
         BatchActionsFlyout.Opening -= OnBatchActionsFlyoutOpening;
+        RestoreStatusFlyout.Opening -= OnRestoreStatusFlyoutOpening;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
 
         WindowMaterialHelper.Detach(this, ref _backdrop);
@@ -2055,69 +2107,8 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private void InitializeRestoreBanner()
     {
-        _restoreBannerIcon = new FontIcon
-        {
-            Glyph = "\uE81C",
-            FontSize = 13,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        _restoreBannerText = new TextBlock
-        {
-            FontSize = 12.5,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = TextWrapping.Wrap
-        };
-        _restorePrimaryLabel = new TextBlock { FontSize = 12 };
-        _restorePrimaryButton = new Button
-        {
-            Height = 26,
-            Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(6),
-            Content = _restorePrimaryLabel
-        };
-        _restorePrimaryButton.Click += RestorePrimaryButton_Click;
-
-        _restoreClearLabel = new TextBlock { FontSize = 12 };
-        _restoreClearButton = new Button
-        {
-            Height = 26,
-            Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(1),
-            Content = _restoreClearLabel
-        };
-        _restoreClearButton.Click += RestoreClearButton_Click;
-
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        actions.Children.Add(_restorePrimaryButton);
-        actions.Children.Add(_restoreClearButton);
-
-        var grid = new Grid { ColumnSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(_restoreBannerIcon, 0);
-        Grid.SetColumn(_restoreBannerText, 1);
-        Grid.SetColumn(actions, 2);
-        grid.Children.Add(_restoreBannerIcon);
-        grid.Children.Add(_restoreBannerText);
-        grid.Children.Add(actions);
-
-        _restoreBannerBorder = new Border
-        {
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(12, 7, 10, 7),
-            Visibility = Visibility.Collapsed,
-            Child = grid
-        };
-
-        if (TopPanelCard.Child is StackPanel topStack)
-            topStack.Children.Insert(1, _restoreBannerBorder);
+        // Restore status lives compactly in Row 0 (RestoreStatusButton + LegacySupplementButton)
+        // keeping the top chrome at 3 rows / ~112 DIP (Astra 2.2 + Opus #437 #4).
     }
 
     private static int GetRemainingQueueCount(BilibiliHarvestCheckpoint cp)
@@ -2133,24 +2124,20 @@ public sealed partial class BilibiliHarvestWindow : Window
     private void ShowRestoreBanner(BilibiliHarvestCheckpoint cp)
     {
         _activeRestoredCheckpoint = cp;
-        if (_restoreBannerBorder is null) return;
         UpdateRestoreBannerVisuals(cp);
-        _restoreBannerBorder.Visibility = Visibility.Visible;
+        RestoreStatusButton.Visibility = Visibility.Visible;
+        UpdateSourcePanelVisibility();
     }
 
     private void HideRestoreBanner()
     {
-        if (_restoreBannerBorder is not null)
-            _restoreBannerBorder.Visibility = Visibility.Collapsed;
+        RestoreStatusButton.Visibility = Visibility.Collapsed;
+        LegacySupplementButton.Visibility = Visibility.Collapsed;
+        UpdateTitleBarPassthroughRects();
     }
 
     private void UpdateRestoreBannerVisuals(BilibiliHarvestCheckpoint cp)
     {
-        if (_restoreBannerIcon is null || _restoreBannerText is null
-            || _restorePrimaryButton is null || _restorePrimaryLabel is null
-            || _restoreClearLabel is null)
-            return;
-
         int completed = Math.Max(cp.CompletedVideoCount, cp.AnalyzedItems.Length);
         int total = Math.Max(cp.TotalQueuedVideos, Math.Max(cp.PendingVideoQueue.Length, completed));
         int remaining = GetRemainingQueueCount(cp);
@@ -2158,24 +2145,193 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         if (incomplete)
         {
-            _restoreBannerIcon.Foreground = _dotPendingBrush;
-            _restoreBannerText.Text = UiText.Format($"已恢复上次未完成的扫描进度（已完成 {completed}/{total} 条）");
-            _restorePrimaryLabel.Text = UiText.Format($"继续扫描剩余 {remaining} 条");
-            _restoreClearLabel.Text = UiText.Get("清空重新开始");
-            if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? styleObj) && styleObj is Style accent)
-                _restorePrimaryButton.Style = accent;
+            RestoreStatusText.Text = UiText.Format($"未完成 {completed}/{total}");
+            RestoreStatusText.Foreground = _dotPendingBrush;
+            ToolTipService.SetToolTip(RestoreStatusButton, UiText.Format($"已恢复上次未完成的扫描进度（已完成 {completed}/{total} 条，剩余 {remaining} 条）"));
         }
         else
         {
-            _restoreBannerIcon.Foreground = _tabAccentLineBrush;
-            string timestamp = cp.UpdatedUtc.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.CurrentCulture);
-            _restoreBannerText.Text = UiText.Format($"已恢复上次扫描结果（{timestamp} · 共 {total} 条）");
-            _restorePrimaryLabel.Text = cp.Mode == BilibiliCheckpointMode.AiBridge
-                ? UiText.Get("重新导入")
-                : UiText.Get("重新扫描");
-            _restoreClearLabel.Text = UiText.Get("清空结果");
-            _restorePrimaryButton.Style = null;
+            string hhmm = cp.UpdatedUtc.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture);
+            RestoreStatusText.Text = UiText.Format($"已恢复 {hhmm}");
+            RestoreStatusText.Foreground = _textSecondaryBrush;
+            string fullTime = cp.UpdatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture);
+            ToolTipService.SetToolTip(RestoreStatusButton, UiText.Format($"已恢复上次扫描结果（{fullTime} · 共 {total} 条）"));
         }
+
+        var legacyHint = BilibiliHarvestCheckpointStore.DetectLegacyThreeCandidateState(cp);
+        bool showLegacy = legacyHint != LegacyCandidateHintKind.None && !_isScanning && !_isExecuting;
+        LegacySupplementButton.Visibility = showLegacy ? Visibility.Visible : Visibility.Collapsed;
+        if (showLegacy)
+        {
+            LegacySupplementLabel.Text = legacyHint == LegacyCandidateHintKind.ConfirmedLegacyThree
+                ? UiText.Get("补充候选")
+                : UiText.Get("检查更多候选");
+            ToolTipService.SetToolTip(LegacySupplementButton, legacyHint == LegacyCandidateHintKind.ConfirmedLegacyThree
+                ? UiText.Get("旧版扫描仅保留了前 3 项，点击补搜工坊候选至最多 10 项（不重拉 B 站）")
+                : UiText.Get("这次扫描可能只保留了前 3 项，点击补搜更多工坊候选（不重拉 B 站）"));
+        }
+        UpdateTitleBarPassthroughRects();
+    }
+
+    private void OnRestoreStatusFlyoutOpening(object? sender, object e)
+    {
+        RestoreStatusFlyout.Items.Clear();
+        var cp = _activeRestoredCheckpoint;
+        bool busy = _isScanning || _isExecuting;
+
+        if (cp is { IsComplete: false } && GetRemainingQueueCount(cp) > 0)
+        {
+            int remaining = GetRemainingQueueCount(cp);
+            var resume = new MenuFlyoutItem
+            {
+                Text = UiText.Format($"继续扫描剩余 {remaining} 条"),
+                Icon = new FontIcon { Glyph = "\uE768" },
+                IsEnabled = !busy
+            };
+            resume.Click += async (_, _) =>
+            {
+                try { await ResumeFromCheckpointAsync(cp); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (!_isClosed) _options.ShowToast(UiText.Get("扫描出错"), ex.Message);
+                }
+            };
+            RestoreStatusFlyout.Items.Add(resume);
+        }
+
+        if (_coordinator.Items.Count > 0)
+        {
+            var supplement = new MenuFlyoutItem
+            {
+                Text = UiText.Get("补充工坊候选（3→10）"),
+                Icon = new FontIcon { Glyph = "\uE721" },
+                IsEnabled = !busy
+            };
+            supplement.Click += (_, _) => _ = RunSupplementCandidatesAsync();
+            RestoreStatusFlyout.Items.Add(supplement);
+        }
+
+        if (_account is { IsLoggedIn: true } && _mode == HarvestMode.BuiltIn)
+        {
+            var rescan = new MenuFlyoutItem
+            {
+                Text = UiText.Get("重新扫描"),
+                Icon = new FontIcon { Glyph = "\uE72C" },
+                IsEnabled = !busy
+            };
+            rescan.Click += (s, args) => StartScanButton_Click(s, new RoutedEventArgs());
+            RestoreStatusFlyout.Items.Add(rescan);
+        }
+
+        if (RestoreStatusFlyout.Items.Count > 0)
+            RestoreStatusFlyout.Items.Add(new MenuFlyoutSeparator());
+
+        var clear = new MenuFlyoutItem
+        {
+            Text = UiText.Get("清空结果"),
+            Icon = new FontIcon { Glyph = "\uE74D" },
+            IsEnabled = !busy
+        };
+        clear.Click += async (_, _) =>
+        {
+            try { await ConfirmAndClearResultsAsync(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (!_isClosed) _options.ShowToast(UiText.Get("清空失败"), ex.Message);
+            }
+        };
+        RestoreStatusFlyout.Items.Add(clear);
+    }
+
+    private void LegacySupplementButton_Click(object sender, RoutedEventArgs e) =>
+        _ = RunSupplementCandidatesAsync();
+
+    private async Task RunSupplementCandidatesAsync()
+    {
+        if (_isClosed || _isScanning || _isExecuting || _coordinator.Items.Count == 0)
+            return;
+
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        int epoch = BeginScanUi(preserveExisting: true);
+        var scanToken = _scanCts!.Token;
+        var progress = new Progress<string>(msg =>
+        {
+            if (!_isClosed && epoch == _scanEpoch)
+            {
+                _latestProgressMessage = msg;
+                ProgressStatusText.Text = msg;
+            }
+        });
+
+        try
+        {
+            var (updatedItems, addedCandidates) = await _coordinator.SupplementCandidatesAsync(
+                BuildHarvestOptions(isDryRun: true),
+                progress,
+                onItemUpdated: item =>
+                {
+                    if (_isClosed || epoch != _scanEpoch) return;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_isClosed || epoch != _scanEpoch) return;
+                        foreach (var ctrl in _realizedControllers)
+                        {
+                            if (!ReferenceEquals(ctrl.BoundItem, item)) continue;
+                            BindComparison(ctrl, item, CandidateBindMode.CacheOnly);
+                            UpdateSelection(ctrl, item);
+                        }
+                    });
+                },
+                scanToken);
+
+            if (_isClosed || epoch != _scanEpoch) return;
+            _activeRestoredCheckpoint = PersistCheckpointSync(isComplete: _scanCompletedCleanly);
+            if (_activeRestoredCheckpoint is not null)
+                UpdateRestoreBannerVisuals(_activeRestoredCheckpoint);
+            RenderActiveTab(rebindRealized: true);
+            UpdateFooterSummary();
+            TriggerImmediateViewportFetch();
+            UiSoundService.Shared.Play(UiSoundCue.Confirm);
+            ProgressStatusText.Text = updatedItems > 0
+                ? UiText.Format($"已补充 {updatedItems} 条视频，新增 {addedCandidates} 个候选")
+                : UiText.Get("未发现更多工坊候选");
+            _options.ShowToast(UiText.Get("补充候选完成"), ProgressStatusText.Text);
+        }
+        catch (OperationCanceledException) when (scanToken.IsCancellationRequested || _isClosed)
+        {
+            if (!_isClosed && epoch == _scanEpoch)
+                ProgressStatusText.Text = UiText.Get("已取消补充候选");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed && epoch == _scanEpoch)
+                _options.ShowToast(UiText.Get("补充候选失败"), ex.Message);
+        }
+        finally
+        {
+            if (epoch == _scanEpoch)
+                EndScanUi();
+        }
+    }
+
+    private async Task ConfirmAndClearResultsAsync()
+    {
+        if (_isClosed || _isScanning || _isExecuting || _isDialogOpen) return;
+        var confirm = new ContentDialog
+        {
+            Title = UiText.Get("清空结果"),
+            Content = new TextBlock
+            {
+                Text = UiText.Get("确定要清空当前扫描结果和进度吗？清空后需要重新扫描或导入。"),
+                TextWrapping = TextWrapping.Wrap
+            },
+            PrimaryButtonText = UiText.Get("确认清空"),
+            CloseButtonText = UiText.Get("取消"),
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await TryShowDialogAsync(confirm) != ContentDialogResult.Primary || _isClosed || _isScanning || _isExecuting)
+            return;
+        RestoreClearButton_Click(this, new RoutedEventArgs());
     }
 
     private async void RestorePrimaryButton_Click(object sender, RoutedEventArgs e)
@@ -2495,7 +2651,12 @@ public sealed partial class BilibiliHarvestWindow : Window
             ActiveTab: _activeTab,
             PendingVideoQueue: queueArr,
             AnalyzedItems: analyzed,
-            PreferencesSnapshot: _coordinator.ActivePreferences);
+            PreferencesSnapshot: _coordinator.ActivePreferences,
+            CandidatePoolLimitAtScan: BilibiliHarvestCoordinator.MaxRetainedCandidatesPerVideo,
+            CandidateDiscoveryVersion: BilibiliHarvestCheckpointStore.CurrentDiscoveryVersion,
+            VisualScorerVersion: BilibiliHarvestCheckpointStore.CurrentVisualScorerVersion,
+            LegacyMigrationSource: _activeRestoredCheckpoint?.LegacyMigrationSource,
+            LastSuccessfulScanUtc: effectiveComplete ? DateTimeOffset.UtcNow : _activeRestoredCheckpoint?.LastSuccessfulScanUtc);
     }
 
     private void ScheduleBackgroundCheckpointFlush(bool isComplete)

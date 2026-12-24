@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.IO;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml.Automation;
@@ -14,13 +13,12 @@ public sealed partial class BilibiliHarvestWindow
     private static readonly BilibiliHarvestBucket[] RankedBuckets =
         [BilibiliHarvestBucket.HighConfidence, BilibiliHarvestBucket.NeedsReview];
     private readonly BilibiliCandidatePreferencesStore _preferenceStore = new();
-    private readonly ConcurrentDictionary<string, bool> _qualifying = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _showExcluded = new(StringComparer.Ordinal);
-    private StackPanel _candidateBarHost = null!;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _qualifying = new(StringComparer.Ordinal);
     private Grid _candidateBar = null!;
-    private Button _sort = null!, _preference = null!, _filter = null!, _undo = null!;
+    private Button _sort = null!, _filter = null!, _undo = null!;
     private TextBlock _qualifyingCount = null!;
     private BucketSelectionUndoSnapshot? _undoSnapshot;
+    private BucketSelectionItemSnapshot? _lastSingleUndo;
     private BilibiliHarvestBucket CurrentBucket => MapTabToBucket(_activeTab)!.Value;
     private BilibiliCandidatePreferences Preferences => _coordinator.ActivePreferences;
     private BilibiliCandidatePolicy CurrentPolicy => Preferences.GetPolicyForBucket(CurrentBucket);
@@ -36,109 +34,157 @@ public sealed partial class BilibiliHarvestWindow
     private void ResetCandidateState()
     {
         _qualifying.Clear();
-        _showExcluded.Clear();
         _undoSnapshot = null;
+        _lastSingleUndo = null;
+    }
+
+    private void PushSingleUndo(BucketSelectionItemSnapshot snapshot)
+    {
+        _undoSnapshot = null;
+        _lastSingleUndo = snapshot;
+        UpdateCandidateBar();
+    }
+
+    private bool ExecuteUndo()
+    {
+        if (_isClosed || _isScanning || _isExecuting) return false;
+        if (_lastSingleUndo is { } single)
+        {
+            _lastSingleUndo = null;
+            if (!_coordinator.RestoreSingleItemSnapshot(single)) return false;
+            var item = _coordinator.FindItemByKey(single.ItemKey);
+            if (item is not null)
+            {
+                foreach (var ctrl in _realizedControllers)
+                {
+                    if (!ReferenceEquals(ctrl.BoundItem, item)) continue;
+                    BindComparison(ctrl, item, CandidateBindMode.CacheOnly);
+                    UpdateSelection(ctrl, item);
+                }
+            }
+            UpdateFooterSummary();
+            UpdateCandidateBar();
+            TriggerImmediateViewportFetch();
+            PersistCheckpointNowIfIdle();
+            return true;
+        }
+        if (_undoSnapshot is { } batch)
+        {
+            _undoSnapshot = null;
+            _coordinator.RestoreBucketSelectionSnapshot(batch);
+            FinishBatch(null);
+            return true;
+        }
+        return false;
     }
 
     private static string[] SortLabels() =>
         [UiText.Get("综合推荐"), UiText.Get("订阅最高"), UiText.Get("好评优先"),
          UiText.Get("体积最小"), UiText.Get("体积最大"), UiText.Get("封面最像")];
 
-    private static string[] PreferenceLabels() =>
-        [UiText.Get("均衡"), UiText.Get("优先场景"), UiText.Get("优先视频"), UiText.Get("优先网页")];
-
     private void InitializeCandidateBar(Grid host)
     {
         EnsureCandidatePreferencesLoaded();
-        _candidateBarHost = new StackPanel
-        {
-            Spacing = 4,
-            Margin = new Thickness(0, 2, 0, 2),
-            Visibility = Visibility.Collapsed
-        };
-        var presetRow = CreateCandidatePresetBar();
-        _candidateBarHost.Children.Add(presetRow);
+        // Single 38 DIP comparison toolbar (Row 2): merged PresetBar + Sort + Filter N + qualifying count + Undo.
+        // "批量选择 ▾" lives strictly in the bottom footer next to "确认执行" (Opus #437 #4).
+        _candidateBar = Columns(8, -1, -1, -1, 0, -1);
+        _candidateBar.Height = 38;
+        _candidateBar.Visibility = Visibility.Collapsed;
+        host.Children.Add(_candidateBar);
 
-        _candidateBar = Columns(6, -1, -1, -1, 0, -1, -1, -1, -1);
-        _candidateBar.Height = 36;
-        _candidateBarHost.Children.Add(_candidateBar);
-        host.Children.Add(_candidateBarHost);
+        var presetBar = CreateCandidatePresetBar();
+        presetBar.VerticalAlignment = VerticalAlignment.Center;
+        Place(_candidateBar, presetBar, 0);
 
         Button Add(int column, string label)
         {
             var button = ActionButton(label);
-            button.Height = 30;
+            button.Height = 28;
+            button.VerticalAlignment = VerticalAlignment.Center;
             Place(_candidateBar, button, column);
             return button;
         }
 
-        Button Menu(int column, string label, Func<string[]> labels, Func<int> selected, Action<int> apply)
+        _sort = Add(1, UiText.Get("综合推荐") + " ▾");
+        var sortMenu = UiFlyouts.CreateMenu();
+        sortMenu.Opening += (_, _) =>
         {
-            var button = Add(column, label);
-            var menu = UiFlyouts.CreateMenu();
-            menu.Opening += (_, _) =>
+            sortMenu.Items.Clear();
+            int current = (int)CurrentPolicy.Sort;
+            foreach (var (index, name) in SortLabels().Index())
             {
-                menu.Items.Clear();
-                int current = selected();
-                foreach (var (index, name) in labels().Index())
-                {
-                    var option = new MenuFlyoutItem { Text = name };
-                    if (index == current) option.Icon = new SymbolIcon(Symbol.Accept);
-                    option.Click += (_, _) => apply(index);
-                    menu.Items.Add(option);
-                }
-            };
-            button.Flyout = menu;
-            ToolTipService.SetToolTip(button, label);
-            return button;
-        }
-
-        _sort = Menu(0, UiText.Get("排序"), SortLabels, () => (int)CurrentPolicy.Sort,
-            i => CommitPreferences(Preferences.WithUpdatedPolicy(CurrentBucket, CurrentPolicy with { Sort = (CandidateSortMode)i })));
-        _preference = Menu(1, UiText.Get("类型偏好"), PreferenceLabels, () => (int)CurrentPolicy.TypePreference,
-            i => CommitPreferences(Preferences.WithUpdatedPolicy(CurrentBucket, CurrentPolicy with { TypePreference = (CandidateTypePreference)i })));
-        _filter = Add(2, UiText.Get("筛选") + "  ▾");
-        _filter.Click += (_, _) => OpenFilter();
-        _qualifyingCount = Caption("", 13);
-        _qualifyingCount.Margin = new Thickness(6, 0, 0, 0);
-        Place(_candidateBar, _qualifyingCount, 3);
-        _undo = Add(4, UiText.Get("撤销"));
-        _undo.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
-        _undo.Click += (_, _) =>
-        {
-            if (_undoSnapshot is not { } snapshot) return;
-            _coordinator.RestoreBucketSelectionSnapshot(snapshot);
-            FinishBatch(null);
+                var option = new MenuFlyoutItem { Text = name };
+                if (index == current) option.Icon = new SymbolIcon(Symbol.Accept);
+                option.Click += (_, _) =>
+                    CommitPreferences(Preferences.WithUpdatedPolicy(CurrentBucket, CurrentPolicy with { Sort = (CandidateSortMode)index }));
+                sortMenu.Items.Add(option);
+            }
         };
-        Add(5, UiText.Get("全选首项")).Click += (_, _) =>
-            FinishBatch(_coordinator.BatchSelectFirstInBucket(CurrentBucket, CurrentPolicy).UndoSnapshot);
-        Add(6, UiText.Get("全不选")).Click += (_, _) =>
-            FinishBatch(_coordinator.BatchClearSubscriptionsInBucket(CurrentBucket).UndoSnapshot);
-        var more = Add(7, "");
-        more.Content = new FontIcon { Glyph = "\uE712", FontSize = 14 };
-        AutomationProperties.SetName(more, UiText.Get("更多操作"));
-        var overflow = UiFlyouts.CreateMenu();
-        var reset = new MenuFlyoutItem { Text = UiText.Get("恢复自动") };
-        reset.Click += (_, _) => FinishBatch(_coordinator.BatchResetAutoInBucket(CurrentBucket, CurrentPolicy).UndoSnapshot);
-        overflow.Items.Add(reset);
-        more.Flyout = overflow;
+        _sort.Flyout = sortMenu;
+        ToolTipService.SetToolTip(_sort, UiText.Get("排序"));
+
+        _filter = Add(2, UiText.Get("筛选"));
+        _filter.Click += (_, _) => OpenFilter();
+
+        _qualifyingCount = Caption("", 12.5);
+        _qualifyingCount.Margin = new Thickness(6, 0, 0, 0);
+        _qualifyingCount.VerticalAlignment = VerticalAlignment.Center;
+        Place(_candidateBar, _qualifyingCount, 3);
+
+        _undo = Add(4, UiText.Get("撤销"));
+        _undo.Visibility = Visibility.Collapsed;
+        _undo.Click += (_, _) => ExecuteUndo();
+    }
+
+    private static (int Count, string Summary) DescribeActiveFilters(BilibiliCandidatePolicy policy, BilibiliHarvestBucket bucket)
+    {
+        var parts = new List<string>(5);
+        int defaultMin = BilibiliCandidatePolicy.GetDefaultMinVisualPercent(bucket);
+        if (policy.MinVisualPercent != defaultMin)
+            parts.Add(UiText.Format($"封面 ≥ {policy.MinVisualPercent}%"));
+        if (policy.HasActiveTypeRestriction)
+            parts.Add(UiText.Get("限制类型"));
+        if (policy.MinResolutionHeight is { } h and > 0)
+            parts.Add(UiText.Format($"分辨率 ≥ {BilibiliCandidateRanker.FormatHeightLabel(h)}"));
+        if (policy.HasAnySizeRule)
+            parts.Add(UiText.Get("限制体积"));
+        if (policy.MinSubscribers is { } subs and > 0)
+        {
+            string subsLabel = FormatCompactCount(subs, hasCount: true);
+            parts.Add(UiText.Format($"订阅 ≥ {subsLabel}"));
+        }
+        if (policy.TypePreference != CandidateTypePreference.Balanced)
+            parts.Add(policy.TypePreference switch
+            {
+                CandidateTypePreference.Scene => UiText.Get("优先场景"),
+                CandidateTypePreference.Video => UiText.Get("优先视频"),
+                CandidateTypePreference.Web => UiText.Get("优先网页"),
+                _ => ""
+            });
+        return (parts.Count, string.Join(" · ", parts.Where(p => p.Length > 0)));
     }
 
     private void UpdateCandidateBar()
     {
         if (_candidateBar is null || _isClosed) return;
-        bool visible = TabBarBorder.Visibility == Visibility.Visible &&
-            _activeTab is BilibiliTabKey.HighConfidence or BilibiliTabKey.NeedsReview;
-        _candidateBarHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        bool visible = TabBarBorder.Visibility == Visibility.Visible
+            && _activeTab is BilibiliTabKey.HighConfidence or BilibiliTabKey.NeedsReview;
+        _candidateBar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (!visible) return;
+
         RefreshBilibiliPresetBar();
         var policy = CurrentPolicy;
-        _sort.Content = SortLabels()[(int)policy.Sort] + "  ▾";
-        _preference.Content = PreferenceLabels()[(int)policy.TypePreference] + "  ▾";
-        bool active = policy.HasAnySizeRule || policy.HasActiveTypeRestriction || policy.MinSubscribers.HasValue
-            || policy.MinResolutionHeight.HasValue || policy.MinVisualPercent != BilibiliCandidatePolicy.GetDefaultMinVisualPercent(CurrentBucket);
-        _filter.Style = (Style)Application.Current.Resources[active ? "AccentButtonStyle" : "DefaultButtonStyle"];
-        _undo.Visibility = _undoSnapshot?.Bucket == CurrentBucket ? Visibility.Visible : Visibility.Collapsed;
+        _sort.Content = SortLabels()[(int)policy.Sort] + " ▾";
+
+        var (filterCount, filterSummary) = DescribeActiveFilters(policy, CurrentBucket);
+        _filter.Content = filterCount > 0 ? UiText.Format($"筛选 {filterCount}") : UiText.Get("筛选");
+        _filter.Style = (Style)Application.Current.Resources[filterCount > 0 ? "AccentButtonStyle" : "DefaultButtonStyle"];
+        ToolTipService.SetToolTip(_filter, filterCount > 0 ? filterSummary : UiText.Get("设置封面、类型、分辨率与体积筛选条件"));
+
+        bool hasUndo = _lastSingleUndo is not null || _undoSnapshot?.Bucket == CurrentBucket;
+        _undo.Visibility = hasUndo ? Visibility.Visible : Visibility.Collapsed;
+        ToolTipService.SetToolTip(_undo, UiText.Get("撤销上一步操作 (Ctrl+Z)"));
+
         int passed = 0, total = 0;
         var bucket = CurrentBucket;
         foreach (var item in _coordinator.Items)
@@ -149,12 +195,17 @@ public sealed partial class BilibiliHarvestWindow
                 _qualifying[item.Key] = ok = _coordinator.EvaluateItem(item).Eligible.Length > 0;
             if (ok) passed++;
         }
-        _qualifyingCount.Text = UiText.Format($"{passed}/{total} 达标");
-        foreach (var button in _candidateBar.Children.OfType<Button>()) button.IsEnabled = !_isScanning && !_isExecuting;
+        _qualifyingCount.Text = UiText.Format($"{passed}/{total} 条有达标候选");
+
+        bool enabled = !_isScanning && !_isExecuting;
+        _sort.IsEnabled = enabled;
+        _filter.IsEnabled = enabled;
+        _undo.IsEnabled = enabled;
     }
 
     private void FinishBatch(BucketSelectionUndoSnapshot? snapshot)
     {
+        _lastSingleUndo = null;
         _undoSnapshot = snapshot;
         var bucket = CurrentBucket;
         foreach (var item in _coordinator.Items)
@@ -197,6 +248,8 @@ public sealed partial class BilibiliHarvestWindow
             UpdateSelection(ctrl, item);
         }
         UpdateFooterSummary();
+        // Astra 1.2: Immediately schedule viewport cover hydration after filter/sort changes without requiring scroll!
+        TriggerImmediateViewportFetch();
         PersistCheckpointNowIfIdle();
     }
 
@@ -208,9 +261,9 @@ public sealed partial class BilibiliHarvestWindow
         var bucket = CurrentBucket;
         var draft = CurrentPolicy;
         var rows = _coordinator.Items.Where(item => item.Bucket == bucket).ToArray();
-        var panel = new StackPanel { Spacing = 5, Padding = new Thickness(0, 0, 12, 0) };
+        var panel = new StackPanel { Spacing = 6, Padding = new Thickness(0, 0, 12, 0) };
         var flyout = new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
-        var layout = new Grid { Width = 356, MaxHeight = Math.Clamp(Root.ActualHeight - 222, 280, 790), RowSpacing = 8 };
+        var layout = new Grid { Width = 356, MaxHeight = Math.Clamp(Root.ActualHeight - 180, 280, 740), RowSpacing = 8 };
         layout.RowDefinitions.Add(new RowDefinition());
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.Children.Add(new ScrollViewer { Content = panel, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
@@ -224,17 +277,14 @@ public sealed partial class BilibiliHarvestWindow
         }
 
         var heading = Line(0, -1);
-        var title = CreateSpecText(16, FontWeights.SemiBold);
+        var title = CreateSpecText(15, FontWeights.SemiBold);
         title.Text = bucket == BilibiliHarvestBucket.NeedsReview ? UiText.Get("待确认") : UiText.Get("已匹配");
         Place(heading, title, 0);
-        var presetLabel = Caption("", 13);
+        var presetLabel = Caption("", 12.5);
         Place(heading, presetLabel, 1);
         var linked = new CheckBox { Content = UiText.Get("已匹配与待确认共用规则"), IsChecked = Preferences.LinkTabs };
         panel.Children.Add(linked);
-        var presets = Line(0, 0);
-        presets.RowSpacing = 4;
-        presets.RowDefinitions.Add(new RowDefinition());
-        presets.RowDefinitions.Add(new RowDefinition());
+
         string[] names = [UiText.Get("均衡默认"), UiText.Get("优先高质量场景"), UiText.Get("高画质 4K 视频"), UiText.Get("轻量省盘"), UiText.Get("自定义")];
         var visual = Line(0, -1);
         Place(visual, Caption(UiText.Get("最低封面相似度"), 13), 0);
@@ -243,6 +293,7 @@ public sealed partial class BilibiliHarvestWindow
         var threshold = new Slider { Minimum = 0, Maximum = 95, StepFrequency = 1, Height = 32 };
         panel.Children.Add(threshold);
         panel.Children.Add(Caption(UiText.Get("明确给出的工坊 ID 不受封面门槛限制。")));
+
         var subs = Line(0, -1, -1);
         Place(subs, Caption(UiText.Get("最低订阅数"), 13), 0);
         ulong[] choices = [0, 100, 500, 1000, 5000];
@@ -278,17 +329,14 @@ public sealed partial class BilibiliHarvestWindow
         }
         var resolution = new CheckBox { Content = UiText.Get("仅限 4K 及以上") };
         panel.Children.Add(resolution);
-        var cap = Line(0, -1);
-        Place(cap, Caption(UiText.Get("每条视频显示上限"), 13), 0);
-        var limit = new ComboBox { Width = 90, ItemsSource = BilibiliCandidatePreferences.AllowedDisplayLimits, SelectedItem = Preferences.DisplayLimit };
-        Place(cap, limit, 1);
+        // DisplayLimit removed per Astra 3.7: full candidate pool is always browseable!
         var cleanup = new ToggleSwitch { OnContent = UiText.Get("订阅联动移出"), OffContent = UiText.Get("订阅联动移出"), IsOn = Preferences.AutoCleanupOnSelect };
         panel.Children.Add(cleanup);
-        var explanation = Caption(UiText.Get("选定订阅自动勾移出，手动改过移出则不干预。"));
-        panel.Children.Add(explanation);
+        panel.Children.Add(Caption(UiText.Get("选定订阅自动勾移出，手动改过移出则不干预。")));
+
         var footer = Columns(6, 0, -1, -1);
         Place(layout, footer, 0, 1);
-        var preview = CreateSpecText(13, FontWeights.SemiBold);
+        var preview = CreateSpecText(12.5, FontWeights.SemiBold);
         var reset = ActionButton(UiText.Get("恢复默认"));
         var apply = ActionButton(UiText.Get("应用"));
         apply.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
@@ -305,7 +353,7 @@ public sealed partial class BilibiliHarvestWindow
         {
             if (_isClosed) { timer.Stop(); return; }
             int count = rows.Count(item => _coordinator.EvaluateItem(item, draft).Eligible.Length > 0);
-            preview.Text = UiText.Format($"{count}/{rows.Length} 达标");
+            preview.Text = UiText.Format($"{count}/{rows.Length} 条有达标候选");
         };
         flyout.Closed += (_, _) => timer.Stop();
 
@@ -353,13 +401,6 @@ public sealed partial class BilibiliHarvestWindow
             Read();
         }
 
-        for (int i = 0; i < 4; i++)
-        {
-            var preset = (CandidatePolicyPreset)i;
-            var button = ActionButton(names[i]);
-            button.Click += (_, _) => Load(draft.ApplyPreset(preset, bucket));
-            Place(presets, button, i % 2, i / 2);
-        }
         Load(draft);
         threshold.ValueChanged += (_, _) => Read();
         minimum.SelectionChanged += (_, _) => Read();
@@ -371,7 +412,6 @@ public sealed partial class BilibiliHarvestWindow
         {
             linked.IsChecked = false;
             cleanup.IsOn = true;
-            limit.SelectedItem = BilibiliCandidatePreferences.DefaultDisplayLimit;
             Load(BilibiliCandidatePolicy.CreateDefault(bucket));
         };
         apply.Click += (_, _) =>
@@ -380,8 +420,7 @@ public sealed partial class BilibiliHarvestWindow
             var next = Preferences with
             {
                 LinkTabs = linked.IsChecked == true,
-                AutoCleanupOnSelect = cleanup.IsOn,
-                DisplayLimit = limit.SelectedItem is int n ? n : Preferences.DisplayLimit
+                AutoCleanupOnSelect = cleanup.IsOn
             };
             flyout.Hide();
             CommitPreferences(next.WithUpdatedPolicy(bucket, draft));

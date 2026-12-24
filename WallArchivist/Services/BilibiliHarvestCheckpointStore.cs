@@ -28,11 +28,18 @@ internal sealed record BilibiliCheckpointSaveResult(
     long PayloadBytes,
     string? FailureReason = null);
 
+internal enum LegacyCandidateHintKind
+{
+    None,
+    ConfirmedLegacyThree,
+    SuspectedLegacyThree
+}
+
 /// <summary>
-/// Serialized snapshot of an analyzed Bilibili harvest item (Checkpoint V2).
+/// Serialized snapshot of an analyzed Bilibili harvest item (Checkpoint V3).
 /// Stores metadata, scores, raw candidate pool (up to 10 normal; uncapped for multi-ID compilations),
-/// per-candidate MatchOrigin, user selection/cleanup intents, and active preview Workshop ID —
-/// NEVER raw cover bytes, decoded images, derived sort arrays, or login cookies.
+/// per-candidate MatchOrigin, manual soft-override reasons, user selection/cleanup intents, and active
+/// preview Workshop ID — NEVER raw cover bytes, decoded images, derived sort arrays, or login cookies.
 /// </summary>
 internal sealed record BilibiliCheckpointItem(
     string Key,
@@ -63,7 +70,8 @@ internal sealed record BilibiliCheckpointItem(
     CleanupIntent CleanupIntent = CleanupIntent.None,
     bool CleanupUserTouched = false,
     bool IsManualPickFilteredOut = false,
-    Dictionary<ulong, CandidateMatchOrigin>? CandidateMatchOrigins = null);
+    Dictionary<ulong, CandidateMatchOrigin>? CandidateMatchOrigins = null,
+    Dictionary<ulong, CandidateExclusionReasonKind[]>? ManualSoftOverrides = null);
 
 internal sealed record BilibiliHarvestCheckpoint(
     int Version,
@@ -78,20 +86,27 @@ internal sealed record BilibiliHarvestCheckpoint(
     BilibiliTabKey ActiveTab,
     BilibiliVideoItem[] PendingVideoQueue,
     BilibiliCheckpointItem[] AnalyzedItems,
-    BilibiliCandidatePreferences? PreferencesSnapshot = null);
+    BilibiliCandidatePreferences? PreferencesSnapshot = null,
+    int? CandidatePoolLimitAtScan = null,
+    int? CandidateDiscoveryVersion = null,
+    int? VisualScorerVersion = null,
+    string? LegacyMigrationSource = null,
+    DateTimeOffset? LastSuccessfulScanUtc = null);
 
 /// <summary>
 /// Atomic local checkpoint store (bilibili-harvest-checkpoint.json) enabling zero-loss reopen and
-/// mid-scan resume for Bilibili Harvest. Supports seamless V1 -> V2 migration, candidate bloat trimming,
-/// and explicit oversize/write-failure reporting while preserving the last valid file on disk.
-/// Strictly scoped to non-secret AccountMid (0 for AI JSON mode) and guaranteed to NEVER persist
-/// cookies, session credentials, or raw cover image bytes.
+/// mid-scan resume for Bilibili Harvest. Supports seamless V1/V2 -> V3 migration, legacy 3-candidate
+/// detection, candidate bloat trimming, and explicit oversize/write-failure reporting while preserving
+/// the last valid file on disk. Strictly scoped to non-secret AccountMid (0 for AI JSON mode) and
+/// guaranteed to NEVER persist cookies, session credentials, or raw cover image bytes.
 /// </summary>
 internal sealed class BilibiliHarvestCheckpointStore
 {
     public const string FileName = "bilibili-harvest-checkpoint.json";
     public const int MinSupportedVersion = 1;
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
+    public const int CurrentDiscoveryVersion = 2;
+    public const int CurrentVisualScorerVersion = 1;
     public const long MaxFileBytes = 12L * 1024 * 1024;
 
     private static readonly Regex ResolutionTagKeepPattern = new(
@@ -206,9 +221,12 @@ internal sealed class BilibiliHarvestCheckpointStore
                     PreferencesSnapshot = cp.PreferencesSnapshot?.Normalize()
                 };
 
-                return hydrated.Version == 1
-                    ? MigrateV1ToV2(hydrated)
-                    : hydrated;
+                return hydrated.Version switch
+                {
+                    1 => MigrateV2ToV3(MigrateV1ToV2(hydrated), legacySource: "V1"),
+                    2 => MigrateV2ToV3(hydrated, legacySource: hydrated.LegacyMigrationSource ?? "V2"),
+                    _ => hydrated
+                };
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
             {
@@ -307,9 +325,65 @@ internal sealed class BilibiliHarvestCheckpointStore
 
         return v1 with
         {
-            Version = CurrentVersion,
-            AnalyzedItems = migratedItems
+            Version = 2,
+            AnalyzedItems = migratedItems,
+            LegacyMigrationSource = "V1"
         };
+    }
+
+    internal static BilibiliHarvestCheckpoint MigrateV2ToV3(BilibiliHarvestCheckpoint v2, string legacySource)
+    {
+        ArgumentNullException.ThrowIfNull(v2);
+        return v2 with
+        {
+            Version = CurrentVersion,
+            LegacyMigrationSource = v2.LegacyMigrationSource ?? legacySource,
+            LastSuccessfulScanUtc = v2.LastSuccessfulScanUtc ?? (v2.IsComplete ? v2.UpdatedUtc : null)
+        };
+    }
+
+    /// <summary>
+    /// Detects legacy 3-candidate snapshots without falsely flagging a fresh V3 scan that
+    /// legitimately happened to return 3 matches for a query (Astra Section 4.11).
+    /// </summary>
+    internal static LegacyCandidateHintKind DetectLegacyThreeCandidateState(BilibiliHarvestCheckpoint? cp)
+    {
+        if (cp is null || cp.AnalyzedItems.Length == 0)
+            return LegacyCandidateHintKind.None;
+
+        if (cp.CandidatePoolLimitAtScan is <= 3)
+            return LegacyCandidateHintKind.ConfirmedLegacyThree;
+
+        if (cp.CandidatePoolLimitAtScan is >= BilibiliHarvestCoordinator.MaxRetainedCandidatesPerVideo)
+            return LegacyCandidateHintKind.None;
+
+        int nonCompilationMulti = 0;
+        int exactlyThree = 0;
+        for (int i = 0; i < cp.AnalyzedItems.Length; i++)
+        {
+            var it = cp.AnalyzedItems[i];
+            if (it.Bucket is BilibiliHarvestBucket.SuspectedCompilation or BilibiliHarvestBucket.IgnoredNonWallpaper)
+                continue;
+            if ((it.DirectIds?.ExplicitIds.Length ?? 0) >= 2 || (it.ParsedCompilationItems?.Length ?? 0) > 0)
+                continue;
+            int count = it.Candidates?.Length ?? 0;
+            if (count >= 2)
+            {
+                nonCompilationMulti++;
+                if (count == 3) exactlyThree++;
+            }
+        }
+
+        if (nonCompilationMulti == 0)
+            return LegacyCandidateHintKind.None;
+
+        if (exactlyThree == nonCompilationMulti && nonCompilationMulti >= 2)
+        {
+            return string.Equals(cp.LegacyMigrationSource, "V1", StringComparison.OrdinalIgnoreCase)
+                ? LegacyCandidateHintKind.ConfirmedLegacyThree
+                : LegacyCandidateHintKind.SuspectedLegacyThree;
+        }
+        return LegacyCandidateHintKind.None;
     }
 
     public static BilibiliCheckpointItem ToSnapshot(BilibiliHarvestItem item, int activeCandidateIndex = 0)
@@ -381,7 +455,10 @@ internal sealed class BilibiliHarvestCheckpointStore
             CleanupIntent: item.CleanupIntent,
             CleanupUserTouched: item.CleanupUserTouched,
             IsManualPickFilteredOut: item.IsManualPickFilteredOut,
-            CandidateMatchOrigins: origins);
+            CandidateMatchOrigins: origins,
+            ManualSoftOverrides: item.ManualSoftOverrides is { Count: > 0 }
+                ? new Dictionary<ulong, CandidateExclusionReasonKind[]>(item.ManualSoftOverrides)
+                : null);
     }
 
     public static BilibiliHarvestItem FromSnapshot(BilibiliCheckpointItem snap)
@@ -434,7 +511,10 @@ internal sealed class BilibiliHarvestCheckpointStore
             CleanupIntent = snap.CleanupIntent,
             CleanupUserTouched = snap.CleanupUserTouched,
             IsManualPickFilteredOut = snap.IsManualPickFilteredOut,
-            CandidateMatchOrigins = origins
+            CandidateMatchOrigins = origins,
+            ManualSoftOverrides = snap.ManualSoftOverrides is { Count: > 0 }
+                ? new Dictionary<ulong, CandidateExclusionReasonKind[]>(snap.ManualSoftOverrides)
+                : []
         };
 
         if (snap.SelectedWorkshopIds is { Length: > 0 })
@@ -491,7 +571,12 @@ internal sealed class BilibiliHarvestCheckpointStore
             FilterState = checkpoint.FilterState ?? new BilibiliCheckpointFilterState(null, null, 0, true),
             PendingVideoQueue = checkpoint.PendingVideoQueue ?? [],
             AnalyzedItems = compactedItems,
-            PreferencesSnapshot = checkpoint.PreferencesSnapshot?.Normalize()
+            PreferencesSnapshot = checkpoint.PreferencesSnapshot?.Normalize(),
+            CandidatePoolLimitAtScan = checkpoint.CandidatePoolLimitAtScan,
+            CandidateDiscoveryVersion = checkpoint.CandidateDiscoveryVersion,
+            VisualScorerVersion = checkpoint.VisualScorerVersion,
+            LegacyMigrationSource = checkpoint.LegacyMigrationSource,
+            LastSuccessfulScanUtc = checkpoint.LastSuccessfulScanUtc ?? (checkpoint.IsComplete ? checkpoint.UpdatedUtc : null)
         };
     }
 

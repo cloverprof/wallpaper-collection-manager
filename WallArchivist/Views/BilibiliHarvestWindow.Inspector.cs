@@ -10,11 +10,11 @@ public sealed partial class BilibiliHarvestWindow
     private async Task InspectRowAsync(RowController ctrl, int position = -1)
     {
         if (ctrl.BoundItem is not { } item || _isDialogOpen || _isClosed) return;
-        int index = position >= 0 ? ctrl.Cells[position].Index : GetActiveCandidateIndex(item);
+        int index = position >= 0 && position < ctrl.Cells.Count ? ctrl.Cells[position].PoolIndex : GetActiveCandidateIndex(item);
         try
         {
-            var order = ctrl.Page?.Order ?? Enumerable.Range(0, item.Candidates.Count).ToArray();
-            await ShowComparisonInspectorAsync(item, order, index, ctrl.Page?.Excluded == true);
+            var plan = ctrl.Page?.Plan ?? BuildPlanForItem(item);
+            await ShowComparisonInspectorAsync(item, plan, index);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -22,13 +22,12 @@ public sealed partial class BilibiliHarvestWindow
         }
     }
 
-    private async Task ShowComparisonInspectorAsync(BilibiliHarvestItem item, int[] order, int indexInPool, bool excluded)
+    private async Task ShowComparisonInspectorAsync(BilibiliHarvestItem item, BilibiliComparisonPlan plan, int indexInPool)
     {
         var pool = item.Candidates;
-        if (order.Any(i => i >= pool.Count)) return;
-        var candidates = order.Select(i => pool[i]).ToArray();
-        int count = candidates.Length;
-        int active = count == 0 ? -1 : Math.Max(0, Array.IndexOf(order, indexInPool));
+        var items = plan.Items;
+        int count = items.Length;
+        int active = count == 0 ? -1 : Math.Max(0, plan.FindDisplayRankByPoolIndex(indexInPool));
         int pinned = -1;
         double width = Math.Clamp(Root.ActualWidth - 128, 520, 1450);
         double height = Math.Min(width * 0.285, Math.Max(170, Root.ActualHeight - 390));
@@ -44,8 +43,11 @@ public sealed partial class BilibiliHarvestWindow
         body.Children.Add(panes);
         var dialog = new ContentDialog
         {
-            Title = UiText.Get("封面放大对比"), Content = body, MaxWidth = width + 72,
-            RequestedTheme = Root.ActualTheme, CloseButtonText = UiText.Get("关闭")
+            Title = UiText.Get("封面放大对比"),
+            Content = body,
+            MaxWidth = width + 72,
+            RequestedTheme = Root.ActualTheme,
+            CloseButtonText = UiText.Get("关闭")
         };
         dialog.Resources["ContentDialogMaxWidth"] = width + 72;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
@@ -59,9 +61,15 @@ public sealed partial class BilibiliHarvestWindow
             slots.Add(slot);
             var zoom = new ScrollViewer
             {
-                Height = height, Content = frame, ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 4,
-                HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Enabled,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden
+                Height = height,
+                Content = frame,
+                ZoomMode = ZoomMode.Enabled,
+                MinZoomFactor = 1,
+                MaxZoomFactor = 4,
+                HorizontalScrollMode = ScrollMode.Enabled,
+                VerticalScrollMode = ScrollMode.Enabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Hidden
             };
             zoom.SizeChanged += (_, e) => frame.Width = e.NewSize.Width;
             frame.DoubleTapped += (_, e) =>
@@ -88,8 +96,9 @@ public sealed partial class BilibiliHarvestWindow
         source.Title.Text = item.Video.Title;
         source.Detail.Text = item.Video.OwnerName;
         ToolTipService.SetToolTip(source.Title, source.Title.Text);
-        _coordinator.TryGetCachedCoverBytes(item.Video.CoverUrl, out var thumb);
-        AttachImageToSlot(source.Image, item.Key, thumb, item.Video.CoverUrl, true, 1280, lifetime.Token);
+        _coordinator.TryGetDisplayCoverBytes(item.Video.CoverUrl, 1280, out var thumb);
+        AttachImageToSlot(source.Image, item.Key, thumb, item.Video.CoverUrl, true,
+            new DecodeTarget(1280, 1280, PreviewPurpose.InspectorTwoPane), lifetime.Token);
 
         void ShowCandidate((StackPanel Panel, ImageSlot Image, TextBlock Title, TextBlock Detail) pane, int index)
         {
@@ -99,10 +108,12 @@ public sealed partial class BilibiliHarvestWindow
                 pane.Image.CancelAndClear();
                 return;
             }
-            var candidate = candidates[index];
+            var pres = items[index];
+            var candidate = pres.Candidate;
             var ws = candidate.Item;
+            string tag = pres.IsEligible ? "" : " · " + pres.PrimaryExclusionText;
             pane.Title.Text = $"{index + 1}   {ws.Title}";
-            pane.Detail.Text = $"{Specs(ws)}   ·   {BilibiliCompareViewModel.FormatFileSize(ws.FileSizeBytes)}   ·   {MatchLabel(candidate)}";
+            pane.Detail.Text = $"{Specs(ws)}   ·   {BilibiliCompareViewModel.FormatFileSize(ws.FileSizeBytes)}   ·   {MatchLabel(candidate)}{tag}";
             ToolTipService.SetToolTip(pane.Title, pane.Title.Text);
             string updated = ws.UpdatedUnix > 0
                 ? DateTimeOffset.FromUnixTimeSeconds(ws.UpdatedUnix).ToLocalTime().ToString("yyyy-MM-dd") : "—";
@@ -110,7 +121,8 @@ public sealed partial class BilibiliHarvestWindow
             string traits = string.Join(" · ", TraitLabels(ws));
             ToolTipService.SetToolTip(pane.Detail, $"{pane.Detail.Text}\n{votes}   ·   {updated}\n{traits}".TrimEnd());
             _coordinator.TryGetCachedPreviewBytes(ws.Id, out var bytes);
-            AttachImageToSlot(pane.Image, $"hd:{ws.Id}", bytes, ws.PreviewUrl, false, pinned < 0 ? 1280 : 960, lifetime.Token);
+            var target = BilibiliComparisonLayout.ResolveInspectorDecodeTarget(isThreePane: pinned >= 0);
+            AttachImageToSlot(pane.Image, $"hd:{ws.Id}", bytes, ws.PreviewUrl, false, target, lifetime.Token);
         }
 
         int firstButton = -1;
@@ -124,6 +136,7 @@ public sealed partial class BilibiliHarvestWindow
             ShowCandidate(current, active);
             pin.Content = pinned < 0 ? UiText.Get("固定对照") : UiText.Get("取消固定");
             if (active < 0) return;
+
             int start = Math.Clamp(active - 4, 0, Math.Max(0, count - 10));
             if (firstButton != start)
             {
@@ -134,7 +147,7 @@ public sealed partial class BilibiliHarvestWindow
                     int index = i;
                     var button = ActionButton((i + 1).ToString());
                     button.MinWidth = 36;
-                    ToolTipService.SetToolTip(button, candidates[i].Item.Title);
+                    ToolTipService.SetToolTip(button, items[i].Candidate.Item.Title);
                     button.Click += (_, _) => Switch(index);
                     buttons.Children.Add(button);
                 }
@@ -144,10 +157,13 @@ public sealed partial class BilibiliHarvestWindow
                 ((Button)buttons.Children[i]).Style = (Style)Application.Current.Resources[
                     i + start == active ? "AccentButtonStyle" : "DefaultButtonStyle"];
             }
-            var ws = candidates[active].Item;
-            dialog.PrimaryButtonText = UiText.Get("选择并关闭");
-            dialog.IsPrimaryButtonEnabled = !excluded && Availability(item, ws) == CandidateAvailability.Available
-                && (!IsRanked(item) || _coordinator.EvaluateItem(item).Eligible.Any(c => c.Item.Id == ws.Id))
+
+            var pres = items[active];
+            var decision = pres.Decision;
+            dialog.PrimaryButtonText = decision.CanOverrideSoft
+                ? UiText.Get("仍选此项并关闭")
+                : UiText.Get("选择并关闭");
+            dialog.IsPrimaryButtonEnabled = !decision.IsHardBlocked
                 && BilibiliCompareViewModel.ResolveCardTemplate(item) is BilibiliCardTemplateKind.Comparison or BilibiliCardTemplateKind.Compilation;
         }
 
@@ -173,15 +189,41 @@ public sealed partial class BilibiliHarvestWindow
             else return;
             e.Handled = true;
         };
+
         try
         {
             Switch(active);
             if (await TryShowDialogAsync(dialog) == ContentDialogResult.Primary && active >= 0
-                && !excluded && ReferenceEquals(item.Candidates, pool) && !item.SelectedWorkshopIds.Contains(candidates[active].Item.Id))
+                && ReferenceEquals(item.Candidates, pool))
             {
-                ToggleSelection(item, order[active]);
-                foreach (var row in _realizedControllers)
-                    if (row.BoundItem == item && row.Page is not null) MovePageFocus(row, active);
+                var chosen = items[active];
+                if (!chosen.Decision.IsHardBlocked && !item.SelectedWorkshopIds.Contains(chosen.WorkshopId))
+                {
+                    if (chosen.Decision.CanOverrideSoft)
+                    {
+                        if (_coordinator.TrySelectCandidateWithSoftOverride(item, chosen.WorkshopId, chosen.Decision.SoftReasons, out var undoItem)
+                            && undoItem is not null)
+                        {
+                            PushSingleUndo(undoItem);
+                        }
+                    }
+                    else
+                    {
+                        PushSingleUndo(BilibiliHarvestCoordinator.CaptureSingleItemSnapshot(item));
+                        _coordinator.TryToggleCandidate(item, chosen.WorkshopId);
+                    }
+                    RememberActiveCandidate(item, chosen.PoolIndex);
+                    foreach (var row in _realizedControllers)
+                    {
+                        if (ReferenceEquals(row.BoundItem, item))
+                        {
+                            if (row.Page is not null) MovePageFocus(row, active, focus: false);
+                            UpdateSelection(row, item);
+                        }
+                    }
+                    UpdateFooterSummary();
+                    PersistCheckpointNowIfIdle();
+                }
             }
         }
         finally

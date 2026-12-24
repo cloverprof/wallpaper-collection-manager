@@ -53,6 +53,7 @@ internal sealed class BilibiliHarvestItem
     public bool CleanupUserTouched { get; set; }
     public bool IsManualPickFilteredOut { get; set; }
     public Dictionary<ulong, CandidateMatchOrigin> CandidateMatchOrigins { get; set; } = [];
+    public Dictionary<ulong, CandidateExclusionReasonKind[]> ManualSoftOverrides { get; set; } = [];
 
     public CandidateMatchOrigin GetCandidateMatchOrigin(RankedCandidateResult candidate)
     {
@@ -127,7 +128,8 @@ internal sealed record BucketSelectionItemSnapshot(
     ulong? ActiveWorkshopId,
     CleanupIntent CleanupIntent,
     bool CleanupUserTouched,
-    bool IsManualPickFilteredOut);
+    bool IsManualPickFilteredOut,
+    Dictionary<ulong, CandidateExclusionReasonKind[]>? ManualSoftOverrides = null);
 
 internal sealed record BucketSelectionUndoSnapshot(
     BilibiliHarvestBucket Bucket,
@@ -556,6 +558,26 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         return _imageByteCache.TryGet($"bili:{coverUrl}", out bytes);
     }
 
+    public bool TryGetDisplayCoverBytes(string? coverUrl, int targetWidth, out byte[]? bytes)
+    {
+        if (string.IsNullOrWhiteSpace(coverUrl))
+        {
+            bytes = null;
+            return false;
+        }
+        if (targetWidth > 320 && _imageByteCache.TryGet($"bili-d{targetWidth}:{coverUrl}", out bytes))
+            return true;
+        return _imageByteCache.TryGet($"bili:{coverUrl}", out bytes);
+    }
+
+    public void CacheDisplayCoverBytes(string? coverUrl, int targetWidth, byte[]? bytes)
+    {
+        if (string.IsNullOrWhiteSpace(coverUrl) || bytes is not { Length: > 0 })
+            return;
+        string prefix = targetWidth > 320 ? $"bili-d{targetWidth}:" : "bili:";
+        _imageByteCache.Set(prefix + coverUrl, bytes);
+    }
+
     public void CacheCoverBytes(string? coverUrl, byte[]? bytes)
     {
         if (!string.IsNullOrWhiteSpace(coverUrl) && bytes is { Length: > 0 })
@@ -727,8 +749,115 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         item.ManualWorkshopId = workshopId.Value;
         item.ActiveWorkshopId = workshopId.Value;
         item.IsManualPickFilteredOut = false;
+        item.ManualSoftOverrides.Remove(workshopId.Value);
         SyncCleanupAfterSelectionChange(item, autoCleanupOnSelect ?? _activePreferences.AutoCleanupOnSelect);
         return true;
+    }
+
+    /// <summary>
+    /// Direct soft-limit override ("仍选此项") with zero modal confirmation popup (Opus #437 #5).
+    /// Records the exact soft exclusion reasons overridden, never alters global filters/presets,
+    /// NEVER auto-adds Bilibili cleanup intent (Astra 3.3), and strictly refuses hard-blocked candidates.
+    /// </summary>
+    public bool TrySelectCandidateWithSoftOverride(
+        BilibiliHarvestItem item,
+        ulong workshopId,
+        IReadOnlyCollection<CandidateExclusionReasonKind> softReasons,
+        out BucketSelectionItemSnapshot? undoSnapshot)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        undoSnapshot = null;
+
+        if (workshopId == 0
+            || item.Bucket is BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
+        {
+            return false;
+        }
+
+        var cand = item.Candidates.FirstOrDefault(c => c.Item.Id == workshopId);
+        if (cand is null || !CanSelectCandidate(item, workshopId) || cand.HasTitleConflict)
+            return false;
+
+        if (softReasons is not null)
+        {
+            foreach (var r in softReasons)
+            {
+                if (BilibiliCandidateDecision.IsHardExclusion(r))
+                    return false;
+            }
+        }
+
+        var eval = EvaluateItem(item);
+        var excluded = eval.Excluded.FirstOrDefault(e => e.Candidate.Item.Id == workshopId);
+        var reasonsToRecord = excluded is not null
+            ? excluded.AllReasons
+            : (softReasons?.ToArray() ?? []);
+        if (reasonsToRecord.Any(BilibiliCandidateDecision.IsHardExclusion))
+            return false;
+
+        undoSnapshot = CaptureSingleItemSnapshot(item);
+        NormalizeLegacyCleanupIntent(item);
+
+        item.SelectedWorkshopIds.Clear();
+        item.SelectedWorkshopIds.Add(workshopId);
+        item.ShouldSubscribe = true;
+        item.SubscribedInSession = false;
+        item.SelectionIntent = CandidateSelectionIntent.ManualPick;
+        item.ManualWorkshopId = workshopId;
+        item.ActiveWorkshopId = workshopId;
+        item.IsManualPickFilteredOut = false;
+        if (reasonsToRecord.Length > 0)
+            item.ManualSoftOverrides[workshopId] = reasonsToRecord.Distinct().ToArray();
+        else
+            item.ManualSoftOverrides.Remove(workshopId);
+
+        // Soft override must NOT automatically schedule source video cleanup.
+        SyncCleanupAfterSelectionChange(item, autoCleanupOnSelect: false);
+        return true;
+    }
+
+    internal static BucketSelectionItemSnapshot CaptureSingleItemSnapshot(BilibiliHarvestItem item) =>
+        new(
+            ItemKey: item.Key,
+            SelectedWorkshopIds: item.SelectedWorkshopIds.ToArray(),
+            ShouldSubscribe: item.ShouldSubscribe,
+            ShouldCleanup: item.ShouldCleanup,
+            SelectionIntent: item.SelectionIntent,
+            ManualWorkshopId: item.ManualWorkshopId,
+            ActiveWorkshopId: item.ActiveWorkshopId,
+            CleanupIntent: item.CleanupIntent,
+            CleanupUserTouched: item.CleanupUserTouched,
+            IsManualPickFilteredOut: item.IsManualPickFilteredOut,
+            ManualSoftOverrides: item.ManualSoftOverrides.Count > 0
+                ? new Dictionary<ulong, CandidateExclusionReasonKind[]>(item.ManualSoftOverrides)
+                : null);
+
+    public bool RestoreSingleItemSnapshot(BucketSelectionItemSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        BilibiliHarvestItem? item = FindItemByKey(snapshot.ItemKey);
+        if (item is null)
+            return false;
+        ApplyItemSnapshot(item, snapshot);
+        return true;
+    }
+
+    private static void ApplyItemSnapshot(BilibiliHarvestItem item, BucketSelectionItemSnapshot entry)
+    {
+        item.SelectedWorkshopIds.Clear();
+        foreach (ulong id in entry.SelectedWorkshopIds)
+            item.SelectedWorkshopIds.Add(id);
+        item.ShouldSubscribe = entry.ShouldSubscribe;
+        item.ShouldCleanup = entry.ShouldCleanup;
+        item.SelectionIntent = entry.SelectionIntent;
+        item.ManualWorkshopId = entry.ManualWorkshopId;
+        item.ActiveWorkshopId = entry.ActiveWorkshopId;
+        item.CleanupIntent = entry.CleanupIntent;
+        item.CleanupUserTouched = entry.CleanupUserTouched;
+        item.IsManualPickFilteredOut = entry.IsManualPickFilteredOut;
+        item.ManualSoftOverrides = entry.ManualSoftOverrides is { Count: > 0 }
+            ? new Dictionary<ulong, CandidateExclusionReasonKind[]>(entry.ManualSoftOverrides)
+            : [];
     }
 
     public void SelectCandidate(BilibiliHarvestItem item, ulong? workshopId) =>
@@ -743,10 +872,10 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
     {
         if (id == 0 || item.AlreadyOwnedWorkshopIds.Contains(id))
             return false;
-        var cand = item.Candidates.FirstOrDefault(c => c.Item.Id == id)?.Item;
+        var cand = item.Candidates.FirstOrDefault(c => c.Item.Id == id);
         if (cand is null)
             return false;
-        if (IsOwned(cand) || !_activeFilter.Allows(cand))
+        if (IsOwned(cand.Item) || !_activeFilter.Allows(cand.Item) || cand.HasTitleConflict)
             return false;
         return true;
     }
@@ -864,14 +993,21 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
     }
 
     /// <summary>
-    /// Selects the #1 ranked eligible candidate across ALL items in <paramref name="bucket"/>
-    /// (including unrealized rows), overriding prior ManualPick and ManualNone locks, and returns
-    /// an undo snapshot for 1-click revert.
+    /// Selects the #1 ranked eligible candidate across items in <paramref name="bucket"/>.
+    /// Existing 3-arg overload preserves <c>includeManualRows: true</c> for backward contract;
+    /// UI defaults to <c>includeManualRows: false</c> so batch operations protect user's manual picks.
     /// </summary>
     public BucketBatchActionResult BatchSelectFirstInBucket(
         BilibiliHarvestBucket bucket,
         BilibiliCandidatePolicy policy,
-        bool? autoCleanupOnSelect = null)
+        bool? autoCleanupOnSelect = null) =>
+        BatchSelectFirstInBucket(bucket, policy, autoCleanupOnSelect, includeManualRows: true);
+
+    public BucketBatchActionResult BatchSelectFirstInBucket(
+        BilibiliHarvestBucket bucket,
+        BilibiliCandidatePolicy policy,
+        bool? autoCleanupOnSelect,
+        bool includeManualRows)
     {
         ArgumentNullException.ThrowIfNull(policy);
         var normPolicy = policy.Normalize(BilibiliCandidatePolicy.GetDefaultMinVisualPercent(bucket));
@@ -887,12 +1023,27 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
 
         foreach (var item in bucketItems)
         {
+            if (!includeManualRows && item.SelectionIntent != CandidateSelectionIntent.Auto)
+            {
+                var curEval = EvaluateItem(item, normPolicy);
+                if (curEval.Eligible.Length > 0) eligibleItems++;
+                else ineligibleItems++;
+                if (item.ShouldSubscribe && item.SelectedWorkshopIds.Count > 0)
+                {
+                    selectedVideos++;
+                    foreach (ulong id in item.SelectedWorkshopIds)
+                        uniqueIds.Add(id);
+                }
+                continue;
+            }
+
             NormalizeLegacyCleanupIntent(item);
             var eval = EvaluateItem(item, normPolicy);
 
             item.SelectionIntent = CandidateSelectionIntent.Auto;
             item.ManualWorkshopId = null;
             item.IsManualPickFilteredOut = false;
+            item.ManualSoftOverrides.Clear();
             item.SelectedWorkshopIds.Clear();
 
             if (eval.Eligible.Length > 0)
@@ -1052,6 +1203,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         item.SelectionIntent = CandidateSelectionIntent.Auto;
         item.ManualWorkshopId = null;
         item.IsManualPickFilteredOut = false;
+        item.ManualSoftOverrides.Clear();
         item.CleanupUserTouched = false;
 
         ApplyPolicyToSingleItem(item, policy, effectiveAutoCleanup, out _);
@@ -1073,17 +1225,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         {
             if (!byKey.TryGetValue(entry.ItemKey, out var item))
                 continue;
-            item.SelectedWorkshopIds.Clear();
-            foreach (ulong id in entry.SelectedWorkshopIds)
-                item.SelectedWorkshopIds.Add(id);
-            item.ShouldSubscribe = entry.ShouldSubscribe;
-            item.ShouldCleanup = entry.ShouldCleanup;
-            item.SelectionIntent = entry.SelectionIntent;
-            item.ManualWorkshopId = entry.ManualWorkshopId;
-            item.ActiveWorkshopId = entry.ActiveWorkshopId;
-            item.CleanupIntent = entry.CleanupIntent;
-            item.CleanupUserTouched = entry.CleanupUserTouched;
-            item.IsManualPickFilteredOut = entry.IsManualPickFilteredOut;
+            ApplyItemSnapshot(item, entry);
             restored++;
         }
         return restored;
@@ -1101,20 +1243,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
     {
         var entries = new BucketSelectionItemSnapshot[items.Length];
         for (int i = 0; i < items.Length; i++)
-        {
-            var it = items[i];
-            entries[i] = new BucketSelectionItemSnapshot(
-                ItemKey: it.Key,
-                SelectedWorkshopIds: it.SelectedWorkshopIds.ToArray(),
-                ShouldSubscribe: it.ShouldSubscribe,
-                ShouldCleanup: it.ShouldCleanup,
-                SelectionIntent: it.SelectionIntent,
-                ManualWorkshopId: it.ManualWorkshopId,
-                ActiveWorkshopId: it.ActiveWorkshopId,
-                CleanupIntent: it.CleanupIntent,
-                CleanupUserTouched: it.CleanupUserTouched,
-                IsManualPickFilteredOut: it.IsManualPickFilteredOut);
-        }
+            entries[i] = CaptureSingleItemSnapshot(items[i]);
         return new BucketSelectionUndoSnapshot(bucket, entries);
     }
 
@@ -1161,14 +1290,26 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                 ulong manualId = item.ManualWorkshopId ?? item.SelectedWorkshopIds.FirstOrDefault();
                 item.ManualWorkshopId = manualId > 0 ? manualId : null;
                 bool manualEligible = manualId > 0 && eval.Eligible.Any(c => c.Item.Id == manualId);
-                if (manualEligible)
+                bool softOverrideActive = false;
+                if (!manualEligible && manualId > 0
+                    && item.ManualSoftOverrides.TryGetValue(manualId, out var granted)
+                    && granted is { Length: > 0 })
+                {
+                    var excluded = eval.Excluded.FirstOrDefault(e => e.Candidate.Item.Id == manualId);
+                    if (excluded is not null
+                        && BilibiliCandidateDecision.AreAllReasonsCoveredByOverride(excluded.AllReasons, granted))
+                    {
+                        softOverrideActive = true;
+                    }
+                }
+                if (manualEligible || softOverrideActive)
                 {
                     item.SelectedWorkshopIds.Clear();
                     item.SelectedWorkshopIds.Add(manualId);
                     item.ShouldSubscribe = true;
                     item.IsManualPickFilteredOut = false;
                     item.ActiveWorkshopId = manualId;
-                    SyncCleanupAfterSelectionChange(item, autoCleanupOnSelect);
+                    SyncCleanupAfterSelectionChange(item, autoCleanupOnSelect && !softOverrideActive);
                 }
                 else
                 {
@@ -3929,7 +4070,9 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                 int pct = item.Candidates.Count > 0
                     ? Math.Clamp((int)MathF.Round((item.Candidates[0].VisualScore ?? 0f) * 100f), 0, 100)
                     : 0;
-                item.StatusNote = UiText.Format($"封面相似度 {pct}%（待人工确认，可切换前 3 候选）");
+                item.StatusNote = item.Candidates.Count > 1
+                    ? UiText.Format($"封面相似度 {pct}%（待人工确认，共 {item.Candidates.Count} 个候选）")
+                    : UiText.Format($"封面相似度 {pct}%（待人工确认）");
                 break;
             }
             case BilibiliHarvestBucket.SuspectedCompilation:
@@ -4035,6 +4178,223 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         }
 
         return idsToHydrate.ToArray();
+    }
+
+    /// <summary>
+    /// On-demand viewport vote hydration (Astra 3.5 + Opus #437 #6): fetches native Steam vote counts
+    /// for a bounded batch of visible Workshop IDs and updates matching candidates in-place without
+    /// altering sort order or manual selections. Returns SteamUnavailable=true to halt further retries.
+    /// </summary>
+    public async Task<(int HydratedCount, bool SteamUnavailable)> HydrateSpecificVoteCountsAsync(
+        IReadOnlyCollection<ulong> workshopIds,
+        Action<BilibiliHarvestItem>? onItemUpdated,
+        CancellationToken ct)
+    {
+        if (!EnableNativeVoteHydration || ct.IsCancellationRequested || workshopIds.Count == 0)
+            return (0, false);
+        if (!WorkshopSubscriptions.CanAttemptNativeVoteHydration)
+            return (0, true);
+
+        ulong[] batch = workshopIds.Where(id => id != 0).Distinct().Take(BilibiliVoteHydrationBudget.DefaultBatchLimit).ToArray();
+        if (batch.Length == 0)
+            return (0, false);
+
+        IReadOnlyDictionary<ulong, WorkshopSubscriptions.WorkshopVoteHydration> hydrated;
+        try
+        {
+            hydrated = await WorkshopSubscriptions.TryHydrateVoteCountsNativeAsync(
+                executable: null,
+                batch,
+                ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Viewport vote hydration stopped cleanly: {ex.GetType().Name}");
+            return (0, true);
+        }
+
+        if (hydrated.Count == 0)
+            return (0, !WorkshopSubscriptions.CanAttemptNativeVoteHydration);
+
+        BilibiliHarvestItem[] snapshot;
+        lock (_itemsSync) snapshot = _items.ToArray();
+
+        int patchedCount = 0;
+        foreach (var item in snapshot)
+        {
+            if (item.Candidates.Count == 0) continue;
+            bool changed = false;
+            var updatedCandidates = new RankedCandidateResult[item.Candidates.Count];
+            for (int i = 0; i < item.Candidates.Count; i++)
+            {
+                var rc = item.Candidates[i];
+                if (rc.Item.HasVoteCounts != true && hydrated.TryGetValue(rc.Item.Id, out var votes))
+                {
+                    var patched = rc.Item with
+                    {
+                        VotesUp = votes.VotesUp,
+                        VotesDown = votes.VotesDown,
+                        Score = votes.Score,
+                        HasVoteCounts = true
+                    };
+                    updatedCandidates[i] = rc with { Item = patched };
+                    _idCache[patched.Id] = patched;
+                    changed = true;
+                    patchedCount++;
+                }
+                else
+                {
+                    updatedCandidates[i] = rc;
+                }
+            }
+
+            if (changed)
+            {
+                item.Candidates = updatedCandidates;
+                lock (_callbackSync)
+                    onItemUpdated?.Invoke(item);
+            }
+        }
+
+        return (patchedCount, false);
+    }
+
+    /// <summary>
+    /// Supplements legacy 3-candidate snapshots up to <see cref="MaxRetainedCandidatesPerVideo"/> (10)
+    /// using ONLY Steam Workshop queries built from existing titles/aliases — ZERO Bilibili API calls!
+    /// Strictly preserves every existing ManualPick, ManualNone, ManualSoftOverrides, CleanupIntent,
+    /// CleanupUserTouched, and ActiveWorkshopId (Astra Section 4.11).
+    /// </summary>
+    public async Task<(int UpdatedItems, int AddedCandidates)> SupplementCandidatesAsync(
+        BilibiliHarvestOptions options,
+        IProgress<string>? progress,
+        Action<BilibiliHarvestItem>? onItemUpdated,
+        CancellationToken ct)
+    {
+        BilibiliHarvestItem[] targets;
+        lock (_itemsSync)
+        {
+            targets = _items
+                .Where(i => i.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedCompilation)
+                    && i.Candidates.Count < MaxRetainedCandidatesPerVideo
+                    && (!string.IsNullOrWhiteSpace(i.CleanedTitle.CleanedQuery) || i.AliasQueriesUsed.Length > 0 || !string.IsNullOrWhiteSpace(i.Video.Title)))
+                .ToArray();
+        }
+
+        int updatedItems = 0;
+        int addedCandidates = 0;
+
+        for (int idx = 0; idx < targets.Length; idx++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var item = targets[idx];
+            progress?.Report(UiText.Format($"正在补充候选 ({idx + 1}/{targets.Length})：{item.Video.Title}"));
+
+            var savedSelection = CaptureSingleItemSnapshot(item);
+            var existingById = new Dictionary<ulong, RankedCandidateResult>(item.Candidates.Count);
+            var collected = new List<WorkshopRemoteItem>(item.Candidates.Count + 10);
+            var seenIds = new HashSet<ulong>();
+
+            for (int c = 0; c < item.Candidates.Count; c++)
+            {
+                var rc = item.Candidates[c];
+                if (existingById.TryAdd(rc.Item.Id, rc))
+                {
+                    seenIds.Add(rc.Item.Id);
+                    collected.Add(rc.Item);
+                }
+            }
+
+            var queries = new List<string>(4);
+            if (!string.IsNullOrWhiteSpace(item.CleanedTitle.CleanedQuery))
+                queries.Add(item.CleanedTitle.CleanedQuery.Trim());
+            foreach (string aq in item.AliasQueriesUsed)
+            {
+                if (!string.IsNullOrWhiteSpace(aq) && !queries.Contains(aq.Trim(), StringComparer.OrdinalIgnoreCase))
+                    queries.Add(aq.Trim());
+            }
+            if (queries.Count == 0 && !string.IsNullOrWhiteSpace(item.Video.Title))
+                queries.Add(ScreenshotTitleCleaner.Analyze(item.Video.Title).CleanedQuery);
+
+            foreach (string query in queries.Take(2))
+            {
+                if (string.IsNullOrWhiteSpace(query)) continue;
+                var hits = await SearchWithCacheAsync(query, options.Sort, requiredTypeTag: null, options.RatingFilter, ct);
+                foreach (var hit in hits)
+                {
+                    if (seenIds.Add(hit.Id))
+                        collected.Add(hit);
+                }
+                if (collected.Count >= MaxRetainedCandidatesPerVideo + 6)
+                    break;
+            }
+
+            int beforeCount = item.Candidates.Count;
+            if (collected.Count <= beforeCount)
+                continue;
+
+            // Reuse cached Bilibili cover only (ZERO Bilibili API requests during supplement!)
+            CoverVisualProfile? sourceProfile = null;
+            if (TryGetCachedCoverBytes(item.Video.CoverUrl, out var cachedBiliBytes) && cachedBiliBytes is { Length: > 0 })
+            {
+                try
+                {
+                    var decoded = await _workshopGateway.DecodeImageBytesAsync(cachedBiliBytes, ct);
+                    if (decoded is not null)
+                        sourceProfile = ScreenshotVisualScorer.CreateProfile(decoded.BgraPixels, decoded.Width, decoded.Height);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            }
+
+            var analysis = ScreenshotTitleCleaner.Analyze(queries.FirstOrDefault() ?? item.Video.Title ?? "");
+            var newOnly = collected.Where(w => !existingById.ContainsKey(w.Id)).Take(MaxRetainedCandidatesPerVideo).ToArray();
+            var candProfiles = sourceProfile is not null && newOnly.Length > 0
+                ? await LoadCandidateProfilesParallelAsync(sourceProfile, newOnly, ct)
+                : new Dictionary<ulong, CoverVisualProfile?>();
+
+            var exactIds = new HashSet<ulong>(item.DirectIds.ExplicitIds);
+            var ranking = ScreenshotVisualScorer.RankCandidates(analysis, sourceProfile, collected, candProfiles, exactIds);
+
+            var merged = new List<RankedCandidateResult>(MaxRetainedCandidatesPerVideo);
+            var mergedIds = new HashSet<ulong>();
+
+            // Keep existing candidates (with their previously computed visual scores & exact metadata) first!
+            foreach (var old in item.Candidates)
+            {
+                if (mergedIds.Add(old.Item.Id))
+                    merged.Add(old);
+            }
+
+            foreach (var ranked in ranking.Candidates)
+            {
+                if (merged.Count >= MaxRetainedCandidatesPerVideo)
+                    break;
+                if (mergedIds.Add(ranked.Item.Id))
+                {
+                    merged.Add(ranked);
+                    if (!item.CandidateMatchOrigins.ContainsKey(ranked.Item.Id))
+                        item.CandidateMatchOrigins[ranked.Item.Id] = CandidateMatchOrigin.SearchMatch;
+                }
+            }
+
+            if (merged.Count > beforeCount)
+            {
+                item.Candidates = merged.ToArray();
+                // Restore every user intent/override/active preview verbatim — never clobber manual picks!
+                ApplyItemSnapshot(item, savedSelection);
+                addedCandidates += merged.Count - beforeCount;
+                updatedItems++;
+                lock (_callbackSync)
+                    onItemUpdated?.Invoke(item);
+            }
+        }
+
+        return (updatedItems, addedCandidates);
     }
 
     /// <summary>

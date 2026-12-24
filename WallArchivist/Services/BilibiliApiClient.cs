@@ -1059,7 +1059,17 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
     public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct) =>
         DownloadCoverBytesAsync(coverUrl, ct, compact: true);
 
-    internal async Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct, bool compact)
+    internal Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct, int targetWidth, int targetHeight)
+    {
+        if (targetWidth <= 0 || targetHeight <= 0)
+            return DownloadCoverBytesAsync(coverUrl, ct, compact: false);
+        return DownloadCoverBytesCoreAsync(coverUrl, ct, compact: targetWidth <= 320 && targetHeight <= 180, targetWidth, targetHeight);
+    }
+
+    internal Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct, bool compact) =>
+        DownloadCoverBytesCoreAsync(coverUrl, ct, compact, compact ? 320 : 0, compact ? 180 : 0);
+
+    private async Task<byte[]?> DownloadCoverBytesCoreAsync(string coverUrl, CancellationToken ct, bool compact, int targetWidth, int targetHeight)
     {
         string normalized = NormalizeHttpsImageUrl(coverUrl);
         if (string.IsNullOrWhiteSpace(normalized)) return null;
@@ -1067,12 +1077,17 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             || uri.Scheme != Uri.UriSchemeHttps)
             return null;
 
-        // Request compact 320x180 WebP cover on Bilibili CDN to minimize transfer & WIC decode overhead,
-        // with clean fallback to 320x180 JPEG if an edge node rejects WebP.
-        string primaryUrl = compact ? BuildCompactBiliCoverUrl(normalized, uri) : normalized;
-        string? fallbackUrl = primaryUrl.EndsWith("@320w_180h.webp", StringComparison.OrdinalIgnoreCase)
-            ? normalized + "@320w_180h.jpg"
-            : null;
+        // Request compact 320x180 WebP cover for scanning, or crisp display resolution (e.g. 640x360 / 960x540)
+        // for list viewing, with clean JPEG fallback if an edge node rejects WebP.
+        string primaryUrl = compact
+            ? BuildCompactBiliCoverUrl(normalized, uri)
+            : (targetWidth > 0 && targetHeight > 0
+                ? BuildDisplayBiliCoverUrl(normalized, uri, targetWidth, targetHeight)
+                : normalized);
+        string? fallbackUrl = null;
+        string suffixWebp = $"@{targetWidth}w_{targetHeight}h.webp";
+        if (targetWidth > 0 && targetHeight > 0 && primaryUrl.EndsWith(suffixWebp, StringComparison.OrdinalIgnoreCase))
+            fallbackUrl = normalized + $"@{targetWidth}w_{targetHeight}h.jpg";
 
         foreach (string fetchUrl in fallbackUrl is not null ? new[] { primaryUrl, fallbackUrl } : new[] { primaryUrl })
         {
@@ -1516,14 +1531,18 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         return trimmed;
     }
 
-    internal static string BuildCompactBiliCoverUrl(string normalizedUrl, Uri uri)
+    internal static string BuildCompactBiliCoverUrl(string normalizedUrl, Uri uri) =>
+        BuildDisplayBiliCoverUrl(normalizedUrl, uri, 320, 180);
+
+    internal static string BuildDisplayBiliCoverUrl(string normalizedUrl, Uri uri, int width, int height)
     {
-        if ((uri.Host.EndsWith(".hdslb.com", StringComparison.OrdinalIgnoreCase)
-             || uri.Host.Equals("hdslb.com", StringComparison.OrdinalIgnoreCase))
+        if (width > 0 && height > 0
+            && (uri.Host.EndsWith(".hdslb.com", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Equals("hdslb.com", StringComparison.OrdinalIgnoreCase))
             && !normalizedUrl.Contains('@', StringComparison.Ordinal)
             && !normalizedUrl.Contains('?', StringComparison.Ordinal))
         {
-            return normalizedUrl + "@320w_180h.webp";
+            return $"{normalizedUrl}@{width}w_{height}h.webp";
         }
         return normalizedUrl;
     }
