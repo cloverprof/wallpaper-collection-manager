@@ -81,6 +81,8 @@ public sealed partial class MainPage
     private FontFamily? _heroHeadingFont, _heroCaptionFont;
     private Brush? _heroHeadingBrush, _heroCaptionBrush;
     private SolidColorBrush? _sceneSurfaceBrush, _sceneHairlineBrush, _sceneForegroundBrush, _sceneCaptionBrush;
+    private SolidColorBrush? _lightSceneBgBrush, _lightSceneBorderBrush, _lightSceneFgBrush;
+    private SolidColorBrush? _lightSceneHoverBgBrush, _lightScenePressedBgBrush, _lightSceneHoverBorderBrush, _lightScenePressedBorderBrush, _lightSceneHoverFgBrush;
     private Brush? _collapsedSurfaceBrush, _collapsedHairlineBrush, _collapsedForegroundBrush, _collapsedCaptionBrush;
     private SolidColorBrush? _compactAccentFillBrush;
     private Style? _sceneButtonStyle, _compactHeaderButtonStyle;
@@ -499,16 +501,53 @@ public sealed partial class MainPage
         if (!ReferenceEquals(button.Style, style)) button.Style = style;
         if (collapsed)
         {
+            ClearLightScenePillOverrides(button);
             button.Foreground = _collapsedForegroundBrush;
             button.Height = 32;
             button.MinWidth = 32;
+            return;
+        }
+        var themes = ThemeService.Active;
+        bool useLightScene = themes.IsLightAdaptiveSurface() && !themes.IsHighContrast;
+        if (useLightScene)
+        {
+            _lightSceneBgBrush ??= new SolidColorBrush(Color.FromArgb(0xE0, 0xF7, 0xF9, 0xFC));
+            _lightSceneBorderBrush ??= new SolidColorBrush(Color.FromArgb(0x2E, 0x0F, 0x17, 0x2A));
+            _lightSceneFgBrush ??= new SolidColorBrush(SceneCollapsedLightForegroundColor);
+            _lightSceneHoverBgBrush ??= new SolidColorBrush(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF));
+            _lightScenePressedBgBrush ??= new SolidColorBrush(Color.FromArgb(0xD4, 0xEB, 0xF0, 0xF7));
+            _lightSceneHoverBorderBrush ??= new SolidColorBrush(Color.FromArgb(0x42, 0x0F, 0x17, 0x2A));
+            _lightScenePressedBorderBrush ??= new SolidColorBrush(Color.FromArgb(0x52, 0x0F, 0x17, 0x2A));
+            _lightSceneHoverFgBrush ??= new SolidColorBrush(Color.FromArgb(0xFF, 0x0B, 0x0E, 0x14));
+            button.Background = _lightSceneBgBrush;
+            button.BorderBrush = _lightSceneBorderBrush;
+            button.Foreground = _lightSceneFgBrush;
+            button.Resources["ButtonBackgroundPointerOver"] = _lightSceneHoverBgBrush;
+            button.Resources["ButtonBackgroundPressed"] = _lightScenePressedBgBrush;
+            button.Resources["ButtonBorderBrushPointerOver"] = _lightSceneHoverBorderBrush;
+            button.Resources["ButtonBorderBrushPressed"] = _lightScenePressedBorderBrush;
+            button.Resources["ButtonForegroundPointerOver"] = _lightSceneHoverFgBrush;
+            button.Resources["ButtonForegroundPressed"] = _lightSceneHoverFgBrush;
         }
         else
         {
-            button.ClearValue(Control.ForegroundProperty);
-            button.ClearValue(FrameworkElement.HeightProperty);
-            button.ClearValue(FrameworkElement.MinWidthProperty);
+            ClearLightScenePillOverrides(button);
         }
+        button.ClearValue(FrameworkElement.HeightProperty);
+        button.ClearValue(FrameworkElement.MinWidthProperty);
+    }
+
+    private static void ClearLightScenePillOverrides(Button button)
+    {
+        button.ClearValue(Control.BackgroundProperty);
+        button.ClearValue(Control.BorderBrushProperty);
+        button.ClearValue(Control.ForegroundProperty);
+        button.Resources.Remove("ButtonBackgroundPointerOver");
+        button.Resources.Remove("ButtonBackgroundPressed");
+        button.Resources.Remove("ButtonBorderBrushPointerOver");
+        button.Resources.Remove("ButtonBorderBrushPressed");
+        button.Resources.Remove("ButtonForegroundPointerOver");
+        button.Resources.Remove("ButtonForegroundPressed");
     }
 
     private void ApplyCompactOnlyHeaderButton(Button button, double height)
