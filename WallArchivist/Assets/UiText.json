@@ -4036,6 +4036,11 @@
     "确认并下一张": "Confirm & next",
     "上一张（←）": "Previous (←)",
     "下一张（→）": "Next (→)",
-    "跳过当前壁纸，继续审核下一张。": "Skip this wallpaper and move to the next one."
+    "跳过当前壁纸，继续审核下一张。": "Skip this wallpaper and move to the next one.",
+    "前缀管理": "Prefix rules",
+    "更多选项": "More options",
+    "…共 {0:N0} 项": "… {0:N0} items total",
+    "当前预览": "Live preview",
+    "暂无可预览壁纸": "No wallpapers to preview"
   }
 }

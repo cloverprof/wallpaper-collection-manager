@@ -48,7 +48,7 @@ internal sealed record UsageStatsWindowOptions(
 
 internal sealed partial class UsageStatsWindow : Window
 {
-    private const int ThumbnailDecodeWidth = 220;
+    private const int ThumbnailDecodeWidth = 120;
     private const long MaxGifBytes = 32L * 1024 * 1024;
     private const int DefaultWidthDip = 940;
     private const int DefaultHeightDip = 680;
@@ -206,8 +206,9 @@ internal sealed partial class UsageStatsWindow : Window
         };
         _livePill = new Border
         {
-            CornerRadius = new CornerRadius(999),
-            Padding = new Thickness(10, 4, 10, 4),
+            CornerRadius = new CornerRadius(4),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8, 3, 8, 3),
             VerticalAlignment = VerticalAlignment.Center,
             Child = liveStack,
             Visibility = Visibility.Collapsed
@@ -554,13 +555,15 @@ internal sealed partial class UsageStatsWindow : Window
 
     private static Color GetThemeAccentColor(ThemeService themes)
     {
+        if (themes.AccentColor.A > 0)
+            return themes.AccentColor;
         try
         {
-            if (ThemeService.Brush("PrimaryBrush") is SolidColorBrush sb)
+            if (ThemeService.Brush("PrimaryBrush") is SolidColorBrush sb && sb.Color.A > 0)
                 return sb.Color;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
-        return Color.FromArgb(255, 122, 162, 247);
+        return Color.FromArgb(255, 240, 244, 255);
     }
 
     private void UpdateTabStyles()
@@ -593,18 +596,17 @@ internal sealed partial class UsageStatsWindow : Window
         }
 
         _livePill.Visibility = Visibility.Visible;
+        _livePill.Background = _cardSubtleBrush;
+        _livePill.BorderBrush = _borderBrush;
+        _livePillText.Foreground = _textSecondaryBrush;
         if (_insights.IsCurrentlyViewing)
         {
-            _livePill.Background = _successSoftBrush;
             _liveDot.Fill = _successBrush;
-            _livePillText.Foreground = _successBrush;
             _livePillText.Text = UiText.Get("亮屏计时中");
         }
         else
         {
-            _livePill.Background = _warningSoftBrush;
             _liveDot.Fill = _warningBrush;
-            _livePillText.Foreground = _warningBrush;
             _livePillText.Text = UiText.Get("计时已暂停（锁屏/息屏）");
         }
     }
@@ -701,7 +703,7 @@ internal sealed partial class UsageStatsWindow : Window
 
         var image = new Image
         {
-            Stretch = Stretch.UniformToFill,
+            Stretch = ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch
         };
@@ -723,7 +725,7 @@ internal sealed partial class UsageStatsWindow : Window
         {
             Width = width,
             Height = height,
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(6),
             BorderBrush = _borderBrush,
             BorderThickness = new Thickness(1),
             Child = grid

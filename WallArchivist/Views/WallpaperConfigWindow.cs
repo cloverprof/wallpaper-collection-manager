@@ -118,7 +118,7 @@ internal sealed class WallpaperConfigWindow : Window
         var expandGlyph = new FontIcon
         {
             Glyph = "\uE740",
-            FontSize = 11,
+            FontSize = 12,
             Foreground = _pillForegroundBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -321,6 +321,7 @@ internal sealed class WallpaperConfigWindow : Window
         WindowMaterialHelper.SetBrushColor(_pillBackgroundBrush, palette.PillBackground);
         WindowMaterialHelper.SetBrushColor(_pillBorderBrush, palette.PillBorder);
         WindowMaterialHelper.SetBrushColor(_pillForegroundBrush, palette.TextPrimary);
+        WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
     }
 
     private void RestoreInitialBounds(WallpaperConfigWindowPreferences prefs)

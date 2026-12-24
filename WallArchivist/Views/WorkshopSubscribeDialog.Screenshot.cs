@@ -806,14 +806,19 @@ internal sealed partial class WorkshopSubscribeDialog
         _emptyHint.Visibility = Visibility.Collapsed;
         var summary = _screenshotCoordinator!.BuildSummary();
         UpdateUnmatchedAlertBanner();
-        var surfaceBrush = Application.Current.Resources.TryGetValue("SurfaceBrush", out var s) ? s as Brush : null;
+        var cardBrush = ResolvePaletteCardBrush();
         var borderBrush = Application.Current.Resources.TryGetValue("BorderBrush", out var b) ? b as Brush : null;
-        var secBrush = Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var sec) ? sec as Brush : null;
+        var secBrush = ResolveAdaptiveSecondaryBrush();
+        var badgeBgBrush = new SolidColorBrush(ResolveCoverBadgeBackground());
+        var badgeFgBrush = new SolidColorBrush(ResolveCoverBadgeForeground());
+        var badgeRadius = ResolveBadgeCornerRadius();
+        var previewStretch = FillPreviewStretch();
         bool narrow = (XamlRoot?.Size.Width ?? 960) < 700;
 
         foreach (var card in cards)
         {
-            _screenshotGroupsHost.Children.Add(BuildScreenshotGroupRow(card, summary, surfaceBrush, borderBrush, secBrush, narrow));
+            _screenshotGroupsHost.Children.Add(BuildScreenshotGroupRow(
+                card, summary, cardBrush, borderBrush, secBrush, badgeBgBrush, badgeFgBrush, badgeRadius, previewStretch, narrow));
         }
         SetScreenshotBusy(_isBusy);
     }
@@ -821,9 +826,13 @@ internal sealed partial class WorkshopSubscribeDialog
     private UIElement BuildScreenshotGroupRow(
         ScreenshotSourceCard card,
         ScreenshotSelectionSummary summary,
-        Brush? surfaceBrush,
+        Brush cardBrush,
         Brush? borderBrush,
-        Brush? secBrush,
+        Brush secBrush,
+        Brush badgeBgBrush,
+        Brush badgeFgBrush,
+        CornerRadius badgeRadius,
+        Stretch previewStretch,
         bool narrow)
     {
         var rowGrid = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
@@ -841,37 +850,37 @@ internal sealed partial class WorkshopSubscribeDialog
         // LEFT: Original screenshot card (cover + raw OCR + editable search term + actions)
         var leftPanel = new StackPanel { Spacing = 6 };
         var badgeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        badgeRow.Children.Add(MakeOverlayPill($"#{card.BatchNumber}-{card.CardIndexInBatch}", ColorHelper.FromArgb(220, 51, 65, 85)));
+        badgeRow.Children.Add(MakeOverlayPill($"#{card.BatchNumber}-{card.CardIndexInBatch}", badgeBgBrush, badgeFgBrush, badgeRadius));
 
         if (card.IsSkipped)
         {
-            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("已跳过"), ColorHelper.FromArgb(200, 100, 116, 139)));
+            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("已跳过"), badgeBgBrush, badgeFgBrush, badgeRadius));
         }
         else if (card.Analysis.Suitability == ScreenshotCardSuitability.ExactWorkshopId)
         {
-            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("工坊 ID"), ColorHelper.FromArgb(220, 22, 163, 74)));
+            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("工坊 ID"), badgeBgBrush, badgeFgBrush, badgeRadius));
         }
         else if (card.Analysis.Suitability == ScreenshotCardSuitability.ReviewShowcaseOrCollection)
         {
-            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("疑似合集/展示"), ColorHelper.FromArgb(220, 180, 83, 9)));
+            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("疑似合集/展示"), badgeBgBrush, badgeFgBrush, badgeRadius));
         }
         else if (card.Analysis.Suitability == ScreenshotCardSuitability.TruncatedOrIncomplete)
         {
-            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("底部残缺"), ColorHelper.FromArgb(220, 180, 83, 9)));
+            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("底部残缺"), badgeBgBrush, badgeFgBrush, badgeRadius));
         }
         else if (card.Analysis.Suitability == ScreenshotCardSuitability.ImageOnlyNoTitle)
         {
-            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("仅封面无标题"), ColorHelper.FromArgb(220, 71, 85, 105)));
+            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("仅封面无标题"), badgeBgBrush, badgeFgBrush, badgeRadius));
         }
 
         foreach (string spec in card.Analysis.ExtractedSpecs.Take(3))
-            badgeRow.Children.Add(MakeOverlayPill(spec, ColorHelper.FromArgb(190, 30, 64, 175)));
+            badgeRow.Children.Add(MakeOverlayPill(spec, badgeBgBrush, badgeFgBrush, badgeRadius));
         leftPanel.Children.Add(badgeRow);
 
         var coverImg = new Image
         {
             Height = 118,
-            Stretch = Stretch.UniformToFill,
+            Stretch = previewStretch,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -882,7 +891,7 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Padding = new Thickness(0),
             BorderThickness = new Thickness(0),
-            Background = new SolidColorBrush(ColorHelper.FromArgb(255, 20, 22, 28)),
+            Background = cardBrush,
             CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -904,7 +913,7 @@ internal sealed partial class WorkshopSubscribeDialog
                 MaxLines = 2,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
-            if (secBrush is not null) rawBlock.Foreground = secBrush;
+            rawBlock.Foreground = secBrush;
             ToolTipService.SetToolTip(rawBlock, rawDisplay);
             leftPanel.Children.Add(rawBlock);
         }
@@ -1002,13 +1011,13 @@ internal sealed partial class WorkshopSubscribeDialog
         if (card.IsSkipped)
         {
             var skippedText = new TextBlock { Text = UiText.Get("已跳过此卡片，批量搜索和订阅均会忽略。"), FontSize = 12 };
-            if (secBrush is not null) skippedText.Foreground = secBrush;
+            skippedText.Foreground = secBrush;
             rightPanel.Children.Add(skippedText);
         }
         else if (card.SearchState == ScreenshotCardSearchState.Searching)
         {
             var searchingText = new TextBlock { Text = UiText.Get("正在搜索工坊并比对封面…"), FontSize = 12 };
-            if (secBrush is not null) searchingText.Foreground = secBrush;
+            searchingText.Foreground = secBrush;
             rightPanel.Children.Add(searchingText);
         }
         else if (card.SearchState == ScreenshotCardSearchState.Failed)
@@ -1033,7 +1042,7 @@ internal sealed partial class WorkshopSubscribeDialog
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap
             };
-            if (secBrush is not null) pendingText.Foreground = secBrush;
+            pendingText.Foreground = secBrush;
             rightPanel.Children.Add(pendingText);
         }
         else
@@ -1058,14 +1067,15 @@ internal sealed partial class WorkshopSubscribeDialog
                     FontSize = 12,
                     TextWrapping = TextWrapping.Wrap
                 };
-                if (secBrush is not null) noResText.Foreground = secBrush;
+                noResText.Foreground = secBrush;
                 rightPanel.Children.Add(noResText);
             }
             else
             {
                 foreach (var cand in card.Candidates)
                 {
-                    rightPanel.Children.Add(BuildScreenshotCandidateRow(card, cand, summary, borderBrush, secBrush));
+                    rightPanel.Children.Add(BuildScreenshotCandidateRow(
+                        card, cand, summary, cardBrush, borderBrush, secBrush, badgeBgBrush, badgeFgBrush, badgeRadius, previewStretch));
                 }
             }
         }
@@ -1113,9 +1123,9 @@ internal sealed partial class WorkshopSubscribeDialog
             BorderThickness = new Thickness(1),
             Padding = new Thickness(10),
             Opacity = card.IsSkipped ? 0.62 : 1.0,
+            Background = cardBrush,
             Child = rowGrid
         };
-        if (surfaceBrush is not null) outerBorder.Background = surfaceBrush;
         if (borderBrush is not null) outerBorder.BorderBrush = borderBrush;
         return outerBorder;
     }
@@ -1124,8 +1134,13 @@ internal sealed partial class WorkshopSubscribeDialog
         ScreenshotSourceCard sourceCard,
         RankedCandidateResult cand,
         ScreenshotSelectionSummary summary,
+        Brush cardBrush,
         Brush? borderBrush,
-        Brush? secBrush)
+        Brush secBrush,
+        Brush badgeBgBrush,
+        Brush badgeFgBrush,
+        CornerRadius badgeRadius,
+        Stretch previewStretch)
     {
         var item = cand.Item;
         bool isSelected = sourceCard.SelectedCandidateId == item.Id;
@@ -1141,7 +1156,7 @@ internal sealed partial class WorkshopSubscribeDialog
 
         var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -1177,9 +1192,9 @@ internal sealed partial class WorkshopSubscribeDialog
 
         var thumbImg = new Image
         {
-            Width = 110,
-            Height = 64,
-            Stretch = Stretch.UniformToFill
+            Width = 72,
+            Height = 72,
+            Stretch = previewStretch
         };
         if (TryGetCachedBitmap(item.Id, out var cachedBmp))
         {
@@ -1190,17 +1205,17 @@ internal sealed partial class WorkshopSubscribeDialog
             byte[]? preloaded = _screenshotCoordinator is not null &&
                 _screenshotCoordinator.TryGetCachedPreviewBytes(item.Id, out var cachedBytes) && cachedBytes is { Length: > 0 }
                 ? cachedBytes : null;
-            _ = LoadWorkshopPreviewAsync(item, thumbImg, decodeHeight: 140, preloaded, _screenshotRenderCts.Token);
+            _ = LoadWorkshopPreviewAsync(item, thumbImg, decodeHeight: 144, preloaded, _screenshotRenderCts.Token);
         }
 
         var thumbBtn = new Button
         {
             Padding = new Thickness(0),
             BorderThickness = new Thickness(0),
-            Width = 110,
-            Height = 64,
-            CornerRadius = new CornerRadius(5),
-            Background = new SolidColorBrush(ColorHelper.FromArgb(255, 22, 24, 30)),
+            Width = 72,
+            Height = 72,
+            CornerRadius = new CornerRadius(6),
+            Background = cardBrush,
             Content = thumbImg
         };
         ToolTipService.SetToolTip(thumbBtn, UiText.Get("点击并排放大对照原截图封面与工坊预览。"));
@@ -1251,39 +1266,35 @@ internal sealed partial class WorkshopSubscribeDialog
             MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        if (secBrush is not null) metaBlock.Foreground = secBrush;
+        metaBlock.Foreground = secBrush;
         infoStack.Children.Add(metaBlock);
 
         var pillRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        // Status pill
+        // Status pill (unified CoverBadge token)
         if (locallyInstalled || (steamInstalled && !downloading && !pending))
-            pillRow.Children.Add(MakeOverlayPill(UiText.Get("已入库"), ColorHelper.FromArgb(220, 22, 163, 74)));
+            pillRow.Children.Add(MakeOverlayPill(UiText.Get("已入库"), badgeBgBrush, badgeFgBrush, badgeRadius));
         else if (downloading)
-            pillRow.Children.Add(MakeOverlayPill(UiText.Get("正在下载"), ColorHelper.FromArgb(220, 79, 70, 229)));
+            pillRow.Children.Add(MakeOverlayPill(UiText.Get("正在下载"), badgeBgBrush, badgeFgBrush, badgeRadius));
         else if (pending || subscribed)
-            pillRow.Children.Add(MakeOverlayPill(pending ? UiText.Get("等待下载") : UiText.Get("已订阅"), ColorHelper.FromArgb(220, 37, 99, 235)));
+            pillRow.Children.Add(MakeOverlayPill(pending ? UiText.Get("等待下载") : UiText.Get("已订阅"), badgeBgBrush, badgeFgBrush, badgeRadius));
         else
-            pillRow.Children.Add(MakeOverlayPill(UiText.Get("未订阅"), ColorHelper.FromArgb(180, 71, 85, 105)));
+            pillRow.Children.Add(MakeOverlayPill(UiText.Get("未订阅"), badgeBgBrush, badgeFgBrush, badgeRadius));
 
         if (overSize)
         {
             string sz = WallpaperDiskSize.FormatCompact(item.FileSizeBytes);
-            pillRow.Children.Add(MakeOverlayPill(UiText.Format($"超体积上限 ({sz})"), ColorHelper.FromArgb(230, 185, 28, 28)));
+            pillRow.Children.Add(MakeOverlayPill(UiText.Format($"超体积上限 ({sz})"), badgeBgBrush, badgeFgBrush, badgeRadius));
         }
         if (typeExcluded)
-            pillRow.Children.Add(MakeOverlayPill(UiText.Get("类型不符"), ColorHelper.FromArgb(220, 180, 83, 9)));
+            pillRow.Children.Add(MakeOverlayPill(UiText.Get("类型不符"), badgeBgBrush, badgeFgBrush, badgeRadius));
         if (_animatedPreviewIds.Contains(item.Id))
-            pillRow.Children.Add(MakeOverlayPill("GIF", ColorHelper.FromArgb(220, 124, 58, 237)));
+            pillRow.Children.Add(MakeOverlayPill("GIF", badgeBgBrush, badgeFgBrush, badgeRadius));
 
-        // Evidence pill
-        var evColor = cand.Confidence == ScreenshotMatchConfidence.High
-            ? ColorHelper.FromArgb(215, 21, 128, 61)
-            : ColorHelper.FromArgb(200, 146, 64, 14);
-        pillRow.Children.Add(MakeOverlayPill(cand.EvidenceSummary, evColor));
+        pillRow.Children.Add(MakeOverlayPill(cand.EvidenceSummary, badgeBgBrush, badgeFgBrush, badgeRadius));
 
         if (isSelected && summary.SelectionRefCounts.TryGetValue(item.Id, out int refCount) && refCount > 1)
         {
-            pillRow.Children.Add(MakeOverlayPill(UiText.Format($"共 {refCount:N0} 处来源 · 底部计 1 张"), ColorHelper.FromArgb(215, 37, 99, 235)));
+            pillRow.Children.Add(MakeOverlayPill(UiText.Format($"共 {refCount:N0} 处来源 · 底部计 1 张"), badgeBgBrush, badgeFgBrush, badgeRadius));
         }
         infoStack.Children.Add(pillRow);
 
@@ -1334,6 +1345,7 @@ internal sealed partial class WorkshopSubscribeDialog
     private void ShowZoomComparisonFlyout(FrameworkElement anchor, ScreenshotSourceCard sourceCard, RankedCandidateResult? candidate)
     {
         var flyout = new Flyout();
+        var cardBrush = ResolvePaletteCardBrush();
         var root = new StackPanel { Spacing = 8, MaxWidth = 760 };
 
         var compareGrid = new Grid { ColumnSpacing = 12 };
@@ -1353,7 +1365,7 @@ internal sealed partial class WorkshopSubscribeDialog
             srcImg.Source = srcBmp;
         leftCol.Children.Add(new Border
         {
-            Background = new SolidColorBrush(ColorHelper.FromArgb(255, 18, 20, 26)),
+            Background = cardBrush,
             CornerRadius = new CornerRadius(6),
             Child = srcImg
         });
@@ -1386,7 +1398,7 @@ internal sealed partial class WorkshopSubscribeDialog
             }
             rightCol.Children.Add(new Border
             {
-                Background = new SolidColorBrush(ColorHelper.FromArgb(255, 18, 20, 26)),
+                Background = cardBrush,
                 CornerRadius = new CornerRadius(6),
                 Child = candImg
             });

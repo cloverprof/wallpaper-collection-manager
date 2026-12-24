@@ -89,16 +89,18 @@ internal sealed partial class UsageStatsWindow
                         new TextBlock { Text = UiText.Get("自动备份"), FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush },
                         new Border
                         {
-                            CornerRadius = new CornerRadius(999),
-                            Padding = new Thickness(7, 1, 7, 1),
-                            Background = prefs.AutoBackupEnabled ? _successSoftBrush : _warningSoftBrush,
+                            CornerRadius = new CornerRadius(4),
+                            BorderBrush = _borderBrush,
+                            BorderThickness = new Thickness(1),
+                            Padding = new Thickness(6, 1, 6, 1),
+                            Background = _cardSubtleBrush,
                             VerticalAlignment = VerticalAlignment.Center,
                             Child = new TextBlock
                             {
                                 Text = prefs.AutoBackupEnabled ? UiText.Get("已开启") : UiText.Get("已关闭"),
                                 FontSize = 11.5,
-                                FontWeight = FontWeights.SemiBold,
-                                Foreground = prefs.AutoBackupEnabled ? _successBrush : _warningBrush
+                                FontWeight = FontWeights.Medium,
+                                Foreground = _textSecondaryBrush
                             }
                         }
                     }
