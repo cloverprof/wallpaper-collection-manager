@@ -339,6 +339,19 @@ public sealed partial class WallpaperItem
         }
     }
 
+    private void SyncOrganizerFooterGlyphShadow(AppearanceSettings prefs)
+    {
+        if (!prefs.LowMemory && ThemeService.Active.Mode == ElementTheme.Dark)
+        {
+            float shadowOpacity = CardLayoutSpec.ResolveOverlayGlyphShadowOpacity((byte)46, isLightTheme: false);
+            ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, GlyphShadowBlackColor, shadowOpacity, 0f, GlyphShadowMode.SingleOverlay);
+        }
+        else
+        {
+            ClearGlyphShadows();
+        }
+    }
+
     internal void SetOrganizerDisplay(TagOrganizerCardDisplay? display)
     {
         if (Equals(_organizerDisplay, display)) return;
@@ -367,15 +380,10 @@ public sealed partial class WallpaperItem
             bool isLightSurface = ThemeService.Active.IsLightAdaptiveSurface();
             Brush metaBrush = isLightSurface ? FooterDarkInkMetaBrush : FooterLightInkMetaBrush;
             ApplyOrganizerOrDefaultMetaForeground(metaBrush, isLightBackground: isLightSurface);
-            if (display is not null && !ThemeService.Active.Current.LowMemory && ThemeService.Active.Mode == ElementTheme.Dark)
-            {
-                float shadowOpacity = CardLayoutSpec.ResolveOverlayGlyphShadowOpacity((byte)46, isLightTheme: false);
-                ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, GlyphShadowBlackColor, shadowOpacity, 0f, GlyphShadowMode.SingleOverlay);
-            }
-            else if (display is null)
-            {
+            if (display is not null)
+                SyncOrganizerFooterGlyphShadow(ThemeService.Active.Current);
+            else
                 ClearGlyphShadows();
-            }
         }
     }
 
@@ -657,6 +665,8 @@ public sealed partial class WallpaperItem
             Brush metaBrush = isLightSurface ? FooterDarkInkMetaBrush : FooterLightInkMetaBrush;
             TitleText.Foreground = titleBrush;
             ApplyOrganizerOrDefaultMetaForeground(metaBrush, isLightBackground: isLightSurface);
+            if (_organizerDisplay is not null)
+                SyncOrganizerFooterGlyphShadow(prefs);
         }
 
         UpdateMetadataRow(Cover);

@@ -385,14 +385,14 @@ internal static class CommunityClassification
         ClassificationRules? community,
         string rawText)
     {
-        var (merged, summary) = MergePatchIntoPersonal(personal, community, rawText);
+        var rawPatch = ClassificationRules.ParsePatchPayload(ClassificationRules.ExtractJsonPayload(rawText));
+        var (merged, summary) = MergePatchIntoPersonalParsed(personal, community, rawPatch);
         var (cleaned, _) = merged.ExtractAndStripVisualOverrides();
         (cleaned, _) = cleaned.ExtractAndStripRatingOverrides();
 
         if (summary.VisualOverrides == 0 && summary.RatingOverrides == 0)
             return (cleaned, summary, [], []);
 
-        var rawPatch = ClassificationRules.ParsePatchPayload(ClassificationRules.ExtractJsonPayload(rawText));
         var visualByKey = summary.VisualOverrides > 0
             ? new Dictionary<string, ItemVisualPatch>(StringComparer.OrdinalIgnoreCase)
             : null;
@@ -442,12 +442,21 @@ internal static class CommunityClassification
         ClassificationRules? community,
         string rawText)
     {
+        var patch = ClassificationRules.ParsePatchPayload(ClassificationRules.ExtractJsonPayload(rawText));
+        return MergePatchIntoPersonalParsed(personal, community, patch);
+    }
+
+    internal static (ClassificationRules PersonalRules, PatchMergeSummary Summary) MergePatchIntoPersonalParsed(
+        ClassificationRules personal,
+        ClassificationRules? community,
+        ClassificationRules patch)
+    {
         if (community is null || ((community.Works is not { Length: > 0 }) && (community.Scenery is not { Length: > 0 })))
-            return personal.MergeWithPatch(rawText);
+            return personal.MergeWithParsedPatch(patch);
 
         var communityCatalogOnly = community with { Items = null };
         var catalogBase = Combine(communityCatalogOnly, personal with { Items = null }) with { Items = personal.Items };
-        var (fullMerged, summary) = catalogBase.MergeWithPatch(rawText);
+        var (fullMerged, summary) = catalogBase.MergeWithParsedPatch(patch);
 
         var keepWorks = new HashSet<string>(StringComparer.Ordinal);
         var keepChars = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);

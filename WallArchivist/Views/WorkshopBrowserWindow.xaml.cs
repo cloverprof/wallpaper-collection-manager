@@ -344,7 +344,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         RatingFlyoutSafetyNote.Text = UiText.Get("默认继承主库分级（工作场所不宜按 R-18 映射）；R-18 不会写入预设。");
 
         ShortcutsHeading.Text = UiText.Get("快捷键");
-        ShortcutsBody.Text = UiText.Get("/  聚焦搜索框\nEsc  关闭详情或筛选抽屉\nCtrl+Shift+G  立即切回纯 G 级\n[ / ]  上一页 / 下一页\nAlt+← / →  后退 / 前进");
+        ShortcutsBody.Text = UiText.Get("/  聚焦搜索框\nEsc  关闭详情或筛选抽屉\nCtrl+Shift+G  仅看全年龄\n[ / ]  上一页 / 下一页\nAlt+← / →  后退 / 前进");
 
         SettingsFlyoutHeading.Text = UiText.Get("工坊设置");
         SettingsApiKeyHeading.Text = UiText.Get("个人 Steam Web API Key（可选）");
@@ -399,7 +399,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         ToolTipService.SetToolTip(NavBackButton, UiText.Get("后退（Alt+←）"));
         ToolTipService.SetToolTip(NavForwardButton, UiText.Get("前进（Alt+→）"));
         ToolTipService.SetToolTip(ToggleFiltersButton, UiText.Get("展开或收起左侧筛选栏"));
-        ToolTipService.SetToolTip(RatingSafetyPillButton, UiText.Get("年龄分级保护（Ctrl+Shift+G 秒回纯 G 级）"));
+        ToolTipService.SetToolTip(RatingSafetyPillButton, UiText.Get("年龄分级保护（Ctrl+Shift+G 仅看全年龄）"));
         ToolTipService.SetToolTip(ShortcutsHelpButton, UiText.Get("查看键盘快捷键"));
         ToolTipService.SetToolTip(PrivacyBlurToggle, UiText.Get("隐藏未知及非 G 级的封面和详情预览。关闭后会显示当前分级允许的图片。"));
 

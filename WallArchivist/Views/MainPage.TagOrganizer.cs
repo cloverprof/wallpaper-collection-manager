@@ -138,6 +138,21 @@ public sealed partial class MainPage
         UpdateHeading();
     }
 
+    private void ClearOrganizerTransientRefs()
+    {
+        _organizerEnumQuery = "";
+        _organizerPendingCreateLabel = null;
+        _organizerPendingCreateRawName = null;
+        _organizerEnumSearchBox = null;
+        _organizerSuggestBox = null;
+        _organizerLeadingInputHost?.Children.Clear();
+        _organizerChipsHost?.Children.Clear();
+        _organizerChipSlots.Clear();
+        _organizerChipWidths = [];
+        _organizerQuickValues.Clear();
+        _organizerAllCandidates.Clear();
+    }
+
     private void ExitTagOrganizer(bool refreshIfPending = true)
     {
         if (!_tagOrganizer.IsActive) return;
@@ -145,7 +160,7 @@ public sealed partial class MainPage
         _tagOrganizer.Exit();
         TagOrganizerToggle.IsChecked = false;
         TagOrganizerContainer.Visibility = Visibility.Collapsed;
-        _organizerEnumQuery = "";
+        ClearOrganizerTransientRefs();
 
         _restoringOrganizerSelection = true;
         try
@@ -181,7 +196,7 @@ public sealed partial class MainPage
             // Exit() was already called inside HandleEscape(); finish teardown cleanly.
             TagOrganizerToggle.IsChecked = false;
             TagOrganizerContainer.Visibility = Visibility.Collapsed;
-            _organizerEnumQuery = "";
+            ClearOrganizerTransientRefs();
             WallpaperList.SelectedItems.Clear();
             WallpaperList.SelectionMode = ListViewSelectionMode.None;
             WallpaperList.IsItemClickEnabled = true;
@@ -277,7 +292,9 @@ public sealed partial class MainPage
         if (XamlRoot is not { } root) return false;
         if (FocusManager.GetFocusedElement(root) is not DependencyObject focused) return false;
         return FindParentOfType<TextBox>(focused) is not null
-            || FindParentOfType<AutoSuggestBox>(focused) is not null;
+            || FindParentOfType<AutoSuggestBox>(focused) is not null
+            || FindParentOfType<PasswordBox>(focused) is not null
+            || FindParentOfType<RichEditBox>(focused) is not null;
     }
 
     private void SetTagOrganizerDimension(TagOrganizerDimension dimension)

@@ -410,6 +410,45 @@ internal static class AiVisualPatchChecks
         using var doc = JsonDocument.Parse(rawSanitizedJson);
         check(!doc.RootElement.GetProperty("items").GetProperty("7001").TryGetProperty("visual", out _),
             "Sanitized community JSON never leaks personal visual overrides");
+
+        // Symmetry: ExtractAndStripVisualOverrides keeps rating-only items, and ExtractAndStripRatingOverrides keeps visual-only items.
+        const string ratingAndVisualPatch = """
+        {
+          "version": 1,
+          "items": {
+            "7101": {
+              "rating": "mild",
+              "ratingBasis": "cover",
+              "visual": { "styleScales": ["anime-fresh"] }
+            },
+            "7102": {
+              "rating": "nsfw",
+              "ratingBasis": "full"
+            }
+          }
+        }
+        """;
+        var parsedMixed = ClassificationRules.Parse(ratingAndVisualPatch);
+        var (afterVisualStrip, strippedVisuals) = parsedMixed.ExtractAndStripVisualOverrides();
+        check(strippedVisuals.Length == 1
+            && afterVisualStrip.Items is { Count: 2 }
+            && afterVisualStrip.Items["7101"].Visual is null
+            && afterVisualStrip.Items["7101"].HasRatingOverride
+            && afterVisualStrip.Items["7102"].HasRatingOverride,
+            "ExtractAndStripVisualOverrides preserves rating-only items and rating fields symmetrically");
+        var (afterRatingStrip, strippedRatings) = afterVisualStrip.ExtractAndStripRatingOverrides();
+        check(strippedRatings.Length == 2 && (afterRatingStrip.Items is null || afterRatingStrip.Items.Count == 0),
+            "ExtractAndStripRatingOverrides strips preserved ratings leaving no empty shells");
+
+        // MergePatchWithOverrides handles visual + rating together with a single parse of rawText.
+        var (mergedCleaned, mergedSummary, mergedVisuals, mergedRatings) =
+            CommunityClassification.MergePatchWithOverrides(personal, null, ratingAndVisualPatch);
+        check(mergedSummary.VisualOverrides == 1
+            && mergedSummary.RatingOverrides == 2
+            && mergedVisuals.Length == 1
+            && mergedRatings.Length == 2
+            && (mergedCleaned.Items is null || mergedCleaned.Items.Count == 0),
+            "MergePatchWithOverrides extracts both visual and rating overrides in one parse pass");
     }
 
     private static void CheckStandardCustomTagsSearchAndSmartSet(Action<bool, string> check)

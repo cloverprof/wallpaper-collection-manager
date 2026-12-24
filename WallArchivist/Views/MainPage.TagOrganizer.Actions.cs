@@ -12,6 +12,8 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
+    private SolidColorBrush? _organizerTransparentBrush;
+
     private void RebuildOrganizerValueRow()
     {
         if (_organizerLeadingInputHost is null || _organizerChipsHost is null || _organizerMoreButton is null) return;
@@ -20,6 +22,10 @@ public sealed partial class MainPage
         _organizerChipSlots.Clear();
         _organizerQuickValues.Clear();
         _organizerAllCandidates.Clear();
+        _organizerEnumSearchBox = null;
+        _organizerSuggestBox = null;
+        _organizerPendingCreateLabel = null;
+        _organizerPendingCreateRawName = null;
 
         var dim = _tagOrganizer.Dimension;
         var scope = CurrentOrganizerViewScope();
@@ -39,7 +45,7 @@ public sealed partial class MainPage
                     Padding = new Thickness(8, 0, 8, 0),
                     CornerRadius = new CornerRadius(6),
                     BorderThickness = new Thickness(0),
-                    Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                    Background = _organizerTransparentBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                     Foreground = ThemeService.Brush("TextSecondaryBrush"),
                     FontSize = 12
                 };
@@ -556,7 +562,7 @@ public sealed partial class MainPage
                 string cardLabel = value.Dimension == TagOrganizerDimension.Rating
                     ? WallpaperContentRatings.DisplayName(wp.EffectiveArchiveRating)
                     : valueLabel;
-                _tagOrganizer.RecordModified(id, stillMatches, cardLabel, wasRemoved: !add);
+                _tagOrganizer.RecordModified(id, stillMatches, cardLabel, wasRemoved: !add, dimension: value.Dimension);
             }
 
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
@@ -633,7 +639,7 @@ public sealed partial class MainPage
             if (!_tagOrganizer.IsModified(id) && !_tagOrganizer.IsPendingRemoval(id, out _)) continue;
             bool matches = ViewModel.WallpaperMatchesCurrentOrganizerScope(wp);
             string label = TagOrganizerState.FormatDimensionMeta(_tagOrganizer.Dimension, ViewModel.GetOrganizerLabels(wp, _tagOrganizer.Dimension));
-            _tagOrganizer.SyncPendingRemoval(id, matches, label);
+            _tagOrganizer.SyncPendingRemoval(id, matches, label, dimension: _tagOrganizer.Dimension);
         }
     }
 

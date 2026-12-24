@@ -20,6 +20,7 @@ public sealed partial class MainPage
     private ElementTheme? _lastThemeMode;
     private bool? _lastAdaptiveLightSurface;
     private WindowFinish? _lastWindowFinish;
+    private Color _lastAccentColor;
     private CardStyleSignature? _lastCardStyle;
     private bool _readabilityHooked;
     private bool _railLoadedHooked;
@@ -1549,7 +1550,8 @@ public sealed partial class MainPage
                 _modeChangeAnchor = null;
         }
         if (resized || _lastScene != prefs.Scene || _lastThemeMode != themes.Mode || cardStyleChanged
-            || _lastAdaptiveLightSurface != themes.IsLightAdaptiveSurface() || _lastWindowFinish != themes.Finish)
+            || _lastAdaptiveLightSurface != themes.IsLightAdaptiveSurface() || _lastWindowFinish != themes.Finish
+            || _lastAccentColor != themes.AccentColor)
             RefreshRealizedCards();
         if (restoreGalleryAnchor) WallpaperList.LayoutUpdated += RestoreGalleryPosition;
         InvalidateFilterStrip();
@@ -1575,6 +1577,7 @@ public sealed partial class MainPage
         _lastThemeMode = themes.Mode;
         _lastAdaptiveLightSurface = themes.IsLightAdaptiveSurface();
         _lastWindowFinish = themes.Finish;
+        _lastAccentColor = themes.AccentColor;
         _lastCardStyle = nextCardStyle;
         UpdateToolbarLayout();
         RefreshRailScrollFadeBrush();
