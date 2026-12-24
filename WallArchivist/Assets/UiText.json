@@ -2008,6 +2008,7 @@
     "已移出 {0} 张不在新范围内的锁定壁纸": "Removed {0} pinned card(s) outside the new scope",
     "已移到「{0}」（{1:N0} 项）。": "Moved {1:N0} items to \"{0}\".",
     "已移除": "Removed",
+    "已移除 {0} · 稍后移出": "Removed {0} · will remove",
     "已移除标签": "Tags removed",
     "已纳入 {0:N0} 条离库历史分类。发送前请核对工坊 ID。": "Includes {0:N0} past entries for removed wallpapers. Check the Workshop IDs before sharing.",
     "已继续壁纸播放": "Resumed wallpaper playback",

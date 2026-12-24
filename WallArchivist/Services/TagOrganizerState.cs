@@ -53,7 +53,8 @@ internal sealed record TagOrganizerCardDisplay(
     bool IsPendingRemoval,
     string? PendingRemovalLabel,
     bool IsBrushHovered,
-    string? BrushHoverLabel);
+    string? BrushHoverLabel,
+    bool PendingRemovalWasRemoved = false);
 
 internal readonly record struct TagOrganizerStandardGroup(string GroupName, string[] Tags);
 
@@ -91,6 +92,23 @@ internal static class TagOrganizerTaxonomy
         ("题材与氛围", ["scifi-mecha", "high-fantasy", "dark-gothic", "urban-city", "nature-ecology"]),
         ("其他", [VisualStyleTaxonomy.UnclassifiedId])
     ];
+
+    internal static string CustomTagId(string raw) => TextKey.Normalize(raw);
+
+    internal static FacetKey CustomTagKey(string raw) => new(FacetKind.Custom, CustomTagId(raw));
+
+    internal static TagOrganizerValue CreateCustomTagValue(string rawLabel, int count = 0, string? group = null)
+    {
+        string trimmed = rawLabel.Trim();
+        string id = CustomTagId(trimmed);
+        return new TagOrganizerValue(
+            TagOrganizerDimension.CustomTag,
+            id,
+            trimmed,
+            FacetKey: new FacetKey(FacetKind.Custom, id),
+            Group: group,
+            Count: count);
+    }
 
     internal static string DimensionLabel(TagOrganizerDimension dimension) => dimension switch
     {
@@ -178,10 +196,12 @@ internal static class TagOrganizerLayout
 
 internal sealed class TagOrganizerState
 {
+    private readonly record struct PendingRemovalEntry(string Label, bool WasRemoved);
+
     private readonly Dictionary<TagOrganizerDimension, List<TagOrganizerValue>> _recents = new();
     private readonly Dictionary<TagOrganizerDimension, TagOrganizerValue?> _brushTargets = new();
     private readonly HashSet<string> _modifiedKeys = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _pendingRemoval = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PendingRemovalEntry> _pendingRemoval = new(StringComparer.OrdinalIgnoreCase);
 
     internal bool IsActive { get; private set; }
     internal TagOrganizerDimension Dimension { get; private set; } = TagOrganizerDimension.Rating;
@@ -260,23 +280,23 @@ internal sealed class TagOrganizerState
             list.RemoveRange(cap, list.Count - cap);
     }
 
-    internal void RecordModified(string? key, bool stillMatchesFilter, string? newValueLabel)
+    internal void RecordModified(string? key, bool stillMatchesFilter, string? newValueLabel, bool wasRemoved = false)
     {
         if (string.IsNullOrWhiteSpace(key)) return;
         _modifiedKeys.Add(key);
         if (stillMatchesFilter)
             _pendingRemoval.Remove(key);
         else
-            _pendingRemoval[key] = newValueLabel ?? "";
+            _pendingRemoval[key] = new PendingRemovalEntry(newValueLabel ?? "", wasRemoved);
     }
 
-    internal void SyncPendingRemoval(string? key, bool stillMatchesFilter, string? newValueLabel)
+    internal void SyncPendingRemoval(string? key, bool stillMatchesFilter, string? newValueLabel, bool wasRemoved = false)
     {
         if (string.IsNullOrWhiteSpace(key)) return;
         if (stillMatchesFilter)
             _pendingRemoval.Remove(key);
         else
-            _pendingRemoval[key] = newValueLabel ?? "";
+            _pendingRemoval[key] = new PendingRemovalEntry(newValueLabel ?? "", wasRemoved);
     }
 
     internal void ClearPendingRemovals() => _pendingRemoval.Clear();
@@ -284,14 +304,19 @@ internal sealed class TagOrganizerState
     internal bool IsModified(string? key) =>
         !string.IsNullOrWhiteSpace(key) && _modifiedKeys.Contains(key);
 
-    internal bool IsPendingRemoval(string? key, out string? newValueLabel)
+    internal bool IsPendingRemoval(string? key, out string? newValueLabel) =>
+        IsPendingRemoval(key, out newValueLabel, out _);
+
+    internal bool IsPendingRemoval(string? key, out string? newValueLabel, out bool wasRemoved)
     {
-        if (!string.IsNullOrWhiteSpace(key) && _pendingRemoval.TryGetValue(key, out var label))
+        if (!string.IsNullOrWhiteSpace(key) && _pendingRemoval.TryGetValue(key, out var entry))
         {
-            newValueLabel = label;
+            newValueLabel = entry.Label;
+            wasRemoved = entry.WasRemoved;
             return true;
         }
         newValueLabel = null;
+        wasRemoved = false;
         return false;
     }
 
@@ -333,8 +358,10 @@ internal sealed class TagOrganizerState
 
     internal static string FormatBrushHoverMeta(string targetLabel) => $"→ {targetLabel}";
 
-    internal static string FormatPendingRemovalMeta(string newValueLabel) =>
-        UiText.Format($"已改为 {newValueLabel} · 稍后移出");
+    internal static string FormatPendingRemovalMeta(string valueLabel, bool wasRemoved = false) =>
+        wasRemoved
+            ? UiText.Format($"已移除 {valueLabel} · 稍后移出")
+            : UiText.Format($"已改为 {valueLabel} · 稍后移出");
 
     internal static string FormatStatusText(
         TagOrganizerMode mode,

@@ -17,6 +17,7 @@ internal static class TagOrganizerChecks
         CheckNarrowWindowBreakpoints(check);
         CheckFormattingAndOklchAccent(check);
         CheckStandardVocabularyAlignment(check);
+        CheckCustomTagNormalizationRoundTrip(check);
         CheckVisualStyleLockAndUndoRoundTrip(check);
         CheckManualSetIsolationAndTriStateHelper(check);
         CheckUiTextBilingualCoverage(check);
@@ -181,8 +182,20 @@ internal static class TagOrganizerChecks
         check(TagOrganizerState.FormatBrushHoverMeta("轻度擦边") == "→ 轻度擦边",
             "Brush hover preview formats with leading arrow");
         check(TagOrganizerState.FormatPendingRemovalMeta("全年龄").Contains("全年龄")
+            && TagOrganizerState.FormatPendingRemovalMeta("全年龄").Contains("已改为")
             && TagOrganizerState.FormatPendingRemovalMeta("全年龄").Contains("稍后移出"),
-            "Pending-removal metadata communicates new value and deferred removal");
+            "Pending-removal metadata for replace/add communicates 已改为 and deferred removal");
+        check(TagOrganizerState.FormatPendingRemovalMeta("雨景", wasRemoved: true).Contains("雨景")
+            && TagOrganizerState.FormatPendingRemovalMeta("雨景", wasRemoved: true).Contains("已移除")
+            && TagOrganizerState.FormatPendingRemovalMeta("雨景", wasRemoved: true).Contains("稍后移出"),
+            "Pending-removal metadata for removal communicates 已移除 and deferred removal");
+
+        var removeState = new TagOrganizerState();
+        removeState.Enter(TagOrganizerDimension.Scenery, TagOrganizerMode.MultiSelect);
+        removeState.RecordModified("workshop:9", stillMatchesFilter: false, newValueLabel: "雨景", wasRemoved: true);
+        check(removeState.IsPendingRemoval("workshop:9", out var remLbl, out bool remFlag)
+            && remLbl == "雨景" && remFlag,
+            "PendingRemoval tracks wasRemoved flag for removed multi-value tags");
 
         var darkAccent = TagOrganizerState.ComputeReadableAccent(new RgbColor(0x3B, 0x82, 0xF6), isLightSurface: false);
         var darkOklch = OklchColorMath.RgbToOklch(darkAccent);
@@ -208,6 +221,43 @@ internal static class TagOrganizerChecks
                 .Distinct(StringComparer.Ordinal)
                 .Count() == VisualStyleTaxonomy.StyleScales.Length,
             "Style groups cover every VisualStyleTaxonomy.StyleScales entry without omission");
+    }
+
+    private static void CheckCustomTagNormalizationRoundTrip(Action<bool, string> check)
+    {
+        var rules = ClassificationRules.Parse("""
+        {
+          "version": 1,
+          "works": [],
+          "scenery": [],
+          "items": {
+            "501": { "customTags": ["R-18", "Blue Sky"] }
+          }
+        }
+        """);
+        var index = new ClassificationIndex(
+            [new ClassificationInput("p501", "501", "Test", null, "scene", [], [], null, null)],
+            rules);
+
+        var r18Val = TagOrganizerTaxonomy.CreateCustomTagValue("R-18");
+        var blueSkyVal = TagOrganizerTaxonomy.CreateCustomTagValue("Blue Sky");
+        var tags = index.GetTags("p501").ToArray();
+        check(r18Val.FacetKey is { } r18Key && tags.Any(t => t.Key == r18Key),
+            "Normalized custom tag R-18 matches ClassificationIndex FacetKey exactly");
+        check(blueSkyVal.FacetKey is { } bsKey && tags.Any(t => t.Key == bsKey),
+            "Normalized custom tag Blue Sky matches ClassificationIndex FacetKey exactly");
+        check(r18Val.Id == TextKey.Normalize("R-18") && blueSkyVal.Id == TextKey.Normalize("Blue Sky"),
+            "CreateCustomTagValue uses TextKey.Normalize for FacetKey.Id and value Id");
+
+        // Removing via normalized key leaves zero duplicate/orphan entries
+        var edits = WallpaperTagOverrides.FromSelection(
+            index.GetAutomaticTags("p501"),
+            null,
+            tags.Where(t => t.Key != r18Val.FacetKey));
+        index.ApplyTagOverrides("p501", edits);
+        check(!index.GetTags("p501").Any(t => t.Key == r18Val.FacetKey)
+            && index.GetTags("p501").Any(t => t.Key == blueSkyVal.FacetKey),
+            "Removing normalized custom tag R-18 removes it cleanly without leaving duplicates");
     }
 
     private static void CheckVisualStyleLockAndUndoRoundTrip(Action<bool, string> check)

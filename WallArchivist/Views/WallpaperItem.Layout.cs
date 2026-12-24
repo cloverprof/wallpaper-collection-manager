@@ -672,7 +672,7 @@ public sealed partial class WallpaperItem
         if (_organizerDisplay is { } org)
         {
             string orgText = org.IsPendingRemoval
-                ? TagOrganizerState.FormatPendingRemovalMeta(org.PendingRemovalLabel ?? "")
+                ? TagOrganizerState.FormatPendingRemovalMeta(org.PendingRemovalLabel ?? "", org.PendingRemovalWasRemoved)
                 : (org.IsBrushHovered && !string.IsNullOrEmpty(org.BrushHoverLabel)
                     ? TagOrganizerState.FormatBrushHoverMeta(org.BrushHoverLabel)
                     : org.DimensionText);

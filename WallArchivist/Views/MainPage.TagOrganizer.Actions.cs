@@ -212,16 +212,13 @@ public sealed partial class MainPage
             : StripOrganizerCountSuffix(raw).Trim();
         if (dim == TagOrganizerDimension.CustomTag)
         {
+            string normId = TagOrganizerTaxonomy.CustomTagId(cleaned);
             var existing = _organizerAllCandidates.FirstOrDefault(v =>
-                string.Equals(v.Label, cleaned, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(v.Id, cleaned, StringComparison.OrdinalIgnoreCase));
+                string.Equals(v.Id, normId, StringComparison.Ordinal)
+                || string.Equals(v.Label, cleaned, StringComparison.OrdinalIgnoreCase));
             if (existing is not null) return existing;
-            if (cleaned.Length == 0) return null;
-            return new TagOrganizerValue(
-                TagOrganizerDimension.CustomTag,
-                cleaned,
-                cleaned,
-                FacetKey: new FacetKey(FacetKind.Custom, cleaned));
+            if (cleaned.Length == 0 || normId.Length == 0) return null;
+            return TagOrganizerTaxonomy.CreateCustomTagValue(cleaned);
         }
         return _organizerAllCandidates.FirstOrDefault(v =>
             string.Equals(v.Label, cleaned, StringComparison.OrdinalIgnoreCase)
@@ -315,6 +312,7 @@ public sealed partial class MainPage
                 f => f.Wallpapers.Select(w => w.Key).ToHashSet(StringComparer.OrdinalIgnoreCase));
         }
 
+        bool anyContentChanged = false;
         for (int i = 0; i < _organizerChipSlots.Count; i++)
         {
             var (btn, val) = _organizerChipSlots[i];
@@ -332,7 +330,12 @@ public sealed partial class MainPage
                 prefix = TagOrganizerState.TriStatePrefix(tri);
                 hasSomeOrAll = tri != TagOrganizerChipTriState.None;
             }
-            btn.Content = $"{digit} {prefix}{val.Label}";
+            string nextContent = $"{digit} {prefix}{val.Label}";
+            if (!string.Equals(btn.Content as string, nextContent, StringComparison.Ordinal))
+            {
+                btn.Content = nextContent;
+                anyContentChanged = true;
+            }
             btn.IsEnabled = !isMultiMode || expanded.Length > 0 || val.IsRestoreRating;
 
             if (isBrushActive || (hasSomeOrAll && val.Dimension != TagOrganizerDimension.Rating))
@@ -345,6 +348,11 @@ public sealed partial class MainPage
                 btn.Background = ThemeService.Brush("SurfaceBrush");
                 btn.BorderBrush = ThemeService.Brush("BorderBrush");
             }
+        }
+        if (anyContentChanged)
+        {
+            MeasureOrganizerChips();
+            UpdateTagOrganizerLayout(_lastTagOrganizerWidth > 0 ? _lastTagOrganizerWidth : Workspace.ActualWidth);
         }
     }
 
@@ -400,7 +408,7 @@ public sealed partial class MainPage
                 var sub = new MenuFlyoutSubItem { Text = UiText.Get(group.GroupName) };
                 foreach (string tag in group.Tags)
                 {
-                    var val = new TagOrganizerValue(dim, tag, tag, FacetKey: new FacetKey(FacetKind.Custom, tag), Group: group.GroupName);
+                    var val = TagOrganizerTaxonomy.CreateCustomTagValue(tag, group: group.GroupName);
                     var item = new MenuFlyoutItem { Text = tag };
                     item.Click += async (_, _) => await HandleOrganizerQuickValueClickAsync(val);
                     sub.Items.Add(item);
@@ -548,7 +556,7 @@ public sealed partial class MainPage
                 string cardLabel = value.Dimension == TagOrganizerDimension.Rating
                     ? WallpaperContentRatings.DisplayName(wp.EffectiveArchiveRating)
                     : valueLabel;
-                _tagOrganizer.RecordModified(id, stillMatches, cardLabel);
+                _tagOrganizer.RecordModified(id, stillMatches, cardLabel, wasRemoved: !add);
             }
 
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
@@ -657,7 +665,7 @@ public sealed partial class MainPage
         string id = MainViewModel.OrganizerIdentityOf(wp);
         var labels = ViewModel.GetOrganizerLabels(wp, _tagOrganizer.Dimension, setNamesByKey);
         string meta = TagOrganizerState.FormatDimensionMeta(_tagOrganizer.Dimension, labels);
-        bool isPending = _tagOrganizer.IsPendingRemoval(id, out var pendingLabel);
+        bool isPending = _tagOrganizer.IsPendingRemoval(id, out var pendingLabel, out bool pendingWasRemoved);
         bool isMod = _tagOrganizer.IsModified(id);
         string? hoverLabel = isBrushHovered && _tagOrganizer.ActiveBrushTarget is { } bt ? bt.Label : null;
         return new TagOrganizerCardDisplay(
@@ -667,7 +675,8 @@ public sealed partial class MainPage
             IsPendingRemoval: isPending,
             PendingRemovalLabel: pendingLabel,
             IsBrushHovered: isBrushHovered && hoverLabel is not null,
-            BrushHoverLabel: hoverLabel);
+            BrushHoverLabel: hoverLabel,
+            PendingRemovalWasRemoved: pendingWasRemoved);
     }
 
     private void RefreshRealizedOrganizerCards()

@@ -262,14 +262,15 @@ public partial class MainViewModel
 
     internal TagOrganizerValue[] GetOrganizerCustomTagCandidates(IReadOnlyList<WallpaperInfo> scope)
     {
-        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal);
         if (_classificationIndex is { } index)
         {
             foreach (var tag in index.EditableTags())
             {
-                if (tag.Key.Kind == FacetKind.Custom && tag.Key.Id.Length > 0)
-                    labels.TryAdd(tag.Key.Id, tag.Name);
+                if (tag.Key.Kind != FacetKind.Custom || tag.Key.Id.Length == 0) continue;
+                string normId = TagOrganizerTaxonomy.CustomTagId(tag.Key.Id);
+                if (normId.Length > 0) labels.TryAdd(normId, tag.Name);
             }
             foreach (var wp in scope)
             {
@@ -277,8 +278,10 @@ public partial class MainViewModel
                 foreach (var tag in index.GetTags(path))
                 {
                     if (tag.Key.Kind != FacetKind.Custom || tag.Key.Id.Length == 0) continue;
-                    labels.TryAdd(tag.Key.Id, tag.Name);
-                    counts[tag.Key.Id] = counts.GetValueOrDefault(tag.Key.Id) + 1;
+                    string normId = TagOrganizerTaxonomy.CustomTagId(tag.Key.Id);
+                    if (normId.Length == 0) continue;
+                    labels.TryAdd(normId, tag.Name);
+                    counts[normId] = counts.GetValueOrDefault(normId) + 1;
                 }
             }
         }
@@ -286,7 +289,10 @@ public partial class MainViewModel
         foreach (var group in TagOrganizerTaxonomy.StandardCustomTagGroups)
         {
             foreach (string std in group.Tags)
-                labels.TryAdd(std, std);
+            {
+                string normId = TagOrganizerTaxonomy.CustomTagId(std);
+                if (normId.Length > 0) labels.TryAdd(normId, std);
+            }
         }
 
         return labels
