@@ -40,11 +40,11 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
         new(FacetKind.Character), new(FacetKind.Work), new(FacetKind.Author), new(FacetKind.Type),
         new(FacetKind.Scenery), new(FacetKind.Custom), new(FacetKind.WorkshopTag), new(FacetKind.Preference),
         new(FacetKind.TitleKeyword), new(FacetKind.ColorTone), new(FacetKind.Brightness),
-        new(FacetKind.Complexity), new(FacetKind.Mood), new(FacetKind.StyleScale)
+        new(FacetKind.Complexity), new(FacetKind.StyleScale)
     ];
 
     internal static List<FacetKind> FilterSupportedKinds(IEnumerable<FacetKind> kinds) =>
-        kinds.Where(k => Enum.IsDefined(k) && Array.Exists(TagChoices, choice => choice.Kind == k))
+        kinds.Where(k => ClassificationFolderPath.IsActiveFacetKind(k) && Array.Exists(TagChoices, choice => choice.Kind == k))
             .Distinct()
             .ToList();
 

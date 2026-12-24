@@ -3,9 +3,9 @@ using System.Buffers;
 namespace WallArchivist.Services;
 
 /// <summary>
-/// Deterministic, zero-AI pixel statistics extracted from a decoded BGRA8 frame (< 1.5 ms on 224x224).
-/// Produces exact ColorTone (10 categories), Brightness (3), Complexity (3), and compact numeric
-/// priors used to calibrate Mood / StyleScale scoring.
+/// Deterministic, zero-AI pixel statistics extracted from a decoded BGRA8 frame (&lt; 1.5 ms on 224x224).
+/// Produces strict single-bucket ColorTone (8 hues + monochrome + ivory + multicolor + unclassified),
+/// tightened Brightness (3), Complexity (3), and compact numeric priors for StyleScale scoring.
 /// </summary>
 internal readonly record struct VisualPixelAnalysis(
     string[] ColorTones,
@@ -31,13 +31,23 @@ internal static class VisualPixelStyleAnalyzer
         "red", "pink", "orange", "yellow", "green", "cyan", "blue", "purple"
     ];
 
+    internal const float VividSaturationFloor = 0.22f;
+    internal const float VividDeltaFloor = 0.11f;
+    internal const float VividValueFloor = 0.18f;
+    internal const float SingleHueMinChromaticFrac = 0.22f;
+    internal const float SingleHueMinCoverage = 0.14f;
+    internal const float SingleHueMinShare = 0.55f;
+    internal const float SingleHueMinLeadDiff = 0.18f;
+    internal const float SingleHueMinLeadRatio = 1.50f;
+    internal const float MultiColorMinChromaticFrac = 0.28f;
+
     internal static VisualPixelAnalysis AnalyzeBgra(ReadOnlySpan<byte> bgra, int width, int height)
     {
         if (width < 4 || height < 4 || bgra.Length < width * height * 4)
         {
             return new VisualPixelAnalysis(
-                ["monochrome"], "balanced", "moderate",
-                0.5f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0.4f, true);
+                [VisualStyleTaxonomy.UnclassifiedId], "balanced", "moderate",
+                0.5f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0.5f, false);
         }
 
         // Subsample to <= 112px on the longer side for deterministic sub-millisecond analysis.
@@ -70,16 +80,20 @@ internal static class VisualPixelStyleAnalyzer
         int total = gw * gh;
         Span<int> colorHist = stackalloc int[64]; // 4x4x4 RGB quantized color histogram
         Span<float> hueWeights = stackalloc float[ChromaticBinCount];
+        Span<int> huePixelCounts = stackalloc int[ChromaticBinCount];
         colorHist.Clear();
         hueWeights.Clear();
+        huePixelCounts.Clear();
 
         double lumaSum = 0;
+        double lumaSqSum = 0;
         double satSum = 0;
         double chromaSum = 0;
         float minLuma = 1f, maxLuma = 0f;
         int darkCount = 0;
         int brightCount = 0;
         int chromaticCount = 0;
+        int lowSatCount = 0;
         int brightAchromaticCount = 0;
         int neonCount = 0;
 
@@ -106,9 +120,10 @@ internal static class VisualPixelStyleAnalyzer
                 float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
                 lumaGrid[gRow + gx] = y;
                 lumaSum += y;
+                lumaSqSum += y * y;
                 if (y < minLuma) minLuma = y;
                 if (y > maxLuma) maxLuma = y;
-                if (y < 0.24f) darkCount++;
+                if (y < 0.22f) darkCount++;
                 else if (y > 0.76f) brightCount++;
 
                 // 4x4x4 quantized RGB bin for color entropy
@@ -122,7 +137,15 @@ internal static class VisualPixelStyleAnalyzer
                 satSum += sat;
                 chromaSum += delta;
 
-                if (sat >= 0.14f && delta >= 0.086f)
+                if (sat < 0.14f && delta < 0.07f)
+                {
+                    lowSatCount++;
+                    if (y >= 0.82f && sat < 0.12f)
+                        brightAchromaticCount++;
+                }
+
+                // Stricter chromatic pixel gate keeps dark shadows and gray fog from polluting hue bins.
+                if (sat >= VividSaturationFloor && delta >= VividDeltaFloor && maxC >= VividValueFloor)
                 {
                     chromaticCount++;
 
@@ -134,43 +157,51 @@ internal static class VisualPixelStyleAnalyzer
                     if (hue < 0f) hue += 360f;
 
                     int bin = MapHueToBin(hue, sat, maxC);
-                    // Emphasize vivid chromatic areas while retaining rich dark blues/reds.
-                    float weight = MathF.Pow(sat, 1.15f) * (0.28f + 0.72f * maxC);
+                    huePixelCounts[bin]++;
+                    // Use gentle saturation weighting so vivid blues never drown out equal-area pastel pinks/warm tones.
+                    float weight = (0.55f + 0.45f * sat) * (0.45f + 0.55f * maxC);
                     hueWeights[bin] += weight;
 
                     if (sat >= 0.62f && maxC >= 0.45f && (bin is 1 or 5 or 6 or 7))
                         neonCount++;
-                }
-                else if (y >= 0.80f && sat < 0.15f)
-                {
-                    brightAchromaticCount++;
                 }
             }
         }
 
         float invTotal = 1f / total;
         float meanLuma = (float)(lumaSum * invTotal);
+        float lumaVar = MathF.Max(0f, (float)(lumaSqSum * invTotal) - meanLuma * meanLuma);
+        float lumaStd = MathF.Sqrt(lumaVar);
         float meanSat = (float)(satSum * invTotal);
         float meanChroma = (float)(chromaSum * invTotal);
         float darkFrac = darkCount * invTotal;
         float brightFrac = brightCount * invTotal;
         float chromaticFrac = chromaticCount * invTotal;
+        float lowSatFrac = lowSatCount * invTotal;
         float brightAchromaticFrac = brightAchromaticCount * invTotal;
         float neonRatio = neonCount * invTotal;
         float lumaRange = maxLuma - minLuma;
 
-        // 1. Brightness (3 categories)
+        // 1. Brightness (3 balanced categories: 暗色 / 中性 / 明亮)
         string brightness;
-        if (meanLuma < 0.34f || (meanLuma < 0.41f && darkFrac >= 0.50f))
+        if (meanLuma < 0.30f || (meanLuma < 0.35f && darkFrac >= 0.60f))
             brightness = "dark";
-        else if (meanLuma >= 0.64f || (meanLuma >= 0.57f && brightFrac >= 0.46f))
+        else if (meanLuma >= 0.66f || (meanLuma >= 0.60f && brightFrac >= 0.52f))
             brightness = "bright";
         else
             brightness = "balanced";
 
-        // 2. ColorTone (10 categories, up to 2 dominant except monochrome which is exclusive)
-        bool isHighKeyIvory = brightAchromaticFrac >= 0.62f && meanLuma >= 0.76f && darkFrac < 0.08f && chromaticFrac < 0.12f;
-        bool isMonochrome = !isHighKeyIvory && chromaticFrac < 0.048f && meanChroma < 0.058f;
+        // 2. Strict ColorTone (single bucket: 8 hues, monochrome, ivory, multicolor, or unclassified)
+        bool isHighKeyIvory = brightAchromaticFrac >= 0.72f
+            && meanLuma >= 0.80f
+            && darkFrac < 0.05f
+            && chromaticFrac < 0.06f
+            && meanChroma < 0.045f;
+        bool isMonochrome = !isHighKeyIvory
+            && lowSatFrac >= 0.90f
+            && chromaticFrac < 0.025f
+            && meanChroma < 0.035f
+            && (lumaRange >= 0.20f || lumaStd >= 0.08f);
 
         float totalHueWeight = 0f;
         for (int i = 0; i < ChromaticBinCount; i++) totalHueWeight += hueWeights[i];
@@ -185,13 +216,13 @@ internal static class VisualPixelStyleAnalyzer
             : 0f;
 
         string[] colorTones = ResolveColorTones(
-            isMonochrome, isHighKeyIvory, chromaticFrac, brightAchromaticFrac, meanLuma, darkFrac, hueWeights, totalHueWeight);
+            isMonochrome, isHighKeyIvory, chromaticFrac, chromaticCount, total, hueWeights, huePixelCounts, totalHueWeight);
 
-        // 3. Complexity (3 categories): Sobel edge density + RGB histogram entropy + 7x7 tile variance
+        // 3. Complexity (3 balanced categories: 简洁 / 适中 / 丰富)
         float complexityScore = ComputeComplexityScore(lumaGrid, gw, gh, colorHist, total);
-        string complexity = complexityScore < 0.46f
+        string complexity = complexityScore < 0.28f
             ? "minimal"
-            : complexityScore >= 0.73f
+            : complexityScore >= 0.62f
                 ? "intricate"
                 : "moderate";
 
@@ -213,9 +244,13 @@ internal static class VisualPixelStyleAnalyzer
 
     private static int MapHueToBin(float hue, float sat, float val)
     {
-        // Pink vs Red separation: sakura/pastel pink sits near 305..348 or light/low-sat red [348..360, 0..14].
-        if (hue >= 305f && hue < 348f) return 1; // pink
-        if ((hue >= 348f || hue < 15f))
+        // Pink vs Red / Purple separation: dark magenta shadows never masquerade as sakura pink.
+        if (hue >= 305f && hue < 348f)
+        {
+            if (val < 0.45f) return hue < 328f ? 7 : 0;
+            return 1; // pink
+        }
+        if (hue >= 348f || hue < 15f)
         {
             if (val >= 0.70f && sat < 0.56f) return 1; // pastel pink
             return 0; // red
@@ -232,23 +267,33 @@ internal static class VisualPixelStyleAnalyzer
         bool isMonochrome,
         bool isHighKeyIvory,
         float chromaticFrac,
-        float brightAchromaticFrac,
-        float meanLuma,
-        float darkFrac,
+        int chromaticCount,
+        int totalPixels,
         ReadOnlySpan<float> hueWeights,
+        ReadOnlySpan<int> huePixelCounts,
         float totalHueWeight)
     {
         if (isMonochrome) return ["monochrome"];
         if (isHighKeyIvory) return ["ivory"];
 
-        if (totalHueWeight <= 1e-4f)
-            return meanLuma >= 0.74f && darkFrac < 0.10f ? ["ivory"] : ["monochrome"];
+        if (totalHueWeight <= 1e-4f || chromaticCount <= 0 || chromaticFrac < SingleHueMinChromaticFrac)
+            return [VisualStyleTaxonomy.UnclassifiedId];
 
         int top1 = -1, top2 = -1;
-        float w1 = -1f, w2 = -1f;
+        float w1 = 0f, w2 = 0f;
+        int significantHueBins = 0;
+        float invTotal = 1f / Math.Max(1, totalPixels);
+        float invChromaCount = 1f / chromaticCount;
+
         for (int i = 0; i < ChromaticBinCount; i++)
         {
             float w = hueWeights[i];
+            float weightShare = w / totalHueWeight;
+            float areaShare = huePixelCounts[i] * invChromaCount;
+            float coverage = huePixelCounts[i] * invTotal;
+            if ((weightShare >= 0.15f || areaShare >= 0.15f) && coverage >= 0.06f)
+                significantHueBins++;
+
             if (w > w1)
             {
                 top2 = top1; w2 = w1;
@@ -260,27 +305,31 @@ internal static class VisualPixelStyleAnalyzer
             }
         }
 
-        // High-key white/ivory backdrop with clear chromatic accent -> combine ivory + accent.
-        if (brightAchromaticFrac >= 0.44f && meanLuma >= 0.68f && darkFrac < 0.14f)
-        {
-            if (top1 >= 0 && chromaticFrac >= 0.10f)
-                return brightAchromaticFrac >= 0.56f
-                    ? ["ivory", ChromaticBinIds[top1]]
-                    : [ChromaticBinIds[top1], "ivory"];
-            return ["ivory"];
-        }
+        if (top1 < 0)
+            return [VisualStyleTaxonomy.UnclassifiedId];
 
-        if (top1 < 0) return ["monochrome"];
+        float weightShare1 = w1 / totalHueWeight;
+        float weightShare2 = top2 >= 0 ? w2 / totalHueWeight : 0f;
+        float areaShare1 = huePixelCounts[top1] * invChromaCount;
+        float areaShare2 = top2 >= 0 ? huePixelCounts[top2] * invChromaCount : 0f;
+        float top1Coverage = huePixelCounts[top1] * invTotal;
+        bool hasClearWeightLead = (weightShare1 - weightShare2) >= SingleHueMinLeadDiff
+            && (w2 <= 1e-6f || w1 >= w2 * SingleHueMinLeadRatio);
+        bool hasClearAreaLead = (areaShare1 - areaShare2) >= SingleHueMinLeadDiff;
 
-        // Include a secondary dominant color when genuinely dual-toned (e.g. cyberpunk pink + cyan).
-        if (top2 >= 0
-            && w2 / totalHueWeight >= 0.24f
-            && w2 >= w1 * 0.46f)
-        {
-            return [ChromaticBinIds[top1], ChromaticBinIds[top2]];
-        }
+        if (weightShare1 >= SingleHueMinShare
+            && areaShare1 >= SingleHueMinShare
+            && top1Coverage >= SingleHueMinCoverage
+            && hasClearWeightLead
+            && hasClearAreaLead)
+            return [ChromaticBinIds[top1]];
 
-        return [ChromaticBinIds[top1]];
+        // Richly colored scene with multiple distinct hues and no clear single winner -> 多彩.
+        if (chromaticFrac >= MultiColorMinChromaticFrac && significantHueBins >= 2)
+            return [VisualStyleTaxonomy.MultiColorId];
+
+        // Ambiguous / dim / foggy / low-contrast scene without a dominant hue -> 未分类.
+        return [VisualStyleTaxonomy.UnclassifiedId];
     }
 
     private static float ComputeComplexityScore(

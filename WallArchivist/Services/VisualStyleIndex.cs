@@ -10,7 +10,6 @@ internal sealed record VisualStyleEntry
     public string[] ColorTones { get; init; } = [];
     public string Brightness { get; init; } = "balanced";
     public string Complexity { get; init; } = "moderate";
-    public string[] Moods { get; init; } = [];
     public string[] StyleScales { get; init; } = [];
     public long PreviewWriteTicks { get; init; }
     public long PreviewLength { get; init; }
@@ -19,11 +18,10 @@ internal sealed record VisualStyleEntry
 
     internal bool MatchesFacet(FacetKind kind, string rawValue, string normalizedValue) => kind switch
     {
-        FacetKind.ColorTone => MatchesAny(ColorTones, kind, rawValue, normalizedValue),
+        FacetKind.ColorTone => MatchesAny(ColorTones.Length > 0 ? ColorTones : [VisualStyleTaxonomy.UnclassifiedId], kind, rawValue, normalizedValue),
         FacetKind.Brightness => VisualStyleTaxonomy.MatchesQuery(kind, Brightness, rawValue, normalizedValue),
         FacetKind.Complexity => VisualStyleTaxonomy.MatchesQuery(kind, Complexity, rawValue, normalizedValue),
-        FacetKind.Mood => MatchesAny(Moods, kind, rawValue, normalizedValue),
-        FacetKind.StyleScale => MatchesAny(StyleScales, kind, rawValue, normalizedValue),
+        FacetKind.StyleScale => MatchesAny(StyleScales.Length > 0 ? StyleScales : [VisualStyleTaxonomy.UnclassifiedId], kind, rawValue, normalizedValue),
         _ => false
     };
 
@@ -42,7 +40,6 @@ internal sealed record VisualStyleEntry
         ColorTones = InternArray(FacetKind.ColorTone, ColorTones),
         Brightness = VisualStyleTaxonomy.CanonicalId(FacetKind.Brightness, Brightness),
         Complexity = VisualStyleTaxonomy.CanonicalId(FacetKind.Complexity, Complexity),
-        Moods = InternArray(FacetKind.Mood, Moods),
         StyleScales = InternArray(FacetKind.StyleScale, StyleScales)
     };
 
@@ -64,15 +61,15 @@ internal sealed record VisualStyleIndexDocument
 
 /// <summary>
 /// Dedicated, lightweight persistence store (<c>visual-style-index.json</c> in the profile/library folder)
-/// for deterministic pixel tones/brightness/complexity and TinyCLIP mood/style classifications.
+/// for deterministic pixel tones/brightness/complexity and TinyCLIP style classifications.
 /// Keyed by canonical wallpaper identity with preview file mtime+size stamps for O(1) incremental rescans.
 /// Completely isolated from <c>classification.rules.json</c> and <c>classification.manual.json</c>.
 /// </summary>
 internal sealed class VisualStyleIndex
 {
     internal const string FileName = "visual-style-index.json";
-    internal const int CurrentVersion = 1;
-    internal const int CurrentAnalyzerVersion = 1;
+    internal const int CurrentVersion = 2;
+    internal const int CurrentAnalyzerVersion = 2;
     private const int MaxIndexBytes = 16 * 1024 * 1024;
 
     private static readonly JsonSerializerOptions CompactJsonOptions = new()

@@ -163,39 +163,38 @@ public sealed partial class MainPage
                 ("-类型:网页", "排除网页壁纸")
             ]);
 
-        AddSection("按画面色调与氛围",
+        AddSection("按色调与画风",
         en
             ? [
-                ("tone:blue", "蓝调 / 青蓝"),
-                ("tone:monochrome", "黑白单色"),
-                ("brightness:dark", "深色护眼"),
-                ("complexity:minimal", "留白极简"),
-                ("complexity:intricate", "华丽繁复"),
-                ("mood:melancholic", "忧郁静谧"),
-                ("style:epic", "宏大史诗"),
-                ("style:painterly", "厚涂华丽")
+                ("tone:blue", "Blue / Cyan"),
+                ("tone:multicolor", "Multicolor"),
+                ("tone:monochrome", "Monochrome B&W"),
+                ("brightness:dark", "Dark / Night"),
+                ("complexity:minimal", "Simple & Clean"),
+                ("complexity:intricate", "Rich Detail"),
+                ("style:anime", "Anime"),
+                ("style:photo", "Photorealistic")
             ]
             : [
                 ("色调:蓝", "蓝调 / 青蓝"),
+                ("色调:多彩", "多彩"),
                 ("色调:黑白", "黑白单色"),
-                ("明暗:深色", "深色护眼"),
-                ("繁简:极简", "留白极简"),
-                ("繁简:华丽", "华丽繁复"),
-                ("氛围:忧郁", "忧郁静谧"),
-                ("场面:宏大", "宏大史诗"),
-                ("风格:厚涂", "厚涂华丽")
+                ("明暗:暗色", "暗色护眼"),
+                ("繁简:简洁", "简洁留白"),
+                ("繁简:丰富", "细节丰富"),
+                ("画风:二次元", "二次元插画"),
+                ("画风:写实", "写实摄影")
             ]);
 
         AddSection("按指定项目查找（点后继续输入）",
         en
             ? [
-                ("work:", "作品名"),
-                ("char:", "角色名"),
-                ("author:", "作者名"),
-                ("tag:", "原始标签"),
-                ("tone:", "主色调"),
-                ("mood:", "情绪氛围"),
-                ("style:", "场面与画风")
+                ("work:", "Work"),
+                ("char:", "Character"),
+                ("author:", "Author"),
+                ("tag:", "Tag"),
+                ("tone:", "Color tone"),
+                ("style:", "Art style")
             ]
             : [
                 ("作品:", "作品名"),
@@ -203,8 +202,7 @@ public sealed partial class MainPage
                 ("作者:", "作者名"),
                 ("标签:", "原始标签"),
                 ("色调:", "主色调"),
-                ("氛围:", "情绪氛围"),
-                ("风格:", "场面与画风")
+                ("画风:", "画风")
             ]);
 
         var footer = new Grid { ColumnSpacing = 8, Padding = new Thickness(0, 2, 0, 0) };

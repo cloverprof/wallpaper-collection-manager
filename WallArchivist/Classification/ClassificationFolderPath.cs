@@ -4,6 +4,29 @@ namespace WallArchivist.Classification;
 
 internal sealed class ClassificationFolderPath
 {
+    internal static readonly FacetKind[] RegularDimensions =
+    [
+        FacetKind.Work,
+        FacetKind.Character,
+        FacetKind.Author,
+        FacetKind.Type,
+        FacetKind.Scenery,
+        FacetKind.WorkshopTag,
+        FacetKind.Preference,
+        FacetKind.TitleKeyword,
+        FacetKind.Custom
+    ];
+
+    internal static readonly FacetKind[] VisualDimensions =
+    [
+        FacetKind.ColorTone,
+        FacetKind.Brightness,
+        FacetKind.Complexity,
+        FacetKind.StyleScale
+    ];
+
+    internal static bool IsActiveFacetKind(FacetKind kind) => Enum.IsDefined(kind) && kind != FacetKind.Mood;
+
     private readonly List<FacetOption> _folders = [];
     private readonly Dictionary<int, FacetKind> _groupingByDepth = [];
 
@@ -17,7 +40,7 @@ internal sealed class ClassificationFolderPath
         : _folders[^1].Key.Kind == FacetKind.Work && CanGroupBy(FacetKind.Character) ? FacetKind.Character
         : null;
 
-    public bool CanGroupBy(FacetKind kind) => Enum.IsDefined(kind) && _folders.All(folder => folder.Key.Kind != kind);
+    public bool CanGroupBy(FacetKind kind) => IsActiveFacetKind(kind) && _folders.All(folder => folder.Key.Kind != kind);
 
     public bool TrySetGrouping(FacetKind kind)
     {

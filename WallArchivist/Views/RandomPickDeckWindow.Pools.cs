@@ -91,7 +91,7 @@ public sealed partial class RandomPickDeckWindow
         Characters = 1,
         SetsAndGroups = 2,
         ToneAndBrightness = 3,
-        MoodAndStyle = 4
+        Style = 4
     }
 
     private readonly RandomPickDeckPoolFilter _poolFilter = new();
@@ -221,7 +221,7 @@ public sealed partial class RandomPickDeckWindow
         PoolBuilderTab.Characters => UiText.IsEnglish ? "Characters" : "角色",
         PoolBuilderTab.SetsAndGroups => UiText.Get("壁纸集 / 分组"),
         PoolBuilderTab.ToneAndBrightness => UiText.Get("色调与明暗"),
-        _ => UiText.Get("氛围与场景风格")
+        _ => UiText.Get("画风")
     };
 
     private void UpdateScopeButtonVisual()
@@ -234,7 +234,7 @@ public sealed partial class RandomPickDeckWindow
         ScopeDrawerButtonLabel.Text = customActive
             ? UiText.Format($"范围 ({_poolFilter.TotalSelectedCount})")
             : UiText.Get("抽取范围");
-        ToolTipService.SetToolTip(ScopeDrawerButton, UiText.Get("展开自定义筛选范围（作品、角色、壁纸集、色调、氛围与风格）。"));
+        ToolTipService.SetToolTip(ScopeDrawerButton, UiText.Get("展开自定义筛选范围（作品、角色、壁纸集、色调与画风）。"));
         AutomationProperties.SetName(ScopeDrawerButton, ScopeDrawerButtonLabel.Text);
     }
 
@@ -277,7 +277,7 @@ public sealed partial class RandomPickDeckWindow
         });
         _poolMatchModeToggle.BorderThickness = new Thickness(1);
         ToolTipService.SetToolTip(_poolMatchModeToggle,
-            UiText.Get("默认：同一维度内多选为「或」，不同维度间为「且」（例如 鸣潮/战双 且 忧郁静谧）。开启后任意维度命中即可。"));
+            UiText.Get("默认：同一维度内多选为「或」，不同维度间为「且」（例如 鸣潮/战双 且 蓝调）。开启后任意维度命中即可。"));
         Grid.SetColumn(_poolMatchModeToggle, 1);
         headerRow.Children.Add(_poolMatchModeToggle);
 
@@ -348,7 +348,7 @@ public sealed partial class RandomPickDeckWindow
             PoolBuilderTab.Characters,
             PoolBuilderTab.SetsAndGroups,
             PoolBuilderTab.ToneAndBrightness,
-            PoolBuilderTab.MoodAndStyle
+            PoolBuilderTab.Style
         ];
         foreach (var tab in tabs)
         {
@@ -534,7 +534,7 @@ public sealed partial class RandomPickDeckWindow
             (PoolBuilderTab.Characters, GetPoolTabLabel(PoolBuilderTab.Characters), _poolFilter.SelectedCharacters.Count),
             (PoolBuilderTab.SetsAndGroups, GetPoolTabLabel(PoolBuilderTab.SetsAndGroups), _poolFilter.SetsAndGroupsSelectedCount),
             (PoolBuilderTab.ToneAndBrightness, GetPoolTabLabel(PoolBuilderTab.ToneAndBrightness), _poolFilter.SelectedTones.Count + _poolFilter.SelectedBrightness.Count + _poolFilter.SelectedComplexity.Count),
-            (PoolBuilderTab.MoodAndStyle, GetPoolTabLabel(PoolBuilderTab.MoodAndStyle), _poolFilter.SelectedMoods.Count + _poolFilter.SelectedStyles.Count)
+            (PoolBuilderTab.Style, GetPoolTabLabel(PoolBuilderTab.Style), _poolFilter.SelectedStyles.Count)
         ];
         foreach (var (tab, label, count) in meta)
         {
@@ -593,11 +593,10 @@ public sealed partial class RandomPickDeckWindow
                 AddChipSection(UiText.Get("明暗"), catalog.Brightness, _poolFilter.SelectedBrightness, "", null, showZeroCounts: true);
                 AddChipSection(UiText.Get("画面繁简"), catalog.Complexity, _poolFilter.SelectedComplexity, "", null, showZeroCounts: true);
                 break;
-            case PoolBuilderTab.MoodAndStyle:
+            case PoolBuilderTab.Style:
                 if (!catalog.HasVisualStyleData)
                     AddVisualUnscannedHint();
-                AddChipSection(UiText.Get("情绪氛围"), catalog.Moods, _poolFilter.SelectedMoods, "", null, showZeroCounts: true);
-                AddChipSection(UiText.Get("场景与画风"), catalog.Styles, _poolFilter.SelectedStyles, "", null, showZeroCounts: true);
+                AddChipSection(UiText.Get("画风"), catalog.Styles, _poolFilter.SelectedStyles, "", null, showZeroCounts: true);
                 break;
         }
     }
@@ -620,7 +619,7 @@ public sealed partial class RandomPickDeckWindow
                     new FontIcon { Glyph = "\uE946", FontSize = 12.5, Foreground = ThemeService.Brush("PrimaryBrush") },
                     new TextBlock
                     {
-                        Text = UiText.Get("尚未建立视觉色调与氛围索引：请先在主界面「规则与数据 → 扫描色调与氛围…」执行一次扫描。"),
+                        Text = UiText.Get("尚未建立视觉色调与画风索引：请先在主界面「规则与数据 → 扫描色调与画风…」执行一次扫描。"),
                         FontSize = 12,
                         TextWrapping = TextWrapping.Wrap,
                         Foreground = _textPrimaryBrush

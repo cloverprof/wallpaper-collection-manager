@@ -22,7 +22,6 @@ internal enum SearchField
     ColorTone,
     Brightness,
     Complexity,
-    Mood,
     StyleScale
 }
 
@@ -82,7 +81,7 @@ internal sealed class WallpaperSearchQuery
         {
             var field = clauses[i].Field;
             if (field is SearchField.ColorTone or SearchField.Brightness or SearchField.Complexity
-                or SearchField.Mood or SearchField.StyleScale)
+                or SearchField.StyleScale)
             {
                 UsesVisualStyle = true;
                 continue;
@@ -206,8 +205,6 @@ internal sealed class WallpaperSearchQuery
                 return MatchVisualFacet(ctx, FacetKind.Brightness, clause);
             case SearchField.Complexity:
                 return MatchVisualFacet(ctx, FacetKind.Complexity, clause);
-            case SearchField.Mood:
-                return MatchVisualFacet(ctx, FacetKind.Mood, clause);
             case SearchField.StyleScale:
                 return MatchVisualFacet(ctx, FacetKind.StyleScale, clause);
             default:
@@ -391,7 +388,6 @@ internal sealed class WallpaperSearchQuery
             "tone" or "color" or "colortone" or "色调" or "颜色" => SearchField.ColorTone,
             "brightness" or "luma" or "light" or "明暗" or "亮度" => SearchField.Brightness,
             "complexity" or "detail" or "繁简" or "复杂度" or "细节" => SearchField.Complexity,
-            "mood" or "vibe" or "氛围" or "情绪" or "感觉" => SearchField.Mood,
             "style" or "scale" or "stylescale" or "场面" or "风格" or "画风" => SearchField.StyleScale,
             _ => SearchField.Any
         };

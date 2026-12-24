@@ -19,11 +19,11 @@ internal sealed record SavedGalleryView(string Name, SavedGalleryFolder[] Folder
         {
             Name = view.Name.Trim(),
             Folders = (view.Folders ?? []).OfType<SavedGalleryFolder>()
-                .TakeWhile(folder => Enum.IsDefined(folder.Key.Kind)
+                .TakeWhile(folder => ClassificationFolderPath.IsActiveFacetKind(folder.Key.Kind)
                     && (!string.IsNullOrWhiteSpace(folder.Key.Id)
                         || folder.Key.Kind is FacetKind.Work or FacetKind.Author or FacetKind.Type)
                     && !string.IsNullOrWhiteSpace(folder.Name)).ToArray(),
-            Groupings = (view.Groupings ?? []).Where(pair => pair.Key >= 0 && Enum.IsDefined(pair.Value))
+            Groupings = (view.Groupings ?? []).Where(pair => pair.Key >= 0 && ClassificationFolderPath.IsActiveFacetKind(pair.Value))
                 .ToDictionary(pair => pair.Key, pair => pair.Value),
             SearchText = view.SearchText ?? "",
             FolderSearch = view.FolderSearch ?? "",

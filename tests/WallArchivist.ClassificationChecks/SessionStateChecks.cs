@@ -58,7 +58,7 @@ internal static class SessionStateChecks
             {
                 [0] = FacetKind.Work,
                 [1] = FacetKind.Character,
-                [2] = FacetKind.Mood
+                [2] = FacetKind.StyleScale
             },
             ShowAllInFolder = true,
             SelectedWallpaperSetId = setId,
@@ -113,7 +113,7 @@ internal static class SessionStateChecks
                   && loaded.ClassificationFolders[0] == new SavedGalleryFolder(new FacetKey(FacetKind.Work, "arknights"), "明日方舟")
                   && loaded.ClassificationFolders[1] == new SavedGalleryFolder(new FacetKey(FacetKind.Character, "arknights/amiya"), "阿米娅")
                   && loaded.ClassificationFolders[2] == new SavedGalleryFolder(new FacetKey(FacetKind.ColorTone, "cool-blue"), "冷蓝")
-                  && loaded.ClassificationGroupings[2] == FacetKind.Mood
+                  && loaded.ClassificationGroupings[2] == FacetKind.StyleScale
                   && loaded.ShowAllInFolder
                   && loaded.SelectedWallpaperSetId == setId
                   && loaded.WallpaperSetSearchText == "rain"

@@ -29,7 +29,11 @@ public sealed partial class MainPage
     private bool _navigatingHistory;
     private bool _canNavigateFolderBack => _folderHistoryIndex > 0;
     private bool _canNavigateFolderForward => _folderHistoryIndex >= 0 && _folderHistoryIndex + 1 < _folderHistory.Count;
-    private readonly FacetChoice[] _folderGroupings = Enum.GetValues<FacetKind>().Select(kind => new FacetChoice(kind)).ToArray();
+    private readonly FacetChoice[] _folderGroupings =
+        ClassificationFolderPath.RegularDimensions
+            .Concat(ClassificationFolderPath.VisualDimensions)
+            .Select(kind => new FacetChoice(kind))
+            .ToArray();
     private CancellationTokenSource? _workshopLookup;
     private bool _editingClassification;
     private bool _showFolderWallpapers;
@@ -69,8 +73,7 @@ public sealed partial class MainPage
         FacetKind.ColorTone => UiText.Get("视觉色调"),
         FacetKind.Brightness => UiText.Get("明暗度"),
         FacetKind.Complexity => UiText.Get("画面繁简"),
-        FacetKind.Mood => UiText.Get("情绪氛围"),
-        FacetKind.StyleScale => UiText.Get("场面与画风"),
+        FacetKind.StyleScale => UiText.Get("画风"),
         _ => kind.ToString()
     };
 
@@ -129,10 +132,104 @@ public sealed partial class MainPage
         GoToClassificationFolder(0);
     }
 
-    private void ClassificationKind_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private static string ShortDimensionLabel(FacetKind kind) => kind switch
     {
-        if (_updatingFolderNavigation || ClassificationKind.SelectedItem is not FacetChoice choice) return;
-        ApplyClassificationGrouping(choice.Kind);
+        FacetKind.ColorTone => UiText.Get("色调"),
+        FacetKind.Brightness => UiText.Get("明暗"),
+        _ => FacetName(kind)
+    };
+
+    private void ClassificationKindFlyout_Opening(object sender, object e)
+    {
+        PopulateDimensionColumn(ClassificationRegularColumn, UiText.Get("常规维度"), ClassificationFolderPath.RegularDimensions);
+        PopulateDimensionColumn(ClassificationVisualColumn, UiText.Get("视觉维度"), ClassificationFolderPath.VisualDimensions);
+    }
+
+    private void PopulateDimensionColumn(StackPanel column, string heading, IReadOnlyList<FacetKind> kinds)
+    {
+        column.Children.Clear();
+        var secondary = ThemeService.Brush("TextSecondaryBrush");
+        var primaryText = ThemeService.Brush("TextPrimaryBrush");
+        var accent = ThemeService.Brush("PrimaryBrush");
+        var selectionBg = ThemeService.Brush("SelectionBrush");
+        var transparent = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var current = _folderPath.Grouping;
+
+        column.Children.Add(new TextBlock
+        {
+            Text = heading,
+            FontSize = 11.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = secondary,
+            Margin = new Thickness(8, 2, 8, 4)
+        });
+
+        foreach (var kind in kinds)
+        {
+            bool selected = current == kind;
+            bool enabled = _folderPath.CanGroupBy(kind);
+            var row = new Grid { ColumnSpacing = 6 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var bar = new Border
+            {
+                Width = 3,
+                Height = 14,
+                CornerRadius = new CornerRadius(2),
+                Background = selected ? accent : transparent,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var label = new TextBlock
+            {
+                Text = ShortDimensionLabel(kind),
+                FontSize = 12.5,
+                FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                Foreground = selected ? accent : primaryText,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            Grid.SetColumn(label, 1);
+            row.Children.Add(bar);
+            row.Children.Add(label);
+
+            if (selected)
+            {
+                var check = new FontIcon
+                {
+                    Glyph = "\uE73E",
+                    FontSize = 11,
+                    Foreground = accent,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(check, 2);
+                row.Children.Add(check);
+            }
+
+            var btn = new Button
+            {
+                Content = row,
+                Height = 30,
+                Padding = new Thickness(6, 0, 8, 0),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Background = selected ? selectionBg : transparent,
+                IsEnabled = enabled,
+                Opacity = enabled ? 1.0 : 0.42
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, UiText.Format($"按{FacetName(kind)}"));
+            var captured = kind;
+            btn.Click += (_, _) =>
+            {
+                ClassificationKindFlyout.Hide();
+                if (_updatingFolderNavigation || _folderPath.Grouping == captured) return;
+                ApplyClassificationGrouping(captured);
+            };
+            column.Children.Add(btn);
+        }
     }
 
     private void ApplyClassificationGrouping(FacetKind kind)
@@ -303,9 +400,10 @@ public sealed partial class MainPage
         try
         {
             ClassificationBreadcrumb.ItemsSource = new[] { UiText.Get("壁纸库") }.Concat(_folderPath.Folders.Select(folder => folder.Name)).ToArray();
-            var choices = _folderGroupings.Where(choice => _folderPath.CanGroupBy(choice.Kind)).ToArray();
-            ClassificationKind.ItemsSource = choices;
-            ClassificationKind.SelectedItem = choices.FirstOrDefault(choice => choice.Kind == _folderPath.Grouping);
+            var grouping = _folderPath.Grouping;
+            ClassificationKindLabel.Text = grouping is { } active
+                ? UiText.Format($"按{FacetName(active)}")
+                : UiText.Get("分组方式");
             ClassificationFolderSearch.Text = "";
         }
         finally { _updatingFolderNavigation = false; }
@@ -363,7 +461,7 @@ public sealed partial class MainPage
         bool canNavigate = !ViewModel.IsLoading && !_isBatchMode;
         ClassificationUp.IsEnabled = canNavigate && _folderPath.Depth > 0;
         ClassificationBreadcrumb.IsEnabled = canNavigate;
-        ClassificationKind.IsEnabled = canNavigate && ClassificationKind.Items.Count > 0;
+        ClassificationKind.IsEnabled = canNavigate && _folderGroupings.Any(choice => _folderPath.CanGroupBy(choice.Kind));
         ClassificationFolderSearch.Visibility = directory is not null ? Visibility.Visible : Visibility.Collapsed;
         UpdateFolderLayout(ClassificationToolbar.ActualWidth);
         ClassificationShowWallpapers.IsEnabled = !ViewModel.IsLoading && ViewModel.WorkshopFavoriteFilter is null;

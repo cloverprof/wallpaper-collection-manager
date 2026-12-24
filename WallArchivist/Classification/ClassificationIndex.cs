@@ -3,7 +3,10 @@ namespace WallArchivist.Classification;
 public enum FacetKind
 {
     Work, Character, Author, Type, Scenery, WorkshopTag, Preference, TitleKeyword, Custom,
-    ColorTone, Brightness, Complexity, Mood, StyleScale
+    ColorTone, Brightness, Complexity,
+    /// <summary>Legacy deprecated dimension kept solely so StyleScale stays at numeric value 13 and old JSON deserializes cleanly.</summary>
+    Mood,
+    StyleScale
 }
 public readonly record struct FacetKey(FacetKind Kind, string Id);
 public sealed record ClassificationTag(FacetKey Key, string Name, string Evidence,
@@ -603,11 +606,19 @@ public sealed class ClassificationIndex
         Action<FacetKind, string, string, string, string[]?, string?> add)
     {
         const string pixelEvidence = "像素视觉分析";
-        const string semanticEvidence = "离线视觉氛围";
+        const string semanticEvidence = "离线画风分析";
 
-        foreach (string id in visual.ColorTones)
-            if (Services.VisualStyleTaxonomy.TryGet(FacetKind.ColorTone, id, out var def))
-                add(FacetKind.ColorTone, def.Id, Services.UiText.Get(def.Name), pixelEvidence, def.SearchAliases, null);
+        if (visual.ColorTones.Length == 0)
+        {
+            if (Services.VisualStyleTaxonomy.TryGet(FacetKind.ColorTone, Services.VisualStyleTaxonomy.UnclassifiedId, out var fallbackTone))
+                add(FacetKind.ColorTone, fallbackTone.Id, Services.UiText.Get(fallbackTone.Name), pixelEvidence, fallbackTone.SearchAliases, null);
+        }
+        else
+        {
+            foreach (string id in visual.ColorTones)
+                if (Services.VisualStyleTaxonomy.TryGet(FacetKind.ColorTone, id, out var def))
+                    add(FacetKind.ColorTone, def.Id, Services.UiText.Get(def.Name), pixelEvidence, def.SearchAliases, null);
+        }
 
         if (Services.VisualStyleTaxonomy.TryGet(FacetKind.Brightness, visual.Brightness, out var brightDef))
             add(FacetKind.Brightness, brightDef.Id, Services.UiText.Get(brightDef.Name), pixelEvidence, brightDef.SearchAliases, null);
@@ -615,13 +626,17 @@ public sealed class ClassificationIndex
         if (Services.VisualStyleTaxonomy.TryGet(FacetKind.Complexity, visual.Complexity, out var compDef))
             add(FacetKind.Complexity, compDef.Id, Services.UiText.Get(compDef.Name), pixelEvidence, compDef.SearchAliases, null);
 
-        foreach (string id in visual.Moods)
-            if (Services.VisualStyleTaxonomy.TryGet(FacetKind.Mood, id, out var def))
-                add(FacetKind.Mood, def.Id, Services.UiText.Get(def.Name), semanticEvidence, def.SearchAliases, null);
-
-        foreach (string id in visual.StyleScales)
-            if (Services.VisualStyleTaxonomy.TryGet(FacetKind.StyleScale, id, out var def))
-                add(FacetKind.StyleScale, def.Id, Services.UiText.Get(def.Name), semanticEvidence, def.SearchAliases, null);
+        if (visual.StyleScales.Length == 0)
+        {
+            if (Services.VisualStyleTaxonomy.TryGet(FacetKind.StyleScale, Services.VisualStyleTaxonomy.UnclassifiedId, out var fallbackStyle))
+                add(FacetKind.StyleScale, fallbackStyle.Id, Services.UiText.Get(fallbackStyle.Name), semanticEvidence, fallbackStyle.SearchAliases, null);
+        }
+        else
+        {
+            foreach (string id in visual.StyleScales)
+                if (Services.VisualStyleTaxonomy.TryGet(FacetKind.StyleScale, id, out var def))
+                    add(FacetKind.StyleScale, def.Id, Services.UiText.Get(def.Name), semanticEvidence, def.SearchAliases, null);
+        }
     }
 
     private static string TypeName(string type) => type switch

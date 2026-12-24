@@ -953,6 +953,7 @@ public partial class MainViewModel
 
     internal void SaveClassificationGrouping(int depth, FacetKind kind)
     {
+        if (!ClassificationFolderPath.IsActiveFacetKind(kind)) return;
         if (_directorySettings.Groupings.TryGetValue(depth, out var saved) && saved == kind) return;
         var groupings = new Dictionary<int, FacetKind>(_directorySettings.Groupings) { [depth] = kind };
         SaveDirectorySettings(_directorySettings with { Groupings = groupings });

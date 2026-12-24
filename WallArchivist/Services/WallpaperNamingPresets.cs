@@ -28,7 +28,7 @@ internal sealed record WallpaperNamingPersistedRule(
     {
         var mode = Enum.IsDefined(Mode) ? Mode : WallpaperNamingMode.Prefix;
         var kinds = (Kinds ?? [FacetKind.Character])
-            .Where(static k => Enum.IsDefined(k))
+            .Where(static k => ClassificationFolderPath.IsActiveFacetKind(k))
             .Distinct()
             .ToArray();
         if (kinds.Length == 0)
