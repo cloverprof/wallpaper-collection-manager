@@ -336,3 +336,128 @@ internal static class RowListSyncPlanner
         return new RowListSyncPlan(RowListSyncKind.ReplaceAll, 0);
     }
 }
+
+/// <summary>
+/// Normalized argument tuple sent to wall_glass.dll's wa_glass_apply ABI.
+/// Used to skip redundant calls that would force rf-glass to invalidate and re-blur.
+/// </summary>
+internal readonly record struct DesktopGlassApplyKey(
+    nint Hwnd,
+    int Dark,
+    int Frost,
+    int Tint,
+    int Bend,
+    int Saturation,
+    int Freeze)
+{
+    internal static DesktopGlassApplyKey Create(
+        nint hwnd,
+        bool day,
+        int frost,
+        int tint,
+        int bend,
+        int saturation,
+        bool freezeBehind,
+        int currentStatus,
+        bool preserveProcessFreeze) =>
+        new(
+            hwnd,
+            day ? 0 : 1,
+            frost,
+            tint,
+            bend,
+            saturation,
+            freezeBehind && (currentStatus > 0 || preserveProcessFreeze) ? 1 : 0);
+}
+
+/// <summary>
+/// Separates live-glass intent ("keep wall_glass.dll attached while waiting for frame 1")
+/// from presentation ("swap SystemBackdrop to GlassUnderlay only once Status &gt; 0") and
+/// teardown ("stop only when live glass is no longer desired, never on Apply failure").
+/// </summary>
+internal readonly record struct DesktopGlassStepDecision(
+    bool WantsLive,
+    bool AttachOrApply,
+    bool UseGlassUnderlay,
+    bool StopGlass)
+{
+    internal static DesktopGlassStepDecision Evaluate(
+        WindowFinish finish,
+        bool realtimeGlass,
+        bool hidden,
+        bool secondaryYielded,
+        bool applySucceeded,
+        int glassStatus)
+    {
+        bool wantsLive = finish == WindowFinish.Glass && realtimeGlass && !hidden && !secondaryYielded;
+        if (!wantsLive)
+            return new DesktopGlassStepDecision(WantsLive: false, AttachOrApply: false, UseGlassUnderlay: false, StopGlass: true);
+
+        bool liveReady = applySucceeded && glassStatus > 0;
+        return new DesktopGlassStepDecision(WantsLive: true, AttachOrApply: true, UseGlassUnderlay: liveReady, StopGlass: false);
+    }
+}
+
+/// <summary>
+/// Pure state machine behind DesktopGlass tracking dedup cache, attachment, capture status,
+/// foreground timeout counting, and failure latch for offline regression testing.
+/// </summary>
+internal sealed class DesktopGlassSessionState
+{
+    internal const int ForegroundTimeoutChecks = 22;
+
+    internal nint Window { get; private set; }
+    internal int Status { get; private set; }
+    internal bool Failed { get; private set; }
+    internal int Checks { get; private set; }
+    internal DesktopGlassApplyKey? LastApplied { get; private set; }
+    internal bool Attached => Window != 0 && !Failed && Status > 0;
+    internal int ReportedStatus => Failed ? -1 : Status;
+
+    internal bool ShouldSkipApply(DesktopGlassApplyKey key) =>
+        Window == key.Hwnd && LastApplied == key;
+
+    internal bool RecordApplySuccess(DesktopGlassApplyKey key, out bool isNewWindow)
+    {
+        LastApplied = key;
+        isNewWindow = Window != key.Hwnd;
+        if (isNewWindow)
+        {
+            Window = key.Hwnd;
+            Checks = 0;
+            Status = 0;
+        }
+        return true;
+    }
+
+    internal bool RecordCheck(int state, bool isForeground, out bool statusChanged, out bool failedNow, out nint detachedWindow)
+    {
+        statusChanged = false;
+        failedNow = false;
+        detachedWindow = 0;
+        if (Window == 0) return false;
+        if (state < 0 || (state == 0 && isForeground && ++Checks > ForegroundTimeoutChecks))
+        {
+            detachedWindow = Stop(failed: true);
+            failedNow = true;
+            return true;
+        }
+        if (Status == state)
+            return false;
+        Status = state;
+        Checks = 0;
+        statusChanged = true;
+        return true;
+    }
+
+    internal nint Stop(bool failed = false)
+    {
+        nint previousWindow = Window;
+        Window = 0;
+        Status = 0;
+        Failed = failed;
+        Checks = 0;
+        LastApplied = null;
+        return previousWindow;
+    }
+}

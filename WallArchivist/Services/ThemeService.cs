@@ -86,7 +86,7 @@ public sealed partial class ThemeService : IThemeService
         if (_disposed || _secondaryGlassYield == yield) return;
         _secondaryGlassYield = yield;
         if (_root is not null && _ready)
-            Apply(Current);
+            ApplyCore(Current, preserveProcessFreeze: !yield && Current.FreezeBehind);
     }
 
     internal void StartBackdrop()
@@ -155,13 +155,13 @@ public sealed partial class ThemeService : IThemeService
         try
         {
             if (finish == WindowFinish.Mica && !MicaController.IsSupported()) finish = WindowFinish.Solid;
-            bool live = finish == WindowFinish.Glass && Current.RealtimeGlass && !_hidden && !_secondaryGlassYield;
-            if (live)
-            {
-                // Keep acrylic under the window until the first glass frame is presented.
-                // In particular, an entirely covered window need not have a frame yet.
-                live = Glass.Apply(window, Current, day, preserveProcessFreeze: preserveProcessFreeze) && Glass.Status > 0;
-            }
+            bool wantsLive = finish == WindowFinish.Glass && Current.RealtimeGlass && !_hidden && !_secondaryGlassYield;
+            // Keep acrylic under the window until the first glass frame is presented.
+            // In particular, an entirely covered window need not have a frame yet.
+            bool applySucceeded = wantsLive && Glass.Apply(window, Current, day, preserveProcessFreeze: preserveProcessFreeze);
+            var glassStep = DesktopGlassStepDecision.Evaluate(
+                finish, Current.RealtimeGlass, _hidden, _secondaryGlassYield, applySucceeded, Glass.Status);
+            bool live = glassStep.UseGlassUnderlay;
             if (!live && (finish is WindowFinish.Acrylic or WindowFinish.Glass or WindowFinish.Blur) &&
                 !DesktopAcrylicController.IsSupported()) finish = WindowFinish.Solid;
             railOnlyBackdrop = finish == WindowFinish.Solid
@@ -177,10 +177,11 @@ public sealed partial class ThemeService : IThemeService
                 _ => _backdrop as FrostedBackdrop ?? new FrostedBackdrop()
             };
             if (next is FrostedBackdrop acrylic) acrylic.Configure(Current, CanvasColor, day);
-            // Swap to FrostedBackdrop BEFORE stopping native DComp glass so MainWindow never flashes black.
+            // Swap to FrostedBackdrop BEFORE stopping native DComp glass so MainWindow never flashes black,
+            // and never stop a starting wall_glass.dll session that is still waiting for its first frame.
             if (!ReferenceEquals(_backdrop, next)) window.SystemBackdrop = next;
             _backdrop = next;
-            if (!live) Glass.Stop();
+            if (glassStep.StopGlass) Glass.Stop();
             Finish = finish;
             RailBackdropActive = railOnlyBackdrop;
         }
@@ -745,7 +746,9 @@ public sealed partial class ThemeService : IThemeService
 
     private static Color ToColor(RgbColor rgb) => Color.FromArgb(255, rgb.R, rgb.G, rgb.B);
 
-    internal void Apply(AppearanceSettings settings)
+    internal void Apply(AppearanceSettings settings) => ApplyCore(settings, preserveProcessFreeze: false);
+
+    private void ApplyCore(AppearanceSettings settings, bool preserveProcessFreeze)
     {
         if (_disposed || App.Current.IsExiting) return;
         Current = settings.Normalize();
@@ -811,7 +814,7 @@ public sealed partial class ThemeService : IThemeService
             foreach (var key in keys) Brush(key).Color = color;
         }
 
-        ApplyFinish(highContrast, day);
+        ApplyFinish(highContrast, day, preserveProcessFreeze);
         Paint(CanvasColor, "BackgroundBrush");
         Paint(surface, "SurfaceBrush", "ContentDialogTopOverlay", "FlyoutPresenterBackground", "MenuFlyoutPresenterBackground", "ToolTipBackground");
         Paint(side, "SideBrush", "ContentDialogBackground");
