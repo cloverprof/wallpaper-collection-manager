@@ -178,6 +178,7 @@ public sealed partial class BilibiliHarvestWindow
         _inspectorCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
 
         _isInspectorOpen = true;
+        WorkspaceContentGrid.Visibility = Visibility.Collapsed;
         InspectorOverlay.Visibility = Visibility.Visible;
         UpdateInspectorLayout();
         RenderInspectorContent();
@@ -212,6 +213,7 @@ public sealed partial class BilibiliHarvestWindow
         if (!_isInspectorOpen) return;
         _isInspectorOpen = false;
         InspectorOverlay.Visibility = Visibility.Collapsed;
+        WorkspaceContentGrid.Visibility = Visibility.Visible;
         _inspectorCts?.Cancel();
         _inspectorCts?.Dispose();
         _inspectorCts = null;

@@ -12,6 +12,7 @@ namespace WallArchivist.Views;
 public sealed partial class BilibiliHarvestWindow
 {
     private bool _isSpaceDrawerOpen;
+    private int _drawerLastRemoveCount;
     private TextBlock _drawerTitle = null!;
     private TextBlock _drawerSubtotal = null!;
     private StackPanel _drawerListHost = null!;
@@ -65,7 +66,24 @@ public sealed partial class BilibiliHarvestWindow
         _drawerUndoBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _drawerUndoBar.Children.Add(new TextBlock { Text = UiText.Get("已取消选择"), FontSize = 12.5, Foreground = _textSecondaryBrush, VerticalAlignment = VerticalAlignment.Center });
         var undoBtn = new Button { Content = UiText.Get("撤销"), Height = 28, CornerRadius = new CornerRadius(6) };
-        undoBtn.Click += (_, _) => { ExecuteUndo(); _drawerUndoBar.Visibility = Visibility.Collapsed; };
+        undoBtn.Click += (_, _) =>
+        {
+            int count = Math.Max(1, _drawerLastRemoveCount);
+            _drawerLastRemoveCount = 0;
+            int undone = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (_coordinator.UndoLastOperation().Succeeded)
+                    undone++;
+            }
+            _drawerUndoBar.Visibility = Visibility.Collapsed;
+            if (undone > 0)
+            {
+                UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+                RefreshAllViews(preserveSelection: true);
+                PersistCheckpointNowIfIdle();
+            }
+        };
         Grid.SetColumn(undoBtn, 1);
         _drawerUndoBar.Children.Add(undoBtn);
         Grid.SetRow(_drawerUndoBar, 3);
@@ -93,6 +111,7 @@ public sealed partial class BilibiliHarvestWindow
     private void OpenSpaceDrawer()
     {
         _isSpaceDrawerOpen = true;
+        _drawerLastRemoveCount = 0;
         _drawerUndoBar.Visibility = Visibility.Collapsed;
         SpaceDrawerHost.Visibility = Visibility.Visible;
         UpdateSpaceDrawerBounds();
@@ -104,6 +123,7 @@ public sealed partial class BilibiliHarvestWindow
     {
         if (!_isSpaceDrawerOpen) return;
         _isSpaceDrawerOpen = false;
+        _drawerLastRemoveCount = 0;
         SpaceDrawerHost.Visibility = Visibility.Collapsed;
         ClearDrawerThumbs();
         UpdateExecutionBar();
@@ -242,13 +262,16 @@ public sealed partial class BilibiliHarvestWindow
     private void RemoveFromDrawer(PendingSubscriptionEntry entry)
     {
         // Deselect from every linked source while strictly preserving CleanupIntent!
+        int removed = 0;
         foreach (var src in entry.Sources)
         {
-            if (src.EntryId is { Length: > 0 })
-                _coordinator.SelectCompilationVersion(src.ItemKey, src.EntryId, null);
-            else
-                _coordinator.DeselectCandidate(src.ItemKey, entry.WorkshopId);
+            var res = src.EntryId is { Length: > 0 }
+                ? _coordinator.SelectCompilationVersion(src.ItemKey, src.EntryId, null)
+                : _coordinator.DeselectCandidate(src.ItemKey, entry.WorkshopId);
+            if (res.Succeeded) removed++;
         }
+        if (removed == 0) return;
+        _drawerLastRemoveCount = removed;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _drawerUndoBar.Visibility = Visibility.Visible;
         RefreshVisibleWheelStates();

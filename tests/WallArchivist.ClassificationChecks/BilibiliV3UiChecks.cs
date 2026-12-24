@@ -127,11 +127,19 @@ internal static class BilibiliV3UiChecks
             "V3 Restore.cs shows explicit one-time rescore banner without auto-fetching and stamps calibration revision");
 
         string drawerSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.SpaceDrawer.cs"));
+        string inspSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Inspector.cs"));
+        string compUiSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Compilation.cs"));
+        string execSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.ExecutionBar.cs"));
         check(drawerSrc.Contains("GetExecutionSummary()", StringComparison.Ordinal)
             && drawerSrc.Contains("ItemsLargestFirst", StringComparison.Ordinal)
             && drawerSrc.Contains("TriggerCardHighlightPulse", StringComparison.Ordinal)
-            && drawerSrc.Contains("DeselectCandidate", StringComparison.Ordinal),
-            "V3 SpaceDrawer sorts largest-first, locates with highlight pulse, and preserves CleanupIntent on remove");
+            && drawerSrc.Contains("DeselectCandidate", StringComparison.Ordinal)
+            && drawerSrc.Contains("_drawerLastRemoveCount", StringComparison.Ordinal)
+            && inspSrc.Contains("WorkspaceContentGrid.Visibility = Visibility.Collapsed", StringComparison.Ordinal)
+            && compUiSrc.Contains("var liveEntry = entry;", StringComparison.Ordinal)
+            && compUiSrc.Contains("flyout.Closed += (_, _) =>", StringComparison.Ordinal)
+            && execSrc.Contains("订阅成功后移出视频", StringComparison.Ordinal),
+            "V3 SpaceDrawer/Inspector/Compilation/ExecutionBar satisfy anti-bleed, live-entry, deferred-rebind, multi-source undo, and source-agnostic copy contracts");
     }
 
     private static void RunLocalizationChecks(Action<bool, string> check)

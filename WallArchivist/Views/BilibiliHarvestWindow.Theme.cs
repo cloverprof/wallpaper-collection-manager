@@ -93,9 +93,9 @@ public sealed partial class BilibiliHarvestWindow
         WindowMaterialHelper.SetBrushColor(_selectedTintBrush, Color.FromArgb(light ? (byte)0x1E : (byte)0x20, accent.R, accent.G, accent.B));
         WindowMaterialHelper.SetBrushColor(_selectionFrameBgBrush, Color.FromArgb(highContrast ? (byte)0x42 : (light ? (byte)0x24 : (byte)0x2A), accent.R, accent.G, accent.B));
 
-        byte overlayAlpha = highContrast ? (byte)255 : (palette.IsTranslucent ? (byte)(light ? 236 : 228) : (byte)255);
+        byte overlayAlpha = highContrast ? (byte)255 : (palette.IsTranslucent ? (byte)252 : (byte)255);
         WindowMaterialHelper.SetBrushColor(_drawerBrush, Color.FromArgb(overlayAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
-        WindowMaterialHelper.SetBrushColor(_inspectorBgBrush, Color.FromArgb(highContrast ? (byte)255 : (byte)250, palette.Panel.R, palette.Panel.G, palette.Panel.B));
+        WindowMaterialHelper.SetBrushColor(_inspectorBgBrush, Color.FromArgb(255, palette.Panel.R, palette.Panel.G, palette.Panel.B));
 
         WindowMaterialHelper.SetBrushColor(_dotExactBrush, light ? Color.FromArgb(255, 9, 105, 61) : Color.FromArgb(255, 101, 215, 164));
         WindowMaterialHelper.SetBrushColor(_dotPendingBrush, light ? Color.FromArgb(255, 139, 72, 0) : Color.FromArgb(255, 255, 198, 107));

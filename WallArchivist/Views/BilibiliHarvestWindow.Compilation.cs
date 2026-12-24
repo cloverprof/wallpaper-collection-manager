@@ -216,6 +216,8 @@ public sealed partial class BilibiliHarvestWindow
             TextTrimming = TextTrimming.CharacterEllipsis
         });
 
+        var liveEntry = entry;
+        bool dirty = false;
         var listHost = new StackPanel { Spacing = 4 };
         host.Children.Add(listHost);
 
@@ -277,6 +279,7 @@ public sealed partial class BilibiliHarvestWindow
                     var resMut = _coordinator.SelectCompilationVersion(item.Key, currentEntry.EntryId, chosenId);
                     if (resMut.Succeeded)
                     {
+                        dirty = false;
                         UiSoundService.Shared.Play(UiSoundCue.Tap);
                         flyout.Hide();
                         AfterItemMutated(item);
@@ -309,9 +312,10 @@ public sealed partial class BilibiliHarvestWindow
         };
         compareBtn.Click += (_, _) =>
         {
+            var latest = liveEntry;
             flyout.Hide();
-            var cur = entry.Candidates.FirstOrDefault(c => c.Item.Id == entry.SelectedWorkshopId) ?? entry.Candidates.FirstOrDefault();
-            if (cur is not null) OpenInspectorForCompilationEntry(item, entry, cur);
+            var cur = latest.Candidates.FirstOrDefault(c => c.Item.Id == latest.SelectedWorkshopId) ?? latest.Candidates.FirstOrDefault();
+            if (cur is not null) OpenInspectorForCompilationEntry(item, latest, cur);
         };
         lookupBtn.Click += async (_, _) =>
         {
@@ -319,13 +323,16 @@ public sealed partial class BilibiliHarvestWindow
             lookupBtn.Content = UiText.Get("正在查找…");
             try
             {
-                var res = await _coordinator.LookupAlternativesAsync(item.Key, entry.EntryId, _windowCts.Token);
+                var res = await _coordinator.LookupAlternativesAsync(item.Key, liveEntry.EntryId, _windowCts.Token);
                 if (_isClosed) return;
-                var refreshed = _coordinator.EnsureCompilationEntries(item).FirstOrDefault(e => e.EntryId == entry.EntryId) ?? entry;
-                PopulateVersions(refreshed);
-                compareBtn.IsEnabled = refreshed.Candidates.Count > 0;
+                liveEntry = _coordinator.EnsureCompilationEntries(item).FirstOrDefault(e => e.EntryId == liveEntry.EntryId) ?? liveEntry;
+                PopulateVersions(liveEntry);
+                compareBtn.IsEnabled = liveEntry.Candidates.Count > 0;
                 lookupBtn.Content = res.State == AlternativeLookupState.Empty ? UiText.Get("没找到其他版本") : UiText.Get("查找更多");
-                AfterItemMutated(item);
+                dirty = true;
+                RefreshVisibleWheelStates();
+                UpdateExecutionBar();
+                PersistCheckpointNowIfIdle();
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -336,6 +343,12 @@ public sealed partial class BilibiliHarvestWindow
             {
                 if (!_isClosed) lookupBtn.IsEnabled = true;
             }
+        };
+
+        flyout.Closed += (_, _) =>
+        {
+            if (dirty && !_isClosed && ReferenceEquals(CurrentItem, item))
+                BindWorkspaceForItem(item);
         };
 
         Grid.SetColumn(compareBtn, 1);

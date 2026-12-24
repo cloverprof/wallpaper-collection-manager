@@ -375,7 +375,7 @@
             <Border x:Name="WorkspaceBorder" Grid.Column="2" CornerRadius="12" BorderThickness="1"
                     Visibility="Collapsed">
                 <Grid x:Name="WorkspaceRoot">
-                    <Grid Padding="16,12,16,10" RowSpacing="8">
+                    <Grid x:Name="WorkspaceContentGrid" Padding="16,12,16,10" RowSpacing="8">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -478,7 +478,7 @@
 
         <!-- Upward Space Breakdown Drawer Overlay (anchored above FooterCard) -->
         <Grid x:Name="SpaceDrawerHost" Grid.RowSpan="4" Canvas.ZIndex="40" Visibility="Collapsed">
-            <Border x:Name="SpaceDrawerBackdrop" Background="#40000000" Tapped="SpaceDrawerBackdrop_Tapped" />
+            <Border x:Name="SpaceDrawerBackdrop" Background="#66000000" Tapped="SpaceDrawerBackdrop_Tapped" />
             <Border x:Name="SpaceDrawerPanel" CornerRadius="12" BorderThickness="1"
                     HorizontalAlignment="Left" VerticalAlignment="Bottom"
                     Margin="16,0,16,84" Padding="16,14,16,12" />

@@ -4505,6 +4505,7 @@
     "重算完成": "Cover comparison complete",
     "{0}张封面未能重新比较": "Could not recompare {0} covers",
     "继续浏览": "Continue browsing",
-    "工坊结果 {0}": "Workshop results ({0})"
+    "工坊结果 {0}": "Workshop results ({0})",
+    "订阅成功后移出视频": "Remove videos after subscribing"
   }
 }

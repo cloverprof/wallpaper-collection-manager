@@ -90,7 +90,7 @@ public sealed partial class BilibiliHarvestWindow
         });
         body.Children.Add(new TextBlock
         {
-            Text = UiText.Format($"订阅成功后从稍后再看移出") + $": {exec.RemoveAfterSubscribeVideoCount}",
+            Text = UiText.Get("订阅成功后移出视频") + $": {exec.RemoveAfterSubscribeVideoCount}",
             TextWrapping = TextWrapping.Wrap
         });
         if (exec.DirectRemovalVideoCount > 0)
