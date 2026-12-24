@@ -337,12 +337,53 @@ internal static class ScreenshotVisualScorer
         IReadOnlySet<ulong>? exactMatchedIds = null,
         string? bilibiliOwnerName = null,
         IReadOnlyList<string>? creatorHints = null,
-        Func<ulong, string?>? getCreatorName = null)
+        Func<ulong, string?>? getCreatorName = null) =>
+        RankCandidatesCore(
+            cleanedTitle,
+            sourceCover,
+            rawCandidates,
+            candidateCovers,
+            exactMatchedIds,
+            bilibiliOwnerName,
+            creatorHints,
+            getCreatorName,
+            precomputedEvidence: null);
+
+    internal static CandidateRankingOutcome RankCandidatesWithEvidence(
+        CleanedScreenshotTitle cleanedTitle,
+        IReadOnlyList<WorkshopRemoteItem> rawCandidates,
+        IReadOnlyDictionary<ulong, CoverMatchEvidence> precomputedEvidence,
+        IReadOnlySet<ulong>? exactMatchedIds = null,
+        string? bilibiliOwnerName = null,
+        IReadOnlyList<string>? creatorHints = null,
+        Func<ulong, string?>? getCreatorName = null) =>
+        RankCandidatesCore(
+            cleanedTitle,
+            sourceCover: null,
+            rawCandidates,
+            candidateCovers: null,
+            exactMatchedIds,
+            bilibiliOwnerName,
+            creatorHints,
+            getCreatorName,
+            precomputedEvidence);
+
+    private static CandidateRankingOutcome RankCandidatesCore(
+        CleanedScreenshotTitle cleanedTitle,
+        CoverVisualProfile? sourceCover,
+        IReadOnlyList<WorkshopRemoteItem> rawCandidates,
+        IReadOnlyDictionary<ulong, CoverVisualProfile?>? candidateCovers,
+        IReadOnlySet<ulong>? exactMatchedIds,
+        string? bilibiliOwnerName,
+        IReadOnlyList<string>? creatorHints,
+        Func<ulong, string?>? getCreatorName,
+        IReadOnlyDictionary<ulong, CoverMatchEvidence>? precomputedEvidence)
     {
         if (rawCandidates.Count == 0)
             return new([], null, ScreenshotMatchConfidence.None, "未找到匹配候选项，可修改搜索词后重搜");
 
-        bool hasSourceCover = sourceCover is not null;
+        bool hasEvidenceHook = precomputedEvidence is not null;
+        bool hasSourceCover = sourceCover is not null || hasEvidenceHook;
         string compareTitle = !string.IsNullOrWhiteSpace(cleanedTitle.CleanedQuery)
             ? cleanedTitle.CleanedQuery
             : cleanedTitle.NormalizedText;
@@ -351,6 +392,7 @@ internal static class ScreenshotVisualScorer
             or ScreenshotCardSuitability.TruncatedOrIncomplete;
 
         var scored = new List<RankedCandidateResult>(rawCandidates.Count);
+        Dictionary<ulong, CoverMatchEvidence>? usedEvidence = hasEvidenceHook ? new Dictionary<ulong, CoverMatchEvidence>() : null;
         foreach (var item in rawCandidates)
         {
             bool isExactId = exactMatchedIds is not null && exactMatchedIds.Contains(item.Id);
@@ -359,8 +401,21 @@ internal static class ScreenshotVisualScorer
                 titleScore = MathF.Max(titleScore, ComputeTitleSimilarity(cleanedTitle.NormalizedText, item.Title) * 0.95f);
 
             VisualSimilarityMetrics? vis = null;
-            if (hasSourceCover && candidateCovers.TryGetValue(item.Id, out var candProfile) && candProfile is not null)
-                vis = CompareCovers(sourceCover!, candProfile);
+            float? visualScore = null;
+            bool passedSimilar = false;
+            if (precomputedEvidence is not null && precomputedEvidence.TryGetValue(item.Id, out var ev)
+                && ev.Kind != CoverMatchKind.None)
+            {
+                visualScore = ev.VisualScore;
+                usedEvidence![item.Id] = ev;
+            }
+            else if (sourceCover is not null && candidateCovers is not null
+                && candidateCovers.TryGetValue(item.Id, out var candProfile) && candProfile is not null)
+            {
+                vis = CompareCovers(sourceCover, candProfile);
+                visualScore = vis.Score;
+                passedSimilar = vis.PassedSimilarMatcher;
+            }
 
             bool isCreatorMatched = (bilibiliOwnerName is not null || creatorHints is { Count: > 0 })
                 && MatchesCreatorAttribution(item, bilibiliOwnerName, creatorHints, getCreatorName);
@@ -369,18 +424,18 @@ internal static class ScreenshotVisualScorer
                 && cleanedTitle.IdSource == ScreenshotIdSourceKind.OcrBareCandidate
                 && compareTitle.Length >= 3
                 && titleScore < 0.25f
-                && (vis is null || vis.Score < 0.60f);
+                && (!visualScore.HasValue || visualScore.Value < 0.60f);
 
             float combined;
             if (isExactId && !titleConflict)
             {
-                combined = vis is not null ? MathF.Max(0.92f, 0.50f + 0.50f * vis.Score) : 0.92f;
+                combined = visualScore.HasValue ? MathF.Max(0.92f, 0.50f + 0.50f * visualScore.Value) : 0.92f;
             }
-            else if (vis is not null)
+            else if (visualScore.HasValue)
             {
                 // Visual similarity dominates so identical titles with different artwork rank cleanly by cover
-                combined = 0.65f * vis.Score + 0.35f * titleScore;
-                if (vis.PassedSimilarMatcher) combined = MathF.Max(combined, 0.88f);
+                combined = 0.65f * visualScore.Value + 0.35f * titleScore;
+                if (passedSimilar) combined = MathF.Max(combined, 0.88f);
             }
             else
             {
@@ -388,7 +443,7 @@ internal static class ScreenshotVisualScorer
             }
 
             // Creator/UP attribution boost: authentic author upload cleanly outranks low-sub reuploads
-            if (isCreatorMatched && !isExactId && (titleScore >= 0.35f || (vis?.Score ?? 0f) >= 0.40f))
+            if (isCreatorMatched && !isExactId && (titleScore >= 0.35f || (visualScore ?? 0f) >= 0.40f))
             {
                 combined = MathF.Min(0.96f, MathF.Max(combined + 0.18f, 0.72f + 0.22f * titleScore));
             }
@@ -397,10 +452,10 @@ internal static class ScreenshotVisualScorer
                 item,
                 combined,
                 titleScore,
-                vis?.Score,
+                visualScore,
                 isExactId,
                 titleConflict,
-                vis?.PassedSimilarMatcher == true,
+                passedSimilar,
                 ScreenshotMatchConfidence.Review,
                 "")
             {
@@ -459,9 +514,13 @@ internal static class ScreenshotVisualScorer
                 }
                 else
                 {
-                    bool strongVisual = c.PassedSimilarMatcher
+                    bool evidenceAllowsHighConf = usedEvidence is null
+                        || !usedEvidence.TryGetValue(c.Item.Id, out var topEv)
+                        || topEv.IsHighConfidenceEligible;
+
+                    bool strongVisual = evidenceAllowsHighConf && (c.PassedSimilarMatcher
                         || (c.VisualScore.Value >= 0.72f && c.CombinedScore >= 0.66f)
-                        || (c.VisualScore.Value >= 0.82f && c.CombinedScore >= 0.60f);
+                        || (c.VisualScore.Value >= 0.82f && c.CombinedScore >= 0.60f));
                     bool clearMargin = top2 is null
                         || combinedMargin >= 0.09f
                         || visualMargin >= 0.12f
@@ -470,6 +529,11 @@ internal static class ScreenshotVisualScorer
                     if (strongVisual && clearMargin)
                     {
                         conf = ScreenshotMatchConfidence.High;
+                    }
+                    else if (!evidenceAllowsHighConf)
+                    {
+                        conf = ScreenshotMatchConfidence.Review;
+                        reviewNote = "封面结构或原始亮度相关性不足，留空待人工核对";
                     }
                     else if (!clearMargin)
                     {
