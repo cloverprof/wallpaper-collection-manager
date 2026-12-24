@@ -137,6 +137,7 @@ public sealed partial class MainPage
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (!CanTouchUi || App.Current.IsExiting) return;
                     if (ViewModel.RemoveWallpapers(removed) > 0)
                         UpdateUI();
                 });

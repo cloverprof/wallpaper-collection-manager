@@ -88,6 +88,7 @@ public sealed partial class SimilarWallpapersWindow : Window
     private readonly SolidColorBrush _panelSubtleBrush = new();
     private readonly SolidColorBrush _cardBrush = new();
     private readonly SolidColorBrush _cardHoverBrush = new();
+    private readonly SolidColorBrush _cardHoverBorderBrush = new();
     private readonly SolidColorBrush _coverWellBrush = new();
     private readonly SolidColorBrush _specDiffBrush = new();
     private readonly SolidColorBrush _textPrimaryBrush = new();
@@ -217,8 +218,9 @@ public sealed partial class SimilarWallpapersWindow : Window
 
         WindowMaterialHelper.SetBrushColor(_panelBrush, ClampAlpha(palette.Panel, 134, 218));
         WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, ClampAlpha(palette.PanelSubtle, 24, 96));
-        WindowMaterialHelper.SetBrushColor(_cardBrush, ClampAlpha(palette.Card, 96, 214));
-        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, ClampAlpha(palette.CardHover, 126, 228));
+        WindowMaterialHelper.SetBrushColor(_cardBrush, ClampAlpha(palette.Card, 150, 214));
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, ClampAlpha(palette.CardHover, 166, 228));
+        WindowMaterialHelper.SetBrushColor(_cardHoverBorderBrush, light ? CardLayoutSpec.HoverBorderLight : CardLayoutSpec.HoverBorderDark);
         WindowMaterialHelper.SetBrushColor(_coverWellBrush, palette.IsTranslucent
             ? (light ? Color.FromArgb(72, 226, 232, 240) : Color.FromArgb(52, 255, 255, 255))
             : WindowMaterialHelper.ToWinUiColor(palette.CoverFallback));
@@ -285,7 +287,7 @@ public sealed partial class SimilarWallpapersWindow : Window
         }
 
         foreach (var card in _activeCards)
-            card.Card.BorderBrush = card.Hovered ? _pillBorderBrush : chromeRim;
+            card.Card.BorderBrush = card.Hovered ? _cardHoverBorderBrush : chromeRim;
 
         var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
         WindowMaterialHelper.ApplyReadabilityTextShadows(

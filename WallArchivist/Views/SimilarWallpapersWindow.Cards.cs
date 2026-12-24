@@ -8,6 +8,8 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WallArchivist.Classification;
 using WallArchivist.Services;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
 
 namespace WallArchivist.Views;
 
@@ -50,7 +52,7 @@ public sealed partial class SimilarWallpapersWindow
             if (!_isClosed && renderGeneration == _renderGeneration)
                 placeholderIcon.Visibility = Visibility.Visible;
         };
-        LoadCoverImage(coverImage, placeholderIcon, snapshot.PreviewPath);
+        LoadCoverImage(coverImage, placeholderIcon, snapshot.PreviewPath, renderGeneration);
 
         var coverWell = new Border
         {
@@ -387,7 +389,7 @@ public sealed partial class SimilarWallpapersWindow
         Foreground = _textPrimaryBrush
     };
 
-    private static void LoadCoverImage(Image target, FontIcon placeholder, string? previewPath)
+    private void LoadCoverImage(Image target, FontIcon placeholder, string? previewPath, int renderGeneration)
     {
         if (string.IsNullOrWhiteSpace(previewPath))
         {
@@ -402,9 +404,15 @@ public sealed partial class SimilarWallpapersWindow
                 placeholder.Visibility = Visibility.Visible;
                 return;
             }
+            if (fullPath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
+            {
+                _ = LoadSingleFrameGifCoverAsync(target, placeholder, fullPath, renderGeneration, _windowCts.Token);
+                return;
+            }
             var bmp = new BitmapImage
             {
                 AutoPlay = false,
+                CreateOptions = BitmapCreateOptions.IgnoreImageCache,
                 DecodePixelWidth = CoverDecodeWidthPx,
                 DecodePixelType = DecodePixelType.Physical,
                 UriSource = new Uri(fullPath)
@@ -417,12 +425,86 @@ public sealed partial class SimilarWallpapersWindow
         }
     }
 
+    private async Task LoadSingleFrameGifCoverAsync(
+        Image target,
+        FontIcon placeholder,
+        string fullPath,
+        int renderGeneration,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var encodeStream = new InMemoryRandomAccessStream();
+            uint outW;
+            using (var fileStream = await ThemeArtwork.OpenNativeReadStreamAsync(fullPath, cancellationToken))
+            {
+                if (!NativeImageStreamGuard.IsReadableSize(fileStream.Size))
+                {
+                    if (!_isClosed && renderGeneration == _renderGeneration)
+                        placeholder.Visibility = Visibility.Visible;
+                    return;
+                }
+                var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, fileStream)
+                    .AsTask(cancellationToken);
+                if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0)
+                {
+                    if (!_isClosed && renderGeneration == _renderGeneration)
+                        placeholder.Visibility = Visibility.Visible;
+                    return;
+                }
+                var frame = await decoder.GetFrameAsync(0).AsTask(cancellationToken);
+                double scale = Math.Min(1.0, (double)CoverDecodeWidthPx / Math.Max(1u, frame.PixelWidth));
+                outW = Math.Max(1u, (uint)Math.Round(frame.PixelWidth * scale));
+                uint outH = Math.Max(1u, (uint)Math.Round(frame.PixelHeight * scale));
+                var pixels = await frame.GetPixelDataAsync(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Straight,
+                    new BitmapTransform
+                    {
+                        ScaledWidth = outW,
+                        ScaledHeight = outH,
+                        InterpolationMode = BitmapInterpolationMode.Fant
+                    },
+                    ExifOrientationMode.IgnoreExifOrientation,
+                    ColorManagementMode.DoNotColorManage).AsTask(cancellationToken);
+                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, encodeStream)
+                    .AsTask(cancellationToken);
+                encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, outW, outH, 96, 96, pixels.DetachPixelData());
+                await encoder.FlushAsync().AsTask(cancellationToken);
+            }
+
+            if (_isClosed || cancellationToken.IsCancellationRequested || renderGeneration != _renderGeneration)
+                return;
+
+            encodeStream.Seek(0);
+            var bmp = new BitmapImage
+            {
+                AutoPlay = false,
+                DecodePixelWidth = (int)Math.Min(CoverDecodeWidthPx, outW),
+                DecodePixelType = DecodePixelType.Physical
+            };
+            await bmp.SetSourceAsync(encodeStream).AsTask(cancellationToken);
+            if (_isClosed || cancellationToken.IsCancellationRequested || renderGeneration != _renderGeneration)
+                return;
+
+            target.Source = bmp;
+            placeholder.Visibility = Visibility.Collapsed;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException
+            or InvalidOperationException or ArgumentException or NotSupportedException)
+        {
+            if (!_isClosed && renderGeneration == _renderGeneration)
+                placeholder.Visibility = Visibility.Visible;
+        }
+    }
+
     private void Card_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
         if (_isClosed || sender is not Border { Tag: CardVisualRefs refs }) return;
         refs.Hovered = true;
         refs.Card.Background = _cardHoverBrush;
-        refs.Card.BorderBrush = _pillBorderBrush;
+        refs.Card.BorderBrush = _cardHoverBorderBrush;
     }
 
     private void Card_PointerExited(object sender, PointerRoutedEventArgs e)
