@@ -769,10 +769,10 @@ internal sealed partial class UsageStatsWindow : Window
     private static async Task<WriteableBitmap?> DecodeGifFirstFrameAsync(string path, int targetWidth, CancellationToken token)
     {
         var fi = new FileInfo(path);
-        if (!fi.Exists || fi.Length == 0 || fi.Length > MaxGifBytes) return null;
+        if (!fi.Exists || !NativeImageStreamGuard.IsReadableSize((ulong)fi.Length, (ulong)MaxGifBytes)) return null;
 
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true);
-        using var ras = fs.AsRandomAccessStream();
+        using var ras = await ThemeArtwork.OpenNativeReadStreamAsync(path, token);
+        if (!NativeImageStreamGuard.IsReadableSize(ras.Size, (ulong)MaxGifBytes)) return null;
         var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras).AsTask(token);
         if (decoder.FrameCount == 0 || decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return null;
 

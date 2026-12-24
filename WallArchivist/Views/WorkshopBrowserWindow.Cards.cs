@@ -649,8 +649,12 @@ public sealed partial class WorkshopBrowserWindow
                 }
                 else
                 {
-                    using var ms = new MemoryStream(dl.Bytes, writable: false);
-                    using var ras = ms.AsRandomAccessStream();
+                    using var ras = await ThemeArtwork.ToNativeMemoryStreamAsync(dl.Bytes);
+                    if (_isClosed || ct.IsCancellationRequested || !CanPreview(item.Rating))
+                    {
+                        tcs.TrySetResult(null);
+                        return;
+                    }
                     await bmp.SetSourceAsync(ras);
                 }
 

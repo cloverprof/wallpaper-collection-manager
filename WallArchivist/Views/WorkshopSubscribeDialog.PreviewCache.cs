@@ -267,8 +267,9 @@ internal sealed partial class WorkshopSubscribeDialog
             }
             else
             {
-                using var ms = new MemoryStream(data, writable: false);
-                using var ras = ms.AsRandomAccessStream();
+                using var ras = await ThemeArtwork.ToNativeMemoryStreamAsync(data);
+                if (_dialogClosed || ct.IsCancellationRequested)
+                    return null;
                 await bitmap.SetSourceAsync(ras);
             }
 

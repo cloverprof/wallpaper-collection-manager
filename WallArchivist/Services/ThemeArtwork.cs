@@ -289,7 +289,7 @@ internal sealed record ThemeArtwork(
 
     // Fast cache-hit loader: streams directly from disk into WIC/BitmapImage with ZERO managed LOH
     // byte[] copy and skips BitmapDecoder pixel sampling & ThemeVisualAnalyzer completely.
-    // RailBackdrop streams separately from SourcePath via FileStream (disposed on LoadCompleted).
+    // RailBackdrop streams separately from SourcePath via a native WinRT stream (disposed on LoadCompleted).
     internal static async Task<ThemeArtwork> ImportFromCachedMetadataAsync(
         string imagePath,
         ThemePalette palette,
