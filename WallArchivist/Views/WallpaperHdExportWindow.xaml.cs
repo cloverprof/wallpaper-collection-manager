@@ -1242,8 +1242,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
     {
         ct.ThrowIfCancellationRequested();
         string fullSrc = Path.GetFullPath(imagePath);
-        await using var fs = new FileStream(fullSrc, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var inputStream = fs.AsRandomAccessStream();
+        using var inputStream = await ThemeArtwork.OpenNativeReadStreamAsync(fullSrc, ct);
         var decoder = await BitmapDecoder.CreateAsync(inputStream).AsTask(ct);
         var frame = await decoder.GetFrameAsync(0).AsTask(ct);
         int srcW = (int)frame.OrientedPixelWidth;

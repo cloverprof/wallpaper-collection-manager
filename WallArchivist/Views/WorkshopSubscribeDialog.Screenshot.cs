@@ -454,9 +454,9 @@ internal sealed partial class WorkshopSubscribeDialog
                         if (_dialogClosed || ct.IsCancellationRequested) return;
                         if (pngBytes.Length > 0)
                         {
+                            using var ras = await ThemeArtwork.ToNativeMemoryStreamAsync(pngBytes);
+                            if (_dialogClosed || ct.IsCancellationRequested) return;
                             var bmp = new BitmapImage { DecodePixelHeight = 140, DecodePixelType = DecodePixelType.Physical };
-                            using var ms = new MemoryStream(pngBytes);
-                            using var ras = ms.AsRandomAccessStream();
                             await bmp.SetSourceAsync(ras);
                             if (_dialogClosed || ct.IsCancellationRequested) return;
                             _sourceCoverBitmaps[card.Key] = bmp;

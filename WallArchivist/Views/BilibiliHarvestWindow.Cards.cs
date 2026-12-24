@@ -2226,8 +2226,8 @@ public sealed partial class BilibiliHarvestWindow
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        using var ms = new MemoryStream(imageBytes, writable: false);
-        using var ras = ms.AsRandomAccessStream();
+        using var ras = await ThemeArtwork.ToNativeMemoryStreamAsync(imageBytes).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
         var decoder = await BitmapDecoder.CreateAsync(ras);
         if (decoder.FrameCount == 0)
             return null;

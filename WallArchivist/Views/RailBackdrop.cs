@@ -115,17 +115,23 @@ internal sealed class RailBackdrop
             bool loaded = false;
             if (draft?.Id == key && draft.Png is { Length: > 0 } png)
             {
-                loaded = TryStartStreamFromBytes(png, maxSize);
+                _pendingLook = (prefs, translucent);
+                _ = StartStreamFromBytesAsync(png, key, maxSize, prefs, translucent, _loadGeneration);
+                return;
             }
             else if (draft?.Id == key && draft.TakeRailBytes() is { Length: > 0 } railBytes)
             {
                 // Always stream transient desktop-follow frames instead of StartLoadFromUri so WinUI's
                 // process-wide URI bitmap cache never pins an older WallpaperEngineOverride.jpg.
-                loaded = TryStartStreamFromBytes(railBytes, maxSize);
+                _pendingLook = (prefs, translucent);
+                _ = StartStreamFromBytesAsync(railBytes, key, maxSize, prefs, translucent, _loadGeneration);
+                return;
             }
             else if (draft?.Id == key && (draft.EffectiveSourcePath ?? draft.ResolveCachedImagePath()) is { Length: > 0 } srcPath)
             {
-                loaded = TryStartStreamFromFile(srcPath, maxSize);
+                _pendingLook = (prefs, translucent);
+                _ = StartStreamFromFileAsync(srcPath, key, maxSize, prefs, translucent, _loadGeneration);
+                return;
             }
             else if (draft?.Id == key && draft.HasVideoSource)
             {
@@ -216,19 +222,12 @@ internal sealed class RailBackdrop
             if (_released || generation != _loadGeneration || _key != key || !_host.IsLoaded || _host.XamlRoot is null || App.Current.IsExiting)
                 return;
 
-            bool started = !string.IsNullOrWhiteSpace(cachedPath)
-                ? TryStartStreamFromFile(cachedPath, maxSize)
-                : (bytes is { Length: > 0 } && TryStartStreamFromBytes(bytes, maxSize));
-            if (!started || _surface is null)
-            {
+            if (!string.IsNullOrWhiteSpace(cachedPath))
+                await StartStreamFromFileAsync(cachedPath, key, maxSize, prefs, translucent, generation);
+            else if (bytes is { Length: > 0 })
+                await StartStreamFromBytesAsync(bytes, key, maxSize, prefs, translucent, generation);
+            else
                 _key = null;
-                return;
-            }
-
-            BuildVisualTree();
-            var applied = _pendingLook ?? (prefs, translucent);
-            _pendingLook = null;
-            ApplyLookAndLayout(applied.Prefs, applied.Translucent);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -238,12 +237,89 @@ internal sealed class RailBackdrop
         }
     }
 
-    private bool TryStartStreamFromBytes(byte[] bytes, Windows.Foundation.Size maxSize)
+    private Task StartStreamFromBytesAsync(
+        byte[] bytes,
+        string key,
+        Windows.Foundation.Size maxSize,
+        AppearanceSettings prefs,
+        bool translucent,
+        int generation) =>
+        StartNativeStreamAsync(
+            async () => await ThemeArtwork.ToNativeMemoryStreamAsync(bytes),
+            key, maxSize, prefs, translucent, generation,
+            sourceLabel: "memory stream",
+            validateSize: false);
+
+    private Task StartStreamFromFileAsync(
+        string srcPath,
+        string key,
+        Windows.Foundation.Size maxSize,
+        AppearanceSettings prefs,
+        bool translucent,
+        int generation) =>
+        StartNativeStreamAsync(
+            () => ThemeArtwork.OpenNativeReadStreamAsync(srcPath),
+            key, maxSize, prefs, translucent, generation,
+            sourceLabel: $"file '{srcPath}'",
+            validateSize: true);
+
+    private async Task StartNativeStreamAsync(
+        Func<Task<IRandomAccessStream>> openStreamAsync,
+        string key,
+        Windows.Foundation.Size maxSize,
+        AppearanceSettings prefs,
+        bool translucent,
+        int generation,
+        string sourceLabel,
+        bool validateSize)
+    {
+        IRandomAccessStream? stream = null;
+        try
+        {
+            stream = await openStreamAsync();
+            if (_released || generation != _loadGeneration || _key != key || App.Current.IsExiting)
+                return;
+            if (validateSize && !NativeImageStreamGuard.IsReadableSize(stream.Size))
+            {
+                _key = null;
+                return;
+            }
+            if (!TryStartFromNativeStream(stream, maxSize))
+            {
+                _key = null;
+                return;
+            }
+            stream = null;
+            BuildVisualTree();
+            var applied = _pendingLook ?? (prefs, translucent);
+            _pendingLook = null;
+            ApplyLookAndLayout(applied.Prefs, applied.Translucent);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"RailBackdrop {sourceLabel} load failed: {ex.Message}");
+            if (!_released && generation == _loadGeneration && _key == key)
+            {
+                if (stream is null)
+                    Release();
+                else
+                    _key = null;
+            }
+        }
+        finally
+        {
+            stream?.Dispose();
+        }
+    }
+
+    private bool TryStartFromNativeStream(IRandomAccessStream stream, Windows.Foundation.Size maxSize)
     {
         try
         {
-            _stream = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
-            _surface = LoadedImageSurface.StartLoadFromStream(_stream, maxSize);
+            if (stream.Position != 0)
+                stream.Seek(0);
+            _stream = stream;
+            _surface = LoadedImageSurface.StartLoadFromStream(stream, maxSize);
             _surface.LoadCompleted += Surface_LoadCompleted;
             return true;
         }
@@ -255,10 +331,14 @@ internal sealed class RailBackdrop
                 _surface.Dispose();
                 _surface = null;
             }
-            _stream?.Dispose();
             _stream = null;
-            System.Diagnostics.Debug.WriteLine($"RailBackdrop memory stream load failed: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"RailBackdrop native stream load failed: {ex.Message}");
             return false;
+        }
+        catch
+        {
+            _stream = null;
+            throw;
         }
     }
 
@@ -290,41 +370,6 @@ internal sealed class RailBackdrop
         double width = Math.Min(pixels * aspect, 1440);
         double resolvedHeight = Math.Min(width / aspect, 960);
         return new(Math.Ceiling(width), Math.Ceiling(resolvedHeight));
-    }
-
-    private bool TryStartStreamFromFile(string srcPath, Windows.Foundation.Size maxSize)
-    {
-        FileStream? fileStream = null;
-        try
-        {
-            fileStream = new FileStream(srcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (fileStream.Length == 0 || fileStream.Length > 64 * 1024 * 1024)
-            {
-                fileStream.Dispose();
-                return false;
-            }
-            // Stream directly from OS file buffer to WIC (zero managed LOH MemoryStream copy);
-            // Surface_LoadCompleted disposes _stream as soon as GPU upload finishes.
-            _stream = fileStream.AsRandomAccessStream();
-            fileStream = null;
-            _surface = LoadedImageSurface.StartLoadFromStream(_stream, maxSize);
-            _surface.LoadCompleted += Surface_LoadCompleted;
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or COMException)
-        {
-            fileStream?.Dispose();
-            if (_surface is not null)
-            {
-                _surface.LoadCompleted -= Surface_LoadCompleted;
-                _surface.Dispose();
-                _surface = null;
-            }
-            _stream?.Dispose();
-            _stream = null;
-            System.Diagnostics.Debug.WriteLine($"RailBackdrop stream read failed for {srcPath}: {ex.Message}");
-            return false;
-        }
     }
 
     internal void RefreshLook(AppearanceSettings prefs, bool translucent)

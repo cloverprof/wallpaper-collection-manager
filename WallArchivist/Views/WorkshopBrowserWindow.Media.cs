@@ -182,8 +182,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private static async Task<BitmapImage> DecodeStillAsync(byte[] bytes, int width)
     {
-        using var stream = new MemoryStream(bytes, writable: false);
-        using var input = stream.AsRandomAccessStream();
+        using var input = await ThemeArtwork.ToNativeMemoryStreamAsync(bytes);
         var bitmap = new BitmapImage
         {
             DecodePixelWidth = width, DecodePixelType = DecodePixelType.Physical, AutoPlay = false

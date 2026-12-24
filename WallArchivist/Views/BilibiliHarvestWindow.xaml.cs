@@ -982,8 +982,8 @@ public sealed partial class BilibiliHarvestWindow : Window
         {
             byte[]? bytes = await _apiClient.DownloadCoverBytesAsync(avatarUrl, _windowCts.Token);
             if (_isClosed || bytes is not { Length: > 0 }) return;
-            using var ms = new MemoryStream(bytes, writable: false);
-            using var ras = ms.AsRandomAccessStream();
+            using var ras = await ThemeArtwork.ToNativeMemoryStreamAsync(bytes);
+            if (_isClosed) return;
             var bmp = new BitmapImage
             {
                 DecodePixelWidth = 64,
