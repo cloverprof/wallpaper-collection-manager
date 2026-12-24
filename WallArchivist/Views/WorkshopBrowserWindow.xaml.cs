@@ -436,8 +436,8 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         WindowMaterialHelper.SetBrushColor(_panelBrush, Surface(palette.Panel, 130, 214));
         WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, Surface(palette.PanelSubtle, 20, 92));
-        WindowMaterialHelper.SetBrushColor(_cardBrush, Surface(palette.Card, 86, 210));
-        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, Surface(palette.CardHover, 116, 224));
+        WindowMaterialHelper.SetBrushColor(_cardBrush, Surface(palette.Card, 150, 210));
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, Surface(palette.CardHover, 166, 226));
         WindowMaterialHelper.SetBrushColor(_specStripBrush, Surface(palette.SpecStrip, 108, 206));
         WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, Surface(palette.CoverFallback, 120, 190));
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);

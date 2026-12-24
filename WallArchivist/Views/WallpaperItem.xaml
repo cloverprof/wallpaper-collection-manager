@@ -37,15 +37,15 @@
                 </Image>
             </Grid>
 
-            <!-- Single shared metadata host: frosted glass overlay at Art bottom (Overlay/Minimal) or borderless caption in Row 1 (Footer). -->
+            <!-- Single shared metadata host: overlay at Art bottom (Overlay/CleanOverlay/Minimal) or borderless caption in Row 1 (Footer). -->
             <Border x:Name="MetaHost" Grid.Row="1" VerticalAlignment="Stretch" Canvas.ZIndex="3"
                     IsHitTestVisible="False">
                 <StackPanel x:Name="MetaStack" Spacing="3" VerticalAlignment="Top">
-                    <TextBlock x:Name="TitleText" FontSize="13" FontWeight="SemiBold"
+                    <TextBlock x:Name="TitleText" FontSize="13.5" FontWeight="SemiBold"
                                TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
-                               LineHeight="17.5" LineStackingStrategy="BlockLineHeight"
+                               LineHeight="18.25" LineStackingStrategy="BlockLineHeight"
                                Foreground="{ThemeResource WallpaperTitleBrush}" />
-                    <Grid x:Name="MetaRow" ColumnSpacing="8" MinHeight="16">
+                    <Grid x:Name="MetaRow" ColumnSpacing="8" MinHeight="16" Typography.NumeralAlignment="Tabular">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />

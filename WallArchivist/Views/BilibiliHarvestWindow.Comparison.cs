@@ -156,7 +156,7 @@ public sealed partial class BilibiliHarvestWindow
         {
             Title = link, TitleText = title, Select = select,
             Status = CreateSpecText(12.5, FontWeights.SemiBold),
-            Cover = CreateCoverPairSlot(number == 0 ? UiText.Get("工坊") : $"{number}", 160, 90,
+            Cover = CreateCoverPairSlot(number == 0 ? UiText.Get("工坊") : $"{number}", 90, 90,
                 () => _ = InspectRowAsync(ctrl, number - 1)).Slot,
             Author = Caption("", 12.5), Subs = CreateSpecText(17, FontWeights.SemiBold),
             Votes = CreateSpecText(12.5, FontWeights.SemiBold), Basis = CreateSpecText(13, FontWeights.SemiBold),
@@ -209,13 +209,18 @@ public sealed partial class BilibiliHarvestWindow
 
     private static void ResizeSingle(RowController ctrl, BilibiliCoverSize size)
     {
-        void Resize(ImageSlot slot)
+        if (ctrl.BiliCover is { } bili)
         {
-            slot.Frame.Width = size.Width;
-            slot.Frame.Height = size.Height;
+            bili.Frame.Width = size.Width;
+            bili.Frame.Height = size.Height;
         }
-        Resize(ctrl.BiliCover!);
-        if (ctrl.Cells.Count > 0) Resize(ctrl.Cells[0].Cover);
+        // Keep Workshop candidate frames square so 1:1 covers are never cropped to 16:9.
+        if (ctrl.Cells.Count > 0)
+        {
+            var candidateFrame = ctrl.Cells[0].Cover.Frame;
+            candidateFrame.Width = size.Height;
+            candidateFrame.Height = size.Height;
+        }
     }
 
     private RowController CreateSingleRow()
@@ -271,8 +276,9 @@ public sealed partial class BilibiliHarvestWindow
     {
         var cell = NewCell(ctrl, number);
         var stack = new StackPanel { Spacing = 4 };
-        cell.Cover.Frame.Width = double.NaN;
+        cell.Cover.Frame.Width = 145;
         cell.Cover.Frame.Height = 145;
+        cell.Cover.Frame.HorizontalAlignment = HorizontalAlignment.Center;
         stack.Children.Add(cell.Cover.Frame);
         cell.Title.Height = 23;
         stack.Children.Add(cell.Title);
@@ -342,9 +348,14 @@ public sealed partial class BilibiliHarvestWindow
             if (width <= 0 || (hasArranged && slots == page.Slots && Math.Abs(width - lastWidth) < 2.0)) return;
             lastWidth = width;
             hasArranged = true;
-            double height = Math.Clamp(Math.Round(((width - 218 - (slots - 1) * 8) / slots - 14) * 9 / 16), 126, 220);
-            foreach (var cell in ctrl.Cells) cell.Cover.Frame.Height = height;
-            body.Height = height + 184;
+            double colWidth = ((width - 218 - (slots - 1) * 8) / slots) - 14;
+            double side = Math.Clamp(Math.Round(colWidth), 145, 220);
+            foreach (var cell in ctrl.Cells)
+            {
+                cell.Cover.Frame.Width = side;
+                cell.Cover.Frame.Height = side;
+            }
+            body.Height = side + 184;
             if (slots == page.Slots) return;
             page.Slots = slots;
             candidates.ColumnDefinitions[2].Width = slots == 3 ? new GridLength(1, GridUnitType.Star) : new GridLength(0);

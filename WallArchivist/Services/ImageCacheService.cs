@@ -424,11 +424,10 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
             ExifOrientationMode.IgnoreExifOrientation,
             ColorManagementMode.DoNotColorManage).AsTask(cancellationToken).ConfigureAwait(false);
         byte[] data = pixels.DetachPixelData();
-        return CardLayoutSpec.ComputeBottomStripLuma(
+        return CardLayoutSpec.ComputeBottomLeftRegionStats(
             data,
             (int)transform.ScaledWidth,
-            (int)transform.ScaledHeight,
-            sampleRows: 3);
+            (int)transform.ScaledHeight);
     }
 
     public Task<ImageSource?> GetThumbnailAsync(string? imagePath, CancellationToken cancellationToken = default)

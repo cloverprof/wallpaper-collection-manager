@@ -18,7 +18,7 @@ internal sealed class CardCustomizationPanel
     private readonly Action<AppearanceSettings> _applyChange;
     private readonly bool _compact;
     private readonly ToggleButton[] _aspectButtons = new ToggleButton[3];
-    private readonly ToggleButton[] _layoutButtons = new ToggleButton[3];
+    private readonly ToggleButton[] _layoutButtons = new ToggleButton[4];
     private readonly ToggleButton[] _densityButtons = new ToggleButton[3];
     private readonly ToggleButton[] _lineButtons = new ToggleButton[2];
     private readonly ToggleSwitch _fillSwitch = new() { OffContent = "", OnContent = "", MinWidth = 0, Width = 46 };
@@ -65,9 +65,11 @@ internal sealed class CardCustomizationPanel
             aspectLabels,
             index => Commit(current => current with { CardAspectRatio = aspectValues[index] })));
 
-        // Info layout: Caption ("题注") is the borderless default; Frosted Overlay ("磨砂叠加") uses a 20px blurred cover band.
-        var layoutValues = new[] { CardInfoLayout.Footer, CardInfoLayout.Overlay, CardInfoLayout.Minimal };
-        var layoutLabels = new[] { UiText.Get("题注"), UiText.Get("磨砂叠加"), UiText.Get("纯图") };
+        // Info layout: Caption ("题注") default, Frosted Overlay ("磨砂叠加"), Clean Overlay ("极净叠加"), Minimal ("纯图").
+        var layoutValues = new[] { CardInfoLayout.Footer, CardInfoLayout.Overlay, CardInfoLayout.CleanOverlay, CardInfoLayout.Minimal };
+        var layoutLabels = _compact
+            ? new[] { UiText.Get("题注"), UiText.Get("磨砂"), UiText.Get("极净"), UiText.Get("纯图") }
+            : new[] { UiText.Get("题注"), UiText.Get("磨砂叠加"), UiText.Get("极净叠加"), UiText.Get("纯图") };
         Root.Children.Add(BuildSegmentedSection(
             UiText.Get("信息排布"),
             _layoutButtons,
@@ -225,7 +227,8 @@ internal sealed class CardCustomizationPanel
             SetActive(_layoutButtons, prefs.CardInfoLayout switch
             {
                 CardInfoLayout.Overlay => 1,
-                CardInfoLayout.Minimal => 2,
+                CardInfoLayout.CleanOverlay => 2,
+                CardInfoLayout.Minimal => 3,
                 _ => 0
             });
             SetActive(_densityButtons, prefs.CardDensity switch
