@@ -856,9 +856,13 @@
           },
           {
             "id": "vision-schwarz",
-            "name": "Schwarz",
+            "name": "黑",
+            "aliases": [
+              "Schwarz"
+            ],
             "requiresWork": true,
-            "matchWholeWords": false
+            "matchWholeWords": false,
+            "matchTitle": false
           },
           {
             "id": "vision-w",
@@ -1219,7 +1223,10 @@
           },
           {
             "id": "ai-532f011ec89f",
-            "name": "Dolphin",
+            "name": "海豚号",
+            "aliases": [
+              "Dolphin"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -2171,7 +2178,11 @@
           },
           {
             "id": "vision-aegir",
-            "name": "Aegir",
+            "name": "埃吉尔",
+            "aliases": [
+              "Aegir",
+              "Ägir"
+            ],
             "requiresWork": true,
             "matchWholeWords": false
           },
@@ -2186,15 +2197,22 @@
           },
           {
             "id": "vision-laffey",
-            "name": "Laffey",
+            "name": "拉菲",
+            "aliases": [
+              "Laffey"
+            ],
             "requiresWork": true,
             "matchWholeWords": false
           },
           {
             "id": "vision-manjuu",
-            "name": "Manjuu",
+            "name": "蛮啾",
+            "aliases": [
+              "Manjuu"
+            ],
             "requiresWork": true,
-            "matchWholeWords": false
+            "matchWholeWords": false,
+            "matchTitle": false
           },
           {
             "id": "vision-st-louis",
@@ -2208,7 +2226,10 @@
           },
           {
             "id": "vision-takao",
-            "name": "Takao",
+            "name": "高雄",
+            "aliases": [
+              "Takao"
+            ],
             "requiresWork": true,
             "matchWholeWords": false
           },
@@ -2761,14 +2782,22 @@
             "name": "飞鸟马时",
             "aliases": [
               "Asuma Toki",
-              "飛鳥馬トキ"
+              "飛鳥馬トキ",
+              "Toki"
             ],
             "requiresWork": false,
             "matchWholeWords": false
           },
           {
             "id": "vision-akane",
-            "name": "Akane",
+            "name": "室笠茜",
+            "aliases": [
+              "Akane",
+              "室笠朱音",
+              "朱音",
+              "Murokasa Akane",
+              "室笠アカネ"
+            ],
             "requiresWork": true,
             "matchWholeWords": false
           },
@@ -2782,12 +2811,6 @@
               "一之瀬アスナ"
             ],
             "requiresWork": false,
-            "matchWholeWords": false
-          },
-          {
-            "id": "vision-toki",
-            "name": "Toki",
-            "requiresWork": true,
             "matchWholeWords": false
           },
           {
@@ -2900,14 +2923,22 @@
           },
           {
             "id": "ai-0d517047196c",
-            "name": "Zenith",
+            "name": "杰妮丝",
+            "aliases": [
+              "Zenith",
+              "杰尼斯"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
           },
           {
             "id": "ai-152fc4dddced",
-            "name": "Olivier",
+            "name": "奥利维耶",
+            "aliases": [
+              "Olivier",
+              "奥利维尔"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -2924,7 +2955,11 @@
           },
           {
             "id": "ai-249c47aa90f2",
-            "name": "Darian",
+            "name": "达丽安",
+            "aliases": [
+              "Darian",
+              "达里安"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -2992,7 +3027,10 @@
           },
           {
             "id": "ai-c309191c26ca",
-            "name": "Yuri",
+            "name": "尤里",
+            "aliases": [
+              "Yuri"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -7827,7 +7865,10 @@
           },
           {
             "id": "ai-36d8324d1b77",
-            "name": "Rouge",
+            "name": "露姬",
+            "aliases": [
+              "Rouge"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -7865,7 +7906,10 @@
           },
           {
             "id": "ai-51997f8a8db2",
-            "name": "Guilty",
+            "name": "吉尔提",
+            "aliases": [
+              "Guilty"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -7896,7 +7940,10 @@
           },
           {
             "id": "ai-618d663af0f1",
-            "name": "Rose",
+            "name": "蔷花",
+            "aliases": [
+              "Rose"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -7956,7 +8003,10 @@
           },
           {
             "id": "ai-886ba5adc67d",
-            "name": "Trina",
+            "name": "特蕾娜",
+            "aliases": [
+              "Trina"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -7993,7 +8043,10 @@
           },
           {
             "id": "ai-9898304ae816",
-            "name": "Brid",
+            "name": "布丽德",
+            "aliases": [
+              "Brid"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -8010,7 +8063,10 @@
           },
           {
             "id": "ai-a4c745facd3a",
-            "name": "Sora",
+            "name": "索拉",
+            "aliases": [
+              "Sora"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -8027,7 +8083,10 @@
           },
           {
             "id": "ai-ad313e758ba5",
-            "name": "Maiden",
+            "name": "梅登",
+            "aliases": [
+              "Maiden"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -8054,7 +8113,12 @@
           },
           {
             "id": "ai-c203c6bcb339",
-            "name": "Noir",
+            "name": "诺亚尔",
+            "aliases": [
+              "Noir",
+              "诺瓦尔",
+              "诺雅儿"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -8128,21 +8192,30 @@
           },
           {
             "id": "ai-ef7f91a0a1a9",
-            "name": "Shifty",
+            "name": "谢芙蒂",
+            "aliases": [
+              "Shifty"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
           },
           {
             "id": "ai-f1a6a1554aa8",
-            "name": "Prika",
+            "name": "普莉卡",
+            "aliases": [
+              "Prika"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
           },
           {
             "id": "ai-f4c44266a2df",
-            "name": "Velvet",
+            "name": "薇尔维特",
+            "aliases": [
+              "Velvet"
+            ],
             "requiresWork": false,
             "matchWholeWords": false,
             "matchTitle": false
@@ -20507,7 +20580,7 @@
           },
           {
             "workId": "blue-archive",
-            "characterId": "vision-toki"
+            "characterId": "toki"
           }
         ]
       },
