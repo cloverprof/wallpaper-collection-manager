@@ -509,7 +509,7 @@ internal static class RailTransparencyMath
 
 internal readonly record struct ArgbColor(byte A, byte R, byte G, byte B);
 
-internal readonly record struct RegionVisualStats(double MeanLuma, double LumaStdDev)
+internal readonly record struct RegionVisualStats(double MeanLuma, double LumaStdDev, double MeanOklabL = -1d)
 {
     internal static readonly RegionVisualStats DarkCalm = new(0.14, 0.08);
     internal static readonly RegionVisualStats LightCalm = new(0.92, 0.05);
@@ -520,12 +520,13 @@ internal readonly record struct ArtworkReadabilityStats(
     RegionVisualStats BannerTitle,
     RegionVisualStats BannerCaption,
     RegionVisualStats BannerOverall,
-    RegionVisualStats Rail)
+    RegionVisualStats Rail,
+    RegionVisualStats FolderChrome)
 {
     internal static readonly ArtworkReadabilityStats DarkCalm = new(
-        RegionVisualStats.DarkCalm, RegionVisualStats.DarkCalm, RegionVisualStats.DarkCalm, RegionVisualStats.DarkCalm);
+        RegionVisualStats.DarkCalm, RegionVisualStats.DarkCalm, RegionVisualStats.DarkCalm, RegionVisualStats.DarkCalm, RegionVisualStats.DarkCalm);
     internal static readonly ArtworkReadabilityStats LightCalm = new(
-        RegionVisualStats.LightCalm, RegionVisualStats.LightCalm, RegionVisualStats.LightCalm, RegionVisualStats.LightCalm);
+        RegionVisualStats.LightCalm, RegionVisualStats.LightCalm, RegionVisualStats.LightCalm, RegionVisualStats.LightCalm, RegionVisualStats.LightCalm);
 }
 
 internal readonly record struct TextReadabilityDecision(
@@ -533,7 +534,17 @@ internal readonly record struct TextReadabilityDecision(
     bool UseShadow,
     ArgbColor ShadowColor,
     float ShadowBlurRadius,
-    float ShadowOpacity);
+    float ShadowOpacity,
+    float ShadowOffsetY = 1f);
+
+internal readonly record struct FolderChromeReadabilityDecision(
+    bool OverrideColors,
+    RgbColor AccentColor,
+    RgbColor AccentHoverColor,
+    RgbColor AccentPressedColor,
+    RgbColor SecondaryCountColor,
+    double ScrimAlpha,
+    TextReadabilityDecision ShadowDecision);
 
 /// <summary>
 /// Pure, deterministic 3-zone adaptive text readability policy shared across the top banner,
@@ -713,5 +724,127 @@ internal static class TextReadabilityMath
             zone3Shadow,
             allowShadow ? SoftShadowBlurRadius : 0f,
             allowShadow ? SoftShadowOpacity : 0f);
+    }
+}
+
+/// <summary>
+/// Deterministic readability policy for the bare-glass FolderChrome row (ClassificationPanel).
+/// Applies restrained OKLCH lightness/chroma nudges, optional vertical-feathered ambient scrim,
+/// and subtle Composition text shadow strictly when the region is bright under dark polarity.
+/// </summary>
+internal static class FolderChromeReadabilityMath
+{
+    internal const double BrightLumaThreshold = 0.55;
+    internal const double ScrimStartLuma = 0.50;
+    internal const double ScrimSlope = 0.9;
+    internal const double MaxScrimAlpha = 0.32;
+    internal const double AccentMaxChroma = 0.08;
+    internal const double SecondaryCountChroma = 0.015;
+    internal const double MinTintedChroma = 0.005;
+    internal const float SoftShadowBlurRadius = 6f;
+    internal const float SoftShadowOpacity = 0.24f;
+    internal const float SoftShadowOffsetY = 0.5f;
+
+    internal static readonly ArgbColor ScrimBaseColor = new(0xFF, 0x0A, 0x0F, 0x18);
+
+    internal static double ComputeScrimAlpha(double folderChromeLuma, bool isLightSurface, bool highContrast = false)
+    {
+        if (highContrast || isLightSurface || !double.IsFinite(folderChromeLuma) || folderChromeLuma < BrightLumaThreshold)
+            return 0.0;
+        return Math.Clamp((folderChromeLuma - ScrimStartLuma) * ScrimSlope, 0.0, MaxScrimAlpha);
+    }
+
+    internal static (double Offset, double Alpha)[] ComputeScrimStops(double scrimAlpha)
+    {
+        double a = double.IsFinite(scrimAlpha) ? Math.Clamp(scrimAlpha, 0.0, MaxScrimAlpha) : 0.0;
+        return [(0.0, 0.0), (0.25, a), (0.75, a), (1.0, 0.0)];
+    }
+
+    internal static ArgbColor CompositeWashColor(RgbColor background, byte backgroundAlpha, double scrimAlpha)
+    {
+        double aBg = backgroundAlpha / 255.0;
+        double aScrim = double.IsFinite(scrimAlpha) ? Math.Clamp(scrimAlpha, 0.0, 1.0) : 0.0;
+        double aOut = aScrim + aBg * (1.0 - aScrim);
+        if (aOut <= 1e-6)
+            return new ArgbColor(0, ScrimBaseColor.R, ScrimBaseColor.G, ScrimBaseColor.B);
+
+        byte Blend(byte scrimCh, byte bgCh) =>
+            (byte)Math.Clamp((int)Math.Round((scrimCh * aScrim + bgCh * aBg * (1.0 - aScrim)) / aOut), 0, 255);
+
+        return new ArgbColor(
+            (byte)Math.Clamp((int)Math.Round(aOut * 255.0), 0, 255),
+            Blend(ScrimBaseColor.R, background.R),
+            Blend(ScrimBaseColor.G, background.G),
+            Blend(ScrimBaseColor.B, background.B));
+    }
+
+    internal static FolderChromeReadabilityDecision Evaluate(
+        RgbColor baseAccent,
+        RegionVisualStats folderChromeStats,
+        bool isLightSurface,
+        TextReadabilityMode mode = TextReadabilityMode.Auto,
+        bool highContrast = false,
+        bool lowMemory = false)
+    {
+        if (highContrast)
+        {
+            return new FolderChromeReadabilityDecision(
+                OverrideColors: false,
+                AccentColor: baseAccent,
+                AccentHoverColor: baseAccent,
+                AccentPressedColor: baseAccent,
+                SecondaryCountColor: baseAccent,
+                ScrimAlpha: 0.0,
+                ShadowDecision: new TextReadabilityDecision(isLightSurface, false, TextReadabilityMath.DarkShadowColor, 0f, 0f, SoftShadowOffsetY));
+        }
+
+        double luma = double.IsFinite(folderChromeStats.MeanLuma)
+            ? Math.Clamp(folderChromeStats.MeanLuma, 0.0, 1.0)
+            : (isLightSurface ? 0.92 : 0.14);
+        double lBg = double.IsFinite(folderChromeStats.MeanOklabL) && folderChromeStats.MeanOklabL >= 0.0
+            ? Math.Clamp(folderChromeStats.MeanOklabL, 0.0, 1.0)
+            : OklchColorMath.PerceptualLumaToOklabL(luma);
+        var src = OklchColorMath.RgbToOklch(baseAccent);
+        double chroma = Math.Min(src.C, AccentMaxChroma);
+        double secChroma = src.C >= MinTintedChroma ? SecondaryCountChroma : 0.0;
+
+        double accentL;
+        double hoverL;
+        double pressedL;
+        double secondaryL;
+        if (isLightSurface)
+        {
+            accentL = Math.Clamp(lBg - 0.30, 0.38, 0.50);
+            hoverL = Math.Clamp(accentL - 0.06, 0.32, 0.44);
+            pressedL = Math.Clamp(accentL + 0.06, 0.42, 0.56);
+            secondaryL = 0.40;
+        }
+        else
+        {
+            accentL = Math.Clamp(lBg + 0.14, 0.80, 0.90);
+            hoverL = 0.92;
+            pressedL = 0.80;
+            secondaryL = 0.92;
+        }
+
+        var normalizedMode = Enum.IsDefined(mode) ? mode : TextReadabilityMode.Auto;
+        double scrimAlpha = ComputeScrimAlpha(luma, isLightSurface, highContrast: false);
+        bool useShadow = !lowMemory && normalizedMode != TextReadabilityMode.Off && !isLightSurface && luma >= BrightLumaThreshold;
+        var shadowDecision = new TextReadabilityDecision(
+            UseDarkInk: isLightSurface,
+            UseShadow: useShadow,
+            ShadowColor: TextReadabilityMath.DarkShadowColor,
+            ShadowBlurRadius: useShadow ? SoftShadowBlurRadius : 0f,
+            ShadowOpacity: useShadow ? SoftShadowOpacity : 0f,
+            ShadowOffsetY: SoftShadowOffsetY);
+
+        return new FolderChromeReadabilityDecision(
+            OverrideColors: true,
+            AccentColor: OklchColorMath.OklchToRgb(accentL, chroma, src.H),
+            AccentHoverColor: OklchColorMath.OklchToRgb(hoverL, chroma, src.H),
+            AccentPressedColor: OklchColorMath.OklchToRgb(pressedL, chroma, src.H),
+            SecondaryCountColor: OklchColorMath.OklchToRgb(secondaryL, secChroma, src.H),
+            ScrimAlpha: scrimAlpha,
+            ShadowDecision: shadowDecision);
     }
 }

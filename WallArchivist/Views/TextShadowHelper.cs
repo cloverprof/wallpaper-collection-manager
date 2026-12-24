@@ -121,7 +121,7 @@ internal sealed class TextShadowHelper : IDisposable
             entry.Shadow.Color = shadowColor;
             entry.Shadow.BlurRadius = decision.ShadowBlurRadius;
             entry.Shadow.Opacity = decision.ShadowOpacity;
-            entry.Shadow.Offset = new Vector3(0f, 1f, 0f);
+            entry.Shadow.Offset = new Vector3(0f, decision.ShadowOffsetY, 0f);
             SyncEntry(entry, refreshMask: false);
         }
         UpdateScrollClip();
@@ -227,7 +227,7 @@ internal sealed class TextShadowHelper : IDisposable
         shadow.Color = shadowColor;
         shadow.BlurRadius = _decision.ShadowBlurRadius;
         shadow.Opacity = _decision.ShadowOpacity;
-        shadow.Offset = new Vector3(0f, 1f, 0f);
+        shadow.Offset = new Vector3(0f, _decision.ShadowOffsetY, 0f);
 
         var visual = compositor.CreateSpriteVisual();
         visual.Shadow = shadow;

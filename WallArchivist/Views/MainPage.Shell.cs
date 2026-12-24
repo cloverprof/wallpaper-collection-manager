@@ -26,6 +26,9 @@ public sealed partial class MainPage
     private bool _artworkWasSuppressed;
     private TextShadowHelper? _bannerShadow;
     private TextShadowHelper? _railShadow;
+    private TextShadowHelper? _folderChromeShadow;
+    private SolidColorBrush? _folderTotalBrush, _folderJumpBrush, _folderJumpHoverBrush, _folderJumpPressedBrush;
+    private bool _folderJumpResourcesInstalled;
     private SolidColorBrush? _heroAdaptiveHeadingBrush, _heroAdaptiveCaptionBrush;
     private SolidColorBrush? _railAdaptivePrimaryBrush, _railAdaptiveSecondaryBrush;
     private List<TextBlock>? _railFixedLabels;
@@ -948,8 +951,14 @@ public sealed partial class MainPage
     private int _directCount;
     private void UpdateJumpLabel(double width)
     {
-        if (_directCount > 0) ClassificationJumpToWallpapers.Content = width < 610
-            ? UiText.Format($"单张 {_directCount:N0}") : UiText.Format($"跳到单张壁纸 · {_directCount:N0}");
+        if (_directCount > 0)
+        {
+            string label = width < 610
+                ? UiText.Format($"单张 {_directCount:N0}")
+                : UiText.Format($"跳到单张壁纸 · {_directCount:N0}");
+            ClassificationJumpLabel.Text = label;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ClassificationJumpToWallpapers, label);
+        }
     }
 
     private void UpdateFolderLayout(double width)
@@ -1040,6 +1049,8 @@ public sealed partial class MainPage
         _bannerShadow = null;
         _railShadow?.Dispose();
         _railShadow = null;
+        _folderChromeShadow?.Dispose();
+        _folderChromeShadow = null;
     }
 
     private void OnRailRootLoadedForReadability(object sender, RoutedEventArgs e)
@@ -1099,6 +1110,64 @@ public sealed partial class MainPage
         }
         SyncTitleBarCaptionForActiveSurface();
         ApplyRailReadability(themes);
+        RefreshFolderChromeWash(themes);
+        ApplyFolderChromeReadability(themes);
+    }
+
+    private void ApplyFolderChromeReadability(ThemeService themes)
+    {
+        if (FolderTotal is null || ClassificationJumpToWallpapers is null || ClassificationJumpLabel is null || ClassificationToolbar is null)
+            return;
+
+        var decision = themes.FolderChromeReadability;
+        if (!decision.OverrideColors)
+        {
+            if (_folderJumpResourcesInstalled)
+            {
+                ClassificationJumpToWallpapers.Resources.Remove("HyperlinkButtonForeground");
+                ClassificationJumpToWallpapers.Resources.Remove("HyperlinkButtonForegroundPointerOver");
+                ClassificationJumpToWallpapers.Resources.Remove("HyperlinkButtonForegroundPressed");
+                _folderJumpResourcesInstalled = false;
+            }
+            FolderTotal.Foreground = ThemeService.Brush("TextSecondaryBrush");
+            ClassificationJumpToWallpapers.Foreground = ThemeService.Brush("PrimaryBrush");
+            _folderChromeShadow?.Clear();
+            return;
+        }
+
+        _folderTotalBrush ??= new SolidColorBrush();
+        _folderJumpBrush ??= new SolidColorBrush();
+        _folderJumpHoverBrush ??= new SolidColorBrush();
+        _folderJumpPressedBrush ??= new SolidColorBrush();
+
+        _folderTotalBrush.Color = Color.FromArgb(255, decision.SecondaryCountColor.R, decision.SecondaryCountColor.G, decision.SecondaryCountColor.B);
+        _folderJumpBrush.Color = Color.FromArgb(255, decision.AccentColor.R, decision.AccentColor.G, decision.AccentColor.B);
+        _folderJumpHoverBrush.Color = Color.FromArgb(255, decision.AccentHoverColor.R, decision.AccentHoverColor.G, decision.AccentHoverColor.B);
+        _folderJumpPressedBrush.Color = Color.FromArgb(255, decision.AccentPressedColor.R, decision.AccentPressedColor.G, decision.AccentPressedColor.B);
+
+        if (!_folderJumpResourcesInstalled)
+        {
+            ClassificationJumpToWallpapers.Resources["HyperlinkButtonForeground"] = _folderJumpBrush;
+            ClassificationJumpToWallpapers.Resources["HyperlinkButtonForegroundPointerOver"] = _folderJumpHoverBrush;
+            ClassificationJumpToWallpapers.Resources["HyperlinkButtonForegroundPressed"] = _folderJumpPressedBrush;
+            _folderJumpResourcesInstalled = true;
+        }
+
+        FolderTotal.Foreground = _folderTotalBrush;
+        ClassificationJumpToWallpapers.Foreground = _folderJumpBrush;
+
+        if (!decision.ShadowDecision.UseShadow || ClassificationToolbar.XamlRoot is null)
+        {
+            _folderChromeShadow?.Clear();
+            return;
+        }
+
+        if (_folderChromeShadow is null)
+        {
+            var host = TextShadowHelper.EnsureBehindHost(ClassificationToolbar, "FolderChromeTextShadowHost", insertIndex: 0);
+            _folderChromeShadow = new TextShadowHelper(host);
+        }
+        _folderChromeShadow.Apply(decision.ShadowDecision, [FolderTotal, ClassificationJumpLabel]);
     }
 
     private void ApplyBannerTextShadow(bool collapsed)

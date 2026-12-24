@@ -45,6 +45,7 @@ public sealed partial class ThemeService : IThemeService
     internal TextReadabilityDecision BannerTitleReadability { get; private set; } = new(false, false, TextReadabilityMath.DarkShadowColor, 0f, 0f);
     internal TextReadabilityDecision BannerCaptionReadability { get; private set; } = new(false, false, TextReadabilityMath.DarkShadowColor, 0f, 0f);
     internal TextReadabilityDecision RailReadability { get; private set; } = new(false, false, TextReadabilityMath.DarkShadowColor, 0f, 0f);
+    internal FolderChromeReadabilityDecision FolderChromeReadability { get; private set; }
     internal bool HeaderCollapsedForCaption { get; private set; }
 
     /// <summary>
@@ -112,8 +113,9 @@ public sealed partial class ThemeService : IThemeService
         RailOverlayOpaque = opaque;
         if (_disposed || _root is null) return true;
         var prevRail = RailReadability;
+        var prevFolderChrome = FolderChromeReadability;
         RecomputeReadabilityDecisions(_accessibility.HighContrast);
-        if (prevRail != RailReadability)
+        if (prevRail != RailReadability || prevFolderChrome != FolderChromeReadability)
             ReadabilityChanged?.Invoke(this, EventArgs.Empty);
         return true;
     }
@@ -330,7 +332,7 @@ public sealed partial class ThemeService : IThemeService
         double linear = RailTransparencyMath.ArtworkLuma(prefs.ArtworkTint);
         double perceptual = TextReadabilityMath.LinearToPerceptualLuma(linear);
         var est = new RegionVisualStats(perceptual, 0.12);
-        return new ArtworkReadabilityStats(est, est, est, est);
+        return new ArtworkReadabilityStats(est, est, est, est, est);
     }
 
     private void UpdateReadabilityState(bool highContrast, bool allowAsyncSample)
@@ -453,6 +455,17 @@ public sealed partial class ThemeService : IThemeService
             darkMode: !light,
             highContrast: highContrast,
             lowMemory: prefs.LowMemory);
+
+        var folderStats = showScene
+            ? CurrentReadabilityStats.FolderChrome
+            : new RegionVisualStats(TextReadabilityMath.LinearToPerceptualLuma(Luminance(CanvasColor)), 0.04);
+        FolderChromeReadability = FolderChromeReadabilityMath.Evaluate(
+            new RgbColor(AccentColor.R, AccentColor.G, AccentColor.B),
+            folderStats,
+            isLightSurface: IsLightAdaptiveSurface(),
+            mode: prefs.TextReadability,
+            highContrast: highContrast,
+            lowMemory: prefs.LowMemory || !showScene);
     }
 
     private static ArtworkReadabilityStats ComputeStatsFromSample(SampleBuffer sample, AppearanceSettings prefs)
@@ -593,9 +606,10 @@ public sealed partial class ThemeService : IThemeService
                     var prevTitle = BannerTitleReadability;
                     var prevCaption = BannerCaptionReadability;
                     var prevRail = RailReadability;
+                    var prevFolderChrome = FolderChromeReadability;
                     CurrentReadabilityStats = finalStats;
                     RecomputeReadabilityDecisions(_accessibility.HighContrast);
-                    if (prevTitle != BannerTitleReadability || prevCaption != BannerCaptionReadability || prevRail != RailReadability)
+                    if (prevTitle != BannerTitleReadability || prevCaption != BannerCaptionReadability || prevRail != RailReadability || prevFolderChrome != FolderChromeReadability)
                     {
                         UpdateCaption();
                         ReadabilityChanged?.Invoke(this, EventArgs.Empty);

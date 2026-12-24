@@ -319,6 +319,156 @@ internal static class TextReadabilityChecks
         {
             Directory.Delete(dir, recursive: true);
         }
+
+        RunOklchAndFolderChromeChecks(check);
+    }
+
+    private static void RunOklchAndFolderChromeChecks(Action<bool, string> check)
+    {
+        // 13. Björn Ottosson Oklab/OKLCH round-trip precision across neutrals, primaries, and screenshot colors
+        RgbColor[] samples =
+        [
+            new(0, 0, 0),
+            new(255, 255, 255),
+            new(128, 128, 128),
+            new(255, 0, 0),
+            new(0, 255, 0),
+            new(0, 0, 255),
+            new(0xA0, 0xA8, 0xCD),
+            new(0x86, 0xAD, 0xE6),
+            new(0xE1, 0xE9, 0xF5),
+            new(0xBA, 0xB2, 0xAC)
+        ];
+        int maxChannelErr = 0;
+        foreach (var src in samples)
+        {
+            var oklch = OklchColorMath.RgbToOklch(src);
+            var round = OklchColorMath.OklchToRgb(oklch);
+            maxChannelErr = Math.Max(maxChannelErr, Math.Abs(src.R - round.R));
+            maxChannelErr = Math.Max(maxChannelErr, Math.Abs(src.G - round.G));
+            maxChannelErr = Math.Max(maxChannelErr, Math.Abs(src.B - round.B));
+        }
+        check(maxChannelErr <= 1, $"OKLCH round-trip stays within <=1 byte across sRGB samples (maxErr={maxChannelErr})");
+
+        var bgSampleOklch = OklchColorMath.RgbToOklch(0xA0, 0xA8, 0xCD);
+        var accentSampleOklch = OklchColorMath.RgbToOklch(0x86, 0xAD, 0xE6);
+        check(Math.Abs(bgSampleOklch.L - 0.738) < 0.01 && Math.Abs(accentSampleOklch.L - 0.741) < 0.01,
+            "OKLCH reproduces #A0A8CD (~0.738) and #86ADE6 (~0.741) lightness collision");
+
+        // Hue-preserving gamut clamping for out-of-gamut high-chroma target
+        var clamped = OklchColorMath.OklchToRgb(0.88, 0.35, 257.8);
+        var clampedBack = OklchColorMath.RgbToOklch(clamped);
+        double clampedHueDelta = CircularHueDelta(clampedBack.H, 257.8);
+        check(clampedBack.L is > 0.85 and < 0.91 && clampedHueDelta < 3.0,
+            $"OKLCH gamut clamp preserves lightness and hue (L={clampedBack.L:F3}, dH={clampedHueDelta:F2})");
+
+        // 14. 4th sampling region: FolderChrome isolates the band directly below the banner crop
+        const int fw = 96, fh = 54;
+        var bandImg = new byte[fw * fh * 4];
+        for (int y = 0; y < fh; y++)
+        {
+            byte r = y >= 37 ? (byte)0xA0 : (byte)20;
+            byte g = y >= 37 ? (byte)0xA8 : (byte)24;
+            byte b = y >= 37 ? (byte)0xCD : (byte)34;
+            for (int x = 0; x < fw; x++)
+            {
+                int i = (y * fw + x) * 4;
+                bandImg[i] = b; bandImg[i + 1] = g; bandImg[i + 2] = r; bandImg[i + 3] = 255;
+            }
+        }
+        var bandStats = ThemeVisualAnalyzer.AnalyzeReadability(bandImg, fw, fh, 16d / 9, 50, 50, 100, 50, 50, 100);
+        check(bandStats.BannerTitle.MeanLuma < 0.20 && bandStats.FolderChrome.MeanLuma >= 0.64,
+            $"FolderChrome samples strip below banner crop independently (banner={bandStats.BannerTitle.MeanLuma:F3}, folder={bandStats.FolderChrome.MeanLuma:F3})");
+
+        // 15. FolderChrome ambient scrim threshold & vertical feathering stops
+        double darkScrim = FolderChromeReadabilityMath.ComputeScrimAlpha(0.25, isLightSurface: false);
+        double belowThresh = FolderChromeReadabilityMath.ComputeScrimAlpha(0.549, isLightSurface: false);
+        double atThresh = FolderChromeReadabilityMath.ComputeScrimAlpha(0.55, isLightSurface: false);
+        double blueGlassScrim = FolderChromeReadabilityMath.ComputeScrimAlpha(TextReadabilityMath.PerceptualLuma(0xA0, 0xA8, 0xCD), isLightSurface: false);
+        double maxScrim = FolderChromeReadabilityMath.ComputeScrimAlpha(1.0, isLightSurface: false);
+        double lightScrim = FolderChromeReadabilityMath.ComputeScrimAlpha(0.95, isLightSurface: true);
+        double hcScrim = FolderChromeReadabilityMath.ComputeScrimAlpha(0.95, isLightSurface: false, highContrast: true);
+        check(darkScrim == 0.0 && belowThresh == 0.0,
+            "FolderChrome scrim stays completely invisible (alpha=0) below luma 0.55");
+        check(Math.Abs(atThresh - 0.045) < 0.001 && blueGlassScrim is > 0.14 and < 0.17 && Math.Abs(maxScrim - 0.32) < 0.0001,
+            $"FolderChrome scrim ramps smoothly and clamps at 0.32 (at0.55={atThresh:F3}, blue={blueGlassScrim:F3}, max={maxScrim:F3})");
+        check(lightScrim == 0.0 && hcScrim == 0.0,
+            "FolderChrome dark scrim is skipped on light adaptive polarity and HighContrast");
+
+        var featherStops = FolderChromeReadabilityMath.ComputeScrimStops(blueGlassScrim);
+        check(featherStops.Length == 4
+              && featherStops[0] == (0.0, 0.0)
+              && Math.Abs(featherStops[1].Offset - 0.25) < 1e-9 && Math.Abs(featherStops[1].Alpha - blueGlassScrim) < 1e-9
+              && Math.Abs(featherStops[2].Offset - 0.75) < 1e-9 && Math.Abs(featherStops[2].Alpha - blueGlassScrim) < 1e-9
+              && featherStops[3] == (1.0, 0.0),
+            "FolderChrome vertical feather stops follow 0->0, 0.25->a, 0.75->a, 1->0");
+
+        var seamBg = new RgbColor(0x14, 0x1D, 0x2E);
+        var seamTop = FolderChromeReadabilityMath.CompositeWashColor(seamBg, 112, 0.0);
+        var seamBottom = FolderChromeReadabilityMath.CompositeWashColor(seamBg, 0, 0.0);
+        check(seamTop.A == 112 && seamTop.R == seamBg.R && seamTop.G == seamBg.G && seamTop.B == seamBg.B && seamBottom.A == 0,
+            "CompositeWashColor preserves Horizon join edge at offset 0 and fades cleanly to alpha 0 at offset 1");
+
+        // 16. Same-hue bright blue wallpaper (#A0A8CD) accent lift, hover/pressed, secondary count & shadow
+        var baseAccent = new RgbColor(0x86, 0xAD, 0xE6);
+        var brightBlueStats = bandStats.FolderChrome;
+        var darkPolarityBright = FolderChromeReadabilityMath.Evaluate(baseAccent, brightBlueStats, isLightSurface: false);
+        var outAccent = OklchColorMath.RgbToOklch(darkPolarityBright.AccentColor);
+        var outHover = OklchColorMath.RgbToOklch(darkPolarityBright.AccentHoverColor);
+        var outPressed = OklchColorMath.RgbToOklch(darkPolarityBright.AccentPressedColor);
+        var outSec = OklchColorMath.RgbToOklch(darkPolarityBright.SecondaryCountColor);
+        double dL = outAccent.L - bgSampleOklch.L;
+        double dH = CircularHueDelta(outAccent.H, accentSampleOklch.H);
+        check(Math.Abs(brightBlueStats.MeanOklabL - bgSampleOklch.L) < 0.002,
+            $"FolderChrome carries exact Oklab L (got={brightBlueStats.MeanOklabL:F3}, expected={bgSampleOklch.L:F3})");
+        check(darkPolarityBright.OverrideColors
+              && dL >= 0.138
+              && outAccent.L is >= 0.795 and <= 0.905
+              && outAccent.C <= 0.082
+              && dH < 4.0,
+            $"Bright-blue same-hue accent lifts dL~0.14 with C<=0.08 and locked hue (rgb=#{darkPolarityBright.AccentColor.ToHex()}, dL={dL:F3}, L={outAccent.L:F3}, C={outAccent.C:F3}, dH={dH:F2})");
+        check(Math.Abs(outHover.L - 0.92) < 0.01 && Math.Abs(outPressed.L - 0.80) < 0.01,
+            $"Hyperlink hover/pressed stay hue-locked at L~0.92 / L~0.80 (hover={outHover.L:F3}, pressed={outPressed.L:F3})");
+        check(Math.Abs(outSec.L - 0.92) < 0.01 && outSec.C <= 0.018,
+            $"Secondary count shifts to soft L~0.92 with subtle theme tint (L={outSec.L:F3}, C={outSec.C:F3})");
+        check(darkPolarityBright.ShadowDecision.UseShadow
+              && darkPolarityBright.ShadowDecision.ShadowBlurRadius == 6f
+              && darkPolarityBright.ShadowDecision.ShadowOpacity == 0.24f
+              && darkPolarityBright.ShadowDecision.ShadowOffsetY == 0.5f,
+            "FolderChrome soft shadow enables at luma>=0.55 with Blur=6, Opacity=0.24, OffsetY=0.5");
+
+        // Dark wallpaper disables shadow & scrim while keeping restrained accent
+        var darkWall = FolderChromeReadabilityMath.Evaluate(baseAccent, RegionVisualStats.DarkCalm, isLightSurface: false);
+        check(!darkWall.ShadowDecision.UseShadow && darkWall.ScrimAlpha == 0.0
+              && Math.Abs(OklchColorMath.RgbToOklch(darkWall.AccentColor).L - 0.80) < 0.01,
+            "Dark wallpaper keeps FolderChrome scrim=0, shadow=false, and accent at L~0.80");
+
+        // LowMemory and TextReadabilityMode.Off suppress FolderChrome shadow
+        var lowMemFolder = FolderChromeReadabilityMath.Evaluate(baseAccent, brightBlueStats, isLightSurface: false, lowMemory: true);
+        var offFolder = FolderChromeReadabilityMath.Evaluate(baseAccent, brightBlueStats, isLightSurface: false, mode: TextReadabilityMode.Off);
+        check(!lowMemFolder.ShadowDecision.UseShadow && !offFolder.ShadowDecision.UseShadow,
+            "LowMemory and TextReadabilityMode.Off suppress FolderChrome soft shadow");
+
+        // 17. Mirror light-surface polarity (IsLightAdaptiveSurface == true)
+        var lightMirror = FolderChromeReadabilityMath.Evaluate(baseAccent, new RegionVisualStats(0.92, 0.04), isLightSurface: true);
+        var lightAccent = OklchColorMath.RgbToOklch(lightMirror.AccentColor);
+        var lightSec = OklchColorMath.RgbToOklch(lightMirror.SecondaryCountColor);
+        check(lightMirror.ScrimAlpha == 0.0 && !lightMirror.ShadowDecision.UseShadow
+              && lightAccent.L is >= 0.375 and <= 0.505
+              && lightAccent.C <= 0.082
+              && Math.Abs(lightSec.L - 0.40) < 0.015,
+            $"Light polarity mirrors accent to [0.38,0.50] and secondary count to L~0.40 (accentL={lightAccent.L:F3}, secL={lightSec.L:F3})");
+
+        // HighContrast disables FolderChrome color override, scrim, and shadow
+        var hcFolder = FolderChromeReadabilityMath.Evaluate(baseAccent, brightBlueStats, isLightSurface: false, highContrast: true);
+        check(!hcFolder.OverrideColors && hcFolder.ScrimAlpha == 0.0 && !hcFolder.ShadowDecision.UseShadow,
+            "HighContrast bypasses FolderChrome overrides, scrim, and shadow");
+    }
+
+    private static double CircularHueDelta(double a, double b)
+    {
+        double d = Math.Abs(a - b) % 360.0;
+        return d > 180.0 ? 360.0 - d : d;
     }
 
     private static byte[] SolidBgra(int w, int h, byte r, byte g, byte b)

@@ -32,6 +32,7 @@
     <Compile Include="..\..\WallArchivist\Services\AppUpdateService.cs" Link="AppUpdateService.cs" />
     <Compile Include="..\..\WallArchivist\Services\DiagnosticsExporter.cs" Link="DiagnosticsExporter.cs" />
     <Compile Include="..\..\WallArchivist\Services\AppearanceSettings.cs" Link="AppearanceSettings.cs" />
+    <Compile Include="..\..\WallArchivist\Services\OklchColorMath.cs" Link="OklchColorMath.cs" />
     <Compile Include="..\..\WallArchivist\Services\CardLayoutSpec.cs" Link="CardLayoutSpec.cs" />
     <Compile Include="..\..\WallArchivist\Services\UiSoundSynthesizer.cs" Link="UiSoundSynthesizer.cs" />
     <Compile Include="..\..\WallArchivist\Services\UiSoundWavLoader.cs" Link="UiSoundWavLoader.cs" />
