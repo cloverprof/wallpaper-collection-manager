@@ -21,6 +21,8 @@
                 <HyperlinkButton Content="{StaticResource Text_SpeechSettings}" Click="SpeechPrivacyLink_Click" Padding="0" FontSize="12" />
                 <HyperlinkButton Content="{StaticResource Text_MicrophoneSettings}" Click="MicrophonePrivacyLink_Click" Padding="0" FontSize="12" />
             </StackPanel>
+            <HyperlinkButton x:Name="InlineActionButton" Click="InlineActionButton_Click"
+                             Padding="0,2,0,0" FontSize="12" Visibility="Collapsed" />
         </StackPanel>
         <Button Grid.Column="2" Click="CloseButton_Click" Background="Transparent" BorderThickness="0"
                 Padding="0" Width="26" Height="26" MinHeight="0" CornerRadius="{StaticResource ControlCornerRadius}"

@@ -151,4 +151,84 @@ internal sealed record ClassificationDirectorySettings(Dictionary<int, FacetKind
         var remaining = Covers.Where(cover => !cover.Path.SequenceEqual(path));
         return this with { Covers = identity is null ? remaining.ToArray() : [.. remaining, new(path, identity)] };
     }
+
+    public (ClassificationDirectorySettings Settings, int RemovedCount) WithCoversCleared(IEnumerable<FacetKey[]> paths)
+    {
+        var targets = paths.Where(static path => path is { Length: > 0 }).ToArray();
+        if (targets.Length == 0 || Covers.Length == 0)
+            return (this, 0);
+
+        var remaining = new List<ClassificationFolderCover>(Covers.Length);
+        int removed = 0;
+        foreach (var cover in Covers)
+        {
+            if (targets.Any(target => cover.Path.SequenceEqual(target)))
+                removed++;
+            else
+                remaining.Add(cover);
+        }
+
+        return removed == 0
+            ? (this, 0)
+            : (this with { Covers = remaining.ToArray() }, removed);
+    }
+
+    public (ClassificationFolderCover[] Covers, bool Changed) WithMergedCategoryCovers(FacetKey source, FacetKey target)
+    {
+        if (Covers.Length == 0 || source == target)
+            return (Covers, false);
+
+        bool touchesWorkChildren = source.Kind == FacetKind.Work && target.Kind == FacetKind.Work;
+
+        bool IsAffected(FacetKey key) =>
+            key == source || (touchesWorkChildren && key.Kind == FacetKind.Character && WallpaperTagOverrides.ParentWork(key) == source);
+
+        FacetKey MapKey(FacetKey key)
+        {
+            if (key == source) return target;
+            if (touchesWorkChildren && key.Kind == FacetKind.Character && WallpaperTagOverrides.ParentWork(key) == source)
+            {
+                int slash = key.Id.IndexOf('/');
+                string charSuffix = slash >= 0 ? key.Id[(slash + 1)..] : key.Id;
+                return new FacetKey(FacetKind.Character, $"{target.Id}/{charSuffix}");
+            }
+            return key;
+        }
+
+        var result = new List<ClassificationFolderCover>(Covers.Length);
+        var affected = new List<ClassificationFolderCover>();
+        foreach (var cover in Covers)
+        {
+            if (cover.Path.Any(IsAffected))
+                affected.Add(cover);
+            else
+                result.Add(cover);
+        }
+
+        if (affected.Count == 0)
+            return (Covers, false);
+
+        // Existing target covers always take precedence over migrated source covers.
+        foreach (var cover in affected)
+        {
+            var mappedPath = new List<FacetKey>(cover.Path.Length);
+            bool duplicateDimension = false;
+            foreach (var segment in cover.Path)
+            {
+                var mapped = MapKey(segment);
+                if (mappedPath.Contains(mapped))
+                {
+                    duplicateDimension = true;
+                    break;
+                }
+                mappedPath.Add(mapped);
+            }
+            if (duplicateDimension) continue;
+            var candidate = mappedPath.ToArray();
+            if (!result.Any(existing => existing.Path.SequenceEqual(candidate)))
+                result.Add(new ClassificationFolderCover(candidate, cover.WallpaperIdentity));
+        }
+
+        return (result.ToArray(), true);
+    }
 }

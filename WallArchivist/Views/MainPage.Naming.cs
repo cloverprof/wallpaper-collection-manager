@@ -22,7 +22,7 @@ public sealed partial class MainPage
             var filtered = ViewModel.Wallpapers.Where(wallpaper => wallpaper.ProjectJsonPath is { Length: > 0 }).ToArray();
             if (filtered.Length < library.Count)
                 scopes.Add(new(UiText.Get("当前筛选结果"), filtered));
-            if (_isBatchMode && SelectedGalleryWallpapers().ToArray() is { Length: > 0 } selected)
+            if (_isBatchMode && ResolveSelectedBatchWallpapers() is { Length: > 0 } selected)
                 scopes.Add(new(UiText.Get("已选壁纸"), selected));
 
             await ShowNamingDialogAsync(UiText.Get("前缀与显示名设置"), scopes, startInBatchTab: false);
@@ -31,6 +31,14 @@ public sealed partial class MainPage
         {
             System.Diagnostics.Debug.WriteLine($"GalleryNamingButton_Click error: {ex.Message}");
         }
+    }
+
+    internal async Task OpenBatchNamingForSelectionAsync()
+    {
+        if (ViewModel.IsLoading || !_isBatchMode) return;
+        var selected = ResolveSelectedBatchWallpapers();
+        if (selected.Length == 0) return;
+        await ShowNamingDialogAsync(UiText.Get("批量改显示名"), [new(UiText.Get("已选壁纸"), selected)], startInBatchTab: true);
     }
 
     private MenuFlyoutItem CreateFolderNamingAction(FacetKey[] path, string name)

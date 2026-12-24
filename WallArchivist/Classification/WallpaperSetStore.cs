@@ -366,6 +366,20 @@ internal sealed class WallpaperSetStore(string directory)
         Save(updated);
     }
 
+    public int RemoveWallpapers(Guid id, IEnumerable<string> keys)
+    {
+        var folder = GetManual(id);
+        var targets = keys.Where(static k => !string.IsNullOrWhiteSpace(k)).ToHashSet(NameComparer);
+        if (targets.Count == 0) return 0;
+        var retained = folder.Wallpapers.Where(item => !targets.Contains(item.Key)).ToArray();
+        int removed = folder.Wallpapers.Length - retained.Length;
+        if (removed == 0) return 0;
+        var updated = CopyFolders();
+        updated[id] = folder with { Wallpapers = retained };
+        Save(updated);
+        return removed;
+    }
+
     public void MoveFolder(Guid id, Guid destination)
     {
         var folder = GetManual(id);
@@ -390,6 +404,70 @@ internal sealed class WallpaperSetStore(string directory)
         updated[fromId] = origin with { Wallpapers = origin.Wallpapers.Where(item => !NameComparer.Equals(item.Key, key)).ToArray() };
         updated[destination] = target with { Wallpapers = target.Wallpapers.Append(item).DistinctBy(item => item.Key, NameComparer).ToArray() };
         Save(updated);
+    }
+
+    public int MoveWallpapers(Guid fromId, Guid destination, IEnumerable<string> keys)
+    {
+        if (fromId == destination) return 0;
+        var origin = GetManual(fromId);
+        var target = GetManual(destination);
+        var targetKeys = keys.Where(static k => !string.IsNullOrWhiteSpace(k)).ToHashSet(NameComparer);
+        if (targetKeys.Count == 0) return 0;
+
+        var moving = origin.Wallpapers.Where(item => targetKeys.Contains(item.Key)).ToArray();
+        if (moving.Length == 0) return 0;
+
+        var retained = origin.Wallpapers.Where(item => !targetKeys.Contains(item.Key)).ToArray();
+        var merged = target.Wallpapers.Concat(moving).DistinctBy(item => item.Key, NameComparer).ToArray();
+        var updated = CopyFolders();
+        updated[fromId] = origin with { Wallpapers = retained };
+        updated[destination] = target with { Wallpapers = merged };
+        Save(updated);
+        return moving.Length;
+    }
+
+    public int MoveItemsAndFolders(Guid fromId, Guid destination, IEnumerable<Guid> folderIds, IEnumerable<string> itemKeys)
+    {
+        if (fromId == destination) return 0;
+        var origin = GetManual(fromId);
+        var target = GetManual(destination);
+        var foldersToMove = folderIds.Distinct().ToArray();
+        var keysToMove = itemKeys.Where(static k => !string.IsNullOrWhiteSpace(k)).ToHashSet(NameComparer);
+        if (foldersToMove.Length == 0 && keysToMove.Count == 0) return 0;
+
+        var updated = CopyFolders();
+        var siblingNames = updated.Values
+            .Where(f => f.ParentId == destination && f.Kind == WallpaperSetKind.Manual)
+            .Select(f => f.Name)
+            .ToHashSet(NameComparer);
+
+        int movedCount = 0;
+        foreach (var folderId in foldersToMove)
+        {
+            var folder = GetManual(folderId);
+            if (folder.ParentId is not { } parent)
+                throw new InvalidOperationException(UiText.Get("请选择壁纸集里的文件夹。"));
+            CheckMove(parent, destination, folderId);
+            string uniqueName = SmartSetQuery.DeduplicateName(folder.Name, n => siblingNames.Contains(n));
+            siblingNames.Add(uniqueName);
+            updated[folderId] = folder with { ParentId = destination, Name = uniqueName };
+            movedCount++;
+        }
+
+        if (keysToMove.Count > 0)
+        {
+            var moving = origin.Wallpapers.Where(item => keysToMove.Contains(item.Key)).ToArray();
+            if (moving.Length > 0)
+            {
+                updated[fromId] = origin with { Wallpapers = origin.Wallpapers.Where(item => !keysToMove.Contains(item.Key)).ToArray() };
+                updated[destination] = target with { Wallpapers = target.Wallpapers.Concat(moving).DistinctBy(item => item.Key, NameComparer).ToArray() };
+                movedCount += moving.Length;
+            }
+        }
+
+        if (movedCount > 0)
+            Save(updated);
+        return movedCount;
     }
 
     public WallpaperSetFolder ImportFolder(Guid destination, WallpaperSetImport source)

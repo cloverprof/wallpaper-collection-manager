@@ -19,6 +19,8 @@ public sealed partial class ToastNotificationWindow : Window
     private readonly DispatcherTimer _timer = new();
     private readonly bool _isFailure;
     private readonly bool _isSuccess;
+    private readonly Action? _inlineAction;
+    private bool _inlineActionInvoked;
     private readonly SolidColorBrush _titleBrush = new();
     private readonly SolidColorBrush _messageBrush = new();
     private readonly SolidColorBrush _statusBrush = new();
@@ -30,7 +32,8 @@ public sealed partial class ToastNotificationWindow : Window
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint hwnd);
 
-    public ToastNotificationWindow(string title, string message, bool showSpeechLinks = false)
+    public ToastNotificationWindow(string title, string message, bool showSpeechLinks = false,
+        string? actionText = null, Action? action = null)
     {
         InitializeComponent();
         TitleText.Text = title;
@@ -39,6 +42,12 @@ public sealed partial class ToastNotificationWindow : Window
         MessageText.Visibility = MessageText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         MessageText.Foreground = _messageBrush;
         ActionPanel.Visibility = showSpeechLinks ? Visibility.Visible : Visibility.Collapsed;
+        _inlineAction = action;
+        if (!string.IsNullOrWhiteSpace(actionText) && action is not null)
+        {
+            InlineActionButton.Content = actionText;
+            InlineActionButton.Visibility = Visibility.Visible;
+        }
 
         string[] errors = ["失败", "无法", "错误", "异常", "failed", "error", "cannot", "could not"];
         string[] success = ["成功", "已", "保存", "saved", "updated", "complete", "success", "applied"];
@@ -58,7 +67,7 @@ public sealed partial class ToastNotificationWindow : Window
 
         ApplyMaterial();
 
-        _timer.Interval = TimeSpan.FromSeconds(4);
+        _timer.Interval = _inlineAction is not null ? TimeSpan.FromSeconds(5.5) : TimeSpan.FromSeconds(4);
         _timer.Tick += TimerTick;
         RootCard.PointerEntered += OnPointerEntered;
         RootCard.PointerExited += OnPointerExited;
@@ -183,6 +192,15 @@ public sealed partial class ToastNotificationWindow : Window
         _closed = true;
         _timer.Stop();
         Close();
+    }
+
+    private void InlineActionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_inlineActionInvoked) return;
+        _inlineActionInvoked = true;
+        var action = _inlineAction;
+        Dismiss();
+        action?.Invoke();
     }
 
     private void SpeechPrivacyLink_Click(object sender, RoutedEventArgs e) => OpenSettings("ms-settings:privacy-speechtyping");

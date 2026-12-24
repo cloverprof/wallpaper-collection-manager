@@ -124,24 +124,6 @@ public sealed partial class MainPage
         PopulateWallpaperSetTargets(setsMenu.Items, selected);
         menu.Items.Add(setsMenu);
 
-        menu.Items.Add(new MenuFlyoutSeparator());
-
-        var clearCache = new MenuFlyoutItem
-        {
-            Text = UiText.Get("清理主题缓存…"),
-            Icon = new SymbolIcon(Symbol.Delete)
-        };
-        ToolTipService.SetToolTip(clearCache, UiText.Get("清理所选壁纸的主题跟随缓存，默认保留手动取景与配色设置。"));
-        clearCache.Click += async (_, _) =>
-        {
-            try { await ClearSelectedThemeCacheAsync(selected); }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                ShowToastNotification(UiText.Get("错误"), ex.Message);
-            }
-        };
-        menu.Items.Add(clearCache);
-
         menu.ShowAt(anchor);
     }
 
@@ -497,7 +479,11 @@ public sealed partial class MainPage
 
     private async void BatchUnsubscribeButton_Click(object sender, RoutedEventArgs e)
     {
-        try { await UnsubscribeWallpapersAsync(ResolveSelectedBatchWallpapers()); }
+        try
+        {
+            var summary = ComputeBatchSelectionSummary(out _, out var expanded, out _);
+            await UnsubscribeWallpapersAsync(expanded, summary.FormatUnsubscribeBreakdown());
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             ShowToastNotification(UiText.Get("取消订阅未完成"), WorkshopErrorMessage(ex));
@@ -526,7 +512,7 @@ public sealed partial class MainPage
         return action;
     }
 
-    private async Task UnsubscribeWallpapersAsync(IEnumerable<WallpaperInfo> wallpapers)
+    private async Task UnsubscribeWallpapersAsync(IEnumerable<WallpaperInfo> wallpapers, string? selectionBreakdown = null)
     {
         if (_batchOperationRunning || XamlRoot is null) return;
         var candidates = wallpapers.Select(wallpaper => (Wallpaper: wallpaper, Id: WorkshopSubscriptions.IdOf(wallpaper)))
@@ -543,7 +529,8 @@ public sealed partial class MainPage
         {
             string preview = string.Join("\n", selected.Take(4).Select(item => item.Wallpaper.ToString()));
             if (selected.Length > 4) preview += UiText.Format($"\n另有 {selected.Length - 4:N0} 张");
-            string details = UiText.Format($"将从当前 Steam 账号取消下列 {selected.Length:N0} 项订阅。对应下载由 Steam 清理。\n\n{preview}");
+            string breakdownLine = string.IsNullOrWhiteSpace(selectionBreakdown) ? "" : selectionBreakdown + "\n\n";
+            string details = breakdownLine + UiText.Format($"将从当前 Steam 账号取消下列 {selected.Length:N0} 项订阅。对应下载由 Steam 清理。\n\n{preview}");
             details += "\n\n" + UiText.Get("已保存的 AI 分类会保留。重新下载同一工坊 ID 时自动恢复。");
             var confirm = new ContentDialog
             {

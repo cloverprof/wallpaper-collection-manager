@@ -621,6 +621,7 @@ WallArchivist.ClassificationChecks.NativeImageStreamGuardChecks.Run(Check);
 WallArchivist.ClassificationChecks.MenuFlyoutGuardChecks.Run(Check);
 WallArchivist.ClassificationChecks.SearchChipsAndCommunityVersionChecks.Run(Check);
 WallArchivist.ClassificationChecks.WindowPresetsChecks.Run(Check);
+WallArchivist.ClassificationChecks.BatchToolbarAndLinkageChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");

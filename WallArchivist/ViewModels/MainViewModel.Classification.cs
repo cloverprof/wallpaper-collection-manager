@@ -875,6 +875,14 @@ public partial class MainViewModel
     internal void SetClassificationFolderCover(FacetKey[] path, string? wallpaperIdentity) =>
         SaveDirectorySettings(_directorySettings.WithCover(path, wallpaperIdentity));
 
+    internal int ResetClassificationFolderCovers(IEnumerable<FacetKey[]> paths)
+    {
+        var (updated, removed) = _directorySettings.WithCoversCleared(paths);
+        if (removed == 0) return 0;
+        SaveDirectorySettings(updated);
+        return removed;
+    }
+
     internal string? LocalManualGroup(FacetOption option)
     {
         if (option.Key.Kind != FacetKind.Preference || !option.Name.StartsWith(ManualGroupPrefix, StringComparison.Ordinal))
@@ -1337,13 +1345,13 @@ public partial class MainViewModel
 
             bool savedViewsChanged = _directorySettings.SavedViews.Any(v => v.Folders.Any(f =>
                 f.Key == source || (source.Kind == FacetKind.Work && f.Key.Kind == FacetKind.Character && WallpaperTagOverrides.ParentWork(f.Key) == source)));
+            var (covers, coversChanged) = _directorySettings.WithMergedCategoryCovers(source, target);
             bool dirChanged = _directorySettings.HiddenFolders.Any(h => h.Key == source)
-                || _directorySettings.Covers.Any(c => c.Path.Contains(source))
+                || coversChanged
                 || savedViewsChanged;
             if (dirChanged)
             {
                 var hidden = _directorySettings.HiddenFolders.Where(h => h.Key != source).ToArray();
-                var covers = _directorySettings.Covers.Where(c => !c.Path.Contains(source)).ToArray();
                 var savedViews = !savedViewsChanged ? _directorySettings.SavedViews : _directorySettings.SavedViews.Select(v =>
                 {
                     var folders = v.Folders.Select(f =>
