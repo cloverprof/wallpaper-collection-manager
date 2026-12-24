@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -11,6 +12,16 @@ namespace WallArchivist.Views;
 
 public sealed partial class WorkshopBrowserWindow
 {
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (args.Cancel) return;
+        _isClosed = true;
+        CancelDebouncedSearch();
+        CancelActiveSearch();
+        StopAllHoverGifs();
+        WindowMaterialHelper.ClearTitleBarSafely(this);
+    }
+
     private void NavBackButton_Click(object sender, RoutedEventArgs e)
     {
         UiSoundService.Shared.Play(UiSoundCue.SoftBack);

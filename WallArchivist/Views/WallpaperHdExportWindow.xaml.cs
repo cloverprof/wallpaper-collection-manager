@@ -103,6 +103,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         ThemeService.Active.ThemeChanged += OnThemeChanged;
         Root.Loaded += Root_Loaded;
         Root.SizeChanged += Root_SizeChanged;
+        AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
 
         _ = InitializePreviewAsync();
@@ -217,8 +218,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = true;
 
-        try { AppWindow.SetIcon(App.AppIconPath); }
-        catch (Exception ex) when (ex is IOException or ArgumentException or COMException) { }
+        WindowMaterialHelper.ApplySharedIcon(this, App.AppIconPath);
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarArea);
@@ -1402,9 +1402,17 @@ internal sealed partial class WallpaperHdExportWindow : Window
         _exportPrefsStore.Save(next);
     }
 
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (args.Cancel) return;
+        _isClosed = true;
+        WindowMaterialHelper.ClearTitleBarSafely(this);
+    }
+
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        AppWindow.Closing -= OnAppWindowClosing;
         PersistExportPreferences();
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         Root.Loaded -= Root_Loaded;

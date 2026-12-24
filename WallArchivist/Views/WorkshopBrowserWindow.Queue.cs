@@ -54,7 +54,11 @@ public sealed partial class WorkshopBrowserWindow
     {
         QueueListHost.ItemTemplate = new QueueRowFactory(this);
         QueueListHost.ItemsSource = _queueEntries;
-        _queuePollTimer.Tick += async (_, _) => await PollQueueDownloadsAsync();
+        _queuePollTimer.Tick += async (_, _) =>
+        {
+            if (_isClosed) { _queuePollTimer.Stop(); return; }
+            await PollQueueDownloadsAsync();
+        };
         _refreshDebounceTimer.Tick += async (_, _) =>
         {
             _refreshDebounceTimer.Stop();
@@ -602,7 +606,7 @@ public sealed partial class WorkshopBrowserWindow
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _options.ShowToast?.Invoke(UiText.Get("导入文件失败"), FormatFriendlyError(ex));
+            if (!_isClosed) _options.ShowToast?.Invoke(UiText.Get("导入文件失败"), FormatFriendlyError(ex));
         }
     }
 

@@ -81,6 +81,7 @@ internal sealed partial class UsageStatsWindow : Window
     private CancellationTokenSource? _decodeCts;
     private int _renderGeneration;
     private bool _isClosed;
+    private bool _cleanedUp;
     private bool _isLight;
     private bool _isVaultBusy;
     private SystemBackdrop? _backdrop;
@@ -138,8 +139,7 @@ internal sealed partial class UsageStatsWindow : Window
         _presenter.PreferredMinimumHeight = MinHeightDip;
         AppWindow.SetPresenter(_presenter);
 
-        try { AppWindow.SetIcon(App.AppIconPath); }
-        catch (Exception ex) when (ex is IOException or ArgumentException or COMException) { }
+        WindowMaterialHelper.ApplySharedIcon(this, App.AppIconPath);
 
         ExtendsContentIntoTitleBar = true;
 
@@ -329,6 +329,7 @@ internal sealed partial class UsageStatsWindow : Window
         _root.Loaded += OnRootLoaded;
         _root.SizeChanged += OnRootSizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
+        AppWindow.Closing += OnAppWindowClosing;
         Closed += OnWindowClosed;
 
         if (_options.UsageTracker is not null)
@@ -940,10 +941,19 @@ internal sealed partial class UsageStatsWindow : Window
         RefreshAndRender(keepScroll: true);
     }
 
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (args.Cancel) return;
+        _isClosed = true;
+        WindowMaterialHelper.ClearTitleBarSafely(this);
+    }
+
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
-        if (_isClosed) return;
+        if (_cleanedUp) return;
+        _cleanedUp = true;
         _isClosed = true;
+        AppWindow.Closing -= OnAppWindowClosing;
         _liveRefreshTimer.Stop();
         _liveRefreshTimer.Tick -= OnLiveRefreshTimerTick;
         _root.Loaded -= OnRootLoaded;

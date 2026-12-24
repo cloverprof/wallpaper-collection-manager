@@ -208,6 +208,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         TitleBarTourHost.SizeChanged += TitleBarTourHost_SizeChanged;
         ModeSwitchContainer.SizeChanged += TitleBarTourHost_SizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
+        AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
 
         if (!string.IsNullOrWhiteSpace(options.InitialSearchText))
@@ -974,17 +975,8 @@ public sealed partial class WorkshopBrowserWindow : Window
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
 
         // Mandatory per-HWND liquid-glass teardown (never affects MainWindow)
+        AppWindow.Closing -= OnAppWindowClosing;
         WindowMaterialHelper.Detach(this, ref _backdrop);
-        try
-        {
-            InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
-                .SetRegionRects(NonClientRegionKind.Passthrough, []);
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException) { }
-        try { SetTitleBar(null); } catch (Exception) { }
-        try { ExtendsContentIntoTitleBar = false; } catch (Exception) { }
-        try { AppWindow.TitleBar.ResetToDefault(); } catch (Exception) { }
-        try { Content = null; } catch (Exception) { }
         _windowCts.Dispose();
     }
 }

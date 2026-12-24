@@ -547,7 +547,12 @@ public sealed partial class SimilarWallpapersWindow
         double effective = Math.Min(GetCardViewportWidth(), ComparisonsGrid.MaxWidth);
         double gap = ComparisonsGrid.ColumnSpacing;
         double cardWidth = (effective - gap * (_lastColumnCount - 1)) / _lastColumnCount;
-        double targetHeight = Math.Clamp(Math.Round(cardWidth), 160, 520);
+        double viewportHeight = CardsScrollViewer.ActualHeight;
+        // Keep the full card (through 修改时间 / 归属 / primary CTA / links row) cleanly visible at 1500x900 DIP.
+        double maxHeightByViewport = viewportHeight > 0
+            ? Math.Clamp(Math.Round(viewportHeight - 395), 180, 420)
+            : 320;
+        double targetHeight = Math.Clamp(Math.Round(Math.Min(cardWidth, maxHeightByViewport)), 160, 420);
         foreach (var card in _activeCards)
         {
             if (double.IsNaN(card.CoverWell.Height) || Math.Abs(card.CoverWell.Height - targetHeight) >= 1.0)

@@ -110,6 +110,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         CandidateScrollViewer.SizeChanged += OnCandidateViewportSizeChanged;
         TitleBarTourHost.SizeChanged += TitleBarTourHost_SizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
+        AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
 
         _ = InitializeSessionOrQrAsync();
@@ -366,6 +367,13 @@ public sealed partial class BilibiliHarvestWindow : Window
         try { _windowCts.Dispose(); } catch (ObjectDisposedException) { }
     }
 
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (args.Cancel) return;
+        _isClosed = true;
+        WindowMaterialHelper.ClearTitleBarSafely(this);
+    }
+
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         bool wasScanning = _isScanning;
@@ -436,17 +444,8 @@ public sealed partial class BilibiliHarvestWindow : Window
             _candidatePresetBar.DeleteRequested -= OnBilibiliPresetDelete;
         }
 
+        AppWindow.Closing -= OnAppWindowClosing;
         WindowMaterialHelper.Detach(this, ref _backdrop);
-        try
-        {
-            InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
-                .SetRegionRects(NonClientRegionKind.Passthrough, []);
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException) { }
-        try { SetTitleBar(null); } catch (Exception) { }
-        try { ExtendsContentIntoTitleBar = false; } catch (Exception) { }
-        try { AppWindow.TitleBar.ResetToDefault(); } catch (Exception) { }
-        try { Content = null; } catch (Exception) { }
         if (_isExecuting) _disposeDeferredUntilExecutionEnds = true;
         else DisposeCoordinatorAndClients();
     }

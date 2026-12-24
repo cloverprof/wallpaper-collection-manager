@@ -123,6 +123,7 @@ public sealed partial class RandomPickDeckWindow : Window
         Root.SizeChanged += Root_SizeChanged;
         TitleBarTourHost.SizeChanged += TitleBarTourHost_SizeChanged;
         Root.KeyDown += Root_KeyDown;
+        AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
 
         UpdateModeVisuals();
@@ -361,8 +362,7 @@ public sealed partial class RandomPickDeckWindow : Window
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = true;
 
-        try { AppWindow.SetIcon(App.AppIconPath); }
-        catch (Exception ex) when (ex is IOException or ArgumentException or COMException) { }
+        WindowMaterialHelper.ApplySharedIcon(this, App.AppIconPath);
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarArea);
@@ -1785,9 +1785,17 @@ public sealed partial class RandomPickDeckWindow : Window
         }
     }
 
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (args.Cancel) return;
+        _isClosed = true;
+        WindowMaterialHelper.ClearTitleBarSafely(this);
+    }
+
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        AppWindow.Closing -= OnAppWindowClosing;
         _suppressPkHoverAnimation = true;
         try { _tourController?.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
         _tourController = null;

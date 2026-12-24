@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -600,6 +601,37 @@ internal static class WindowMaterialHelper
             cache.LastTitleBarForeground = foreground;
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+    }
+
+    /// <summary>
+    /// Clears custom title-bar passthrough regions and restores default title-bar state while the HWND
+    /// is still live. Call from AppWindow.Closing (when !args.Cancel), never from Window.Closed;
+    /// mutating TitleBar or setting Content = null during Window.Closed can trigger WinUI 0xc000027b.
+    /// </summary>
+    internal static void ClearTitleBarSafely(Window window)
+    {
+        try
+        {
+            if (window.AppWindow is { } appWindow)
+            {
+                InputNonClientPointerSource.GetForWindowId(appWindow.Id)
+                    .SetRegionRects(NonClientRegionKind.Passthrough, []);
+            }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException) { }
+
+        try { window.SetTitleBar(null); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException) { }
+
+        try { window.ExtendsContentIntoTitleBar = false; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException) { }
+
+        try
+        {
+            if (AppWindowTitleBar.IsCustomizationSupported())
+                window.AppWindow.TitleBar.ResetToDefault();
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException) { }
     }
 
     [DllImport("user32.dll")]
