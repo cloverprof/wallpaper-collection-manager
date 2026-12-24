@@ -95,15 +95,7 @@ public sealed partial class ToastNotificationWindow : Window
         var primary = WindowMaterialHelper.ToWinUiColor(palette.TextPrimary);
         if (_titleBrush.Color != primary)
             _titleBrush.Color = primary;
-        if (theme.IsHighContrast)
-        {
-            _messageBrush.Color = primary;
-        }
-        else
-        {
-            byte ink = palette.IsLight ? (byte)0x14 : (byte)0xF5;
-            _messageBrush.Color = Color.FromArgb(184, ink, ink, ink);
-        }
+        WindowMaterialHelper.SetBrushColor(_messageBrush, theme.IsHighContrast ? palette.TextPrimary : palette.TextSecondary);
 
         _statusBrush.Color = _isFailure
             ? ThemeService.Brush("ErrorBrush").Color

@@ -80,21 +80,21 @@ internal static class SimilarWallpaperChecks
         {
             new SimilarMemberSnapshot(
                 Key: "w:101", WorkshopId: 101, DisplayName: "Scene HD",
-                WallpaperType: "scene", Rating: WallpaperContentRating.Everyone,
+                WallpaperType: "scene", Rating: ArchiveRating.Safe,
                 PreviewWidth: 1920, PreviewHeight: 1080, DiskBytes: 240L * 1024 * 1024,
                 LocalModifiedUnix: 1735000000, CategorySummary: "鸣潮 / 守岸人",
                 References: [], IsFavorite: true, IsApproved: true,
                 ProjectJsonPath: @"C:\ws\101\project.json", PreviewPath: @"C:\ws\101\preview.jpg"),
             new SimilarMemberSnapshot(
                 Key: "w:102", WorkshopId: 102, DisplayName: "Video Low",
-                WallpaperType: "video", Rating: WallpaperContentRating.Questionable,
+                WallpaperType: "video", Rating: ArchiveRating.Mild,
                 PreviewWidth: 1280, PreviewHeight: 720, DiskBytes: 40L * 1024 * 1024,
                 LocalModifiedUnix: 1700000000, CategorySummary: "鸣潮",
                 References: ["播放列表：日常"], IsFavorite: false, IsApproved: false,
                 ProjectJsonPath: @"C:\ws\102\project.json", PreviewPath: @"C:\ws\102\preview.jpg"),
             new SimilarMemberSnapshot(
                 Key: "local:abc", WorkshopId: 0, DisplayName: "Local Copy",
-                WallpaperType: "scene", Rating: WallpaperContentRating.Everyone,
+                WallpaperType: "scene", Rating: ArchiveRating.Safe,
                 PreviewWidth: 1280, PreviewHeight: 720, DiskBytes: 120L * 1024 * 1024,
                 LocalModifiedUnix: 1720000000, CategorySummary: "鸣潮 / 守岸人",
                 References: ["壁纸集：夜景"], IsFavorite: false, IsApproved: false,
@@ -117,8 +117,8 @@ internal static class SimilarWallpaperChecks
         // 11. Equal sizes / single known size must NOT falsely badge both min and max
         var tiedMembers = new[]
         {
-            members[0] with { DiskBytes = 50_000, PreviewWidth = 1920, PreviewHeight = 1080, WallpaperType = "scene", Rating = WallpaperContentRating.Everyone, LocalModifiedUnix = 1700000000, CategorySummary = "A" },
-            members[1] with { DiskBytes = 50_000, PreviewWidth = 1920, PreviewHeight = 1080, WallpaperType = "scene", Rating = WallpaperContentRating.Everyone, LocalModifiedUnix = 1700000000, CategorySummary = "A" }
+            members[0] with { DiskBytes = 50_000, PreviewWidth = 1920, PreviewHeight = 1080, WallpaperType = "scene", Rating = ArchiveRating.Safe, LocalModifiedUnix = 1700000000, CategorySummary = "A" },
+            members[1] with { DiskBytes = 50_000, PreviewWidth = 1920, PreviewHeight = 1080, WallpaperType = "scene", Rating = ArchiveRating.Safe, LocalModifiedUnix = 1700000000, CategorySummary = "A" }
         };
         var tied = SimilarWallpaperCompareModel.Analyze(tiedMembers);
         check(!tied.Diffs.Any && !tied.Members[0].IsLargestSize && !tied.Members[0].IsSmallestSize
@@ -189,12 +189,61 @@ internal static class SimilarWallpaperChecks
             && SimilarWallpaperCompareModel.FormatResolutionAndAspect(2560, 1080) == "2560×1080 (21:9)"
             && SimilarWallpaperCompareModel.FormatResolutionAndAspect(0, 1080) == ""
             && SimilarWallpaperCompareModel.FormatRatingShort(WallpaperContentRating.Everyone) == "G"
+            && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Safe) == "全年龄"
+            && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Mild) == "轻度擦边"
+            && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Nsfw) == "工作场所不宜"
+            && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Adult) == "R-18"
+            && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Unknown) == ""
             && SimilarWallpaperCompareModel.BuildCategorySummary(["鸣潮", "All", "守岸人"], ["夜景", "鸣潮"], "Favorites") == "鸣潮 / 守岸人 / 夜景"
             && SimilarWallpaperCompareModel.ComputeColumnCount(2, 1100) == 2
             && SimilarWallpaperCompareModel.ComputeColumnCount(3, 1150) == 3
             && SimilarWallpaperCompareModel.ComputeColumnCount(3, 900) == 2
             && SimilarWallpaperCompareModel.ComputeColumnCount(3, 600) == 1,
             "Formatters, category summary, and adaptive column counts behave accurately");
+
+        // 16. 4-tier ArchiveRating distinguishes Nsfw (工作场所不宜) vs Adult (R-18)
+        var nsfwVsAdult = new[]
+        {
+            tiedMembers[0] with { Rating = ArchiveRating.Nsfw },
+            tiedMembers[1] with { Rating = ArchiveRating.Adult }
+        };
+        check(SimilarWallpaperCompareModel.Analyze(nsfwVsAdult).Diffs.RatingDiff,
+            "Similar wallpaper compare distinguishes 4-tier ArchiveRating Nsfw vs Adult");
+
+        // 17. Secondary window lifecycle, contrast, and 4-tier wording hygiene checks
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string viewsDir = Path.Combine(repoRoot, "WallArchivist", "Views");
+        string cfgWin = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigWindow.cs"));
+        check(cfgWin.Contains("Closed += OnWindowClosed;", StringComparison.Ordinal)
+            && cfgWin.Contains("private void CleanupOnClose()", StringComparison.Ordinal)
+            && cfgWin.Contains("AppWindow.Changed -= AppWindow_Changed;", StringComparison.Ordinal)
+            && cfgWin.Contains("AppWindow.Closing -= AppWindow_Closing;", StringComparison.Ordinal)
+            && cfgWin.Contains("_hoverTimer.Tick -= HoverTimer_Tick;", StringComparison.Ordinal),
+            "WallpaperConfigWindow unsubscribes timers, ThemeChanged, and AppWindow events on both direct close and Shutdown");
+
+        string biliWin = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml.cs"));
+        string biliCards = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Cards.cs"));
+        string namingPreview = File.ReadAllText(Path.Combine(viewsDir, "WallpaperNamingDialog.Preview.cs"));
+        string toastWin = File.ReadAllText(Path.Combine(viewsDir, "ToastNotificationWindow.xaml.cs"));
+        string hdExportXaml = File.ReadAllText(Path.Combine(viewsDir, "WallpaperHdExportWindow.xaml"));
+        string setsXaml = File.ReadAllText(Path.Combine(viewsDir, "WallpaperSetsView.xaml"));
+        check(biliWin.Contains("WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);", StringComparison.Ordinal)
+            && !biliCards.Contains("tc.CountText.Opacity = active ? 1.0 : 0.78;", StringComparison.Ordinal)
+            && namingPreview.Contains("WindowMaterialHelper.ToWinUiColor(palette.TextSecondary)", StringComparison.Ordinal)
+            && toastWin.Contains("theme.IsHighContrast ? palette.TextPrimary : palette.TextSecondary", StringComparison.Ordinal)
+            && !hdExportXaml.Contains("TextTrimming=\"CharacterEllipsis\" Opacity=\"0.82\"", StringComparison.Ordinal)
+            && !setsXaml.Contains("FontSize=\"10.5\" Opacity=\"0.6\"", StringComparison.Ordinal),
+            "Secondary windows use palette.TextSecondary without stacked opacity double-dimming");
+
+        string wsFilters = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Filters.cs"));
+        string wsMain = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
+        string simWin = File.ReadAllText(Path.Combine(viewsDir, "SimilarWallpapersWindow.xaml.cs"));
+        string simCards = File.ReadAllText(Path.Combine(viewsDir, "SimilarWallpapersWindow.Cards.cs"));
+        check(!wsFilters.Contains("仅显示大众级（G）壁纸", StringComparison.Ordinal)
+            && !wsMain.Contains("默认仅显示 G 级，按 Ctrl+Shift+G 秒回安全模式。", StringComparison.Ordinal)
+            && simWin.Contains("Rating: wallpaper.EffectiveArchiveRating", StringComparison.Ordinal)
+            && simCards.Contains("FormatArchiveRating(snapshot.Rating)", StringComparison.Ordinal),
+            "Secondary windows align with 4-tier ArchiveRating and current inheritance copy");
     }
 
     public static void EvalOfflineDataset(string jsonPath)

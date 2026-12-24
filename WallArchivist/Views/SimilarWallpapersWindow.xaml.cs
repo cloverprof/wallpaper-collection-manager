@@ -420,7 +420,7 @@ public sealed partial class SimilarWallpapersWindow : Window
             WorkshopId: WorkshopSubscriptions.IdOf(wallpaper),
             DisplayName: wallpaper.DisplayName,
             WallpaperType: wallpaper.WallpaperType,
-            Rating: wallpaper.EffectiveRating,
+            Rating: wallpaper.EffectiveArchiveRating,
             PreviewWidth: dims.Width,
             PreviewHeight: dims.Height,
             DiskBytes: bytes,

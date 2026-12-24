@@ -622,7 +622,7 @@ public sealed partial class WorkshopBrowserWindow
         _maskSensitive = true;
         PrivacyBlurToggle.IsChecked = true;
         SetRatingFilterImmediate(WallpaperRatingFilter.Everyone);
-        _options.ShowToast?.Invoke(UiText.Get("已切回安全模式"), UiText.Get("仅显示大众级（G）壁纸，已清除其他分级结果。"));
+        _options.ShowToast?.Invoke(UiText.Get("已切回安全模式"), UiText.Get("仅显示全年龄壁纸，已清除其他分级结果。"));
     }
 
     private void ResetSafeGButton_Click(object sender, RoutedEventArgs e)

@@ -40,7 +40,7 @@ internal sealed partial class WallpaperNamingDialog
         var cardColor = WindowMaterialHelper.ToWinUiColor(palette.Card);
         var borderColor = WindowMaterialHelper.ToWinUiColor(palette.BorderHairline);
         var ink = WindowMaterialHelper.ToWinUiColor(palette.TextPrimary);
-        var secondaryColor = Color.FromArgb(0xB8, ink.R, ink.G, ink.B);
+        var secondaryColor = WindowMaterialHelper.ToWinUiColor(palette.TextSecondary);
         var accent = theme.AccentColor;
         if (accent.A == 0 && ThemeService.Brush("PrimaryBrush") is SolidColorBrush primaryBrush && primaryBrush.Color.A > 0)
             accent = primaryBrush.Color;

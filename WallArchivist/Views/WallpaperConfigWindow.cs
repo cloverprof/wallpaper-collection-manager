@@ -52,6 +52,7 @@ internal sealed class WallpaperConfigWindow : Window
     private bool _alwaysOnTop = true;
     private bool _isCollapsed;
     private bool _isClosingForShutdown;
+    private bool _isCleanedUp;
     private bool _suppressBoundsSave;
     private RectInt32 _expandedBounds;
     private long _outsideSince;
@@ -172,11 +173,7 @@ internal sealed class WallpaperConfigWindow : Window
 
         AppWindow.Changed += AppWindow_Changed;
         AppWindow.Closing += AppWindow_Closing;
-        Closed += (_, _) =>
-        {
-            SetPeek(null);
-            WindowMaterialHelper.Detach(this, ref _backdrop);
-        };
+        Closed += OnWindowClosed;
 
         _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
         _hoverTimer.Tick += HoverTimer_Tick;
@@ -273,14 +270,28 @@ internal sealed class WallpaperConfigWindow : Window
     public void Shutdown()
     {
         _isClosingForShutdown = true;
+        CleanupOnClose();
+        try { Close(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args) => CleanupOnClose();
+
+    private void CleanupOnClose()
+    {
+        if (_isCleanedUp) return;
+        _isCleanedUp = true;
         _hoverTimer.Stop();
+        _hoverTimer.Tick -= HoverTimer_Tick;
         _opacitySaveTimer?.Stop();
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        AppWindow.Changed -= AppWindow_Changed;
+        AppWindow.Closing -= AppWindow_Closing;
+        Closed -= OnWindowClosed;
         DetachPanel();
         SetPeek(null);
         WindowMaterialHelper.Detach(this, ref _backdrop);
-        try { Close(); }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        _lastThemeSignature = null;
     }
 
     private void Panel_WallpaperLoaded(string title, string _) => UpdatePillTitle(title);

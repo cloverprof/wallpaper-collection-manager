@@ -491,10 +491,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, palette.CoverFallback);
         WindowMaterialHelper.SetBrushColor(_badgeOverlayBrush, Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
-        WindowMaterialHelper.SetBrushColor(_textSecondaryBrush,
-            light
-                ? Color.FromArgb(0xB8, 0x14, 0x18, 0x1F)
-                : Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
+        WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
         WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
         WindowMaterialHelper.SetBrushColor(_tabActiveBgBrush, palette.TabActiveBackground);
 

@@ -16,7 +16,7 @@ internal sealed record SimilarMemberSnapshot(
     ulong WorkshopId,
     string DisplayName,
     string? WallpaperType,
-    WallpaperContentRating Rating,
+    ArchiveRating Rating,
     int PreviewWidth,
     int PreviewHeight,
     long DiskBytes,
@@ -307,6 +307,9 @@ internal static class SimilarWallpaperCompareModel
         WallpaperContentRating.Mature => "R18",
         _ => ""
     };
+
+    internal static string FormatArchiveRating(ArchiveRating rating) =>
+        rating == ArchiveRating.Unknown ? "" : WallpaperContentRatings.DisplayName(rating);
 
     internal static string BuildCategorySummary(
         IEnumerable<string>? classifiedNames,

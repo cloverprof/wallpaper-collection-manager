@@ -627,8 +627,8 @@ public sealed partial class BilibiliHarvestWindow
             // Astra 2.2: clean 2 DIP accent bottom underline only — NO glowing filled tab rectangles.
             tc.Button.Background = _transparentBrush;
             tc.LabelText.Foreground = active ? _textPrimaryBrush : _textSecondaryBrush;
-            tc.CountText.Foreground = active ? _textSecondaryBrush : _textSecondaryBrush;
-            tc.CountText.Opacity = active ? 1.0 : 0.78;
+            tc.CountText.Foreground = _textSecondaryBrush;
+            tc.CountText.Opacity = 1.0;
             tc.LabelText.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             tc.CountText.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             tc.AccentLine.Background = _tabAccentLineBrush;
