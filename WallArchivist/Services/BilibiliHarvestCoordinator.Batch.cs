@@ -25,8 +25,12 @@ internal sealed partial class BilibiliHarvestCoordinator
     public BucketBatchActionResult SelectRecommended(WorkbenchScope scope)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        var items = ResolveScopeItems(scope);
+        var items = ResolveScopeItems(scope)
+            .Where(i => i.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper)
+            .ToArray();
         var bucket = MapTabToBucket(scope.Tab) ?? BilibiliHarvestBucket.HighConfidence;
+        if (items.Length == 0)
+            return new BucketBatchActionResult(bucket, 0, 0, 0, 0, 0, new BucketSelectionUndoSnapshot(bucket, []));
         var policy = _activePreferences.GetPolicyForBucket(bucket);
         var result = BatchSelectFirstOnItems(bucket, items, policy, _activePreferences.AutoCleanupOnSelect, includeManualRows: false);
         PushBatchUndo(result.UndoSnapshot);
@@ -40,8 +44,12 @@ internal sealed partial class BilibiliHarvestCoordinator
     public BucketBatchActionResult DeselectAll(WorkbenchScope scope)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        var items = ResolveScopeItems(scope);
+        var items = ResolveScopeItems(scope)
+            .Where(i => i.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper)
+            .ToArray();
         var bucket = MapTabToBucket(scope.Tab) ?? BilibiliHarvestBucket.HighConfidence;
+        if (items.Length == 0)
+            return new BucketBatchActionResult(bucket, 0, 0, 0, 0, 0, new BucketSelectionUndoSnapshot(bucket, []));
         var result = BatchClearSubscriptionsOnItems(bucket, items);
         PushBatchUndo(result.UndoSnapshot);
         return result;
@@ -132,6 +140,7 @@ internal sealed partial class BilibiliHarvestCoordinator
 
         int completed = 0;
         int succeeded = 0;
+        int failedCount = 0;
         var failedKeys = new List<string>();
         var failedSync = new object();
 
@@ -155,19 +164,25 @@ internal sealed partial class BilibiliHarvestCoordinator
                 }
                 else if (query.Length >= 2)
                 {
-                    var saved = CaptureSingleItemSnapshot(item);
                     var hits = await SearchWithCacheAsync(query, options.Sort, requiredTypeTag: null, options.RatingFilter, token);
                     if (hits.Count > 0)
                     {
-                        var existingIds = new HashSet<ulong>(item.Candidates.Select(c => c.Item.Id));
-                        var mergedRaw = item.Candidates.Select(c => c.Item).ToList();
+                        RankedCandidateResult[] existingSnapshot;
+                        HashSet<ulong> existingIds;
+                        var mergedRaw = new List<WorkshopRemoteItem>();
+                        lock (_itemsSync)
+                        {
+                            existingSnapshot = item.Candidates.ToArray();
+                            existingIds = new HashSet<ulong>(existingSnapshot.Select(c => c.Item.Id));
+                            mergedRaw.AddRange(existingSnapshot.Select(c => c.Item));
+                        }
                         foreach (var h in hits)
                         {
                             if (existingIds.Add(h.Id))
                                 mergedRaw.Add(h);
                         }
                         var srcFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: false, token);
-                        var newOnly = mergedRaw.Where(w => item.Candidates.All(c => c.Item.Id != w.Id))
+                        var newOnly = mergedRaw.Where(w => existingSnapshot.All(c => c.Item.Id != w.Id))
                             .Take(MaxRetainedCandidatesPerVideo)
                             .ToArray();
                         var candFeatures = srcFeature is not null && newOnly.Length > 0
@@ -178,24 +193,26 @@ internal sealed partial class BilibiliHarvestCoordinator
                         var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(
                             analysis, mergedRaw, evidence, new HashSet<ulong>(item.DirectIds.ExplicitIds));
 
-                        var merged = new List<RankedCandidateResult>(MaxRetainedCandidatesPerVideo);
-                        var mergedIds = new HashSet<ulong>();
-                        foreach (var old in item.Candidates)
+                        // Append-only under lock: NEVER replay a pre-await snapshot over concurrent user choices/cleanup toggles.
+                        lock (_itemsSync)
                         {
-                            if (mergedIds.Add(old.Item.Id)) merged.Add(old);
-                        }
-                        foreach (var ranked in ranking.Candidates)
-                        {
-                            if (merged.Count >= MaxRetainedCandidatesPerVideo) break;
-                            if (mergedIds.Add(ranked.Item.Id))
+                            var merged = new List<RankedCandidateResult>(MaxRetainedCandidatesPerVideo);
+                            var mergedIds = new HashSet<ulong>();
+                            foreach (var old in item.Candidates)
                             {
-                                merged.Add(ranked);
-                                item.CandidateMatchOrigins.TryAdd(ranked.Item.Id, CandidateMatchOrigin.SearchMatch);
+                                if (mergedIds.Add(old.Item.Id)) merged.Add(old);
                             }
+                            foreach (var ranked in ranking.Candidates)
+                            {
+                                if (merged.Count >= MaxRetainedCandidatesPerVideo) break;
+                                if (mergedIds.Add(ranked.Item.Id))
+                                {
+                                    merged.Add(ranked);
+                                    item.CandidateMatchOrigins.TryAdd(ranked.Item.Id, CandidateMatchOrigin.SearchMatch);
+                                }
+                            }
+                            item.Candidates = merged.ToArray();
                         }
-                        item.Candidates = merged.ToArray();
-                        // Strictly preserve existing manual picks, explicit skips, and cleanup intents.
-                        ApplyItemSnapshot(item, saved);
                         ok = true;
                     }
                 }
@@ -209,21 +226,26 @@ internal sealed partial class BilibiliHarvestCoordinator
                 System.Diagnostics.Debug.WriteLine($"Batch lookup failed for {item.Key}: {ex.GetType().Name}");
             }
 
+            int failsSnapshot;
             if (ok)
             {
                 Interlocked.Increment(ref succeeded);
+                failsSnapshot = Volatile.Read(ref failedCount);
             }
             else
             {
                 lock (failedSync) failedKeys.Add(item.Key);
+                failsSnapshot = Interlocked.Increment(ref failedCount);
             }
 
             int done = Interlocked.Increment(ref completed);
-            progress?.Report(new WorkbenchLookupProgress(done, scopeItems.Length, Volatile.Read(ref succeeded), failedKeys.Count, item.Key));
+            progress?.Report(new WorkbenchLookupProgress(done, scopeItems.Length, Volatile.Read(ref succeeded), failsSnapshot, item.Key));
         });
 
+        string[] failedArray;
+        lock (failedSync) failedArray = failedKeys.ToArray();
         PushBatchUndo(undo);
-        return new WorkbenchLookupResult(scopeItems.Length, succeeded, failedKeys.Count, failedKeys.ToArray(), undo);
+        return new WorkbenchLookupResult(scopeItems.Length, succeeded, failedArray.Length, failedArray, undo);
     }
 
     public int RestoreBucketSelectionSnapshot(BucketSelectionUndoSnapshot snapshot)
@@ -266,6 +288,8 @@ internal sealed partial class BilibiliHarvestCoordinator
 
         foreach (var item in targetItems)
         {
+            if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
+                continue;
             if (!includeManualRows && item.SelectionIntent != CandidateSelectionIntent.Auto)
             {
                 var curEval = EvaluateItem(item, normPolicy);
@@ -355,6 +379,8 @@ internal sealed partial class BilibiliHarvestCoordinator
 
         foreach (var item in targetItems)
         {
+            if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
+                continue;
             NormalizeLegacyCleanupIntent(item);
             item.SelectedWorkshopIds.Clear();
             if (item.CompilationEntries is { Count: > 0 } entries)

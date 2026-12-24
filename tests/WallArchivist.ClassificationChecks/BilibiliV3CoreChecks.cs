@@ -14,6 +14,7 @@ internal static class BilibiliV3CoreChecks
         RunRescorePartialFailureVersionGuardChecksAsync(check).GetAwaiter().GetResult();
         RunV3LayoutGridAndWheelMathChecks(check);
         RunUnifiedTrackBContractAndUndoChecks(check);
+        RunConcurrencyAndBoundaryRegressionChecksAsync(check).GetAwaiter().GetResult();
         Console.WriteLine("Bilibili V3 core checks passed.");
     }
 
@@ -436,6 +437,145 @@ internal static class BilibiliV3CoreChecks
         var undo = coord.UndoLastOperation();
         check(undo.Succeeded && coord.GetWorkspaceSnapshot("BV1ctr")!.ShouldSubscribe,
             "UndoLastOperation restores state prior to SkipVideo");
+    }
+
+    private static async Task RunConcurrencyAndBoundaryRegressionChecksAsync(Action<bool, string> check)
+    {
+        // 1. Concurrent LookupAlternativesAsync + interleaved SelectCompilationVersion must NOT lose updates.
+        var p1 = MakeWs(97001, "Alpha Primary", "scene", "4K", 10_000_000);
+        var p1Alt = MakeWs(97002, "Alpha Alt", "video", "4K", 20_000_000);
+        var p2 = MakeWs(97003, "Beta Primary", "scene", "4K", 15_000_000);
+        var p2Alt = MakeWs(97004, "Beta Alt", "video", "4K", 25_000_000);
+
+        var compItem = MakeItem("BV1concComp", 9701, BilibiliHarvestBucket.SuspectedCompilation,
+            [new(p1, 0.8f, 0.8f, null, false, false, true, ScreenshotMatchConfidence.Review, "合集条目「Alpha」工坊匹配"),
+             new(p2, 0.8f, 0.8f, null, false, false, true, ScreenshotMatchConfidence.Review, "合集条目「Beta」工坊匹配")]);
+        compItem.ParsedCompilationItems = ["Alpha", "Beta"];
+        compItem.CompilationResolved = true;
+
+        var gateAlpha = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateBeta = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enteredAlpha = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var enteredBeta = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var concGw = new ControlledSearchGateway(async (q, ct) =>
+        {
+            if (q == "Alpha") { enteredAlpha.TrySetResult(); await gateAlpha.Task.WaitAsync(ct); return [p1, p1Alt]; }
+            if (q == "Beta") { enteredBeta.TrySetResult(); await gateBeta.Task.WaitAsync(ct); return [p2, p2Alt]; }
+            return [];
+        });
+        using (var coord = new BilibiliHarvestCoordinator(new MockBilibili([]), concGw))
+        {
+            coord.RestoreFromCheckpoint(MakeCheckpoint([compItem]));
+            var entries = coord.GetWorkspaceSnapshot("BV1concComp")!.CompilationEntries;
+            string eAlpha = entries[0].EntryId;
+            string eBeta = entries[1].EntryId;
+
+            var tAlpha = coord.LookupAlternativesAsync("BV1concComp", eAlpha, CancellationToken.None);
+            var tBeta = coord.LookupAlternativesAsync("BV1concComp", eBeta, CancellationToken.None);
+            await Task.WhenAll(enteredAlpha.Task, enteredBeta.Task);
+
+            // User selects p1 while both alternative lookups are still in-flight!
+            var sel = coord.SelectCompilationVersion("BV1concComp", eAlpha, p1.Id);
+            check(sel.Succeeded, "Concurrent SelectCompilationVersion succeeds during in-flight lookups");
+
+            gateAlpha.SetResult();
+            gateBeta.SetResult();
+            var res = await Task.WhenAll(tAlpha, tBeta);
+
+            var after = coord.GetWorkspaceSnapshot("BV1concComp")!.CompilationEntries;
+            check(res[0].Succeeded && res[1].Succeeded
+                && after[0].LookupState == AlternativeLookupState.Loaded
+                && after[0].Candidates.Any(c => c.Item.Id == p1Alt.Id)
+                && after[0].SelectedWorkshopId == p1.Id
+                && after[1].LookupState == AlternativeLookupState.Loaded
+                && after[1].Candidates.Any(c => c.Item.Id == p2Alt.Id),
+                "Concurrent LookupAlternativesAsync preserves both entries' alternatives and interleaved user selection");
+        }
+
+        // 2. LookupCandidatesAsync must NOT roll back concurrent user selection / ExplicitKeep made while in-flight.
+        var existingWs = MakeWs(98001, "Live Item", "scene", "4K", 12_000_000);
+        var newWs = MakeWs(98002, "Live Item New", "video", "4K", 22_000_000);
+        var liveItem = MakeItem("BV1concBatch", 9801, BilibiliHarvestBucket.NeedsReview, [MakeRanked(existingWs, 0.85f)]);
+        liveItem.CleanedTitle = new("Live Item", "Live Item", [], []);
+
+        var enteredBatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateBatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var batchGw = new ControlledSearchGateway(async (q, ct) =>
+        {
+            enteredBatch.TrySetResult();
+            await gateBatch.Task.WaitAsync(ct);
+            return [newWs];
+        });
+        using (var coord = new BilibiliHarvestCoordinator(new MockBilibili([]), batchGw))
+        {
+            coord.RestoreFromCheckpoint(MakeCheckpoint([liveItem]));
+            var tLookup = coord.LookupCandidatesAsync(new WorkbenchScope(BilibiliTabKey.NeedsReview), null, CancellationToken.None);
+            await enteredBatch.Task;
+
+            coord.SelectCandidate("BV1concBatch", existingWs.Id, WorkbenchSelectionMode.Normal);
+            coord.SetCleanupChecked("BV1concBatch", false);
+            gateBatch.SetResult();
+            var lookupRes = await tLookup;
+
+            var afterItem = coord.FindItemByKey("BV1concBatch")!;
+            check(lookupRes.Succeeded == 1 && lookupRes.Failed == 0
+                && afterItem.Candidates.Any(c => c.Item.Id == newWs.Id)
+                && afterItem.SelectedWorkshopIds.SequenceEqual([existingWs.Id])
+                && afterItem.CleanupIntent == CleanupIntent.ExplicitKeep
+                && !afterItem.ShouldCleanup,
+                "LookupCandidatesAsync appends new candidates without rolling back concurrent selection or ExplicitKeep");
+        }
+
+        // 3. SelectRecommended / DeselectAll ignore IgnoredNonWallpaper and do not push empty Undo snapshots.
+        var ignoredItem = MakeItem("BV1ign", 9901, BilibiliHarvestBucket.IgnoredNonWallpaper, [MakeRanked(existingWs, 0.9f)]);
+        ignoredItem.SelectionIntent = CandidateSelectionIntent.Auto;
+        using (var coord = new BilibiliHarvestCoordinator(new MockBilibili([]), new MockGateway()))
+        {
+            coord.RestoreFromCheckpoint(MakeCheckpoint([ignoredItem]));
+            var recRes = coord.SelectRecommended(new WorkbenchScope(BilibiliTabKey.IgnoredNonWallpaper));
+            var desRes = coord.DeselectAll(new WorkbenchScope(BilibiliTabKey.IgnoredNonWallpaper));
+            var emptyRes = coord.SelectRecommended(new WorkbenchScope(BilibiliTabKey.NeedsReview));
+            var stored = coord.FindItemByKey("BV1ign")!;
+            check(recRes.TotalItemsInBucket == 0 && desRes.TotalItemsInBucket == 0 && emptyRes.TotalItemsInBucket == 0
+                && !coord.CanUndo
+                && stored.SelectionIntent == CandidateSelectionIntent.Auto
+                && !stored.ShouldSubscribe
+                && !stored.ShouldCleanup,
+                "SelectRecommended and DeselectAll skip IgnoredNonWallpaper and push no empty undo snapshots");
+        }
+
+        // 4. ResolveCompilationItemAsync preserves explicit user cleanup intent (ExplicitKeep / ExplicitRemoval).
+        var compKeep = MakeItem("BV1compKeep", 9911, BilibiliHarvestBucket.SuspectedCompilation, []);
+        compKeep.ParsedCompilationItems = ["KeepEntry"];
+        var compGw = new MockGateway(searchResults: new() { ["KeepEntry"] = [MakeWs(99101, "KeepEntry", "scene", "4K", 8_000_000)] });
+        using (var coord = new BilibiliHarvestCoordinator(new MockBilibili([]), compGw))
+        {
+            coord.RestoreFromCheckpoint(MakeCheckpoint([compKeep]));
+            coord.SetCleanupChecked("BV1compKeep", false);
+            await coord.ResolveCompilationItemAsync(coord.FindItemByKey("BV1compKeep")!, CancellationToken.None);
+            var afterKeep = coord.FindItemByKey("BV1compKeep")!;
+            check(afterKeep.CleanupIntent == CleanupIntent.ExplicitKeep && afterKeep.CleanupUserTouched && !afterKeep.ShouldCleanup,
+                "ResolveCompilationItemAsync preserves explicit CleanupIntent.ExplicitKeep");
+        }
+    }
+
+    private sealed class ControlledSearchGateway(
+        Func<string, CancellationToken, Task<IReadOnlyList<WorkshopRemoteItem>>> onSearch) : IWorkshopSearchGateway
+    {
+        public async Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
+        {
+            var hits = await onSearch(query, ct);
+            return new WorkshopSearchPage(hits, (uint)hits.Count, page);
+        }
+        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) =>
+            Task.FromResult(new WorkshopDetailsLookupResult([], ids.ToArray(), 0));
+        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
+        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) => Task.FromResult<DecodedImageBuffer?>(null);
+        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
+            throw new InvalidOperationException();
+        public bool IsLocallyInstalled(ulong workshopId) => false;
+        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
     }
 
     private static BilibiliHarvestCheckpoint MakeCheckpoint(

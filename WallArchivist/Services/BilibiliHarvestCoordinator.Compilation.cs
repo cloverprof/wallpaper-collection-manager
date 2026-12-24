@@ -5,31 +5,63 @@ internal sealed partial class BilibiliHarvestCoordinator
     public CompilationEntry[] EnsureCompilationEntries(BilibiliHarvestItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        if (item.CompilationEntries is { Count: > 0 } existing)
-            return existing.ToArray();
-
-        var synthesized = BilibiliCompilationAlternatives.SynthesizeEntries(item);
-        if (synthesized.Length > 0)
+        lock (_itemsSync)
         {
-            for (int i = 0; i < synthesized.Length; i++)
+            if (item.CompilationEntries is { Count: > 0 } existing)
+                return existing.ToArray();
+
+            var synthesized = BilibiliCompilationAlternatives.SynthesizeEntries(item);
+            if (synthesized.Length > 0)
             {
-                if (_compilationAltCache.TryGet(synthesized[i].EntryId, out var cached) && cached is { Length: > 0 })
+                for (int i = 0; i < synthesized.Length; i++)
                 {
-                    synthesized[i] = synthesized[i] with
+                    if (_compilationAltCache.TryGet(synthesized[i].EntryId, out var cached) && cached is { Length: > 0 })
                     {
-                        Candidates = cached,
-                        LookupState = AlternativeLookupState.Loaded
-                    };
+                        synthesized[i] = synthesized[i] with
+                        {
+                            Candidates = cached,
+                            LookupState = AlternativeLookupState.Loaded
+                        };
+                    }
+                }
+                item.CompilationEntries = synthesized;
+            }
+            return synthesized;
+        }
+    }
+
+    private CompilationEntry? UpdateCompilationEntryLocked(
+        BilibiliHarvestItem item,
+        string entryId,
+        Func<CompilationEntry, CompilationEntry> mutate)
+    {
+        lock (_itemsSync)
+        {
+            if (item.CompilationEntries is not { Count: > 0 } current)
+                return null;
+            int idx = -1;
+            for (int i = 0; i < current.Count; i++)
+            {
+                if (string.Equals(current[i].EntryId, entryId, StringComparison.Ordinal))
+                {
+                    idx = i;
+                    break;
                 }
             }
-            item.CompilationEntries = synthesized;
+            if (idx < 0)
+                return null;
+            var copy = current.ToArray();
+            var updated = mutate(copy[idx]);
+            copy[idx] = updated;
+            item.CompilationEntries = copy;
+            return updated;
         }
-        return synthesized;
     }
 
     /// <summary>
     /// V3 unified contract (Astra Section 04.2 / 04.3 / 10.1): looks up up to 5 alternative Steam
     /// Workshop versions for a single compilation entry strictly on demand (ZERO Bilibili requests).
+    /// Concurrent lookups and interleaved user selections never clobber one another.
     /// </summary>
     public async Task<WorkbenchAlternativeLookupResult> LookupAlternativesAsync(
         string itemKey,
@@ -43,32 +75,29 @@ internal sealed partial class BilibiliHarvestCoordinator
                 false, itemKey, entryId, AlternativeLookupState.Failed, [], WorkbenchActionReason.InvalidItem);
         }
 
-        var entries = EnsureCompilationEntries(item);
-        int idx = Array.FindIndex(entries, e => string.Equals(e.EntryId, entryId, StringComparison.Ordinal));
-        if (idx < 0)
+        _ = EnsureCompilationEntries(item);
+        CompilationEntry? initial = UpdateCompilationEntryLocked(item, entryId, e => e);
+        if (initial is null)
         {
             return new WorkbenchAlternativeLookupResult(
                 false, item.Key, entryId, AlternativeLookupState.Failed, [], WorkbenchActionReason.EntryNotFound);
         }
 
-        var entry = entries[idx];
-        string query = !string.IsNullOrWhiteSpace(entry.CleanedQuery)
-            ? entry.CleanedQuery!
-            : BilibiliTitleCleaner.Clean(entry.RawTitle).CleanedQuery;
+        string query = !string.IsNullOrWhiteSpace(initial.CleanedQuery)
+            ? initial.CleanedQuery!
+            : BilibiliTitleCleaner.Clean(initial.RawTitle).CleanedQuery;
         if (query.Length < 2)
-            query = entry.RawTitle.Trim();
+            query = initial.RawTitle.Trim();
 
         if (query.Length < 2)
         {
-            var emptyEntry = entry with { LookupState = AlternativeLookupState.Empty };
-            entries[idx] = emptyEntry;
-            item.CompilationEntries = entries;
+            var emptyEntry = UpdateCompilationEntryLocked(
+                item, entryId, e => e with { LookupState = AlternativeLookupState.Empty });
             return new WorkbenchAlternativeLookupResult(
-                true, item.Key, entry.EntryId, AlternativeLookupState.Empty, emptyEntry.Candidates.ToArray());
+                true, item.Key, entryId, AlternativeLookupState.Empty, emptyEntry?.Candidates.ToArray() ?? []);
         }
 
-        entries[idx] = entry with { LookupState = AlternativeLookupState.LookingUp };
-        item.CompilationEntries = entries;
+        UpdateCompilationEntryLocked(item, entryId, e => e with { LookupState = AlternativeLookupState.LookingUp });
 
         try
         {
@@ -79,43 +108,55 @@ internal sealed partial class BilibiliHarvestCoordinator
                 WallpaperRatingFilter.All,
                 ct);
 
-            var primary = entry.Candidates.FirstOrDefault();
-            var ranked = BilibiliCompilationAlternatives.RankAlternatives(
-                entry.RawTitle,
-                query,
-                hits,
-                primary,
-                BilibiliCompilationAlternatives.MaxAlternativesPerEntry);
+            RankedCandidateResult[]? storedCandidates = null;
+            AlternativeLookupState storedState = AlternativeLookupState.Empty;
 
-            var state = ranked.Length > 0 ? AlternativeLookupState.Loaded : AlternativeLookupState.Empty;
-            var updated = entry with
+            var updated = UpdateCompilationEntryLocked(item, entryId, current =>
             {
-                Candidates = ranked,
-                LookupState = state,
-                CleanedQuery = query
-            };
-            entries[idx] = updated;
-            item.CompilationEntries = entries;
+                // Always preserve the live SelectedWorkshopId / IsExplicitlySkipped and keep the live selected candidate in the pool.
+                var primary = current.SelectedWorkshopId is { } selId
+                    ? (current.Candidates.FirstOrDefault(c => c.Item.Id == selId) ?? current.Candidates.FirstOrDefault())
+                    : current.Candidates.FirstOrDefault();
+                var ranked = BilibiliCompilationAlternatives.RankAlternatives(
+                    current.RawTitle,
+                    query,
+                    hits,
+                    primary,
+                    BilibiliCompilationAlternatives.MaxAlternativesPerEntry);
+                var state = ranked.Length > 0 ? AlternativeLookupState.Loaded : AlternativeLookupState.Empty;
+                storedCandidates = ranked;
+                storedState = state;
+                return current with
+                {
+                    Candidates = ranked,
+                    LookupState = state,
+                    CleanedQuery = query
+                };
+            });
 
-            if (ranked.Length > 0)
-                _compilationAltCache.Set(entry.EntryId, ranked);
+            if (updated is null)
+            {
+                return new WorkbenchAlternativeLookupResult(
+                    false, item.Key, entryId, AlternativeLookupState.Failed, [], WorkbenchActionReason.EntryNotFound);
+            }
+
+            if (storedCandidates is { Length: > 0 })
+                _compilationAltCache.Set(entryId, storedCandidates);
 
             return new WorkbenchAlternativeLookupResult(
-                true, item.Key, entry.EntryId, state, ranked);
+                true, item.Key, entryId, storedState, storedCandidates ?? []);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            entries[idx] = entry with { LookupState = AlternativeLookupState.NotLookedUp };
-            item.CompilationEntries = entries;
+            UpdateCompilationEntryLocked(item, entryId, e => e with { LookupState = AlternativeLookupState.NotLookedUp });
             throw;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            System.Diagnostics.Debug.WriteLine($"Alternative lookup failed for {item.Key}/{entry.EntryId}: {ex.GetType().Name}");
-            entries[idx] = entry with { LookupState = AlternativeLookupState.Failed };
-            item.CompilationEntries = entries;
+            System.Diagnostics.Debug.WriteLine($"Alternative lookup failed for {item.Key}/{entryId}: {ex.GetType().Name}");
+            var failed = UpdateCompilationEntryLocked(item, entryId, e => e with { LookupState = AlternativeLookupState.Failed });
             return new WorkbenchAlternativeLookupResult(
-                false, item.Key, entry.EntryId, AlternativeLookupState.Failed, entry.Candidates.ToArray(), WorkbenchActionReason.LookupFailed);
+                false, item.Key, entryId, AlternativeLookupState.Failed, failed?.Candidates.ToArray() ?? [], WorkbenchActionReason.LookupFailed);
         }
     }
 
@@ -131,46 +172,55 @@ internal sealed partial class BilibiliHarvestCoordinator
         if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
             return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.IgnoredVideo);
 
-        var entries = EnsureCompilationEntries(item);
-        int idx = Array.FindIndex(entries, e => string.Equals(e.EntryId, entryId, StringComparison.Ordinal));
-        if (idx < 0)
-            return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.EntryNotFound);
-
-        var undo = CaptureSingleItemSnapshot(item);
-        NormalizeLegacyCleanupIntent(item);
-
-        var entry = entries[idx];
-        if (workshopId is null or 0UL)
+        _ = EnsureCompilationEntries(item);
+        BucketSelectionItemSnapshot undo;
+        lock (_itemsSync)
         {
-            entries[idx] = entry with { SelectedWorkshopId = null };
-            item.CompilationEntries = entries;
-            SyncCompilationSelectionToItem(item, entries, isSelectionAction: false);
-            PushSingleUndo(undo);
-            return new WorkbenchMutationResult(true, item.Key, WorkbenchActionReason.None, undo);
+            if (item.CompilationEntries is not { Count: > 0 } current)
+                return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.EntryNotFound);
+
+            var entries = current.ToArray();
+            int idx = Array.FindIndex(entries, e => string.Equals(e.EntryId, entryId, StringComparison.Ordinal));
+            if (idx < 0)
+                return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.EntryNotFound);
+
+            undo = CaptureSingleItemSnapshot(item);
+            NormalizeLegacyCleanupIntent(item);
+
+            var entry = entries[idx];
+            if (workshopId is null or 0UL)
+            {
+                entries[idx] = entry with { SelectedWorkshopId = null };
+                item.CompilationEntries = entries;
+                SyncCompilationSelectionToItem(item, entries, isSelectionAction: false);
+            }
+            else
+            {
+                var chosen = entry.Candidates.FirstOrDefault(c => c.Item.Id == workshopId.Value);
+                if (chosen is null)
+                    return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.InvalidCandidate);
+                if (item.AlreadyOwnedWorkshopIds.Contains(workshopId.Value) || IsOwned(chosen.Item))
+                    return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.AlreadyOwned);
+                if (chosen.HasTitleConflict)
+                    return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.TitleConflict);
+
+                entries[idx] = entry with { SelectedWorkshopId = workshopId.Value, IsExplicitlySkipped = false };
+                item.CompilationEntries = entries;
+
+                // Ensure chosen alternative version is present in item.Candidates for execution & legacy views.
+                if (item.Candidates.All(c => c.Item.Id != workshopId.Value))
+                {
+                    var merged = item.Candidates.ToList();
+                    merged.Add(chosen);
+                    item.Candidates = merged.ToArray();
+                    item.CandidateMatchOrigins.TryAdd(workshopId.Value, CandidateMatchOrigin.CompilationItem);
+                }
+
+                item.ActiveWorkshopId = workshopId.Value;
+                SyncCompilationSelectionToItem(item, entries, isSelectionAction: true);
+            }
         }
 
-        var chosen = entry.Candidates.FirstOrDefault(c => c.Item.Id == workshopId.Value);
-        if (chosen is null)
-            return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.InvalidCandidate);
-        if (item.AlreadyOwnedWorkshopIds.Contains(workshopId.Value) || IsOwned(chosen.Item))
-            return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.AlreadyOwned);
-        if (chosen.HasTitleConflict)
-            return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.TitleConflict);
-
-        entries[idx] = entry with { SelectedWorkshopId = workshopId.Value, IsExplicitlySkipped = false };
-        item.CompilationEntries = entries;
-
-        // Ensure chosen alternative version is present in item.Candidates for execution & legacy views.
-        if (item.Candidates.All(c => c.Item.Id != workshopId.Value))
-        {
-            var merged = item.Candidates.ToList();
-            merged.Add(chosen);
-            item.Candidates = merged.ToArray();
-            item.CandidateMatchOrigins.TryAdd(workshopId.Value, CandidateMatchOrigin.CompilationItem);
-        }
-
-        item.ActiveWorkshopId = workshopId.Value;
-        SyncCompilationSelectionToItem(item, entries, isSelectionAction: true);
         PushSingleUndo(undo);
         return new WorkbenchMutationResult(true, item.Key, WorkbenchActionReason.None, undo);
     }
@@ -217,7 +267,8 @@ internal sealed partial class BilibiliHarvestCoordinator
 
         if (item.ParsedCompilationItems is not { Length: > 0 })
         {
-            item.ShouldCleanup = false;
+            if (!item.CleanupUserTouched && item.CleanupIntent == CleanupIntent.None)
+                item.ShouldCleanup = false;
             item.CompilationResolved = true;
             if (item.Candidates.Count == 0)
                 item.StatusNote = UiText.Get("未在工坊找到匹配条目");
@@ -252,7 +303,8 @@ internal sealed partial class BilibiliHarvestCoordinator
 
         if (parsedEntries.Count == 0)
         {
-            item.ShouldCleanup = false;
+            if (!item.CleanupUserTouched && item.CleanupIntent == CleanupIntent.None)
+                item.ShouldCleanup = false;
             item.CompilationResolved = true;
             if (item.Candidates.Count == 0)
                 item.StatusNote = UiText.Get("未在工坊找到匹配条目");
@@ -437,21 +489,27 @@ internal sealed partial class BilibiliHarvestCoordinator
                 ownedIds.Add(rc.Item.Id);
         }
 
-        item.Candidates = resolvedCandidates.ToArray();
-        item.CompilationEntries = builtEntries.ToArray();
-        item.CandidateMatchOrigins = BuildMatchOriginMap(
-            item.Candidates,
-            trustedDirectIds: null,
-            aiProvidedIds: null,
-            contextualBarePromotedIds: null,
-            isCompilation: true);
-        item.AlreadyOwnedWorkshopIds = ownedIds.ToArray();
-        item.ShouldCleanup = false;
-        item.CleanupIntent = CleanupIntent.None;
-        item.CompilationResolved = true;
-        item.StatusNote = resolvedCandidates.Count > 0
-            ? UiText.Format($"已匹配 {resolvedCandidates.Count} 张工坊壁纸（可展开勾选订阅）")
-            : UiText.Get("未在工坊找到匹配条目");
+        lock (_itemsSync)
+        {
+            item.Candidates = resolvedCandidates.ToArray();
+            item.CompilationEntries = builtEntries.ToArray();
+            item.CandidateMatchOrigins = BuildMatchOriginMap(
+                item.Candidates,
+                trustedDirectIds: null,
+                aiProvidedIds: null,
+                contextualBarePromotedIds: null,
+                isCompilation: true);
+            item.AlreadyOwnedWorkshopIds = ownedIds.ToArray();
+            if (!item.CleanupUserTouched && item.CleanupIntent == CleanupIntent.None)
+            {
+                item.ShouldCleanup = false;
+                item.CleanupIntent = CleanupIntent.None;
+            }
+            item.CompilationResolved = true;
+            item.StatusNote = resolvedCandidates.Count > 0
+                ? UiText.Format($"已匹配 {resolvedCandidates.Count} 张工坊壁纸（可展开勾选订阅）")
+                : UiText.Get("未在工坊找到匹配条目");
+        }
 
         return resolvedCandidates.Count > 0;
     }
@@ -487,7 +545,8 @@ internal sealed partial class BilibiliHarvestCoordinator
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 System.Diagnostics.Debug.WriteLine($"Background compilation resolve skipped for {key}: {ex.GetType().Name}");
-                item.ShouldCleanup = false;
+                if (!item.CleanupUserTouched && item.CleanupIntent == CleanupIntent.None)
+                    item.ShouldCleanup = false;
                 item.CompilationResolved = true;
                 if (item.Candidates.Count == 0)
                     item.StatusNote = UiText.Get("未在工坊找到匹配条目");
