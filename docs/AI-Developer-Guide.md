@@ -71,7 +71,7 @@
 
 ## 5. 常用本机配置文件 JSON 字段速查表与安全改配流程
 
-本节字段名、默认值、取值范围和枚举序列化类型均直接核对自当前源码（`JsonSerializerDefaults.Web` 默认为 **camelCase** 键名；**特别注意每个文件究竟使用字符串枚举还是整数枚举**，写错类型会导致读取失败或回退默认值）。
+本节字段名、默认值、取值范围和枚举序列化类型均直接核对自当前源码（除 `wallpaper-config.json` 写出为 PascalCase 外，其余 Store 默认使用 **camelCase** 键名；**特别注意每个文件究竟使用字符串枚举还是整数枚举**，写错类型会导致读取失败或回退默认值）。
 
 ### 5.1 安全改配 5 步铁律
 
@@ -206,13 +206,13 @@
 
 ### 5.5 窗口预设与 `wallpaper-fx.json`
 
-| 文件名 | 枚举格式 | 顶层 / 核心字段（camelCase） |
+| 文件名 | 枚举格式 | 顶层 / 核心字段（除注明外为 camelCase） |
 | --- | --- | --- |
 | `bilibili-candidate-preferences.json` | **字符串** | `version` (`1`), `linkTabs`, `displayLimit` (`3`/`5`/`8`/`10`, 默认 `5`), `autoCleanupOnSelect`, `highConfidence` / `needsReview`（含 `sort` [`Recommended`/`Subscribers`/`WilsonRating`/`SizeAscending`/`SizeDescending`/`CoverSimilarity`]、`typePreference` [`Balanced`/`Scene`/`Video`/`Web`]、`minVisualPercent`、`minSubscribers`、`allowedTypes`、`sizeRules`、`minResolutionHeight`、`preferCraftedScenes`、`autoSelectFirst`）, `customPresets`（上限 `50`）, `activePresetId`, `lastScanOptions`（`includeWatchLater`, `favoriteFolderIds`, `maxVideosToScan`, `enableCoverOcr`） |
 | `workshop-filter-presets.json` | **整数** | `schemaVersion` (`1`), `rememberQuestionable`, `activePresetId`, `lastBrowseState`（`sort`, `requiredTags`, `excludedTags`, `hideLocallyInstalled`）, `presets`（上限 `50`，每项 `id`/`name`/`query`/`updatedUtc`）, `recentSearches`（上限 `30`）。安全不变量：保存与加载均强制剥离 `Mature`(R-18) 且永不含 Steam Web API Key |
 | `wallpaper-naming-presets.json` | **字符串** | `schemaVersion` (`1`), `activePresetId`, `lastRule`, `presets`（上限 `50`）。规则字段：`mode` (`Prefix`/`Replace`/`Restore`), `kinds`（`FacetKind` 名称数组，如 `["Character"]`）, `separator`（默认 `" · "`，最长 `16`）, `requireAllKinds`, `overwrite`, `skipTitleMatches`, `skipAliasMatches` |
 | `hd-export-preferences.json` | **字符串** | `version` (`1`), `lastExportDirectory`, `lastUnpackDirectory`, `imageFormat` (`Png`/`Jpeg`/`Webp`), `resolutionPreset` (`Original`/`Fhd1080p`/`Qhd1440p`/`Uhd4k`/`Custom`), `customWidth`, `customHeight`, `convertTexToPng`, `unpackFilter` (`All`/`Visual`/`Audio`/`Video`) |
-| `wallpaper-config.json` | 混合 | `version` (`1`), `preferences`（Studio 浮窗/侧栏位置尺寸置顶等）, `presetsByWallpaper`, `cachedValues`, `filterRecipes`（WE 原生属性缓存与预设，键将 `\` 规范为 `/`） |
+| `wallpaper-config.json` | 混合（**写出 PascalCase**，读取不区分大小写） | `Version` (`1`), `Preferences`（Studio 浮窗/侧栏位置尺寸置顶等）, `PresetsByWallpaper`, `CachedValues`, `FilterRecipes`（WE 原生属性缓存与预设，键将 `\` 规范为 `/`） |
 | `wallpaper-fx.json` | **整数** | `version` (`1`), `profilesByWallpaper`（键为正斜杠路径），`customFxRecipes`（`id`, `name`, `fxProfile`, `weProperties`, `createdUtc`, `updatedUtc`）。`fxProfile` 核心字段：`enabled` (`bool`), `temperature` / `tint` (`-100..100`), `blackPoint` (`-50..100`), `nightDim` (`0..80`), `vignetteStrength` (`0..100`), `vignetteRadius` (`20..95`), `grainStrength` (`0..100`), `grainScale` (`50..250`), `grainAnimated` (`bool`), `scanlineStrength` (`0..100`), `scanlineDensity` (`1..4`), `staticFogDensity` (`0..100`), `staticFogHeight` (`15..100`), `staticFogPlacement`（`FogPlacement` **整数**：`0` Bottom / `1` Top / `2` Edges / `3` Full）, `staticFogColorHex` (`#D8E4F2`), `dynamicFogDensity` (`0..100`), `dynamicFogSpeed` (`10..200`), `dynamicFogScale` (`40..200`), `dynamicFogHeight` (`20..100`), `dynamicFogAngleDeg` (`-180..180`), `dynamicFogColorHex` (`#DCE8F8`), `dustDensity` (`0..100`), `dustSpeed` (`10..200`), `dustSize` (`50..200`), `dustColorHex` (`#FFF4DC`) |
 
 ### 5.6 `visual-style-index.json`（只读理解，暂不建议手改）
