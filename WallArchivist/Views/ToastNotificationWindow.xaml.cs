@@ -126,7 +126,7 @@ public sealed partial class ToastNotificationWindow : Window
         if (ThemeService.Active.Animations)
         {
             var visual = ElementCompositionPreview.GetElementVisual(RootCard);
-            var animation = visual.Compositor.CreateScalarKeyFrameAnimation();
+            using var animation = visual.Compositor.CreateScalarKeyFrameAnimation();
             animation.InsertKeyFrame(0, .4f);
             animation.InsertKeyFrame(1, 1f);
             animation.Duration = TimeSpan.FromMilliseconds(165);

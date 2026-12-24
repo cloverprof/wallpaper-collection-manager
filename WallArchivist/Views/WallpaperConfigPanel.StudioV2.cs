@@ -1319,7 +1319,7 @@ internal sealed partial class WallpaperConfigPanel
                 });
             }
 
-            var menu = new MenuFlyout();
+            var menu = UiFlyouts.CreateMenu();
             var captured = recipe;
             var renameItem = new MenuFlyoutItem { Text = UiText.Get("重命名"), Icon = new FontIcon { Glyph = "\uE8AC" } };
             renameItem.Click += async (_, _) => await SafeRunAsync(() => RenameFilterRecipeDialogAsync(captured));

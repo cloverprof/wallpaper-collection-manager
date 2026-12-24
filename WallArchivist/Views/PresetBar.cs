@@ -21,6 +21,7 @@ internal sealed class PresetBar : Grid
     private readonly PresetBarState _state = new();
     private readonly Button _selectorButton;
     private readonly TextBlock _selectorLabel;
+    private readonly FontIcon _chevron;
     private readonly Button _actionsButton;
     private readonly MenuFlyout _selectorMenu;
     private readonly MenuFlyout _actionsMenu;
@@ -62,7 +63,7 @@ internal sealed class PresetBar : Grid
             Foreground = _textPrimaryBrush
         };
 
-        var chevron = new FontIcon
+        _chevron = new FontIcon
         {
             Glyph = "\uE70D",
             FontSize = 9.5,
@@ -75,8 +76,8 @@ internal sealed class PresetBar : Grid
         labelGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         labelGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         labelGrid.Children.Add(_selectorLabel);
-        SetColumn(chevron, 1);
-        labelGrid.Children.Add(chevron);
+        SetColumn(_chevron, 1);
+        labelGrid.Children.Add(_chevron);
 
         _selectorMenu = UiFlyouts.CreateMenu(FlyoutPlacementMode.BottomEdgeAlignedLeft);
         _selectorMenu.Opening += (_, _) => PopulateSelectorMenu();
@@ -160,6 +161,7 @@ internal sealed class PresetBar : Grid
         _actionsButton.BorderBrush = border;
         _actionsButton.Foreground = textPrimary;
         _selectorLabel.Foreground = textPrimary;
+        _chevron.Foreground = textSecondary;
     }
 
     private void RefreshLabel()

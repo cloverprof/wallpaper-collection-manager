@@ -421,7 +421,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         actionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         actionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        _presetsMenu = new MenuFlyout();
+        _presetsMenu = UiFlyouts.CreateMenu(FlyoutPlacementMode.TopEdgeAlignedLeft);
         _presetsMenu.Opening += (_, _) =>
         {
             PopulatePresetsMenu();
@@ -463,7 +463,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         SetColumn(batch, 2);
         actionGrid.Children.Add(batch);
 
-        var moreMenu = new MenuFlyout();
+        var moreMenu = UiFlyouts.CreateMenu(FlyoutPlacementMode.TopEdgeAlignedRight);
         var share = new MenuFlyoutItem { Text = UiText.Get("分享/导入"), Icon = new FontIcon { Glyph = "\uE72D" } };
         ToolTipService.SetToolTip(share, UiText.Get("复制或粘贴 JSON / Base64 预设（兼容 Wallpaper Engine）"));
         share.Click += async (_, _) => await SafeRunAsync(OpenShareJsonDialogAsync);

@@ -1313,7 +1313,7 @@ public sealed partial class RandomPickDeckWindow : Window
                 AttachCompactApplyHoverAccent(split, labelText);
             split.Click += (_, _) => ApplyWithFeedback(wp, -1);
 
-            var menu = new MenuFlyout();
+            var menu = UiFlyouts.CreateMenu();
             var allItem = new MenuFlyoutItem { Text = UiText.Get("应用到所有显示器") };
             allItem.Click += (_, _) => ApplyWithFeedback(wp, -1);
             menu.Items.Add(allItem);
@@ -1385,7 +1385,7 @@ public sealed partial class RandomPickDeckWindow : Window
     private void ShowAddToGroupMenu(FrameworkElement anchor, WallpaperInfo wp)
     {
         var groups = _options.GetGroups();
-        var menu = new MenuFlyout();
+        var menu = UiFlyouts.CreateMenu();
         if (groups.Count == 0)
         {
             menu.Items.Add(new MenuFlyoutItem

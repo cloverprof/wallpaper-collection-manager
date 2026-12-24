@@ -450,7 +450,7 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
             }
         }
 
-        var menu = new MenuFlyout();
+        var menu = UiFlyouts.CreateMenu();
         foreach (var choice in TagChoices.Where(choice => !list.Contains(choice.Kind)))
         {
             var add = new MenuFlyoutItem { Text = choice.ToString() };
@@ -700,7 +700,7 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
             _tagRows.Children.Add(row);
         }
 
-        var menu = new MenuFlyout();
+        var menu = UiFlyouts.CreateMenu();
         foreach (var choice in TagChoices.Where(choice => !_kinds.Contains(choice.Kind)))
         {
             var add = new MenuFlyoutItem { Text = choice.ToString() };
