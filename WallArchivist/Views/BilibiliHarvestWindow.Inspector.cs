@@ -71,7 +71,18 @@ public sealed partial class BilibiliHarvestWindow
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Hidden
             };
-            zoom.SizeChanged += (_, e) => frame.Width = e.NewSize.Width;
+            zoom.SizeChanged += (_, e) =>
+            {
+                double targetWidth = e.NewSize.Width;
+                if (targetWidth <= 0 || (!double.IsNaN(frame.Width) && Math.Abs(frame.Width - targetWidth) < 2.0))
+                    return;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_isClosed || lifetime.IsCancellationRequested) return;
+                    if (double.IsNaN(frame.Width) || Math.Abs(frame.Width - targetWidth) >= 2.0)
+                        frame.Width = targetWidth;
+                });
+            };
             frame.DoubleTapped += (_, e) =>
             {
                 var point = e.GetPosition(frame);
