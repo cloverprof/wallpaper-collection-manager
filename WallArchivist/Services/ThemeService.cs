@@ -479,8 +479,7 @@ public sealed partial class ThemeService : IThemeService
                 prefs.RailX, prefs.RailY, prefs.RailZoom);
         }
 
-        int rows = prefs.Theme.Atlas == "Seasons" ? 4 : 1;
-        return ThemeVisualAnalyzer.AnalyzeAtlasRow(sample.Bgra, sample.Width, sample.Height, prefs.Theme.Row, rows);
+        return ThemeVisualAnalyzer.AnalyzeAtlasRow(sample.Bgra, sample.Width, sample.Height, prefs.Theme.Row, rows: 1);
     }
 
     private void StoreStatsLocked(ReadabilityCacheKey key, ArtworkReadabilityStats stats)

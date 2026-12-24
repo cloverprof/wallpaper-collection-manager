@@ -14,7 +14,15 @@ public sealed partial class MainPage
 
     private async void AppearanceButton_Click(object sender, RoutedEventArgs e)
     {
-        try { await EditAppearanceAsync(); }
+        try
+        {
+            if (ReferenceEquals(sender, AppearanceButton))
+            {
+                ShowThemePresetsQuickFlyout(AppearanceButton);
+                return;
+            }
+            await EditAppearanceAsync();
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             System.Diagnostics.Debug.WriteLine($"AppearanceButton_Click error: {ex.Message}");
@@ -150,7 +158,8 @@ public sealed partial class MainPage
                         var disk = AppearanceSettings.Read(directory);
                         var toDisk = next with
                         {
-                            Scene = disk.Scene, ArtworkId = disk.ArtworkId, ArtworkTint = disk.ArtworkTint,
+                            Scene = disk.Scene, ActivePresetId = disk.ActivePresetId,
+                            ArtworkId = disk.ArtworkId, ArtworkTint = disk.ArtworkTint,
                             ArtworkAccent = disk.ArtworkAccent,
                             ArtworkAspect = disk.ArtworkAspect, FocusX = disk.FocusX, FocusY = disk.FocusY,
                             Zoom = disk.Zoom, RailX = disk.RailX, RailY = disk.RailY, RailZoom = disk.RailZoom,
@@ -339,8 +348,6 @@ public sealed partial class MainPage
             return root;
         }
 
-        private readonly Dictionary<string, Button> _swatches = [];
-        private readonly List<SceneBackdrop> _swatchPreviews = [];
         private readonly Border _accent = new(), _background = new();
         private readonly ToggleSwitch _limited = new(), _rotate = new(), _compact = new();
         private readonly ToggleSwitch _mature = new(), _unknown = new(), _showRail = new(), _smartFaceFraming = new();
@@ -354,53 +361,7 @@ public sealed partial class MainPage
         internal void Build()
         {
             BuildMaterials();
-            var tiles = new Grid { ColumnSpacing = 7, RowSpacing = 7 };
-            var sheets = new Dictionary<string, BitmapImage>();
-            for (int i = 0; i < 3; i++)
-            {
-                tiles.ColumnDefinitions.Add(new ColumnDefinition());
-                tiles.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            }
-            int index = 0;
-            foreach (var scene in SceneTheme.All)
-            {
-                var content = new Grid { CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(ThemeService.Parse(scene.Night)) };
-                if (scene.Atlas is { } atlas)
-                {
-                    if (!sheets.TryGetValue(atlas, out var sheet)) sheets[atlas] = sheet = SceneBackdrop.Load(atlas, 448);
-                    var preview = new SceneBackdrop(true);
-                    preview.Show(scene, thumbnail: sheet);
-                    _swatchPreviews.Add(preview);
-                    content.Children.Add(preview);
-                }
-                else
-                {
-                    content.Children.Add(new Border { Background = new SolidColorBrush(Microsoft.UI.Colors.White), HorizontalAlignment = HorizontalAlignment.Right, Width = narrow ? 30 : 60 });
-                }
-                content.Children.Add(new Border
-                {
-                    Background = new SolidColorBrush(Color.FromArgb(183, 6, 12, 20)), VerticalAlignment = VerticalAlignment.Bottom, Padding = new Thickness(3),
-                    Child = new TextBlock { Text = scene.Name, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-                        FontSize = 12, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap }
-                });
-                var button = new Button
-                {
-                    Padding = new Thickness(1), BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(9),
-                    Content = content, Height = narrow ? 64 : 75, HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
-                };
-                AutomationProperties.SetName(button, scene.Name);
-                button.Click += (_, _) =>
-                {
-                    UiSoundService.Shared.Play(UiSoundCue.Tap);
-                    Preview(Current with { Scene = scene.Id, Accent = null, Background = null });
-                };
-                Grid.SetRow(button, index / 3);
-                Grid.SetColumn(button, index++ % 3);
-                tiles.Children.Add(button);
-                _swatches.Add(scene.Id, button);
-            }
-            column.Children.Add(tiles);
+            BuildPresetStrip();
             _mode.ItemsSource = new[] { UiText.Get("跟随系统"), UiText.Get("浅色"), UiText.Get("深色") };
             _mode.SelectionChanged += (_, _) =>
             {
@@ -504,8 +465,7 @@ public sealed partial class MainPage
 
         internal void ReleasePreviews()
         {
-            foreach (var preview in _swatchPreviews) preview.ClearResources();
-            _swatchPreviews.Clear();
+            ReleasePresetPreviews();
             _sample?.ClearResources();
         }
 
@@ -521,12 +481,7 @@ public sealed partial class MainPage
                     themes.Apply(next);
                 }
                 dialog.RequestedTheme = themes.Mode;
-                foreach (var (key, button) in _swatches)
-                {
-                    bool selected = key == Current.Scene;
-                    button.BorderBrush = ThemeService.Brush(selected ? "PrimaryBrush" : "BorderBrush");
-                    AutomationProperties.SetItemStatus(button, selected ? UiText.Get("已选择") : "");
-                }
+                SyncPresetStrip();
                 _mode.SelectedIndex = Current.Background is null ? (int)Current.Mode :
                     (int)(themes.Mode == ElementTheme.Light ? ThemePreference.Light : ThemePreference.Dark);
                 SyncPersonal();

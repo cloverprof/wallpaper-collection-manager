@@ -36,7 +36,8 @@ internal sealed record VaultItemCounts(
     int SavedViewCount,
     int FavoriteCount,
     int GroupCount,
-    int PresetWallpaperCount);
+    int PresetWallpaperCount,
+    int ThemePresetCount = 0);
 
 internal sealed record VaultManifest(
     int SchemaVersion,
@@ -97,10 +98,11 @@ public sealed class PersonalDataVaultService : IDisposable
     internal const int CurrentSchemaVersion = 1;
     internal const int DailyRetentionCount = 7;
 
-    internal const int MaxZipEntries = 128;
-    internal const long MaxZipFileBytes = 32L * 1024 * 1024;
+    internal const int MaxZipEntries = 256;
+    internal const long MaxZipFileBytes = 80L * 1024 * 1024;
     internal const long MaxSinglePayloadFileBytes = 8L * 1024 * 1024;
-    internal const long MaxTotalUncompressedBytes = 32L * 1024 * 1024;
+    internal const long MaxSinglePresetArtworkBytes = 12L * 1024 * 1024;
+    internal const long MaxTotalUncompressedBytes = 80L * 1024 * 1024;
 
     private static readonly JsonSerializerOptions VaultJsonOptions = new()
     {
@@ -126,6 +128,7 @@ public sealed class PersonalDataVaultService : IDisposable
         "classification.workshop.json",
         "classification.community.meta.json",
         WallpaperThemeOverrideStore.FileName,    // wallpaper-theme-overrides.json
+        ThemePresetStore.FileName,               // theme-presets.json
         AppearanceSettings.FileName,             // appearance.json
         SessionStateStore.FileName,              // session-state.json
         WallpaperSetStore.FileName,              // wallpaper-sets.json
@@ -242,8 +245,14 @@ public sealed class PersonalDataVaultService : IDisposable
     internal static bool IsCuratedPayloadFile(string relativePath)
     {
         string normalized = NormalizeRelativePath(relativePath);
-        return !string.IsNullOrEmpty(normalized) && CuratedFileSet.Contains(normalized);
+        return !string.IsNullOrEmpty(normalized)
+            && (CuratedFileSet.Contains(normalized) || ThemePresetStore.IsPresetArtworkRelativePath(normalized));
     }
+
+    private static long MaxBytesForPayload(string normalizedRelativePath) =>
+        ThemePresetStore.IsPresetArtworkRelativePath(normalizedRelativePath)
+            ? MaxSinglePresetArtworkBytes
+            : MaxSinglePayloadFileBytes;
 
     internal bool HasMeaningfulPersonalData(string? profileDir = null)
     {
@@ -414,6 +423,7 @@ public sealed class PersonalDataVaultService : IDisposable
                         }
                     }
                 }
+                CleanupStalePresetArtwork(targetProfile, importedSet);
             }
             else
             {
@@ -428,7 +438,10 @@ public sealed class PersonalDataVaultService : IDisposable
                         continue;
                     }
 
-                    byte[] localBytes = ReadBoundedBytes(destPath, MaxSinglePayloadFileBytes);
+                    if (ThemePresetStore.IsPresetArtworkRelativePath(relPath))
+                        continue; // Immutable 32-hex artwork ID already exists locally.
+
+                    byte[] localBytes = ReadBoundedBytes(destPath, MaxBytesForPayload(relPath));
                     byte[] mergedBytes = MergeSinglePayloadFile(relPath, localBytes, importedBytes);
                     WriteAtomicBytes(destPath, mergedBytes, keepBackup: true);
                     filesMerged++;
@@ -778,7 +791,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 throw new InvalidDataException($"Unexpected archive entry outside payload: '{entry.FullName}'.");
 
             string rel = NormalizeRelativePath(entry.FullName[PayloadPrefix.Length..]);
-            if (string.IsNullOrEmpty(rel) || !CuratedFileSet.Contains(rel))
+            if (string.IsNullOrEmpty(rel) || !IsCuratedPayloadFile(rel))
                 throw new InvalidDataException($"Backup archive contains non-curated or unsafe file: '{entry.FullName}'.");
 
             if (!payloadZipEntries.TryAdd(rel, entry))
@@ -805,14 +818,14 @@ public sealed class PersonalDataVaultService : IDisposable
                 throw new InvalidDataException("Manifest contains an incomplete file entry.");
 
             string rel = NormalizeRelativePath(fileMeta.RelativePath);
-            if (!CuratedFileSet.Contains(rel))
+            if (!IsCuratedPayloadFile(rel))
                 throw new InvalidDataException($"Manifest references non-curated path: '{fileMeta.RelativePath}'.");
             if (!seenInManifest.Add(rel))
                 throw new InvalidDataException($"Manifest contains duplicate path: '{rel}'.");
             if (!payloadZipEntries.TryGetValue(rel, out var zipEntry))
                 throw new InvalidDataException($"Manifest file '{rel}' is missing from archive.");
 
-            byte[] payloadBytes = ReadBoundedZipEntry(zipEntry, MaxSinglePayloadFileBytes, ref cumulativeBytes);
+            byte[] payloadBytes = ReadBoundedZipEntry(zipEntry, MaxBytesForPayload(rel), ref cumulativeBytes);
             if (payloadBytes.Length != fileMeta.SizeBytes)
                 throw new InvalidDataException($"File size mismatch for '{rel}'.");
 
@@ -888,7 +901,7 @@ public sealed class PersonalDataVaultService : IDisposable
     private static string ResolveSafeTargetPath(string profileRoot, string curatedRelativePath)
     {
         string normalized = NormalizeRelativePath(curatedRelativePath);
-        if (string.IsNullOrEmpty(normalized) || !CuratedFileSet.Contains(normalized))
+        if (string.IsNullOrEmpty(normalized) || !IsCuratedPayloadFile(normalized))
             throw new InvalidDataException($"Refusing to write non-curated path '{curatedRelativePath}'.");
 
         string rootWithSep = Path.GetFullPath(profileRoot)
@@ -909,6 +922,7 @@ public sealed class PersonalDataVaultService : IDisposable
             {
                 "usage-stats.json" => MergeUsageStats(localBytes, importedBytes),
                 "wallpaper-theme-overrides.json" => MergeThemeOverrides(localBytes, importedBytes),
+                "theme-presets.json" => ThemePresetStore.MergeJsonBytes(localBytes, importedBytes),
                 "wallpaper-sets.json" => MergeWallpaperSets(localBytes, importedBytes),
                 "saved-views.json" => MergeSavedViewsFile(localBytes, importedBytes),
                 "classification.directory.json" => MergeDirectorySettings(localBytes, importedBytes),
@@ -1608,6 +1622,7 @@ public sealed class PersonalDataVaultService : IDisposable
         var list = new List<CollectedPayloadFile>();
         if (!Directory.Exists(profileRoot)) return list;
 
+        byte[]? themePresetsBytes = null;
         foreach (string rel in CuratedRelativeFiles)
         {
             string fullPath = Path.Combine(profileRoot, rel.Replace('/', Path.DirectorySeparatorChar));
@@ -1620,13 +1635,78 @@ public sealed class PersonalDataVaultService : IDisposable
                 if (bytes.Length == 0) continue;
                 var mtime = new DateTimeOffset(DateTime.SpecifyKind(info.LastWriteTimeUtc, DateTimeKind.Utc));
                 list.Add(new CollectedPayloadFile(rel, bytes, mtime));
+                if (StringComparer.OrdinalIgnoreCase.Equals(rel, ThemePresetStore.FileName))
+                    themePresetsBytes = bytes;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 Debug.WriteLine($"Skipping unreadable curated file {fullPath}: {ex.Message}");
             }
         }
+        CollectReferencedPresetArtwork(profileRoot, themePresetsBytes, list);
         return list;
+    }
+
+    private static void CollectReferencedPresetArtwork(
+        string profileRoot,
+        byte[]? themePresetsBytes,
+        List<CollectedPayloadFile> target)
+    {
+        var referencedIds = ThemePresetStore.CollectReferencedArtworkIds(themePresetsBytes);
+        if (referencedIds.Count == 0) return;
+
+        long runningTotal = target.Sum(c => (long)c.Bytes.Length);
+        foreach (string id in referencedIds.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+        {
+            string rel = $"{ThemePresetStore.ArtworkPathPrefix}{id}.png";
+            if (!ThemePresetStore.IsPresetArtworkRelativePath(rel)) continue;
+            string fullPath = ThemePresetStore.PresetArtworkPath(profileRoot, id);
+            if (!File.Exists(fullPath))
+            {
+                string legacyPath = AppearanceSettings.LegacyArtworkPath(profileRoot, id);
+                if (!File.Exists(legacyPath)) continue;
+                fullPath = legacyPath;
+            }
+
+            var info = new FileInfo(fullPath);
+            if (!info.Exists || info.Length == 0 || info.Length > MaxSinglePresetArtworkBytes) continue;
+            if (runningTotal + info.Length > MaxTotalUncompressedBytes) break;
+            if (target.Count >= MaxZipEntries - 1) break;
+            try
+            {
+                byte[] bytes = ReadBoundedBytes(fullPath, MaxSinglePresetArtworkBytes);
+                if (bytes.Length == 0) continue;
+                var mtime = new DateTimeOffset(DateTime.SpecifyKind(info.LastWriteTimeUtc, DateTimeKind.Utc));
+                target.Add(new CollectedPayloadFile(rel, bytes, mtime));
+                runningTotal += bytes.Length;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Debug.WriteLine($"Skipping unreadable preset artwork {fullPath}: {ex.Message}");
+            }
+        }
+    }
+
+    private static void CleanupStalePresetArtwork(string targetProfile, HashSet<string> importedSet)
+    {
+        string artDir = ThemePresetStore.ArtworkDirectoryPath(targetProfile);
+        if (!Directory.Exists(artDir)) return;
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(artDir, "*.png"))
+            {
+                string name = Path.GetFileName(file);
+                string rel = ThemePresetStore.ArtworkPathPrefix + name;
+                if (importedSet.Contains(rel)) continue;
+                string stem = Path.GetFileNameWithoutExtension(name);
+                if (AppearanceSettings.ValidId(stem))
+                    ThemePresetStore.TryDeleteUnreferencedArtwork(targetProfile, stem);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine($"Preset artwork cleanup warning during replace: {ex.Message}");
+        }
     }
 
     private static VaultItemCounts ComputeCountsFromDirectory(string profileRoot)
@@ -1638,7 +1718,7 @@ public sealed class PersonalDataVaultService : IDisposable
 
     private static VaultItemCounts ComputeCountsFromPayload(List<CollectedPayloadFile> collected, long totalPayloadBytes)
     {
-        int tracked = 0, sessions = 0, works = 0, manual = 0, overrides = 0, sets = 0, views = 0, favorites = 0, groups = 0, presets = 0;
+        int tracked = 0, sessions = 0, works = 0, manual = 0, overrides = 0, sets = 0, views = 0, favorites = 0, groups = 0, presets = 0, themePresets = 0;
         long totalActive = 0;
 
         foreach (var item in collected)
@@ -1693,6 +1773,13 @@ public sealed class PersonalDataVaultService : IDisposable
                     case "wallpaper-theme-overrides.json":
                         if (root.ValueKind == JsonValueKind.Object)
                             overrides = root.EnumerateObject().Count();
+                        break;
+
+                    case "theme-presets.json":
+                        if (root.ValueKind == JsonValueKind.Object
+                            && (root.TryGetProperty("presets", out var tpEl) || root.TryGetProperty("Presets", out tpEl))
+                            && tpEl.ValueKind == JsonValueKind.Array)
+                            themePresets = tpEl.GetArrayLength();
                         break;
 
                     case "wallpaper-sets.json":
@@ -1762,7 +1849,8 @@ public sealed class PersonalDataVaultService : IDisposable
             views,
             favorites,
             groups,
-            presets);
+            presets,
+            themePresets);
     }
 
     private static bool HasMeaningfulCounts(VaultItemCounts c) =>
@@ -1775,7 +1863,8 @@ public sealed class PersonalDataVaultService : IDisposable
         || c.SavedViewCount > 0
         || c.FavoriteCount > 0
         || c.GroupCount > 0
-        || c.PresetWallpaperCount > 0;
+        || c.PresetWallpaperCount > 0
+        || c.ThemePresetCount > 0;
 
     private static string ComputeProfileFingerprint(string profileRoot)
     {

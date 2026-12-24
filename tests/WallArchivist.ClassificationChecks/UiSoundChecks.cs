@@ -244,9 +244,9 @@ internal static class UiSoundChecks
                 "UI sounds default OFF with soft_glass pack and 0.55 volume");
 
             // Legacy appearance.json without UI sound fields remains backward compatible.
-            File.WriteAllText(Path.Combine(tempDir.FullName, AppearanceSettings.FileName), """{"scene":"winter"}""");
+            File.WriteAllText(Path.Combine(tempDir.FullName, AppearanceSettings.FileName), """{"scene":"camp"}""");
             var legacy = AppearanceSettings.Read(tempDir.FullName);
-            check(legacy.Scene == "winter" && !legacy.UiSoundsEnabled
+            check(legacy.Scene == "camp" && !legacy.UiSoundsEnabled
                   && legacy.UiSoundPack == UiSoundPackIds.SoftGlass
                   && Math.Abs(legacy.UiSoundVolume - 0.55) < 1e-6,
                 "Legacy appearance.json loads cleanly with default UI sound settings");

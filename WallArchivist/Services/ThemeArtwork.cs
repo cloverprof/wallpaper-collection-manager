@@ -695,17 +695,23 @@ internal sealed record ThemeArtwork(
         return pngBytes;
     }
 
+    internal async Task<byte[]?> ResolvePngBytesAsync()
+    {
+        if (Png is { Length: > 0 } png) return png;
+        if (Volatile.Read(ref _transientRailBytes) is { Length: > 0 } railBytes)
+            return await EncodePngFromBytesAsync(railBytes).ConfigureAwait(false);
+        if (EffectiveSourcePath is { Length: > 0 } src && File.Exists(src))
+            return await EncodePngFromFileAsync(src).ConfigureAwait(false);
+        if (ResolveCachedImagePath() is { Length: > 0 } cachedPath)
+            return await EncodePngFromFileAsync(cachedPath).ConfigureAwait(false);
+        if (await ExtractVideoFrameBytesAsync() is { Length: > 0 } videoBytes)
+            return await EncodePngFromBytesAsync(videoBytes).ConfigureAwait(false);
+        return null;
+    }
+
     internal async Task SaveAsync(string directory, AppearanceSettings next, string? previous)
     {
-        byte[]? bytes = Png;
-        if (bytes is null && Volatile.Read(ref _transientRailBytes) is { Length: > 0 } railBytes)
-            bytes = await EncodePngFromBytesAsync(railBytes).ConfigureAwait(false);
-        if (bytes is null && EffectiveSourcePath is { Length: > 0 } src && File.Exists(src))
-            bytes = await EncodePngFromFileAsync(src).ConfigureAwait(false);
-        if (bytes is null && ResolveCachedImagePath() is { Length: > 0 } cachedPath)
-            bytes = await EncodePngFromFileAsync(cachedPath).ConfigureAwait(false);
-        if (bytes is null && await ExtractVideoFrameBytesAsync() is { Length: > 0 } videoBytes)
-            bytes = await EncodePngFromBytesAsync(videoBytes).ConfigureAwait(false);
+        byte[]? bytes = await ResolvePngBytesAsync().ConfigureAwait(false);
         if (bytes is null)
             throw new InvalidOperationException("No artwork source is available to save.");
         SaveBytes(directory, next, previous, bytes);
@@ -720,19 +726,45 @@ internal sealed record ThemeArtwork(
     private void SaveBytes(string directory, AppearanceSettings next, string? previous, byte[] bytes)
     {
         Directory.CreateDirectory(directory);
-        string path = AppearanceSettings.ArtworkPath(directory, Id);
-        var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        string presetPath = ThemePresetStore.PresetArtworkPath(directory, Id);
+        string legacyPath = AppearanceSettings.LegacyArtworkPath(directory, Id);
+        bool wroteNewFile = false;
+        string pathToWrite = File.Exists(presetPath) ? presetPath : legacyPath;
+        if (!File.Exists(pathToWrite))
+        {
+            string temp = $"{pathToWrite}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllBytes(temp, bytes);
+                File.Move(temp, pathToWrite, overwrite: false);
+                wroteNewFile = true;
+            }
+            catch (IOException) when (File.Exists(pathToWrite))
+            {
+                // Another path (e.g. preset save) already materialized the immutable artwork id.
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                {
+                    try { File.Delete(temp); } catch { }
+                }
+            }
+        }
         try
         {
-            using (output) output.Write(bytes);
             next.Save(directory);
         }
-        catch { File.Delete(path); throw; }
-        if (previous is null || previous == Id) return;
-        try { File.Delete(AppearanceSettings.ArtworkPath(directory, previous)); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch
         {
-            System.Diagnostics.Debug.WriteLine(e.Message);
+            if (wroteNewFile)
+            {
+                try { File.Delete(pathToWrite); } catch { }
+            }
+            throw;
         }
+        if (previous is null || string.Equals(previous, Id, StringComparison.OrdinalIgnoreCase)) return;
+        // Reference-counted cleanup: never delete artwork still referenced by any saved preset.
+        ThemePresetStore.TryDeleteUnreferencedArtwork(directory, previous, preserveArtworkId: next.ArtworkId);
     }
 }

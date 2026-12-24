@@ -164,8 +164,8 @@ internal sealed class SceneBackdrop : Grid
             DisposeLayers();
             if (theme?.Atlas is string atlas)
             {
-                if (custom is not null || _swatch || atlas == "Seasons")
-                    _art.Source = thumbnail ?? Load(atlas, atlas == "Seasons" ? 1024 : 1536);
+                if (custom is not null || _swatch)
+                    _art.Source = thumbnail ?? Load(atlas, 1536);
                 else
                 {
                     // Use soft masks to carry the original mist across the skyline. The railing and
@@ -291,8 +291,8 @@ internal sealed class SceneBackdrop : Grid
         }
         else
         {
-            int rows = _theme.Atlas == "Seasons" ? 4 : 1;
-            double aspect = _theme.Id switch { "city" => 1.78, "camp" => 1.20, "prism" => 2.08, "gilt" => 3.39, _ => 1.5 * rows };
+            int rows = 1;
+            double aspect = _theme.Id switch { "city" => 1.78, "camp" => 1.20, "prism" => 2.08, "gilt" => 3.39, _ => 1.5 };
             double slice = Math.Max(h + 4, w / aspect);
             double width = slice * aspect;
             _art.Width = width;
@@ -392,8 +392,7 @@ internal sealed class SceneBackdrop : Grid
         // 7 repeats per 40 px on both diagonals. Unlike the city grain, the woven dots are periodic.
         var (screen, grain, flecks) = scene switch
         {
-            "grain" => (0, 19, 16), "camp" => (16, 4, 12), "city" => (0, 25, 52), "winter" => (11, 8, 39),
-            "sakura" => (9, 12, 22), "gothic" => (9, 14, 12), "noel" => (5, 8, 35),
+            "grain" => (0, 19, 16), "camp" => (16, 4, 12), "city" => (0, 25, 52),
             "gilt" => (4, 19, 55), "prism" => (0, 6, 85), _ => (0, 0, 0)
         };
         var wave = TextureWave;

@@ -984,6 +984,7 @@ public sealed partial class MainPage
     {
         var prefs = themes.Current;
         if (prefs.LowMemory) return UiText.Get("低占用模式");
+        if (themes.ActivePreset is { } preset) return preset.Name;
         if (themes.SuppressFollowArtwork) return UiText.Get("跟随桌面壁纸");
         if (prefs.Personal)
             return prefs.FollowWallpaper && themes.Followed is not null
@@ -1338,7 +1339,7 @@ public sealed partial class MainPage
         ThemeName.Text = UiText.Get("主题外观");
         // Expanded hero keeps the theme's character fonts; ApplyHeaderTypography swaps in the
         // functional UI font and resolved brushes while the sticky header is collapsed.
-        _heroHeadingFont = new FontFamily(prefs.Scene is "sakura" or "gilt" or "gothic" ? "Georgia, SimSun" : "Segoe UI Variable Display, Microsoft YaHei UI");
+        _heroHeadingFont = new FontFamily(prefs.Scene == "gilt" ? "Georgia, SimSun" : "Segoe UI Variable Display, Microsoft YaHei UI");
         _heroCaptionFont = prefs.Scene == "city" ? new FontFamily("Cascadia Mono, Microsoft YaHei UI") : FunctionalHeaderFont;
         ApplyTextReadability();
         if (!themes.Animations) StopHeaderMotion();
