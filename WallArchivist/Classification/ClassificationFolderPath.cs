@@ -154,23 +154,50 @@ internal sealed record ClassificationDirectorySettings(Dictionary<int, FacetKind
 
     public (ClassificationDirectorySettings Settings, int RemovedCount) WithCoversCleared(IEnumerable<FacetKey[]> paths)
     {
+        var (updated, removed) = ClearCoversWithSnapshot(paths);
+        return (updated, removed.Length);
+    }
+
+    public (ClassificationDirectorySettings Settings, ClassificationFolderCover[] Removed) ClearCoversWithSnapshot(IEnumerable<FacetKey[]> paths)
+    {
         var targets = paths.Where(static path => path is { Length: > 0 }).ToArray();
         if (targets.Length == 0 || Covers.Length == 0)
-            return (this, 0);
+            return (this, []);
 
         var remaining = new List<ClassificationFolderCover>(Covers.Length);
-        int removed = 0;
+        var removed = new List<ClassificationFolderCover>();
         foreach (var cover in Covers)
         {
             if (targets.Any(target => cover.Path.SequenceEqual(target)))
-                removed++;
+                removed.Add(new ClassificationFolderCover(cover.Path.ToArray(), cover.WallpaperIdentity));
             else
                 remaining.Add(cover);
         }
 
-        return removed == 0
-            ? (this, 0)
-            : (this with { Covers = remaining.ToArray() }, removed);
+        return removed.Count == 0
+            ? (this, [])
+            : (this with { Covers = remaining.ToArray() }, removed.ToArray());
+    }
+
+    public ClassificationDirectorySettings WithCoversRestored(IEnumerable<ClassificationFolderCover> restored)
+    {
+        var entries = restored
+            .Where(static cover => cover.Path is { Length: > 0 } && !string.IsNullOrEmpty(cover.WallpaperIdentity))
+            .Select(static cover => new ClassificationFolderCover(cover.Path.ToArray(), cover.WallpaperIdentity))
+            .ToArray();
+        if (entries.Length == 0)
+            return this;
+
+        var remaining = Covers
+            .Where(existing => !entries.Any(entry => existing.Path.SequenceEqual(entry.Path)))
+            .ToList();
+        foreach (var entry in entries)
+        {
+            int existingIdx = remaining.FindIndex(item => item.Path.SequenceEqual(entry.Path));
+            if (existingIdx >= 0) remaining[existingIdx] = entry;
+            else remaining.Add(entry);
+        }
+        return this with { Covers = remaining.ToArray() };
     }
 
     public (ClassificationFolderCover[] Covers, bool Changed) WithMergedCategoryCovers(FacetKey source, FacetKey target)

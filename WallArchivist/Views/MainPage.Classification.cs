@@ -378,7 +378,7 @@ public sealed partial class MainPage
         _collapsedSummary = ViewModel.IsLoading ? UiText.Get("正在读取…")
             : UiText.Format($"{ViewModel.Wallpapers.Count:N0} 张");
         ToolTipService.SetToolTip(LibraryCaption, _folderSummary);
-        if (ClassificationNoticeText.Visibility == Visibility.Collapsed && ViewModel.ClassificationNotice is { } notice)
+        if (ClassificationNoticeRow.Visibility == Visibility.Collapsed && ViewModel.ClassificationNotice is { } notice)
             ShowClassificationNotice(notice);
         return directory;
     }
@@ -538,9 +538,11 @@ public sealed partial class MainPage
         {
             try
             {
-                ViewModel.SetClassificationFolderCover(path, reset ? null : identity);
+                if (!ViewModel.SetClassificationFolderCover(path, reset ? null : identity, name)) return;
                 if (wallpaper is null) UpdateUI();
-                ShowClassificationNotice(reset ? UiText.Format($"已恢复「{name}」的自动封面。") : UiText.Format($"已设为「{name}」的封面。"));
+                ShowClassificationNotice(
+                    reset ? UiText.Format($"已恢复「{name}」的自动封面。") : UiText.Format($"已设为「{name}」的封面。"),
+                    undoToken: ViewModel.UndoManager.PeekToken);
             }
             catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"封面保存失败。{ex.Message}")); }
         };
@@ -589,7 +591,9 @@ public sealed partial class MainPage
             {
                 ViewModel.HideClassificationFolder(option);
                 UpdateUI();
-                ShowClassificationNotice(UiText.Format($"已隐藏「{option.Name}」。可在「规则与数据」中恢复。"));
+                ShowClassificationNotice(
+                    UiText.Format($"已隐藏「{option.Name}」。可在「规则与数据」中恢复。"),
+                    undoToken: ViewModel.UndoManager.PeekToken);
             }
             catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"隐藏失败。{ex.Message}")); }
         };
@@ -640,20 +644,55 @@ public sealed partial class MainPage
             list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedItems.Count > 0;
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
-            ViewModel.RestoreClassificationFolders(list.SelectedItems.Cast<ListViewItem>().Select(item => (FacetKey)item.Tag));
-            UpdateUI();
-            ShowClassificationNotice(UiText.Get("已恢复所选分类。"));
+            if (ViewModel.RestoreClassificationFolders(list.SelectedItems.Cast<ListViewItem>().Select(item => (FacetKey)item.Tag)) > 0)
+            {
+                UpdateUI();
+                ShowClassificationNotice(UiText.Get("已恢复所选分类。"), undoToken: ViewModel.UndoManager.PeekToken);
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { ShowClassificationNotice(UiText.Format($"恢复失败。{ex.Message}")); }
         finally { _editingClassification = false; }
     }
 
-    private void ShowClassificationNotice(string message)
+    private long? _classificationNoticeUndoToken;
+
+    private void ShowClassificationNotice(string message, long? undoToken = null, bool showToast = true)
     {
+        _classificationNoticeUndoToken = undoToken;
         ClassificationNoticeText.Text = message;
-        ClassificationNoticeText.Visibility = Visibility.Visible;
-        if (ClassificationPanel.Visibility != Visibility.Visible || WallpaperSetsHost.Visibility == Visibility.Visible)
+        ClassificationNoticeRow.Visibility = Visibility.Visible;
+        SyncClassificationNoticeUndoButton();
+        if (showToast && (ClassificationPanel.Visibility != Visibility.Visible || WallpaperSetsHost.Visibility == Visibility.Visible))
             ShowToastNotification(UiText.Get("规则与数据"), message);
+    }
+
+    private void ClearClassificationNotice()
+    {
+        _classificationNoticeUndoToken = null;
+        ClassificationNoticeRow.Visibility = Visibility.Collapsed;
+        ClassificationNoticeUndoButton.Visibility = Visibility.Collapsed;
+        ClassificationNoticeUndoButton.IsEnabled = false;
+    }
+
+    private void SyncClassificationNoticeUndoButton()
+    {
+        if (ClassificationNoticeUndoButton is null) return;
+        bool show = _classificationNoticeUndoToken is { } token
+            && !ViewModel.IsLoading
+            && ViewModel.UndoManager.MatchesTop(token);
+        if (!show) _classificationNoticeUndoToken = null;
+        ClassificationNoticeUndoButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ClassificationNoticeUndoButton.IsEnabled = show;
+    }
+
+    private void ClassificationNoticeUndo_Click(object sender, RoutedEventArgs e)
+    {
+        if (_classificationNoticeUndoToken is not { } token || !ViewModel.UndoManager.MatchesTop(token))
+        {
+            SyncClassificationNoticeUndoButton();
+            return;
+        }
+        PerformUndo();
     }
 
     internal async Task RefreshClassificationOnOpenAsync()
@@ -666,7 +705,7 @@ public sealed partial class MainPage
             if (ViewModel.ClassificationNotice is { } notice)
                 ShowClassificationNotice(notice);
             else if (previousNotice is not null && ClassificationNoticeText.Text == previousNotice)
-                ClassificationNoticeText.Visibility = Visibility.Collapsed;
+                ClearClassificationNotice();
             UpdateUI();
         }
         catch (Exception error) when (IsClassificationError(error))

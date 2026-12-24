@@ -872,14 +872,38 @@ public partial class MainViewModel
 
     internal string? ClassificationCoverFor(IReadOnlyList<FacetKey> path) => _directorySettings.CoverFor(path);
 
-    internal void SetClassificationFolderCover(FacetKey[] path, string? wallpaperIdentity) =>
-        SaveDirectorySettings(_directorySettings.WithCover(path, wallpaperIdentity));
+    internal bool SetClassificationFolderCover(FacetKey[] path, string? wallpaperIdentity,
+        string? folderName = null, bool recordUndo = true)
+    {
+        string? previous = _directorySettings.CoverFor(path);
+        if (string.Equals(previous, wallpaperIdentity, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var pathSnapshot = path.ToArray();
+        SaveDirectorySettings(_directorySettings.WithCover(pathSnapshot, wallpaperIdentity));
+        if (recordUndo)
+        {
+            string label = !string.IsNullOrWhiteSpace(folderName)
+                ? folderName
+                : pathSnapshot.Length > 0 ? pathSnapshot[^1].Id : "";
+            string description = wallpaperIdentity is null
+                ? UiText.Format($"恢复「{label}」的自动封面")
+                : UiText.Format($"设为「{label}」的封面");
+            UndoManager.Push(description, () => RestoreSingleFolderCover(pathSnapshot, previous));
+        }
+        return true;
+    }
 
     internal int ResetClassificationFolderCovers(IEnumerable<FacetKey[]> paths)
     {
-        var (updated, removed) = _directorySettings.WithCoversCleared(paths);
+        var (updated, removedCovers) = _directorySettings.ClearCoversWithSnapshot(paths);
+        int removed = removedCovers.Length;
         if (removed == 0) return 0;
         SaveDirectorySettings(updated);
+        var snapshot = removedCovers;
+        UndoManager.Push(
+            UiText.Format($"恢复 {removed:N0} 个文件夹的自动封面"),
+            () => RestoreClassificationFolderCovers(snapshot));
         return removed;
     }
 
@@ -894,18 +918,31 @@ public partial class MainViewModel
     internal static FacetKey ManualGroupKey(string groupName) =>
         new(FacetKind.Preference, TextKey.Normalize(ManualGroupPrefix + groupName));
 
-    internal void HideClassificationFolder(FacetOption option) => SaveDirectorySettings(_directorySettings with
+    internal void HideClassificationFolder(FacetOption option)
     {
-        HiddenFolders = [.. HiddenClassificationFolders.Where(folder => folder.Key != option.Key), new(option.Key, option.Name)]
-    });
+        var previous = HiddenClassificationFolders.FirstOrDefault(folder => folder.Key == option.Key);
+        SaveDirectorySettings(_directorySettings with
+        {
+            HiddenFolders = [.. HiddenClassificationFolders.Where(folder => folder.Key != option.Key), new(option.Key, option.Name)]
+        });
+        if (previous is null)
+        {
+            var key = option.Key;
+            UndoManager.Push(UiText.Format($"隐藏「{option.Name}」"), () => UnhideClassificationFolder(key));
+        }
+    }
 
-    internal void RestoreClassificationFolders(IEnumerable<FacetKey> keys)
+    internal int RestoreClassificationFolders(IEnumerable<FacetKey> keys)
     {
         var restored = keys.ToHashSet();
+        var removed = HiddenClassificationFolders.Where(folder => restored.Contains(folder.Key)).ToArray();
+        if (removed.Length == 0) return 0;
         SaveDirectorySettings(_directorySettings with
         {
             HiddenFolders = HiddenClassificationFolders.Where(folder => !restored.Contains(folder.Key)).ToArray()
         });
+        UndoManager.Push(UiText.Format($"恢复 {removed.Length:N0} 个隐藏分类"), () => RestoreHiddenEntries(removed));
+        return removed.Length;
     }
 
     internal void SaveClassificationGrouping(int depth, FacetKind kind)
@@ -919,6 +956,35 @@ public partial class MainViewModel
     {
         _classificationStore.SaveDirectorySettings(settings);
         _directorySettings = settings;
+    }
+
+    private void RestoreSingleFolderCover(FacetKey[] path, string? previousIdentity) =>
+        SaveDirectorySettings(_directorySettings.WithCover(path, previousIdentity));
+
+    private void RestoreClassificationFolderCovers(ClassificationFolderCover[] snapshot) =>
+        SaveDirectorySettings(_directorySettings.WithCoversRestored(snapshot));
+
+    private void UnhideClassificationFolder(FacetKey key)
+    {
+        if (!HiddenClassificationFolders.Any(folder => folder.Key == key)) return;
+        SaveDirectorySettings(_directorySettings with
+        {
+            HiddenFolders = HiddenClassificationFolders.Where(folder => folder.Key != key).ToArray()
+        });
+    }
+
+    private void RestoreHiddenEntries(HiddenClassificationFolder[] entries)
+    {
+        var merged = HiddenClassificationFolders.ToList();
+        bool changed = false;
+        foreach (var entry in entries)
+        {
+            if (merged.Any(folder => folder.Key == entry.Key)) continue;
+            merged.Add(entry);
+            changed = true;
+        }
+        if (changed)
+            SaveDirectorySettings(_directorySettings with { HiddenFolders = merged.ToArray() });
     }
 
     public IReadOnlyList<ClassificationTag> ClassificationTags(WallpaperInfo wallpaper)
