@@ -36,15 +36,11 @@ internal sealed class DesktopGlass
     private const string Module = "wall_glass.dll";
     internal static readonly bool Available = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
         && RuntimeInformation.ProcessArchitecture == Architecture.X64 && File.Exists(Path.Combine(AppContext.BaseDirectory, Module));
-    private nint _window;
+    private readonly DesktopGlassSessionState _state = new();
     private DispatcherTimer? _watch;
-    private int _status;
-    private bool _failed;
-    private int _checks;
-    private (nint Hwnd, int Dark, int Frost, int Tint, int Bend, int Saturation, int Freeze)? _lastApplied;
     internal event Action? Changed;
-    internal bool Attached => _window != 0 && !_failed && _status > 0;
-    internal int Status => _failed ? -1 : _status;
+    internal bool Attached => _state.Attached;
+    internal int Status => _state.ReportedStatus;
 
     internal bool Apply(
         Window window,
@@ -53,33 +49,33 @@ internal sealed class DesktopGlass
         bool preserveProcessFreeze = false,
         SecondaryGlassLook? lookOverride = null)
     {
-        if (!Available || _failed) return false;
+        if (!Available || _state.Failed) return false;
         var handle = WindowNative.GetWindowHandle(window);
         try
         {
-            int dark = day ? 0 : 1;
-            int frost = lookOverride?.Frost ?? settings.Frost;
-            int tint = lookOverride?.Tint ?? settings.Tint;
-            int bend = lookOverride?.Refraction ?? settings.Refraction;
-            int saturation = lookOverride?.Saturation ?? settings.Saturation;
-            int freeze = settings.FreezeBehind && (_status > 0 || preserveProcessFreeze) ? 1 : 0;
-            var key = (handle, dark, frost, tint, bend, saturation, freeze);
+            var key = DesktopGlassApplyKey.Create(
+                handle,
+                day,
+                lookOverride?.Frost ?? settings.Frost,
+                lookOverride?.Tint ?? settings.Tint,
+                lookOverride?.Refraction ?? settings.Refraction,
+                lookOverride?.Saturation ?? settings.Saturation,
+                settings.FreezeBehind,
+                _state.Status,
+                preserveProcessFreeze);
 
             // Skip redundant wa_glass_apply calls on ThemeChanged/Sync storms: rf-glass's
             // set_dark unconditionally marks the window stale and forces a full GPU blur + readback.
-            if (_window == handle && _lastApplied == key)
+            if (_state.ShouldSkipApply(key))
                 return true;
 
-            if (wa_glass_apply(handle, dark, frost, tint, bend, saturation, freeze) < 0)
+            if (wa_glass_apply(handle, key.Dark, key.Frost, key.Tint, key.Bend, key.Saturation, key.Freeze) < 0)
             {
                 Stop(true);
                 return false;
             }
-            _lastApplied = key;
-            if (_window == handle) return true;
-            _window = handle;
-            _checks = 0;
-            _status = 0;
+            _state.RecordApplySuccess(key, out bool isNewWindow);
+            if (!isNewWindow) return true;
             if (_watch is null)
             {
                 _watch = new DispatcherTimer();
@@ -99,25 +95,30 @@ internal sealed class DesktopGlass
 
     private void Check()
     {
-        if (_window == 0) return;
-        int state = wa_glass_status(_window);
+        nint window = _state.Window;
+        if (window == 0) return;
+        int state = wa_glass_status(window);
         // rf-glass parks capture while fully covered. Only count timeouts while
         // the user can actually see this window in the foreground.
-        if (state < 0 || (state == 0 && GetForegroundWindow() == _window && ++_checks > 22))
+        bool isForeground = GetForegroundWindow() == window;
+        bool handled = _state.RecordCheck(state, isForeground, out bool statusChanged, out bool failedNow, out nint detachedWindow);
+        if (failedNow)
         {
-            Stop(true);
+            _watch?.Stop();
+            TryDetachNative(detachedWindow);
             Changed?.Invoke();
             return;
         }
-        if (_status == state)
+        if (!handled)
         {
-            if (state == 0) _watch!.Interval = TimeSpan.FromMilliseconds(GetForegroundWindow() == _window ? 400 : 1600);
+            if (state == 0) _watch!.Interval = TimeSpan.FromMilliseconds(isForeground ? 400 : 1600);
             return;
         }
-        _status = state;
-        _checks = 0;
-        _watch!.Interval = TimeSpan.FromMilliseconds(state == 0 ? 400 : 2400);
-        Changed?.Invoke();
+        if (statusChanged)
+        {
+            _watch!.Interval = TimeSpan.FromMilliseconds(state == 0 ? 400 : 2400);
+            Changed?.Invoke();
+        }
     }
 
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
@@ -125,18 +126,18 @@ internal sealed class DesktopGlass
     internal void Stop(bool failed = false)
     {
         _watch?.Stop();
-        if (_window != 0)
+        nint previousWindow = _state.Stop(failed);
+        TryDetachNative(previousWindow);
+    }
+
+    private static void TryDetachNative(nint hwnd)
+    {
+        if (hwnd == 0) return;
+        try { wa_glass_detach(hwnd); }
+        catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
         {
-            try { wa_glass_detach(_window); }
-            catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
-            {
-                System.Diagnostics.Debug.WriteLine(e);
-            }
+            System.Diagnostics.Debug.WriteLine(e);
         }
-        _window = 0;
-        _status = 0;
-        _failed = failed;
-        _lastApplied = null;
     }
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]

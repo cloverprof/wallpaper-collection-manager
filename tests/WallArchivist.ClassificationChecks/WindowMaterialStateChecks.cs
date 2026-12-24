@@ -225,5 +225,113 @@ internal static class WindowMaterialStateChecks
             && maxLook.Refraction >= defaultLook.Refraction && defaultLook.Refraction > zeroBendLook.Refraction
             && maxLook.Saturation >= defaultLook.Saturation && defaultLook.Saturation > zeroBendLook.Saturation,
             "SecondaryGlassLook remains strictly monotonic with MainWindow sliders");
+
+        // 11. DesktopGlassStepDecision regression: starting wall_glass.dll (Status=0) MUST NOT be stopped!
+        var coldStartStep = DesktopGlassStepDecision.Evaluate(
+            WindowFinish.Glass, realtimeGlass: true, hidden: false, secondaryYielded: false, applySucceeded: true, glassStatus: 0);
+        check(coldStartStep is { WantsLive: true, AttachOrApply: true, UseGlassUnderlay: false, StopGlass: false },
+            "Cold-start Glass (Status=0) keeps FrostedBackdrop temporarily without stopping wall_glass.dll");
+
+        var readySessionStep = DesktopGlassStepDecision.Evaluate(
+            WindowFinish.Glass, realtimeGlass: true, hidden: false, secondaryYielded: false, applySucceeded: true, glassStatus: 1);
+        var readyAffinityStep = DesktopGlassStepDecision.Evaluate(
+            WindowFinish.Glass, realtimeGlass: true, hidden: false, secondaryYielded: false, applySucceeded: true, glassStatus: 2);
+        check(readySessionStep is { WantsLive: true, UseGlassUnderlay: true, StopGlass: false }
+            && readyAffinityStep is { WantsLive: true, UseGlassUnderlay: true, StopGlass: false },
+            "Glass swaps to GlassUnderlay and stays alive once wall_glass.dll reports Status 1 or 2");
+
+        var yieldedStep = DesktopGlassStepDecision.Evaluate(
+            WindowFinish.Glass, realtimeGlass: true, hidden: false, secondaryYielded: true, applySucceeded: false, glassStatus: 1);
+        check(yieldedStep is { WantsLive: false, AttachOrApply: false, UseGlassUnderlay: false, StopGlass: true },
+            "Yielding MainWindow to a secondary window switches off GlassUnderlay first and then stops wall_glass.dll");
+
+        var resumedStep = DesktopGlassStepDecision.Evaluate(
+            WindowFinish.Glass, realtimeGlass: true, hidden: false, secondaryYielded: false, applySucceeded: true, glassStatus: 0);
+        check(resumedStep is { WantsLive: true, AttachOrApply: true, UseGlassUnderlay: false, StopGlass: false },
+            "Resuming MainWindow after secondary close keeps wall_glass.dll alive until frame 1 completes");
+
+        var failedApplyStep = DesktopGlassStepDecision.Evaluate(
+            WindowFinish.Glass, realtimeGlass: true, hidden: false, secondaryYielded: false, applySucceeded: false, glassStatus: -1);
+        check(failedApplyStep is { WantsLive: true, UseGlassUnderlay: false, StopGlass: false },
+            "Failed Apply keeps Failed latch intact instead of calling Stop() and triggering retry storms");
+
+        var acrylicStep = DesktopGlassStepDecision.Evaluate(
+            WindowFinish.Acrylic, realtimeGlass: true, hidden: false, secondaryYielded: false, applySucceeded: false, glassStatus: 1);
+        var hiddenStep = DesktopGlassStepDecision.Evaluate(
+            WindowFinish.Glass, realtimeGlass: true, hidden: true, secondaryYielded: false, applySucceeded: false, glassStatus: 1);
+        var disabledStep = DesktopGlassStepDecision.Evaluate(
+            WindowFinish.Glass, realtimeGlass: false, hidden: false, secondaryYielded: false, applySucceeded: false, glassStatus: 1);
+        check(acrylicStep.StopGlass && hiddenStep.StopGlass && disabledStep.StopGlass,
+            "Switching finish, hiding window, or disabling RealtimeGlass cleanly stops wall_glass.dll");
+
+        // 12. DesktopGlassSessionState dedup cache, freeze upgrade, yield/resume, and failure latch.
+        var session = new DesktopGlassSessionState();
+        nint mainHwnd = 0x1001;
+        // Exact user appearance.json profile: frost=31, tint=0, refraction=69, saturation=68, freezeBehind=true, dark mode.
+        var coldKey = DesktopGlassApplyKey.Create(
+            mainHwnd, day: false, frost: 31, tint: 0, bend: 69, saturation: 68,
+            freezeBehind: true, currentStatus: session.Status, preserveProcessFreeze: false);
+        check(coldKey == new DesktopGlassApplyKey(mainHwnd, Dark: 1, Frost: 31, Tint: 0, Bend: 69, Saturation: 68, Freeze: 0)
+            && !session.ShouldSkipApply(coldKey),
+            "Cold start creates exact optical key with Freeze=0 and does not skip initial apply");
+
+        session.RecordApplySuccess(coldKey, out bool isNewMain);
+        check(isNewMain && session.Window == mainHwnd && session.Status == 0 && !session.Attached,
+            "Initial RecordApplySuccess tracks hwnd while awaiting first frame");
+        check(session.ShouldSkipApply(coldKey),
+            "Storm Apply calls with identical starting key hit dedup cache without tearing down session");
+
+        // Background checks never consume the foreground timeout budget.
+        for (int i = 0; i < DesktopGlassSessionState.ForegroundTimeoutChecks + 5; i++)
+        {
+            bool bgHandled = session.RecordCheck(0, isForeground: false, out bool bgChanged, out bool bgFailed, out nint bgDetached);
+            check(!bgHandled && !bgChanged && !bgFailed && bgDetached == 0 && !session.Failed,
+                "Background Status=0 checks never falsely time out wall_glass.dll");
+        }
+
+        // First frame arrives.
+        bool frameHandled = session.RecordCheck(1, isForeground: true, out bool frameChanged, out bool frameFailed, out nint frameDetached);
+        check(frameHandled && frameChanged && !frameFailed && frameDetached == 0 && session.Attached && session.ReportedStatus == 1,
+            "Status=1 transition marks DesktopGlass Attached=true");
+
+        var warmKey = DesktopGlassApplyKey.Create(
+            mainHwnd, day: false, frost: 31, tint: 0, bend: 69, saturation: 68,
+            freezeBehind: true, currentStatus: session.Status, preserveProcessFreeze: false);
+        check(warmKey.Freeze == 1 && !session.ShouldSkipApply(warmKey),
+            "First frame upgrades Freeze from 0 to 1 and bypasses dedup cache once");
+        session.RecordApplySuccess(warmKey, out bool isNewAfterUpgrade);
+        check(!isNewAfterUpgrade && session.Status == 1 && session.Attached && session.ShouldSkipApply(warmKey),
+            "Freeze upgrade preserves Status=1 and caches warm key against ThemeChanged storms");
+
+        // Yielding to a secondary window clears cache so MainWindow re-applies its full optics on resume.
+        nint stoppedHwnd = session.Stop(failed: false);
+        check(stoppedHwnd == mainHwnd && session.Window == 0 && !session.Attached && !session.Failed && session.LastApplied is null,
+            "Stop(failed:false) clears Window, Status, Failed, and LastApplied cache");
+        var resumeKey = DesktopGlassApplyKey.Create(
+            mainHwnd, day: false, frost: 31, tint: 0, bend: 69, saturation: 68,
+            freezeBehind: true, currentStatus: session.Status, preserveProcessFreeze: true);
+        check(resumeKey.Freeze == 1 && !session.ShouldSkipApply(resumeKey),
+            "Resuming from secondary yield re-applies full MainWindow refraction/saturation with Freeze=1");
+
+        // Foreground timeout latches Failed=true and returns hwnd to detach.
+        session.RecordApplySuccess(resumeKey, out bool isNewResume);
+        check(isNewResume && session.Status == 0, "Resume starts fresh await-frame state");
+        bool timedOut = false;
+        nint timedOutHwnd = 0;
+        for (int i = 0; i <= DesktopGlassSessionState.ForegroundTimeoutChecks; i++)
+            session.RecordCheck(0, isForeground: true, out _, out timedOut, out timedOutHwnd);
+        check(timedOut && timedOutHwnd == mainHwnd && session.Failed && session.ReportedStatus == -1 && session.Window == 0 && session.LastApplied is null,
+            "Foreground Status=0 timeout latches Failed=true and reports detached hwnd");
+
+        // Switching off Glass and back clears Failed latch.
+        session.Stop(failed: false);
+        check(!session.Failed && session.ReportedStatus == 0,
+            "Explicit Stop(failed:false) clears Failed latch for subsequent Glass retry");
+
+        // Negative native status latches failure immediately.
+        session.RecordApplySuccess(resumeKey, out _);
+        bool negHandled = session.RecordCheck(-1, isForeground: false, out _, out bool negFailed, out nint negHwnd);
+        check(negHandled && negFailed && negHwnd == mainHwnd && session.Failed && session.ReportedStatus == -1,
+            "Negative wa_glass_status immediately latches Failed=true and detaches hwnd");
     }
 }
