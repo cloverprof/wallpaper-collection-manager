@@ -166,6 +166,7 @@ namespace WallArchivist.Views
             ShutdownRandomDeckWindow();
             ShutdownStatsAndVaultWindow();
             ShutdownWorkshopBrowserWindow();
+            ShutdownSimilarWallpapersWindow();
             ShutdownBilibiliHarvestWindow();
             ShutdownHdExportWindow();
             ActiveFilterChipsPanel?.Children.Clear();

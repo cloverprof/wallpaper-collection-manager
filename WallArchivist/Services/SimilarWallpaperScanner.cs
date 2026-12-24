@@ -6,13 +6,6 @@ using Windows.Storage;
 
 namespace WallArchivist.Services;
 
-internal enum SimilarGroupMatchSummary
-{
-    FullFrame = 0,
-    CroppedOrFramed = 1,
-    Mixed = 2
-}
-
 internal sealed record SimilarWallpaper(WallpaperInfo Wallpaper, long? FolderBytes, int PreviewWidth = 0, int PreviewHeight = 0);
 internal sealed record SimilarWallpaperGroup(SimilarWallpaper[] Members, SimilarGroupMatchSummary MatchSummary);
 internal sealed record SimilarWallpaperScan(int Compared, int Total, SimilarWallpaperGroup[] Groups, int IgnoredPairCount = 0);

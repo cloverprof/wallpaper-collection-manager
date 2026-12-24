@@ -68,7 +68,133 @@ internal static class SimilarWallpaperChecks
         check(SimilarWallpaperMatcher.CreateSignature(blank, SimilarWallpaperMatcher.SampleSize, SimilarWallpaperMatcher.SampleSize, 16.0 / 9.0) is null,
             "Flat low-contrast frame returns null signature");
 
-        Console.WriteLine("Similar wallpaper matcher checks passed (9 suites).");
+        RunCompareModelChecks(check);
+
+        Console.WriteLine("Similar wallpaper matcher & compare model checks passed (15 suites).");
+    }
+
+    private static void RunCompareModelChecks(Action<bool, string> check)
+    {
+        // 10. Distinct sizes, resolution, type, rating, modified date, and category highlight diffs & min/max badges
+        var members = new[]
+        {
+            new SimilarMemberSnapshot(
+                Key: "w:101", WorkshopId: 101, DisplayName: "Scene HD",
+                WallpaperType: "scene", Rating: WallpaperContentRating.Everyone,
+                PreviewWidth: 1920, PreviewHeight: 1080, DiskBytes: 240L * 1024 * 1024,
+                LocalModifiedUnix: 1735000000, CategorySummary: "鸣潮 / 守岸人",
+                References: [], IsFavorite: true, IsApproved: true,
+                ProjectJsonPath: @"C:\ws\101\project.json", PreviewPath: @"C:\ws\101\preview.jpg"),
+            new SimilarMemberSnapshot(
+                Key: "w:102", WorkshopId: 102, DisplayName: "Video Low",
+                WallpaperType: "video", Rating: WallpaperContentRating.Questionable,
+                PreviewWidth: 1280, PreviewHeight: 720, DiskBytes: 40L * 1024 * 1024,
+                LocalModifiedUnix: 1700000000, CategorySummary: "鸣潮",
+                References: ["播放列表：日常"], IsFavorite: false, IsApproved: false,
+                ProjectJsonPath: @"C:\ws\102\project.json", PreviewPath: @"C:\ws\102\preview.jpg"),
+            new SimilarMemberSnapshot(
+                Key: "local:abc", WorkshopId: 0, DisplayName: "Local Copy",
+                WallpaperType: "scene", Rating: WallpaperContentRating.Everyone,
+                PreviewWidth: 1280, PreviewHeight: 720, DiskBytes: 120L * 1024 * 1024,
+                LocalModifiedUnix: 1720000000, CategorySummary: "鸣潮 / 守岸人",
+                References: ["壁纸集：夜景"], IsFavorite: false, IsApproved: false,
+                ProjectJsonPath: @"C:\local\abc\project.json", PreviewPath: @"C:\local\abc\preview.jpg")
+        };
+
+        var comparison = SimilarWallpaperCompareModel.Analyze(members);
+        check(comparison.Diffs.SizeDiff && comparison.Diffs.TypeDiff && comparison.Diffs.RatingDiff
+            && comparison.Diffs.ResolutionDiff && comparison.Diffs.ModifiedDiff && comparison.Diffs.CategoryDiff,
+            "Compare model detects all differing parameters across group members");
+        check(comparison.Members[0].IsLargestSize && !comparison.Members[0].IsSmallestSize
+            && comparison.Members[1].IsSmallestSize && !comparison.Members[1].IsLargestSize
+            && !comparison.Members[2].IsLargestSize && !comparison.Members[2].IsSmallestSize,
+            "Compare model marks largest and smallest disk size accurately");
+        check(comparison.Members[0].IsHighestResolution && !comparison.Members[0].IsLowestResolution
+            && comparison.Members[1].IsLowestResolution && comparison.Members[2].IsLowestResolution
+            && comparison.Members[0].IsNewestModified && comparison.Members[1].IsOldestModified,
+            "Compare model marks resolution and modified timestamp extremes accurately");
+
+        // 11. Equal sizes / single known size must NOT falsely badge both min and max
+        var tiedMembers = new[]
+        {
+            members[0] with { DiskBytes = 50_000, PreviewWidth = 1920, PreviewHeight = 1080, WallpaperType = "scene", Rating = WallpaperContentRating.Everyone, LocalModifiedUnix = 1700000000, CategorySummary = "A" },
+            members[1] with { DiskBytes = 50_000, PreviewWidth = 1920, PreviewHeight = 1080, WallpaperType = "scene", Rating = WallpaperContentRating.Everyone, LocalModifiedUnix = 1700000000, CategorySummary = "A" }
+        };
+        var tied = SimilarWallpaperCompareModel.Analyze(tiedMembers);
+        check(!tied.Diffs.Any && !tied.Members[0].IsLargestSize && !tied.Members[0].IsSmallestSize
+            && !tied.Members[0].IsHighestResolution && !tied.Members[0].IsNewestModified,
+            "Identical group members emit zero diff highlights and zero min/max badges");
+
+        var oneKnown = new[]
+        {
+            members[0] with { DiskBytes = 50_000 },
+            members[1] with { DiskBytes = 0 }
+        };
+        var oneKnownComp = SimilarWallpaperCompareModel.Analyze(oneKnown);
+        check(oneKnownComp.Diffs.SizeDiff && !oneKnownComp.Members[0].IsLargestSize && !oneKnownComp.Members[0].IsSmallestSize,
+            "Single known size flags diff without false min/max badge");
+
+        // 12. Keep-only plan excludes kept item, skips local non-workshop items, collects references & freed bytes
+        var keepPlan = SimilarWallpaperCompareModel.BuildKeepOnlyPlan(members, keepIndex: 0);
+        check(keepPlan.CanExecute
+            && keepPlan.ToUnsubscribe.Length == 1
+            && keepPlan.ToUnsubscribe[0].WorkshopId == 102
+            && keepPlan.SkippedLocalCount == 1
+            && keepPlan.EstimatedBytesFreed == 40L * 1024 * 1024
+            && keepPlan.ReferencedWarnings.SequenceEqual(["播放列表：日常"]),
+            "Keep-only plan targets only other Workshop items and skips local copies");
+
+        // 13. Keep-only plan deduplicates duplicate Workshop IDs and never targets kept item's own Workshop ID
+        var dupIdMembers = new[]
+        {
+            members[0] with { Key = "a", WorkshopId = 900, ProjectJsonPath = @"C:\a\project.json" },
+            members[1] with { Key = "b", WorkshopId = 900, ProjectJsonPath = @"C:\b\project.json" },
+            members[1] with { Key = "c", WorkshopId = 901, DiskBytes = 10_000, ProjectJsonPath = @"C:\c\project.json" },
+            members[1] with { Key = "d", WorkshopId = 901, DiskBytes = 10_000, ProjectJsonPath = @"C:\d\project.json" }
+        };
+        var dupPlan = SimilarWallpaperCompareModel.BuildKeepOnlyPlan(dupIdMembers, keepIndex: 0);
+        check(dupPlan.ToUnsubscribe.Length == 1
+            && dupPlan.ToUnsubscribe[0].WorkshopId == 901
+            && dupPlan.EstimatedBytesFreed == 10_000,
+            "Keep-only plan deduplicates Workshop IDs and never unsubscribes the kept ID");
+
+        var localOnlyMembers = new[]
+        {
+            members[0] with { WorkshopId = 101 },
+            members[2] with { WorkshopId = 0 }
+        };
+        var noUnsubPlan = SimilarWallpaperCompareModel.BuildKeepOnlyPlan(localOnlyMembers, keepIndex: 0);
+        check(!noUnsubPlan.CanExecute && noUnsubPlan.SkippedLocalCount == 1,
+            "Keep-only plan disables execution when all other items are local non-workshop wallpapers");
+
+        // 14. Group pruning removes across all groups, drops groups < 2, and clamps current index
+        var groups = new List<SimilarGroupState<SimilarMemberSnapshot>>
+        {
+            new([members[0], members[1]], SimilarGroupMatchSummary.FullFrame),
+            new([members[0], members[1], members[2]], SimilarGroupMatchSummary.Mixed)
+        };
+        var prune = SimilarWallpaperCompareModel.PruneRemoved(
+            groups,
+            m => m.ProjectJsonPath,
+            m => m.WorkshopId,
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { @"C:\ws\102\project.json" },
+            new HashSet<ulong> { 102 },
+            currentIndex: 1);
+        check(prune.RemovedMembers == 2 && prune.RemovedGroups == 1 && groups.Count == 1 && prune.NextIndex == 0
+            && groups[0].Members.Count == 2,
+            "Pruning removes unsubscribed IDs across all groups, drops singletons, and clamps index");
+
+        // 15. Formatters and responsive columns
+        check(SimilarWallpaperCompareModel.FormatResolutionAndAspect(1920, 1080) == "1920×1080 (16:9)"
+            && SimilarWallpaperCompareModel.FormatResolutionAndAspect(2560, 1080) == "2560×1080 (21:9)"
+            && SimilarWallpaperCompareModel.FormatResolutionAndAspect(0, 1080) == ""
+            && SimilarWallpaperCompareModel.FormatRatingShort(WallpaperContentRating.Everyone) == "G"
+            && SimilarWallpaperCompareModel.BuildCategorySummary(["鸣潮", "All", "守岸人"], ["夜景", "鸣潮"], "Favorites") == "鸣潮 / 守岸人 / 夜景"
+            && SimilarWallpaperCompareModel.ComputeColumnCount(2, 1100) == 2
+            && SimilarWallpaperCompareModel.ComputeColumnCount(3, 1150) == 3
+            && SimilarWallpaperCompareModel.ComputeColumnCount(3, 900) == 2
+            && SimilarWallpaperCompareModel.ComputeColumnCount(3, 600) == 1,
+            "Formatters, category summary, and adaptive column counts behave accurately");
     }
 
     public static void EvalOfflineDataset(string jsonPath)
