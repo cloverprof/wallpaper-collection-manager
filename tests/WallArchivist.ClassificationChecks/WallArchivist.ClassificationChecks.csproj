@@ -93,7 +93,11 @@
     <Compile Include="..\..\WallArchivist\Services\BilibiliCandidateRanker.cs" Link="BilibiliCandidateRanker.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliHarvestMatcher.cs" Link="BilibiliHarvestMatcher.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliHarvestCheckpointStore.cs" Link="BilibiliHarvestCheckpointStore.cs" />
-    <Compile Include="..\..\WallArchivist\Services\BilibiliHarvestCoordinator.cs" Link="BilibiliHarvestCoordinator.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BilibiliHarvestModels.cs" Link="BilibiliHarvestModels.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BilibiliHarvestSpaceStats.cs" Link="BilibiliHarvestSpaceStats.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BilibiliCompilationAlternatives.cs" Link="BilibiliCompilationAlternatives.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BilibiliHarvestWorkbenchModels.cs" Link="BilibiliHarvestWorkbenchModels.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BilibiliHarvestCoordinator*.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliCompareViewModel.cs" Link="BilibiliCompareViewModel.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliAiBridge.cs" Link="BilibiliAiBridge.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopSearchModels.cs" Link="WorkshopSearchModels.cs" />
