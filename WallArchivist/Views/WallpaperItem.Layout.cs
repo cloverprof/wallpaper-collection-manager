@@ -89,23 +89,27 @@ public sealed partial class WallpaperItem
 
     private static Color ToWinUiColor(ArgbColor c) => Color.FromArgb(c.A, c.R, c.G, c.B);
 
+    private enum GlyphShadowMode : byte
+    {
+        SingleOverlay = 0,   // 1-layer subtle shadow for frosted Overlay / Minimal
+        DualMicroOffset = 1, // 2-layer diagonal micro-offset fallback for CleanOverlay LowMemory
+        QuadDilatedDrop = 2  // 4-way cardinal 1px dilation approximation + 1 soft drop for CleanOverlay
+    }
+
     /// <summary>
     /// Reusable per-card GPU Composition DropShadow + TextBlock.GetAlphaMask() slot attached strictly
-    /// behind a single TextBlock. Supports TaskbarTextOutline-aligned 2-layer tight halo + +1px drop
-    /// and a 1-layer LowMemory / Overlay fallback, reused in place across ItemsRepeater recycles and
-    /// released immediately on Unloaded or when switching away from shadow layouts.
+    /// behind a single TextBlock. Shares ONE alpha mask across all shadow layers (zero extra CPU bitmaps)
+    /// and is reused in place across ItemsRepeater recycles and released immediately on Unloaded or Footer.
     /// </summary>
     private sealed class GlyphShadowSlot : IDisposable
     {
         private readonly FrameworkElement _host;
         private readonly TextBlock _target;
+        private readonly List<(SpriteVisual Visual, DropShadow Shadow)> _layers = new(5);
         private ContainerVisual? _root;
-        private SpriteVisual? _tightVisual;
-        private DropShadow? _tightShadow;
-        private SpriteVisual? _dropVisual;
-        private DropShadow? _dropShadow;
         private CompositionBrush? _mask;
         private bool _attached;
+        private GlyphShadowMode _mode;
         private long _visibilityToken;
         private long _textToken;
         private long _fontSizeToken;
@@ -117,7 +121,7 @@ public sealed partial class WallpaperItem
             _target = target;
         }
 
-        internal void Apply(Color color, float tightOpacity, float dropOpacity, bool dualLayer)
+        internal void Apply(Color color, float tightOpacity, float dropOpacity, GlyphShadowMode mode)
         {
             if (_host.XamlRoot is null) return;
             try
@@ -126,11 +130,6 @@ public sealed partial class WallpaperItem
                 {
                     var compositor = ElementCompositionPreview.GetElementVisual(_host).Compositor;
                     _root = compositor.CreateContainerVisual();
-                    _tightShadow = compositor.CreateDropShadow();
-                    _tightVisual = compositor.CreateSpriteVisual();
-                    _tightVisual.Shadow = _tightShadow;
-                    _root.Children.InsertAtTop(_tightVisual);
-
                     ElementCompositionPreview.SetElementChildVisual(_host, _root);
                     _host.Visibility = Visibility.Visible;
 
@@ -142,40 +141,57 @@ public sealed partial class WallpaperItem
                     _attached = true;
                 }
 
-                if (_root is null || _tightShadow is null || _tightVisual is null) return;
+                if (_root is null) return;
 
-                if (dualLayer && _dropShadow is null)
+                int desiredLayers = mode switch
                 {
-                    var compositor = _root.Compositor;
-                    _dropShadow = compositor.CreateDropShadow();
-                    _dropVisual = compositor.CreateSpriteVisual();
-                    _dropVisual.Shadow = _dropShadow;
-                    if (_mask is not null) _dropShadow.Mask = _mask;
-                    _root.Children.InsertAtBottom(_dropVisual);
-                }
-                else if (!dualLayer && _dropShadow is not null)
-                {
-                    ReleaseDropLayer();
-                }
+                    GlyphShadowMode.QuadDilatedDrop => 5,
+                    GlyphShadowMode.DualMicroOffset => 2,
+                    _ => 1
+                };
+                EnsureLayerCount(desiredLayers);
+                _mode = mode;
 
-                _tightShadow.Color = color;
-                _tightShadow.Opacity = tightOpacity;
-                if (dualLayer)
+                if (mode == GlyphShadowMode.QuadDilatedDrop)
                 {
-                    _tightShadow.BlurRadius = CardLayoutSpec.GlyphShadowTightBlurRadius;
-                    _tightShadow.Offset = Vector3.Zero;
-                    if (_dropShadow is not null)
+                    // Bottom-most layer (index 0) is the soft gravity drop; top 4 layers (1..4) form the 1px dilation ring.
+                    var dropShadow = _layers[0].Shadow;
+                    dropShadow.Color = color;
+                    dropShadow.BlurRadius = CardLayoutSpec.GlyphShadowDropBlurRadius;
+                    dropShadow.Offset = new Vector3(0f, CardLayoutSpec.GlyphShadowDropOffsetY, 0f);
+                    dropShadow.Opacity = Math.Clamp(dropOpacity * CardLayoutSpec.GlyphShadowDropLayerScale, 0f, 1f);
+
+                    float layerAlpha = Math.Clamp(tightOpacity * CardLayoutSpec.GlyphShadowTightLayerScale, 0f, 1f);
+                    var offsets = CardLayoutSpec.GlyphShadowTightOffsets;
+                    for (int i = 0; i < 4; i++)
                     {
-                        _dropShadow.Color = color;
-                        _dropShadow.BlurRadius = CardLayoutSpec.GlyphShadowDropBlurRadius;
-                        _dropShadow.Offset = new Vector3(0f, CardLayoutSpec.GlyphShadowDropOffsetY, 0f);
-                        _dropShadow.Opacity = dropOpacity;
+                        var sh = _layers[i + 1].Shadow;
+                        sh.Color = color;
+                        sh.BlurRadius = CardLayoutSpec.GlyphShadowTightBlurRadius;
+                        sh.Offset = new Vector3(offsets[i].X, offsets[i].Y, 0f);
+                        sh.Opacity = layerAlpha;
+                    }
+                }
+                else if (mode == GlyphShadowMode.DualMicroOffset)
+                {
+                    float layerAlpha = Math.Clamp(tightOpacity * CardLayoutSpec.GlyphShadowLowMemLayerScale, 0f, 1f);
+                    var offsets = CardLayoutSpec.GlyphShadowLowMemOffsets;
+                    for (int i = 0; i < 2; i++)
+                    {
+                        var sh = _layers[i].Shadow;
+                        sh.Color = color;
+                        sh.BlurRadius = CardLayoutSpec.GlyphShadowLowMemBlurRadius;
+                        sh.Offset = new Vector3(offsets[i].X, offsets[i].Y, 0f);
+                        sh.Opacity = layerAlpha;
                     }
                 }
                 else
                 {
-                    _tightShadow.BlurRadius = CardLayoutSpec.GlyphShadowLowMemBlurRadius;
-                    _tightShadow.Offset = new Vector3(0f, CardLayoutSpec.GlyphShadowLowMemOffsetY, 0f);
+                    var sh = _layers[0].Shadow;
+                    sh.Color = color;
+                    sh.BlurRadius = CardLayoutSpec.GlyphShadowOverlayBlurRadius;
+                    sh.Offset = new Vector3(0f, CardLayoutSpec.GlyphShadowOverlayOffsetY, 0f);
+                    sh.Opacity = Math.Clamp(tightOpacity, 0f, 1f);
                 }
 
                 Sync(refreshMask: _mask is null);
@@ -186,6 +202,38 @@ public sealed partial class WallpaperItem
             }
         }
 
+        private void EnsureLayerCount(int desired)
+        {
+            if (_root is null) return;
+            var compositor = _root.Compositor;
+            while (_layers.Count < desired)
+            {
+                var shadow = compositor.CreateDropShadow();
+                if (_mask is not null) shadow.Mask = _mask;
+                var visual = compositor.CreateSpriteVisual();
+                visual.Shadow = shadow;
+                _root.Children.InsertAtTop(visual);
+                _layers.Add((visual, shadow));
+            }
+            while (_layers.Count > desired)
+            {
+                int last = _layers.Count - 1;
+                var (visual, shadow) = _layers[last];
+                _layers.RemoveAt(last);
+                shadow.Mask = null;
+                visual.Shadow = null;
+                _root.Children.Remove(visual);
+                visual.Dispose();
+                shadow.Dispose();
+            }
+        }
+
+        private void ApplyMaskToLayers(CompositionBrush? mask)
+        {
+            for (int i = 0; i < _layers.Count; i++)
+                _layers[i].Shadow.Mask = mask;
+        }
+
         private void Target_SizeChanged(object sender, SizeChangedEventArgs e) => Sync(refreshMask: true);
 
         private void Target_LayoutChanged(DependencyObject sender, DependencyProperty dp) => Sync(refreshMask: false);
@@ -194,9 +242,11 @@ public sealed partial class WallpaperItem
 
         private void Sync(bool refreshMask)
         {
-            if (!_attached || _root is null || _tightVisual is null || _tightShadow is null) return;
+            if (!_attached || _root is null || _layers.Count == 0) return;
 
-            if (!_target.IsLoaded
+            // Do not gate on _target.IsLoaded: WinUI 3 can leave TextBlock.IsLoaded stale/false while visibly rendered
+            // after layout/mode switches. Check live XamlRoot, Visibility, ActualWidth/Height, and non-empty Text instead.
+            if (_host.XamlRoot is null
                 || _target.XamlRoot is null
                 || _target.Visibility != Visibility.Visible
                 || _target.ActualWidth <= 0.5
@@ -211,16 +261,19 @@ public sealed partial class WallpaperItem
             {
                 var size = new Vector2((float)_target.ActualWidth, (float)_target.ActualHeight);
                 _root.Size = size;
-                _tightVisual.Size = size;
-                if (_dropVisual is not null) _dropVisual.Size = size;
+                for (int i = 0; i < _layers.Count; i++)
+                    _layers[i].Visual.Size = size;
 
                 if (refreshMask || _mask is null)
                 {
+                    // TextBlock owns and caches the CompositionBrush returned by GetAlphaMask(); never call Dispose() on it
+                    // or future GetAlphaMask() calls return the permanently closed brush (ObjectDisposedException -> invisible shadow).
                     var nextMask = _target.GetAlphaMask();
-                    _tightShadow.Mask = nextMask;
-                    if (_dropShadow is not null) _dropShadow.Mask = nextMask;
-                    _mask?.Dispose();
-                    _mask = nextMask;
+                    if (!ReferenceEquals(_mask, nextMask))
+                    {
+                        ApplyMaskToLayers(nextMask);
+                        _mask = nextMask;
+                    }
                 }
 
                 _root.IsVisible = true;
@@ -229,20 +282,6 @@ public sealed partial class WallpaperItem
             {
                 _root.IsVisible = false;
             }
-        }
-
-        private void ReleaseDropLayer()
-        {
-            if (_dropShadow is not null) _dropShadow.Mask = null;
-            if (_dropVisual is not null)
-            {
-                _dropVisual.Shadow = null;
-                _root?.Children.Remove(_dropVisual);
-                _dropVisual.Dispose();
-                _dropVisual = null;
-            }
-            _dropShadow?.Dispose();
-            _dropShadow = null;
         }
 
         public void Dispose()
@@ -257,20 +296,19 @@ public sealed partial class WallpaperItem
                 _attached = false;
             }
 
-            if (_tightShadow is not null) _tightShadow.Mask = null;
-            ReleaseDropLayer();
-            _mask?.Dispose();
+            // Detach and drop our managed reference only; do NOT Dispose() _mask because TextBlock owns its cached alpha mask.
+            ApplyMaskToLayers(null);
             _mask = null;
 
-            if (_tightVisual is not null)
+            for (int i = _layers.Count - 1; i >= 0; i--)
             {
-                _tightVisual.Shadow = null;
-                _root?.Children.Remove(_tightVisual);
-                _tightVisual.Dispose();
-                _tightVisual = null;
+                var (visual, shadow) = _layers[i];
+                visual.Shadow = null;
+                _root?.Children.Remove(visual);
+                visual.Dispose();
+                shadow.Dispose();
             }
-            _tightShadow?.Dispose();
-            _tightShadow = null;
+            _layers.Clear();
 
             try { ElementCompositionPreview.SetElementChildVisual(_host, null); }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
@@ -288,7 +326,7 @@ public sealed partial class WallpaperItem
         Color color,
         float tightOpacity,
         float dropOpacity,
-        bool dualLayer)
+        GlyphShadowMode mode)
     {
         if (!CanMutateVisuals || tightOpacity <= 0.001f || target.Visibility != Visibility.Visible)
         {
@@ -297,7 +335,7 @@ public sealed partial class WallpaperItem
             return;
         }
         slot ??= new GlyphShadowSlot(host, target);
-        slot.Apply(color, tightOpacity, dropOpacity, dualLayer);
+        slot.Apply(color, tightOpacity, dropOpacity, mode);
     }
 
     internal void ClearGlyphShadows()
@@ -508,9 +546,9 @@ public sealed partial class WallpaperItem
 
         Color shadowColor = isLightTheme ? GlyphShadowWhiteColor : GlyphShadowBlackColor;
         float shadowOpacity = CardLayoutSpec.ResolveOverlayGlyphShadowOpacity(_coverBottomLuma, isLightTheme);
-        ApplyGlyphShadowSlot(ref _titleShadow, TitleShadowHost, TitleText, shadowColor, shadowOpacity, 0f, dualLayer: false);
-        ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, shadowColor, shadowOpacity, 0f, dualLayer: false);
-        ApplyGlyphShadowSlot(ref _metaRightShadow, MetaRightShadowHost, MetaRightText, shadowColor, shadowOpacity, 0f, dualLayer: false);
+        ApplyGlyphShadowSlot(ref _titleShadow, TitleShadowHost, TitleText, shadowColor, shadowOpacity, 0f, GlyphShadowMode.SingleOverlay);
+        ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, shadowColor, shadowOpacity, 0f, GlyphShadowMode.SingleOverlay);
+        ApplyGlyphShadowSlot(ref _metaRightShadow, MetaRightShadowHost, MetaRightText, shadowColor, shadowOpacity, 0f, GlyphShadowMode.SingleOverlay);
     }
 
     private void ApplyCleanOverlayBrushes(AppearanceSettings prefs)
@@ -524,10 +562,10 @@ public sealed partial class WallpaperItem
         MetaRightText.Foreground = CleanMetaBrush;
 
         float tight = CardLayoutSpec.ResolveGlyphShadowOpacity(_coverBottomLuma);
-        bool dualLayer = !prefs.LowMemory;
-        float drop = dualLayer ? CardLayoutSpec.ResolveGlyphShadowDropOpacity(tight) : 0f;
-        ApplyGlyphShadowSlot(ref _titleShadow, TitleShadowHost, TitleText, GlyphShadowBlackColor, tight, drop, dualLayer);
-        ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, GlyphShadowBlackColor, tight, drop, dualLayer);
+        var mode = prefs.LowMemory ? GlyphShadowMode.DualMicroOffset : GlyphShadowMode.QuadDilatedDrop;
+        float drop = mode == GlyphShadowMode.QuadDilatedDrop ? CardLayoutSpec.ResolveGlyphShadowDropOpacity(tight) : 0f;
+        ApplyGlyphShadowSlot(ref _titleShadow, TitleShadowHost, TitleText, GlyphShadowBlackColor, tight, drop, mode);
+        ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, GlyphShadowBlackColor, tight, drop, mode);
         _metaRightShadow?.Dispose();
         _metaRightShadow = null;
     }

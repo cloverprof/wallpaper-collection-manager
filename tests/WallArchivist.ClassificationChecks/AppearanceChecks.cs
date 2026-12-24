@@ -576,20 +576,36 @@ internal static class AppearanceChecks
             check(!itemXaml.Contains("R18Badge", StringComparison.Ordinal)
                   && !itemXaml.Contains("FolderIcon", StringComparison.Ordinal)
                   && itemXaml.Contains("BandImage", StringComparison.Ordinal)
-                  && itemXaml.Contains("TitleShadowHost", StringComparison.Ordinal)
-                  && itemXaml.Contains("MetaLeftShadowHost", StringComparison.Ordinal)
-                  && itemXaml.Contains("MetaRightShadowHost", StringComparison.Ordinal)
+                  && itemXaml.Contains("TitleShadowHost\" HorizontalAlignment=\"Stretch\" VerticalAlignment=\"Stretch\"", StringComparison.Ordinal)
+                  && itemXaml.Contains("MetaLeftShadowHost\" HorizontalAlignment=\"Stretch\" VerticalAlignment=\"Stretch\"", StringComparison.Ordinal)
+                  && itemXaml.Contains("MetaRightShadowHost\" HorizontalAlignment=\"Stretch\" VerticalAlignment=\"Stretch\"", StringComparison.Ordinal)
+                  && !itemXaml.Contains("NumeralAlignment=\"Tabular\"", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("s_cleanOverlayScrimBrush", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("BuildCleanOverlayScrimBgra", StringComparison.Ordinal)
                   && itemLayoutCode.Contains("DropShadow", StringComparison.Ordinal)
                   && itemLayoutCode.Contains("GetAlphaMask", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("QuadDilatedDrop", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("DualMicroOffset", StringComparison.Ordinal)
+                  && !itemLayoutCode.Contains("_mask?.Dispose", StringComparison.Ordinal)
+                  && !itemLayoutCode.Contains("_target.IsLoaded", StringComparison.Ordinal)
                   && itemLayoutCode.Contains("ClearGlyphShadows", StringComparison.Ordinal)
                   && itemLayoutCode.Contains("ThemeService.Active.Mode == ElementTheme.Light", StringComparison.Ordinal)
                   && itemCode.Contains("ClearGlyphShadows", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("TextSecondaryBrush", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("070B12", StringComparison.OrdinalIgnoreCase)
                   && !itemLayoutCode.Contains("7, 11, 18", StringComparison.Ordinal),
-                "Card XAML/layout uses reusable DropShadow+GetAlphaMask with Unloaded cleanup and zero 64x32 scrim, R18Badge, FolderIcon, TextSecondaryBrush, or #070B12");
+                "Card XAML/layout uses 4-way dilated DropShadow+GetAlphaMask without disposing borrowed masks, avoids stale IsLoaded/Tabular traps, and removes legacy scrim/R18Badge/FolderIcon/#070B12");
+
+            string textShadowCode = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "TextShadowHelper.cs"));
+            float tightBlur = CardLayoutSpec.GlyphShadowTightBlurRadius;
+            float dropBlur = CardLayoutSpec.GlyphShadowDropBlurRadius;
+            check(!textShadowCode.Contains("entry.Mask?.Dispose", StringComparison.Ordinal)
+                  && textShadowCode.Contains("!ReferenceEquals(entry.Mask, nextMask)", StringComparison.Ordinal)
+                  && CardLayoutSpec.GlyphShadowTightOffsets.Length == 4
+                  && CardLayoutSpec.GlyphShadowLowMemOffsets.Length == 2
+                  && tightBlur >= 1.5f && tightBlur <= 2.5f
+                  && dropBlur >= 4.0f && dropBlur <= 6.5f,
+                "TextShadowHelper never disposes borrowed GetAlphaMask() brushes and CleanOverlay uses 4-way tight dilation + soft drop (2-layer LowMemory fallback)");
         }
 
         check(!string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("scene"))

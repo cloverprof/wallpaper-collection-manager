@@ -95,23 +95,43 @@ internal static class CardLayoutSpec
     internal static readonly ArgbColor CleanOverlayTitle = new(0xFF, 0xFF, 0xFF, 0xFF);
     internal static readonly ArgbColor CleanOverlayMeta = new(0xE6, 0xFF, 0xFF, 0xFF);
 
-    // Exact TaskbarTextOutline-aligned glyph shadow parameters (settings.ini: shadowStrength=78, blurPasses=1;
+    // TaskbarTextOutline-aligned GPU glyph shadow parameters (settings.ini: shadowStrength=78, blurPasses=1;
     // taskbar_shadow_worker.cpp: black rgb(0,0,0), 1px soft-octagon dilation + [1,2,1] blur + (bUp * 220 >> 8) at +1px).
+    // A single BlurRadius=2.6 DropShadow at Offset=0 hides 90%+ behind opaque white strokes; 4 cardinal micro-offsets
+    // reuse ONE GetAlphaMask() to approximate 1px morphological dilation + 1 soft drop shadow with zero CPU bitmaps.
     internal const float GlyphShadowMaxOpacity = 0.78f;
     internal const float GlyphShadowMinOpacity = 0.24f;
     internal const float GlyphShadowDefaultOpacity = 0.68f;
     internal const float GlyphShadowBusyFloor = 0.72f;
     internal const float GlyphShadowDropRatio = 220f / 256f;
-    internal const float GlyphShadowTightBlurRadius = 2.6f;
-    internal const float GlyphShadowDropBlurRadius = 3.2f;
-    internal const float GlyphShadowDropOffsetY = 1.0f;
-    internal const float GlyphShadowLowMemBlurRadius = 2.5f;
-    internal const float GlyphShadowLowMemOffsetY = 0.8f;
+    internal const float GlyphShadowTightBlurRadius = 1.9f;
+    internal const float GlyphShadowTightLayerScale = 0.38f;
+    internal const float GlyphShadowDropBlurRadius = 4.6f;
+    internal const float GlyphShadowDropOffsetY = 1.4f;
+    internal const float GlyphShadowDropLayerScale = 0.38f;
+    internal const float GlyphShadowLowMemBlurRadius = 1.9f;
+    internal const float GlyphShadowLowMemLayerScale = 0.56f;
+    internal const float GlyphShadowOverlayBlurRadius = 2.6f;
+    internal const float GlyphShadowOverlayOffsetY = 0.9f;
+
+    internal static readonly (float X, float Y)[] GlyphShadowTightOffsets =
+    [
+        (-0.85f, 0.0f),
+        (0.85f, 0.0f),
+        (0.0f, -0.75f),
+        (0.0f, 1.0f)
+    ];
+
+    internal static readonly (float X, float Y)[] GlyphShadowLowMemOffsets =
+    [
+        (-0.7f, -0.4f),
+        (0.7f, 0.9f)
+    ];
 
     // Subtle single-layer glyph shadow behind Overlay frosted text so tint stays ultra-sheer across all covers.
-    internal const float OverlayDarkShadowMinOpacity = 0.20f;
-    internal const float OverlayDarkShadowMaxOpacity = 0.52f;
-    internal const float OverlayDarkShadowBusyFloor = 0.48f;
+    internal const float OverlayDarkShadowMinOpacity = 0.22f;
+    internal const float OverlayDarkShadowMaxOpacity = 0.64f;
+    internal const float OverlayDarkShadowBusyFloor = 0.58f;
     internal const float OverlayLightShadowMinOpacity = 0.14f;
     internal const float OverlayLightShadowMaxOpacity = 0.48f;
     internal const float OverlayLightShadowBusyFloor = 0.44f;
