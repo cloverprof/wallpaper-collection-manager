@@ -760,27 +760,31 @@ internal static class BilibiliHarvestV2Checks
         }
 
         // 4. Visual-rerank Top-6 candidate cap + 320x180 CDN resize + Quark-farm visual skip + CloudBait bypass preservation + Post-scan vote hydration
-        byte[] MakeSolidBgra(byte r, byte g, byte b)
+        byte[] MakePatternBgra(byte r, byte g, byte b, int pattern)
         {
-            const int w = 32, h = 32;
+            const int w = 96, h = 96;
             var px = new byte[w * h * 4];
             for (int y = 0; y < h; y++)
             {
+                float ny = y / (float)h;
                 for (int x = 0; x < w; x++)
                 {
+                    float nx = x / (float)w;
+                    float wave = pattern == 0
+                        ? MathF.Sin(nx * 24f + ny * 8f) * 55f + MathF.Cos(ny * 18f) * 40f
+                        : (((x / 12) + (y / 10)) & 1) == 0 ? 70f : -70f;
                     int o = (y * w + x) * 4;
-                    byte shade = (byte)((x * 6 + y * 2) & 0x7F);
-                    px[o] = (byte)Math.Clamp(b + shade / 4, 0, 255);
-                    px[o + 1] = (byte)Math.Clamp(g + shade / 3, 0, 255);
-                    px[o + 2] = (byte)Math.Clamp(r + shade / 2, 0, 255);
+                    px[o] = (byte)Math.Clamp((int)MathF.Round(b + wave * 0.6f), 0, 255);
+                    px[o + 1] = (byte)Math.Clamp((int)MathF.Round(g + wave * 0.8f), 0, 255);
+                    px[o + 2] = (byte)Math.Clamp((int)MathF.Round(r + wave), 0, 255);
                     px[o + 3] = 255;
                 }
             }
             return px;
         }
 
-        byte[] matchingArt = MakeSolidBgra(210, 90, 140);
-        byte[] unrelatedArt = MakeSolidBgra(20, 180, 40);
+        byte[] matchingArt = MakePatternBgra(210, 90, 140, pattern: 0);
+        byte[] unrelatedArt = MakePatternBgra(20, 180, 40, pattern: 1);
 
         // 4a. Video with 12 Steam candidates -> caps visual preview downloads at Top 6 (and requests 320x180 resized CDN URL while keeping PreviewUrl untouched!)
         var manyCandVideo = MakeVideo(701, "BV1r5cap00001", "【4K动态壁纸】星穹月影", desc: "Wallpaper Engine") with
@@ -867,11 +871,11 @@ internal static class BilibiliHarvestV2Checks
             searchMap,
             downloadedPreviewUrls,
             url => url.Contains("/HASH10/", StringComparison.OrdinalIgnoreCase) || url.Contains("/PROT/", StringComparison.OrdinalIgnoreCase)
-                ? new DecodedImageBuffer(matchingArt, 32, 32)
-                : new DecodedImageBuffer(unrelatedArt, 32, 32),
+                ? new DecodedImageBuffer(matchingArt, 96, 96)
+                : new DecodedImageBuffer(unrelatedArt, 96, 96),
             raw => Encoding.UTF8.GetString(raw) == "match"
-                ? new DecodedImageBuffer(matchingArt, 32, 32)
-                : new DecodedImageBuffer(unrelatedArt, 32, 32));
+                ? new DecodedImageBuffer(matchingArt, 96, 96)
+                : new DecodedImageBuffer(unrelatedArt, 96, 96));
 
         int voteBatchCalls = 0;
         ulong[] hydratedVoteIdsRequested = [];

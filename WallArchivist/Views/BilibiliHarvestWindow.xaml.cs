@@ -2147,7 +2147,10 @@ public sealed partial class BilibiliHarvestWindow : Window
         {
             RestoreStatusText.Text = UiText.Format($"未完成 {completed}/{total}");
             RestoreStatusText.Foreground = _dotPendingBrush;
-            ToolTipService.SetToolTip(RestoreStatusButton, UiText.Format($"已恢复上次未完成的扫描进度（已完成 {completed}/{total} 条，剩余 {remaining} 条）"));
+            string incompleteTip = UiText.Format($"已恢复上次未完成的扫描进度（已完成 {completed}/{total} 条，剩余 {remaining} 条）");
+            if (BilibiliHarvestCheckpointStore.NeedsCoverRescore(cp))
+                incompleteTip = $"{incompleteTip}\n{UiText.Get("旧版封面算法可重算")}";
+            ToolTipService.SetToolTip(RestoreStatusButton, incompleteTip);
         }
         else
         {
@@ -2155,7 +2158,10 @@ public sealed partial class BilibiliHarvestWindow : Window
             RestoreStatusText.Text = UiText.Format($"已恢复 {hhmm}");
             RestoreStatusText.Foreground = _textSecondaryBrush;
             string fullTime = cp.UpdatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture);
-            ToolTipService.SetToolTip(RestoreStatusButton, UiText.Format($"已恢复上次扫描结果（{fullTime} · 共 {total} 条）"));
+            string restoredTip = UiText.Format($"已恢复上次扫描结果（{fullTime} · 共 {total} 条）");
+            if (BilibiliHarvestCheckpointStore.NeedsCoverRescore(cp))
+                restoredTip = $"{restoredTip}\n{UiText.Get("旧版封面算法可重算")}";
+            ToolTipService.SetToolTip(RestoreStatusButton, restoredTip);
         }
 
         var legacyHint = BilibiliHarvestCheckpointStore.DetectLegacyThreeCandidateState(cp);
@@ -2201,6 +2207,19 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         if (_coordinator.Items.Count > 0)
         {
+            bool needsRescore = BilibiliHarvestCheckpointStore.NeedsCoverRescore(cp);
+            var rescore = new MenuFlyoutItem
+            {
+                Text = needsRescore
+                    ? UiText.Get("重新计算封面（旧版算法可重算）")
+                    : UiText.Get("重新计算封面"),
+                Icon = new FontIcon { Glyph = "\uE91B" },
+                IsEnabled = !busy
+            };
+            ToolTipService.SetToolTip(rescore, UiText.Get("使用新版封面匹配算法重算相似度（复用缓存封面，不重拉 B 站）"));
+            rescore.Click += (_, _) => _ = RunRescoreCoversAsync();
+            RestoreStatusFlyout.Items.Add(rescore);
+
             var supplement = new MenuFlyoutItem
             {
                 Text = UiText.Get("补充工坊候选（3→10）"),
@@ -2306,6 +2325,94 @@ public sealed partial class BilibiliHarvestWindow : Window
         {
             if (!_isClosed && epoch == _scanEpoch)
                 _options.ShowToast(UiText.Get("补充候选失败"), ex.Message);
+        }
+        finally
+        {
+            if (epoch == _scanEpoch)
+                EndScanUi();
+        }
+    }
+
+    private async Task RunRescoreCoversAsync()
+    {
+        if (_isClosed || _isScanning || _isExecuting || _coordinator.Items.Count == 0)
+            return;
+
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        bool wasComplete = _scanCompletedCleanly;
+        var prevCheckpoint = _activeRestoredCheckpoint;
+        int epoch = BeginScanUi(preserveExisting: true);
+        var scanToken = _scanCts!.Token;
+        var progress = new Progress<string>(msg =>
+        {
+            if (!_isClosed && epoch == _scanEpoch)
+            {
+                _latestProgressMessage = msg;
+                ProgressStatusText.Text = msg;
+            }
+        });
+
+        try
+        {
+            var (rescoredItems, updatedRankings) = await _coordinator.RescoreCoversAsync(
+                progress,
+                onItemUpdated: item =>
+                {
+                    if (_isClosed || epoch != _scanEpoch) return;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_isClosed || epoch != _scanEpoch) return;
+                        foreach (var ctrl in _realizedControllers)
+                        {
+                            if (!ReferenceEquals(ctrl.BoundItem, item)) continue;
+                            BindComparison(ctrl, item, CandidateBindMode.CacheOnly);
+                            UpdateSelection(ctrl, item);
+                        }
+                    });
+                },
+                scanToken);
+
+            if (_isClosed || epoch != _scanEpoch) return;
+            _scanCompletedCleanly = wasComplete;
+            foreach (var item in _coordinator.Items)
+            {
+                if (item.SelectionIntent == CandidateSelectionIntent.Auto)
+                    ApplyRowPolicy(item);
+            }
+            var summary = _coordinator.BuildSummary(isDryRunOverride: true);
+            _lastSummary = summary;
+            _activeRestoredCheckpoint = PersistCheckpointSync(isComplete: _scanCompletedCleanly);
+            if (_activeRestoredCheckpoint is not null)
+                ShowRestoreBanner(_activeRestoredCheckpoint);
+            UpdateTabCounts(summary);
+            RenderActiveTab(rebindRealized: true);
+            UpdateFooterSummary(summary);
+            TriggerImmediateViewportFetch();
+            UiSoundService.Shared.Play(UiSoundCue.Confirm);
+            ProgressStatusText.Text = rescoredItems > 0
+                ? UiText.Format($"已重算 {rescoredItems} 条封面，更新排序 {updatedRankings} 条")
+                : UiText.Get("未找到可用于重算的封面");
+            _options.ShowToast(UiText.Get("封面重算完成"), ProgressStatusText.Text);
+        }
+        catch (OperationCanceledException) when (scanToken.IsCancellationRequested || _isClosed)
+        {
+            if (!_isClosed && epoch == _scanEpoch)
+            {
+                _scanCompletedCleanly = wasComplete;
+                if (prevCheckpoint is not null)
+                    ShowRestoreBanner(prevCheckpoint);
+                ProgressStatusText.Text = UiText.Get("已取消封面重算");
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed && epoch == _scanEpoch)
+            {
+                _scanCompletedCleanly = wasComplete;
+                if (prevCheckpoint is not null)
+                    ShowRestoreBanner(prevCheckpoint);
+                _options.ShowToast(UiText.Get("封面重算失败"), ex.Message);
+            }
         }
         finally
         {
@@ -2654,7 +2761,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             PreferencesSnapshot: _coordinator.ActivePreferences,
             CandidatePoolLimitAtScan: BilibiliHarvestCoordinator.MaxRetainedCandidatesPerVideo,
             CandidateDiscoveryVersion: BilibiliHarvestCheckpointStore.CurrentDiscoveryVersion,
-            VisualScorerVersion: BilibiliHarvestCheckpointStore.CurrentVisualScorerVersion,
+            VisualScorerVersion: _coordinator.VisualScorerVersion,
             LegacyMigrationSource: _activeRestoredCheckpoint?.LegacyMigrationSource,
             LastSuccessfulScanUtc: effectiveComplete ? DateTimeOffset.UtcNow : _activeRestoredCheckpoint?.LastSuccessfulScanUtc);
     }

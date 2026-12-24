@@ -419,7 +419,6 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
     private const int MaxImageCacheBytes = BilibiliImageByteLruCache.DefaultMaxBytes;
     private const int MaxImageCacheEntries = BilibiliImageByteLruCache.DefaultMaxEntries;
     private const int MaxCachedSearchEntries = 512;
-    private const int MaxCachedProfileEntries = 512;
     private const int MaxShortTagProbesPerScan = 25;
     internal const int MaxRetainedCandidatesPerVideo = 10;
     private const int MaxVisualCandidatesPerVideo = 10;
@@ -459,7 +458,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
     private readonly ConcurrentDictionary<ulong, ulong[]> _collectionChildrenCache = new();
     private readonly ConcurrentDictionary<ulong, bool> _nonWallpaperAppIds = new();
     private readonly BilibiliImageByteLruCache _imageByteCache = new(MaxImageCacheBytes, MaxImageCacheEntries);
-    private readonly ConcurrentDictionary<ulong, CoverVisualProfile?> _previewProfileCache = new();
+    private readonly BilibiliCoverFeatureCache _coverFeatureCache = new();
     private readonly SemaphoreSlim _previewGate = new(PreviewDownloadConcurrency);
     private readonly SemaphoreSlim _ocrGate = new(CoverOcrConcurrency, CoverOcrConcurrency);
     private readonly ConcurrentDictionary<ulong, byte> _subscribedThisSession = new();
@@ -513,6 +512,9 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
     public WorkshopCandidateFilter ActiveFilter => _activeFilter;
     public BilibiliCandidatePreferences ActivePreferences => _activePreferences;
     public BilibiliHarvestHistoryStore HistoryStore => _historyStore;
+    public int VisualScorerVersion { get; private set; } = BilibiliCoverMatcher.MatcherVersion;
+    internal int CoverFeatureCacheCount => _coverFeatureCache.Count;
+    internal long CoverFeatureCacheBytes => _coverFeatureCache.TotalBytes;
     public int CurrentScanTotal => _currentScanTotal;
     public int CurrentScanCompleted => _currentScanCompleted;
     public int CurrentWallpaperTotal => _currentWallpaperTotal;
@@ -628,11 +630,13 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         _currentIgnoredCount = ignored;
         _currentWallpaperTotal = wpTotal;
         _currentWallpaperCompleted = wpDone;
+        VisualScorerVersion = checkpoint.VisualScorerVersion ?? 1;
     }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _coverFeatureCache.Clear();
         _previewGate.Dispose();
         _ocrGate.Dispose();
     }
@@ -645,7 +649,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             _pendingVideoQueue = [];
         }
         _imageByteCache.Clear();
-        _previewProfileCache.Clear();
+        _coverFeatureCache.Clear();
         _searchCache.Clear();
         _idCache.Clear();
         _collectionChildrenCache.Clear();
@@ -655,6 +659,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         _currentWallpaperTotal = 0;
         _currentWallpaperCompleted = 0;
         _currentIgnoredCount = 0;
+        VisualScorerVersion = BilibiliCoverMatcher.MatcherVersion;
     }
 
     public void SetCandidatePreferences(BilibiliCandidatePreferences? preferences)
@@ -1595,6 +1600,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         if (options.CandidateFilter is not null)
             _activeFilter = options.CandidateFilter;
         _lastScanWasDryRun = options.IsDryRun;
+        VisualScorerVersion = BilibiliCoverMatcher.MatcherVersion;
 
         int total = videos.Count;
         var resultSlots = new BilibiliHarvestItem?[total];
@@ -2066,6 +2072,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         if (options.CandidateFilter is not null)
             _activeFilter = options.CandidateFilter;
         _lastScanWasDryRun = options.IsDryRun;
+        VisualScorerVersion = BilibiliCoverMatcher.MatcherVersion;
 
         var imported = BilibiliAiBridge.ImportAiHarvestJson(rawJsonOrClipboard);
         int total = imported.Entries.Count;
@@ -2184,7 +2191,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         string q = (manualQuery ?? "").Trim();
         if (q.Length == 0) return;
 
-        var coverProfile = await LoadBiliCoverProfileAsync(item, ct);
+        var coverFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: true, ct);
         var collected = new List<WorkshopRemoteItem>();
         var collectedIds = new HashSet<ulong>();
         var exactIds = new HashSet<ulong>();
@@ -2229,7 +2236,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         var analysis = ScreenshotTitleCleaner.Analyze(q);
         var toScore = SelectCandidatesForVisualScoring(
             collected,
-            alreadyLoadedIds: new Dictionary<ulong, CoverVisualProfile?>(),
+            alreadyLoadedIds: new Dictionary<ulong, CoverFeatureProfile>(),
             primaryQuery: analysis.CleanedQuery,
             normalizedTitle: analysis.NormalizedText,
             activeQueryTerm: q,
@@ -2239,8 +2246,9 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             maxVisualCandidates: MaxVisualCandidatesPerVideo,
             alreadyScoredCount: 0,
             maxTotalVisualBudget: MaxVisualCandidatesPerVideo);
-        var candProfiles = await LoadCandidateProfilesParallelAsync(coverProfile, toScore, ct);
-        var ranking = ScreenshotVisualScorer.RankCandidates(analysis, coverProfile, collected, candProfiles, exactIds);
+        var candFeatures = await LoadCandidateFeaturesParallelAsync(coverFeature, toScore, ct);
+        var evidence = ComputeCoverEvidence(coverFeature, candFeatures);
+        var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(analysis, collected, evidence, exactIds);
 
         var directResolved = exactIds.Count > 0
             ? collected.Where(c => exactIds.Contains(c.Id)).ToArray()
@@ -3068,7 +3076,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
 
     internal static IReadOnlyList<WorkshopRemoteItem> SelectCandidatesForVisualScoring(
         IReadOnlyList<WorkshopRemoteItem> collected,
-        IReadOnlyDictionary<ulong, CoverVisualProfile?> alreadyLoadedIds,
+        IReadOnlyDictionary<ulong, CoverFeatureProfile> alreadyLoadedIds,
         string? primaryQuery,
         string? normalizedTitle,
         string? activeQueryTerm,
@@ -3265,21 +3273,18 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             var queriedDirectIds = new HashSet<ulong>();
 
             DecodedImageBuffer? decodedCover = null;
-            CoverVisualProfile? coverProfile = null;
+            CoverFeatureProfile? coverFeature = null;
             bool coverLoadAttempted = false;
 
-            async Task EnsureCoverDecodedAsync()
+            async Task EnsureCoverFeatureLoadedAsync()
             {
                 if (coverLoadAttempted) return;
                 coverLoadAttempted = true;
-                decodedCover = await DownloadAndDecodeBiliCoverAsync(item, ct, RecordStepTimeout);
-                coverProfile = decodedCover is not null
-                    ? ScreenshotVisualScorer.CreateProfile(decodedCover.BgraPixels, decodedCover.Width, decodedCover.Height)
-                    : null;
+                coverFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: true, ct, RecordStepTimeout);
             }
 
             CandidateRankingOutcome ranking = new([], null, ScreenshotMatchConfidence.None, null);
-            var candProfiles = new Dictionary<ulong, CoverVisualProfile?>();
+            var candFeatures = new Dictionary<ulong, CoverFeatureProfile>();
             var baseTitleAnalysis = ScreenshotTitleCleaner.Analyze(cleaned.CleanedQuery);
             int visualDownloadsUsed = 0;
 
@@ -3312,7 +3317,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                 {
                     var toScore = SelectCandidatesForVisualScoring(
                         collected,
-                        candProfiles,
+                        candFeatures,
                         cleaned.CleanedQuery,
                         baseTitleAnalysis.NormalizedText,
                         activeQueryTerm,
@@ -3323,22 +3328,24 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                         visualDownloadsUsed,
                         MaxTotalVisualDownloadsPerVideo);
 
-                    if (toScore.Count > 0 || coverProfile is null)
+                    if (toScore.Count > 0 || coverFeature is null)
                     {
-                        await EnsureCoverDecodedAsync();
-                        if (coverProfile is not null && toScore.Count > 0)
+                        await EnsureCoverFeatureLoadedAsync();
+                        if (coverFeature is not null && toScore.Count > 0)
                         {
                             visualDownloadsUsed += toScore.Count;
-                            var loaded = await LoadCandidateProfilesParallelAsync(coverProfile, toScore, ct, RecordStepTimeout);
-                            foreach (var (id, prof) in loaded) candProfiles[id] = prof;
+                            var loaded = await LoadCandidateFeaturesParallelAsync(coverFeature, toScore, ct, RecordStepTimeout);
+                            foreach (var (id, prof) in loaded) candFeatures[id] = prof;
                         }
                     }
                 }
-                ranking = ScreenshotVisualScorer.RankCandidates(
+                var evidence = effectiveVisual && coverFeature is not null
+                    ? ComputeCoverEvidence(coverFeature, candFeatures)
+                    : new Dictionary<ulong, CoverMatchEvidence>();
+                ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(
                     baseTitleAnalysis,
-                    effectiveVisual ? coverProfile : null,
                     collected,
-                    candProfiles,
+                    evidence,
                     explicitResolvedIds,
                     bilibiliOwnerName: enriched.OwnerName,
                     creatorHints: creatorHints,
@@ -3346,6 +3353,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             }
 
             float BestVisual() => ranking.Candidates.Count > 0 ? (ranking.Candidates[0].VisualScore ?? 0f) : 0f;
+            bool TopAllowsHighConf() => ranking.Candidates.Count > 0 && ranking.Candidates[0].IsHighConfidenceEligible != false;
 
             void TryPromoteValidatedContextualBareIds(DirectWorkshopIdExtraction extraction)
             {
@@ -3505,7 +3513,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                     if (added > 0)
                     {
                         await ReRankAsync(requireVisualScoring: true, activeQueryTerm: term);
-                        if (BestVisual() >= Tier2EarlyStopVisualThreshold
+                        if ((TopAllowsHighConf() && BestVisual() >= Tier2EarlyStopVisualThreshold)
                             || BilibiliHarvestMatcher.IsVisualHighConfidence(ranking.Candidates, cleaned.CleanedQuery))
                         {
                             item.MatchedTier = aiHint is { CandidateTitles.Length: > 0 } && aiHint.CandidateTitles.Contains(term, StringComparer.OrdinalIgnoreCase)
@@ -3728,7 +3736,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                 && finalClass != BilibiliVideoClassification.SuspectedCompilation
                 && !skipAliasForCloudLowRelevance
                 && !skipAliasForShortCleanHit
-                && BestVisual() < Tier3SkipVisualThreshold)
+                && (!TopAllowsHighConf() || BestVisual() < Tier3SkipVisualThreshold))
             {
                 string[] aliasQueries = BilibiliHarvestMatcher.BuildAliasExpandedQueries(
                     enriched.Title,
@@ -3780,7 +3788,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                 && collected.Count == 0
                 && BestVisual() < Tier4OcrTriggerMaxVisual)
             {
-                await EnsureCoverDecodedAsync();
+                decodedCover ??= await DownloadAndDecodeBiliCoverAsync(item, ct, RecordStepTimeout);
                 if (decodedCover is not null)
                 {
                     string? ocrText = null;
@@ -4338,27 +4346,17 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                 continue;
 
             // Reuse cached Bilibili cover only (ZERO Bilibili API requests during supplement!)
-            CoverVisualProfile? sourceProfile = null;
-            if (TryGetCachedCoverBytes(item.Video.CoverUrl, out var cachedBiliBytes) && cachedBiliBytes is { Length: > 0 })
-            {
-                try
-                {
-                    var decoded = await _workshopGateway.DecodeImageBytesAsync(cachedBiliBytes, ct);
-                    if (decoded is not null)
-                        sourceProfile = ScreenshotVisualScorer.CreateProfile(decoded.BgraPixels, decoded.Width, decoded.Height);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex) when (ex is not OutOfMemoryException) { }
-            }
+            var sourceFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: false, ct);
 
             var analysis = ScreenshotTitleCleaner.Analyze(queries.FirstOrDefault() ?? item.Video.Title ?? "");
             var newOnly = collected.Where(w => !existingById.ContainsKey(w.Id)).Take(MaxRetainedCandidatesPerVideo).ToArray();
-            var candProfiles = sourceProfile is not null && newOnly.Length > 0
-                ? await LoadCandidateProfilesParallelAsync(sourceProfile, newOnly, ct)
-                : new Dictionary<ulong, CoverVisualProfile?>();
+            var candFeatures = sourceFeature is not null && newOnly.Length > 0
+                ? await LoadCandidateFeaturesParallelAsync(sourceFeature, newOnly, ct)
+                : new Dictionary<ulong, CoverFeatureProfile>();
 
             var exactIds = new HashSet<ulong>(item.DirectIds.ExplicitIds);
-            var ranking = ScreenshotVisualScorer.RankCandidates(analysis, sourceProfile, collected, candProfiles, exactIds);
+            var evidence = ComputeCoverEvidence(sourceFeature, candFeatures);
+            var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(analysis, collected, evidence, exactIds);
 
             var merged = new List<RankedCandidateResult>(MaxRetainedCandidatesPerVideo);
             var mergedIds = new HashSet<ulong>();
@@ -4395,6 +4393,146 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         }
 
         return (updatedItems, addedCandidates);
+    }
+
+    /// <summary>
+    /// Recomputes cover similarity scores and candidate rankings for existing snapshot items using
+    /// <see cref="BilibiliCoverMatcher"/> V2 without re-fetching Bilibili watch-later/favorites/detail/replies.
+    /// Reuses cached feature profiles and image bytes first, fetching only missing cover images under
+    /// the shared <see cref="_previewGate"/> and at most 2 concurrent video workers. Strictly preserves
+    /// ManualPick, ManualNone, ManualSoftOverrides, and CleanupIntent, and bumps
+    /// <see cref="VisualScorerVersion"/> to V2 upon completion.
+    /// </summary>
+    public async Task<(int RescoredItems, int UpdatedRankings)> RescoreCoversAsync(
+        IProgress<string>? progress,
+        Action<BilibiliHarvestItem>? onItemUpdated,
+        CancellationToken ct)
+    {
+        BilibiliHarvestItem[] targets;
+        lock (_itemsSync)
+        {
+            targets = _items
+                .Where(i => i.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedCompilation)
+                    && i.Candidates.Count > 0)
+                .ToArray();
+        }
+
+        int total = targets.Length;
+        if (total == 0)
+        {
+            VisualScorerVersion = BilibiliCoverMatcher.MatcherVersion;
+            return (0, 0);
+        }
+
+        int processed = 0;
+        int rescoredItems = 0;
+        int updatedRankings = 0;
+
+        string? ResolveCreatorName(ulong ownerSteamId) =>
+            ownerSteamId == 0
+                ? null
+                : (_workshopGateway.GetCachedAuthorName(ownerSteamId)
+                   ?? (SteamWorkshopCatalog.TryGetCachedAuthorName(ownerSteamId, out var cached) ? cached : null));
+
+        await Parallel.ForEachAsync(targets, new ParallelOptions
+        {
+            MaxDegreeOfParallelism = 2,
+            CancellationToken = ct
+        }, async (item, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            int seq = Interlocked.Increment(ref processed);
+            progress?.Report(UiText.Format($"正在重算封面 ({seq}/{total})：{item.Video.Title}"));
+
+            var sourceFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: true, token);
+            if (sourceFeature is null)
+                return;
+
+            var rawItems = item.Candidates.Select(c => c.Item).ToArray();
+            var candFeatures = await LoadCandidateFeaturesParallelAsync(
+                sourceFeature,
+                rawItems,
+                token,
+                maxParallelism: 2);
+            if (candFeatures.Count == 0)
+                return;
+
+            var evidence = ComputeCoverEvidence(sourceFeature, candFeatures);
+            if (evidence.Count == 0)
+                return;
+
+            var savedSelection = CaptureSingleItemSnapshot(item);
+            var oldBucket = item.Bucket;
+            ulong[] oldOrder = item.Candidates.Select(c => c.Item.Id).ToArray();
+
+            var exactIds = new HashSet<ulong>(item.DirectIds.ExplicitIds);
+            foreach (var old in item.Candidates)
+            {
+                if (old.IsExactIdMatch)
+                    exactIds.Add(old.Item.Id);
+            }
+
+            string queryText = !string.IsNullOrWhiteSpace(item.CleanedTitle.CleanedQuery)
+                ? item.CleanedTitle.CleanedQuery
+                : (item.Video.Title ?? "");
+            var analysis = ScreenshotTitleCleaner.Analyze(queryText);
+            var creatorHints = BilibiliHarvestMatcher.ExtractCreatorHints(item.Video.Description, item.Video.PinnedComment);
+
+            var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(
+                analysis,
+                rawItems,
+                evidence,
+                exactIds,
+                bilibiliOwnerName: item.Video.OwnerName,
+                creatorHints: creatorHints,
+                getCreatorName: ResolveCreatorName);
+
+            item.Candidates = ranking.Candidates.ToArray();
+
+            bool hasUserSelection = savedSelection.SelectionIntent is CandidateSelectionIntent.ManualPick or CandidateSelectionIntent.ManualNone
+                || savedSelection.ManualSoftOverrides is { Count: > 0 };
+            bool hasUserCleanup = savedSelection.CleanupUserTouched
+                || savedSelection.CleanupIntent == CleanupIntent.ExplicitRemoval;
+
+            if (hasUserSelection)
+            {
+                // Preserve ManualPick, ManualNone, ManualSoftOverrides, ActiveWorkshopId, and CleanupIntent verbatim.
+                ApplyItemSnapshot(item, savedSelection);
+            }
+            else
+            {
+                var directResolved = item.Candidates
+                    .Where(c => exactIds.Contains(c.Item.Id) && !c.HasTitleConflict)
+                    .Select(c => c.Item)
+                    .ToArray();
+                item.Bucket = BilibiliHarvestMatcher.ClassifyHarvestBucket(
+                    item.SourceClassification,
+                    directResolved,
+                    item.FakeShare,
+                    ranking.Candidates,
+                    IsOwned,
+                    item.CleanedTitle.CleanedQuery);
+                ApplyDefaultSelections(item, directResolved);
+                if (hasUserCleanup)
+                {
+                    item.ShouldCleanup = savedSelection.ShouldCleanup;
+                    item.CleanupIntent = savedSelection.CleanupIntent;
+                    item.CleanupUserTouched = savedSelection.CleanupUserTouched;
+                }
+            }
+
+            Interlocked.Increment(ref rescoredItems);
+            bool rankingChanged = oldBucket != item.Bucket
+                || !oldOrder.SequenceEqual(item.Candidates.Select(c => c.Item.Id));
+            if (rankingChanged)
+                Interlocked.Increment(ref updatedRankings);
+
+            lock (_callbackSync)
+                onItemUpdated?.Invoke(item);
+        });
+
+        VisualScorerVersion = BilibiliCoverMatcher.MatcherVersion;
+        return (rescoredItems, updatedRankings);
     }
 
     /// <summary>
@@ -4516,12 +4654,96 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         }
     }
 
-    private async Task<CoverVisualProfile?> LoadBiliCoverProfileAsync(BilibiliHarvestItem item, CancellationToken ct)
+    private async Task<CoverFeatureProfile?> ExtractFeatureProfileFromBytesAsync(
+        byte[] bytes,
+        CancellationToken ct,
+        Action? onTimeout = null)
     {
-        var decoded = await DownloadAndDecodeBiliCoverAsync(item, ct);
-        return decoded is not null
-            ? ScreenshotVisualScorer.CreateProfile(decoded.BgraPixels, decoded.Width, decoded.Height)
-            : null;
+        if (bytes is not { Length: > 0 and <= BilibiliCoverFeatures.MaxEncodedImageBytes })
+            return null;
+
+        CoverFeatureProfile? profile = BilibiliCoverMatcher.ExtractFromImageBytes(bytes);
+        if (profile is not null)
+            return profile;
+
+        try
+        {
+            using var decodeCts = CreateStepTimeoutCts(ct);
+            var decoded = await _workshopGateway.DecodeImageBytesAsync(bytes, decodeCts.Token);
+            if (decoded is not null)
+                profile = BilibiliCoverMatcher.Extract(decoded.BgraPixels, decoded.Width, decoded.Height);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+        {
+            onTimeout?.Invoke();
+            System.Diagnostics.Debug.WriteLine("Cover feature fallback decode timed out.");
+            return null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Cover feature fallback decode skipped: {ex.GetType().Name}");
+            return null;
+        }
+
+        return profile;
+    }
+
+    private async Task<CoverFeatureProfile?> LoadBiliCoverFeatureAsync(
+        BilibiliHarvestItem item,
+        bool allowNetworkFetch,
+        CancellationToken ct,
+        Action? onTimeout = null)
+    {
+        if (string.IsNullOrWhiteSpace(item.Video.CoverUrl)) return null;
+
+        string cacheKey = $"bili:{item.Video.CoverUrl}";
+        if (_coverFeatureCache.TryGet(cacheKey, out var cachedFeature) && cachedFeature is not null)
+            return cachedFeature;
+
+        byte[]? bytes;
+        if (!_imageByteCache.TryGet(cacheKey, out bytes) || bytes is not { Length: > 0 })
+        {
+            if (!allowNetworkFetch) return null;
+            try
+            {
+                using var stepCts = CreateStepTimeoutCts(ct);
+                bytes = await _biliClient.DownloadCoverBytesAsync(item.Video.CoverUrl, stepCts.Token);
+                if (bytes is { Length: > 0 and <= BilibiliCoverFeatures.MaxEncodedImageBytes })
+                    _imageByteCache.Set(cacheKey, bytes);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+            {
+                onTimeout?.Invoke();
+                System.Diagnostics.Debug.WriteLine($"Bilibili cover download timed out for {item.Key}");
+                return null;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Bilibili cover download skipped for {item.Key}: {ex.GetType().Name}");
+                return null;
+            }
+        }
+        if (bytes is not { Length: > 0 }) return null;
+
+        var profile = await ExtractFeatureProfileFromBytesAsync(bytes, ct, onTimeout);
+        if (profile is not null)
+            _coverFeatureCache.Set(cacheKey, profile);
+        return profile;
+    }
+
+    private static Dictionary<ulong, CoverMatchEvidence> ComputeCoverEvidence(
+        CoverFeatureProfile? sourceFeature,
+        IReadOnlyDictionary<ulong, CoverFeatureProfile> candidateFeatures)
+    {
+        if (sourceFeature is null || candidateFeatures.Count == 0)
+            return [];
+
+        var evidence = new Dictionary<ulong, CoverMatchEvidence>(candidateFeatures.Count);
+        foreach (var (id, candFeature) in candidateFeatures)
+            evidence[id] = BilibiliCoverMatcher.Compare(sourceFeature, candFeature);
+        return evidence;
     }
 
     private bool IsExplicitMatchOrCollectionChild(ulong candidateId, IReadOnlyList<ulong> explicitIds)
@@ -4789,32 +5011,27 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
         }
     }
 
-    private async Task<Dictionary<ulong, CoverVisualProfile?>> LoadCandidateProfilesParallelAsync(
-        CoverVisualProfile? sourceProfile,
+    private async Task<Dictionary<ulong, CoverFeatureProfile>> LoadCandidateFeaturesParallelAsync(
+        CoverFeatureProfile? sourceFeature,
         IReadOnlyList<WorkshopRemoteItem> candidates,
         CancellationToken ct,
-        Action? onTimeout = null)
+        Action? onTimeout = null,
+        int maxParallelism = 4)
     {
-        var result = new ConcurrentDictionary<ulong, CoverVisualProfile?>();
-        if (sourceProfile is null || candidates.Count == 0)
-            return new Dictionary<ulong, CoverVisualProfile?>();
+        var result = new ConcurrentDictionary<ulong, CoverFeatureProfile>();
+        if (sourceFeature is null || candidates.Count == 0)
+            return [];
 
         await Parallel.ForEachAsync(candidates, new ParallelOptions
         {
-            MaxDegreeOfParallelism = 4,
+            MaxDegreeOfParallelism = Math.Clamp(maxParallelism, 1, 4),
             CancellationToken = ct
         }, async (cand, token) =>
         {
-            if (_previewProfileCache.TryGetValue(cand.Id, out var cached))
+            string featureKey = new CoverFeatureCacheKey(cand.Id, cand.UpdatedUnix).ToCacheString();
+            if (_coverFeatureCache.TryGet(featureKey, out var cached) && cached is not null)
             {
                 result[cand.Id] = cached;
-                return;
-            }
-            if (string.IsNullOrWhiteSpace(cand.PreviewUrl))
-            {
-                if (_previewProfileCache.Count < MaxCachedProfileEntries)
-                    _previewProfileCache[cand.Id] = null;
-                result[cand.Id] = null;
                 return;
             }
 
@@ -4837,28 +5054,36 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             }
             try
             {
-                if (_previewProfileCache.TryGetValue(cand.Id, out var cached2))
+                if (_coverFeatureCache.TryGet(featureKey, out var cached2) && cached2 is not null)
                 {
                     result[cand.Id] = cached2;
                     return;
                 }
-                using var stepCts = CreatePreviewTimeoutCts(token);
-                string resizedUrl = WorkshopSubscriptions.BuildCardPreviewUrl(cand.PreviewUrl, 512);
-                byte[]? bytes = await _workshopGateway.DownloadPreviewBytesAsync(
-                    string.IsNullOrEmpty(resizedUrl) ? cand.PreviewUrl : resizedUrl, stepCts.Token);
-                if (bytes is { Length: > 0 })
-                    _imageByteCache.Set($"ws:{cand.Id}", bytes);
 
-                CoverVisualProfile? prof = null;
-                if (bytes is { Length: > 0 })
+                byte[]? bytes;
+                if ((!_imageByteCache.TryGet($"ws:{cand.Id}", out bytes) || bytes is not { Length: > 0 })
+                    && (!_imageByteCache.TryGet($"card:{cand.Id}", out bytes) || bytes is not { Length: > 0 }))
                 {
-                    var decoded = await _workshopGateway.DecodeImageBytesAsync(bytes, stepCts.Token);
-                    if (decoded is not null)
-                        prof = ScreenshotVisualScorer.CreateProfile(decoded.BgraPixels, decoded.Width, decoded.Height);
+                    if (string.IsNullOrWhiteSpace(cand.PreviewUrl))
+                        return;
+
+                    using var stepCts = CreatePreviewTimeoutCts(token);
+                    string resizedUrl = WorkshopSubscriptions.BuildCardPreviewUrl(cand.PreviewUrl, 512);
+                    bytes = await _workshopGateway.DownloadPreviewBytesAsync(
+                        string.IsNullOrEmpty(resizedUrl) ? cand.PreviewUrl : resizedUrl, stepCts.Token);
+                    if (bytes is { Length: > 0 and <= BilibiliCoverFeatures.MaxEncodedImageBytes })
+                        _imageByteCache.Set($"ws:{cand.Id}", bytes);
                 }
-                if (_previewProfileCache.Count < MaxCachedProfileEntries)
-                    _previewProfileCache[cand.Id] = prof;
-                result[cand.Id] = prof;
+
+                if (bytes is not { Length: > 0 })
+                    return;
+
+                var prof = await ExtractFeatureProfileFromBytesAsync(bytes, token, onTimeout);
+                if (prof is not null)
+                {
+                    _coverFeatureCache.Set(featureKey, prof);
+                    result[cand.Id] = prof;
+                }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -4868,12 +5093,10 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             {
                 onTimeout?.Invoke();
                 System.Diagnostics.Debug.WriteLine($"Candidate preview timed out for workshop id {cand.Id}");
-                result[cand.Id] = null;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 System.Diagnostics.Debug.WriteLine($"Candidate preview skipped for workshop id {cand.Id}: {ex.GetType().Name}");
-                result[cand.Id] = null;
             }
             finally
             {
@@ -4885,7 +5108,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
             }
         });
 
-        return new Dictionary<ulong, CoverVisualProfile?>(result);
+        return new Dictionary<ulong, CoverFeatureProfile>(result);
     }
 
     private static string TruncateLabel(string? text, int maxLen)

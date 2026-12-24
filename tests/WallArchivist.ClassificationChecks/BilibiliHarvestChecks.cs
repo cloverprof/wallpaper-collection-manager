@@ -345,7 +345,7 @@ internal static class BilibiliHarvestChecks
             byte[] artA = MakeArtwork(w, h, seed: 11);
             byte[] artB = MakeArtwork(w, h, seed: 22);
             byte[] artC = MakeArtwork(w, h, seed: 33);
-            byte[] artBNoisy = BlendArtwork(artB, artC, alpha: 0.34f); // Produces medium 0.55..0.77 similarity for NeedsReview
+            byte[] artBNoisy = BlendArtwork(artB, artC, alpha: 0.48f); // Triggers V2 NeedsReview guard (ambiguous structure / quadrant spread)
             byte[] artOcrTrigger = (byte[])artB.Clone();
 
             var rules = ClassificationRules.Parse("""
