@@ -640,7 +640,8 @@ internal static class TextReadabilityMath
         bool highContrast = false,
         bool lowMemory = false)
     {
-        bool preferWhiteOnDarkGlass = darkMode && rail.IsTranslucent;
+        // Enforce strict global polarity: Dark Mode never flips sidebar text to black ink, Light Mode never flips to white ink.
+        bool preferWhiteOnDarkGlass = darkMode;
         bool railLowOpacity = IsRailLowOpacityTranslucent(rail, midScrimAlpha);
 
         RegionVisualStats effectiveStats = hasPersonalArt
@@ -653,7 +654,7 @@ internal static class TextReadabilityMath
         // whenever visible rail artwork is mid-bright, bright, or busy (even if compositing against a dark
         // backing pulls the average luma below 0.42), because bright artwork highlights or a brighter window
         // behind the glass would otherwise wash out unshadowed white labels.
-        bool translucentArtNeedsShadow = preferWhiteOnDarkGlass && hasPersonalArt && rail.ArtOpacity >= 0.10f
+        bool translucentArtNeedsShadow = darkMode && rail.IsTranslucent && hasPersonalArt && rail.ArtOpacity >= 0.10f
             && ((double.IsFinite(rawStats.MeanLuma) && rawStats.MeanLuma >= DarkZoneMaxLuma)
                 || (double.IsFinite(rawStats.LumaStdDev) && rawStats.LumaStdDev >= CalmMaxStdDev));
 
@@ -665,7 +666,8 @@ internal static class TextReadabilityMath
             highContrast: highContrast,
             lowMemory: lowMemory,
             preferWhiteOnDarkGlass: preferWhiteOnDarkGlass,
-            darkMode: darkMode);
+            darkMode: darkMode,
+            preferDarkOnLight: !darkMode);
     }
 
     internal static TextReadabilityDecision Evaluate(
@@ -676,7 +678,8 @@ internal static class TextReadabilityMath
         bool highContrast = false,
         bool lowMemory = false,
         bool preferWhiteOnDarkGlass = false,
-        bool darkMode = false)
+        bool darkMode = false,
+        bool preferDarkOnLight = false)
     {
         var normalizedMode = Enum.IsDefined(mode) ? mode : TextReadabilityMode.Auto;
         double mean = double.IsFinite(stats.MeanLuma)
@@ -694,13 +697,15 @@ internal static class TextReadabilityMath
             return new TextReadabilityDecision(defaultUseDarkInk, false, DarkShadowColor, 0f, 0f);
 
         bool allowShadow = !lowMemory;
+        bool lockWhiteInk = preferWhiteOnDarkGlass || darkMode;
+        bool lockDarkInk = !lockWhiteInk && preferDarkOnLight;
         double brightZoneMin = darkMode ? DarkModeBrightZoneMinLuma : BrightZoneMinLuma;
         double brightZoneMaxStdDev = darkMode ? DarkModeCalmMaxStdDev : CalmMaxStdDev;
         bool darkModeCalmNearWhite = mean > brightZoneMin && stddev < brightZoneMaxStdDev;
 
         if (normalizedMode == TextReadabilityMode.AlwaysShadow)
         {
-            bool useDarkInk = !preferWhiteOnDarkGlass && (darkMode ? darkModeCalmNearWhite : mean > InkFlipThreshold);
+            bool useDarkInk = !lockWhiteInk && (lockDarkInk || (darkMode ? darkModeCalmNearWhite : mean > InkFlipThreshold));
             ArgbColor shadowColor = useDarkInk ? LightShadowColor : DarkShadowColor;
             float shadowOpacity = allowShadow ? (useDarkInk ? AlwaysShadowLightOpacity : AlwaysShadowDarkOpacity) : 0f;
             return new TextReadabilityDecision(
@@ -711,17 +716,21 @@ internal static class TextReadabilityMath
                 shadowOpacity);
         }
 
-        // Zone 1: Dark & calm -> white ink, zero shadow.
+        // Zone 1: Dark & calm -> white ink (or locked dark ink + light shadow in pure Light Mode).
         if (mean < DarkZoneMaxLuma && stddev < CalmMaxStdDev && !isLowOpacityTranslucent)
+        {
+            if (lockDarkInk)
+                return new TextReadabilityDecision(true, allowShadow, LightShadowColor, allowShadow ? SoftShadowBlurRadius : 0f, allowShadow ? SoftShadowOpacity : 0f);
             return new TextReadabilityDecision(false, false, DarkShadowColor, 0f, 0f);
+        }
 
         // Zone 2: Uniform bright / white -> dark charcoal ink, zero shadow.
-        // Never flip to dark ink when preferWhiteOnDarkGlass is set (Dark Mode translucent surfaces).
-        if (!preferWhiteOnDarkGlass && darkModeCalmNearWhite && !isLowOpacityTranslucent)
+        // Never flip to dark ink in Dark Mode (strict single-polarity rule: zero mixed black/white chrome).
+        if (!lockWhiteInk && darkModeCalmNearWhite && !isLowOpacityTranslucent)
             return new TextReadabilityDecision(true, false, LightShadowColor, 0f, 0f);
 
         // Zone 3: Mid-gray dead zone, warm pastel in Dark Mode, high-contrast busy art, or low-opacity glass.
-        bool zone3DarkInk = !preferWhiteOnDarkGlass && (darkMode ? darkModeCalmNearWhite : mean > InkFlipThreshold);
+        bool zone3DarkInk = !lockWhiteInk && (lockDarkInk || (darkMode ? darkModeCalmNearWhite : mean > InkFlipThreshold));
         ArgbColor zone3Shadow = zone3DarkInk ? LightShadowColor : DarkShadowColor;
         return new TextReadabilityDecision(
             zone3DarkInk,

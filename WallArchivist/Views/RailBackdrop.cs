@@ -384,23 +384,16 @@ internal sealed class RailBackdrop
         bool backdropAvailable = !themes.RailOverlayOpaque && (translucent || themes.RailBackdropActive);
         bool light = themes.Mode == ElementTheme.Light;
         var railReadability = themes.RailReadability;
-        bool darkInk = railReadability.UseDarkInk;
+        bool darkInk = light;
         var normalized = prefs.Normalize();
         var rail = RailTransparencyMath.Compute(backdropAvailable, themes.Finish, normalized);
         var tint = themes.CanvasColor;
         double luma = ArtworkLuma(prefs.ArtworkTint);
         if (_full && themes.ShowScene && prefs.Personal)
         {
-            // Match scrim direction to the chosen adaptive ink instead of slapping a muddy dark gray
-            // overlay across bright white artwork (or washing out white text with a white scrim).
-            // Never paint a pale-white scrim on a Dark Mode translucent sidebar — over a dark desktop
-            // or IDE window that turns the glass rail into muddy beige-white fog.
+            // Keep rail scrim strictly aligned with app theme polarity (never paint a white rail in Dark Mode or dark rail in Light Mode).
             double regionPerceptual = Math.Clamp(themes.CurrentReadabilityStats.Rail.MeanLuma, 0d, 1d);
             luma = regionPerceptual <= 0.04045 ? regionPerceptual / 12.92 : Math.Pow((regionPerceptual + 0.055) / 1.055, 2.4);
-            if (darkInk && !light && !rail.IsTranslucent)
-                tint = Color.FromArgb(255, 244, 246, 250);
-            else if (!darkInk && light)
-                tint = Color.FromArgb(255, 18, 22, 30);
         }
         var look = (backdropAvailable, light, tint, luma, themes.Finish, normalized.Surface,
             normalized.RailFollowWindowMaterial, normalized.RailTranslucent, normalized.RailSurface, normalized.RailArtworkOpacity,
@@ -419,9 +412,7 @@ internal sealed class RailBackdrop
             bool calmBrightDarkInk = darkInk && !railReadability.UseShadow && !rail.IsTranslucent
                 && themes.CurrentReadabilityStats.Rail.MeanLuma > brightMin;
             double scrimScale = calmBrightDarkInk ? Math.Min(rail.ScrimScale, 0.22) : rail.ScrimScale;
-            bool scrimLight = _full && themes.ShowScene && prefs.Personal
-                ? (darkInk && (light || !rail.IsTranslucent))
-                : light;
+            bool scrimLight = light;
             foreach (var (pos, alpha) in RailTransparencyMath.ScrimProfile(scrimLight, luma, rail.IsTranslucent, scrimScale))
                 _scrimBrush.ColorStops.Add(compositor.CreateColorGradientStop(pos,
                     Color.FromArgb((byte)Math.Round(alpha * 255), tint.R, tint.G, tint.B)));

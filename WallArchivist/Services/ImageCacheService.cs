@@ -242,7 +242,7 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
             }
             if (IsGifPath(fullPath) || !File.Exists(fullPath)) return null;
 
-            // 20px-wide cover decode (~1.6 KB) stretched with bilinear filtering creates a zero-cost frosted band.
+            // 48px-wide cover decode (~9 KB) stretched with bilinear filtering creates a light, crisp frosted band (~7-8px soft blur).
             var band = new BitmapImage
             {
                 DecodePixelWidth = CardLayoutSpec.FrostedDecodeWidth,

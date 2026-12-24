@@ -28,7 +28,7 @@
                 <Image x:Name="PreviewImage" Stretch="UniformToFill" IsHitTestVisible="False" Canvas.ZIndex="0" />
                 <Image x:Name="StandbyImage" Stretch="UniformToFill" IsHitTestVisible="False" Canvas.ZIndex="1"
                        Visibility="Collapsed" />
-                <!-- 20px-wide cover clone cropped to the exact bottom text band height for zero-cost frosted glass. -->
+                <!-- 48px-wide cover clone cropped to the exact bottom text band height for light ~7-8px frosted glass. -->
                 <Image x:Name="BandImage" Stretch="UniformToFill" IsHitTestVisible="False" Canvas.ZIndex="2"
                        Visibility="Collapsed">
                     <Image.Clip>
@@ -41,23 +41,32 @@
             <Border x:Name="MetaHost" Grid.Row="1" VerticalAlignment="Stretch" Canvas.ZIndex="3"
                     IsHitTestVisible="False">
                 <StackPanel x:Name="MetaStack" Spacing="3" VerticalAlignment="Top">
-                    <TextBlock x:Name="TitleText" FontSize="13.5" FontWeight="SemiBold"
-                               TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
-                               LineHeight="18.25" LineStackingStrategy="BlockLineHeight"
-                               Foreground="{ThemeResource WallpaperTitleBrush}" />
+                    <Grid>
+                        <Canvas x:Name="TitleShadowHost" IsHitTestVisible="False" Visibility="Collapsed" />
+                        <TextBlock x:Name="TitleText" FontSize="13.5" FontWeight="SemiBold"
+                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                   LineHeight="18.25" LineStackingStrategy="BlockLineHeight"
+                                   Foreground="{ThemeResource WallpaperTitleBrush}" />
+                    </Grid>
                     <Grid x:Name="MetaRow" ColumnSpacing="8" MinHeight="16" Typography.NumeralAlignment="Tabular">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="MetaLeftText" Grid.Column="0" FontSize="12" FontWeight="Normal"
-                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center" Visibility="Collapsed"
-                                   Typography.NumeralAlignment="Tabular" />
-                        <TextBlock x:Name="MetaRightText" Grid.Column="1" FontSize="12" FontWeight="Normal"
-                                   TextWrapping="NoWrap" HorizontalAlignment="Right"
-                                   VerticalAlignment="Center" Visibility="Collapsed"
-                                   Typography.NumeralAlignment="Tabular" />
+                        <Grid Grid.Column="0" VerticalAlignment="Center">
+                            <Canvas x:Name="MetaLeftShadowHost" IsHitTestVisible="False" Visibility="Collapsed" />
+                            <TextBlock x:Name="MetaLeftText" FontSize="12" FontWeight="Normal"
+                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                       Visibility="Collapsed"
+                                       Typography.NumeralAlignment="Tabular" />
+                        </Grid>
+                        <Grid Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Canvas x:Name="MetaRightShadowHost" IsHitTestVisible="False" Visibility="Collapsed" />
+                            <TextBlock x:Name="MetaRightText" FontSize="12" FontWeight="Normal"
+                                       TextWrapping="NoWrap" HorizontalAlignment="Right"
+                                       Visibility="Collapsed"
+                                       Typography.NumeralAlignment="Tabular" />
+                        </Grid>
                     </Grid>
                 </StackPanel>
             </Border>

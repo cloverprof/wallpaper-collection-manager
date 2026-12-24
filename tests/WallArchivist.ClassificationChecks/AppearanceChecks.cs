@@ -367,31 +367,47 @@ internal static class AppearanceChecks
               && CardLayoutSpec.FolderMetaFontSize(CardDensity.Large) == 14.5,
             "Title/meta font scales match 12.5/13.5/15 (17/18.25/20.25), 11.5/12/13 (single), and 12.5/13.5/14.5 (folder)");
 
-        // CleanOverlay enum preservation, 7-bit μ + 1-bit busy flag packing, 32x32 bottom-left sampling, 3 tiers, and 64x32 feathered scrim sprite.
+        // CleanOverlay enum preservation, 7-bit μ + 1-bit busy flag packing, 32x32 bottom-left sampling,
+        // unified white text, and TaskbarTextOutline-aligned monotonic glyph shadow modulation.
         check((int)CardInfoLayout.CleanOverlay == 3
               && (fresh with { CardInfoLayout = CardInfoLayout.CleanOverlay }).Normalize().CardInfoLayout == CardInfoLayout.CleanOverlay
               && CardLayoutSpec.UsesOverlayInfo(CardInfoLayout.CleanOverlay)
               && !CardLayoutSpec.UsesFrostedBand(CardInfoLayout.CleanOverlay)
               && CardLayoutSpec.IsCleanOverlay(CardInfoLayout.CleanOverlay)
-              && CardLayoutSpec.ShowsFolderTopPeek(isFolder: true, CardInfoLayout.CleanOverlay),
-            "CleanOverlay=3 preserves enum order, survives Normalize(), and bypasses frosted band clone");
+              && CardLayoutSpec.ShowsFolderTopPeek(isFolder: true, CardInfoLayout.CleanOverlay)
+              && CardLayoutSpec.CleanOverlayTitle == new ArgbColor(0xFF, 0xFF, 0xFF, 0xFF)
+              && CardLayoutSpec.CleanOverlayMeta == new ArgbColor(0xE6, 0xFF, 0xFF, 0xFF),
+            "CleanOverlay=3 preserves enum order, bypasses frosted band clone, and locks uniform white text");
 
         var (uDark, uDarkBusy) = CardLayoutSpec.UnpackRegionLuma(CardLayoutSpec.PackRegionLuma(0.45, 0.05));
         var (uGray, uGrayBusy) = CardLayoutSpec.UnpackRegionLuma(CardLayoutSpec.PackRegionLuma(0.54, 0.05));
         var (uLight, uLightBusy) = CardLayoutSpec.UnpackRegionLuma(CardLayoutSpec.PackRegionLuma(0.62, 0.17));
         var (_, uExactBusy) = CardLayoutSpec.UnpackRegionLuma(CardLayoutSpec.PackRegionLuma(0.20, 0.18));
+        bool calmMonotonic = true;
+        bool busyMonotonic = true;
+        float prevCalm = -1f;
+        float prevBusy = -1f;
+        for (int q = 0; q <= 127; q++)
+        {
+            byte calmPacked = (byte)(q << 1);
+            byte busyPackedSample = (byte)((q << 1) | 1);
+            float calmOpacity = CardLayoutSpec.ResolveGlyphShadowOpacity(calmPacked);
+            float busyOpacity = CardLayoutSpec.ResolveGlyphShadowOpacity(busyPackedSample);
+            if (calmOpacity < prevCalm || busyOpacity < calmOpacity) calmMonotonic = false;
+            if (busyOpacity < prevBusy) busyMonotonic = false;
+            prevCalm = calmOpacity;
+            prevBusy = busyOpacity;
+        }
         check(uDark <= 0.45 && !uDarkBusy
               && uGray > 0.45 && uGray < 0.62 && !uGrayBusy
               && uLight >= 0.62 && !uLightBusy
               && uExactBusy
-              && CardLayoutSpec.ResolveCleanOverlayTier(CardLayoutSpec.PackRegionLuma(0.45, 0.17)) == CardLayoutSpec.CleanOverlayTier.DarkCalm
-              && CardLayoutSpec.ResolveCleanOverlayTier(CardLayoutSpec.PackRegionLuma(0.46, 0.0)) == CardLayoutSpec.CleanOverlayTier.Scrim
-              && CardLayoutSpec.ResolveCleanOverlayTier(CardLayoutSpec.PackRegionLuma(0.61, 0.0)) == CardLayoutSpec.CleanOverlayTier.Scrim
-              && CardLayoutSpec.ResolveCleanOverlayTier(CardLayoutSpec.PackRegionLuma(0.62, 0.0)) == CardLayoutSpec.CleanOverlayTier.LightCalm
-              && CardLayoutSpec.ResolveCleanOverlayTier(CardLayoutSpec.PackRegionLuma(0.10, 0.18)) == CardLayoutSpec.CleanOverlayTier.Scrim
-              && CardLayoutSpec.ResolveCleanOverlayTier(CardLayoutSpec.PackRegionLuma(0.95, 0.18)) == CardLayoutSpec.CleanOverlayTier.Scrim
-              && CardLayoutSpec.ResolveCleanOverlayTier(null) == CardLayoutSpec.CleanOverlayTier.Scrim,
-            "CleanOverlay 1-byte packing (7-bit μ + σ>=0.18) and all three tiers resolve accurately");
+              && calmMonotonic && busyMonotonic
+              && Math.Abs(CardLayoutSpec.ResolveGlyphShadowOpacity(0) - CardLayoutSpec.GlyphShadowMinOpacity) < 0.001f
+              && Math.Abs(CardLayoutSpec.ResolveGlyphShadowOpacity(127 << 1) - 0.78f) < 0.001f
+              && CardLayoutSpec.ResolveGlyphShadowOpacity(null) == CardLayoutSpec.GlyphShadowDefaultOpacity
+              && Math.Abs(CardLayoutSpec.ResolveGlyphShadowDropOpacity(0.78f) - (0.78f * (220f / 256f))) < 0.001f,
+            "CleanOverlay glyph shadow opacity matches TaskbarTextOutline (0.78 max, 220/256 drop) and scales monotonically with luma");
 
         // Verify 32x32 sampling strictly inspects rows 22..31, cols 0..23 (ignores pure white outside landing zone).
         byte[] sample32 = new byte[32 * 32 * 4];
@@ -408,11 +424,11 @@ internal static class AppearanceChecks
         }
         byte? darkZonePacked = CardLayoutSpec.ComputeBottomLeftRegionStats(sample32, 32, 32);
         check(darkZonePacked is not null
-              && CardLayoutSpec.ResolveCleanOverlayTier(darkZonePacked) == CardLayoutSpec.CleanOverlayTier.DarkCalm
+              && CardLayoutSpec.UnpackRegionLuma(darkZonePacked.Value).MeanLuma < 0.15
               && !CardLayoutSpec.IsLightCoverBottomPacked(darkZonePacked.Value),
             "32x32 landing-zone sampler inspects only rows 22..31 x cols 0..23");
 
-        // Flip bottom-left half black / half white -> high σ (>= 0.18) forces Scrim busy bit.
+        // Flip bottom-left half black / half white -> high σ (>= 0.18) forces busy bit and raises shadow floor.
         for (int y = 22; y < 32; y++)
         {
             for (int x = 0; x < 24; x++)
@@ -425,26 +441,21 @@ internal static class AppearanceChecks
         byte? busyPacked = CardLayoutSpec.ComputeBottomLeftRegionStats(sample32, 32, 32);
         check(busyPacked is not null
               && CardLayoutSpec.UnpackRegionLuma(busyPacked.Value).IsBusy
-              && CardLayoutSpec.ResolveCleanOverlayTier(busyPacked) == CardLayoutSpec.CleanOverlayTier.Scrim,
-            "Busy high-variance landing zone sets low bit and routes to Scrim tier");
+              && CardLayoutSpec.ResolveGlyphShadowOpacity(busyPacked) >= CardLayoutSpec.GlyphShadowBusyFloor,
+            "Busy high-variance landing zone sets low bit and enforces glyph shadow floor");
 
-        byte[] scrimSprite = CardLayoutSpec.BuildCleanOverlayScrimBgra();
-        int coreIdx = (15 * 64 + 32) * 4;
-        int edgeLeftIdx = (15 * 64 + 0) * 4;
-        int edgeRightIdx = (15 * 64 + 63) * 4;
-        int edgeTopIdx = (0 * 64 + 32) * 4;
-        int edgeBotIdx = (31 * 64 + 32) * 4;
-        int midLeftIdx = (15 * 64 + 4) * 4;
-        check(scrimSprite.Length == 64 * 32 * 4
-              && scrimSprite[coreIdx + 3] == 158
-              && scrimSprite[edgeLeftIdx + 3] == 0
-              && scrimSprite[edgeRightIdx + 3] == 0
-              && scrimSprite[edgeTopIdx + 3] == 0
-              && scrimSprite[edgeBotIdx + 3] == 0
-              && scrimSprite[midLeftIdx + 3] > 0 && scrimSprite[midLeftIdx + 3] < 158
+        // Theme-uniform Overlay shadow scaling (Dark mode rises with luma; Light mode rises as cover darkens).
+        check(CardLayoutSpec.FrostedDecodeWidth == 48
+              && CardLayoutSpec.FrostedDarkTint.A <= 0x38
+              && CardLayoutSpec.FrostedLightTint.A <= 0x56
+              && CardLayoutSpec.FrostedDarkTitle == new ArgbColor(0xFF, 0xFF, 0xFF, 0xFF)
+              && CardLayoutSpec.FrostedDarkMeta.A >= 220
               && CardLayoutSpec.FrostedLightMeta.A >= 220
-              && CardLayoutSpec.FrostedDarkMeta.A >= 220,
-            "64x32 feathered scrim sprite matches core α158 smoothstep -> 0 and overlay meta alpha >= 0.86");
+              && CardLayoutSpec.ResolveOverlayGlyphShadowOpacity(127 << 1, isLightTheme: false)
+                 > CardLayoutSpec.ResolveOverlayGlyphShadowOpacity(0, isLightTheme: false)
+              && CardLayoutSpec.ResolveOverlayGlyphShadowOpacity(0, isLightTheme: true)
+                 > CardLayoutSpec.ResolveOverlayGlyphShadowOpacity(127 << 1, isLightTheme: true),
+            "Overlay uses sheer frosted band (48px decode, light tint) with theme-uniform polarity and monotonic subtle glyph shadow");
 
         // Folder typography hierarchy: unmistakably larger than regular wallpapers, zero clipping in Overlay & Footer.
         foreach (var density in new[] { CardDensity.Compact, CardDensity.Standard, CardDensity.Large })
@@ -509,12 +520,12 @@ internal static class AppearanceChecks
               && CardLayoutSpec.IsLightCoverBottom(141),
             "Bottom-strip luma samples only bottom rows, handles empty/transparent input, and flips at >= 0.55");
 
-        check(CardLayoutSpec.FrostedLightTint == new ArgbColor(0x59, 0xFF, 0xFF, 0xFF)
-              && CardLayoutSpec.FrostedDarkTint == new ArgbColor(0x47, 0x00, 0x00, 0x00)
-              && CardLayoutSpec.FrostedLightSolidFallback == new ArgbColor(0xC7, 0xF2, 0xF4, 0xF8)
-              && CardLayoutSpec.FrostedDarkSolidFallback == new ArgbColor(0xC7, 0x1A, 0x1F, 0x28)
+        check(CardLayoutSpec.FrostedLightTint == new ArgbColor(0x52, 0xFF, 0xFF, 0xFF)
+              && CardLayoutSpec.FrostedDarkTint == new ArgbColor(0x33, 0x08, 0x0C, 0x14)
+              && CardLayoutSpec.FrostedLightSolidFallback == new ArgbColor(0xA6, 0xF4, 0xF6, 0xFA)
+              && CardLayoutSpec.FrostedDarkSolidFallback == new ArgbColor(0x9E, 0x14, 0x19, 0x22)
               && CardLayoutSpec.FrostedTopHighlight == new ArgbColor(0x33, 0xFF, 0xFF, 0xFF),
-            "Frosted overlay glass tints, highlight hairline, and low-memory solid fallback tokens match spec");
+            "Frosted overlay sheer glass tints, highlight hairline, and low-memory solid fallback tokens match spec");
 
         // ShortCountLabel vs CountLabel & KnownSizeCount tracking in ClassificationIndex.
         var optionSample = new FacetOption(new FacetKey(FacetKind.Work, "demo"), "Demo", 12);
@@ -553,23 +564,32 @@ internal static class AppearanceChecks
               && CardLayoutSpec.FormatFolderMetaRight(false, "1.2G", "最高 12万") == "",
             "All three card metadata toggles compose single, inline, and folder text rows cleanly without pills");
 
-        // Verify zero #070B12 black scrim, zero R18Badge pill, zero FolderIcon, zero DropShadow/GetAlphaMask/TextSecondaryBrush in card layout code.
+        // Verify zero #070B12 scrim, zero 64x32 feathered scrim brush, zero R18Badge pill, zero FolderIcon,
+        // and confirm reusable behind-text Composition DropShadow + GetAlphaMask() with Unloaded cleanup.
         string? repoRoot = FindRepoRootForCardChecks();
         if (repoRoot is not null)
         {
             string itemXaml = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.xaml"));
+            string itemCode = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.xaml.cs"));
             string itemLayoutCode = string.Join("\n", File.ReadAllLines(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.Layout.cs"))
                 .Where(line => !line.TrimStart().StartsWith("//", StringComparison.Ordinal)));
             check(!itemXaml.Contains("R18Badge", StringComparison.Ordinal)
                   && !itemXaml.Contains("FolderIcon", StringComparison.Ordinal)
                   && itemXaml.Contains("BandImage", StringComparison.Ordinal)
-                  && itemLayoutCode.Contains("s_cleanOverlayScrimBrush", StringComparison.Ordinal)
-                  && !itemLayoutCode.Contains("DropShadow", StringComparison.Ordinal)
-                  && !itemLayoutCode.Contains("GetAlphaMask", StringComparison.Ordinal)
+                  && itemXaml.Contains("TitleShadowHost", StringComparison.Ordinal)
+                  && itemXaml.Contains("MetaLeftShadowHost", StringComparison.Ordinal)
+                  && itemXaml.Contains("MetaRightShadowHost", StringComparison.Ordinal)
+                  && !itemLayoutCode.Contains("s_cleanOverlayScrimBrush", StringComparison.Ordinal)
+                  && !itemLayoutCode.Contains("BuildCleanOverlayScrimBgra", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("DropShadow", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("GetAlphaMask", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("ClearGlyphShadows", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("ThemeService.Active.Mode == ElementTheme.Light", StringComparison.Ordinal)
+                  && itemCode.Contains("ClearGlyphShadows", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("TextSecondaryBrush", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("070B12", StringComparison.OrdinalIgnoreCase)
                   && !itemLayoutCode.Contains("7, 11, 18", StringComparison.Ordinal),
-                "Card XAML/layout uses shared scrim brush with zero R18Badge, FolderIcon, DropShadow, GetAlphaMask, TextSecondaryBrush, or #070B12 scrim");
+                "Card XAML/layout uses reusable DropShadow+GetAlphaMask with Unloaded cleanup and zero 64x32 scrim, R18Badge, FolderIcon, TextSecondaryBrush, or #070B12");
         }
 
         check(!string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("scene"))

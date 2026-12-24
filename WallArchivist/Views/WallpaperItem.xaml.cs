@@ -68,6 +68,7 @@ public sealed partial class WallpaperItem : UserControl
             _isUnloaded = false;
             if (!App.Current.IsExiting && Entry is not null && !_crossfade.HasDisplayedCover && _previewCts is null)
                 RefreshPreview();
+            SyncGlyphShadowsAfterLoad();
         };
 
         Unloaded += (_, _) =>
@@ -75,6 +76,7 @@ public sealed partial class WallpaperItem : UserControl
             _isUnloaded = true;
             _selected = false;
             ClearDisplayedImages();
+            ClearGlyphShadows();
             ClearHover();
         };
     }
