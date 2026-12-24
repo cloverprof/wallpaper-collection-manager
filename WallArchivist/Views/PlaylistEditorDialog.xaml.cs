@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -9,22 +10,41 @@ using WallArchivist.ViewModels;
 
 namespace WallArchivist.Views
 {
+    public sealed class PlaylistWallpaperRow
+    {
+        internal PlaylistWallpaperRow(WallpaperInfo wallpaper, string meta)
+        {
+            Wallpaper = wallpaper;
+            Title = wallpaper.DisplayName;
+            Meta = meta;
+        }
+
+        internal WallpaperInfo Wallpaper { get; }
+        public string Title { get; }
+        public string Meta { get; }
+        public Visibility MetaVisibility => Meta.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        public override string ToString() => Title;
+    }
+
     public sealed partial class PlaylistEditorDialog : ContentDialog
     {
+        private const int ThumbnailDecodePx = 80;
+
+        private readonly ObservableCollection<PlaylistWallpaperRow> _rows = [];
         private MainViewModel? _viewModel;
-        private IWallpaperService? _wallpaperService;
+        private IImageCacheService? _imageCache;
         private string? _currentPlaylist;
         private string? _pendingDeletePlaylist;
         private DispatcherTimer? _deleteConfirmTimer;
+        private bool _closed;
         internal bool OpenEnginePlaylists { get; private set; }
 
         public PlaylistEditorDialog()
         {
             this.InitializeComponent();
+            PlaylistListView.ItemsSource = _rows;
             Loaded += PlaylistEditorDialog_Loaded;
-            
-            // 添加点击外部关闭的功能
-            this.Closing += PlaylistEditorDialog_Closing;
+            Closing += PlaylistEditorDialog_Closing;
         }
 
         private void OpenEnginePlaylists_Click(object sender, RoutedEventArgs e)
@@ -36,9 +56,16 @@ namespace WallArchivist.Views
         // 处理对话框关闭事件
         private void PlaylistEditorDialog_Closing(ContentDialog sender, ContentDialogClosingEventArgs args)
         {
+            _closed = true;
             ResetDeleteConfirmation();
+            ReviewSetVisuals.ClearImagesInTree(PlaylistListView.ItemsPanelRoot);
+            _rows.Clear();
+            PlaylistListView.ItemsSource = null;
+            PlaylistListView.DragItemsCompleted -= PlaylistListView_DragItemsCompleted;
             IntervalComboBox.SelectionChanged -= IntervalComboBox_SelectionChanged;
             PlaylistComboBox.SelectionChanged -= PlaylistComboBox_SelectionChanged;
+            Loaded -= PlaylistEditorDialog_Loaded;
+            Closing -= PlaylistEditorDialog_Closing;
             if (_viewModel != null)
             {
                 _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
@@ -47,9 +74,10 @@ namespace WallArchivist.Views
 
         private void PlaylistEditorDialog_Loaded(object sender, RoutedEventArgs e)
         {
-            // 获取服务
+            _closed = false;
             _viewModel = App.Current.Services.GetService(typeof(MainViewModel)) as MainViewModel;
-            _wallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
+            _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
+            PlaylistEmptyHint.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
 
             // 初始化播放列表选择器
             if (_viewModel != null)
@@ -68,10 +96,48 @@ namespace WallArchivist.Views
             // 添加事件
             IntervalComboBox.SelectionChanged += IntervalComboBox_SelectionChanged;
             PlaylistComboBox.SelectionChanged += PlaylistComboBox_SelectionChanged;
-            PlaylistListView.DragItemsCompleted += (_, _) => SavePlaylistContent();
+            PlaylistListView.DragItemsCompleted += PlaylistListView_DragItemsCompleted;
             
             // 初始化播放状态显示
             UpdatePlaybackStatusDisplay();
+        }
+
+        private void PlaylistListView_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args) =>
+            SavePlaylistContent();
+
+        private void PlaylistMeta_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (sender is TextBlock meta)
+                meta.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+        }
+
+        private void PlaylistThumb_Loaded(object sender, RoutedEventArgs e) =>
+            RefreshRowThumbnail((Image)sender);
+
+        private void PlaylistThumb_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args) =>
+            RefreshRowThumbnail((Image)sender);
+
+        private void PlaylistThumb_Unloaded(object sender, RoutedEventArgs e) =>
+            ReviewSetVisuals.CancelAndClearImage((Image)sender);
+
+        private void RefreshRowThumbnail(Image image)
+        {
+            var placeholder = (image.Parent as Grid)?.Children.OfType<FontIcon>().FirstOrDefault();
+            if (_closed)
+            {
+                ReviewSetVisuals.CancelAndClearImage(image);
+                if (placeholder is not null) placeholder.Visibility = Visibility.Visible;
+                return;
+            }
+            var row = image.DataContext as PlaylistWallpaperRow;
+            string? path = row?.Wallpaper.PreviewPath;
+            ReviewSetVisuals.LoadRowThumbnail(
+                image,
+                placeholder,
+                path,
+                ThumbnailDecodePx,
+                _imageCache,
+                () => !_closed && image.IsLoaded && ReferenceEquals(image.DataContext, row));
         }
 
         private void RefreshPlaylistSelector(string? preferredName = null)
@@ -98,7 +164,7 @@ namespace WallArchivist.Views
                 PlaylistComboBox.SelectedIndex = 0;
                 PlaylistComboBox.IsEnabled = false;
                 _currentPlaylist = null;
-                PlaylistListView.ItemsSource = new List<WallpaperInfo>();
+                _rows.Clear();
                 PlaylistEmptyHint.Text = UiText.Get("还没有播放列表。点上方「新建」创建，或在主界面多选/右键壁纸加入播放列表。");
                 PlaylistEmptyHint.Visibility = Visibility.Visible;
                 RenamePlaylistButton.IsEnabled = false;
@@ -178,22 +244,18 @@ namespace WallArchivist.Views
 
         private void LoadPlaylistContent(string playlistName)
         {
-            // 加载播放列表内容
+            _rows.Clear();
             if (_viewModel != null && !string.IsNullOrEmpty(playlistName))
             {
                 var playlistContent = _viewModel.GetPlaylistContent(playlistName);
-                // 先设置为 null，再重新设置，强制 UI 刷新
-                PlaylistListView.ItemsSource = null;
-                PlaylistListView.ItemsSource = playlistContent;
-                bool empty = playlistContent.Count == 0;
+                foreach (var wallpaper in playlistContent)
+                    _rows.Add(new PlaylistWallpaperRow(wallpaper, ReviewSetVisuals.FormatWallpaperMeta(wallpaper)));
+                bool empty = _rows.Count == 0;
                 PlaylistEmptyHint.Text = UiText.Get("当前播放列表为空。可在主界面或壁纸集中右键壁纸「加入播放列表」。");
                 PlaylistEmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             }
             else
             {
-                // 如果 playlistName 为 null 或空，则清空列表
-                PlaylistListView.ItemsSource = null;
-                PlaylistListView.ItemsSource = new List<WallpaperInfo>();
                 PlaylistEmptyHint.Text = UiText.Get("还没有播放列表。点上方「新建」创建，或在主界面多选/右键壁纸加入播放列表。");
                 PlaylistEmptyHint.Visibility = Visibility.Visible;
             }
@@ -392,16 +454,9 @@ namespace WallArchivist.Views
         // 保存播放列表内容的方法，在需要时调用
         private void SavePlaylistContent()
         {
-            // 保存更改
             if (_viewModel != null && _currentPlaylist != null)
             {
-                // 获取当前播放列表内容
-                var playlistContent = PlaylistListView.ItemsSource as List<WallpaperInfo>;
-                if (playlistContent != null)
-                {
-                    // 保存播放列表内容
-                    _viewModel.SavePlaylistContent(_currentPlaylist, playlistContent);
-                }
+                _viewModel.SavePlaylistContent(_currentPlaylist, _rows.Select(row => row.Wallpaper).ToList());
             }
         }
 
@@ -431,7 +486,7 @@ namespace WallArchivist.Views
                 else
                 {
                     PlaybackStatusText.Text = UiText.Get("未播放");
-                    PlaybackStatusText.Foreground = ThemeService.Brush("TextSecondaryBrush");
+                    PlaybackStatusText.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
                     StopPlaybackButton.IsEnabled = false;
                 }
             }

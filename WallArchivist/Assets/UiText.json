@@ -4032,6 +4032,10 @@
     "v{0} · 开源许可与问题诊断": "v{0} · License and diagnostics",
     "重新运行主界面交互式导览，可随时跳过。": "Replay the interactive tour anytime.",
     "在默认阅读器中打开使用手册。": "Open the user guide document.",
-    "查看常用键盘快捷键（F1）。": "View common keyboard shortcuts (F1)."
+    "查看常用键盘快捷键（F1）。": "View common keyboard shortcuts (F1).",
+    "确认并下一张": "Confirm & next",
+    "上一张（←）": "Previous (←)",
+    "下一张（→）": "Next (→)",
+    "跳过当前壁纸，继续审核下一张。": "Skip this wallpaper and move to the next one."
   }
 }

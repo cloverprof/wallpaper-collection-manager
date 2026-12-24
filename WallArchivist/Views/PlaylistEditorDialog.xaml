@@ -33,17 +33,36 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <TextBlock Grid.Row="0" Text="{StaticResource Text_PlaylistContents}" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,0,0,8" />
-            <ListView x:Name="PlaylistListView" Grid.Row="1" CanReorderItems="True" AllowDrop="True" ReorderMode="Enabled" MaxHeight="260" MinHeight="64" ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <ListView x:Name="PlaylistListView" Grid.Row="1" CanReorderItems="True" AllowDrop="True" ReorderMode="Enabled" MaxHeight="280" MinHeight="64" ScrollViewer.VerticalScrollBarVisibility="Auto">
                 <ListView.ItemTemplate>
-                    <DataTemplate>
-                        <Grid Padding="8">
+                    <DataTemplate x:DataType="local:PlaylistWallpaperRow">
+                        <Grid Padding="4,5" ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="40" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="{Binding DisplayName}" VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" />
-                            <Button Grid.Column="1" Content="{StaticResource Text_Delete}" Click="RemoveFromPlaylistButton_Click" Tag="{Binding}" />
+                            <Border Width="40" Height="40" CornerRadius="6" Background="{ThemeResource SurfaceBrush}">
+                                <Grid>
+                                    <FontIcon Glyph="&#xEB9F;" FontSize="16"
+                                              Foreground="{ThemeResource TextSecondaryBrush}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <Image x:Name="PlaylistRowThumb" Stretch="UniformToFill"
+                                           Loaded="PlaylistThumb_Loaded"
+                                           DataContextChanged="PlaylistThumb_DataContextChanged"
+                                           Unloaded="PlaylistThumb_Unloaded" />
+                                </Grid>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="{x:Bind Title}" FontSize="13"
+                                           TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Title}" />
+                                <TextBlock Text="{x:Bind Meta}" FontSize="12"
+                                           Visibility="{x:Bind MetaVisibility}"
+                                           Loaded="PlaylistMeta_Loaded"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <Button Grid.Column="2" Content="{StaticResource Text_Delete}" VerticalAlignment="Center"
+                                    Click="RemoveFromPlaylistButton_Click" Tag="{x:Bind Wallpaper}" />
                         </Grid>
                     </DataTemplate>
                 </ListView.ItemTemplate>

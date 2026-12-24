@@ -11,11 +11,12 @@ namespace WallArchivist.Views;
 
 public sealed class WallpaperSetRow
 {
-    internal WallpaperSetRow(WallpaperSetFolder folder, string detail)
+    internal WallpaperSetRow(WallpaperSetFolder folder, string detail, string[]? collagePaths = null)
     {
         Folder = folder;
         Title = folder.Name;
         Detail = detail;
+        CollagePaths = collagePaths ?? [];
     }
 
     internal WallpaperSetRow(WallpaperSetItem item, WallpaperInfo? wallpaper, string? detail = null)
@@ -24,12 +25,18 @@ public sealed class WallpaperSetRow
         Wallpaper = wallpaper;
         Title = wallpaper is null ? item.Title : MainViewModel.WallpaperSetTitle(wallpaper);
         Detail = wallpaper is null ? UiText.Get("壁纸暂不可用") : (detail ?? "");
+        CollagePaths = [];
     }
 
     internal WallpaperSetFolder? Folder { get; }
     internal WallpaperSetItem? Item { get; }
     internal WallpaperInfo? Wallpaper { get; }
+    internal string[] CollagePaths { get; }
     public Symbol Icon => Folder is null ? Symbol.Pictures : Symbol.Folder;
+    public double ThumbnailBoxSize => Folder is not null && CollagePaths.Length > 0 ? 82 : 48;
+    public Visibility FolderCollageVisibility => Folder is not null && CollagePaths.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SingleThumbnailVisibility => Folder is null ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility FallbackIconVisibility => Folder is not null && CollagePaths.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
     public string Title { get; }
     public string Detail { get; }
     public Visibility DetailVisibility => Detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -122,6 +129,7 @@ public sealed partial class WallpaperSetsView : UserControl
     {
         _isUnloaded = false;
         if (_isDisposed || App.Current.IsExiting) return;
+        ApplyEmptyCardTheme();
         EnsureScrollViewersAttached();
         EnsureTourInitialized();
         if (_tourHintRequested && Visibility == Visibility.Visible)
@@ -144,21 +152,12 @@ public sealed partial class WallpaperSetsView : UserControl
         CancelPendingSessionScrollRestore();
         DetachAllScrollViewers();
         DetachTour();
-        ClearThumbnailSources(SetDirectoryList.ItemsPanelRoot);
-        ClearThumbnailSources(SetWallpaperPicker.ItemsPanelRoot);
+        ReviewSetVisuals.ClearImagesInTree(SetDirectoryList.ItemsPanelRoot);
+        ReviewSetVisuals.ClearImagesInTree(SetWallpaperPicker.ItemsPanelRoot);
         SetDirectoryList.ItemsSource = null;
         SetWallpaperPicker.ItemsSource = null;
         SetSourceList.ItemsSource = null;
         _library.Clear();
-
-        static void ClearThumbnailSources(DependencyObject? element)
-        {
-            if (element is null) return;
-            if (element is Image { Name: "SetThumbnail" } image) image.Source = null;
-            int count = VisualTreeHelper.GetChildrenCount(element);
-            for (int i = 0; i < count; i++)
-                ClearThumbnailSources(VisualTreeHelper.GetChild(element, i));
-        }
     }
 
     private void EnsureTourInitialized()
@@ -210,6 +209,7 @@ public sealed partial class WallpaperSetsView : UserControl
             queue.TryEnqueue(() => OnTourThemeChanged(sender, e));
             return;
         }
+        ApplyEmptyCardTheme();
         _tourChrome?.UpdateTheme(ThemeService.Brush("TextPrimaryBrush").Color, ThemeService.Brush("PrimaryBrush"));
     }
 
@@ -763,7 +763,8 @@ public sealed partial class WallpaperSetsView : UserControl
         {
             int visibleCount = folder.Wallpapers.Count(item =>
                 !_library.TryGetValue(item.Key, out var wp) || _model.MatchesContentRating(wp));
-            return new WallpaperSetRow(folder, UiText.Format($"{_store.Children(folder.Id).Count():N0} 个子文件夹 · {visibleCount:N0} 张壁纸"));
+            var collage = ResolveFolderCollagePaths(folder.Id);
+            return new WallpaperSetRow(folder, UiText.Format($"{_store.Children(folder.Id).Count():N0} 个子文件夹 · {visibleCount:N0} 张壁纸"), collage);
         });
 
         var items = _folderId is { } id ? _store.Get(id).Wallpapers : [];
@@ -808,6 +809,10 @@ public sealed partial class WallpaperSetsView : UserControl
             : !inFolder ? UiText.Get("新建一个壁纸集来整理壁纸。")
             : items.Length > 0 ? UiText.Get("当前内容分级没有可显示的壁纸。") : UiText.Get("添加壁纸，或导入一个分类文件夹。");
         DirectoryEmpty.Text = emptyText;
+        DirectoryEmptyIcon.Glyph = query.Length > 0 ? "\uE721" : !inFolder ? "\uE8F1" : "\uE8B7";
+        DirectoryEmptyActionButton.Visibility = !inFolder && query.Length == 0 && _loaded
+            ? Visibility.Visible : Visibility.Collapsed;
+        ApplyEmptyCardTheme();
         DirectoryEmptyCard.Visibility = rows.Length == 0 && emptyText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -1251,56 +1256,6 @@ public sealed partial class WallpaperSetsView : UserControl
         catch (Exception error) when (IsSetError(error))
         {
             SetStatus(UiText.Format($"无法加入壁纸。{error.Message}"));
-        }
-    }
-
-    private void Thumbnail_Loaded(object sender, RoutedEventArgs e) => RefreshThumbnail((Image)sender);
-
-    private void Thumbnail_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args) => RefreshThumbnail((Image)sender);
-
-    private async void RefreshThumbnail(Image image)
-    {
-        if (_isDisposed || _isUnloaded || App.Current.IsExiting)
-        {
-            image.Source = null;
-            return;
-        }
-        var row = image.DataContext as WallpaperSetRow;
-        string? path = row?.Wallpaper?.PreviewPath;
-        if (_imageCache is null || _imageCache.IsPaused || string.IsNullOrWhiteSpace(path))
-        {
-            image.Source = null;
-            return;
-        }
-        var immediate = _imageCache.GetThumbnail(path);
-        image.Source = immediate;
-        if (immediate is null && Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var asyncThumb = await _imageCache.GetThumbnailAsync(path);
-                if (!_isDisposed && !_isUnloaded && !App.Current.IsExiting
-                    && image.IsLoaded && ReferenceEquals(image.DataContext, row) && !_imageCache.IsPaused)
-                    image.Source = asyncThumb;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                System.Diagnostics.Debug.WriteLine($"WallpaperSet thumbnail load skipped: {ex.Message}");
-            }
-        }
-    }
-
-    internal void RefreshThumbnails()
-    {
-        Refresh(SetDirectoryList.ItemsPanelRoot);
-        Refresh(SetWallpaperPicker.ItemsPanelRoot);
-
-        void Refresh(DependencyObject? element)
-        {
-            if (element is null) return;
-            if (element is Image { Name: "SetThumbnail" } image) RefreshThumbnail(image);
-            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
-                Refresh(VisualTreeHelper.GetChild(element, i));
         }
     }
 
