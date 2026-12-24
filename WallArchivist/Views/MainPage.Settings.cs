@@ -27,7 +27,7 @@ public sealed partial class MainPage
         var themes = ThemeService.Active;
         bool light = themes.Mode == ElementTheme.Light;
         var secondaryBrush = BuildSettingsSecondaryBrush(themes, light);
-        var separatorBrush = ThemeService.Brush("MenuFlyoutSeparatorBackground");
+        var separatorBrush = BuildSettingsSeparatorBrush(themes, light);
 
         var flyout = UiFlyouts.Decorate(new Flyout
         {
@@ -65,6 +65,8 @@ public sealed partial class MainPage
                     bool isLightNow = active.Mode == ElementTheme.Light;
                     root.RequestedTheme = active.Mode;
                     secondaryBrush.Color = ComputeSettingsSecondaryColor(active, isLightNow);
+                    separatorBrush.Color = ComputeSettingsSeparatorColor(active, isLightNow);
+                    UiFlyouts.RefreshTheme(flyout);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
                 {
@@ -265,12 +267,24 @@ public sealed partial class MainPage
     private static SolidColorBrush BuildSettingsSecondaryBrush(ThemeService themes, bool light) =>
         new(ComputeSettingsSecondaryColor(themes, light));
 
+    private static SolidColorBrush BuildSettingsSeparatorBrush(ThemeService themes, bool light) =>
+        new(ComputeSettingsSeparatorColor(themes, light));
+
     private static Color ComputeSettingsSecondaryColor(ThemeService themes, bool light)
     {
         if (themes.IsHighContrast)
             return ThemeService.Brush("TextPrimaryBrush").Color;
         byte ink = light ? (byte)0x14 : (byte)0xF5;
         return Color.FromArgb(184, ink, ink, ink);
+    }
+
+    private static Color ComputeSettingsSeparatorColor(ThemeService themes, bool light)
+    {
+        if (themes.IsHighContrast)
+            return ThemeService.Brush("TextPrimaryBrush").Color;
+        return light
+            ? Color.FromArgb(0x18, 0x00, 0x00, 0x00)
+            : Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF);
     }
 
     private static StackPanel BuildQuickSettingsSegmented(

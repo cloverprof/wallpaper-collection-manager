@@ -224,6 +224,8 @@ public sealed partial class MainPage
         private HyperlinkButton? _dirtySaveAsLink;
         private string _renderedPresetSignature = "";
 
+        internal Action<Guid>? OnPresetDeleted { get; set; }
+
         private void BuildPresetStrip()
         {
             _presetScroll.Content = _presetStrip;
@@ -577,6 +579,7 @@ public sealed partial class MainPage
         private StackPanel BuildAddPresetCard()
         {
             var container = new StackPanel { Width = PresetCardWidth + 4, Spacing = 4 };
+            bool isLight = themes.Mode == ElementTheme.Light;
             var btn = new Button
             {
                 Width = PresetCardWidth + 4,
@@ -585,7 +588,9 @@ public sealed partial class MainPage
                 CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1),
                 BorderBrush = ThemeService.Brush("BorderBrush"),
-                Background = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
+                Background = new SolidColorBrush(isLight
+                    ? Color.FromArgb(14, 0, 0, 0)
+                    : Color.FromArgb(20, 255, 255, 255)),
                 Content = new FontIcon { Glyph = "\uE710", FontSize = 18 }
             };
             AutomationProperties.SetName(btn, UiText.Get("保存当前设置"));
@@ -632,8 +637,16 @@ public sealed partial class MainPage
             rename.Click += (_, _) =>
                 ShowPresetNameFlyout(anchor, UiText.Get("重命名"), preset.Name, name =>
                 {
-                    themes.PresetStore.Rename(preset.Id, name);
-                    RebuildPresetCards(force: true);
+                    try
+                    {
+                        _presetError.Visibility = Visibility.Collapsed;
+                        themes.PresetStore.Rename(preset.Id, name);
+                        RebuildPresetCards(force: true);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        ShowPresetError(ex.Message);
+                    }
                     return Task.CompletedTask;
                 });
 
@@ -835,6 +848,17 @@ public sealed partial class MainPage
                 flyout.Hide();
                 bool deleted = themes.PresetStore.Delete(preset.Id, themes.Persisted.ArtworkId);
                 if (!deleted) return;
+                if (themes.Persisted.ActivePresetId == preset.Id)
+                {
+                    var cleared = themes.Persisted with { ActivePresetId = null };
+                    try { cleared.Save(LocalDataPaths.ProfileDirectory); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Clearing deleted ActivePresetId skipped: {ex.Message}");
+                    }
+                    themes.RecordPersisted(cleared);
+                }
+                OnPresetDeleted?.Invoke(preset.Id);
                 if (Current.ActivePresetId == preset.Id)
                     Preview(Current with { ActivePresetId = null });
                 UiSoundService.Shared.Play(UiSoundCue.SoftBack);

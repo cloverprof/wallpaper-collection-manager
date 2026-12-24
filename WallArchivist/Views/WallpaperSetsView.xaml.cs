@@ -15,7 +15,7 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private sealed record MoveTarget(Guid Id, string Label);
 
-    private readonly WallpaperSetStore _store = new(LocalDataPaths.ProfileDirectory);
+    private WallpaperSetStore _store => _model.GetWallpaperSetsStore();
     private readonly MainViewModel _model;
     private readonly Action<WallpaperInfo, FrameworkElement> _applyWallpaper;
     private readonly Action<IList<MenuFlyoutItemBase>, PlaylistSelection> _populatePlaylistTargets;
@@ -343,8 +343,8 @@ public sealed partial class WallpaperSetsView : UserControl
             return;
         }
         _pendingReloadFromDisk = false;
+        Guid? previousFolderId = _folderId;
         _loaded = false;
-        _folderId = null;
         _picked.Clear();
         _sourcePath.Clear();
         _importRules.Clear();
@@ -357,6 +357,10 @@ public sealed partial class WallpaperSetsView : UserControl
         {
             loadError = UiText.Format($"无法读取壁纸集。{error.Message}");
         }
+        _folderId = loadError is null && previousFolderId is { } id
+            && _store.Find(id) is { Kind: WallpaperSetKind.Manual }
+            ? id
+            : null;
         ShowPage(Page.Directory, loadError);
         RefreshLibrary();
     }
@@ -1007,7 +1011,11 @@ public sealed partial class WallpaperSetsView : UserControl
             menu.Items.Add(MoveAction(row, id));
             var remove = new MenuFlyoutItem { Text = UiText.Get("移出此文件夹"), Icon = new SymbolIcon(Symbol.Remove) };
             ToolTipService.SetToolTip(remove, UiText.Get("从当前壁纸集移除这张壁纸的引用。"));
-            remove.Click += (_, _) => ChangeDirectory(() => _store.RemoveWallpaper(id, item.Key));
+            remove.Click += (_, _) => ChangeDirectory(() =>
+            {
+                _store.RemoveWallpaper(id, item.Key);
+                _onSetsChanged?.Invoke();
+            });
             menu.Items.Add(remove);
         }
         menu.ShowAt(anchor);
@@ -1104,8 +1112,16 @@ public sealed partial class WallpaperSetsView : UserControl
         dialog.IsPrimaryButtonEnabled = false;
         chooser.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = chooser.SelectedItem is MoveTarget;
         if (await TryShowSetDialogAsync(dialog) != ContentDialogResult.Primary || chooser.SelectedItem is not MoveTarget target) return;
-        if (row.Folder is { } folder) ChangeDirectory(() => _store.MoveFolder(folder.Id, target.Id));
-        else if (row.Item is { } item) ChangeDirectory(() => _store.MoveWallpaper(from, target.Id, item.Key));
+        if (row.Folder is { } folder) ChangeDirectory(() =>
+        {
+            _store.MoveFolder(folder.Id, target.Id);
+            _onSetsChanged?.Invoke();
+        });
+        else if (row.Item is { } item) ChangeDirectory(() =>
+        {
+            _store.MoveWallpaper(from, target.Id, item.Key);
+            _onSetsChanged?.Invoke();
+        });
     }
 
     private async Task RemoveFolderAsync(WallpaperSetFolder folder)
@@ -1292,6 +1308,7 @@ public sealed partial class WallpaperSetsView : UserControl
             int count = _store.AddWallpapers(id, _picked.Select(key => _library.GetValueOrDefault(key))
                 .OfType<WallpaperInfo>().Select(MainViewModel.ToWallpaperSetItem));
             _picked.Clear();
+            _onSetsChanged?.Invoke();
             ShowPage(Page.Directory, UiText.Format($"已加入 {count:N0} 张壁纸。"));
         }
         catch (Exception error) when (IsSetError(error))

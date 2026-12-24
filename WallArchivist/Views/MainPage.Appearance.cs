@@ -53,6 +53,11 @@ public sealed partial class MainPage
             };
             dialog.Resources["ContentDialogMaxWidth"] = Math.Max(548, contentWidth + 84);
             form = new AppearanceEditor(column, dialog, themes, narrow);
+            form.OnPresetDeleted = id =>
+            {
+                if (original.ActivePresetId == id)
+                    original = original with { ActivePresetId = null };
+            };
             form.Build();
             form.BuildPersonal(this);
             if (initialImage is not null || openCropper) dialog.Opened += async (_, _) =>

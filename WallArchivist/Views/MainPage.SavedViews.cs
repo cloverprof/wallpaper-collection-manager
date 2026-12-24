@@ -464,7 +464,6 @@ public sealed partial class MainPage
     private MenuFlyout BuildUnifiedSetContextMenu(WallpaperSetFolder entry)
     {
         var menu = UiFlyouts.CreateMenu();
-        var store = ViewModel.GetWallpaperSetsStore();
 
         var rename = new MenuFlyoutItem
         {
@@ -493,7 +492,7 @@ public sealed partial class MainPage
         {
             try
             {
-                store.TogglePin(entry.Id);
+                ViewModel.GetWallpaperSetsStore().TogglePin(entry.Id);
                 _wallpaperSetsView?.ReloadFromDisk();
                 RefreshPinnedSavedViews(force: true);
             }
@@ -520,7 +519,7 @@ public sealed partial class MainPage
                         .Where(item => !string.IsNullOrWhiteSpace(item.Key))
                         .ToArray();
                     string copyName = UiText.Format($"{entry.Name}（手动）");
-                    var created = store.FreezeSmartSetToManual(entry.Id, copyName, items);
+                    var created = ViewModel.GetWallpaperSetsStore().FreezeSmartSetToManual(entry.Id, copyName, items);
                     _wallpaperSetsView?.ReloadFromDisk();
                     RefreshPinnedSavedViews(force: true);
                     ShowToastNotification(UiText.Get("已复制为手动集"), created.Name);
@@ -544,7 +543,7 @@ public sealed partial class MainPage
         {
             try
             {
-                store.RemoveFolder(entry.Id);
+                ViewModel.GetWallpaperSetsStore().RemoveFolder(entry.Id);
                 if (_activeSmartSetId == entry.Id)
                 {
                     _activeSmartSetId = null;
@@ -624,10 +623,10 @@ public sealed partial class MainPage
 
     private async Task ApplySavedViewByShortcutIndexAsync(int zeroBasedIndex)
     {
-        if (zeroBasedIndex < 0) return;
-        var ordered = ViewModel.OrderedUnifiedWallpaperSets();
-        if (zeroBasedIndex >= ordered.Length) return;
-        var target = ordered[zeroBasedIndex];
+        if (zeroBasedIndex < 0 || ViewModel.GeneralSceneryOnly) return;
+        var pinned = ViewModel.OrderedUnifiedWallpaperSets().Where(entry => entry.Pinned).ToArray();
+        if (zeroBasedIndex >= pinned.Length) return;
+        var target = pinned[zeroBasedIndex];
         CloseNavigation();
         if (target.Kind == WallpaperSetKind.SmartFilter)
         {

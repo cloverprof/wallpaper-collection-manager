@@ -379,9 +379,6 @@ public sealed class ThemePresetStore
     internal ThemePreset Create(string name, AppearanceSettings source, string? sourceWallpaperKey = null, byte[]? artworkPngBytes = null)
     {
         var settings = ThemePresetSettings.FromAppearance(source);
-        if (settings.Personal && settings.ArtworkId is { } artId)
-            EnsurePresetArtworkFile(_profileDirectory, artId, artworkPngBytes);
-
         var now = DateTimeOffset.UtcNow;
         var preset = new ThemePreset
         {
@@ -397,8 +394,27 @@ public sealed class ThemePresetStore
         {
             if (_presets.Count >= MaxPresets)
                 throw new InvalidOperationException(UiText.Format($"主题预设数量已达上限（{MaxPresets}）。"));
-            _presets.Add(preset);
-            SaveLocked();
+            if (HasDuplicateNameLocked(preset.Name, excludeId: null))
+                throw new InvalidOperationException(UiText.Get("已存在同名预设。"));
+
+            bool wroteArt = false;
+            if (settings.Personal && settings.ArtworkId is { } artId)
+            {
+                wroteArt = !File.Exists(PresetArtworkPath(_profileDirectory, artId));
+                EnsurePresetArtworkFile(_profileDirectory, artId, artworkPngBytes);
+            }
+            try
+            {
+                _presets.Add(preset);
+                SaveLocked();
+            }
+            catch
+            {
+                _presets.RemoveAll(p => p.Id == preset.Id);
+                if (wroteArt && settings.ArtworkId is { } rollbackArtId)
+                    TryDeleteUnreferencedArtwork(_profileDirectory, rollbackArtId);
+                throw;
+            }
         }
         Changed?.Invoke(this, EventArgs.Empty);
         return preset;
@@ -408,15 +424,20 @@ public sealed class ThemePresetStore
     {
         if (id == Guid.Empty) return null;
         var nextSettings = ThemePresetSettings.FromAppearance(source);
-        if (nextSettings.Personal && nextSettings.ArtworkId is { } nextArtId)
-            EnsurePresetArtworkFile(_profileDirectory, nextArtId, artworkPngBytes);
-
         string? oldArtworkId = null;
         ThemePreset? updated = null;
         lock (_gate)
         {
             int idx = _presets.FindIndex(p => p.Id == id);
             if (idx < 0) return null;
+
+            bool wroteArt = false;
+            if (nextSettings.Personal && nextSettings.ArtworkId is { } nextArtId)
+            {
+                wroteArt = !File.Exists(PresetArtworkPath(_profileDirectory, nextArtId));
+                EnsurePresetArtworkFile(_profileDirectory, nextArtId, artworkPngBytes);
+            }
+
             var existing = _presets[idx];
             oldArtworkId = existing.Settings.ArtworkId;
             updated = (existing with
@@ -425,8 +446,18 @@ public sealed class ThemePresetStore
                 SourceWallpaperKey = sourceWallpaperKey ?? existing.SourceWallpaperKey,
                 UpdatedUtc = DateTimeOffset.UtcNow
             }).Normalize();
-            _presets[idx] = updated;
-            SaveLocked();
+            try
+            {
+                _presets[idx] = updated;
+                SaveLocked();
+            }
+            catch
+            {
+                _presets[idx] = existing;
+                if (wroteArt && nextSettings.ArtworkId is { } rollbackArtId)
+                    TryDeleteUnreferencedArtwork(_profileDirectory, rollbackArtId);
+                throw;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(oldArtworkId)
@@ -442,14 +473,17 @@ public sealed class ThemePresetStore
     internal ThemePreset? Rename(Guid id, string newName)
     {
         if (id == Guid.Empty || string.IsNullOrWhiteSpace(newName)) return null;
+        string normalizedName = NormalizeName(newName);
         ThemePreset? updated = null;
         lock (_gate)
         {
             int idx = _presets.FindIndex(p => p.Id == id);
             if (idx < 0) return null;
+            if (HasDuplicateNameLocked(normalizedName, excludeId: id))
+                throw new InvalidOperationException(UiText.Get("已存在同名预设。"));
             updated = (_presets[idx] with
             {
-                Name = NormalizeName(newName),
+                Name = normalizedName,
                 UpdatedUtc = DateTimeOffset.UtcNow
             }).Normalize();
             _presets[idx] = updated;
@@ -463,34 +497,72 @@ public sealed class ThemePresetStore
     {
         if (id == Guid.Empty) return null;
         ThemePreset? copy = null;
-        string? artworkToEnsure = null;
         lock (_gate)
         {
             var source = _presets.FirstOrDefault(p => p.Id == id);
             if (source is null) return null;
             if (_presets.Count >= MaxPresets)
                 throw new InvalidOperationException(UiText.Format($"主题预设数量已达上限（{MaxPresets}）。"));
+            string baseName = string.IsNullOrWhiteSpace(copyName)
+                ? NormalizeName(UiText.Format($"{source.Name} 副本"))
+                : NormalizeName(copyName);
+            string finalName = baseName;
+            if (string.IsNullOrWhiteSpace(copyName))
+            {
+                for (int suffix = 2; HasDuplicateNameLocked(finalName, excludeId: null); suffix++)
+                {
+                    string tag = $" {suffix}";
+                    string stem = baseName.Length + tag.Length > MaxNameLength
+                        ? baseName[..(MaxNameLength - tag.Length)].TrimEnd()
+                        : baseName;
+                    finalName = stem + tag;
+                }
+            }
+            else if (HasDuplicateNameLocked(finalName, excludeId: null))
+            {
+                throw new InvalidOperationException(UiText.Get("已存在同名预设。"));
+            }
+
             var now = DateTimeOffset.UtcNow;
-            string name = string.IsNullOrWhiteSpace(copyName)
-                ? UiText.Format($"{source.Name} 副本")
-                : copyName;
             copy = (source with
             {
                 Id = Guid.NewGuid(),
-                Name = NormalizeName(name),
+                Name = finalName,
                 CreatedUtc = now,
                 UpdatedUtc = now
             }).Normalize();
-            artworkToEnsure = copy.Settings.Personal ? copy.Settings.ArtworkId : null;
-            _presets.Add(copy);
-            SaveLocked();
-        }
 
-        if (artworkToEnsure is not null)
-            EnsurePresetArtworkFile(_profileDirectory, artworkToEnsure);
+            string? artworkToEnsure = copy.Settings.Personal ? copy.Settings.ArtworkId : null;
+            bool wroteArt = false;
+            if (artworkToEnsure is not null)
+            {
+                wroteArt = !File.Exists(PresetArtworkPath(_profileDirectory, artworkToEnsure));
+                EnsurePresetArtworkFile(_profileDirectory, artworkToEnsure);
+            }
+            try
+            {
+                _presets.Add(copy);
+                SaveLocked();
+            }
+            catch
+            {
+                _presets.RemoveAll(p => p.Id == copy.Id);
+                if (wroteArt && artworkToEnsure is not null)
+                    TryDeleteUnreferencedArtwork(_profileDirectory, artworkToEnsure);
+                throw;
+            }
+        }
 
         Changed?.Invoke(this, EventArgs.Empty);
         return copy;
+    }
+
+    private bool HasDuplicateNameLocked(string name, Guid? excludeId)
+    {
+        string trimmed = name.Trim();
+        return _presets.Any(p =>
+            p.Id != excludeId
+            && string.Equals(p.Name.Trim(), trimmed, StringComparison.OrdinalIgnoreCase));
     }
 
     internal bool Delete(Guid id, string? activePersistedArtworkId = null)

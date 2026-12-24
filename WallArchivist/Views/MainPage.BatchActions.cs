@@ -275,8 +275,7 @@ public sealed partial class MainPage
     {
         try
         {
-            var store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
-            store.Load();
+            var store = ViewModel.GetWallpaperSetsStore();
             var roots = store.Children(null).OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
             foreach (var root in roots)
             {
@@ -305,8 +304,7 @@ public sealed partial class MainPage
                     if (!await dlg.ShowCenteredAsync()) return;
                     string name = dlg.Input?.Trim() ?? "";
                     if (name.Length == 0) return;
-                    var freshStore = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
-                    freshStore.Load();
+                    var freshStore = ViewModel.GetWallpaperSetsStore();
                     Guid newId = freshStore.CreateFolder(null, name);
                     AddWallpapersToSetFolder(newId, name, selected, freshStore);
                 }
@@ -327,12 +325,7 @@ public sealed partial class MainPage
     {
         try
         {
-            var store = loadedStore;
-            if (store is null)
-            {
-                store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
-                store.Load();
-            }
+            var store = loadedStore ?? ViewModel.GetWallpaperSetsStore();
             var setItems = selected
                 .Select(w => (Key: ClassificationFolderCover.IdentityOf(w), Title: w.DisplayName))
                 .Where(x => !string.IsNullOrWhiteSpace(x.Key))
@@ -340,6 +333,7 @@ public sealed partial class MainPage
                 .ToArray();
             int added = store.AddWallpapers(folderId, setItems);
             _wallpaperSetsView?.ReloadFromDisk();
+            RefreshPinnedSavedViews(force: true);
             ShowToastNotification(UiText.Get("壁纸集"),
                 added > 0 ? UiText.Format($"已向壁纸集「{folderName}」加入 {added:N0} 张壁纸。")
                           : UiText.Format($"所选壁纸均已在「{folderName}」中。"));

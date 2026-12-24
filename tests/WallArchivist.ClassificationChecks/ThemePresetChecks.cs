@@ -19,6 +19,7 @@ internal static class ThemePresetChecks
             CheckDirtyDetection(check);
             CheckVaultAndLibraryBackup(root.FullName, check);
             CheckSeasonsAssetRemoved(check);
+            CheckWaveERegressionGuards(root.FullName, check);
         }
         finally
         {
@@ -425,5 +426,100 @@ internal static class ThemePresetChecks
         var pngs = Directory.GetFiles(themesDir, "*.png");
         check(!File.Exists(Path.Combine(themesDir, "Seasons.png")) && pngs.Length == 16,
             $"Seasons.png is removed and exactly 16 theme PNGs remain (actual={pngs.Length})");
+    }
+
+    private static void CheckWaveERegressionGuards(string root, Action<bool, string> check)
+    {
+        string dir = Path.Combine(root, "wavee-guards");
+        Directory.CreateDirectory(dir);
+        byte[] samplePng = [137, 80, 78, 71, 13, 10, 26, 10, 7, 8, 9];
+        var store = new ThemePresetStore(dir);
+
+        // 1. UpdateFromAppearance on missing Guid must NOT leave an orphan PNG.
+        string missingArtId = Guid.NewGuid().ToString("N");
+        var missingUpdate = store.UpdateFromAppearance(
+            Guid.NewGuid(),
+            new AppearanceSettings { Scene = SceneTheme.CustomId, ArtworkId = missingArtId },
+            "workshop:1",
+            samplePng);
+        check(missingUpdate is null && !File.Exists(ThemePresetStore.PresetArtworkPath(dir, missingArtId)),
+            "Wave E: UpdateFromAppearance for nonexistent preset returns null without leaving orphan PNG");
+
+        // 2. Case-insensitive duplicate name rejection in Create (and zero orphan PNG left behind).
+        var first = store.Create("Night Fog", new AppearanceSettings { Scene = "city" });
+        string dupArtId = Guid.NewGuid().ToString("N");
+        bool dupCreateRejected = false;
+        try
+        {
+            store.Create("night fog", new AppearanceSettings { Scene = SceneTheme.CustomId, ArtworkId = dupArtId }, "workshop:2", samplePng);
+        }
+        catch (InvalidOperationException)
+        {
+            dupCreateRejected = true;
+        }
+        check(dupCreateRejected && store.Count == 1 && !File.Exists(ThemePresetStore.PresetArtworkPath(dir, dupArtId)),
+            "Wave E: Create rejects case-insensitive duplicate name without writing orphan PNG");
+
+        // 3. Rename rejects collision with another preset (case-insensitive) and allows case-only self rename.
+        var second = store.Create("Day Mist", new AppearanceSettings { Scene = "mono" });
+        bool dupRenameRejected = false;
+        try { store.Rename(second.Id, "NIGHT FOG"); }
+        catch (InvalidOperationException) { dupRenameRejected = true; }
+        var selfRenamed = store.Rename(first.Id, "night fog");
+        check(dupRenameRejected
+              && store.Get(second.Id)?.Name == "Day Mist"
+              && selfRenamed?.Name == "night fog",
+            "Wave E: Rename rejects colliding preset name and permits case-only self rename");
+
+        // 4. Duplicate with auto-name deduplicates repeatedly; explicit collision throws.
+        var dup1 = store.Duplicate(second.Id);
+        var dup2 = store.Duplicate(second.Id);
+        bool explicitDupRejected = false;
+        try { store.Duplicate(second.Id, "day mist"); }
+        catch (InvalidOperationException) { explicitDupRejected = true; }
+        check(dup1 is not null && dup2 is not null
+              && !string.Equals(dup1.Name, dup2.Name, StringComparison.OrdinalIgnoreCase)
+              && explicitDupRejected,
+            "Wave E: Duplicate auto-deduplicates repeated copies and rejects explicit name collision");
+
+        // 5. Create at MaxPresets rejects BEFORE persisting orphan PNG.
+        for (int i = store.Count; i < ThemePresetStore.MaxPresets; i++)
+            store.Create($"Fill {i}", new AppearanceSettings { Scene = "camp" });
+        string overflowArtId = Guid.NewGuid().ToString("N");
+        bool overflowRejected = false;
+        try
+        {
+            store.Create("Overflow Preset", new AppearanceSettings { Scene = SceneTheme.CustomId, ArtworkId = overflowArtId }, "workshop:3", samplePng);
+        }
+        catch (InvalidOperationException)
+        {
+            overflowRejected = true;
+        }
+        check(overflowRejected
+              && store.Count == ThemePresetStore.MaxPresets
+              && !File.Exists(ThemePresetStore.PresetArtworkPath(dir, overflowArtId)),
+            "Wave E: Create at MaxPresets throws without writing orphan PNG");
+
+        // 6. Reload() picks up restored theme-presets.json, fires Changed, and prevents stale overwrite.
+        string reloadDir = Path.Combine(root, "wavee-reload");
+        Directory.CreateDirectory(reloadDir);
+        var liveStore = new ThemePresetStore(reloadDir);
+        liveStore.Create("Stale Memory", new AppearanceSettings { Scene = "city" });
+        int changedCount = 0;
+        liveStore.Changed += (_, _) => changedCount++;
+
+        var restoredWriter = new ThemePresetStore(reloadDir);
+        var staleId = restoredWriter.List().Single().Id;
+        restoredWriter.Delete(staleId);
+        var restoredPreset = restoredWriter.Create("From Backup", new AppearanceSettings { Scene = "prism" });
+
+        liveStore.Reload();
+        var addedAfterReload = liveStore.Create("After Reload", new AppearanceSettings { Scene = "gilt" });
+        var diskAfter = new ThemePresetStore(reloadDir);
+        check(changedCount >= 1
+              && diskAfter.Get(staleId) is null
+              && diskAfter.Get(restoredPreset.Id)?.Name == "From Backup"
+              && diskAfter.Get(addedAfterReload.Id)?.Name == "After Reload",
+            "Wave E: Reload() syncs restored presets, raises Changed, and prevents stale memory overwrite");
     }
 }
