@@ -1,15 +1,25 @@
 # WallArchivist AI 开发者指引（架构、排坑与扩展）
 
-这份文档随仓库公开，方便有本地 AI Harness（Claude Code、Codex、Antigravity、Cursor、DeepSeek 等）的开源用户直接让 AI 看懂代码结构、修 bug 或加自定义功能。先读完本页，再按需求跳转到具体模块。
+这份文档随仓库公开，也随安装包/便携包附带在 `WallArchivist.exe` 同级目录，方便有本地 AI Harness（Claude Code、Codex、Antigravity、Cursor、DeepSeek 等）的用户直接让 AI 看懂代码结构、修 bug 或加自定义功能。先读完本页，再按需求跳转到具体模块。
+
+- **开源仓库地址**：`https://github.com/cloverprof/wallpaper-collection-manager`
 
 [AI 分类执行协议](AI-Classification.md) · [AI 补标签教程](AI-Classification-Tutorial.md) · [社区分类库](Community-Classification.md) · [分类与检索规则](library-classification.md)
 
-## 1. 给 AI Harness 的快速起步提示
+## 1. 从安装包目录出发的 4 步闭环（含快速起步提示）
 
-把仓库打开后，可以直接给你的 AI 助手发这段话：
+只下载了安装包或便携版的用户，可以直接把 `WallArchivist.exe` 所在目录（含本文件）交给本地 AI Harness，按下面 4 步闭环：
+
+1. **定位程序与数据目录**：确认 `WallArchivist.exe` 目录与本文件；按第 4 节解析用户数据目录（安装版默认 `%LOCALAPPDATA%\WallArchivist`，便携版看 `WallArchivist.profile.txt`）。
+2. **`git clone` 源码**：在独立工作目录拉取开源仓库：`git clone https://github.com/cloverprof/wallpaper-collection-manager.git`（已在仓库内则跳过）。
+3. **复现修 Bug / 加功能**：先用最小搜索确认目标模块，使用隔离参数 `--profile "$env:TEMP\WallArchivist-DevProfile" --windowed` 复现与验证，严禁触碰用户 `Library`、Steam 原文件或 `classification.manual.json`。
+4. **快验与热更新**：按第 6 节跑 Release x64 零警告编译与 `ClassificationChecks`；如需让本地程序用上新改动，先提醒用户退出运行中的 `WallArchivist.exe` 并留好备份，再替换或从构建目录启动测试。
+
+可以直接给 AI 助手发这段话：
 
 ```text
-请先阅读 docs/AI-Developer-Guide.md，遵守里面的工程红线与本机数据安全要求。
+请先阅读 AI-Developer-Guide.md（仓库内位于 docs/AI-Developer-Guide.md），遵守里面的工程红线与本机数据安全要求。
+开源仓库：https://github.com/cloverprof/wallpaper-collection-manager（如当前只有安装目录，请先 git clone 到独立目录）。
 我要改动的功能是：<描述目标>。
 改动前先用最小搜索确认相关文件，改完后运行 ClassificationChecks 和 Release x64 编译验证；
 不要触碰用户的 Library 或 Steam 工坊原始文件，不要创建桌面快捷方式，也不要擅自发 B 站外网请求。
@@ -24,7 +34,7 @@
   - `WallArchivist/Classification/`：规则引擎、索引、壁纸集 V2、智能集查询、分享包、撤销栈、健康巡检、社区词库校验与合并。
   - `WallArchivist/Services/`：本机路径、外观与主题预设、材质状态、B 站导入与封面匹配 V2、创意工坊三通道、原生 GPU 滤镜、高清导出与 PKG/TEX 解包、三层数据保险箱、离线视觉推理。
   - `WallArchivist/ViewModels/`：主窗口视图模型及分类、社区、视觉、壁纸集、备份拆分文件。
-  - `WallArchivist/Views/`：主页面（按模块拆分为 `MainPage.*.cs`）、壁纸卡片（`WallpaperItem.*.cs`）、8 个独立子窗口与共享控件。
+  - `WallArchivist/Views/`：主页面（按模块拆分为 `MainPage.*.cs`）、壁纸卡片（`WallpaperItem.*.cs`）、8 个独立业务子窗口（连同 `InputDialog` 与 `enableLiveGlass: false` 的 `ToastNotificationWindow`，共 10 个 `WindowMaterialHelper.Sync` 调用点）与共享控件。
   - `WallArchivist/Assets/`：`ClassificationRules.json`（与 `community/community-classification.json` 字节一致）、`UiText.json`、主题图集与 `Models/` 下的 5 个离线视觉资产。
   - `native/WallGlass/`：可选 Rust 原生实时桌面折射模块（`wall_glass.dll`）。
   - `community/`：社区分类库 `community-classification.json`、`manifest.json`（当前 `v2026.12.24.3`：178 作品、978 角色、21 景色、1,638 条目）与投稿目录。
@@ -36,7 +46,7 @@
 | 模块 | 关键文件 | 当前实现要点 |
 | --- | --- | --- |
 | 主界面、卡片布局与 5 层字形阴影 | `Views/MainPage.*.cs`, `Views/WallpaperItem.xaml`, `Views/WallpaperItem.Layout.cs`, `Views/WallpaperItem.GlyphShadow.cs`, `Services/CardLayoutSpec.cs` | 默认 `1:1` 封面，支持 `Footer`（题注）/ `Overlay`（磨砂叠加）/ `CleanOverlay`（极净叠加）/ `Minimal`（纯图）。`CleanOverlay` 用统一白字加 5 层 GPU `DropShadow`（4 向 1px 膨胀近似 + 1 层软阴影，低占用退化 2 层），共享单个 `TextBlock.GetAlphaMask()`。`Overlay`/`Minimal` 使用 48px 缩略图裁剪出的轻薄磨砂底条并遵循浅/深主题极性锁 |
-| 液态玻璃与子窗口材质 | `native/WallGlass/`, `Services/DesktopGlass.cs`, `Services/WindowMaterialState.cs`, `Views/WindowMaterialHelper.cs` | 可选 `wall_glass.dll` 提供 DComp 实时折射，默认关闭；8 个独立窗口统一接入 `WindowMaterialHelper`，单槽位让渡防止主/子窗口抢占折射，不可用或低占用模式自动回退 `FrostedBackdrop` |
+| 液态玻璃与子窗口材质 | `native/WallGlass/`, `Services/DesktopGlass.cs`, `Services/WindowMaterialState.cs`, `Views/WindowMaterialHelper.cs` | 可选 `wall_glass.dll` 提供 DComp 实时折射，默认关闭；共 10 个 `WindowMaterialHelper.Sync` 调用点（8 个独立业务子窗口 + `InputDialog` + `enableLiveGlass: false` 的 `ToastNotificationWindow`）统一接入 `WindowMaterialHelper`，单槽位让渡防止主/子窗口抢占折射，不可用或低占用模式自动回退 `FrostedBackdrop` |
 | 分类引擎与视觉 V2 | `Classification/ClassificationFolderPath.cs`, `Classification/ClassificationIndex.cs`, `Services/VisualStyleTaxonomy.cs`, `Services/VisualStyleIndex.cs`, `Services/VisualPixelStyleAnalyzer.cs`, `Services/VisualVibeClassifier.cs` | 13 个活跃维度（9 常规 + 4 视觉；已移除 `Mood`）。双栏无滚动条分组选单（`ClassificationRegularColumn` / `ClassificationVisualColumn`）。色调 12 桶含 `multicolor` / `unclassified`，画风 14 类 + `unclassified` 严格门槛。`ShowTopicWorksInWorkView` 控制“按作品”视图是否显示 `topic-*` 夹 |
 | 5 个内置离线视觉资产 | `Assets/Models/`, `Services/LocalVisionSessionPool.cs`, `Services/LocalFaceDetector.cs`, `Services/LocalVisualClassifier.cs` | 共 5 个文件：**3 个 ONNX 模型**（`anime_face_v1.4_n.onnx` 12.1 MB、`tinyclip_vit8m_uint8.onnx` 24.3 MB、`yunet_2023mar.onnx` 0.23 MB）+ **2 个 FP16 文本向量库**（`visual-scenery-bank.json` 35 KB、`visual-vibe-bank.json` 38 KB）。纯 CPU `OnnxRuntime` 1.22.0，按需加载，空闲 18 秒自动卸载 |
 | 壁纸集 V2（手动 + 智能集） | `Classification/WallpaperSetStore.cs`, `Classification/SmartSetQuery.cs`, `Views/WallpaperSetsView.*.cs` | `wallpaper-sets.json`（`CurrentVersion = 2`），统一 `Manual`（可嵌套）与 `SmartFilter` 动态智能集、置顶 `Ctrl+1..9`，自动无损迁移 V1 与旧 `saved-views.json` |

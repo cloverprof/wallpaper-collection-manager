@@ -46,6 +46,8 @@
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\docs\AI-Classification-Tutorial.md" Link="AI-Classification-Tutorial.md"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <Content Include="..\docs\AI-Developer-Guide.md" Link="AI-Developer-Guide.md"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\docs\Community-Classification.md" Link="Community-Classification.md"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\LICENSE" Link="LICENSE"
