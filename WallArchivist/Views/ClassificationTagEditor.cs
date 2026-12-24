@@ -13,7 +13,8 @@ namespace WallArchivist.Views;
 
 internal sealed class ClassificationTagEditor
 {
-    private const double CoverSize = 160;
+    private const double CoverSize = 240;
+    private const double CoverMaxHeight = 220;
     private const double BatchThumbSize = 48;
     private const int MaxBatchThumbs = 6;
 
@@ -50,7 +51,7 @@ internal sealed class ClassificationTagEditor
     };
     private readonly TextBlock _nameText = new() { FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _metaText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly Image _coverImage = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Image _coverImage = new() { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly FontIcon _coverPlaceholder = new() { Glyph = "\uEB9F", FontSize = 30, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly List<Image> _batchImages = [];
     private readonly List<CancellationTokenSource> _batchCts = [];
@@ -167,7 +168,7 @@ internal sealed class ClassificationTagEditor
             IsPrimaryButtonEnabled = false
         };
 
-        double targetMaxWidth = batch ? 560 : 700;
+        double targetMaxWidth = batch ? 560 : 760;
         if (root.Size.Width < 360)
         {
             _dialog.Resources["ContentDialogMinWidth"] = Math.Max(210, root.Size.Width - 12);
@@ -299,13 +300,15 @@ internal sealed class ClassificationTagEditor
     {
         var coverFrame = new Border
         {
-            Width = CoverSize,
-            Height = CoverSize,
+            Width = stacked ? double.NaN : CoverSize,
+            Height = stacked ? double.NaN : CoverMaxHeight,
+            MinHeight = stacked ? 135 : 0,
+            MaxHeight = CoverMaxHeight,
             CornerRadius = ReviewSetVisuals.ResolveCardCornerRadius(),
             Background = ReviewSetVisuals.ResolveCardBrush(),
             BorderBrush = ReviewSetVisuals.ResolveHoverBorderBrush(),
             BorderThickness = new Thickness(1),
-            HorizontalAlignment = stacked ? HorizontalAlignment.Center : HorizontalAlignment.Left
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
         var coverInner = new Grid();
         coverInner.Children.Add(_coverPlaceholder);
@@ -316,7 +319,7 @@ internal sealed class ClassificationTagEditor
         {
             Spacing = 8,
             Width = stacked ? double.NaN : CoverSize,
-            HorizontalAlignment = stacked ? HorizontalAlignment.Stretch : HorizontalAlignment.Left
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
         leftPane.Children.Add(coverFrame);
         leftPane.Children.Add(_nameText);
@@ -348,7 +351,7 @@ internal sealed class ClassificationTagEditor
 
         for (int i = 0; i < shown; i++)
         {
-            var thumbImage = new Image { Stretch = ReviewSetVisuals.ResolveImageStretch() };
+            var thumbImage = new Image { Stretch = Stretch.Uniform };
             var placeholder = new FontIcon { Glyph = "\uEB9F", FontSize = 18, Foreground = secondaryBrush };
             var inner = new Grid();
             inner.Children.Add(placeholder);
@@ -464,7 +467,7 @@ internal sealed class ClassificationTagEditor
     {
         CancelPreviewLoads();
         _coverImage.Source = null;
-        _coverImage.Stretch = ReviewSetVisuals.ResolveImageStretch();
+        _coverImage.Stretch = Stretch.Uniform;
         _coverPlaceholder.Visibility = Visibility.Visible;
 
         if (_closed || string.IsNullOrWhiteSpace(previewPath)) return;

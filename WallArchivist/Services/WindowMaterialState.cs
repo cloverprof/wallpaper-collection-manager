@@ -196,10 +196,10 @@ internal readonly record struct SecondaryGlassSurfacePalette(
             int lightBoost = mat.BackdropLuma is { } ll && double.IsFinite(ll)
                 ? (int)Math.Round(Math.Clamp((0.55 - ll) / 0.40, 0d, 1d) * 20d)
                 : (mat.LiveGlassAttached ? 6 : 0);
-            byte panelA = (byte)Math.Min(224, LerpByte(132, 214, t) + lightBoost);
-            byte cardA = (byte)Math.Min(214, LerpByte(116, 204, t) + lightBoost);
-            byte hoverA = (byte)Math.Min(234, cardA + 24);
-            byte stripA = (byte)Math.Min(218, LerpByte(126, 208, t) + lightBoost);
+            byte panelA = (byte)Math.Min(228, LerpByte(164, 218, t) + lightBoost);
+            byte cardA = (byte)Math.Min(218, LerpByte(160, 210, t) + lightBoost);
+            byte hoverA = (byte)Math.Min(238, cardA + 24);
+            byte stripA = (byte)Math.Min(222, LerpByte(158, 212, t) + lightBoost);
             byte pillA = LerpByte(148, 218, s);
             byte subtleA = LerpByte(96, 134, t);
             return new SecondaryGlassSurfacePalette(
@@ -225,10 +225,10 @@ internal readonly record struct SecondaryGlassSurfacePalette(
         int darkBoost = mat.BackdropLuma is { } dl && double.IsFinite(dl)
             ? (int)Math.Round(Math.Clamp((dl - 0.45) / 0.40, 0d, 1d) * 26d)
             : (mat.LiveGlassAttached ? 8 : 0);
-        byte darkPanelA = (byte)Math.Min(216, LerpByte(92, 186, t) + darkBoost);
-        byte darkCardA = (byte)Math.Min(204, LerpByte(74, 168, t) + darkBoost);
+        byte darkPanelA = (byte)Math.Min(216, LerpByte(148, 190, t) + darkBoost);
+        byte darkCardA = (byte)Math.Min(208, LerpByte(150, 188, t) + darkBoost);
         byte darkHoverA = (byte)Math.Min(226, darkCardA + 28);
-        byte darkStripA = (byte)Math.Min(210, LerpByte(86, 178, t) + darkBoost);
+        byte darkStripA = (byte)Math.Min(210, LerpByte(146, 188, t) + darkBoost);
         byte darkPillA = LerpByte(132, 212, s);
         byte darkSubtleA = LerpByte(40, 68, t);
         return new SecondaryGlassSurfacePalette(

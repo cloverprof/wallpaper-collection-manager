@@ -75,7 +75,6 @@ public sealed partial class RandomPickDeckWindow : Window
     private readonly SolidColorBrush _pillWhiteFg = new(Colors.White);
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
-    private bool _lastFillPreviews;
     private TextShadowHelper? _textShadowHelper;
     private readonly SolidColorBrush _cardBrush = new(Color.FromArgb(81, 20, 27, 38));
     private readonly SolidColorBrush _cardHoverBrush = new(Color.FromArgb(108, 30, 40, 56));
@@ -411,12 +410,9 @@ public sealed partial class RandomPickDeckWindow : Window
     private bool ApplyThemeResources()
     {
         var theme = ThemeService.Active;
-        bool fillPreviews = theme.Current.FillPreviews;
         var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
-        if (_lastThemeSignature == signature && _lastFillPreviews == fillPreviews)
+        if (_lastThemeSignature == signature)
             return false;
-
-        _lastFillPreviews = fillPreviews;
 
         WindowMaterialHelper.Sync(this, Root, ref _backdrop, OnLiveGlassChanged);
         signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
@@ -791,7 +787,7 @@ public sealed partial class RandomPickDeckWindow : Window
         var wp = slot.Wallpaper;
         bool isPinned = slot.IsPinned;
         var radius = Math.Clamp(ThemeService.Active.Current.Theme.Radius, 6, 12);
-        var imageStretch = ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
+        var imageStretch = Stretch.Uniform;
 
         var cardBorder = new Border
         {
@@ -1068,7 +1064,7 @@ public sealed partial class RandomPickDeckWindow : Window
     private Border BuildPkDuelCard(WallpaperInfo wp, bool isLeft, int generation, CancellationToken token)
     {
         var radius = Math.Clamp(ThemeService.Active.Current.Theme.Radius + 2, 8, 12);
-        var imageStretch = ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
+        var imageStretch = Stretch.Uniform;
         var card = new Border
         {
             CornerRadius = new CornerRadius(radius),
@@ -1175,7 +1171,7 @@ public sealed partial class RandomPickDeckWindow : Window
     private Border BuildPkWinnerCard(WallpaperInfo winner, int generation, CancellationToken token)
     {
         var radius = Math.Clamp(ThemeService.Active.Current.Theme.Radius + 2, 10, 12);
-        var imageStretch = ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
+        var imageStretch = Stretch.Uniform;
         var card = new Border
         {
             CornerRadius = new CornerRadius(radius),

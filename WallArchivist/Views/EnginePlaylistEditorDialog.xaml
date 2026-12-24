@@ -36,7 +36,7 @@
                                 <FontIcon Glyph="&#xEB9F;" FontSize="16"
                                           Foreground="{ThemeResource TextSecondaryBrush}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                <Image x:Name="EngineRowThumb" Stretch="UniformToFill"
+                                <Image x:Name="EngineRowThumb" Stretch="Uniform"
                                        Loaded="EngineThumb_Loaded"
                                        DataContextChanged="EngineThumb_DataContextChanged"
                                        Unloaded="EngineThumb_Unloaded" />

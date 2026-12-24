@@ -72,8 +72,7 @@ internal static class ReviewSetVisuals
     internal static CornerRadius ResolveBadgeCornerRadius() =>
         TryResource("BadgeCornerRadius") is CornerRadius cr ? cr : new CornerRadius(4);
 
-    internal static Stretch ResolveImageStretch() =>
-        ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
+    internal static Stretch ResolveImageStretch() => Stretch.Uniform;
 
     internal static int ComputeDecodeWidth(double logicalSize, XamlRoot? root, int minPx = 80, int maxPx = 400)
     {

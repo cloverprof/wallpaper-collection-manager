@@ -1643,9 +1643,9 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     {
         var coverImage = new Image
         {
-            Height = 132,
+            Height = 152,
             Stretch = previewStretch,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center
         };
         if (TryGetCachedBitmap(item.Id, out var cachedImg))
@@ -1653,7 +1653,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
         var coverBox = new Grid
         {
-            Height = 132,
+            Height = 152,
             CornerRadius = new CornerRadius(6),
             Background = cardBrush
         };
@@ -2099,8 +2099,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         return new SolidColorBrush(ColorHelper.FromArgb(0xB8, ink.R, ink.G, ink.B));
     }
 
-    private static Stretch FillPreviewStretch() =>
-        ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
+    private static Stretch FillPreviewStretch() => Stretch.Uniform;
 
     private static Border MakeOverlayPill(string text, Brush background, Brush foreground, CornerRadius cornerRadius) => new()
     {

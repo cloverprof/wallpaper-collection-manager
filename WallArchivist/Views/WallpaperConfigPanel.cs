@@ -156,7 +156,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
         _thumbImage = new Image
         {
-            Stretch = ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform
+            Stretch = Stretch.Uniform
         };
         _headerBar.Children.Add(new Border
         {

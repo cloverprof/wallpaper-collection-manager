@@ -210,7 +210,7 @@ internal sealed partial class WorkshopSubscribeDialog
         byte[]? data = preloadedBytes is { Length: > 0 } ? preloadedBytes : null;
         if (data is null)
         {
-            string url = WorkshopSubscriptions.BuildResizedPreviewUrl(item.PreviewUrl, 320, 200);
+            string url = WorkshopSubscriptions.BuildCardPreviewUrl(item.PreviewUrl, 512);
             if (string.IsNullOrEmpty(url)) return null;
 
             bool acquired = false;

@@ -96,7 +96,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private Border CreateCardElement()
     {
-        var cover = new Image { Stretch = Stretch.UniformToFill };
+        var cover = new Image { Stretch = Stretch.Uniform };
         var coverFallbackIcon = new FontIcon
         {
             Glyph = "\uEB9F",
@@ -188,7 +188,7 @@ public sealed partial class WorkshopBrowserWindow
             Child = selectBox
         };
 
-        // True 1:1 square cover surface (matches 99.4% of Wallpaper Engine Workshop covers with zero cropping)
+        // Preserves full original aspect ratio (1:1, 16:9, portrait) with zero cropping.
         var mediaFrame = new Border
         {
             CornerRadius = new CornerRadius(8, 8, 0, 0),

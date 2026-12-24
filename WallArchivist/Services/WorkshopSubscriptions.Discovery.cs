@@ -298,8 +298,8 @@ internal static partial class WorkshopSubscriptions
         BuildResizedPreviewUrl(previewUrl, width, height, letterbox: true);
 
     /// <summary>
-    /// Builds a crisp UI card preview URL on Steam CDN without forcing <c>impolicy=Letterbox</c>
-    /// black sidebars on 1:1 square Wallpaper Engine previews (so WinUI UniformToFill crops cleanly).
+    /// Builds a crisp UI card preview URL on Steam CDN without <c>impolicy=Letterbox</c>
+    /// black bars, preserving the original aspect ratio for uncropped Uniform display.
     /// </summary>
     public static string BuildCardPreviewUrl(string? previewUrl, int maxDimension = 512)
     {

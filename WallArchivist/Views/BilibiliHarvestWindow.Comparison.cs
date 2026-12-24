@@ -156,7 +156,7 @@ public sealed partial class BilibiliHarvestWindow
         {
             Title = link, TitleText = title, Select = select,
             Status = CreateSpecText(12.5, FontWeights.SemiBold),
-            Cover = CreateCoverPairSlot(number == 0 ? UiText.Get("工坊") : $"{number}", 90, 90,
+            Cover = CreateCoverPairSlot(number == 0 ? UiText.Get("工坊") : $"{number}", 160, 108,
                 () => _ = InspectRowAsync(ctrl, number - 1)).Slot,
             Author = Caption("", 12.5), Subs = CreateSpecText(17, FontWeights.SemiBold),
             Votes = CreateSpecText(12.5, FontWeights.SemiBold), Basis = CreateSpecText(13, FontWeights.SemiBold),
@@ -214,12 +214,12 @@ public sealed partial class BilibiliHarvestWindow
             bili.Frame.Width = size.Width;
             bili.Frame.Height = size.Height;
         }
-        // Keep Workshop candidate frames square so 1:1 covers are never cropped to 16:9.
+        // Give Workshop candidates full natural width and generous height for uncropped Uniform display.
         if (ctrl.Cells.Count > 0)
         {
             var candidateFrame = ctrl.Cells[0].Cover.Frame;
-            candidateFrame.Width = size.Height;
-            candidateFrame.Height = size.Height;
+            candidateFrame.Width = size.Width;
+            candidateFrame.Height = Math.Max(size.Height, 108);
         }
     }
 
@@ -276,9 +276,9 @@ public sealed partial class BilibiliHarvestWindow
     {
         var cell = NewCell(ctrl, number);
         var stack = new StackPanel { Spacing = 4 };
-        cell.Cover.Frame.Width = 145;
-        cell.Cover.Frame.Height = 145;
-        cell.Cover.Frame.HorizontalAlignment = HorizontalAlignment.Center;
+        cell.Cover.Frame.Width = double.NaN;
+        cell.Cover.Frame.Height = 184;
+        cell.Cover.Frame.HorizontalAlignment = HorizontalAlignment.Stretch;
         stack.Children.Add(cell.Cover.Frame);
         cell.Title.Height = 23;
         stack.Children.Add(cell.Title);
@@ -306,7 +306,9 @@ public sealed partial class BilibiliHarvestWindow
 
     private RowController CreateMatrix()
     {
-        var body = Columns(10, 208, 0);
+        const double sourceColWidth = 232;
+        const double sourceColGap = sourceColWidth + 10;
+        var body = Columns(10, sourceColWidth, 0);
         var ctrl = ComparisonShell("Matrix", body);
         var source = new Grid { Margin = new Thickness(2, 7, 2, 7), RowSpacing = 4 };
         foreach (int height in new[] { 0, 46, 32, 32, 32, 32 })
@@ -314,6 +316,7 @@ public sealed partial class BilibiliHarvestWindow
         var cover = SourceCover(ctrl);
         cover.Width = double.NaN;
         cover.Height = double.NaN;
+        cover.HorizontalAlignment = HorizontalAlignment.Stretch;
         cover.VerticalAlignment = VerticalAlignment.Stretch;
         var title = SourceLink(ctrl, true);
         ctrl.BiliTitleText!.TextWrapping = TextWrapping.Wrap;
@@ -344,18 +347,20 @@ public sealed partial class BilibiliHarvestWindow
         void Arrange(double width)
         {
             int slots = Root.ActualWidth > 0 ? (Root.ActualWidth >= 1080 ? 3 : 2)
-                : ResolveResponsiveCandidateSlots(width - 218);
+                : ResolveResponsiveCandidateSlots(width - sourceColGap);
             if (width <= 0 || (hasArranged && slots == page.Slots && Math.Abs(width - lastWidth) < 2.0)) return;
             lastWidth = width;
             hasArranged = true;
-            double colWidth = ((width - 218 - (slots - 1) * 8) / slots) - 14;
-            double side = Math.Clamp(Math.Round(colWidth), 145, 220);
+            double colWidth = ((width - sourceColGap - (slots - 1) * 8) / slots) - 14;
+            // Stretch covers across the full candidate card width with generous height for both 16:9 and 1:1.
+            double coverHeight = Math.Clamp(Math.Round(colWidth), 156, 260);
             foreach (var cell in ctrl.Cells)
             {
-                cell.Cover.Frame.Width = side;
-                cell.Cover.Frame.Height = side;
+                cell.Cover.Frame.Width = double.NaN;
+                cell.Cover.Frame.HorizontalAlignment = HorizontalAlignment.Stretch;
+                cell.Cover.Frame.Height = coverHeight;
             }
-            body.Height = side + 184;
+            body.Height = coverHeight + 196;
             if (slots == page.Slots) return;
             page.Slots = slots;
             candidates.ColumnDefinitions[2].Width = slots == 3 ? new GridLength(1, GridUnitType.Star) : new GridLength(0);

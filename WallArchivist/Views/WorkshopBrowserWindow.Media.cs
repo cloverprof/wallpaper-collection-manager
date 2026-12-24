@@ -209,6 +209,11 @@ public sealed partial class WorkshopBrowserWindow
                 Bitmap = bitmap, IsAnimatedGif = false, AccountedBytes = accounted
             };
             _detailHeroItemId = id;
+            _detailHeroAspect = bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0
+                ? (double)bitmap.PixelHeight / bitmap.PixelWidth
+                : null;
+            if (_detailHeroFrame is { ActualWidth: >= 1 } frame)
+                UpdateDetailHeroHeight(frame.ActualWidth);
             _detailHeroImage.Source = bitmap;
             _previewCache?.SetDetailHero(id, entry, accounted);
         }

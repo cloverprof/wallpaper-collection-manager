@@ -155,7 +155,7 @@ internal sealed partial class WallpaperConfigPanel
             accent = ThemeService.Brush("TextPrimaryBrush").Color;
 
         AlertInfoBrush.Color = Color.FromArgb(light ? (byte)34 : (byte)42, accent.R, accent.G, accent.B);
-        _thumbImage.Stretch = theme.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
+        _thumbImage.Stretch = Stretch.Uniform;
 
         FooterBorderBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(40, 255, 255, 255);
         DividerBrush.Color = light ? Color.FromArgb(40, 15, 23, 42) : Color.FromArgb(45, 255, 255, 255);

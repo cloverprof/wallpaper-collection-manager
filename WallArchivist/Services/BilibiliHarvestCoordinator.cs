@@ -4483,7 +4483,7 @@ internal sealed class BilibiliHarvestCoordinator : IDisposable
                     return;
                 }
                 using var stepCts = CreatePreviewTimeoutCts(token);
-                string resizedUrl = WorkshopSubscriptions.BuildResizedPreviewUrl(cand.PreviewUrl, 320, 180);
+                string resizedUrl = WorkshopSubscriptions.BuildCardPreviewUrl(cand.PreviewUrl, 512);
                 byte[]? bytes = await _workshopGateway.DownloadPreviewBytesAsync(
                     string.IsNullOrEmpty(resizedUrl) ? cand.PreviewUrl : resizedUrl, stepCts.Token);
                 if (bytes is { Length: > 0 })

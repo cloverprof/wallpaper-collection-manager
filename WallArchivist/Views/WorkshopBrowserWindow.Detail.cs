@@ -14,6 +14,8 @@ namespace WallArchivist.Views;
 public sealed partial class WorkshopBrowserWindow
 {
     private Image? _detailHeroImage;
+    private Border? _detailHeroFrame;
+    private double? _detailHeroAspect;
     private TextBlock? _detailTitleText;
     private Button? _detailAuthorButton;
     private Grid? _detailStatsHost;
@@ -95,16 +97,18 @@ public sealed partial class WorkshopBrowserWindow
         };
         var heroFrame = new Border
         {
-            MaxHeight = 360, CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinHeight = 140,
+            CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1), BorderBrush = _borderHairlineBrush,
             Background = _coverFallbackBrush,
             Child = new Grid { Children = { _detailHeroImage, _detailFrost } }
         };
+        _detailHeroFrame = heroFrame;
         heroFrame.SizeChanged += (_, e) =>
         {
             if (_isClosed || e.NewSize.Width < 1) return;
-            double side = Math.Min(360, Math.Round(e.NewSize.Width));
-            if (Math.Abs(heroFrame.Height - side) > 0.5) heroFrame.Height = side;
+            UpdateDetailHeroHeight(e.NewSize.Width);
         };
 
         _detailExtraPreviewsHost = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -702,8 +706,21 @@ public sealed partial class WorkshopBrowserWindow
         ClearHeroBitmap();
     }
 
+    private void UpdateDetailHeroHeight(double availableWidth)
+    {
+        if (_detailHeroFrame is null || availableWidth < 1) return;
+        double ratio = _detailHeroAspect is { } a && double.IsFinite(a) && a > 0 ? a : 1.0;
+        double targetHeight = Math.Clamp(
+            Math.Round(availableWidth * ratio),
+            120,
+            Math.Max(360, Math.Round(availableWidth * 1.4)));
+        if (Math.Abs(_detailHeroFrame.Height - targetHeight) > 0.5)
+            _detailHeroFrame.Height = targetHeight;
+    }
+
     private void ClearHeroBitmap()
     {
+        _detailHeroAspect = null;
         if (_detailHeroImage is not null)
         {
             try { _detailHeroImage.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
