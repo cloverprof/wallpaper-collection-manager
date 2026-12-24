@@ -33,7 +33,8 @@ internal enum CleanupIntent
 {
     None,
     AfterSuccessfulSubscription,
-    ExplicitRemoval
+    ExplicitRemoval,
+    ExplicitKeep
 }
 
 internal enum CandidateMatchOrigin

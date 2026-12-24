@@ -251,22 +251,22 @@ internal static class BilibiliCoverMatcherChecks
             && evFlat.VisualScore <= BilibiliCoverMatcher.InsufficientTextureScoreCap,
             $"Flat low-texture covers return InsufficientTexture (got {evFlat.Kind}, score={evFlat.VisualScore:P1})");
 
-        // 4. Direct guard verification on ScoreAlignment:
-        //    - gradient < 0.15 => capped at 55%
-        //    - spatial support < 0.35 => capped at 59%
+        // 4. Direct guard verification on ScoreAlignment (V3 smooth penalties, strict high-conf guards):
+        //    - gradient < 0.15 => smooth penalty (no hard 55% cap), RejectedLowStructure, high-conf blocked
+        //    - spatial support < 0.35 => smooth penalty (no hard 59% cap), RejectedLowStructure, high-conf blocked
         //    - raw luma < 0.35 => high-confidence forbidden even if robust luma is 0.99!
         var prof = BilibiliCoverMatcher.Extract(refA, 320, 180)!;
         var dummyTr = new BilibiliCoverAlignment.OverlapTransform(1f, 0f, 0f, 1f, 1f, CoverRegionRect.Full, CoverRegionRect.Full);
 
         var lowGradEv = BilibiliCoverMatcher.ScoreAlignment(prof, prof, new BilibiliCoverAlignment.WindowEvaluation(
             dummyTr, 0.90f, 0.95f, 0.94f, 0.10f, 2f, 0.80f, 12, 4, 40f, 40f, 12f, 12f, 0f));
-        check(lowGradEv.VisualScore <= 0.5501f && lowGradEv.Kind == CoverMatchKind.RejectedLowStructure && !lowGradEv.IsHighConfidenceEligible,
-            $"Low-gradient guard caps visual score at 55% (got {lowGradEv.VisualScore:P1})");
+        check(lowGradEv.VisualScore < 0.65f && lowGradEv.Kind == CoverMatchKind.RejectedLowStructure && !lowGradEv.IsHighConfidenceEligible,
+            $"Low-gradient guard applies smooth penalty and blocks high-confidence (got {lowGradEv.VisualScore:P1})");
 
         var lowSupportEv = BilibiliCoverMatcher.ScoreAlignment(prof, prof, new BilibiliCoverAlignment.WindowEvaluation(
             dummyTr, 0.90f, 0.95f, 0.94f, 0.80f, 2f, 0.30f, 12, 4, 40f, 40f, 12f, 12f, 0f));
-        check(lowSupportEv.VisualScore <= 0.5901f && lowSupportEv.Kind == CoverMatchKind.RejectedLowStructure && !lowSupportEv.IsHighConfidenceEligible,
-            $"Low spatial-support guard caps visual score at 59% (got {lowSupportEv.VisualScore:P1})");
+        check(lowSupportEv.VisualScore > 0.59f && lowSupportEv.Kind == CoverMatchKind.RejectedLowStructure && !lowSupportEv.IsHighConfidenceEligible,
+            $"Low spatial-support guard removes 59% hard cliff while blocking high-confidence (got {lowSupportEv.VisualScore:P1})");
 
         var lowRawEv = BilibiliCoverMatcher.ScoreAlignment(prof, prof, new BilibiliCoverAlignment.WindowEvaluation(
             dummyTr, 0.30f, 0.99f, 0.82f, 0.70f, 4f, 0.80f, 10, 4, 40f, 40f, 12f, 12f, 0f));

@@ -7,6 +7,8 @@ namespace WallArchivist.Services;
 internal static class BilibiliCoverMatcher
 {
     internal const int MatcherVersion = 2;
+    // Incremented whenever scoring calibration changes without breaking the V2 feature schema.
+    internal const int CalibrationRevision = 1;
 
     // Strictly sums to 1.00 (report section 4.6).
     internal const float WeightLuma = 0.50f;
@@ -15,14 +17,26 @@ internal static class BilibiliCoverMatcher
     internal const float WeightChroma = 0.07f;
 
     internal const float MinRawLumaForHighConfidence = 0.35f;
-    internal const float MinScoreForHighConfidence = 0.55f;
+    // Unified with BilibiliCandidatePolicy.DefaultHighConfidenceMinVisualPercent (60%).
+    internal const float MinScoreForHighConfidence = BilibiliCandidatePolicy.DefaultHighConfidenceMinVisualPercent / 100f;
     internal const float LowGradientCapThreshold = 0.15f;
-    internal const float LowGradientScoreCap = 0.55f;
     internal const float LowSpatialSupportThreshold = 0.35f;
-    internal const float LowSpatialSupportScoreCap = 0.59f;
+    internal const float SpatialPenaltyMax = 0.12f;
+    internal const float SpatialPenaltyLow = 0.18f;
+    internal const float SpatialPenaltyHigh = 0.42f;
+    internal const float GradientPenaltyMax = 0.10f;
+    internal const float GradientPenaltyLow = 0.08f;
+    internal const float GradientPenaltyHigh = 0.22f;
     internal const float InsufficientTextureScoreCap = 0.30f;
     internal const int MinHighConfidenceValidBlocks = 6;
     internal const int MinHighConfidenceQuadrants = 3;
+
+    internal static float SmoothStep(float a, float b, float x)
+    {
+        if (b <= a) return x >= b ? 1f : 0f;
+        float t = Math.Clamp((x - a) / (b - a), 0f, 1f);
+        return t * t * (3f - 2f * t);
+    }
 
     internal static CoverFeatureProfile? Extract(ReadOnlySpan<byte> bgra, int width, int height) =>
         BilibiliCoverFeatures.Extract(bgra, width, height);
@@ -145,8 +159,6 @@ internal static class BilibiliCoverMatcher
         float baseScore = WeightLuma * l + WeightGradient * g + WeightSpatial * p + WeightChroma * c;
         float coverageFactor = 0.90f + 0.10f * BilibiliCoverAlignment.Clamp01(
             (MathF.Max(cA, cB) - BilibiliCoverAlignment.MinMaxCoverage) / 0.28f);
-        float visualScore = Math.Clamp(baseScore * coverageFactor, 0f, 1f);
-
         bool overlapLowTexture = best.StdA < 6f
             || best.StdB < 6f
             || best.GradRmsA < BilibiliCoverFeatures.LowTextureGradRmsThreshold
@@ -157,6 +169,14 @@ internal static class BilibiliCoverMatcher
             && best.StdB >= 8f
             && best.GradRmsA >= 4f
             && best.GradRmsB >= 4f;
+
+        // V3 smooth penalties replace the old 0.55 / 0.59 hard score cliffs while keeping
+        // IsHighConfidenceEligible safety gating strict for low-evidence matches.
+        float spatialPenalty = SpatialPenaltyMax * (1f - SmoothStep(SpatialPenaltyLow, SpatialPenaltyHigh, p));
+        float gradientPenalty = sufficientTextureForGradGuard
+            ? GradientPenaltyMax * (1f - SmoothStep(GradientPenaltyLow, GradientPenaltyHigh, best.GradientCorr))
+            : 0f;
+        float visualScore = Math.Clamp(baseScore * coverageFactor - spatialPenalty - gradientPenalty, 0f, 1f);
 
         CoverMatchKind kind;
         bool highConfEligible = true;
@@ -177,7 +197,6 @@ internal static class BilibiliCoverMatcher
 
             if (best.GradientCorr < LowGradientCapThreshold && sufficientTextureForGradGuard)
             {
-                visualScore = MathF.Min(visualScore, LowGradientScoreCap);
                 kind = CoverMatchKind.RejectedLowStructure;
                 highConfEligible = false;
                 guardReason = "low-gradient";
@@ -185,7 +204,6 @@ internal static class BilibiliCoverMatcher
 
             if (p < LowSpatialSupportThreshold)
             {
-                visualScore = MathF.Min(visualScore, LowSpatialSupportScoreCap);
                 kind = CoverMatchKind.RejectedLowStructure;
                 highConfEligible = false;
                 guardReason ??= "low-spatial-support";

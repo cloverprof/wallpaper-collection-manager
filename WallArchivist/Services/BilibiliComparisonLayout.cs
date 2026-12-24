@@ -202,4 +202,150 @@ internal static class BilibiliComparisonLayout
         uint h = (uint)Math.Max(1, Math.Round(sourceHeight * scale));
         return (w, h);
     }
+
+    // ─── V3 Full-Width Workbench Layout, Grid & Wheel Pure Math (Astra Section 01.2 / 02.2 / 03.5) ───
+
+    public const double V3WindowSidePadding = 16.0;
+    public const double V3RailWorkspaceGap = 16.0;
+    public const double V3TotalHorizontalChrome = V3WindowSidePadding * 2 + V3RailWorkspaceGap; // 48 DIP
+    public const double V3MinRailWidth = 320.0;
+    public const double V3MaxRailWidth = 480.0;
+    public const double V3RailWidthRatio = 0.23;
+    public const double V3TitleBarHeight = 48.0;
+    public const double V3ToolbarHeight = 44.0;
+    public const double V3FooterHeight = 68.0;
+    public const double V3LargeMinCardWidth = 272.0;
+    public const double V3LargeGap = 12.0;
+    public const double V3CompactMinCardWidth = 172.0;
+    public const double V3CompactGap = 8.0;
+    public const double V3WheelMaxHorizontalInset = 22.0;
+    public const int V3WheelPoolSlotCount = 9;
+    public const int V3WheelVisibleSlotCount = 7;
+
+    /// <summary>
+    /// Unbounded V3 rail width: Clamp(320, availableWidth * 0.23, 480).
+    /// </summary>
+    public static double ResolveV3RailWidth(double availableWidthDip) =>
+        Math.Clamp(availableWidthDip * V3RailWidthRatio, V3MinRailWidth, V3MaxRailWidth);
+
+    /// <summary>
+    /// Unbounded V3 right workspace width (removes the legacy 1552 / 1680 global cap completely).
+    /// </summary>
+    public static double ResolveV3WorkspaceWidth(double availableWidthDip) =>
+        Math.Max(0.0, availableWidthDip - ResolveV3RailWidth(availableWidthDip) - V3TotalHorizontalChrome);
+
+    public static BilibiliV3WindowMetrics ComputeV3WindowMetrics(double availableWidthDip, double availableHeightDip)
+    {
+        double safeW = Math.Max(0.0, availableWidthDip);
+        double safeH = Math.Max(0.0, availableHeightDip);
+        double railWidth = ResolveV3RailWidth(safeW);
+        double workspaceWidth = Math.Max(0.0, safeW - railWidth - V3TotalHorizontalChrome);
+        double sourceInfoHeight = safeW < 1400.0 ? 112.0 : (safeW < 1800.0 ? 128.0 : 144.0);
+        double wheelCoverWidth = safeW < 1400.0 ? 82.0 : (safeW < 1800.0 ? 100.0 : 124.0);
+        double wheelCoverHeight = safeW < 1400.0 ? 46.0 : (safeW < 1800.0 ? 56.0 : 70.0);
+        double bodyHeight = Math.Max(0.0, safeH - V3TitleBarHeight - V3FooterHeight);
+
+        return new BilibiliV3WindowMetrics(
+            AvailableWidth: safeW,
+            AvailableHeight: safeH,
+            SidePadding: V3WindowSidePadding,
+            RailWidth: railWidth,
+            RailWorkspaceGap: V3RailWorkspaceGap,
+            WorkspaceWidth: workspaceWidth,
+            TitleBarHeight: V3TitleBarHeight,
+            SourceInfoHeight: sourceInfoHeight,
+            ToolbarHeight: V3ToolbarHeight,
+            FooterHeight: V3FooterHeight,
+            BodyHeight: bodyHeight,
+            WheelCoverWidth: wheelCoverWidth,
+            WheelCoverHeight: wheelCoverHeight,
+            LargeColumns: ComputeV3ColumnCount(workspaceWidth, V3LargeMinCardWidth, V3LargeGap),
+            CompactColumns: ComputeV3ColumnCount(workspaceWidth, V3CompactMinCardWidth, V3CompactGap));
+    }
+
+    public static int ComputeV3ColumnCount(double workspaceWidthDip, double minCardWidthDip, double gapDip)
+    {
+        if (workspaceWidthDip <= 0 || minCardWidthDip <= 0) return 1;
+        return Math.Max(1, (int)Math.Floor((workspaceWidthDip + gapDip) / (minCardWidthDip + gapDip)));
+    }
+
+    /// <summary>
+    /// Computes V3 responsive grid columns/rows with auto-compact fallback when large cards exceed 2 rows.
+    /// Respects explicit user choice (<paramref name="userPrefersCompact"/> != null).
+    /// </summary>
+    public static BilibiliV3GridPlan ComputeV3GridPlan(
+        double workspaceWidthDip,
+        int candidateCount,
+        bool? userPrefersCompact = null)
+    {
+        int largeCols = ComputeV3ColumnCount(workspaceWidthDip, V3LargeMinCardWidth, V3LargeGap);
+        int compactCols = ComputeV3ColumnCount(workspaceWidthDip, V3CompactMinCardWidth, V3CompactGap);
+        int count = Math.Max(0, candidateCount);
+        int largeRows = count == 0 ? 0 : (int)Math.Ceiling(count / (double)largeCols);
+        int compactRows = count == 0 ? 0 : (int)Math.Ceiling(count / (double)compactCols);
+
+        bool useCompact = userPrefersCompact ?? (largeRows > 2 && compactRows < largeRows);
+        int cols = useCompact ? compactCols : largeCols;
+        int rows = useCompact ? compactRows : largeRows;
+        double gap = useCompact ? V3CompactGap : V3LargeGap;
+        double cardWidth = cols > 0
+            ? Math.Max(0.0, Math.Floor((Math.Max(0.0, workspaceWidthDip) - Math.Max(0, cols - 1) * gap) / cols))
+            : 0.0;
+
+        return new BilibiliV3GridPlan(
+            IsCompact: useCompact,
+            Columns: cols,
+            Rows: rows,
+            CardWidth: cardWidth,
+            Gap: gap,
+            RequiresVerticalScroll: rows > 2);
+    }
+
+    /// <summary>
+    /// Pure gentle-arc wheel transform for a pooled slot (Astra Section 02.2).
+    /// </summary>
+    public static BilibiliV3WheelTransform ComputeV3WheelTransform(double visualIndex, int slotItemIndex, double slotPitchDip)
+    {
+        double d = slotItemIndex - visualIndex;
+        double absD = Math.Abs(d);
+        double u = Math.Clamp(absD / 3.0, 0.0, 1.0);
+        double dx = -V3WheelMaxHorizontalInset * u * u;
+        double dy = d * Math.Max(0.0, slotPitchDip);
+        double scale = 1.0 - 0.105 * Math.Pow(u, 1.4);
+        double opacity = 1.0 - 0.43 * Math.Pow(u, 1.6);
+        if (absD > 3.0)
+            opacity *= Math.Max(0.0, 4.0 - absD);
+        return new BilibiliV3WheelTransform(dx, dy, scale, Math.Clamp(opacity, 0.0, 1.0));
+    }
 }
+
+internal readonly record struct BilibiliV3WindowMetrics(
+    double AvailableWidth,
+    double AvailableHeight,
+    double SidePadding,
+    double RailWidth,
+    double RailWorkspaceGap,
+    double WorkspaceWidth,
+    double TitleBarHeight,
+    double SourceInfoHeight,
+    double ToolbarHeight,
+    double FooterHeight,
+    double BodyHeight,
+    double WheelCoverWidth,
+    double WheelCoverHeight,
+    int LargeColumns,
+    int CompactColumns);
+
+internal readonly record struct BilibiliV3GridPlan(
+    bool IsCompact,
+    int Columns,
+    int Rows,
+    double CardWidth,
+    double Gap,
+    bool RequiresVerticalScroll);
+
+internal readonly record struct BilibiliV3WheelTransform(
+    double TranslateX,
+    double TranslateY,
+    double Scale,
+    double Opacity);

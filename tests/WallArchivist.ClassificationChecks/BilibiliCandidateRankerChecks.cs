@@ -469,8 +469,8 @@ internal static class BilibiliCandidateRankerChecks
             && item.ManualWorkshopId == 8007UL
             && item.IsManualPickFilteredOut
             && !item.ShouldCleanup
-            && item.CleanupIntent == CleanupIntent.None,
-            "Filtered-out manual pick #7 pauses subscription, preserves ManualWorkshopId, does NOT swap to another candidate, and clears auto-cleanup");
+            && item.CleanupIntent == CleanupIntent.AfterSuccessfulSubscription,
+            "Filtered-out manual pick #7 pauses subscription & execution while preserving ManualWorkshopId and original AfterSuccessfulSubscription intent");
 
         coord.ApplyPolicyToBucket(BilibiliHarvestBucket.NeedsReview, BilibiliCandidatePolicy.DefaultNeedsReview);
         check(item.ShouldSubscribe
@@ -481,12 +481,14 @@ internal static class BilibiliCandidateRankerChecks
             "Relaxing filter restores paused manual pick #7 automatically");
 
         // 3. Manual cancel (ManualNone) persists across threshold and sort changes (NEVER silently re-checked!)
+        //    V3 Astra Section 06.2: cancelling last selection keeps removal checked as ExplicitRemoval.
         coord.TrySelectCandidate(manualNoneItem, 8902UL, autoCleanupOnSelect: true);
         coord.TrySelectCandidate(manualNoneItem, null);
         check(manualNoneItem.SelectionIntent == CandidateSelectionIntent.ManualNone
             && !manualNoneItem.ShouldSubscribe
-            && !manualNoneItem.ShouldCleanup,
-            "Manual cancel sets ManualNone and clears auto-cleanup");
+            && manualNoneItem.ShouldCleanup
+            && manualNoneItem.CleanupIntent == CleanupIntent.ExplicitRemoval,
+            "Manual cancel sets ManualNone and transitions AfterSuccessfulSubscription to ExplicitRemoval");
 
         coord.ApplyPolicyToBucket(BilibiliHarvestBucket.NeedsReview, BilibiliCandidatePolicy.DefaultNeedsReview with { MinVisualPercent = 50, Sort = CandidateSortMode.Subscribers });
         check(manualNoneItem.SelectionIntent == CandidateSelectionIntent.ManualNone
@@ -548,15 +550,16 @@ internal static class BilibiliCandidateRankerChecks
             && !items[79].ShouldSubscribe,
             "1-click Undo restores exact prior state for all 100 items");
 
-        // BatchClearSubscriptionsInBucket clears AfterSuccessfulSubscription while preserving ExplicitRemoval
+        // BatchClearSubscriptionsInBucket preserves removal intent (AfterSuccessfulSubscription -> ExplicitRemoval)
         coord.BatchSelectFirstInBucket(BilibiliHarvestBucket.NeedsReview, BilibiliCandidatePolicy.DefaultNeedsReview, autoCleanupOnSelect: true);
         var clearRes = coord.BatchClearSubscriptionsInBucket(BilibiliHarvestBucket.NeedsReview);
         check(clearRes.SelectedVideoCount == 0
             && items.All(i => !i.ShouldSubscribe && i.SelectionIntent == CandidateSelectionIntent.ManualNone)
-            && !items[0].ShouldCleanup
+            && items[0].ShouldCleanup
+            && items[0].CleanupIntent == CleanupIntent.ExplicitRemoval
             && items[2].ShouldCleanup
             && items[2].CleanupIntent == CleanupIntent.ExplicitRemoval,
-            "BatchClearSubscriptionsInBucket unselects all 100, clears AfterSuccessfulSubscription, and preserves ExplicitRemoval");
+            "BatchClearSubscriptionsInBucket unselects all 100 while preserving removal intents as ExplicitRemoval");
 
         // BatchResetAutoInBucket clears locks and recomputes
         var resetRes = coord.BatchResetAutoInBucket(BilibiliHarvestBucket.NeedsReview, BilibiliCandidatePolicy.DefaultNeedsReview, autoCleanupOnSelect: true);
@@ -579,11 +582,11 @@ internal static class BilibiliCandidateRankerChecks
             "AutoCleanupOnSelect=true enables AfterSuccessfulSubscription cleanup on pick");
 
         coordNf.SetItemCleanup(nonFightItem, false);
-        check(!nonFightItem.ShouldCleanup && nonFightItem.CleanupUserTouched && nonFightItem.CleanupIntent == CleanupIntent.None,
-            "User explicitly unchecking cleanup sets CleanupUserTouched=true");
+        check(!nonFightItem.ShouldCleanup && nonFightItem.CleanupUserTouched && nonFightItem.CleanupIntent == CleanupIntent.ExplicitKeep,
+            "User explicitly unchecking cleanup sets CleanupUserTouched=true and CleanupIntent=ExplicitKeep");
 
         coordNf.TrySelectCandidate(nonFightItem, 11002UL, autoCleanupOnSelect: true);
-        check(!nonFightItem.ShouldCleanup && nonFightItem.CleanupIntent == CleanupIntent.None,
+        check(!nonFightItem.ShouldCleanup && nonFightItem.CleanupIntent == CleanupIntent.ExplicitKeep,
             "Selecting another candidate NEVER fights user who explicitly unchecked cleanup");
 
         // 2. P0 line 2013: unselecting last subscription clears AfterSuccessfulSubscription cleanup;

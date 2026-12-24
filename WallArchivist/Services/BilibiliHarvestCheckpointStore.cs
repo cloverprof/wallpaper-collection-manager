@@ -71,7 +71,10 @@ internal sealed record BilibiliCheckpointItem(
     bool CleanupUserTouched = false,
     bool IsManualPickFilteredOut = false,
     Dictionary<ulong, CandidateMatchOrigin>? CandidateMatchOrigins = null,
-    Dictionary<ulong, CandidateExclusionReasonKind[]>? ManualSoftOverrides = null);
+    Dictionary<ulong, CandidateExclusionReasonKind[]>? ManualSoftOverrides = null,
+    CompilationEntrySnapshot[]? CompilationEntries = null,
+    int? CoverScorerVersion = null,
+    int? CoverCalibrationRevision = null);
 
 internal sealed record BilibiliHarvestCheckpoint(
     int Version,
@@ -91,7 +94,8 @@ internal sealed record BilibiliHarvestCheckpoint(
     int? CandidateDiscoveryVersion = null,
     int? VisualScorerVersion = null,
     string? LegacyMigrationSource = null,
-    DateTimeOffset? LastSuccessfulScanUtc = null);
+    DateTimeOffset? LastSuccessfulScanUtc = null,
+    int? VisualCalibrationRevision = null);
 
 /// <summary>
 /// Atomic local checkpoint store (bilibili-harvest-checkpoint.json) enabling zero-loss reopen and
@@ -107,6 +111,7 @@ internal sealed class BilibiliHarvestCheckpointStore
     public const int CurrentVersion = 3;
     public const int CurrentDiscoveryVersion = 2;
     public const int CurrentVisualScorerVersion = BilibiliCoverMatcher.MatcherVersion;
+    public const int CurrentVisualCalibrationRevision = BilibiliCoverMatcher.CalibrationRevision;
     public const long MaxFileBytes = 12L * 1024 * 1024;
 
     private static readonly Regex ResolutionTagKeepPattern = new(
@@ -144,15 +149,24 @@ internal sealed class BilibiliHarvestCheckpointStore
         if (shouldWrite is not null && !shouldWrite())
             return new BilibiliCheckpointSaveResult(false, 0, "Write cancelled by caller guard.");
 
-        var normalized = NormalizeForSave(checkpoint);
+        var normalized = NormalizeForSave(checkpoint, stripCompilationExtraCandidates: false);
         byte[] utf8 = JsonSerializer.SerializeToUtf8Bytes(normalized, JsonOptions);
         if (utf8.Length > MaxFileBytes)
         {
-            string warning = UiText.Format(
-                $"扫描缓存体积 ({BilibiliCompareViewModel.FormatFileSize(utf8.Length)}) 超过上限 ({BilibiliCompareViewModel.FormatFileSize(MaxFileBytes)})，已保留上一份有效进度。");
-            LastSaveWarning = warning;
-            System.Diagnostics.Debug.WriteLine($"Bilibili checkpoint skipped: payload {utf8.Length} bytes exceeds {MaxFileBytes} byte limit.");
-            return new BilibiliCheckpointSaveResult(false, utf8.Length, warning);
+            var compacted = NormalizeForSave(checkpoint, stripCompilationExtraCandidates: true);
+            byte[] compactedUtf8 = JsonSerializer.SerializeToUtf8Bytes(compacted, JsonOptions);
+            if (compactedUtf8.Length <= MaxFileBytes)
+            {
+                utf8 = compactedUtf8;
+            }
+            else
+            {
+                string warning = UiText.Format(
+                    $"扫描缓存体积 ({BilibiliCompareViewModel.FormatFileSize(compactedUtf8.Length)}) 超过上限 ({BilibiliCompareViewModel.FormatFileSize(MaxFileBytes)})，已保留上一份有效进度。");
+                LastSaveWarning = warning;
+                System.Diagnostics.Debug.WriteLine($"Bilibili checkpoint skipped: payload {compactedUtf8.Length} bytes exceeds {MaxFileBytes} byte limit.");
+                return new BilibiliCheckpointSaveResult(false, compactedUtf8.Length, warning);
+            }
         }
 
         lock (_ioLock)
@@ -347,6 +361,12 @@ internal sealed class BilibiliHarvestCheckpointStore
         && cp.AnalyzedItems.Length > 0
         && (cp.VisualScorerVersion ?? 1) < CurrentVisualScorerVersion;
 
+    internal static bool NeedsCalibrationRescore(BilibiliHarvestCheckpoint? cp) =>
+        NeedsCoverRescore(cp)
+        || (cp is not null
+            && cp.AnalyzedItems.Length > 0
+            && (cp.VisualCalibrationRevision ?? 0) < CurrentVisualCalibrationRevision);
+
     /// <summary>
     /// Detects legacy 3-candidate snapshots without falsely flagging a fresh V3 scan that
     /// legitimately happened to return 3 matches for a query (Astra Section 4.11).
@@ -463,7 +483,12 @@ internal sealed class BilibiliHarvestCheckpointStore
             CandidateMatchOrigins: origins,
             ManualSoftOverrides: item.ManualSoftOverrides is { Count: > 0 }
                 ? new Dictionary<ulong, CandidateExclusionReasonKind[]>(item.ManualSoftOverrides)
-                : null);
+                : null,
+            CompilationEntries: item.CompilationEntries is { Count: > 0 }
+                ? BilibiliCompilationAlternatives.CompactSnapshots(item.CompilationEntries.ToArray(), stripCandidates: false)
+                : null,
+            CoverScorerVersion: item.CoverScorerVersion,
+            CoverCalibrationRevision: item.CoverCalibrationRevision);
     }
 
     public static BilibiliHarvestItem FromSnapshot(BilibiliCheckpointItem snap)
@@ -519,7 +544,12 @@ internal sealed class BilibiliHarvestCheckpointStore
             CandidateMatchOrigins = origins,
             ManualSoftOverrides = snap.ManualSoftOverrides is { Count: > 0 }
                 ? new Dictionary<ulong, CandidateExclusionReasonKind[]>(snap.ManualSoftOverrides)
-                : []
+                : [],
+            CompilationEntries = snap.CompilationEntries is { Length: > 0 }
+                ? snap.CompilationEntries.Select(BilibiliCompilationAlternatives.FromSnapshot).ToArray()
+                : null,
+            CoverScorerVersion = snap.CoverScorerVersion,
+            CoverCalibrationRevision = snap.CoverCalibrationRevision
         };
 
         if (snap.SelectedWorkshopIds is { Length: > 0 })
@@ -534,7 +564,9 @@ internal sealed class BilibiliHarvestCheckpointStore
         return item;
     }
 
-    private static BilibiliHarvestCheckpoint NormalizeForSave(BilibiliHarvestCheckpoint checkpoint)
+    private static BilibiliHarvestCheckpoint NormalizeForSave(
+        BilibiliHarvestCheckpoint checkpoint,
+        bool stripCompilationExtraCandidates = false)
     {
         var rawItems = checkpoint.AnalyzedItems ?? [];
         var compactedItems = new BilibiliCheckpointItem[rawItems.Length];
@@ -560,11 +592,32 @@ internal sealed class BilibiliHarvestCheckpointStore
             if (!activeWsId.HasValue && compactedCands.Length > 0)
                 activeWsId = compactedCands[clampedIdx].Item.Id;
 
+            CompilationEntrySnapshot[]? compactedEntries = null;
+            if (snap.CompilationEntries is { Length: > 0 } rawEntries)
+            {
+                compactedEntries = new CompilationEntrySnapshot[rawEntries.Length];
+                for (int e = 0; e < rawEntries.Length; e++)
+                {
+                    var entry = rawEntries[e];
+                    RankedCandidateResult[]? retained = null;
+                    if (!stripCompilationExtraCandidates && entry.RetainedCandidates is { Length: > 0 } rc)
+                        retained = rc.Take(2).Select(CompactCandidateForCheckpoint).ToArray();
+                    compactedEntries[e] = entry with
+                    {
+                        LookupState = entry.LookupState == AlternativeLookupState.LookingUp
+                            ? AlternativeLookupState.NotLookedUp
+                            : entry.LookupState,
+                        RetainedCandidates = retained
+                    };
+                }
+            }
+
             compactedItems[i] = snap with
             {
                 Candidates = compactedCands,
                 ActiveCandidateIndex = clampedIdx,
-                ActiveWorkshopId = activeWsId
+                ActiveWorkshopId = activeWsId,
+                CompilationEntries = compactedEntries
             };
         }
 
@@ -580,6 +633,7 @@ internal sealed class BilibiliHarvestCheckpointStore
             CandidatePoolLimitAtScan = checkpoint.CandidatePoolLimitAtScan,
             CandidateDiscoveryVersion = checkpoint.CandidateDiscoveryVersion,
             VisualScorerVersion = checkpoint.VisualScorerVersion,
+            VisualCalibrationRevision = checkpoint.VisualCalibrationRevision,
             LegacyMigrationSource = checkpoint.LegacyMigrationSource,
             LastSuccessfulScanUtc = checkpoint.LastSuccessfulScanUtc ?? (checkpoint.IsComplete ? checkpoint.UpdatedUtc : null)
         };

@@ -64,6 +64,15 @@ internal readonly record struct WorkshopVoteSummary(
     int? ApprovalPercent,
     ulong TotalVotes);
 
+internal enum V3CleanupLabelMode
+{
+    RemoveAfterSingleSubscription,
+    RemoveAfterAllCompilationSubscriptions,
+    RemoveWithoutSubscription,
+    KeepWithoutSubscription,
+    SelectedKeepAfterSubscription
+}
+
 internal enum BilibiliTabKey
 {
     HighConfidence,
@@ -514,5 +523,26 @@ internal static class BilibiliCompareViewModel
             return UiText.Get("自动选择");
         }
         return UiText.Get("未选择");
+    }
+
+    /// <summary>
+    /// Resolves the V3 cleanup checkbox text mode without duplicating state-machine logic in Views (Astra Section 06.3).
+    /// </summary>
+    public static V3CleanupLabelMode ResolveV3CleanupLabelMode(BilibiliHarvestItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        bool hasSelection = item.ShouldSubscribe && item.SelectedWorkshopIds.Count > 0;
+        bool isMulti = item.SelectedWorkshopIds.Count > 1;
+        if (hasSelection)
+        {
+            if (item.CleanupIntent == CleanupIntent.ExplicitKeep || !item.ShouldCleanup)
+                return V3CleanupLabelMode.SelectedKeepAfterSubscription;
+            return isMulti
+                ? V3CleanupLabelMode.RemoveAfterAllCompilationSubscriptions
+                : V3CleanupLabelMode.RemoveAfterSingleSubscription;
+        }
+        return item.CleanupIntent == CleanupIntent.ExplicitRemoval && item.ShouldCleanup
+            ? V3CleanupLabelMode.RemoveWithoutSubscription
+            : V3CleanupLabelMode.KeepWithoutSubscription;
     }
 }

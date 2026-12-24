@@ -130,9 +130,10 @@ internal static class BilibiliWorkbenchV2Checks
         check(okOverride
             && item.ShouldSubscribe
             && item.SelectedWorkshopIds.SequenceEqual([201UL])
-            && !item.ShouldCleanup
+            && item.ShouldCleanup
+            && item.CleanupIntent == CleanupIntent.AfterSuccessfulSubscription
             && item.ManualSoftOverrides.ContainsKey(201),
-            "Soft override directly selects candidate without auto-scheduling Bilibili cleanup");
+            "V3 soft override directly selects candidate and defaults cleanup to AfterSuccessfulSubscription");
 
         coord.ApplyPolicyToBucket(BilibiliHarvestBucket.HighConfidence, BilibiliCandidatePolicy.DefaultHighConfidence, autoCleanupOnSelect: true);
         check(item.ShouldSubscribe && item.SelectedWorkshopIds.SequenceEqual([201UL]) && !item.IsManualPickFilteredOut,
