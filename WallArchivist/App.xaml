@@ -15,6 +15,57 @@
                 <!-- Other merged dictionaries here -->
             </ResourceDictionary.MergedDictionaries>
 
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="ContentDialogBackground" Color="#F21B2333" />
+                    <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="#F21B2333" />
+                    <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="#26FFFFFF" />
+                    <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="#33000000" />
+                    <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#B31B2333" />
+                    <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#26FFFFFF" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#B31B2333" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#26FFFFFF" />
+                    <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPointerOver" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="MenuFlyoutSeparatorBackground" Color="#1FFFFFFF" />
+                    <SolidColorBrush x:Key="ToolTipBackground" Color="#B31B2333" />
+                    <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#26FFFFFF" />
+                    <SolidColorBrush x:Key="HoverHairlineBrush" Color="#60FFFFFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="ContentDialogBackground" Color="#F7F7F8FB" />
+                    <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="#F7F7F8FB" />
+                    <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="#1A000000" />
+                    <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="#33000000" />
+                    <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#CCF7F8FB" />
+                    <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#1A000000" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#CCF7F8FB" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#1A000000" />
+                    <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#0F000000" />
+                    <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPointerOver" Color="#0F000000" />
+                    <SolidColorBrush x:Key="MenuFlyoutSeparatorBackground" Color="#14000000" />
+                    <SolidColorBrush x:Key="ToolTipBackground" Color="#CCF7F8FB" />
+                    <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#1A000000" />
+                    <SolidColorBrush x:Key="HoverHairlineBrush" Color="#40000000" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="ContentDialogBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="Transparent" />
+                    <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="{ThemeResource SystemColorWindowColor}" Opacity="0.8" />
+                    <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="MenuFlyoutSeparatorBackground" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="ToolTipBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="ToolTipBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="HoverHairlineBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
             <!-- The theme service recolors these shared instances, including realized gallery items. -->
             <SolidColorBrush x:Key="BackgroundBrush" Color="#10192B" />
             <SolidColorBrush x:Key="SurfaceBrush" Color="#1B263B" />
@@ -32,13 +83,9 @@
             <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#84ADE7" />
             <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#111820" />
             <SolidColorBrush x:Key="TextOnAccentFillColorSecondaryBrush" Color="#111820" />
-            <SolidColorBrush x:Key="ContentDialogBackground" Color="#1B263B" />
-            <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="#1B263B" />
-            <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="#28DDE6FF" />
-            <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#1B263B" />
-            <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#1B263B" />
-            <SolidColorBrush x:Key="ToolTipBackground" Color="#1B263B" />
             <SolidColorBrush x:Key="ToolTipForeground" Color="#F0F5FF" />
+            <SolidColorBrush x:Key="CoverBadgeBackground" Color="#B30A0F18" />
+            <SolidColorBrush x:Key="CoverBadgeForeground" Color="#F2F6FC" />
             <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="AccentFillColorDefaultBrush" />
             <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="AccentFillColorDefaultBrush" />
             <StaticResource x:Key="AccentButtonBackground" ResourceKey="AccentFillColorDefaultBrush" />
@@ -78,8 +125,10 @@
             <StaticResource x:Key="SliderTrackValueFillPointerOver" ResourceKey="PrimaryBrush" />
             <StaticResource x:Key="SliderThumbBackgroundPressed" ResourceKey="PrimaryBrush" />
             <StaticResource x:Key="SliderTrackValueFillPressed" ResourceKey="PrimaryBrush" />
-            <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
-            <CornerRadius x:Key="ControlCornerRadius">7</CornerRadius>
+            <CornerRadius x:Key="OverlayCornerRadius">10</CornerRadius>
+            <CornerRadius x:Key="ControlCornerRadius">6</CornerRadius>
+            <CornerRadius x:Key="CardCornerRadius">10</CornerRadius>
+            <CornerRadius x:Key="BadgeCornerRadius">4</CornerRadius>
 
             <x:Double x:Key="AppFontSize">14</x:Double>
 
@@ -87,6 +136,10 @@
             <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
             <converters:StringEqualsConverter x:Key="StringEqualsConverter" />
             <converters:CountToVisibilityConverter x:Key="CountToVisibilityConverter" />
+
+            <Style TargetType="ToolTip" BasedOn="{StaticResource DefaultToolTipStyle}">
+                <Setter Property="MaxWidth" Value="300" />
+            </Style>
 
             <Style x:Key="MyLabel" TargetType="TextBlock">
                 <Setter Property="Foreground"

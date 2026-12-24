@@ -722,7 +722,33 @@ public sealed partial class ThemeService : IThemeService
         });
     }
 
-    internal static SolidColorBrush Brush(string key) => (SolidColorBrush)App.Current.Resources[key];
+    internal static SolidColorBrush Brush(string key)
+    {
+        var resources = App.Current.Resources;
+        if (resources.TryGetValue(key, out var direct) && direct is SolidColorBrush directBrush)
+            return directBrush;
+
+        var svc = App.Current.Services.GetService(typeof(IThemeService)) as ThemeService;
+        string themeKey = svc switch
+        {
+            { IsHighContrast: true } => "HighContrast",
+            { Mode: ElementTheme.Light } => "Light",
+            _ => "Default"
+        };
+        if (resources.ThemeDictionaries.TryGetValue(themeKey, out var themeDictObj)
+            && themeDictObj is ResourceDictionary themeDict
+            && themeDict.TryGetValue(key, out var themed)
+            && themed is SolidColorBrush themedBrush)
+            return themedBrush;
+        if (!string.Equals(themeKey, "Default", StringComparison.Ordinal)
+            && resources.ThemeDictionaries.TryGetValue("Default", out var defaultDictObj)
+            && defaultDictObj is ResourceDictionary defaultDict
+            && defaultDict.TryGetValue(key, out var fallback)
+            && fallback is SolidColorBrush fallbackBrush)
+            return fallbackBrush;
+
+        return (SolidColorBrush)resources[key];
+    }
     internal static Color Parse(string hex)
     {
         int rgb = Convert.ToInt32(hex, 16);
@@ -825,8 +851,8 @@ public sealed partial class ThemeService : IThemeService
 
         ApplyFinish(highContrast, day, preserveProcessFreeze);
         Paint(CanvasColor, "BackgroundBrush");
-        Paint(surface, "SurfaceBrush", "ContentDialogTopOverlay", "FlyoutPresenterBackground", "MenuFlyoutPresenterBackground", "ToolTipBackground");
-        Paint(side, "SideBrush", "ContentDialogBackground");
+        Paint(surface, "SurfaceBrush");
+        Paint(side, "SideBrush");
         if (Translucent)
         {
             byte alpha = (byte)((Finish == WindowFinish.Glass ? 131 : 171) + Current.Surface * .78);
@@ -834,7 +860,7 @@ public sealed partial class ThemeService : IThemeService
         }
         Paint(fg, "TextPrimaryBrush", "WallpaperTitleBrush", "ToolTipForeground");
         Paint(muted, "TextSecondaryBrush");
-        Paint(line, "BorderBrush", "ContentDialogBorderBrush");
+        Paint(line, "BorderBrush");
         Paint(accentText, "PrimaryBrush");
         Paint(Mix(side, accentText, day ? .13 : .17), "SelectionBrush");
         Paint(Luminance(accentText) > .179 ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White, "PrimaryActionForegroundBrush");

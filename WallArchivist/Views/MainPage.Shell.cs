@@ -408,7 +408,7 @@ public sealed partial class MainPage
     {
         if (ViewModel.IsLoading || sender is not FrameworkElement anchor) return;
         var scope = CurrentFilteredPlaybackScope();
-        var menu = new MenuFlyout();
+        var menu = UiFlyouts.CreateMenu();
 
         var randomOne = new MenuFlyoutItem
         {
@@ -519,7 +519,7 @@ public sealed partial class MainPage
     {
         if (!ViewModel.IsPlaying) return;
         DismissRailHintImmediate();
-        var menu = new MenuFlyout();
+        var menu = UiFlyouts.CreateMenu();
         var next = new MenuFlyoutItem { Text = UiText.Get("切到下一张"), Icon = new SymbolIcon(Symbol.Next) };
         next.Click += (_, _) => ViewModel.PlayNextWallpaper();
         menu.Items.Add(next);

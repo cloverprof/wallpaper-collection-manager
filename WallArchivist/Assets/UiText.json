@@ -38,7 +38,6 @@
     "Text_CompareSimilarWallpapers": "相似壁纸对比",
     "Text_ConfirmAllVisiblePending": "全部按当前结果确认",
     "Text_ConfirmAllVisiblePendingTip": "一次性按当前标签建议确认列表里显示的全部待确认壁纸。",
-    "Text_CouldNotStartSpeechRecognition": "语音识别启动失败",
     "Text_CreateASetForWallpapersYouChoose": "创建一个壁纸集，用来整理你挑选的壁纸。",
     "Text_CreateASubfolderHere": "在当前位置创建子文件夹。",
     "Text_Custom": "自定义",
@@ -47,7 +46,6 @@
     "Text_DismissBanner": "稍后",
     "Text_Engine": "Wallpaper Engine",
     "Text_EnterSeconds": "输入秒数",
-    "Text_Error": "错误",
     "Text_EveryoneG": "大众级（G）",
     "Text_ExitGRatedSceneryToRestoreYour": "退出大众级风景模式，恢复之前的筛选。",
     "Text_ExitMode": "退出模式",
@@ -97,8 +95,6 @@
     "Text_OneClickUpdate": "立即更新",
     "Text_OpenAIClassificationTutorial": "查看 AI 分类上手教程",
     "Text_OpenActionsForThisItem": "打开此项目的管理菜单。",
-    "Text_OpenMicrophonePrivacySettings": "点击此处打开麦克风隐私设置",
-    "Text_OpenSpeechPrivacySettings": "点击此处打开语音隐私设置",
     "Text_OpenWallpaperEngine": "打开 Wallpaper Engine",
     "Text_OpenWe": "打开 WE",
     "Text_Organize": "整理",
@@ -4025,6 +4021,17 @@
     "另含 {0:N0} 张本地非工坊壁纸，不会被退订。": "{0:N0} local non-Workshop item(s) will not be unsubscribed.",
     "将从当前 Steam 账号取消订阅：{0}": "Unsubscribe from the current Steam account: {0}",
     "正在取消工坊订阅（0 / {0:N0}）…": "Unsubscribing from Workshop (0 / {0:N0})…",
-    "正在取消工坊订阅（{0:N0} / {1:N0}）…": "Unsubscribing from Workshop ({0:N0} / {1:N0})…"
+    "正在取消工坊订阅（{0:N0} / {1:N0}）…": "Unsubscribing from Workshop ({0:N0} / {1:N0})…",
+    "托盘": "Tray",
+    "切换后会重新打开": "Reopens after switching",
+    "外观、材质与卡片布局": "Theme, glass material, and card layout",
+    "自动备份、迁移与恢复": "Backups, migration, and restore",
+    "新手引导、手册与快捷键": "Tour, user guide, and shortcuts",
+    "检查新版本与更新日志": "Check updates and release notes",
+    "静默启动到系统托盘": "Start silently to the system tray",
+    "v{0} · 开源许可与问题诊断": "v{0} · License and diagnostics",
+    "重新运行主界面交互式导览，可随时跳过。": "Replay the interactive tour anytime.",
+    "在默认阅读器中打开使用手册。": "Open the user guide document.",
+    "查看常用键盘快捷键（F1）。": "View common keyboard shortcuts (F1)."
   }
 }

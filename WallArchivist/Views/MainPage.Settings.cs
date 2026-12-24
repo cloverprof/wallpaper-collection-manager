@@ -2,9 +2,13 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Text;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WallArchivist.Services;
 using Windows.System;
+using Windows.UI;
 
 namespace WallArchivist.Views;
 
@@ -14,52 +18,139 @@ public sealed partial class MainPage
     private const string GitHubIssuesUrl = "https://github.com/cloverprof/wallpaper-collection-manager/issues";
 
     private bool _showingAboutDialog;
+    private bool _showingHelpDialog;
 
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
     {
         DismissRailHintImmediate();
-        var menu = new MenuFlyout
+
+        var themes = ThemeService.Active;
+        bool light = themes.Mode == ElementTheme.Light;
+        var secondaryBrush = BuildSettingsSecondaryBrush(themes, light);
+        var separatorBrush = ThemeService.Brush("MenuFlyoutSeparatorBackground");
+
+        var flyout = UiFlyouts.Decorate(new Flyout
         {
-            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.RightEdgeAlignedBottom
+            Placement = FlyoutPlacementMode.RightEdgeAlignedBottom
+        });
+
+        // FlyoutContentThemePadding is 12px horizontally each side, so 296 + 24 = 320px total width.
+        var root = new StackPanel
+        {
+            Width = 296,
+            Spacing = 10,
+            RequestedTheme = themes.Mode
         };
 
-        var appearance = new MenuFlyoutItem { Text = UiText.Get("外观与性能…"), Icon = new FontIcon { Glyph = "\uE790" } };
-        appearance.Click += AppearanceButton_Click;
-        menu.Items.Add(appearance);
+        // 1. Color mode (3-segment ToggleButton: Dark / Light / Follow system)
+        var colorButtons = new ToggleButton[3];
+        var colorValues = new[] { ThemePreference.Dark, ThemePreference.Light, ThemePreference.FollowSystem };
+        int colorIndex = Array.IndexOf(colorValues, themes.GetPreference());
+        if (colorIndex < 0) colorIndex = 0;
+        root.Children.Add(BuildQuickSettingsSegmented(
+            UiText.Get("颜色模式"),
+            colorButtons,
+            [UiText.Get("深色"), UiText.Get("浅色"), UiText.Get("跟随系统")],
+            colorIndex,
+            secondaryBrush,
+            index =>
+            {
+                SetQuickSegmentActive(colorButtons, index);
+                try
+                {
+                    var active = ThemeService.Active;
+                    var persisted = AppearanceSettings.PersistThemeMode(LocalDataPaths.ProfileDirectory, colorValues[index]);
+                    active.RecordPersisted(persisted);
+                    active.SetPreference(colorValues[index]);
+                    bool isLightNow = active.Mode == ElementTheme.Light;
+                    root.RequestedTheme = active.Mode;
+                    secondaryBrush.Color = ComputeSettingsSecondaryColor(active, isLightNow);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
+                {
+                    ShowToastNotification(UiText.Get("保存设置失败"), ex.Message);
+                }
+            }));
 
-        var colorModeSub = new MenuFlyoutSubItem { Text = UiText.Get("颜色模式"), Icon = new FontIcon { Glyph = "\uE793" } };
-        var currentColorMode = ThemeService.Active.GetPreference();
-        AddColorModeOption(colorModeSub, UiText.Get("深色（默认）"), ThemePreference.Dark, currentColorMode);
-        AddColorModeOption(colorModeSub, UiText.Get("浅色"), ThemePreference.Light, currentColorMode);
-        AddColorModeOption(colorModeSub, UiText.Get("跟随系统"), ThemePreference.FollowSystem, currentColorMode);
-        menu.Items.Add(colorModeSub);
-
-        var languages = new MenuFlyoutSubItem { Text = UiText.Get("语言"), Icon = new FontIcon { Glyph = "\uE774" } };
-        ToolTipService.SetToolTip(languages, UiText.Get("切换语言时会重新打开 WallArchivist。"));
-        AddLanguage(languages, "中文", english: false);
-        AddLanguage(languages, "English", english: true);
-        menu.Items.Add(languages);
-
-        menu.Items.Add(new MenuFlyoutSeparator());
-
-        var closeSub = new MenuFlyoutSubItem { Text = UiText.Get("关闭窗口时"), Icon = new FontIcon { Glyph = "\uE8BB" } };
-        var currentCloseBehavior = App.Current.CurrentCloseBehavior;
-        AddCloseBehaviorOption(closeSub, UiText.Get("最小化到系统托盘"), CloseBehavior.MinimizeToTray, currentCloseBehavior);
-        AddCloseBehaviorOption(closeSub, UiText.Get("直接退出程序"), CloseBehavior.Exit, currentCloseBehavior);
-        menu.Items.Add(closeSub);
-
-        var autoStartItem = new ToggleMenuFlyoutItem
+        // 2. Language (2-segment ToggleButton: 中文 / English + inline hint)
+        var langButtons = new ToggleButton[2];
+        int langIndex = UiText.IsEnglish ? 1 : 0;
+        var langSection = BuildQuickSettingsSegmented(
+            UiText.Get("语言"),
+            langButtons,
+            ["中文", "English"],
+            langIndex,
+            secondaryBrush,
+            index =>
+            {
+                bool targetEnglish = index == 1;
+                SetQuickSegmentActive(langButtons, targetEnglish ? 1 : 0);
+                if (targetEnglish == UiText.IsEnglish) return;
+                flyout.Hide();
+                try
+                {
+                    App.Current.ChangeLanguage(targetEnglish);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or COMException)
+                {
+                    SetQuickSegmentActive(langButtons, UiText.IsEnglish ? 1 : 0);
+                    ShowToastNotification(UiText.Get("切换语言失败"), error.Message);
+                }
+            });
+        langSection.Children.Add(new TextBlock
         {
-            Text = UiText.Get("开机自动启动"),
-            IsChecked = StartupRegistration.IsEnabled()
+            Text = UiText.Get("切换后会重新打开"),
+            FontSize = 11.5,
+            Foreground = secondaryBrush,
+            TextWrapping = TextWrapping.Wrap
+        });
+        root.Children.Add(langSection);
+
+        // 3. Close behavior (2-segment ToggleButton: Tray / Exit)
+        var closeButtons = new ToggleButton[2];
+        var closeValues = new[] { CloseBehavior.MinimizeToTray, CloseBehavior.Exit };
+        int closeIndex = App.Current.CurrentCloseBehavior == CloseBehavior.Exit ? 1 : 0;
+        root.Children.Add(BuildQuickSettingsSegmented(
+            UiText.Get("关闭窗口时"),
+            closeButtons,
+            [UiText.Get("托盘"), UiText.Get("退出")],
+            closeIndex,
+            secondaryBrush,
+            index =>
+            {
+                SetQuickSegmentActive(closeButtons, index);
+                try
+                {
+                    App.Current.SaveCloseBehavior(closeValues[index]);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
+                {
+                    ShowToastNotification(UiText.Get("保存设置失败"), ex.Message);
+                }
+            }));
+
+        // 4. Launch at Windows startup (ToggleSwitch)
+        bool syncingStartup = true;
+        var startupSwitch = new ToggleSwitch
+        {
+            OffContent = "",
+            OnContent = "",
+            MinWidth = 0,
+            Width = 46,
+            IsOn = StartupRegistration.IsEnabled(),
+            VerticalAlignment = VerticalAlignment.Center
         };
-        ToolTipService.SetToolTip(autoStartItem, UiText.Get("登录 Windows 时自动静默启动到系统托盘，无需管理员权限。"));
-        autoStartItem.Click += (_, _) =>
+        AutomationProperties.SetName(startupSwitch, UiText.Get("开机自动启动"));
+        startupSwitch.Toggled += (_, _) =>
         {
-            bool target = autoStartItem.IsChecked;
+            if (syncingStartup) return;
+            bool target = startupSwitch.IsOn;
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
             if (!StartupRegistration.TrySetEnabled(target, out string? error))
             {
-                autoStartItem.IsChecked = StartupRegistration.IsEnabled();
+                syncingStartup = true;
+                startupSwitch.IsOn = StartupRegistration.IsEnabled();
+                syncingStartup = false;
                 ShowToastNotification(UiText.Get("开机自启设置失败"), error ?? UiText.Get("无法更新开机自启设置。"));
                 return;
             }
@@ -67,122 +158,302 @@ public sealed partial class MainPage
                 UiText.Get("开机自动启动"),
                 target ? UiText.Get("已开启开机静默启动到系统托盘。") : UiText.Get("已关闭开机自动启动。"));
         };
-        menu.Items.Add(autoStartItem);
+        syncingStartup = false;
 
-        menu.Items.Add(new MenuFlyoutSeparator());
+        var startupRow = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 1, 0, 1) };
+        startupRow.ColumnDefinitions.Add(new ColumnDefinition());
+        startupRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var startupText = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        startupText.Children.Add(new TextBlock
+        {
+            Text = UiText.Get("开机自动启动"),
+            FontSize = 13,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        startupText.Children.Add(new TextBlock
+        {
+            Text = UiText.Get("静默启动到系统托盘"),
+            FontSize = 11.5,
+            Foreground = secondaryBrush,
+            TextWrapping = TextWrapping.Wrap
+        });
+        Grid.SetColumn(startupSwitch, 1);
+        startupRow.Children.Add(startupText);
+        startupRow.Children.Add(startupSwitch);
+        root.Children.Add(startupRow);
 
-        var vaultItem = new MenuFlyoutItem { Text = UiText.Get("数据备份与迁移…"), Icon = new FontIcon { Glyph = "\uE72E" } };
-        ToolTipService.SetToolTip(vaultItem, UiText.Get("管理自动备份、打包迁移全部个人数据或从备份恢复。"));
-        vaultItem.Click += (_, _) => OpenUsageStatsWindow(UsageStatsTab.Vault);
-        menu.Items.Add(vaultItem);
+        // Divider between inline toggles and entry rows
+        root.Children.Add(new Border
+        {
+            Height = 1,
+            Margin = new Thickness(0, 2, 0, 2),
+            Background = separatorBrush
+        });
 
-        menu.Items.Add(new MenuFlyoutSeparator());
+        // Lower section: 5 entry rows (MinHeight=40, 16px icon, 13px title, 11.5px inline subtitle, zero ToolTips)
+        var entriesPanel = new StackPanel { Spacing = 2 };
+        entriesPanel.Children.Add(BuildQuickSettingsEntryRow(
+            "\uE790",
+            UiText.Get("外观与性能…"),
+            UiText.Get("外观、材质与卡片布局"),
+            secondaryBrush,
+            () =>
+            {
+                flyout.Hide();
+                AppearanceButton_Click(SettingsButton, new RoutedEventArgs());
+            }));
+        entriesPanel.Children.Add(BuildQuickSettingsEntryRow(
+            "\uE72E",
+            UiText.Get("数据备份与迁移…"),
+            UiText.Get("自动备份、迁移与恢复"),
+            secondaryBrush,
+            () =>
+            {
+                flyout.Hide();
+                OpenUsageStatsWindow(UsageStatsTab.Vault);
+            }));
+        entriesPanel.Children.Add(BuildQuickSettingsEntryRow(
+            "\uE897",
+            UiText.Get("帮助与指南"),
+            UiText.Get("新手引导、手册与快捷键"),
+            secondaryBrush,
+            async () =>
+            {
+                flyout.Hide();
+                try { await ShowHelpHubDialogAsync(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    Debug.WriteLine($"ShowHelpHubDialogAsync failed: {ex.Message}");
+                }
+            }));
+        entriesPanel.Children.Add(BuildQuickSettingsEntryRow(
+            "\uE895",
+            UiText.Get("检查更新…"),
+            UiText.Get("检查新版本与更新日志"),
+            secondaryBrush,
+            async () =>
+            {
+                flyout.Hide();
+                try { await ShowUpdateAndAboutDialogAsync(autoCheckImmediately: true); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    ShowToastNotification(UiText.Get("检查更新"), ex.Message);
+                }
+            }));
+        var currentVer = AppUpdateService.GetCurrentVersion();
+        entriesPanel.Children.Add(BuildQuickSettingsEntryRow(
+            "\uE946",
+            UiText.Format($"关于 {AppIdentity.Name}…"),
+            UiText.Format($"v{currentVer} · 开源许可与问题诊断"),
+            secondaryBrush,
+            async () =>
+            {
+                flyout.Hide();
+                try { await ShowAboutDialogAsync(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    Debug.WriteLine($"ShowAboutDialogAsync failed: {ex.Message}");
+                }
+            }));
+        root.Children.Add(entriesPanel);
 
-        var helpSub = new MenuFlyoutSubItem { Text = UiText.Get("帮助与指南"), Icon = new FontIcon { Glyph = "\uE897" } };
-        var guideItem = new MenuFlyoutItem { Text = UiText.Get("新手引导与功能指南…"), Icon = new FontIcon { Glyph = "\uE734" } };
-        ToolTipService.SetToolTip(guideItem, UiText.Get("重新运行主界面 5 步交互式功能导览，可随时跳过。"));
-        guideItem.Click += OnboardingGuide_Click;
-        helpSub.Items.Add(guideItem);
+        flyout.Content = root;
+        flyout.ShowAt(SettingsButton);
+    }
 
-        var manual = new MenuFlyoutItem { Text = UiText.Get("使用手册"), Icon = new FontIcon { Glyph = "\uE82D" } };
-        manual.Click += async (_, _) =>
+    private static SolidColorBrush BuildSettingsSecondaryBrush(ThemeService themes, bool light) =>
+        new(ComputeSettingsSecondaryColor(themes, light));
+
+    private static Color ComputeSettingsSecondaryColor(ThemeService themes, bool light)
+    {
+        if (themes.IsHighContrast)
+            return ThemeService.Brush("TextPrimaryBrush").Color;
+        byte ink = light ? (byte)0x14 : (byte)0xF5;
+        return Color.FromArgb(184, ink, ink, ink);
+    }
+
+    private static StackPanel BuildQuickSettingsSegmented(
+        string title,
+        ToggleButton[] buttons,
+        string[] labels,
+        int activeIndex,
+        Brush secondaryBrush,
+        Action<int> onSelected)
+    {
+        var section = new StackPanel { Spacing = 4 };
+        section.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 12,
+            Foreground = secondaryBrush
+        });
+
+        var row = new Grid { ColumnSpacing = 5 };
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            int index = i;
+            var btn = new ToggleButton
+            {
+                Content = labels[i],
+                FontSize = 12,
+                MinWidth = 0,
+                MinHeight = 30,
+                Padding = new Thickness(6, 3, 6, 3),
+                CornerRadius = new CornerRadius(6),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                IsChecked = i == activeIndex
+            };
+            AutomationProperties.SetName(btn, $"{title} · {labels[i]}");
+            btn.Click += (_, _) =>
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                onSelected(index);
+            };
+            Grid.SetColumn(btn, i);
+            row.Children.Add(btn);
+            buttons[i] = btn;
+        }
+
+        section.Children.Add(row);
+        return section;
+    }
+
+    private static void SetQuickSegmentActive(ToggleButton[] buttons, int activeIndex)
+    {
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            if (buttons[i] is not null)
+                buttons[i].IsChecked = i == activeIndex;
+        }
+    }
+
+    private static Button BuildQuickSettingsEntryRow(
+        string glyph,
+        string title,
+        string subtitle,
+        Brush secondaryBrush,
+        Action onClick)
+    {
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+
+        var icon = new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = 16,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        grid.Children.Add(icon);
+
+        var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 13,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        text.Children.Add(new TextBlock
+        {
+            Text = subtitle,
+            FontSize = 11.5,
+            Foreground = secondaryBrush,
+            TextWrapping = TextWrapping.Wrap
+        });
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(text);
+
+        var button = new Button
+        {
+            Content = grid,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 6, 8, 6),
+            MinHeight = 40
+        };
+        AutomationProperties.SetName(button, title);
+        button.Click += (_, _) =>
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            onClick();
+        };
+        return button;
+    }
+
+    private async Task ShowHelpHubDialogAsync()
+    {
+        if (_showingHelpDialog || IsContentDialogOpen || XamlRoot is null) return;
+        _showingHelpDialog = true;
+        int chosen = 0;
+
+        try
+        {
+            var themes = ThemeService.Active;
+            var secondaryBrush = BuildSettingsSecondaryBrush(themes, themes.Mode == ElementTheme.Light);
+            var body = new StackPanel { Spacing = 4, MinWidth = 340, MaxWidth = 400 };
+            var dialog = new ContentDialog
+            {
+                Title = UiText.Get("帮助与指南"),
+                XamlRoot = XamlRoot,
+                RequestedTheme = themes.Mode,
+                CloseButtonText = UiText.Get("关闭"),
+                DefaultButton = ContentDialogButton.Close
+            };
+
+            body.Children.Add(BuildQuickSettingsEntryRow(
+                "\uE734",
+                UiText.Get("新手引导与功能指南…"),
+                UiText.Get("重新运行主界面交互式导览，可随时跳过。"),
+                secondaryBrush,
+                () => { chosen = 1; dialog.Hide(); }));
+            body.Children.Add(BuildQuickSettingsEntryRow(
+                "\uE82D",
+                UiText.Get("使用手册"),
+                UiText.Get("在默认阅读器中打开使用手册。"),
+                secondaryBrush,
+                () => { chosen = 2; dialog.Hide(); }));
+            body.Children.Add(BuildQuickSettingsEntryRow(
+                "\uE765",
+                UiText.Get("快捷键一览…"),
+                UiText.Get("查看常用键盘快捷键（F1）。"),
+                secondaryBrush,
+                () => { chosen = 3; dialog.Hide(); }));
+
+            dialog.Content = body;
+            FitBatchDialog(dialog);
+            await TryShowContentDialogAsync(dialog);
+        }
+        finally
+        {
+            _showingHelpDialog = false;
+        }
+
+        if (chosen == 1)
+        {
+            OnboardingGuide_Click(SettingsButton, new RoutedEventArgs());
+        }
+        else if (chosen == 2)
         {
             try { await OpenUserGuideAsync(); }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 ShowToastNotification(UiText.Get("错误"), ex.Message);
             }
-        };
-        helpSub.Items.Add(manual);
-
-        var shortcuts = new MenuFlyoutItem
-        {
-            Text = UiText.Get("快捷键一览…"),
-            Icon = new FontIcon { Glyph = "\uE765" },
-            KeyboardAcceleratorTextOverride = "F1"
-        };
-        shortcuts.Click += async (_, _) =>
+        }
+        else if (chosen == 3)
         {
             try { await ShowKeyboardShortcutsDialogAsync(); }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 Debug.WriteLine($"ShowKeyboardShortcutsDialogAsync failed: {ex.Message}");
             }
-        };
-        helpSub.Items.Add(shortcuts);
-        menu.Items.Add(helpSub);
-
-        menu.Items.Add(new MenuFlyoutSeparator());
-
-        var checkUpdates = new MenuFlyoutItem { Text = UiText.Get("检查更新…"), Icon = new FontIcon { Glyph = "\uE895" } };
-        checkUpdates.Click += async (_, _) =>
-        {
-            try { await ShowUpdateAndAboutDialogAsync(autoCheckImmediately: true); }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                ShowToastNotification(UiText.Get("检查更新"), ex.Message);
-            }
-        };
-        menu.Items.Add(checkUpdates);
-
-        var about = new MenuFlyoutItem { Text = UiText.Format($"关于 {AppIdentity.Name}…"), Icon = new FontIcon { Glyph = "\uE946" } };
-        about.Click += async (_, _) =>
-        {
-            try { await ShowAboutDialogAsync(); }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                Debug.WriteLine($"ShowAboutDialogAsync failed: {ex.Message}");
-            }
-        };
-        menu.Items.Add(about);
-
-        menu.ShowAt(SettingsButton);
-    }
-
-    private void AddColorModeOption(MenuFlyoutSubItem parent, string label, ThemePreference value, ThemePreference current)
-    {
-        var option = new ToggleMenuFlyoutItem
-        {
-            Text = label,
-            IsChecked = current == value
-        };
-        option.Click += (_, _) =>
-        {
-            try
-            {
-                var themes = ThemeService.Active;
-                var persisted = AppearanceSettings.PersistThemeMode(LocalDataPaths.ProfileDirectory, value);
-                themes.RecordPersisted(persisted);
-                themes.SetPreference(value);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
-            {
-                ShowToastNotification(UiText.Get("保存设置失败"), ex.Message);
-            }
-        };
-        parent.Items.Add(option);
-    }
-
-    private void AddCloseBehaviorOption(MenuFlyoutSubItem parent, string label, CloseBehavior value, CloseBehavior current)
-    {
-        var option = new RadioMenuFlyoutItem
-        {
-            Text = label,
-            GroupName = "CloseWindowBehavior",
-            IsChecked = current == value
-        };
-        option.Click += (_, _) =>
-        {
-            try
-            {
-                App.Current.SaveCloseBehavior(value);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
-            {
-                ShowToastNotification(UiText.Get("保存设置失败"), ex.Message);
-            }
-        };
-        parent.Items.Add(option);
+        }
     }
 
     private async Task ShowAboutDialogAsync()
@@ -212,7 +483,7 @@ public sealed partial class MainPage
             {
                 Width = 56,
                 Height = 56,
-                Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform
+                Stretch = Stretch.Uniform
             };
             try
             {
@@ -406,24 +677,5 @@ public sealed partial class MainPage
 
         if (openUpdaterAfterClose)
             await ShowUpdateAndAboutDialogAsync(autoCheckImmediately: autoCheckUpdates);
-    }
-
-    private void AddLanguage(MenuFlyoutSubItem languages, string name, bool english)
-    {
-        var option = new RadioMenuFlyoutItem
-        {
-            Text = name, GroupName = "InterfaceLanguage",
-            IsChecked = UiText.IsEnglish == english
-        };
-        option.Click += (_, _) =>
-        {
-            try { App.Current.ChangeLanguage(english); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
-                or COMException)
-            {
-                ShowToastNotification(UiText.Get("切换语言失败"), error.Message);
-            }
-        };
-        languages.Items.Add(option);
     }
 }
