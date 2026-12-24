@@ -22,7 +22,7 @@ public sealed partial class MainPage
     {
         if (ViewModel.GeneralSceneryOnly) return true;
         if (ViewModel.AgeRatings != WallpaperRatingFilter.All) return true;
-        if (!string.IsNullOrWhiteSpace(ViewModel.SearchText)) return true;
+        if (_searchChips.HasCommitted || !string.IsNullOrWhiteSpace(ViewModel.SearchText)) return true;
         if (ViewModel.MissingCharacterOnly || ViewModel.UnclassifiedOnly || ViewModel.WorkshopFavoriteFilter is not null || ViewModel.ThemeCachedOnly) return true;
         return false;
     }
@@ -39,15 +39,16 @@ public sealed partial class MainPage
 
         bool sceneryOnly = ViewModel.GeneralSceneryOnly;
         bool nonDefaultRatings = !sceneryOnly && ViewModel.AgeRatings != WallpaperRatingFilter.All;
-        string search = ViewModel.SearchText?.Trim() ?? "";
-        bool hasSearch = search.Length > 0;
+        var committedSearch = _searchChips.CommittedTokens;
+        bool hasCommittedSearch = committedSearch.Count > 0;
+        bool hasDraftSearch = !string.IsNullOrWhiteSpace(ViewModel.SearchText);
         bool missingChar = !sceneryOnly && ViewModel.MissingCharacterOnly;
         bool unclassified = !sceneryOnly && ViewModel.UnclassifiedOnly;
         bool workshopFav = !sceneryOnly && ViewModel.WorkshopFavoriteFilter is not null;
         bool themeCached = !sceneryOnly && ViewModel.ThemeCachedOnly;
         var sortRules = ViewModel.GallerySortRules;
         bool hasCustomSort = sortRules.Count > 0;
-        bool hasAnyFilter = sceneryOnly || nonDefaultRatings || hasSearch || missingChar || unclassified || workshopFav || themeCached;
+        bool hasAnyFilter = sceneryOnly || nonDefaultRatings || hasCommittedSearch || hasDraftSearch || missingChar || unclassified || workshopFav || themeCached;
 
         if (!hasAnyFilter && !hasCustomSort)
         {
@@ -64,7 +65,8 @@ public sealed partial class MainPage
         string sortSig = hasCustomSort
             ? string.Join(",", sortRules.Select(r => $"{(int)r.Field}:{(r.Descending ? 1 : 0)}"))
             : "";
-        string signature = $"{(UiText.IsEnglish ? 1 : 0)}|{ThemeService.Active.Current.Theme.Id}|{(sceneryOnly ? 1 : 0)}|{(int)ViewModel.AgeRatings}|{search}|{(missingChar ? 1 : 0)}|{(unclassified ? 1 : 0)}|{(workshopFav ? 1 : 0)}|{(themeCached ? 1 : 0)}|{sortSig}";
+        string committedSig = hasCommittedSearch ? string.Join("\u001F", committedSearch) : "";
+        string signature = $"{(UiText.IsEnglish ? 1 : 0)}|{ThemeService.Active.Current.Theme.Id}|{(sceneryOnly ? 1 : 0)}|{(int)ViewModel.AgeRatings}|{committedSig}|{(hasAnyFilter ? 1 : 0)}|{(missingChar ? 1 : 0)}|{(unclassified ? 1 : 0)}|{(workshopFav ? 1 : 0)}|{(themeCached ? 1 : 0)}|{sortSig}";
 
         ActiveFilterStrip.Visibility = Visibility.Visible;
         if (signature == _lastFilterStripSignature) return;
@@ -95,20 +97,20 @@ public sealed partial class MainPage
                 }));
         }
 
-        if (hasSearch)
+        if (hasCommittedSearch)
         {
-            string trimmed = search.Length > 22 ? search[..21] + "…" : search;
-            string label = UiText.Format($"搜索：{trimmed}");
-            ActiveFilterChipsPanel.Children.Add(BuildFilterChip(
-                label,
-                UiText.Format($"搜索：{search}"),
-                () =>
-                {
-                    _searchDebounceTimer?.Stop();
-                    SearchBox.Text = "";
-                    ViewModel.SearchText = "";
-                    UpdateUI(resetScroll: true);
-                }));
+            foreach (string token in committedSearch)
+            {
+                string display = SearchChipState.FormatDisplayValue(token, out bool isNegated);
+                string trimmed = display.Length > 22 ? display[..21] + "…" : display;
+                string label = isNegated ? UiText.Format($"排除：{trimmed}") : UiText.Format($"搜索：{trimmed}");
+                string tooltip = isNegated ? UiText.Format($"排除：{display}") : UiText.Format($"搜索：{display}");
+                string captured = token;
+                ActiveFilterChipsPanel.Children.Add(BuildFilterChip(
+                    label,
+                    tooltip,
+                    () => RemoveCommittedSearchChip(captured)));
+            }
         }
 
         if (unclassified)
@@ -208,10 +210,9 @@ public sealed partial class MainPage
             RefreshAgeRatingFilters();
             changed = true;
         }
-        if (!string.IsNullOrEmpty(SearchBox.Text) || !string.IsNullOrEmpty(ViewModel.SearchText))
+        if (HasActiveSearchQuery)
         {
-            SearchBox.Text = "";
-            ViewModel.SearchText = "";
+            ClearAllSearchState(updateUi: false);
             changed = true;
         }
         if (ViewModel.UnclassifiedOnly)

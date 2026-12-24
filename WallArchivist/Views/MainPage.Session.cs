@@ -135,9 +135,7 @@ public sealed partial class MainPage
                 WorkshopFavoritesToggle.IsChecked = false;
             }
 
-            _searchDebounceTimer?.Stop();
-            SearchBox.Text = saved.SearchText;
-            ViewModel.SearchText = saved.SearchText;
+            RestoreSearchStateFromCombined(saved.SearchText, updateUi: false);
 
             // 4. Classification groupings + validated folder breadcrumbs (graceful parent/root fallback)
             var targetSection = saved.GeneralSceneryOnly
@@ -357,7 +355,7 @@ public sealed partial class MainPage
         int? setSort = _wallpaperSetsView?.CurrentSortIndex;
         bool hasSetsView = _wallpaperSetsView is not null;
 
-        string searchText = SearchBox?.Text ?? ViewModel.SearchText ?? "";
+        string searchText = _searchChips.EffectiveQuery;
         string folderSearchText = ClassificationFolderSearch?.Text ?? "";
         string selectedCategory = ViewModel.SelectedCategory ?? "All";
 

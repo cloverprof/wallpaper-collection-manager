@@ -394,8 +394,9 @@ public sealed partial class MainPage
         _helpShortcut.IsEnabled = Free(_helpShortcut);
         _shortcutsSlashShortcut.IsEnabled = Free(_shortcutsSlashShortcut);
         foreach (var acc in _savedViewShortcuts) acc.IsEnabled = Free(acc);
-        ToolTipService.SetToolTip(SearchBox, UiText.Get("支持多词空格、-排除词，以及 type:video / work: / is:unclassified / size:>100m / 工坊 ID")
-            + (_searchShortcut.IsEnabled ? "  Ctrl+F / Ctrl+K" : ""));
+        ToolTipService.SetToolTip(SearchBox, _searchShortcut.IsEnabled
+            ? UiText.Get("输入关键词按回车添加筛选，可连续叠加多个；加减号（如 -横屏）可排除。高级语法点右侧“?”（Ctrl+F）")
+            : UiText.Get("输入关键词按回车添加筛选，可连续叠加多个；加减号（如 -横屏）可排除。高级语法点右侧“?”"));
         ToolTipService.SetToolTip(ClassificationUp, UiText.Get("返回上一级") + (_upShortcut.IsEnabled ? "  Alt+↑" : ""));
     }
 

@@ -16,7 +16,7 @@ public sealed partial class MainPage
             new Dictionary<int, FacetKind>(_folderPath.Groupings),
             (int)ViewModel.R18Mode,
             ViewModel.MissingCharacterOnly,
-            SearchBox.Text,
+            _searchChips.EffectiveQuery,
             ClassificationFolderSearch.Text,
             ClassificationPanel.Visibility == Visibility.Visible,
             _showFolderWallpapers,
@@ -456,9 +456,7 @@ public sealed partial class MainPage
             ViewModel.UnclassifiedOnly = view.UnclassifiedOnly;
             ThemeCachedOnlyToggle.IsChecked = view.ThemeCachedOnly;
             ViewModel.ThemeCachedOnly = view.ThemeCachedOnly;
-            _searchDebounceTimer?.Stop();
-            SearchBox.Text = view.SearchText;
-            ViewModel.SearchText = view.SearchText;
+            RestoreSearchStateFromCombined(view.SearchText, updateUi: false);
             ClassificationToggle.IsChecked = view.ClassificationOpen;
             ClassificationPanel.Visibility = view.ClassificationOpen ? Visibility.Visible : Visibility.Collapsed;
             _showFolderWallpapers = view.ShowWallpapers && _folderPath.Depth > 0;

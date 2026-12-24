@@ -36,6 +36,8 @@
         <Content Include="Assets\Icons\WallArchivist.png" CopyToOutputDirectory="PreserveNewest" />
         <Content Include="Assets\Themes\*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="Assets\ClassificationRules.json" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="..\community\manifest.json" Link="Assets\CommunityManifest.json"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="Assets\Models\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <EmbeddedResource Include="Assets\UiText.json" LogicalName="WallArchivist.UiText.json" />
         <Content Include="..\docs\User-Guide*.md;..\docs\library-classification.md" Link="%(Filename)%(Extension)"

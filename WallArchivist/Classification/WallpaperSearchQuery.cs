@@ -370,6 +370,9 @@ internal sealed class WallpaperSearchQuery
         return true;
     }
 
+    internal static bool IsKnownFieldPrefix(string? prefix) =>
+        !string.IsNullOrWhiteSpace(prefix) && TryMapField(prefix.Trim().ToLowerInvariant(), out _);
+
     private static bool TryMapField(string prefix, out SearchField field)
     {
         field = prefix switch

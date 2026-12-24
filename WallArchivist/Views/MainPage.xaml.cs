@@ -281,39 +281,14 @@ namespace WallArchivist.Views
             }
         }
 
-        private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
-        {
-            if (_applyingSavedGalleryView) return;
-            if (string.IsNullOrEmpty(SearchBox.Text))
-            {
-                _searchDebounceTimer?.Stop();
-                ViewModel.SearchText = "";
-                UpdateUI(resetScroll: true);
-                return;
-            }
-            MarkFirstRunUserInteracted();
-            if (_searchDebounceTimer is null)
-            {
-                _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
-                _searchDebounceTimer.Tick += (_, _) =>
-                {
-                    _searchDebounceTimer.Stop();
-                    if (_applyingSavedGalleryView) return;
-                    ViewModel.SearchText = SearchBox.Text;
-                    UpdateUI(resetScroll: true);
-                };
-            }
-            _searchDebounceTimer.Stop();
-            _searchDebounceTimer.Start();
-        }
+        private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) =>
+            HandleSearchBoxTextChanged();
 
         private void SearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
         {
             if (e.Key == Windows.System.VirtualKey.Enter)
             {
-                _searchDebounceTimer?.Stop();
-                ViewModel.SearchText = SearchBox.Text;
-                UpdateUI(resetScroll: true);
+                CommitSearchBoxDraft(refocus: true);
                 e.Handled = true;
             }
         }
@@ -460,13 +435,13 @@ namespace WallArchivist.Views
             if (showEmpty && sceneryOnly)
             {
                 GalleryEmptyTitle.Text = UiText.Get("没有找到大众级风景壁纸");
-                bool hasSearch = !string.IsNullOrWhiteSpace(SearchBox.Text);
+                bool hasSearch = HasActiveSearchQuery;
                 GalleryEmptyHint.Text = hasSearch
                     ? UiText.Get("清空搜索可查看所有大众级风景壁纸。")
                     : UiText.Get("此模式显示带景色主题标签的已下载大众级壁纸。");
                 SetEmptyRecovery(hasSearch ? UiText.Get("清空搜索") : UiText.Get("退出大众级风景模式"), () =>
                 {
-                    if (hasSearch) { _searchDebounceTimer?.Stop(); SearchBox.Text = ""; ViewModel.SearchText = ""; UpdateUI(resetScroll: true); }
+                    if (hasSearch) ClearAllSearchState(updateUi: true);
                     else SetGeneralSceneryOnly(false);
                 });
             }
@@ -1295,8 +1270,7 @@ namespace WallArchivist.Views
                 // 2. 处理识别出来的文字
                 if (!string.IsNullOrEmpty(args.Result.Text))
                 {
-                    // 更新搜索框文字
-                    SearchBox.Text = args.Result.Text;
+                    CommitSearchInput(args.Result.Text, refocus: false);
                 }
             });
         }

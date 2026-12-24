@@ -65,7 +65,7 @@ public sealed partial class MainPage
         if (ViewModel.IsLoading) return;
         var scope = CurrentFilteredPlaybackScope();
         bool isFiltered = scope.Length < ViewModel.LibraryCount
-            || !string.IsNullOrWhiteSpace(SearchBox.Text)
+            || HasActiveSearchQuery
             || ViewModel.GeneralSceneryOnly
             || _showingPendingReviews
             || _folderPath.Depth > 0;
@@ -173,10 +173,7 @@ public sealed partial class MainPage
         string searchTerm = !string.IsNullOrWhiteSpace(target.WorkshopId)
             ? target.WorkshopId
             : target.DisplayName;
-        _searchDebounceTimer?.Stop();
-        SearchBox.Text = searchTerm;
-        ViewModel.SearchText = searchTerm;
-        UpdateUI(resetScroll: true);
+        SetSingleCommittedSearch(searchTerm, updateUi: true);
 
         var revealed = WallpaperList.Items.OfType<WallpaperGalleryEntry>()
             .FirstOrDefault(item => item.Folder is null

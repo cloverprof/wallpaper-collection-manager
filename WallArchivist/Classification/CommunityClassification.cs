@@ -1268,7 +1268,9 @@ internal static class CommunityClassification
     public static async Task<CommunityPackManifest?> CheckManifestOnlyAsync(
         string? currentSha256,
         CancellationToken cancellationToken,
-        IReadOnlyList<string>? manifestUrls = null)
+        IReadOnlyList<string>? manifestUrls = null,
+        string? currentVersion = null,
+        DateTimeOffset? currentUpdatedAt = null)
     {
         var urls = manifestUrls is { Count: > 0 } ? manifestUrls : DefaultManifestUrls;
         foreach (bool useProxy in new[] { true, false })
@@ -1293,8 +1295,7 @@ internal static class CommunityClassification
                         || string.IsNullOrWhiteSpace(manifest.PackFile))
                         continue;
 
-                    if (!string.IsNullOrWhiteSpace(currentSha256)
-                        && string.Equals(currentSha256, manifest.Sha256, StringComparison.OrdinalIgnoreCase))
+                    if (!CommunityVersionComparer.IsStrictlyNewer(manifest, currentSha256, currentVersion, currentUpdatedAt))
                         return null;
 
                     return manifest;
@@ -1316,7 +1317,9 @@ internal static class CommunityClassification
         string? currentSha256,
         bool forceDirect,
         CancellationToken cancellationToken,
-        IReadOnlyList<string>? manifestUrls = null)
+        IReadOnlyList<string>? manifestUrls = null,
+        string? currentVersion = null,
+        DateTimeOffset? currentUpdatedAt = null)
     {
         var urls = manifestUrls is { Count: > 0 } ? manifestUrls : DefaultManifestUrls;
         Exception? lastError = null;
@@ -1345,8 +1348,7 @@ internal static class CommunityClassification
                         || string.IsNullOrWhiteSpace(manifest.PackFile))
                         throw new InvalidDataException(UiText.Get("社区清单格式不受支持。"));
 
-                    if (!string.IsNullOrWhiteSpace(currentSha256)
-                        && string.Equals(currentSha256, manifest.Sha256, StringComparison.OrdinalIgnoreCase))
+                    if (!CommunityVersionComparer.IsStrictlyNewer(manifest, currentSha256, currentVersion, currentUpdatedAt))
                     {
                         return new CommunityUpdateCheckResult(false, manifest, null, manifestUrl);
                     }

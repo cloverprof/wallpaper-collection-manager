@@ -121,9 +121,7 @@ public sealed partial class MainPage
                 string searchTerm = !string.IsNullOrWhiteSpace(wallpaper.WorkshopId)
                     ? wallpaper.WorkshopId
                     : wallpaper.DisplayName;
-                SearchBox.Text = searchTerm;
-                ViewModel.SearchText = searchTerm;
-                UpdateUI(resetScroll: true);
+                SetSingleCommittedSearch(searchTerm, updateUi: true);
 
                 DispatcherQueue.TryEnqueue(() =>
                 {
