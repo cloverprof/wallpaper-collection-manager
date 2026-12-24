@@ -1049,6 +1049,8 @@ public sealed partial class MainPage
     private static string FormatPatchSummary(PatchMergeSummary summary)
     {
         string text = UiText.Format($"将增量合并：新增作品 {summary.AddedWorks:N0} 个、扩充作品 {summary.UpdatedWorks:N0} 个、新增角色 {summary.AddedCharacters:N0} 个、新增景色 {summary.AddedScenery:N0} 个、更新单张归类 {summary.UpsertedItems:N0} 条。未提及的旧规则与手动标签都会保留，并自动备份上一版。");
+        if (summary.VisualOverrides > 0)
+            text += "\n" + UiText.Format($"（含视觉分类纠偏/解锁 {summary.VisualOverrides:N0} 条，将写入 visual-style-index.json）");
         if (summary.SkippedGenericAliases > 0)
             text += "\n" + UiText.Format($"（已自动过滤 {summary.SkippedGenericAliases:N0} 个泛词别名）");
         return text;
@@ -1058,7 +1060,9 @@ public sealed partial class MainPage
     {
         var summary = await ViewModel.MergeClassificationRulesAsync(rawText);
         UpdateUI();
-        ShowClassificationNotice(UiText.Format($"已增量合并：+{summary.AddedWorks:N0} 作品、+{summary.AddedCharacters:N0} 角色、{summary.UpsertedItems:N0} 条归类，壁纸已重新分类。"));
+        ShowClassificationNotice(summary.VisualOverrides > 0
+            ? UiText.Format($"已增量合并：+{summary.AddedWorks:N0} 作品、+{summary.AddedCharacters:N0} 角色、{summary.UpsertedItems:N0} 条归类、{summary.VisualOverrides:N0} 条视觉纠偏，壁纸已重新分类。")
+            : UiText.Format($"已增量合并：+{summary.AddedWorks:N0} 作品、+{summary.AddedCharacters:N0} 角色、{summary.UpsertedItems:N0} 条归类，壁纸已重新分类。"));
     }
 
     private async Task ApplyImportedRulesAsync(string json)

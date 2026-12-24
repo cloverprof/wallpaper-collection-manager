@@ -5,6 +5,17 @@ using WallArchivist.Classification;
 
 namespace WallArchivist.Services;
 
+[Flags]
+internal enum VisualStyleFieldLock
+{
+    None = 0,
+    ColorTones = 1 << 0,
+    Brightness = 1 << 1,
+    Complexity = 1 << 2,
+    StyleScales = 1 << 3,
+    All = ColorTones | Brightness | Complexity | StyleScales
+}
+
 internal sealed record VisualStyleEntry
 {
     public string[] ColorTones { get; init; } = [];
@@ -15,6 +26,127 @@ internal sealed record VisualStyleEntry
     public long PreviewLength { get; init; }
     public int AnalyzerVersion { get; init; } = VisualStyleIndex.CurrentAnalyzerVersion;
     public bool HasSemantic { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public VisualStyleFieldLock LockedFields { get; init; }
+
+    internal bool IsLocked(VisualStyleFieldLock field) => (LockedFields & field) != 0;
+
+    internal VisualStyleEntry MergeScannedPreserveLocks(VisualStyleEntry scanned)
+    {
+        if (LockedFields == VisualStyleFieldLock.None) return scanned;
+        return new VisualStyleEntry
+        {
+            ColorTones = IsLocked(VisualStyleFieldLock.ColorTones) ? ColorTones : scanned.ColorTones,
+            Brightness = IsLocked(VisualStyleFieldLock.Brightness) ? Brightness : scanned.Brightness,
+            Complexity = IsLocked(VisualStyleFieldLock.Complexity) ? Complexity : scanned.Complexity,
+            StyleScales = IsLocked(VisualStyleFieldLock.StyleScales) ? StyleScales : scanned.StyleScales,
+            PreviewWriteTicks = scanned.PreviewWriteTicks,
+            PreviewLength = scanned.PreviewLength,
+            AnalyzerVersion = scanned.AnalyzerVersion,
+            HasSemantic = scanned.HasSemantic || IsLocked(VisualStyleFieldLock.StyleScales),
+            LockedFields = LockedFields
+        };
+    }
+
+    internal static VisualStyleEntry? ApplyPatch(VisualStyleEntry? existing, ItemVisualPatch patch)
+    {
+        if (!patch.HasAnyDimension)
+        {
+            if (existing is null) return null;
+            if (patch.Lock == false)
+            {
+                bool hadLocks = existing.LockedFields != VisualStyleFieldLock.None;
+                return existing with
+                {
+                    LockedFields = VisualStyleFieldLock.None,
+                    AnalyzerVersion = hadLocks ? 0 : existing.AnalyzerVersion
+                };
+            }
+            if (patch.Lock == true)
+                return existing with { LockedFields = VisualStyleFieldLock.All };
+            return existing;
+        }
+
+        bool lockProvided = patch.IsEffectiveLock;
+        var baseEntry = existing ?? new VisualStyleEntry
+        {
+            ColorTones = [],
+            Brightness = "balanced",
+            Complexity = "moderate",
+            StyleScales = [],
+            PreviewWriteTicks = 0,
+            PreviewLength = 0,
+            AnalyzerVersion = 0,
+            HasSemantic = false
+        };
+
+        var colorTones = baseEntry.ColorTones;
+        var brightness = baseEntry.Brightness;
+        var complexity = baseEntry.Complexity;
+        var styleScales = baseEntry.StyleScales;
+        var hasSemantic = baseEntry.HasSemantic;
+        var analyzerVersion = baseEntry.AnalyzerVersion;
+        var locks = baseEntry.LockedFields;
+        bool unlockedAny = false;
+
+        if (patch.ColorTones is not null)
+        {
+            colorTones = InternArray(FacetKind.ColorTone, patch.ColorTones);
+            if (lockProvided) locks |= VisualStyleFieldLock.ColorTones;
+            else if ((locks & VisualStyleFieldLock.ColorTones) != 0) { locks &= ~VisualStyleFieldLock.ColorTones; unlockedAny = true; }
+        }
+        if (patch.Brightness is not null)
+        {
+            brightness = VisualStyleTaxonomy.CanonicalId(FacetKind.Brightness, patch.Brightness);
+            if (lockProvided) locks |= VisualStyleFieldLock.Brightness;
+            else if ((locks & VisualStyleFieldLock.Brightness) != 0) { locks &= ~VisualStyleFieldLock.Brightness; unlockedAny = true; }
+        }
+        if (patch.Complexity is not null)
+        {
+            complexity = VisualStyleTaxonomy.CanonicalId(FacetKind.Complexity, patch.Complexity);
+            if (lockProvided) locks |= VisualStyleFieldLock.Complexity;
+            else if ((locks & VisualStyleFieldLock.Complexity) != 0) { locks &= ~VisualStyleFieldLock.Complexity; unlockedAny = true; }
+        }
+        if (patch.StyleScales is not null)
+        {
+            styleScales = InternArray(FacetKind.StyleScale, patch.StyleScales);
+            if (lockProvided)
+            {
+                locks |= VisualStyleFieldLock.StyleScales;
+                hasSemantic = true;
+            }
+            else if ((locks & VisualStyleFieldLock.StyleScales) != 0)
+            {
+                locks &= ~VisualStyleFieldLock.StyleScales;
+                unlockedAny = true;
+            }
+        }
+
+        if (unlockedAny)
+            analyzerVersion = 0;
+
+        return baseEntry with
+        {
+            ColorTones = colorTones,
+            Brightness = brightness,
+            Complexity = complexity,
+            StyleScales = styleScales,
+            HasSemantic = hasSemantic,
+            AnalyzerVersion = analyzerVersion,
+            LockedFields = locks
+        };
+    }
+
+    internal bool ContentEquals(VisualStyleEntry other) =>
+        LockedFields == other.LockedFields
+        && AnalyzerVersion == other.AnalyzerVersion
+        && HasSemantic == other.HasSemantic
+        && PreviewWriteTicks == other.PreviewWriteTicks
+        && PreviewLength == other.PreviewLength
+        && string.Equals(Brightness, other.Brightness, StringComparison.Ordinal)
+        && string.Equals(Complexity, other.Complexity, StringComparison.Ordinal)
+        && ColorTones.SequenceEqual(other.ColorTones, StringComparer.Ordinal)
+        && StyleScales.SequenceEqual(other.StyleScales, StringComparer.Ordinal);
 
     internal bool MatchesFacet(FacetKind kind, string rawValue, string normalizedValue) => kind switch
     {
@@ -143,14 +275,44 @@ internal sealed class VisualStyleIndex
             foreach (var (key, entry) in batch)
             {
                 if (string.IsNullOrWhiteSpace(key) || entry is null) continue;
+                var interned = entry.InternCanonicalIds();
+                if (_entries.TryGetValue(key, out var existing) && existing.LockedFields != VisualStyleFieldLock.None)
+                    interned = existing.MergeScannedPreserveLocks(interned);
                 next ??= new Dictionary<string, VisualStyleEntry>(_entries, StringComparer.OrdinalIgnoreCase);
-                next[key] = entry.InternCanonicalIds();
+                next[key] = interned;
             }
             if (next is null) return;
             _entries = next;
             Volatile.Write(ref _snapshot, next);
             if (save) SaveLocked();
         }
+    }
+
+    internal int ApplyVisualOverrides(IEnumerable<KeyValuePair<string, ItemVisualPatch>> overrides, bool save = true)
+    {
+        int changed = 0;
+        lock (_gate)
+        {
+            Dictionary<string, VisualStyleEntry>? next = null;
+            foreach (var (key, patch) in overrides)
+            {
+                if (string.IsNullOrWhiteSpace(key) || patch is null) continue;
+                patch.Validate(key);
+                var map = next ?? _entries;
+                map.TryGetValue(key, out var existing);
+                var updated = VisualStyleEntry.ApplyPatch(existing, patch);
+                if (updated is null) continue;
+                if (existing is not null && existing.ContentEquals(updated)) continue;
+                next ??= new Dictionary<string, VisualStyleEntry>(_entries, StringComparer.OrdinalIgnoreCase);
+                next[key] = updated;
+                changed++;
+            }
+            if (next is null) return 0;
+            _entries = next;
+            Volatile.Write(ref _snapshot, next);
+            if (save) SaveLocked();
+        }
+        return changed;
     }
 
     internal int PruneOrphans(IReadOnlySet<string> activeKeys, bool save = true)

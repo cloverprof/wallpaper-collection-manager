@@ -367,6 +367,36 @@ internal static class CommunityClassification
             items.Count > 0 ? items : null);
     }
 
+    internal static (ClassificationRules PersonalRules, PatchMergeSummary Summary, KeyValuePair<string, ItemVisualPatch>[] VisualOverrides) MergePatchWithVisuals(
+        ClassificationRules personal,
+        ClassificationRules? community,
+        string rawText)
+    {
+        var (merged, summary) = MergePatchIntoPersonal(personal, community, rawText);
+        if (summary.VisualOverrides == 0)
+            return (merged, summary, []);
+
+        var (cleaned, _) = merged.ExtractAndStripVisualOverrides();
+        var rawPatch = ClassificationRules.ParsePatchPayload(ClassificationRules.ExtractJsonPayload(rawText));
+        var visualByKey = new Dictionary<string, ItemVisualPatch>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (rawKey, rawLabels) in rawPatch.Items ?? [])
+        {
+            if (rawLabels?.Visual is not { } rawVisual) continue;
+            if (!rawVisual.HasAnyDimension && rawVisual.Lock is null) continue;
+            string itemId = (rawKey ?? "").Trim();
+            if (itemId.StartsWith("workshop:", StringComparison.OrdinalIgnoreCase))
+                itemId = itemId["workshop:".Length..].Trim();
+            if (!ulong.TryParse(itemId, out ulong numericId) || numericId == 0) continue;
+            string key = VisualStyleIndex.KeyOf(numericId.ToString(), null)!;
+            var normalized = rawVisual.Normalize();
+            normalized.Validate(numericId.ToString());
+            visualByKey[key] = visualByKey.TryGetValue(key, out var prev)
+                ? ClassificationRules.MergeVisualPatches(prev, normalized)!
+                : normalized;
+        }
+        return (cleaned, summary, visualByKey.ToArray());
+    }
+
     public static (ClassificationRules PersonalRules, PatchMergeSummary Summary) MergePatchIntoPersonal(
         ClassificationRules personal,
         ClassificationRules? community,
@@ -723,7 +753,7 @@ internal static class CommunityClassification
         {
             if (rawItem.CustomTags is { Length: > 0 })
                 strippedCustomTagItems++;
-            if (rawItem.Vision is not null || rawItem.WorkEvidence is { Count: > 0 }
+            if (rawItem.Vision is not null || rawItem.Visual is not null || rawItem.WorkEvidence is { Count: > 0 }
                 || (rawItem.Characters ?? []).Any(c => !string.IsNullOrWhiteSpace(c.Evidence)))
                 strippedEvidenceCount++;
 

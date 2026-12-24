@@ -608,6 +608,7 @@ WallArchivist.ClassificationChecks.HeaderCollapseChecks.Run(Check);
 WallArchivist.ClassificationChecks.UxClarityChecks.Run(Check);
 WallArchivist.ClassificationChecks.LocalVisionChecks.Run(Check);
 WallArchivist.ClassificationChecks.VisualMoodChecks.Run(Check);
+WallArchivist.ClassificationChecks.AiVisualPatchChecks.Run(Check);
 WallArchivist.ClassificationChecks.UiSoundChecks.Run(Check);
 WallArchivist.ClassificationChecks.RandomPickDeckChecks.Run(Check);
 WallArchivist.ClassificationChecks.UsageStatsAndVaultChecks.Run(Check);
