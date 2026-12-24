@@ -25,6 +25,7 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
 
     private readonly CheckBox _rateG = new() { IsChecked = true };
     private readonly CheckBox _ratePg13 = new() { IsChecked = true };
+    private readonly CheckBox _rateNsfw = new() { IsChecked = false };
     private readonly CheckBox _rateR18 = new() { IsChecked = false };
     private readonly CheckBox _rateUnknown = new() { IsChecked = true };
 
@@ -87,9 +88,10 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         ToolTipService.SetToolTip(_scopeBox, UiText.Get("选择要打包分享的壁纸来源：指定文件夹、当前筛选、整个壁纸库或已有壁纸集。"));
         ToolTipService.SetToolTip(_titleBox, UiText.Get("用作分享包标题、默认文件名以及对方导入壁纸集时的默认名称。"));
         ToolTipService.SetToolTip(_noteBox, UiText.Get("可选备注，对方打开分享包预览时会看到这段说明。"));
-        ToolTipService.SetToolTip(_rateG, UiText.Get("导出大众级（G）壁纸。"));
-        ToolTipService.SetToolTip(_ratePg13, UiText.Get("导出家长指导级（PG-13）壁纸。"));
-        ToolTipService.SetToolTip(_rateR18, UiText.Get("导出限制级／成人级（R-18）壁纸；为避免误发，默认不勾选，请按需手动勾选。"));
+        ToolTipService.SetToolTip(_rateG, WallpaperContentRatings.DisplayName(ArchiveRating.Safe));
+        ToolTipService.SetToolTip(_ratePg13, WallpaperContentRatings.DisplayName(ArchiveRating.Mild));
+        ToolTipService.SetToolTip(_rateNsfw, WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw));
+        ToolTipService.SetToolTip(_rateR18, WallpaperContentRatings.DisplayName(ArchiveRating.Adult));
         ToolTipService.SetToolTip(_rateUnknown, UiText.Get("导出未标明年龄分级的壁纸。"));
         ToolTipService.SetToolTip(_includeRulesCheck, UiText.Get("仅打包这批壁纸涉及的作品、角色、景色与自定义标签（含你的手动修正），不含未导出的其他壁纸规则。"));
         ToolTipService.SetToolTip(_includeSetCheck, UiText.Get("当导出范围为壁纸集时，原样保留其中的多级子文件夹结构。"));
@@ -121,11 +123,14 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         var ratingGrid = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
         ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ratingGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         ratingGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         ratingGrid.Children.Add(_rateG);
         Grid.SetColumn(_ratePg13, 1);
         ratingGrid.Children.Add(_ratePg13);
+        Grid.SetColumn(_rateNsfw, 2);
+        ratingGrid.Children.Add(_rateNsfw);
         Grid.SetRow(_rateR18, 1);
         ratingGrid.Children.Add(_rateR18);
         Grid.SetRow(_rateUnknown, 1);
@@ -160,6 +165,8 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         _rateG.Unchecked += (_, _) => UpdatePreviewSummary();
         _ratePg13.Checked += (_, _) => UpdatePreviewSummary();
         _ratePg13.Unchecked += (_, _) => UpdatePreviewSummary();
+        _rateNsfw.Checked += (_, _) => UpdatePreviewSummary();
+        _rateNsfw.Unchecked += (_, _) => UpdatePreviewSummary();
         _rateR18.Checked += (_, _) => UpdatePreviewSummary();
         _rateR18.Unchecked += (_, _) => UpdatePreviewSummary();
         _rateUnknown.Checked += (_, _) => UpdatePreviewSummary();
@@ -176,6 +183,7 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         var filter = WallpaperRatingFilter.None;
         if (_rateG.IsChecked == true) filter |= WallpaperRatingFilter.Everyone;
         if (_ratePg13.IsChecked == true) filter |= WallpaperRatingFilter.Questionable;
+        if (_rateNsfw.IsChecked == true) filter |= WallpaperRatingFilter.Nsfw;
         if (_rateR18.IsChecked == true) filter |= WallpaperRatingFilter.Mature;
         if (_rateUnknown.IsChecked == true) filter |= WallpaperRatingFilter.Unknown;
         return filter;
@@ -204,18 +212,22 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
             .DistinctBy(w => WorkshopSubscriptions.IdOf(w))
             .ToArray();
 
-        int gCount = workshopItems.Count(w => w.EffectiveRating == WallpaperContentRating.Everyone);
-        int pgCount = workshopItems.Count(w => w.EffectiveRating == WallpaperContentRating.Questionable);
-        int r18Count = workshopItems.Count(w => w.EffectiveRating == WallpaperContentRating.Mature);
-        int unkCount = workshopItems.Count(w => w.EffectiveRating == WallpaperContentRating.Unknown);
+        int gCount = workshopItems.Count(w => w.EffectiveArchiveRating == ArchiveRating.Safe);
+        int pgCount = workshopItems.Count(w => w.EffectiveArchiveRating == ArchiveRating.Mild);
+        int nsfwCount = workshopItems.Count(w => w.EffectiveArchiveRating == ArchiveRating.Nsfw);
+        int r18Count = workshopItems.Count(w => w.EffectiveArchiveRating == ArchiveRating.Adult);
+        int unkCount = workshopItems.Count(w => w.EffectiveArchiveRating == ArchiveRating.Unknown);
 
         _rateG.Content = UiText.Format($"全年龄（{gCount:N0}）");
         _ratePg13.Content = UiText.Format($"轻度擦边（{pgCount:N0}）");
+        _rateNsfw.Content = UiText.IsEnglish
+            ? $"{WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw)} ({nsfwCount:N0})"
+            : $"{WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw)}（{nsfwCount:N0}）";
         _rateR18.Content = UiText.Format($"R-18（{r18Count:N0}）");
         _rateUnknown.Content = UiText.Format($"未分级（{unkCount:N0}）");
 
         var filter = SelectedRatings();
-        var eligible = workshopItems.Where(w => filter.Allows(w.EffectiveRating)).ToArray();
+        var eligible = workshopItems.Where(w => filter.Allows(w.EffectiveArchiveRating)).ToArray();
         long totalBytes = _viewModel.TotalDiskSizeOf(eligible);
         int count = eligible.Length;
         string sizeStr = totalBytes > 0 ? WallpaperDiskSize.FormatCompact(totalBytes) : UiText.Get("大小未知");
@@ -357,6 +369,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
 
     private readonly CheckBox _rateG = new();
     private readonly CheckBox _ratePg13 = new();
+    private readonly CheckBox _rateNsfw = new();
     private readonly CheckBox _rateR18 = new();
     private readonly CheckBox _rateUnknown = new();
 
@@ -463,13 +476,19 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
             _noteText.Visibility = Visibility.Visible;
         }
 
-        int gCount = _pack.Items.Count(i => WallpaperSharePack.ParseRating(i.Rating) == WallpaperContentRating.Everyone);
-        int pgCount = _pack.Items.Count(i => WallpaperSharePack.ParseRating(i.Rating) == WallpaperContentRating.Questionable);
-        int r18Count = _pack.Items.Count(i => WallpaperSharePack.ParseRating(i.Rating) == WallpaperContentRating.Mature);
-        int unkCount = _pack.Items.Count(i => WallpaperSharePack.ParseRating(i.Rating) == WallpaperContentRating.Unknown);
+        int gCount = _pack.Items.Count(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Safe);
+        int pgCount = _pack.Items.Count(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Mild);
+        int nsfwCount = _pack.Items.Count(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Nsfw);
+        int r18Count = _pack.Items.Count(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Adult);
+        int unkCount = _pack.Items.Count(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Unknown);
 
         SetupRatingCheck(_rateG, UiText.Format($"全年龄（{gCount:N0}）"), gCount, defaultChecked: gCount > 0, UiText.Get("包含分享包中的全年龄壁纸。"));
         SetupRatingCheck(_ratePg13, UiText.Format($"轻度擦边（{pgCount:N0}）"), pgCount, defaultChecked: pgCount > 0, UiText.Get("包含分享包中的轻度擦边壁纸。"));
+        SetupRatingCheck(_rateNsfw,
+            UiText.IsEnglish
+                ? $"{WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw)} ({nsfwCount:N0})"
+                : $"{WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw)}（{nsfwCount:N0}）",
+            nsfwCount, defaultChecked: nsfwCount > 0, WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw));
         SetupRatingCheck(_rateR18, UiText.Format($"R-18（{r18Count:N0}）"), r18Count, defaultChecked: r18Count > 0, UiText.Get("包含分享包中的 R-18 壁纸；若不想下载可在此直接取消勾选。"));
         SetupRatingCheck(_rateUnknown, UiText.Format($"未分级（{unkCount:N0}）"), unkCount, defaultChecked: unkCount > 0, UiText.Get("包含分享包中未标明分级的壁纸。"));
 
@@ -535,11 +554,14 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         var ratingGrid = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
         ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ratingGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         ratingGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         ratingGrid.Children.Add(_rateG);
         Grid.SetColumn(_ratePg13, 1);
         ratingGrid.Children.Add(_ratePg13);
+        Grid.SetColumn(_rateNsfw, 2);
+        ratingGrid.Children.Add(_rateNsfw);
         Grid.SetRow(_rateR18, 1);
         ratingGrid.Children.Add(_rateR18);
         Grid.SetRow(_rateUnknown, 1);
@@ -618,6 +640,8 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         _rateG.Unchecked += (_, _) => OnRatingChanged();
         _ratePg13.Checked += (_, _) => OnRatingChanged();
         _ratePg13.Unchecked += (_, _) => OnRatingChanged();
+        _rateNsfw.Checked += (_, _) => OnRatingChanged();
+        _rateNsfw.Unchecked += (_, _) => OnRatingChanged();
         _rateR18.Checked += (_, _) => OnRatingChanged();
         _rateR18.Unchecked += (_, _) => OnRatingChanged();
         _rateUnknown.Checked += (_, _) => OnRatingChanged();
@@ -653,6 +677,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         var filter = WallpaperRatingFilter.None;
         if (_rateG.IsChecked == true) filter |= WallpaperRatingFilter.Everyone;
         if (_ratePg13.IsChecked == true) filter |= WallpaperRatingFilter.Questionable;
+        if (_rateNsfw.IsChecked == true) filter |= WallpaperRatingFilter.Nsfw;
         if (_rateR18.IsChecked == true) filter |= WallpaperRatingFilter.Mature;
         if (_rateUnknown.IsChecked == true) filter |= WallpaperRatingFilter.Unknown;
         return filter;
@@ -755,10 +780,11 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         _busyRing.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         if (message is not null) ShowStatus(message);
 
-        _rateG.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseRating(i.Rating) == WallpaperContentRating.Everyone);
-        _ratePg13.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseRating(i.Rating) == WallpaperContentRating.Questionable);
-        _rateR18.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseRating(i.Rating) == WallpaperContentRating.Mature);
-        _rateUnknown.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseRating(i.Rating) == WallpaperContentRating.Unknown);
+        _rateG.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Safe);
+        _ratePg13.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Mild);
+        _rateNsfw.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Nsfw);
+        _rateR18.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Adult);
+        _rateUnknown.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Unknown);
         _selectAllWorksButton.IsEnabled = !running;
         _selectMissingWorksButton.IsEnabled = !running;
         _clearWorksButton.IsEnabled = !running;

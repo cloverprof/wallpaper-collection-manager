@@ -110,11 +110,52 @@ public sealed partial record ClassificationRules(
 
     public static ClassificationRules Parse(string json)
     {
+        using (var doc = JsonDocument.Parse(json, new JsonDocumentOptions
+        {
+            AllowTrailingCommas = true,
+            CommentHandling = JsonCommentHandling.Skip
+        }))
+        {
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                RejectRemovedVisualFields(doc.RootElement);
+        }
         var rules = JsonSerializer.Deserialize<ClassificationRules>(json, JsonOptions);
         if (rules is null || rules.Version != CurrentVersion)
             throw new InvalidDataException(UiText.Get("规则文件的 version 必须为 1。"));
         rules.Validate();
         return rules;
+    }
+
+    internal static void RejectRemovedVisualFields(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return;
+        foreach (var section in root.EnumerateObject())
+        {
+            if (!string.Equals(section.Name, "items", StringComparison.OrdinalIgnoreCase)
+                || section.Value.ValueKind != JsonValueKind.Object)
+                continue;
+
+            foreach (var item in section.Value.EnumerateObject())
+            {
+                if (item.Value.ValueKind != JsonValueKind.Object) continue;
+                foreach (var field in item.Value.EnumerateObject())
+                {
+                    if (!string.Equals(field.Name, "visual", StringComparison.OrdinalIgnoreCase)
+                        || field.Value.ValueKind != JsonValueKind.Object)
+                        continue;
+
+                    foreach (var visualProp in field.Value.EnumerateObject())
+                    {
+                        if (string.Equals(visualProp.Name, "mood", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(visualProp.Name, "moods", StringComparison.OrdinalIgnoreCase))
+                        {
+                            throw new InvalidDataException(
+                                $"Item {item.Name} visual patch uses removed field '{visualProp.Name}'. Mood classification has been removed; use styleScales/colorTones/brightness/complexity.");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);

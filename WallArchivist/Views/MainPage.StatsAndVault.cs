@@ -86,6 +86,7 @@ public sealed partial class MainPage
         }
         RefreshPinnedSavedViews(force: true);
         ApplyThemeResources();
+        _bilibiliHarvestWindow?.ReloadPresetsFromDisk();
         if (_wallpaperConfigOpen && _wallpaperConfigPanel is { CurrentWallpaper: { } activeWp })
             _ = _wallpaperConfigPanel.LoadWallpaperAsync(activeWp);
     }

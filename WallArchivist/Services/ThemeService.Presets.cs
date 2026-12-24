@@ -7,7 +7,7 @@ public sealed partial class ThemeService
     internal ThemePresetStore PresetStore => _presetStore ??= new ThemePresetStore(LocalDataPaths.ProfileDirectory);
 
     internal static AppearanceSettings BuildBuiltInSceneSettings(AppearanceSettings basis, SceneTheme scene) =>
-        (basis with { Scene = scene.Id, Accent = null, Background = null, ActivePresetId = null }).Normalize();
+        (basis with { Scene = scene.Id, ArtworkId = null, ArtworkTint = null, ArtworkAccent = null, Accent = null, Background = null, ActivePresetId = null }).Normalize();
 
     internal static AppearanceSettings BuildPresetSettings(AppearanceSettings basis, ThemePreset preset) =>
         (preset.Settings.ApplyTo(basis) with { ActivePresetId = preset.Id }).Normalize();

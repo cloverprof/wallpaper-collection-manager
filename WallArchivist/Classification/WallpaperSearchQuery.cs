@@ -263,11 +263,11 @@ internal sealed class WallpaperSearchQuery
                 ctx.HasManualOverride,
             "approved" or "trophy" or "精选" =>
                 ctx.IsApproved,
-            "r18" or "mature" or "adult" or "成人" =>
+            "r18" or "r-18" or "mature" or "adult" or "成人" or "限制级" =>
                 ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Adult,
             "nsfw" or "工作场所不宜" =>
                 ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Nsfw,
-            "mild" or "擦边" or "轻度擦边" =>
+            "mild" or "pg13" or "pg-13" or "r15" or "r-15" or "questionable" or "擦边" or "轻度擦边" =>
                 ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Mild,
             "rating-edited" or "rating-refined" or "已修正分级" or "分级已修正" =>
                 ctx.Wallpaper.IsRatingRefined,
@@ -357,7 +357,7 @@ internal sealed class WallpaperSearchQuery
         if (negated)
         {
             string lower = work.ToLowerInvariant();
-            if (lower is "r18" or "mature" or "nsfw" or "pg13" or "questionable")
+            if (lower is "r18" or "r-18" or "mature" or "adult" or "nsfw" or "pg13" or "pg-13" or "r15" or "r-15" or "questionable" or "mild" or "safe" or "g" or "everyone")
             {
                 clause = new SearchClause(true, SearchField.Rating, lower, lower);
                 return true;

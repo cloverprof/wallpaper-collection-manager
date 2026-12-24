@@ -64,6 +64,8 @@ public sealed partial class MainPage
         string rollback = await ViewModel.RestoreLibraryBackupAsync(backup);
         _folderPath.RestoreGroupings(ViewModel.ClassificationFolderGroupings);
         GoToClassificationFolder(0);
+        ApplyThemeResources();
+        _bilibiliHarvestWindow?.ReloadPresetsFromDisk();
         ShowToastNotification(UiText.Get("配置已还原"), UiText.Format($"更新前的备份已保存到 Backups 文件夹。{Path.GetFileName(rollback)}"));
         await RefreshSortSubscriptionTimesAsync();
     }

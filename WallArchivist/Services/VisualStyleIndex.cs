@@ -388,6 +388,91 @@ internal sealed class VisualStyleIndex
         ClassificationStore.WriteAtomic(_filePath, json, keepBackup: true);
     }
 
+    internal static byte[] MergeJsonBytes(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = DeserializeEntries(localBytes);
+        var imported = DeserializeEntries(importedBytes);
+        if (local is null) return importedBytes;
+        if (imported is null) return localBytes;
+
+        var merged = new Dictionary<string, VisualStyleEntry>(local, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, imp) in imported)
+        {
+            if (!merged.TryGetValue(key, out var loc))
+            {
+                merged[key] = imp;
+                continue;
+            }
+            merged[key] = MergeEntry(loc, imp);
+        }
+
+        var doc = new VisualStyleIndexDocument { Version = CurrentVersion, Entries = merged };
+        return JsonSerializer.SerializeToUtf8Bytes(doc, CompactJsonOptions);
+    }
+
+    private static VisualStyleEntry MergeEntry(VisualStyleEntry local, VisualStyleEntry imported)
+    {
+        bool importedIsNewer = imported.AnalyzerVersion != local.AnalyzerVersion
+            ? imported.AnalyzerVersion > local.AnalyzerVersion
+            : imported.PreviewWriteTicks != local.PreviewWriteTicks
+                ? imported.PreviewWriteTicks > local.PreviewWriteTicks
+                : imported.HasSemantic && !local.HasSemantic;
+
+        var newer = importedIsNewer ? imported : local;
+        var unionLocks = local.LockedFields | imported.LockedFields;
+
+        string[] colorTones = local.IsLocked(VisualStyleFieldLock.ColorTones) ? local.ColorTones
+            : imported.IsLocked(VisualStyleFieldLock.ColorTones) ? imported.ColorTones
+            : newer.ColorTones;
+        string brightness = local.IsLocked(VisualStyleFieldLock.Brightness) ? local.Brightness
+            : imported.IsLocked(VisualStyleFieldLock.Brightness) ? imported.Brightness
+            : newer.Brightness;
+        string complexity = local.IsLocked(VisualStyleFieldLock.Complexity) ? local.Complexity
+            : imported.IsLocked(VisualStyleFieldLock.Complexity) ? imported.Complexity
+            : newer.Complexity;
+        string[] styleScales = local.IsLocked(VisualStyleFieldLock.StyleScales) ? local.StyleScales
+            : imported.IsLocked(VisualStyleFieldLock.StyleScales) ? imported.StyleScales
+            : newer.StyleScales;
+
+        return new VisualStyleEntry
+        {
+            ColorTones = colorTones,
+            Brightness = brightness,
+            Complexity = complexity,
+            StyleScales = styleScales,
+            PreviewWriteTicks = newer.PreviewWriteTicks,
+            PreviewLength = newer.PreviewLength,
+            AnalyzerVersion = newer.AnalyzerVersion,
+            HasSemantic = newer.HasSemantic || (unionLocks & VisualStyleFieldLock.StyleScales) != 0,
+            LockedFields = unionLocks
+        };
+    }
+
+    private static Dictionary<string, VisualStyleEntry>? DeserializeEntries(byte[] bytes)
+    {
+        if (bytes.Length == 0 || bytes.Length > MaxIndexBytes) return null;
+        ReadOnlySpan<byte> span = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+            ? bytes.AsSpan(3)
+            : bytes.AsSpan();
+        try
+        {
+            var doc = JsonSerializer.Deserialize<VisualStyleIndexDocument>(span, CompactJsonOptions);
+            if (doc is null || doc.Version != CurrentVersion || doc.Entries is null) return null;
+            var interned = new Dictionary<string, VisualStyleEntry>(doc.Entries.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var (k, v) in doc.Entries)
+            {
+                if (string.IsNullOrWhiteSpace(k) || v is null) continue;
+                interned[k] = v.InternCanonicalIds();
+            }
+            return interned;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            System.Diagnostics.Debug.WriteLine($"VisualStyleIndex merge parse skipped: {ex.Message}");
+            return null;
+        }
+    }
+
     private Dictionary<string, VisualStyleEntry> LoadFromDisk() =>
         TryRead(_filePath)
         ?? TryRead(_filePath + ".previous")

@@ -191,7 +191,7 @@ internal static class WallpaperContentRatings
     public static ArchiveRating? ParseArchiveRatingAlias(string? value) => value?.Trim().ToLowerInvariant() switch
     {
         "g" or "everyone" or "safe" or "大众" or "大众级" or "全年龄" => ArchiveRating.Safe,
-        "pg13" or "pg-13" or "questionable" or "mild" or "家长指导" or "擦边" or "轻度擦边" => ArchiveRating.Mild,
+        "pg13" or "pg-13" or "r15" or "r-15" or "questionable" or "mild" or "家长指导" or "擦边" or "轻度擦边" => ArchiveRating.Mild,
         "nsfw" or "工作场所不宜" => ArchiveRating.Nsfw,
         "r18" or "r-18" or "mature" or "adult" or "成人" or "限制级" => ArchiveRating.Adult,
         "unknown" or "unrated" or "未知" or "未分级" => ArchiveRating.Unknown,

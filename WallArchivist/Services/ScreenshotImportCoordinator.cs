@@ -275,9 +275,18 @@ internal sealed class ScreenshotImportCoordinator
     private readonly IWorkshopSearchGateway _gateway;
     private readonly List<ScreenshotSourceCard> _cards = [];
     private readonly ConcurrentDictionary<string, IReadOnlyList<WorkshopRemoteItem>> _searchCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _searchCacheOrder = new();
     private readonly ConcurrentDictionary<ulong, WorkshopRemoteItem?> _idDetailCache = new();
+    private readonly Queue<ulong> _idDetailCacheOrder = new();
     private readonly ConcurrentDictionary<ulong, byte[]?> _previewBytesCache = new();
+    private readonly Queue<ulong> _previewBytesCacheOrder = new();
     private readonly ConcurrentDictionary<ulong, CoverVisualProfile?> _previewProfileCache = new();
+    private readonly Queue<ulong> _previewProfileCacheOrder = new();
+    private readonly object _cacheGate = new();
+    private const int MaxSearchCacheEntries = 64;
+    private const int MaxIdDetailCacheEntries = 256;
+    private const int MaxPreviewBytesCacheEntries = 80;
+    private const int MaxPreviewProfileCacheEntries = 256;
     private readonly SemaphoreSlim _previewDownloadGate = new(6);
     private readonly HashSet<ulong> _subscribedThisSession = new();
     private WorkshopCandidateFilter _activeFilter = WorkshopCandidateFilter.Default;
@@ -355,6 +364,52 @@ internal sealed class ScreenshotImportCoordinator
         _cards.Clear();
         _batchCounter = 0;
         _cardCounter = 0;
+        lock (_cacheGate)
+        {
+            _searchCache.Clear();
+            _searchCacheOrder.Clear();
+            _idDetailCache.Clear();
+            _idDetailCacheOrder.Clear();
+            _previewBytesCache.Clear();
+            _previewBytesCacheOrder.Clear();
+            _previewProfileCache.Clear();
+            _previewProfileCacheOrder.Clear();
+        }
+    }
+
+    private void CacheSearch(string key, IReadOnlyList<WorkshopRemoteItem> value) =>
+        SetBounded(_searchCache, _searchCacheOrder, MaxSearchCacheEntries, key, value);
+
+    private void CacheIdDetail(ulong id, WorkshopRemoteItem? value) =>
+        SetBounded(_idDetailCache, _idDetailCacheOrder, MaxIdDetailCacheEntries, id, value);
+
+    private void CachePreviewBytes(ulong id, byte[]? value) =>
+        SetBounded(_previewBytesCache, _previewBytesCacheOrder, MaxPreviewBytesCacheEntries, id, value);
+
+    private void CachePreviewProfile(ulong id, CoverVisualProfile? value) =>
+        SetBounded(_previewProfileCache, _previewProfileCacheOrder, MaxPreviewProfileCacheEntries, id, value);
+
+    private void SetBounded<TKey, TValue>(
+        ConcurrentDictionary<TKey, TValue> dict,
+        Queue<TKey> order,
+        int maxEntries,
+        TKey key,
+        TValue value) where TKey : notnull
+    {
+        lock (_cacheGate)
+        {
+            bool existed = dict.ContainsKey(key);
+            dict[key] = value;
+            if (!existed)
+            {
+                order.Enqueue(key);
+                while (order.Count > maxEntries)
+                {
+                    var oldest = order.Dequeue();
+                    dict.TryRemove(oldest, out _);
+                }
+            }
+        }
     }
 
     public void RemoveCard(string cardKey)
@@ -525,8 +580,8 @@ internal sealed class ScreenshotImportCoordinator
             foreach (var (term, items) in batchMap)
             {
                 string cacheKey = BuildSearchCacheKey(term, sort, requiredTypeTag, ratingFilter);
-                _searchCache[cacheKey] = items;
-                foreach (var item in items) _idDetailCache[item.Id] = item;
+                CacheSearch(cacheKey, items);
+                foreach (var item in items) CacheIdDetail(item.Id, item);
             }
         }
 
@@ -864,9 +919,9 @@ internal sealed class ScreenshotImportCoordinator
             return cached;
 
         var page = await _gateway.SearchAsync(term, sort, requiredTypeTag, ratingFilter, page: 1, ct);
-        _searchCache[cacheKey] = page.Items;
+        CacheSearch(cacheKey, page.Items);
         foreach (var item in page.Items)
-            _idDetailCache[item.Id] = item;
+            CacheIdDetail(item.Id, item);
         return page.Items;
     }
 
@@ -883,9 +938,9 @@ internal sealed class ScreenshotImportCoordinator
             foreach (ulong reqId in missing)
             {
                 if (returnedMap.TryGetValue(reqId, out var item))
-                    _idDetailCache[reqId] = item;
+                    CacheIdDetail(reqId, item);
                 else if (!expandCollections)
-                    _idDetailCache[reqId] = null;
+                    CacheIdDetail(reqId, null);
             }
             if (expandCollections)
                 return lookup.Items;
@@ -907,7 +962,7 @@ internal sealed class ScreenshotImportCoordinator
 
         if (string.IsNullOrWhiteSpace(item.PreviewUrl))
         {
-            _previewProfileCache[item.Id] = null;
+            CachePreviewProfile(item.Id, null);
             return null;
         }
 
@@ -920,7 +975,7 @@ internal sealed class ScreenshotImportCoordinator
                 if (!_previewBytesCache.TryGetValue(item.Id, out bytes))
                 {
                     bytes = await _gateway.DownloadPreviewBytesAsync(url, ct);
-                    _previewBytesCache[item.Id] = bytes;
+                    CachePreviewBytes(item.Id, bytes);
                 }
             }
             finally
@@ -931,7 +986,7 @@ internal sealed class ScreenshotImportCoordinator
 
         if (bytes is null || bytes.Length == 0)
         {
-            _previewProfileCache[item.Id] = null;
+            CachePreviewProfile(item.Id, null);
             return null;
         }
 
@@ -939,7 +994,7 @@ internal sealed class ScreenshotImportCoordinator
         var profile = decoded is not null
             ? ScreenshotVisualScorer.CreateProfile(decoded.BgraPixels, decoded.Width, decoded.Height)
             : null;
-        _previewProfileCache[item.Id] = profile;
+        CachePreviewProfile(item.Id, profile);
         return profile;
     }
 

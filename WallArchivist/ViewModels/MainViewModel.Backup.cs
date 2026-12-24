@@ -23,6 +23,7 @@ public partial class MainViewModel
         ResetWallpaperSetsStore();
         _themeOverrideStore.Reload();
         ThemeService.Active.PresetStore.Reload();
+        RefreshThemeAfterRestore();
         await LoadWallpapersAsync();
         return rollback;
     }
@@ -41,7 +42,10 @@ public partial class MainViewModel
         _directorySettings = _classificationStore.ReadDirectorySettings();
         ResetWallpaperSetsStore();
         _themeOverrideStore.Reload();
+        _visualStyleIndex.Reload();
         ThemeService.Active.PresetStore.Reload();
+        WorkshopFilterPresetsStore.NotifyExternalFileChanged(
+            System.IO.Path.Combine(LocalDataPaths.ProfileDirectory, WorkshopFilterPresetsStore.FileName));
         _usageTracker?.Reload();
 
         var services = App.Current.Services;
@@ -59,10 +63,26 @@ public partial class MainViewModel
         (services.GetService(typeof(WallpaperConfigStore)) as WallpaperConfigStore)?.ReloadFromDisk();
         (services.GetService(typeof(SessionStateStore)) as SessionStateStore)?.Load();
 
-        var diskAppearance = AppearanceSettings.Read(LocalDataPaths.ProfileDirectory);
-        ThemeService.Active.RecordPersisted(diskAppearance);
-        ThemeService.Active.Apply(diskAppearance);
+        RefreshThemeAfterRestore();
         await LoadWallpapersAsync();
+    }
+
+    private static void RefreshThemeAfterRestore()
+    {
+        var theme = ThemeService.Active;
+        var diskAppearance = AppearanceSettings.Read(LocalDataPaths.ProfileDirectory);
+        if (diskAppearance.ActivePresetId is { } presetId && theme.PresetStore.Get(presetId) is null)
+        {
+            diskAppearance = diskAppearance with { ActivePresetId = null };
+            diskAppearance.Save(LocalDataPaths.ProfileDirectory);
+        }
+        theme.Draft = null;
+        theme.Followed = null;
+        theme.FollowedWallpaperKey = null;
+        theme.DesktopPalette = null;
+        theme.ReleaseArtworkCache();
+        theme.RecordPersisted(diskAppearance);
+        theme.Apply(diskAppearance);
     }
 
     private void ReattachPlaylistWallpapers()

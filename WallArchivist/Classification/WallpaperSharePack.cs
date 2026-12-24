@@ -96,11 +96,23 @@ internal sealed record WallpaperSharePack(
     public static WallpaperContentRating ParseRating(string? code) =>
         WallpaperContentRatings.Parse(code);
 
+    public static ArchiveRating ParseArchiveRating(string? code) =>
+        WallpaperContentRatings.ParseArchiveRatingAlias(code) ?? ArchiveRating.Unknown;
+
     public static string RatingToCode(WallpaperContentRating rating) => rating switch
     {
         WallpaperContentRating.Everyone => "Everyone",
         WallpaperContentRating.Questionable => "Questionable",
         WallpaperContentRating.Mature => "Mature",
+        _ => "Unknown"
+    };
+
+    public static string RatingToCode(ArchiveRating rating) => rating switch
+    {
+        ArchiveRating.Safe => "Everyone",
+        ArchiveRating.Mild => "Questionable",
+        ArchiveRating.Nsfw => "Nsfw",
+        ArchiveRating.Adult => "Mature",
         _ => "Unknown"
     };
 
@@ -141,7 +153,7 @@ internal sealed record WallpaperSharePack(
             if (title.Length == 0) title = wid;
             string customNameRaw = SanitizeText(entry.CustomDisplayName, MaxTitleLength);
             string? customName = customNameRaw.Length == 0 ? null : customNameRaw;
-            string ratingCode = RatingToCode(ParseRating(entry.Rating));
+            string ratingCode = RatingToCode(ParseArchiveRating(entry.Rating));
             string[]? cleanCustomTags = entry.CustomTags?
                 .Select(t => SanitizeText(t, MaxTagLength))
                 .Where(t => t.Length > 0)
@@ -348,7 +360,7 @@ internal sealed record WallpaperSharePack(
                 string.IsNullOrWhiteSpace(wp.Title) ? wid : wp.Title.Trim(),
                 includeCustomNames && !string.IsNullOrWhiteSpace(wp.CustomDisplayName) ? wp.CustomDisplayName.Trim() : null,
                 string.IsNullOrWhiteSpace(wp.WallpaperType) ? null : wp.WallpaperType.Trim().ToLowerInvariant(),
-                RatingToCode(wp.EffectiveRating),
+                RatingToCode(wp.EffectiveArchiveRating),
                 Math.Max(0L, measureBytes(wp)),
                 labels?.WorkIds,
                 labels?.Characters,
@@ -381,7 +393,7 @@ internal sealed record WallpaperSharePack(
     public SharePackWorkGroup[] SummarizeWorkGroups(IReadOnlySet<ulong> installedIds, WallpaperRatingFilter allowedRatings)
     {
         var workNames = (Rules?.Works ?? []).ToDictionary(w => w.Id, w => w.Name, StringComparer.Ordinal);
-        var filtered = Items.Where(item => allowedRatings.Allows(ParseRating(item.Rating))).ToArray();
+        var filtered = Items.Where(item => allowedRatings.Allows(ParseArchiveRating(item.Rating))).ToArray();
 
         return filtered
             .GroupBy(item => item.WorkIds is { Length: > 0 } ? item.WorkIds[0] : "", StringComparer.Ordinal)
