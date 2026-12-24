@@ -45,6 +45,7 @@
                         <Canvas x:Name="TitleShadowHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                 IsHitTestVisible="False" Visibility="Collapsed" />
                         <TextBlock x:Name="TitleText" FontSize="13.5" FontWeight="SemiBold"
+                                   HorizontalAlignment="Left"
                                    TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                                    LineHeight="18.25" LineStackingStrategy="BlockLineHeight"
                                    Foreground="{ThemeResource WallpaperTitleBrush}" />
@@ -58,6 +59,7 @@
                             <Canvas x:Name="MetaLeftShadowHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                     IsHitTestVisible="False" Visibility="Collapsed" />
                             <TextBlock x:Name="MetaLeftText" FontSize="12" FontWeight="Normal"
+                                       HorizontalAlignment="Left"
                                        TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                                        Visibility="Collapsed" />
                         </Grid>

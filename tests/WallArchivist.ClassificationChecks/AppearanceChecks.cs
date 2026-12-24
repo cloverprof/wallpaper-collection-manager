@@ -573,6 +573,7 @@ internal static class AppearanceChecks
             string itemCode = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.xaml.cs"));
             string itemLayoutCode = string.Join("\n", File.ReadAllLines(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.Layout.cs"))
                 .Where(line => !line.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+            string itemXamlNorm = itemXaml.Replace("\r\n", "\n", StringComparison.Ordinal);
             check(!itemXaml.Contains("R18Badge", StringComparison.Ordinal)
                   && !itemXaml.Contains("FolderIcon", StringComparison.Ordinal)
                   && itemXaml.Contains("BandImage", StringComparison.Ordinal)
@@ -590,22 +591,34 @@ internal static class AppearanceChecks
                   && !itemLayoutCode.Contains("_target.IsLoaded", StringComparison.Ordinal)
                   && itemLayoutCode.Contains("ClearGlyphShadows", StringComparison.Ordinal)
                   && itemLayoutCode.Contains("ThemeService.Active.Mode == ElementTheme.Light", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("_target.RenderSize.Width", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("LayoutUpdated += Target_LayoutUpdated", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("LineHeightProperty", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("MaxLinesProperty", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("TextWrappingProperty", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("TextTrimmingProperty", StringComparison.Ordinal)
+                  && itemLayoutCode.Contains("ApplyOverlaySurfaceBrushes(ThemeService.Active.Current)", StringComparison.Ordinal)
+                  && itemXamlNorm.Contains("x:Name=\"TitleText\" FontSize=\"13.5\" FontWeight=\"SemiBold\"\n                                   HorizontalAlignment=\"Left\"", StringComparison.Ordinal)
+                  && itemXamlNorm.Contains("x:Name=\"MetaLeftText\" FontSize=\"12\" FontWeight=\"Normal\"\n                                       HorizontalAlignment=\"Left\"", StringComparison.Ordinal)
                   && itemCode.Contains("ClearGlyphShadows", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("TextSecondaryBrush", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("070B12", StringComparison.OrdinalIgnoreCase)
                   && !itemLayoutCode.Contains("7, 11, 18", StringComparison.Ordinal),
-                "Card XAML/layout uses 4-way dilated DropShadow+GetAlphaMask without disposing borrowed masks, avoids stale IsLoaded/Tabular traps, and removes legacy scrim/R18Badge/FolderIcon/#070B12");
+                "Card XAML/layout uses RenderSize-aligned 4-way dilated DropShadow+GetAlphaMask with post-layout LayoutUpdated sync, left-aligned Title/MetaLeft, zero borrowed mask disposal, and no legacy scrim/R18Badge/FolderIcon/#070B12");
 
             string textShadowCode = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "TextShadowHelper.cs"));
             float tightBlur = CardLayoutSpec.GlyphShadowTightBlurRadius;
             float dropBlur = CardLayoutSpec.GlyphShadowDropBlurRadius;
             check(!textShadowCode.Contains("entry.Mask?.Dispose", StringComparison.Ordinal)
                   && textShadowCode.Contains("!ReferenceEquals(entry.Mask, nextMask)", StringComparison.Ordinal)
+                  && textShadowCode.Contains("target.RenderSize.Width", StringComparison.Ordinal)
+                  && textShadowCode.Contains("LayoutUpdated += Host_LayoutUpdated", StringComparison.Ordinal)
+                  && textShadowCode.Contains("FontWeightProperty", StringComparison.Ordinal)
                   && CardLayoutSpec.GlyphShadowTightOffsets.Length == 4
                   && CardLayoutSpec.GlyphShadowLowMemOffsets.Length == 2
                   && tightBlur >= 1.5f && tightBlur <= 2.5f
                   && dropBlur >= 4.0f && dropBlur <= 6.5f,
-                "TextShadowHelper never disposes borrowed GetAlphaMask() brushes and CleanOverlay uses 4-way tight dilation + soft drop (2-layer LowMemory fallback)");
+                "TextShadowHelper never disposes borrowed GetAlphaMask() brushes, uses RenderSize + post-layout LayoutUpdated sync, and CleanOverlay uses 4-way tight dilation + soft drop (2-layer LowMemory fallback)");
         }
 
         check(!string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("scene"))
