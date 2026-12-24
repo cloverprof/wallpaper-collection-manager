@@ -109,11 +109,18 @@ public sealed partial class WallpaperItem
         private ContainerVisual? _root;
         private CompositionBrush? _mask;
         private bool _attached;
+        private bool _postLayoutSyncQueued;
+        private bool _layoutUpdatedHooked;
+        private bool _pendingRefreshMask;
         private GlyphShadowMode _mode;
         private long _visibilityToken;
         private long _textToken;
         private long _fontSizeToken;
         private long _fontWeightToken;
+        private long _lineHeightToken;
+        private long _maxLinesToken;
+        private long _textWrappingToken;
+        private long _textTrimmingToken;
 
         internal GlyphShadowSlot(FrameworkElement host, TextBlock target)
         {
@@ -138,6 +145,10 @@ public sealed partial class WallpaperItem
                     _textToken = _target.RegisterPropertyChangedCallback(TextBlock.TextProperty, Target_ContentChanged);
                     _fontSizeToken = _target.RegisterPropertyChangedCallback(TextBlock.FontSizeProperty, Target_ContentChanged);
                     _fontWeightToken = _target.RegisterPropertyChangedCallback(TextBlock.FontWeightProperty, Target_ContentChanged);
+                    _lineHeightToken = _target.RegisterPropertyChangedCallback(TextBlock.LineHeightProperty, Target_ContentChanged);
+                    _maxLinesToken = _target.RegisterPropertyChangedCallback(TextBlock.MaxLinesProperty, Target_ContentChanged);
+                    _textWrappingToken = _target.RegisterPropertyChangedCallback(TextBlock.TextWrappingProperty, Target_ContentChanged);
+                    _textTrimmingToken = _target.RegisterPropertyChangedCallback(TextBlock.TextTrimmingProperty, Target_ContentChanged);
                     _attached = true;
                 }
 
@@ -195,6 +206,7 @@ public sealed partial class WallpaperItem
                 }
 
                 Sync(refreshMask: _mask is null);
+                SchedulePostLayoutSync(refreshMask: true);
             }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException)
             {
@@ -236,21 +248,72 @@ public sealed partial class WallpaperItem
 
         private void Target_SizeChanged(object sender, SizeChangedEventArgs e) => Sync(refreshMask: true);
 
-        private void Target_LayoutChanged(DependencyObject sender, DependencyProperty dp) => Sync(refreshMask: false);
+        private void Target_LayoutChanged(DependencyObject sender, DependencyProperty dp)
+        {
+            Sync(refreshMask: false);
+            SchedulePostLayoutSync(refreshMask: false);
+        }
 
-        private void Target_ContentChanged(DependencyObject sender, DependencyProperty dp) => Sync(refreshMask: true);
+        private void Target_ContentChanged(DependencyObject sender, DependencyProperty dp)
+        {
+            if (string.IsNullOrEmpty(_target.Text) && _root is not null)
+                _root.IsVisible = false;
+            // Defer geometry and GetAlphaMask() refresh until after Measure/Arrange completes;
+            // synchronous property callbacks observe the previous text's RenderSize/ActualWidth.
+            SchedulePostLayoutSync(refreshMask: true);
+        }
+
+        private void SchedulePostLayoutSync(bool refreshMask)
+        {
+            if (!_attached) return;
+            _pendingRefreshMask |= refreshMask;
+            if (_postLayoutSyncQueued) return;
+            _postLayoutSyncQueued = true;
+
+            if (!_layoutUpdatedHooked)
+            {
+                _target.LayoutUpdated += Target_LayoutUpdated;
+                _layoutUpdatedHooked = true;
+            }
+
+            var dq = _target.DispatcherQueue;
+            if (dq is not null)
+                dq.TryEnqueue(FlushPostLayoutSync);
+        }
+
+        private void Target_LayoutUpdated(object? sender, object e) => FlushPostLayoutSync();
+
+        private void FlushPostLayoutSync()
+        {
+            if (_layoutUpdatedHooked)
+            {
+                _target.LayoutUpdated -= Target_LayoutUpdated;
+                _layoutUpdatedHooked = false;
+            }
+            if (!_postLayoutSyncQueued) return;
+            bool refreshMask = _pendingRefreshMask;
+            _postLayoutSyncQueued = false;
+            _pendingRefreshMask = false;
+            Sync(refreshMask);
+        }
 
         private void Sync(bool refreshMask)
         {
             if (!_attached || _root is null || _layers.Count == 0) return;
 
+            // WinUI 3 TextBlock.GetAlphaMask() spans RenderSize (the arranged box), NOT ActualWidth
+            // (tight text width). Using ActualWidth squishes the mask horizontally whenever the parent
+            // slot is wider than the text (e.g. "雀星" over "3 张 · 9M", or "场景 · 4M" under a wide title).
+            double width = _target.RenderSize.Width > 0.5 ? _target.RenderSize.Width : _target.ActualWidth;
+            double height = _target.RenderSize.Height > 0.5 ? _target.RenderSize.Height : _target.ActualHeight;
+
             // Do not gate on _target.IsLoaded: WinUI 3 can leave TextBlock.IsLoaded stale/false while visibly rendered
-            // after layout/mode switches. Check live XamlRoot, Visibility, ActualWidth/Height, and non-empty Text instead.
+            // after layout/mode switches. Check live XamlRoot, Visibility, arranged size, and non-empty Text instead.
             if (_host.XamlRoot is null
                 || _target.XamlRoot is null
                 || _target.Visibility != Visibility.Visible
-                || _target.ActualWidth <= 0.5
-                || _target.ActualHeight <= 0.5
+                || width <= 0.5
+                || height <= 0.5
                 || string.IsNullOrEmpty(_target.Text))
             {
                 _root.IsVisible = false;
@@ -259,7 +322,7 @@ public sealed partial class WallpaperItem
 
             try
             {
-                var size = new Vector2((float)_target.ActualWidth, (float)_target.ActualHeight);
+                var size = new Vector2((float)width, (float)height);
                 _root.Size = size;
                 for (int i = 0; i < _layers.Count; i++)
                     _layers[i].Visual.Size = size;
@@ -286,6 +349,14 @@ public sealed partial class WallpaperItem
 
         public void Dispose()
         {
+            if (_layoutUpdatedHooked)
+            {
+                _target.LayoutUpdated -= Target_LayoutUpdated;
+                _layoutUpdatedHooked = false;
+            }
+            _postLayoutSyncQueued = false;
+            _pendingRefreshMask = false;
+
             if (_attached)
             {
                 _target.SizeChanged -= Target_SizeChanged;
@@ -293,6 +364,10 @@ public sealed partial class WallpaperItem
                 _target.UnregisterPropertyChangedCallback(TextBlock.TextProperty, _textToken);
                 _target.UnregisterPropertyChangedCallback(TextBlock.FontSizeProperty, _fontSizeToken);
                 _target.UnregisterPropertyChangedCallback(TextBlock.FontWeightProperty, _fontWeightToken);
+                _target.UnregisterPropertyChangedCallback(TextBlock.LineHeightProperty, _lineHeightToken);
+                _target.UnregisterPropertyChangedCallback(TextBlock.MaxLinesProperty, _maxLinesToken);
+                _target.UnregisterPropertyChangedCallback(TextBlock.TextWrappingProperty, _textWrappingToken);
+                _target.UnregisterPropertyChangedCallback(TextBlock.TextTrimmingProperty, _textTrimmingToken);
                 _attached = false;
             }
 
@@ -892,5 +967,10 @@ public sealed partial class WallpaperItem
         MetaRow.Visibility = singleLeft.Length > 0 || singleRight.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void UpdateRatingBadge(WallpaperInfo? info) => UpdateMetadataRow(info);
+    private void UpdateRatingBadge(WallpaperInfo? info)
+    {
+        UpdateMetadataRow(info);
+        if (CanMutateVisuals && CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
+            ApplyOverlaySurfaceBrushes(ThemeService.Active.Current);
+    }
 }

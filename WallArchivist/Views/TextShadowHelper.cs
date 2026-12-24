@@ -31,6 +31,8 @@ internal sealed class TextShadowHelper : IDisposable
     private bool _hostSizeHooked;
     private bool _hostUnloadedHooked;
     private bool _resyncQueued;
+    private bool _layoutUpdatedHooked;
+    private bool _pendingResyncRefreshMask;
     private bool _disposed;
     private readonly List<(UIElement Element, long Token)> _ancestorVisibilityHooks = [];
     private readonly List<FrameworkElement> _ancestorSizeHooks = [];
@@ -45,6 +47,10 @@ internal sealed class TextShadowHelper : IDisposable
         public long VisibilityToken { get; set; }
         public long TextToken { get; set; }
         public long FontSizeToken { get; set; }
+        public long FontWeightToken { get; set; }
+        public long LineHeightToken { get; set; }
+        public long MaxLinesToken { get; set; }
+        public long TextWrappingToken { get; set; }
         public bool EventsHooked { get; set; }
         public SizeChangedEventHandler? SizeHandler { get; set; }
         public RoutedEventHandler? LoadedHandler { get; set; }
@@ -246,8 +252,12 @@ internal sealed class TextShadowHelper : IDisposable
         target.SizeChanged += entry.SizeHandler;
         target.Loaded += entry.LoadedHandler;
         entry.VisibilityToken = target.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncEntry(entry, refreshMask: false));
-        entry.TextToken = target.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => SyncEntry(entry, refreshMask: true));
-        entry.FontSizeToken = target.RegisterPropertyChangedCallback(TextBlock.FontSizeProperty, (_, _) => SyncEntry(entry, refreshMask: true));
+        entry.TextToken = target.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => OnTargetContentChanged(entry));
+        entry.FontSizeToken = target.RegisterPropertyChangedCallback(TextBlock.FontSizeProperty, (_, _) => OnTargetContentChanged(entry));
+        entry.FontWeightToken = target.RegisterPropertyChangedCallback(TextBlock.FontWeightProperty, (_, _) => OnTargetContentChanged(entry));
+        entry.LineHeightToken = target.RegisterPropertyChangedCallback(TextBlock.LineHeightProperty, (_, _) => OnTargetContentChanged(entry));
+        entry.MaxLinesToken = target.RegisterPropertyChangedCallback(TextBlock.MaxLinesProperty, (_, _) => OnTargetContentChanged(entry));
+        entry.TextWrappingToken = target.RegisterPropertyChangedCallback(TextBlock.TextWrappingProperty, (_, _) => OnTargetContentChanged(entry));
         entry.EventsHooked = true;
 
         parent.Children.InsertAtTop(visual);
@@ -259,11 +269,14 @@ internal sealed class TextShadowHelper : IDisposable
         if (_disposed || !_active) return;
 
         var target = entry.Target;
+        // WinUI 3 TextBlock.GetAlphaMask() spans RenderSize (the arranged box), NOT ActualWidth (tight text width).
+        double width = target.RenderSize.Width > 0.5 ? target.RenderSize.Width : target.ActualWidth;
+        double height = target.RenderSize.Height > 0.5 ? target.RenderSize.Height : target.ActualHeight;
         if (!target.IsLoaded
             || target.XamlRoot is null
             || target.Visibility != Visibility.Visible
-            || target.ActualWidth <= 0.5
-            || target.ActualHeight <= 0.5
+            || width <= 0.5
+            || height <= 0.5
             || string.IsNullOrEmpty(target.Text))
         {
             entry.Visual.IsVisible = false;
@@ -300,7 +313,7 @@ internal sealed class TextShadowHelper : IDisposable
             }
 
             entry.Visual.Offset = new Vector3((float)origin.X, (float)origin.Y, 0f);
-            entry.Visual.Size = new Vector2((float)target.ActualWidth, (float)target.ActualHeight);
+            entry.Visual.Size = new Vector2((float)width, (float)height);
             entry.Visual.IsVisible = true;
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException)
@@ -385,29 +398,55 @@ internal sealed class TextShadowHelper : IDisposable
         }
     }
 
-    private void ScheduleLayoutResync()
+    private void OnTargetContentChanged(ShadowEntry entry)
     {
-        if (!_active || _disposed || _resyncQueued) return;
-        _resyncQueued = true;
-        var dq = _host.DispatcherQueue;
-        if (dq is not null && dq.TryEnqueue(() =>
-        {
-            _resyncQueued = false;
-            if (!_active || _disposed) return;
-            ResyncAllEntries();
-        }))
-        {
-            return;
-        }
-        _resyncQueued = false;
-        ResyncAllEntries();
+        if (string.IsNullOrEmpty(entry.Target.Text))
+            entry.Visual.IsVisible = false;
+        ScheduleLayoutResync(refreshMask: true);
     }
 
-    private void ResyncAllEntries()
+    private void ScheduleLayoutResync(bool refreshMask = false)
+    {
+        if (!_active || _disposed) return;
+        _pendingResyncRefreshMask |= refreshMask;
+        if (_resyncQueued) return;
+        _resyncQueued = true;
+
+        if (!_layoutUpdatedHooked)
+        {
+            _host.LayoutUpdated += Host_LayoutUpdated;
+            _layoutUpdatedHooked = true;
+        }
+
+        var dq = _host.DispatcherQueue;
+        if (dq is not null && dq.TryEnqueue(FlushScheduledResync))
+            return;
+
+        FlushScheduledResync();
+    }
+
+    private void Host_LayoutUpdated(object? sender, object e) => FlushScheduledResync();
+
+    private void FlushScheduledResync()
+    {
+        if (_layoutUpdatedHooked)
+        {
+            _host.LayoutUpdated -= Host_LayoutUpdated;
+            _layoutUpdatedHooked = false;
+        }
+        if (!_resyncQueued) return;
+        bool refreshMask = _pendingResyncRefreshMask;
+        _resyncQueued = false;
+        _pendingResyncRefreshMask = false;
+        if (!_active || _disposed) return;
+        ResyncAllEntries(refreshMask);
+    }
+
+    private void ResyncAllEntries(bool refreshMask = false)
     {
         UpdateHostSize();
         foreach (var entry in _entries)
-            SyncEntry(entry, refreshMask: false);
+            SyncEntry(entry, refreshMask);
         UpdateScrollClip();
     }
 
@@ -457,6 +496,12 @@ internal sealed class TextShadowHelper : IDisposable
     {
         _active = false;
         _resyncQueued = false;
+        _pendingResyncRefreshMask = false;
+        if (_layoutUpdatedHooked)
+        {
+            _host.LayoutUpdated -= Host_LayoutUpdated;
+            _layoutUpdatedHooked = false;
+        }
 
         if (_scrollHooked && _scrollViewer is not null)
         {
@@ -501,6 +546,10 @@ internal sealed class TextShadowHelper : IDisposable
                 entry.Target.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, entry.VisibilityToken);
                 entry.Target.UnregisterPropertyChangedCallback(TextBlock.TextProperty, entry.TextToken);
                 entry.Target.UnregisterPropertyChangedCallback(TextBlock.FontSizeProperty, entry.FontSizeToken);
+                entry.Target.UnregisterPropertyChangedCallback(TextBlock.FontWeightProperty, entry.FontWeightToken);
+                entry.Target.UnregisterPropertyChangedCallback(TextBlock.LineHeightProperty, entry.LineHeightToken);
+                entry.Target.UnregisterPropertyChangedCallback(TextBlock.MaxLinesProperty, entry.MaxLinesToken);
+                entry.Target.UnregisterPropertyChangedCallback(TextBlock.TextWrappingProperty, entry.TextWrappingToken);
                 entry.EventsHooked = false;
             }
             entry.Shadow.Mask = null;
