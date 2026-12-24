@@ -35,6 +35,15 @@
                         <RectangleGeometry x:Name="BandClip" />
                     </Image.Clip>
                 </Image>
+                <!-- Restraint-first scoped pin glyph: zero pill/backing, reuses the shared 5-layer GPU glyph shadow. -->
+                <Grid x:Name="PinHost" HorizontalAlignment="Right" VerticalAlignment="Top"
+                      Margin="0,7,8,0" Canvas.ZIndex="4" IsHitTestVisible="False" Visibility="Collapsed">
+                    <Canvas x:Name="PinShadowHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                            IsHitTestVisible="False" Visibility="Collapsed" />
+                    <TextBlock x:Name="PinGlyphText" Text="&#xE718;" FontSize="11.5"
+                               FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                               Foreground="#FFFFFFFF" IsHitTestVisible="False" />
+                </Grid>
             </Grid>
 
             <!-- Single shared metadata host: overlay at Art bottom (Overlay/CleanOverlay/Minimal) or borderless caption in Row 1 (Footer). -->

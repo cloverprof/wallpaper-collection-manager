@@ -1140,7 +1140,9 @@ namespace WallArchivist.Views
                         onRandomFromSet: PickRandomFromWallpaperSet,
                         onStartSetSlideshow: StartTemporarySlideshowFromWallpaperSet,
                         onApplySmartSet: ApplySmartSetFromSetsViewAsync,
-                        onSetsChanged: OnUnifiedSetsChangedFromView);
+                        onSetsChanged: OnUnifiedSetsChangedFromView,
+                        onUndoableToast: ShowBatchUndoToast,
+                        onErrorToast: (title, msg) => ShowToastNotification(title, msg));
                     _wallpaperSetsView.ScrollOffsetChanged += WallpaperSetsView_ScrollOffsetChanged;
                     _wallpaperSetsView.ScrollResetRequested += WallpaperSetsView_ScrollResetRequested;
                     _wallpaperSetsView.SessionStateChanged += OnWallpaperSetsSessionChanged;

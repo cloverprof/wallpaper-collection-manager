@@ -513,6 +513,17 @@ public sealed partial class MainPage
             var open = new MenuFlyoutItem { Text = UiText.Get("打开文件夹"), Icon = new SymbolIcon(Symbol.Folder) };
             open.Click += (_, _) => OpenClassificationFolder(folder);
             menu.Items.Add(open);
+            if (CurrentGalleryPinScope() is { } folderPinScope)
+            {
+                menu.Items.Add(CreateScopedPinMenuItem(
+                    ViewModel,
+                    folderPinScope,
+                    PinnedItemsStore.FolderItemKey(folder.Key),
+                    folder.Name,
+                    afterChange: () => UpdateUI(),
+                    showUndoToast: ShowBatchUndoToast,
+                    showErrorToast: (title, msg) => ShowToastNotification(title, msg)));
+            }
             var addToPlaylist = new MenuFlyoutSubItem { Text = UiText.Get("加入播放列表"), Icon = new SymbolIcon(Symbol.Add) };
             PopulatePlaylistTargets(addToPlaylist.Items, ResolveGalleryPlaylistSelection([entry]));
             menu.Items.Add(addToPlaylist);
@@ -607,6 +618,27 @@ public sealed partial class MainPage
 
                 menu.Items.Insert(insertAt + 1, CreateHdExportMenuItem(wallpaper));
             }
+            if (CurrentGalleryPinScope() is { } wallPinScope && PinnedItemsStore.WallpaperItemKey(wallpaper) is { } wallPinKey)
+            {
+                var pinItem = CreateScopedPinMenuItem(
+                    ViewModel,
+                    wallPinScope,
+                    wallPinKey,
+                    entry.Name,
+                    afterChange: () => UpdateUI(),
+                    showUndoToast: ShowBatchUndoToast,
+                    showErrorToast: (title, msg) => ShowToastNotification(title, msg));
+                int pinInsertAt = menu.Items.Count;
+                for (int i = 0; i < menu.Items.Count; i++)
+                {
+                    if (menu.Items[i] is MenuFlyoutSeparator)
+                    {
+                        pinInsertAt = i;
+                        break;
+                    }
+                }
+                menu.Items.Insert(pinInsertAt, pinItem);
+            }
             if (_showingPendingReviews)
             {
                 var review = new MenuFlyoutItem { Text = UiText.Get("确认标签…"), IsEnabled = ViewModel.CanReviewClassification };
@@ -664,6 +696,149 @@ public sealed partial class MainPage
             catch (Exception ex) when (IsClassificationError(ex)) { ShowClassificationNotice(UiText.Format($"封面保存失败。{ex.Message}")); }
         };
         return action;
+    }
+
+    internal static MenuFlyoutItemBase CreateScopedPinMenuItem(
+        MainViewModel viewModel,
+        string scope,
+        string itemKey,
+        string label,
+        Action afterChange,
+        Action<string, string> showUndoToast,
+        Action<string, string> showErrorToast)
+    {
+        var (index, count) = viewModel.PinnedSameKindPosition(scope, itemKey);
+        if (index < 0)
+        {
+            var pinItem = new MenuFlyoutItem
+            {
+                Text = UiText.Get("在此层置顶"),
+                Icon = new FontIcon { Glyph = "\uE718" }
+            };
+            pinItem.Click += (_, _) =>
+            {
+                try
+                {
+                    if (!viewModel.PinItemsInScope(scope, [itemKey], UiText.Format($"在此层置顶「{label}」"))) return;
+                    UiSoundService.Shared.Play(UiSoundCue.Confirm);
+                    afterChange();
+                    showUndoToast(UiText.Get("已在此层置顶"), label);
+                }
+                catch (Exception ex) when (IsClassificationError(ex))
+                {
+                    UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+                    showErrorToast(UiText.Get("置顶保存失败"), ex.Message);
+                }
+            };
+            return pinItem;
+        }
+
+        MenuFlyoutItem CreateUnpinItem()
+        {
+            var unpinItem = new MenuFlyoutItem
+            {
+                Text = UiText.Get("取消此层置顶"),
+                Icon = new FontIcon { Glyph = "\uE77A" }
+            };
+            unpinItem.Click += (_, _) =>
+            {
+                try
+                {
+                    if (!viewModel.UnpinItemsInScope(scope, [itemKey], UiText.Format($"取消置顶「{label}」"))) return;
+                    UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+                    afterChange();
+                    showUndoToast(UiText.Get("已取消此层置顶"), label);
+                }
+                catch (Exception ex) when (IsClassificationError(ex))
+                {
+                    UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+                    showErrorToast(UiText.Get("置顶保存失败"), ex.Message);
+                }
+            };
+            return unpinItem;
+        }
+
+        if (count <= 1)
+            return CreateUnpinItem();
+
+        var orderMenu = new MenuFlyoutSubItem
+        {
+            Text = UiText.Get("置顶顺序"),
+            Icon = new FontIcon { Glyph = "\uE718" }
+        };
+
+        var moveTop = new MenuFlyoutItem
+        {
+            Text = UiText.Get("移到最前"),
+            Icon = new FontIcon { Glyph = "\uE74A" },
+            IsEnabled = index > 0
+        };
+        moveTop.Click += (_, _) =>
+        {
+            try
+            {
+                if (!viewModel.MovePinnedItemToTop(scope, itemKey, label)) return;
+                UiSoundService.Shared.Play(UiSoundCue.Confirm);
+                afterChange();
+                showUndoToast(UiText.Get("已调整置顶顺序"), UiText.Format($"已将「{label}」移到最前。"));
+            }
+            catch (Exception ex) when (IsClassificationError(ex))
+            {
+                UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+                showErrorToast(UiText.Get("置顶保存失败"), ex.Message);
+            }
+        };
+
+        var moveUp = new MenuFlyoutItem
+        {
+            Text = UiText.Get("上移一位"),
+            Icon = new FontIcon { Glyph = "\uE70E" },
+            IsEnabled = index > 0
+        };
+        moveUp.Click += (_, _) =>
+        {
+            try
+            {
+                if (!viewModel.MovePinnedItemUp(scope, itemKey, label)) return;
+                UiSoundService.Shared.Play(UiSoundCue.Confirm);
+                afterChange();
+                showUndoToast(UiText.Get("已调整置顶顺序"), UiText.Format($"已上移「{label}」。"));
+            }
+            catch (Exception ex) when (IsClassificationError(ex))
+            {
+                UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+                showErrorToast(UiText.Get("置顶保存失败"), ex.Message);
+            }
+        };
+
+        var moveDown = new MenuFlyoutItem
+        {
+            Text = UiText.Get("下移一位"),
+            Icon = new FontIcon { Glyph = "\uE70D" },
+            IsEnabled = index < count - 1
+        };
+        moveDown.Click += (_, _) =>
+        {
+            try
+            {
+                if (!viewModel.MovePinnedItemDown(scope, itemKey, label)) return;
+                UiSoundService.Shared.Play(UiSoundCue.Confirm);
+                afterChange();
+                showUndoToast(UiText.Get("已调整置顶顺序"), UiText.Format($"已下移「{label}」。"));
+            }
+            catch (Exception ex) when (IsClassificationError(ex))
+            {
+                UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+                showErrorToast(UiText.Get("置顶保存失败"), ex.Message);
+            }
+        };
+
+        orderMenu.Items.Add(moveTop);
+        orderMenu.Items.Add(moveUp);
+        orderMenu.Items.Add(moveDown);
+        orderMenu.Items.Add(new MenuFlyoutSeparator());
+        orderMenu.Items.Add(CreateUnpinItem());
+        return orderMenu;
     }
 
     private void Gallery_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)

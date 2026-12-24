@@ -20,6 +20,7 @@ public partial class MainViewModel
         LoadGroups();
         LoadCategories();
         _directorySettings = _classificationStore.ReadDirectorySettings();
+        _pinnedItems.Reload();
         ResetWallpaperSetsStore();
         _themeOverrideStore.Reload();
         ThemeService.Active.PresetStore.Reload();
@@ -40,6 +41,7 @@ public partial class MainViewModel
         LoadGroups();
         LoadCategories();
         _directorySettings = _classificationStore.ReadDirectorySettings();
+        _pinnedItems.Reload();
         ResetWallpaperSetsStore();
         _themeOverrideStore.Reload();
         _visualStyleIndex.Reload();

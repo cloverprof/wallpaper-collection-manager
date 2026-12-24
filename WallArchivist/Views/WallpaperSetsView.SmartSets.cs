@@ -44,16 +44,18 @@ public sealed class WallpaperSetRow
         WallpaperSetFolder folder,
         string detail,
         string[]? collagePaths = null,
-        string? shortcutHint = null)
+        string? shortcutHint = null,
+        bool isPinned = false)
     {
         Folder = folder;
         Title = folder.Name;
         Detail = detail;
         CollagePaths = collagePaths ?? [];
         ShortcutHint = shortcutHint ?? "";
+        IsPinned = isPinned;
     }
 
-    internal WallpaperSetRow(WallpaperSetItem item, WallpaperInfo? wallpaper, string? detail = null)
+    internal WallpaperSetRow(WallpaperSetItem item, WallpaperInfo? wallpaper, string? detail = null, bool isPinned = false)
     {
         Item = item;
         Wallpaper = wallpaper;
@@ -61,9 +63,12 @@ public sealed class WallpaperSetRow
         Detail = wallpaper is null ? UiText.Get("壁纸暂不可用") : (detail ?? "");
         CollagePaths = [];
         ShortcutHint = "";
+        IsPinned = isPinned;
     }
 
     public bool IsSectionHeader { get; }
+    public bool IsPinned { get; }
+    public Visibility PinGlyphVisibility => IsPinned ? Visibility.Visible : Visibility.Collapsed;
     internal WallpaperSetFolder? Folder { get; }
     internal WallpaperSetItem? Item { get; }
     internal WallpaperInfo? Wallpaper { get; }

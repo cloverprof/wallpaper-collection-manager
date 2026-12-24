@@ -60,6 +60,26 @@ public sealed partial class MainPage
         return !currentQuery.ContentEquals(baseline);
     }
 
+    internal string? ActiveSmartSetScopeOrNull()
+    {
+        if (_activeSmartSetId is not { } id) return null;
+        var found = ViewModel.GetWallpaperSetsStore().Find(id);
+        if (found is not { Kind: WallpaperSetKind.SmartFilter, SmartQuery: { } baseline })
+        {
+            _activeSmartSetId = null;
+            return null;
+        }
+        bool sameOpen = (ClassificationPanel.Visibility == Visibility.Visible) == baseline.ClassificationOpen;
+        bool sameFolders = _folderPath.Folders.Select(static f => f.Key)
+            .SequenceEqual(baseline.Folders.Select(static f => f.Key));
+        FacetKind? baselineGrouping = baseline.Groupings.TryGetValue(baseline.Folders.Length, out var bg)
+            ? bg
+            : (baseline.Folders.Length == 0 ? FacetKind.Work
+                : baseline.Folders[^1].Key.Kind == FacetKind.Work ? FacetKind.Character : null);
+        bool sameGrouping = !baseline.ClassificationOpen || _folderPath.Grouping == baselineGrouping;
+        return sameOpen && sameFolders && sameGrouping ? PinnedItemsStore.SetScope(id) : null;
+    }
+
     private void UpdateSmartSetSaveHost(bool canSave)
     {
         if (SmartSetSaveHost is null || ViewModel is null) return;

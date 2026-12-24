@@ -20,6 +20,7 @@ public partial class MainViewModel
     private bool _personalRulesLoaded;
     private ClassificationIndex? _classificationIndex;
     private readonly VisualStyleIndex _visualStyleIndex = new(LocalDataPaths.ProfileDirectory);
+    private readonly PinnedItemsStore _pinnedItems = new(LocalDataPaths.ProfileDirectory);
     internal ClassificationIndex? CurrentClassificationIndex => _classificationIndex;
     internal bool HasVisualStyleIndex => _visualStyleIndex.Count > 0;
     internal IReadOnlyDictionary<string, VisualStyleEntry> VisualStyleSnapshot() => _visualStyleIndex.Snapshot();
@@ -514,6 +515,7 @@ public partial class MainViewModel
         }
         var cache = await Task.Run(_classificationStore.ReadWorkshopCache);
         _directorySettings = await Task.Run(_classificationStore.ReadDirectorySettings);
+        await Task.Run(_pinnedItems.Load);
         try
         {
             _wallpaperTagOverrides = await Task.Run(_classificationStore.ReadTagOverrides);
@@ -883,6 +885,60 @@ public partial class MainViewModel
     }
 
     internal string? ClassificationCoverFor(IReadOnlyList<FacetKey> path) => _directorySettings.CoverFor(path);
+
+    internal IReadOnlyList<string> GetPinnedKeys(string scope) => _pinnedItems.GetPinned(scope);
+
+    internal bool IsItemPinned(string scope, string? itemKey) => _pinnedItems.IsPinned(scope, itemKey);
+
+    internal (int Index, int Count) PinnedSameKindPosition(string scope, string? itemKey) =>
+        _pinnedItems.SameKindPosition(scope, itemKey);
+
+    internal T[] OrderWithScopedPins<T>(string scope, T[] sortedItems, Func<T, string?> keySelector, Func<T, bool> isFolder) =>
+        _pinnedItems.ApplyPinnedOrder(scope, sortedItems, keySelector, isFolder);
+
+    internal bool PinItemsInScope(string scope, IEnumerable<string> itemKeys, string? undoDescription = null)
+    {
+        string[] before = _pinnedItems.SnapshotScope(scope);
+        if (!_pinnedItems.Pin(scope, itemKeys)) return false;
+        if (!string.IsNullOrWhiteSpace(undoDescription))
+            UndoManager.Push(undoDescription, () => _pinnedItems.RestoreScope(scope, before), UndoEffects.GridStructure);
+        return true;
+    }
+
+    internal bool UnpinItemsInScope(string scope, IEnumerable<string> itemKeys, string? undoDescription = null)
+    {
+        string[] before = _pinnedItems.SnapshotScope(scope);
+        if (!_pinnedItems.Unpin(scope, itemKeys)) return false;
+        if (!string.IsNullOrWhiteSpace(undoDescription))
+            UndoManager.Push(undoDescription, () => _pinnedItems.RestoreScope(scope, before), UndoEffects.GridStructure);
+        return true;
+    }
+
+    internal bool MovePinnedItemToTop(string scope, string itemKey, string label)
+    {
+        string[] before = _pinnedItems.SnapshotScope(scope);
+        if (!_pinnedItems.MoveToTop(scope, itemKey)) return false;
+        UndoManager.Push(UiText.Format($"移到最前「{label}」"), () => _pinnedItems.RestoreScope(scope, before), UndoEffects.GridStructure);
+        return true;
+    }
+
+    internal bool MovePinnedItemUp(string scope, string itemKey, string label)
+    {
+        string[] before = _pinnedItems.SnapshotScope(scope);
+        if (!_pinnedItems.MoveUp(scope, itemKey)) return false;
+        UndoManager.Push(UiText.Format($"上移置顶「{label}」"), () => _pinnedItems.RestoreScope(scope, before), UndoEffects.GridStructure);
+        return true;
+    }
+
+    internal bool MovePinnedItemDown(string scope, string itemKey, string label)
+    {
+        string[] before = _pinnedItems.SnapshotScope(scope);
+        if (!_pinnedItems.MoveDown(scope, itemKey)) return false;
+        UndoManager.Push(UiText.Format($"下移置顶「{label}」"), () => _pinnedItems.RestoreScope(scope, before), UndoEffects.GridStructure);
+        return true;
+    }
+
+    internal void ReloadPinnedItems() => _pinnedItems.Reload();
 
     internal bool SetClassificationFolderCover(FacetKey[] path, string? wallpaperIdentity,
         string? folderName = null, bool recordUndo = true)

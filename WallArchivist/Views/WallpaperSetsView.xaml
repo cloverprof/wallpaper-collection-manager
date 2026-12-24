@@ -80,9 +80,14 @@
                                Loaded="SetDetail_Loaded" FontSize="12"
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-                <TextBlock Grid.Column="3" Text="{x:Bind ShortcutHint}" Visibility="{x:Bind ShortcutHintVisibility}"
-                           FontSize="10.5" VerticalAlignment="Center" Margin="4,0,0,0"
-                           Foreground="{ThemeResource TextSecondaryBrush}" />
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="4,0,0,0">
+                    <FontIcon Glyph="&#xE718;" FontSize="11" VerticalAlignment="Center"
+                              Foreground="{ThemeResource TextSecondaryBrush}"
+                              Visibility="{x:Bind PinGlyphVisibility}" />
+                    <TextBlock Text="{x:Bind ShortcutHint}" Visibility="{x:Bind ShortcutHintVisibility}"
+                               FontSize="10.5" VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextSecondaryBrush}" />
+                </StackPanel>
             </Grid>
         </DataTemplate>
         <DataTemplate x:Key="SetDirectoryItemTemplate" x:DataType="views:WallpaperSetRow">

@@ -52,7 +52,50 @@ public sealed partial class MainPage
         flyout.ShowAt(GallerySortButton);
     }
 
+    private string? CurrentGalleryPinScope()
+    {
+        if (_showingPendingReviews) return null;
+        if (ActiveSmartSetScopeOrNull() is { } smartScope)
+            return smartScope;
+        if (ClassificationPanel.Visibility == Visibility.Visible)
+        {
+            if (_folderPath.Depth > 0)
+                return PinnedItemsStore.PathScope(_folderPath.Filters);
+            if (IsShowingClassificationFolders && _folderPath.Grouping is { } rootKind)
+                return PinnedItemsStore.FacetScope(rootKind);
+        }
+        return PinnedItemsStore.AllScopeKey;
+    }
+
+    private static string? EntryPinItemKey(WallpaperGalleryEntry entry) =>
+        entry.Folder is { } folder
+            ? PinnedItemsStore.FolderItemKey(folder.Key)
+            : entry.Wallpaper is { } wallpaper ? PinnedItemsStore.WallpaperItemKey(wallpaper) : null;
+
     private WallpaperGalleryEntry[] SortGalleryEntries(WallpaperGalleryEntry[] entries)
+    {
+        if (entries.Length == 0) return entries;
+        entries = SortGalleryEntriesCore(entries);
+        if (CurrentGalleryPinScope() is { } pinScope)
+        {
+            var pinnedKeys = ViewModel.GetPinnedKeys(pinScope);
+            if (pinnedKeys.Count > 0)
+            {
+                entries = ViewModel.OrderWithScopedPins(pinScope, entries, EntryPinItemKey, static e => e.Folder is not null);
+                var pinnedSet = new HashSet<string>(pinnedKeys, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < entries.Length; i++)
+                {
+                    string? key = EntryPinItemKey(entries[i]);
+                    bool isPinned = !string.IsNullOrEmpty(key) && pinnedSet.Contains(key);
+                    if (entries[i].IsPinned != isPinned)
+                        entries[i] = entries[i] with { IsPinned = isPinned };
+                }
+            }
+        }
+        return entries;
+    }
+
+    private WallpaperGalleryEntry[] SortGalleryEntriesCore(WallpaperGalleryEntry[] entries)
     {
         var rules = ViewModel.GallerySortRules;
         if (entries.Length < 2) return entries;
