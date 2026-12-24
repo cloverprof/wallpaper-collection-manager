@@ -157,7 +157,38 @@ internal static class CommunityClassification
         [
             // v0.5.0 seed created duplicate ai-9c5d0b58796a ("约克DE") for HMS York's "幻夜绮舞" skin
             // alongside existing canonical azur-lane/york ("约克"). Only redirect unmodified legacy entries.
-            ("azur-lane", "ai-9c5d0b58796a", "约克DE", "york")
+            ("azur-lane", "ai-9c5d0b58796a", "约克DE", "york"),
+            // v0.5.0 seed also split blue-archive/vision-toki ("Toki") from canonical blue-archive/toki ("飞鸟马时").
+            ("blue-archive", "vision-toki", "Toki", "toki")
+        ];
+
+    // Unmodified English seed character names localized to official Simplified Chinese (keeping English in Aliases).
+    // Only applies in memory when the user's personal entry still holds the exact legacy English name.
+    private static readonly (string WorkId, string CharId, string LegacyName)[]
+        LegacySeedCharacterRenames =
+        [
+            ("arknights", "vision-schwarz", "Schwarz"),
+            ("azur-lane", "vision-aegir", "Aegir"),
+            ("azur-lane", "vision-laffey", "Laffey"),
+            ("azur-lane", "vision-takao", "Takao"),
+            ("azur-lane", "vision-manjuu", "Manjuu"),
+            ("azur-lane", "ai-532f011ec89f", "Dolphin"),
+            ("blue-archive", "vision-akane", "Akane"),
+            ("brown-dust-2", "ai-0d517047196c", "Zenith"),
+            ("brown-dust-2", "ai-152fc4dddced", "Olivier"),
+            ("brown-dust-2", "ai-249c47aa90f2", "Darian"),
+            ("brown-dust-2", "ai-c309191c26ca", "Yuri"),
+            ("nikke", "ai-36d8324d1b77", "Rouge"),
+            ("nikke", "ai-51997f8a8db2", "Guilty"),
+            ("nikke", "ai-618d663af0f1", "Rose"),
+            ("nikke", "ai-886ba5adc67d", "Trina"),
+            ("nikke", "ai-9898304ae816", "Brid"),
+            ("nikke", "ai-a4c745facd3a", "Sora"),
+            ("nikke", "ai-ad313e758ba5", "Maiden"),
+            ("nikke", "ai-c203c6bcb339", "Noir"),
+            ("nikke", "ai-ef7f91a0a1a9", "Shifty"),
+            ("nikke", "ai-f1a6a1554aa8", "Prika"),
+            ("nikke", "ai-f4c44266a2df", "Velvet")
         ];
 
     public static string ComputeSha256(string utf8Text) =>
@@ -1649,6 +1680,7 @@ internal static class CommunityClassification
         if (personal.Works is not { Length: > 0 }) return personal;
 
         var activeRedirects = new Dictionary<(string WorkId, string LegacyCharId), string>();
+        var activeRenames = new Dictionary<(string WorkId, string CharId), string>();
         var communityWorks = (community.Works ?? []).ToDictionary(w => w.Id, StringComparer.Ordinal);
         var personalWorks = personal.Works.ToDictionary(w => w.Id, StringComparer.Ordinal);
 
@@ -1667,21 +1699,54 @@ internal static class CommunityClassification
             activeRedirects[(workId, legacyCharId)] = targetCharId;
         }
 
-        if (activeRedirects.Count == 0) return personal;
+        foreach (var (workId, charId, legacyName) in LegacySeedCharacterRenames)
+        {
+            if (userRedirects?.ContainsKey($"Character:{workId}/{charId}") == true)
+                continue;
+            if (!communityWorks.TryGetValue(workId, out var cw))
+                continue;
+            var canonicalChar = (cw.Characters ?? []).FirstOrDefault(c => string.Equals(c.Id, charId, StringComparison.Ordinal));
+            if (canonicalChar is null || string.Equals(canonicalChar.Name.Trim(), legacyName, StringComparison.Ordinal))
+                continue;
+            if (!personalWorks.TryGetValue(workId, out var pw))
+                continue;
+            var legacyChar = (pw.Characters ?? []).FirstOrDefault(c => string.Equals(c.Id, charId, StringComparison.Ordinal));
+            if (legacyChar is null || !string.Equals(legacyChar.Name.Trim(), legacyName, StringComparison.Ordinal))
+                continue;
+            activeRenames[(workId, charId)] = canonicalChar.Name;
+        }
+
+        if (activeRedirects.Count == 0 && activeRenames.Count == 0) return personal;
 
         var updatedWorks = personal.Works.Select(work =>
         {
             if (work.Characters is not { Length: > 0 }) return work;
-            var remaining = work.Characters
-                .Where(c => !activeRedirects.ContainsKey((work.Id, c.Id)))
-                .ToArray();
-            return remaining.Length == work.Characters.Length
-                ? work
-                : work with { Characters = remaining.Length > 0 ? remaining : null };
+            bool changed = false;
+            var next = new List<CharacterRule>(work.Characters.Length);
+            foreach (var c in work.Characters)
+            {
+                if (activeRedirects.ContainsKey((work.Id, c.Id)))
+                {
+                    changed = true;
+                    continue;
+                }
+                if (activeRenames.TryGetValue((work.Id, c.Id), out var canonicalName))
+                {
+                    changed = true;
+                    next.Add(c with { Name = canonicalName });
+                }
+                else
+                {
+                    next.Add(c);
+                }
+            }
+            return changed
+                ? work with { Characters = next.Count > 0 ? next.ToArray() : null }
+                : work;
         }).ToArray();
 
         Dictionary<string, ItemLabels>? updatedItems = null;
-        if (personal.Items is { Count: > 0 })
+        if (activeRedirects.Count > 0 && personal.Items is { Count: > 0 })
         {
             updatedItems = new Dictionary<string, ItemLabels>(personal.Items.Count, StringComparer.Ordinal);
             foreach (var (id, item) in personal.Items)
