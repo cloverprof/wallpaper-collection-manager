@@ -80,6 +80,11 @@
     <Compile Include="..\..\WallArchivist\Services\QrCodeEncoder.cs" Link="QrCodeEncoder.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliApiClient.cs" Link="BilibiliApiClient.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliCandidatePolicy.cs" Link="BilibiliCandidatePolicy.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BilibiliCandidateDecision.cs" Link="BilibiliCandidateDecision.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BilibiliMetricHighlights.cs" Link="BilibiliMetricHighlights.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BilibiliComparisonPlan.cs" Link="BilibiliComparisonPlan.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BilibiliComparisonLayout.cs" Link="BilibiliComparisonLayout.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BilibiliPreviewScheduler.cs" Link="BilibiliPreviewScheduler.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliCandidateRanker.cs" Link="BilibiliCandidateRanker.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliHarvestMatcher.cs" Link="BilibiliHarvestMatcher.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliHarvestCheckpointStore.cs" Link="BilibiliHarvestCheckpointStore.cs" />
