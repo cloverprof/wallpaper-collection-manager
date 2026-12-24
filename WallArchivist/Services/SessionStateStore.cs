@@ -127,7 +127,7 @@ internal sealed record SessionState
             WorkshopFavoritesOnly = safeWorkshopFavOnly,
             WorkshopFavoriteIds = safeFavIds,
             SortRules = normalizedSortRules,
-            HasActiveViewSortOverride = HasActiveViewSortOverride && normalizedSortRules.Length > 0
+            HasActiveViewSortOverride = HasActiveViewSortOverride
         };
     }
 

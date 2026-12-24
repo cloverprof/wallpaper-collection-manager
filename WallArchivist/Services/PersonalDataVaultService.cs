@@ -966,161 +966,8 @@ public sealed class PersonalDataVaultService : IDisposable
         return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
     }
 
-    private sealed record WallpaperSetDocument(int Version, WallpaperSetFolder[] Folders);
-
-    private static byte[] MergeWallpaperSets(byte[] localBytes, byte[] importedBytes)
-    {
-        var localDoc = JsonSerializer.Deserialize<WallpaperSetDocument>(localBytes, ClassificationRules.JsonOptions);
-        var impDoc = JsonSerializer.Deserialize<WallpaperSetDocument>(importedBytes, ClassificationRules.JsonOptions);
-        if (localDoc?.Folders is null) return importedBytes;
-        if (impDoc?.Folders is null) return localBytes;
-
-        var byId = new Dictionary<Guid, WallpaperSetFolder>();
-        var byParentAndName = new Dictionary<(Guid? ParentId, string Name), Guid>(ParentNameComparer.Instance);
-
-        foreach (var folder in localDoc.Folders)
-        {
-            if (folder is null || folder.Id == Guid.Empty || string.IsNullOrWhiteSpace(folder.Name)) continue;
-            byId[folder.Id] = folder;
-            byParentAndName[(folder.ParentId, folder.Name.Trim())] = folder.Id;
-        }
-
-        // Topological pass (roots first, then children) so parent remaps propagate cleanly.
-        var remaining = impDoc.Folders
-            .Where(f => f is not null && f.Id != Guid.Empty && !string.IsNullOrWhiteSpace(f.Name))
-            .ToList();
-        var idRemap = new Dictionary<Guid, Guid>();
-        bool progress = true;
-        while (remaining.Count > 0 && progress)
-        {
-            progress = false;
-            for (int i = remaining.Count - 1; i >= 0; i--)
-            {
-                var imp = remaining[i];
-                Guid? mappedParent = imp.ParentId is { } pid
-                    ? (idRemap.TryGetValue(pid, out var rp) ? rp : pid)
-                    : null;
-                if (mappedParent is { } parent && !byId.ContainsKey(parent))
-                    continue; // Wait for parent to be processed first.
-
-                if (byId.TryGetValue(imp.Id, out var existingById))
-                {
-                    byId[imp.Id] = existingById with { Wallpapers = UnionSetItems(existingById.Wallpapers, imp.Wallpapers) };
-                    idRemap[imp.Id] = imp.Id;
-                }
-                else if (byParentAndName.TryGetValue((mappedParent, imp.Name.Trim()), out var siblingId)
-                    && byId.TryGetValue(siblingId, out var existingSibling))
-                {
-                    byId[siblingId] = existingSibling with { Wallpapers = UnionSetItems(existingSibling.Wallpapers, imp.Wallpapers) };
-                    idRemap[imp.Id] = siblingId;
-                }
-                else
-                {
-                    var added = imp with
-                    {
-                        ParentId = mappedParent,
-                        Name = imp.Name.Trim(),
-                        Wallpapers = UnionSetItems([], imp.Wallpapers)
-                    };
-                    byId[added.Id] = added;
-                    byParentAndName[(added.ParentId, added.Name)] = added.Id;
-                    idRemap[imp.Id] = added.Id;
-                }
-
-                remaining.RemoveAt(i);
-                progress = true;
-            }
-        }
-
-        // Reparent any remaining orphaned subtrees whose parent folder no longer exists to root so nothing is silently dropped.
-        if (remaining.Count > 0)
-        {
-            var remainingIds = remaining.Select(f => f.Id).ToHashSet();
-            for (int i = 0; i < remaining.Count; i++)
-            {
-                var orphan = remaining[i];
-                if (orphan.ParentId is { } pid && !byId.ContainsKey(pid) && !remainingIds.Contains(pid))
-                    remaining[i] = orphan with { ParentId = null };
-            }
-
-            progress = true;
-            while (remaining.Count > 0 && progress)
-            {
-                progress = false;
-                for (int i = remaining.Count - 1; i >= 0; i--)
-                {
-                    var imp = remaining[i];
-                    Guid? mappedParent = imp.ParentId is { } pid
-                        ? (idRemap.TryGetValue(pid, out var rp) ? rp : pid)
-                        : null;
-                    if (mappedParent is { } parent && !byId.ContainsKey(parent))
-                        continue;
-
-                    if (byId.TryGetValue(imp.Id, out var existingById))
-                    {
-                        byId[imp.Id] = existingById with { Wallpapers = UnionSetItems(existingById.Wallpapers, imp.Wallpapers) };
-                        idRemap[imp.Id] = imp.Id;
-                    }
-                    else if (byParentAndName.TryGetValue((mappedParent, imp.Name.Trim()), out var siblingId)
-                        && byId.TryGetValue(siblingId, out var existingSibling))
-                    {
-                        byId[siblingId] = existingSibling with { Wallpapers = UnionSetItems(existingSibling.Wallpapers, imp.Wallpapers) };
-                        idRemap[imp.Id] = siblingId;
-                    }
-                    else
-                    {
-                        var added = imp with
-                        {
-                            ParentId = mappedParent,
-                            Name = imp.Name.Trim(),
-                            Wallpapers = UnionSetItems([], imp.Wallpapers)
-                        };
-                        byId[added.Id] = added;
-                        byParentAndName[(added.ParentId, added.Name)] = added.Id;
-                        idRemap[imp.Id] = added.Id;
-                    }
-
-                    remaining.RemoveAt(i);
-                    progress = true;
-                }
-            }
-
-            // Final break for cyclic references if any malformed backup contained a parent cycle.
-            foreach (var cyclic in remaining)
-            {
-                if (byId.ContainsKey(cyclic.Id)) continue;
-                var detached = cyclic with
-                {
-                    ParentId = null,
-                    Name = cyclic.Name.Trim(),
-                    Wallpapers = UnionSetItems([], cyclic.Wallpapers)
-                };
-                byId[detached.Id] = detached;
-            }
-        }
-
-        var mergedDoc = new WallpaperSetDocument(1, byId.Values.ToArray());
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(mergedDoc, ClassificationRules.JsonOptions));
-    }
-
-    private static WallpaperSetItem[] UnionSetItems(WallpaperSetItem[]? local, WallpaperSetItem[]? imported)
-    {
-        var map = new Dictionary<string, WallpaperSetItem>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in local ?? [])
-        {
-            if (item is null || string.IsNullOrWhiteSpace(item.Key)) continue;
-            string canonical = WallpaperUsageKey.Normalize(item.Key) ?? item.Key.Trim();
-            map[canonical] = item with { Key = canonical };
-        }
-        foreach (var item in imported ?? [])
-        {
-            if (item is null || string.IsNullOrWhiteSpace(item.Key)) continue;
-            string canonical = WallpaperUsageKey.Normalize(item.Key) ?? item.Key.Trim();
-            if (!map.TryGetValue(canonical, out var existing) || string.IsNullOrWhiteSpace(existing.Title))
-                map[canonical] = item with { Key = canonical };
-        }
-        return map.Values.ToArray();
-    }
+    private static byte[] MergeWallpaperSets(byte[] localBytes, byte[] importedBytes) =>
+        WallpaperSetStore.MergeDocumentsJson(localBytes, importedBytes);
 
     private static byte[] MergeSavedViewsFile(byte[] localBytes, byte[] importedBytes)
     {
@@ -1696,10 +1543,9 @@ public sealed class PersonalDataVaultService : IDisposable
                         break;
 
                     case "wallpaper-sets.json":
-                        if (root.ValueKind == JsonValueKind.Object
-                            && root.TryGetProperty("folders", out var foldersEl)
-                            && foldersEl.ValueKind == JsonValueKind.Array)
-                            sets = foldersEl.GetArrayLength();
+                        var (manualSets, smartSets) = WallpaperSetStore.CountEntries(root);
+                        sets = manualSets;
+                        views += smartSets;
                         break;
 
                     case "saved-views.json":
@@ -1894,14 +1740,5 @@ public sealed class PersonalDataVaultService : IDisposable
         {
             return "1.0.0";
         }
-    }
-
-    private sealed class ParentNameComparer : IEqualityComparer<(Guid? ParentId, string Name)>
-    {
-        public static readonly ParentNameComparer Instance = new();
-        public bool Equals((Guid? ParentId, string Name) x, (Guid? ParentId, string Name) y) =>
-            x.ParentId == y.ParentId && StringComparer.OrdinalIgnoreCase.Equals(x.Name, y.Name);
-        public int GetHashCode((Guid? ParentId, string Name) obj) =>
-            HashCode.Combine(obj.ParentId, StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Name));
     }
 }

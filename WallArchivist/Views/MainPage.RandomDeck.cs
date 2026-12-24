@@ -205,10 +205,11 @@ public sealed partial class MainPage
         {
             var store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
             store.Load();
-            if (store.AllFolders.Count == 0) return [];
+            var manualFolders = store.ManualFolders.ToArray();
+            if (manualFolders.Length == 0) return [];
 
-            var result = new List<(string Id, string Name, HashSet<string> MemberKeys)>(store.AllFolders.Count);
-            foreach (var folder in store.AllFolders.OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
+            var result = new List<(string Id, string Name, HashSet<string> MemberKeys)>(manualFolders.Length);
+            foreach (var folder in manualFolders.OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
             {
                 var members = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var item in store.WallpapersIn([folder.Id]))

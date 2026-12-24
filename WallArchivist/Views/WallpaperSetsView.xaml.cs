@@ -9,41 +9,6 @@ using WallArchivist.ViewModels;
 
 namespace WallArchivist.Views;
 
-public sealed class WallpaperSetRow
-{
-    internal WallpaperSetRow(WallpaperSetFolder folder, string detail, string[]? collagePaths = null)
-    {
-        Folder = folder;
-        Title = folder.Name;
-        Detail = detail;
-        CollagePaths = collagePaths ?? [];
-    }
-
-    internal WallpaperSetRow(WallpaperSetItem item, WallpaperInfo? wallpaper, string? detail = null)
-    {
-        Item = item;
-        Wallpaper = wallpaper;
-        Title = wallpaper is null ? item.Title : MainViewModel.WallpaperSetTitle(wallpaper);
-        Detail = wallpaper is null ? UiText.Get("壁纸暂不可用") : (detail ?? "");
-        CollagePaths = [];
-    }
-
-    internal WallpaperSetFolder? Folder { get; }
-    internal WallpaperSetItem? Item { get; }
-    internal WallpaperInfo? Wallpaper { get; }
-    internal string[] CollagePaths { get; }
-    public Symbol Icon => Folder is null ? Symbol.Pictures : Symbol.Folder;
-    public double ThumbnailBoxSize => Folder is not null && CollagePaths.Length > 0 ? 82 : 48;
-    public Visibility FolderCollageVisibility => Folder is not null && CollagePaths.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility SingleThumbnailVisibility => Folder is null ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility FallbackIconVisibility => Folder is not null && CollagePaths.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
-    public string Title { get; }
-    public string Detail { get; }
-    public Visibility DetailVisibility => Detail.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-    public string MenuName => UiText.Get("管理 ") + Title;
-    public override string ToString() => Title;
-}
-
 public sealed partial class WallpaperSetsView : UserControl
 {
     private enum Page { Directory, Pick, ImportSource, ImportRules }
@@ -58,6 +23,8 @@ public sealed partial class WallpaperSetsView : UserControl
     private readonly Action? _onRatingsChanged;
     private readonly Action<WallpaperInfo[], string>? _onRandomFromSet;
     private readonly Action<string, WallpaperInfo[], int, string>? _onStartSetSlideshow;
+    private readonly Func<WallpaperSetFolder, Task>? _onApplySmartSet;
+    private readonly Action? _onSetsChanged;
     private readonly IImageCacheService? _imageCache;
     private readonly HashSet<string> _picked = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WallpaperInfo> _library = new(StringComparer.OrdinalIgnoreCase);
@@ -98,7 +65,9 @@ public sealed partial class WallpaperSetsView : UserControl
         Func<WallpaperSetFolder, Task>? exportSharePack = null,
         Action? onRatingsChanged = null,
         Action<WallpaperInfo[], string>? onRandomFromSet = null,
-        Action<string, WallpaperInfo[], int, string>? onStartSetSlideshow = null)
+        Action<string, WallpaperInfo[], int, string>? onStartSetSlideshow = null,
+        Func<WallpaperSetFolder, Task>? onApplySmartSet = null,
+        Action? onSetsChanged = null)
     {
         _model = model;
         _applyWallpaper = applyWallpaper;
@@ -107,6 +76,8 @@ public sealed partial class WallpaperSetsView : UserControl
         _onRatingsChanged = onRatingsChanged;
         _onRandomFromSet = onRandomFromSet;
         _onStartSetSlideshow = onStartSetSlideshow;
+        _onApplySmartSet = onApplySmartSet;
+        _onSetsChanged = onSetsChanged;
         _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
         InitializeComponent();
         SetSortMode.ItemsSource = new[]
@@ -380,8 +351,7 @@ public sealed partial class WallpaperSetsView : UserControl
         string? loadError = null;
         try
         {
-            _store.Load();
-            _loaded = true;
+            EnsureStoreLoaded();
         }
         catch (Exception error) when (IsSetError(error))
         {
@@ -412,8 +382,7 @@ public sealed partial class WallpaperSetsView : UserControl
             {
                 try
                 {
-                    _store.Load();
-                    _loaded = true;
+                    EnsureStoreLoaded();
                     SetStatus(null);
                 }
                 catch (Exception error) when (IsSetError(error))
@@ -422,7 +391,7 @@ public sealed partial class WallpaperSetsView : UserControl
                 }
             }
 
-            _folderId = folderId is { } id && _store.AllFolders.Any(f => f.Id == id) ? id : null;
+            _folderId = folderId is { } id && _store.Find(id) is { Kind: WallpaperSetKind.Manual } ? id : null;
             _page = Page.Directory;
             DirectoryPanel.Visibility = Visibility.Visible;
             PickerPanel.Visibility = Visibility.Collapsed;
@@ -503,8 +472,7 @@ public sealed partial class WallpaperSetsView : UserControl
         {
             try
             {
-                _store.Load();
-                _loaded = true;
+                EnsureStoreLoaded();
                 SetStatus(null);
             }
             catch (Exception error) when (IsSetError(error))
@@ -638,7 +606,7 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private MenuFlyout BuildSetPlaybackMenu(string scopeName, WallpaperInfo[] scope)
     {
-        var menu = new MenuFlyout();
+        var menu = UiFlyouts.CreateMenu();
         var randomItem = new MenuFlyoutItem
         {
             Text = UiText.Get("集内随机换一张"),
@@ -753,61 +721,72 @@ public sealed partial class WallpaperSetsView : UserControl
 
         string query = SetDirectorySearch.Text?.Trim() ?? "";
         int sortIndex = SetSortMode.SelectedIndex;
+        WallpaperSetRow[] rows;
+        int itemCount = 0;
 
-        var rawFolders = _store.Children(_folderId);
-        if (query.Length > 0)
-            rawFolders = rawFolders.Where(folder => folder.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
-
-        var orderedFolders = rawFolders.OrderBy(folder => folder.Name, StringComparer.CurrentCultureIgnoreCase);
-        var folders = orderedFolders.Select(folder =>
+        if (!inFolder)
         {
-            int visibleCount = folder.Wallpapers.Count(item =>
-                !_library.TryGetValue(item.Key, out var wp) || _model.MatchesContentRating(wp));
-            var collage = ResolveFolderCollagePaths(folder.Id);
-            return new WallpaperSetRow(folder, UiText.Format($"{_store.Children(folder.Id).Count():N0} 个子文件夹 · {visibleCount:N0} 张壁纸"), collage);
-        });
-
-        var items = _folderId is { } id ? _store.Get(id).Wallpapers : [];
-        var resolvedWallpapers = items.Select(item =>
-        {
-            var wp = _library.GetValueOrDefault(item.Key);
-            string? detail = null;
-            if (wp is not null)
-            {
-                long bytes = _model.DiskSizeOf(wp);
-                if (bytes > 0) detail = WallpaperDiskSize.FormatCompact(bytes);
-            }
-            return new WallpaperSetRow(item, wp, detail);
-        }).Where(row => row.Wallpaper is null || _model.MatchesContentRating(row.Wallpaper));
-
-        if (query.Length > 0)
-        {
-            var matchedWpSet = _model.SearchWallpaperSetLibrary(
-                resolvedWallpapers.Select(r => r.Wallpaper).OfType<WallpaperInfo>(), query).ToHashSet();
-            resolvedWallpapers = resolvedWallpapers.Where(row =>
-                row.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || (row.Wallpaper is not null && matchedWpSet.Contains(row.Wallpaper)));
+            rows = _loaded ? BuildUnifiedRootRows(query, includeSectionHeaders: SelectSetRowsButton.IsChecked != true) : [];
         }
-
-        IEnumerable<WallpaperSetRow> sortedWallpapers = sortIndex switch
+        else
         {
-            1 => resolvedWallpapers.OrderBy(row => row.Title, StringComparer.CurrentCultureIgnoreCase),
-            2 => resolvedWallpapers.OrderByDescending(row => row.Wallpaper is { } w ? _model.DiskSizeOf(w) : -1L)
-                                   .ThenBy(row => row.Title, StringComparer.CurrentCultureIgnoreCase),
-            3 => resolvedWallpapers.OrderByDescending(row => row.Wallpaper is { } w ? _model.SubscriptionTimeOf(w) : 0u)
-                                   .ThenBy(row => row.Title, StringComparer.CurrentCultureIgnoreCase),
-            _ => resolvedWallpapers
-        };
+            var rawFolders = _store.Children(_folderId);
+            if (query.Length > 0)
+                rawFolders = rawFolders.Where(folder => folder.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
 
-        var rows = folders.Concat(sortedWallpapers).ToArray();
+            var orderedFolders = rawFolders.OrderBy(folder => folder.Name, StringComparer.CurrentCultureIgnoreCase);
+            var folders = orderedFolders.Select(folder =>
+            {
+                int visibleCount = _store.WallpapersIn([folder.Id])
+                    .DistinctBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
+                    .Count(item => !_library.TryGetValue(item.Key, out var wp) || _model.MatchesContentRating(wp));
+                var collage = ResolveFolderCollagePaths(folder.Id);
+                return new WallpaperSetRow(folder, UiText.Format($"{visibleCount:N0} 张"), collage);
+            });
+
+            var items = _folderId is { } id ? _store.Get(id).Wallpapers : [];
+            itemCount = items.Length;
+            var resolvedWallpapers = items.Select(item =>
+            {
+                var wp = _library.GetValueOrDefault(item.Key);
+                string? detail = null;
+                if (wp is not null)
+                {
+                    long bytes = _model.DiskSizeOf(wp);
+                    if (bytes > 0) detail = WallpaperDiskSize.FormatCompact(bytes);
+                }
+                return new WallpaperSetRow(item, wp, detail);
+            }).Where(row => row.Wallpaper is null || _model.MatchesContentRating(row.Wallpaper));
+
+            if (query.Length > 0)
+            {
+                var matchedWpSet = _model.SearchWallpaperSetLibrary(
+                    resolvedWallpapers.Select(r => r.Wallpaper).OfType<WallpaperInfo>(), query).ToHashSet();
+                resolvedWallpapers = resolvedWallpapers.Where(row =>
+                    row.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || (row.Wallpaper is not null && matchedWpSet.Contains(row.Wallpaper)));
+            }
+
+            IEnumerable<WallpaperSetRow> sortedWallpapers = sortIndex switch
+            {
+                1 => resolvedWallpapers.OrderBy(row => row.Title, StringComparer.CurrentCultureIgnoreCase),
+                2 => resolvedWallpapers.OrderByDescending(row => row.Wallpaper is { } w ? _model.DiskSizeOf(w) : -1L)
+                                       .ThenBy(row => row.Title, StringComparer.CurrentCultureIgnoreCase),
+                3 => resolvedWallpapers.OrderByDescending(row => row.Wallpaper is { } w ? _model.SubscriptionTimeOf(w) : 0u)
+                                       .ThenBy(row => row.Title, StringComparer.CurrentCultureIgnoreCase),
+                _ => resolvedWallpapers
+            };
+
+            rows = folders.Concat(sortedWallpapers).ToArray();
+        }
         SetDirectoryList.ItemsSource = rows;
-        SelectSetRowsButton.IsEnabled = rows.Length > 0;
+        SelectSetRowsButton.IsEnabled = rows.Any(r => !r.IsSectionHeader);
         SetRandomButton.IsEnabled = ResolvePlayableWallpapersForScope(_folderId, query).Length > 0;
-        if (rows.Length == 0 && SelectSetRowsButton.IsChecked == true) SetPlaylistSelectionMode(false);
+        if (!rows.Any(r => !r.IsSectionHeader) && SelectSetRowsButton.IsChecked == true) SetPlaylistSelectionMode(false);
         string emptyText = !_loaded ? ""
             : query.Length > 0 ? UiText.Get("没有匹配当前搜索或分级的项目。")
             : !inFolder ? UiText.Get("新建一个壁纸集来整理壁纸。")
-            : items.Length > 0 ? UiText.Get("当前内容分级没有可显示的壁纸。") : UiText.Get("添加壁纸，或导入一个分类文件夹。");
+            : itemCount > 0 ? UiText.Get("当前内容分级没有可显示的壁纸。") : UiText.Get("添加壁纸，或导入一个分类文件夹。");
         DirectoryEmpty.Text = emptyText;
         DirectoryEmptyIcon.Glyph = query.Length > 0 ? "\uE721" : !inFolder ? "\uE8F1" : "\uE8B7";
         DirectoryEmptyActionButton.Visibility = !inFolder && query.Length == 0 && _loaded
@@ -816,14 +795,27 @@ public sealed partial class WallpaperSetsView : UserControl
         DirectoryEmptyCard.Visibility = rows.Length == 0 && emptyText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void Directory_ItemClick(object sender, ItemClickEventArgs e)
+    private async void Directory_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (_busy || SelectSetRowsButton.IsChecked == true || e.ClickedItem is not WallpaperSetRow row) return;
+        if (_busy || SelectSetRowsButton.IsChecked == true || e.ClickedItem is not WallpaperSetRow row || row.IsSectionHeader) return;
+        if (row.Folder is { Kind: WallpaperSetKind.SmartFilter } smartSet)
+        {
+            if (_onApplySmartSet is not null)
+            {
+                try { await _onApplySmartSet(smartSet); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    SetStatus(UiText.Format($"无法打开智能集。{ex.Message}"));
+                }
+            }
+            return;
+        }
         if (row.Folder is { } folder)
         {
             _folderId = folder.Id;
             SetDirectorySearch.Text = "";
             ShowPage(Page.Directory);
+            _onSetsChanged?.Invoke();
         }
         else if (row.Wallpaper is { } wallpaper)
         {
@@ -890,14 +882,14 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private void ShowRowMenu(WallpaperSetRow row, FrameworkElement anchor)
     {
-        if (_busy) return;
-        var menu = new MenuFlyout();
+        if (_busy || row.IsSectionHeader) return;
+        var menu = UiFlyouts.CreateMenu();
         var addToPlaylist = new MenuFlyoutSubItem { Text = UiText.Get("加入播放列表"), Icon = new SymbolIcon(Symbol.Add) };
         _populatePlaylistTargets(addToPlaylist.Items, ResolvePlaylistSelection([row]));
         menu.Items.Add(addToPlaylist);
         if (row.Folder is { } folder)
         {
-            var folderPlayScope = ResolvePlayableWallpapersForScope(folder.Id, null);
+            var folderPlayScope = EvaluatePlayableForFolderOrSmart(folder);
             if (folderPlayScope.Length > 0 && (_onRandomFromSet is not null || _onStartSetSlideshow is not null))
             {
                 var randomFolderItem = new MenuFlyoutItem
@@ -930,6 +922,12 @@ public sealed partial class WallpaperSetsView : UserControl
                 menu.Items.Add(playFolderSub);
                 menu.Items.Add(new MenuFlyoutSeparator());
             }
+            if (folder.Kind == WallpaperSetKind.SmartFilter)
+            {
+                PopulateSmartSetMenuItems(menu, folder);
+                menu.ShowAt(anchor);
+                return;
+            }
             if (_exportSharePack is not null)
             {
                 var share = new MenuFlyoutItem { Text = UiText.Get("导出为壁纸分享包…"), Icon = new SymbolIcon(Symbol.Share) };
@@ -945,14 +943,19 @@ public sealed partial class WallpaperSetsView : UserControl
                 };
                 menu.Items.Add(share);
             }
-            var rename = new MenuFlyoutItem { Text = UiText.Get("重命名"), Icon = new SymbolIcon(Symbol.Edit) };
+            var rename = new MenuFlyoutItem { Text = UiText.Get("重命名"), Icon = new FontIcon { Glyph = "\uE8AC" } };
             ToolTipService.SetToolTip(rename, UiText.Get("更改此壁纸集或文件夹的名称。"));
             rename.Click += async (_, _) =>
             {
                 try
                 {
                     var name = await AskNameAsync(UiText.Get("重命名"), folder.ParentId, folder);
-                    if (name is not null) ChangeDirectory(() => _store.RenameFolder(folder.Id, name));
+                    if (name is not null)
+                        ChangeDirectory(() =>
+                        {
+                            _store.RenameFolder(folder.Id, name);
+                            _onSetsChanged?.Invoke();
+                        });
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
@@ -960,6 +963,16 @@ public sealed partial class WallpaperSetsView : UserControl
                 }
             };
             menu.Items.Add(rename);
+            if (folder.ParentId is null)
+            {
+                var pin = new MenuFlyoutItem
+                {
+                    Text = folder.Pinned ? UiText.Get("取消置顶") : UiText.Get("置顶"),
+                    Icon = new FontIcon { Glyph = folder.Pinned ? "\uE77A" : "\uE718" }
+                };
+                pin.Click += (_, _) => TogglePinSet(folder);
+                menu.Items.Add(pin);
+            }
             if (folder.ParentId is { } parent) menu.Items.Add(MoveAction(row, parent));
             var remove = new MenuFlyoutItem
             {
@@ -997,6 +1010,7 @@ public sealed partial class WallpaperSetsView : UserControl
         SetPlaylistActions.Visibility = selecting ? Visibility.Visible : Visibility.Collapsed;
         SetDirectoryList.IsItemClickEnabled = !selecting;
         SetDirectoryList.SelectionMode = selecting ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
+        if (_page == Page.Directory && !_folderId.HasValue) RefreshDirectory();
         UpdatePlaylistSelection();
     }
 
@@ -1021,20 +1035,26 @@ public sealed partial class WallpaperSetsView : UserControl
     {
         var selected = SetDirectoryList.SelectedItems.ToHashSet();
         var rows = SetDirectoryList.Items.OfType<WallpaperSetRow>().Where(selected.Contains);
-        var menu = new MenuFlyout();
+        var menu = UiFlyouts.CreateMenu();
         _populatePlaylistTargets(menu.Items, ResolvePlaylistSelection(rows));
         menu.ShowAt(AddSelectedToPlaylistButton);
     }
 
     private PlaylistSelection ResolvePlaylistSelection(IEnumerable<WallpaperSetRow> rows)
     {
-        var selected = rows.ToArray();
-        var folders = selected.Select(row => row.Folder?.Id).OfType<Guid>();
-        var items = _store.WallpapersIn(folders).Concat(selected.Select(row => row.Item).OfType<WallpaperSetItem>());
+        var selected = rows.Where(r => !r.IsSectionHeader).ToArray();
+        var manualFolders = selected.Select(row => row.Folder).OfType<WallpaperSetFolder>()
+            .Where(f => f.Kind == WallpaperSetKind.Manual).Select(f => f.Id);
+        var items = _store.WallpapersIn(manualFolders).Concat(selected.Select(row => row.Item).OfType<WallpaperSetItem>());
         var matches = items.DistinctBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(item => _library.GetValueOrDefault(item.Key)).ToArray();
-        return new(matches.OfType<WallpaperInfo>().ToArray(),
-            matches.Count(wallpaper => wallpaper is null));
+            .Select(item => _library.GetValueOrDefault(item.Key)).ToList();
+        foreach (var smart in selected.Select(row => row.Folder).OfType<WallpaperSetFolder>()
+            .Where(f => f.Kind == WallpaperSetKind.SmartFilter && f.SmartQuery is not null))
+        {
+            matches.AddRange(_model.EvaluateSmartSet(smart.SmartQuery!, respectCurrentAgeRatings: true));
+        }
+        var found = matches.OfType<WallpaperInfo>().DistinctBy(w => w.ProjectJsonPath, StringComparer.OrdinalIgnoreCase).ToArray();
+        return new(found, matches.Count(wallpaper => wallpaper is null));
     }
 
     private MenuFlyoutItem MoveAction(WallpaperSetRow row, Guid from)
@@ -1079,11 +1099,20 @@ public sealed partial class WallpaperSetsView : UserControl
     private async Task RemoveFolderAsync(WallpaperSetFolder folder)
     {
         if (_busy || !_loaded || XamlRoot is null) return;
-        var dialog = SetDialog(folder.ParentId is null ? UiText.Get("删除壁纸集") : UiText.Get("删除文件夹"),
-            new TextBlock { Text = UiText.Format($"将删除「{folder.Name}」及其中的子文件夹和壁纸引用。"), TextWrapping = TextWrapping.Wrap },
+        bool isSmart = folder.Kind == WallpaperSetKind.SmartFilter;
+        string title = isSmart ? UiText.Get("删除智能集") : (folder.ParentId is null ? UiText.Get("删除壁纸集") : UiText.Get("删除文件夹"));
+        string body = isSmart
+            ? UiText.Format($"将删除智能集「{folder.Name}」，不会影响壁纸文件。")
+            : UiText.Format($"将删除「{folder.Name}」及其中的子文件夹和壁纸引用。");
+        var dialog = SetDialog(title,
+            new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap },
             UiText.Get("删除"), ContentDialogButton.Close);
         if (await TryShowSetDialogAsync(dialog) == ContentDialogResult.Primary)
-            ChangeDirectory(() => _store.RemoveFolder(folder.Id));
+            ChangeDirectory(() =>
+            {
+                _store.RemoveFolder(folder.Id);
+                _onSetsChanged?.Invoke();
+            });
     }
 
     private async Task<string?> AskNameAsync(string title, Guid? parent, WallpaperSetFolder? folder = null)

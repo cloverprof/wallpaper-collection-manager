@@ -9,61 +9,102 @@
         <Style x:Key="SetListItemStyle" TargetType="ListViewItem">
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Padding" Value="6,3" />
-            <Setter Property="MinHeight" Value="54" />
+            <Setter Property="MinHeight" Value="48" />
         </Style>
+        <Style x:Key="SetSectionHeaderItemStyle" TargetType="ListViewItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="6,10,6,2" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <DataTemplate x:Key="SetSectionHeaderTemplate" x:DataType="views:WallpaperSetRow">
+            <TextBlock Text="{x:Bind Title}" FontSize="11.5" Loaded="SectionHeaderText_Loaded"
+                       Margin="0,0,0,0" TextTrimming="CharacterEllipsis" />
+        </DataTemplate>
         <DataTemplate x:Key="SetPreviewTemplate" x:DataType="views:WallpaperSetRow">
-            <Grid ColumnSpacing="10" MinHeight="48" ToolTipService.ToolTip="{x:Bind Title}">
+            <Grid ColumnSpacing="8" MinHeight="42" ToolTipService.ToolTip="{x:Bind Title}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Border Width="{x:Bind ThumbnailBoxSize}" Height="{x:Bind ThumbnailBoxSize}"
+                <FontIcon Glyph="{x:Bind SetGlyph}" FontSize="14" Width="16" VerticalAlignment="Center"
+                          Foreground="{ThemeResource TextSecondaryBrush}" Visibility="{x:Bind SetGlyphVisibility}" />
+                <Border Grid.Column="1" Width="{x:Bind ThumbnailBoxSize}" Height="{x:Bind ThumbnailBoxSize}"
                         CornerRadius="6" Background="{ThemeResource SurfaceBrush}">
                     <Grid>
-                        <SymbolIcon Symbol="{x:Bind Icon}" Foreground="{ThemeResource TextSecondaryBrush}"
-                                    Visibility="{x:Bind FallbackIconVisibility}" />
+                        <FontIcon Glyph="{x:Bind FallbackGlyph}" FontSize="16"
+                                  Foreground="{ThemeResource TextSecondaryBrush}"
+                                  Visibility="{x:Bind FallbackIconVisibility}" />
                         <Image x:Name="SetThumbnail" Stretch="Uniform"
                                Visibility="{x:Bind SingleThumbnailVisibility}"
                                Loaded="Thumbnail_Loaded"
                                DataContextChanged="Thumbnail_DataContextChanged"
                                Unloaded="Thumbnail_Unloaded" />
-                        <Grid x:Name="SetCollageGrid" ColumnSpacing="2" RowSpacing="2"
+                        <Grid x:Name="SetCollageGrid" Width="40" Height="40" ColumnSpacing="2" RowSpacing="2"
                               Visibility="{x:Bind FolderCollageVisibility}"
                               Loaded="Collage_Loaded"
                               DataContextChanged="Collage_DataContextChanged"
                               Unloaded="Collage_Unloaded">
                             <Grid.RowDefinitions>
-                                <RowDefinition Height="40" />
-                                <RowDefinition Height="40" />
+                                <RowDefinition Height="19" />
+                                <RowDefinition Height="19" />
                             </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="40" />
-                                <ColumnDefinition Width="40" />
+                                <ColumnDefinition Width="19" />
+                                <ColumnDefinition Width="19" />
                             </Grid.ColumnDefinitions>
-                            <Border Grid.Row="0" Grid.Column="0" Width="40" Height="40" CornerRadius="4" Background="{ThemeResource SideBrush}">
+                            <Border Grid.Row="0" Grid.Column="0" Width="19" Height="19" CornerRadius="2" Background="{ThemeResource SideBrush}">
                                 <Image Stretch="Uniform" />
                             </Border>
-                            <Border Grid.Row="0" Grid.Column="1" Width="40" Height="40" CornerRadius="4" Background="{ThemeResource SideBrush}">
+                            <Border Grid.Row="0" Grid.Column="1" Width="19" Height="19" CornerRadius="2" Background="{ThemeResource SideBrush}">
                                 <Image Stretch="Uniform" />
                             </Border>
-                            <Border Grid.Row="1" Grid.Column="0" Width="40" Height="40" CornerRadius="4" Background="{ThemeResource SideBrush}">
+                            <Border Grid.Row="1" Grid.Column="0" Width="19" Height="19" CornerRadius="2" Background="{ThemeResource SideBrush}">
                                 <Image Stretch="Uniform" />
                             </Border>
-                            <Border Grid.Row="1" Grid.Column="1" Width="40" Height="40" CornerRadius="4" Background="{ThemeResource SideBrush}">
+                            <Border Grid.Row="1" Grid.Column="1" Width="19" Height="19" CornerRadius="2" Background="{ThemeResource SideBrush}">
                                 <Image Stretch="Uniform" />
                             </Border>
                         </Grid>
                     </Grid>
                 </Border>
-                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                     <TextBlock Text="{x:Bind Title}" FontSize="13" TextTrimming="CharacterEllipsis"
                                ToolTipService.ToolTip="{x:Bind Title}" />
                     <TextBlock Text="{x:Bind Detail}" Visibility="{x:Bind DetailVisibility}"
                                Loaded="SetDetail_Loaded" FontSize="12"
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
+                <TextBlock Grid.Column="3" Text="{x:Bind ShortcutHint}" Visibility="{x:Bind ShortcutHintVisibility}"
+                           FontSize="10.5" Opacity="0.6" VerticalAlignment="Center" Margin="4,0,0,0"
+                           Foreground="{ThemeResource TextSecondaryBrush}" />
             </Grid>
         </DataTemplate>
+        <DataTemplate x:Key="SetDirectoryItemTemplate" x:DataType="views:WallpaperSetRow">
+            <Grid ColumnSpacing="6" ContextRequested="Row_ContextRequested">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ContentPresenter Content="{x:Bind}" ContentTemplate="{StaticResource SetPreviewTemplate}" />
+                <Button Grid.Column="1" Width="30" Height="30" Padding="0" CornerRadius="6"
+                        Background="Transparent" BorderThickness="0" Click="RowMenu_Click"
+                        AutomationProperties.Name="{x:Bind MenuName}" ToolTipService.ToolTip="{StaticResource Text_OpenActionsForThisItem}">
+                    <SymbolIcon Symbol="More" />
+                </Button>
+            </Grid>
+        </DataTemplate>
+        <views:WallpaperSetItemTemplateSelector x:Key="SetDirectoryTemplateSelector"
+                                                SectionHeaderTemplate="{StaticResource SetSectionHeaderTemplate}"
+                                                RowTemplate="{StaticResource SetDirectoryItemTemplate}" />
+        <views:WallpaperSetContainerStyleSelector x:Key="SetDirectoryContainerStyleSelector"
+                                                  SectionHeaderStyle="{StaticResource SetSectionHeaderItemStyle}"
+                                                  RowStyle="{StaticResource SetListItemStyle}" />
     </UserControl.Resources>
 
     <Grid x:Name="SetsRootGrid" Padding="12,8,12,10" RowSpacing="8" SizeChanged="SetsRootGrid_SizeChanged">
@@ -175,25 +216,9 @@
             </StackPanel>
             <ListView x:Name="SetDirectoryList" Grid.Row="3" SelectionMode="None" IsItemClickEnabled="True"
                       ItemClick="Directory_ItemClick" SelectionChanged="SetDirectorySelection_Changed"
-                      ItemContainerStyle="{StaticResource SetListItemStyle}"
-                      AutomationProperties.Name="{StaticResource Text_WallpaperSetContents}" ScrollViewer.HorizontalScrollMode="Disabled">
-                <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="views:WallpaperSetRow">
-                        <Grid ColumnSpacing="6" ContextRequested="Row_ContextRequested">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <ContentPresenter Content="{x:Bind}" ContentTemplate="{StaticResource SetPreviewTemplate}" />
-                            <Button Grid.Column="1" Width="30" Height="30" Padding="0" CornerRadius="6"
-                                    Background="Transparent" BorderThickness="0" Click="RowMenu_Click"
-                                    AutomationProperties.Name="{x:Bind MenuName}" ToolTipService.ToolTip="{StaticResource Text_OpenActionsForThisItem}">
-                                <SymbolIcon Symbol="More" />
-                            </Button>
-                        </Grid>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
+                      ItemTemplateSelector="{StaticResource SetDirectoryTemplateSelector}"
+                      ItemContainerStyleSelector="{StaticResource SetDirectoryContainerStyleSelector}"
+                      AutomationProperties.Name="{StaticResource Text_WallpaperSetContents}" ScrollViewer.HorizontalScrollMode="Disabled" />
             <Border x:Name="DirectoryEmptyCard" Grid.Row="3" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16"
                     MaxWidth="320" Padding="24,20" CornerRadius="10" Background="{ThemeResource SurfaceBrush}"
                     BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1">

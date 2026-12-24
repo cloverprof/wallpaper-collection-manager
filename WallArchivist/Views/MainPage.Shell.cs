@@ -885,7 +885,6 @@ public sealed partial class MainPage
         WorkshopFavoritesToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
         ThemeCachedOnlyToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
         PendingReviewButton.Visibility = WallpaperSetsToggle.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
-        GalleryViewsButton.Visibility = sets || scenery ? Visibility.Collapsed : Visibility.Visible;
         BatchOperationsButton.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
         GalleryNamingButton.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
         if (!_isListening) SearchBox.PlaceholderText = SearchPlaceholder();

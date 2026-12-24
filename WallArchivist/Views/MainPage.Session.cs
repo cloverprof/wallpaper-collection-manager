@@ -103,11 +103,11 @@ public sealed partial class MainPage
             if (saved.IsPaneOpen is { } paneOpen && Shell.DisplayMode == SplitViewDisplayMode.Inline)
                 Shell.IsPaneOpen = paneOpen;
 
-            // 2. Sort rules (preserve Saved View sort overrides without clobbering global default sort)
-            if (saved.HasActiveViewSortOverride && saved.SortRules.Length > 0)
-                ViewModel.SetActiveViewSortOverride(saved.SortRules);
+            // 2. Sort rules (preserve Saved View sort overrides including explicit empty default order)
+            if (saved.HasActiveViewSortOverride)
+                ViewModel.SetActiveViewSortOverride(saved.SortRules, rerollRandom: false);
             else if (saved.SortRules.Length > 0 && !ViewModel.GallerySortRules.SequenceEqual(saved.SortRules))
-                ViewModel.SetActiveViewSortOverride(saved.SortRules);
+                ViewModel.SetActiveViewSortOverride(saved.SortRules, rerollRandom: false);
 
             // 3. All active filter flags & reset retired legacy SelectedCategory
             ViewModel.SelectedCategory = "All";

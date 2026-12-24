@@ -6,12 +6,79 @@ namespace WallArchivist.ViewModels;
 
 public partial class MainViewModel
 {
+    private WallpaperSetStore? _wallpaperSetStore;
+
     internal IReadOnlyList<WallpaperInfo> WallpaperSetLibrary => _wallpapers;
 
     internal static string WallpaperSetTitle(WallpaperInfo wallpaper) => wallpaper.DisplayName;
 
     internal static WallpaperSetItem ToWallpaperSetItem(WallpaperInfo wallpaper) =>
         new(ClassificationFolderCover.IdentityOf(wallpaper)!, WallpaperSetTitle(wallpaper));
+
+    internal WallpaperSetStore GetWallpaperSetsStore(bool reload = false)
+    {
+        if (_wallpaperSetStore is null || reload)
+        {
+            var store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
+            store.Load();
+            try
+            {
+                store.MigrateSavedViews(_directorySettings.SavedViews);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Legacy savedViews migration skipped: {ex.Message}");
+            }
+            _wallpaperSetStore = store;
+        }
+        return _wallpaperSetStore;
+    }
+
+    internal WallpaperSetFolder[] OrderedUnifiedWallpaperSets(bool reload = false)
+    {
+        try { return GetWallpaperSetsStore(reload).OrderedUnifiedEntries(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not read unified wallpaper sets: {ex.Message}");
+            return [];
+        }
+    }
+
+    internal WallpaperInfo[] EvaluateSmartSet(SmartSetQuery query, bool respectCurrentAgeRatings = false)
+    {
+        var matches = FilterWallpapersCore(
+            _wallpapers,
+            useFolderFilters: false,
+            applyCategoryAndRating: true,
+            generalSceneryOnly: false,
+            smartQuery: query,
+            intersectCurrentAgeRatings: respectCurrentAgeRatings);
+        if (matches.Count < 2 || query.SortRules is not { Length: > 0 } rules)
+            return [.. matches];
+
+        IOrderedEnumerable<WallpaperInfo>? sorted = null;
+        foreach (var rule in rules)
+        {
+            Func<WallpaperInfo, IComparable> key = rule.Field switch
+            {
+                GallerySortField.Name => w => w.DisplayName,
+                GallerySortField.DiskSize => w => DiskSizeOf(w),
+                GallerySortField.SubscriptionTime => w => SubscriptionTimeOf(w),
+                GallerySortField.CreationTime => w => CreationTimeOf(w),
+                GallerySortField.UpdateTime => w => UpdateTimeOf(w),
+                GallerySortField.WorkshopSubscribers => w => WorkshopSubscribersOf(w),
+                GallerySortField.WorkshopFavorites => w => WorkshopFavoritesOf(w),
+                GallerySortField.WorkshopScore => w => WorkshopScoreOf(w),
+                GallerySortField.ApprovedTrophy => w => IsApprovedOf(w) ? 1 : 0,
+                GallerySortField.Random => w => RandomRankOf(w.ProjectJsonPath ?? w.Title),
+                _ => w => w.DisplayName
+            };
+            sorted = sorted is null
+                ? (rule.Descending ? matches.OrderByDescending(key) : matches.OrderBy(key))
+                : (rule.Descending ? sorted.ThenByDescending(key) : sorted.ThenBy(key));
+        }
+        return sorted is null ? [.. matches] : sorted.ToArray();
+    }
 
     internal Dictionary<string, List<string>> BuildWallpaperReferenceLookup()
     {
@@ -28,7 +95,7 @@ public partial class MainViewModel
         {
             var sets = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
             sets.Load();
-            foreach (var folder in sets.AllFolders)
+            foreach (var folder in sets.ManualFolders)
             {
                 string label = UiText.Format($"壁纸集「{folder.Name}」");
                 foreach (var item in folder.Wallpapers)
