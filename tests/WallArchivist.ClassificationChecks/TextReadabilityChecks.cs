@@ -131,8 +131,9 @@ internal static class TextReadabilityChecks
             TextReadabilityMode.Auto,
             new RegionVisualStats(0.86, 0.08),
             darkMode: true);
-        check(darkBannerSnow.UseDarkInk && !darkBannerSnow.UseShadow,
-            "Dark Mode + top banner pure white snow (luma=0.86, stddev=0.08) uses dark charcoal ink with zero shadow");
+        check(!darkBannerSnow.UseDarkInk && darkBannerSnow.UseShadow
+              && darkBannerSnow.ShadowColor == TextReadabilityMath.DarkShadowColor,
+            "Dark Mode + pure white snow NEVER flips to black ink (stays white ink with soft dark shadow)");
 
         var darkBannerBusySnow = TextReadabilityMath.Evaluate(
             TextReadabilityMode.Auto,
@@ -150,8 +151,20 @@ internal static class TextReadabilityChecks
             panePerceptualLuma: 0.14,
             midScrimAlpha: 0.50,
             darkMode: true);
-        check(darkSolidSnowRail.UseDarkInk && !darkSolidSnowRail.UseShadow,
-            "Dark Mode + solid opaque sidebar + pure white snow uses dark charcoal ink with zero shadow");
+        check(!darkSolidSnowRail.UseDarkInk && darkSolidSnowRail.UseShadow
+              && darkSolidSnowRail.ShadowColor == TextReadabilityMath.DarkShadowColor,
+            "Dark Mode + solid opaque sidebar + pure white snow stays white ink with soft dark shadow");
+
+        var lightSolidDarkRail = TextReadabilityMath.EvaluateRail(
+            TextReadabilityMode.Auto,
+            new RegionVisualStats(0.10, 0.05),
+            hasPersonalArt: true,
+            RailTransparencyMath.Compute(false, WindowFinish.Solid, defaults),
+            panePerceptualLuma: 0.92,
+            midScrimAlpha: 0.30,
+            darkMode: false);
+        check(lightSolidDarkRail.UseDarkInk,
+            "Light Mode + solid sidebar + dark wallpaper NEVER flips sidebar text to white ink");
 
         var lightBannerPeach = TextReadabilityMath.Evaluate(
             TextReadabilityMode.Auto,
@@ -253,8 +266,8 @@ internal static class TextReadabilityChecks
         var brightVideoStats = ThemeVisualAnalyzer.AnalyzeReadability(brightVideoSample, 96, 54, 16d / 9, 50, 50, 100, 50, 50, 100);
         var brightVideoBanner = TextReadabilityMath.Evaluate(TextReadabilityMode.Auto, brightVideoStats.BannerTitle, darkMode: true);
         check(brightVideoStats.BannerTitle.MeanLuma > 0.90 && brightVideoStats.BannerTitle.LumaStdDev < 0.02
-              && brightVideoBanner.UseDarkInk && !brightVideoBanner.UseShadow,
-            "Inline 96px bright video sample selects dark ink accurately without falling back to fixed tint stddev");
+              && !brightVideoBanner.UseDarkInk && brightVideoBanner.UseShadow,
+            "Inline 96px bright video sample in Dark Mode stays white ink with soft dark shadow");
 
         // Split image: dark left half (title zone), pure white right half (caption button zone)
         var splitImg = new byte[w * h * 4];

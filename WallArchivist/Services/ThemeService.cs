@@ -49,13 +49,10 @@ public sealed partial class ThemeService : IThemeService
     internal bool HeaderCollapsedForCaption { get; private set; }
 
     /// <summary>
-    /// Single adaptive light/dark signal shared by the sidebar rail, collapsed header bar,
-    /// titlebar caption buttons, and Footer ("题注") gallery card text.
+    /// Single theme-locked light/dark signal shared by the sidebar rail, collapsed header bar,
+    /// titlebar caption buttons, and Footer ("题注") gallery card text (strictly no mixed black/white chrome).
     /// </summary>
-    internal bool IsLightAdaptiveSurface() =>
-        ShowScene && !SuppressFollowArtwork && Current.Personal
-            ? RailReadability.UseDarkInk
-            : Mode == ElementTheme.Light;
+    internal bool IsLightAdaptiveSurface() => Mode == ElementTheme.Light;
 
     private readonly record struct ReadabilityCacheKey(
         string AssetKey,
@@ -411,6 +408,7 @@ public sealed partial class ThemeService : IThemeService
                 isLowOpacityTranslucent: bannerLowOpacity,
                 highContrast: highContrast,
                 lowMemory: prefs.LowMemory,
+                preferWhiteOnDarkGlass: !light,
                 darkMode: !light);
 
             BannerCaptionReadability = TextReadabilityMath.Evaluate(
@@ -420,6 +418,7 @@ public sealed partial class ThemeService : IThemeService
                 isLowOpacityTranslucent: bannerLowOpacity,
                 highContrast: highContrast,
                 lowMemory: prefs.LowMemory,
+                preferWhiteOnDarkGlass: !light,
                 darkMode: !light);
         }
         else
@@ -432,8 +431,9 @@ public sealed partial class ThemeService : IThemeService
                 isLowOpacityTranslucent: bannerLowOpacity,
                 highContrast: highContrast,
                 lowMemory: prefs.LowMemory,
-                preferWhiteOnDarkGlass: !light && Translucent,
-                darkMode: !light);
+                preferWhiteOnDarkGlass: !light,
+                darkMode: !light,
+                preferDarkOnLight: light);
             BannerTitleReadability = bannerDecision;
             BannerCaptionReadability = bannerDecision;
         }

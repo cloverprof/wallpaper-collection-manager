@@ -104,8 +104,9 @@ internal static class WindowMaterialHelper
             isLowOpacityTranslucent: lowOpacity,
             highContrast: theme.IsHighContrast,
             lowMemory: theme.Current.LowMemory,
-            preferWhiteOnDarkGlass: palette.IsTranslucent && !palette.IsLight,
-            darkMode: !palette.IsLight);
+            preferWhiteOnDarkGlass: !palette.IsLight,
+            darkMode: !palette.IsLight,
+            preferDarkOnLight: palette.IsLight);
     }
 
     /// <summary>

@@ -74,39 +74,50 @@ internal static class CardLayoutSpec
     internal const int MaxDecodeNormal = 384;
     internal const int LowMemoryDecodeCompact = 128;
     internal const int LowMemoryDecodeCap = 160;
-    internal const int FrostedDecodeWidth = 20;
+    internal const int FrostedDecodeWidth = 48;
     internal const int BottomLumaCacheCapacity = 4096;
     internal const double FrostedLightThreshold = 0.55;
 
-    // Shared static frosted-overlay & hover tokens (zero #070B12 black scrim, zero per-card brushes).
-    internal static readonly ArgbColor FrostedLightTint = new(0x59, 0xFF, 0xFF, 0xFF);
+    // Shared theme-uniform frosted-overlay tokens (follows app Light/Dark mode globally, never per-card flipping).
+    // Sheer tint alphas + light ~7-8px frost let underlying wallpaper detail stay visible while text stays crisp.
+    internal static readonly ArgbColor FrostedLightTint = new(0x52, 0xFF, 0xFF, 0xFF);
     internal static readonly ArgbColor FrostedLightTitle = new(0xFF, 0x14, 0x18, 0x1F);
-    internal static readonly ArgbColor FrostedLightMeta = new(0xDE, 0x14, 0x18, 0x1F);
-    internal static readonly ArgbColor FrostedLightSolidFallback = new(0xC7, 0xF2, 0xF4, 0xF8);
+    internal static readonly ArgbColor FrostedLightMeta = new(0xE0, 0x14, 0x18, 0x1F);
+    internal static readonly ArgbColor FrostedLightSolidFallback = new(0xA6, 0xF4, 0xF6, 0xFA);
 
-    internal static readonly ArgbColor FrostedDarkTint = new(0x47, 0x00, 0x00, 0x00);
-    internal static readonly ArgbColor FrostedDarkTitle = new(0xFF, 0xF8, 0xFA, 0xFE);
-    internal static readonly ArgbColor FrostedDarkMeta = new(0xE6, 0xE6, 0xEE, 0xF8);
-    internal static readonly ArgbColor FrostedDarkSolidFallback = new(0xC7, 0x1A, 0x1F, 0x28);
+    internal static readonly ArgbColor FrostedDarkTint = new(0x33, 0x08, 0x0C, 0x14);
+    internal static readonly ArgbColor FrostedDarkTitle = new(0xFF, 0xFF, 0xFF, 0xFF);
+    internal static readonly ArgbColor FrostedDarkMeta = new(0xE6, 0xFF, 0xFF, 0xFF);
+    internal static readonly ArgbColor FrostedDarkSolidFallback = new(0x9E, 0x14, 0x19, 0x22);
 
-    // CleanOverlay ("极净叠加"): 1-byte packed (7-bit μ + 1-bit busy σ >= 0.18), 3 tiers, single shared 64x32 feathered scrim.
-    internal const double CleanOverlayDarkMaxLuma = 0.45;
-    internal const double CleanOverlayLightMinLuma = 0.62;
+    // CleanOverlay ("极净叠加"): 100% uniform white text + TaskbarTextOutline-aligned tight per-glyph shadow (zero scrim box).
     internal const double CleanOverlayBusyMinStdDev = 0.18;
-    internal const int CleanOverlayScrimWidth = 64;
-    internal const int CleanOverlayScrimHeight = 32;
-    internal const int CleanOverlayScrimCoreMinX = 8;
-    internal const int CleanOverlayScrimCoreMaxX = 55;
-    internal const int CleanOverlayScrimCoreMinY = 8;
-    internal const int CleanOverlayScrimCoreMaxY = 23;
-    internal const byte CleanOverlayScrimCoreAlpha = 158;
-    internal static readonly ArgbColor CleanOverlayScrimColor = new(CleanOverlayScrimCoreAlpha, 0x0A, 0x0F, 0x18);
-    internal static readonly ArgbColor CleanOverlayDarkTitle = new(0xFF, 0xFF, 0xFF, 0xFF);
-    internal static readonly ArgbColor CleanOverlayDarkMeta = new(0xDB, 0xFF, 0xFF, 0xFF);
-    internal static readonly ArgbColor CleanOverlayLightTitle = new(0xFF, 0x14, 0x18, 0x1F);
-    internal static readonly ArgbColor CleanOverlayLightMeta = new(0xD9, 0x14, 0x18, 0x1F);
-    internal static readonly ArgbColor CleanOverlayScrimTitle = new(0xFF, 0xFF, 0xFF, 0xFF);
-    internal static readonly ArgbColor CleanOverlayScrimMeta = new(0xE6, 0xFF, 0xFF, 0xFF);
+    internal static readonly ArgbColor CleanOverlayTitle = new(0xFF, 0xFF, 0xFF, 0xFF);
+    internal static readonly ArgbColor CleanOverlayMeta = new(0xE6, 0xFF, 0xFF, 0xFF);
+
+    // Exact TaskbarTextOutline-aligned glyph shadow parameters (settings.ini: shadowStrength=78, blurPasses=1;
+    // taskbar_shadow_worker.cpp: black rgb(0,0,0), 1px soft-octagon dilation + [1,2,1] blur + (bUp * 220 >> 8) at +1px).
+    internal const float GlyphShadowMaxOpacity = 0.78f;
+    internal const float GlyphShadowMinOpacity = 0.24f;
+    internal const float GlyphShadowDefaultOpacity = 0.68f;
+    internal const float GlyphShadowBusyFloor = 0.72f;
+    internal const float GlyphShadowDropRatio = 220f / 256f;
+    internal const float GlyphShadowTightBlurRadius = 2.6f;
+    internal const float GlyphShadowDropBlurRadius = 3.2f;
+    internal const float GlyphShadowDropOffsetY = 1.0f;
+    internal const float GlyphShadowLowMemBlurRadius = 2.5f;
+    internal const float GlyphShadowLowMemOffsetY = 0.8f;
+
+    // Subtle single-layer glyph shadow behind Overlay frosted text so tint stays ultra-sheer across all covers.
+    internal const float OverlayDarkShadowMinOpacity = 0.20f;
+    internal const float OverlayDarkShadowMaxOpacity = 0.52f;
+    internal const float OverlayDarkShadowBusyFloor = 0.48f;
+    internal const float OverlayLightShadowMinOpacity = 0.14f;
+    internal const float OverlayLightShadowMaxOpacity = 0.48f;
+    internal const float OverlayLightShadowBusyFloor = 0.44f;
+
+    internal static readonly ArgbColor GlyphShadowColor = new(0xFF, 0x00, 0x00, 0x00);
+    internal static readonly ArgbColor GlyphShadowLightHaloColor = new(0xFF, 0xFF, 0xFF, 0xFF);
 
     // Footer ("题注") adaptive ink x 0.72 so glass text never washes out via TextSecondaryBrush.
     internal static readonly ArgbColor FooterDarkInkMeta = new(0xB8, 0x14, 0x18, 0x1F);
@@ -279,13 +290,6 @@ internal static class CardLayoutSpec
                             + FolderMetaRowMinHeight(density));
     }
 
-    internal enum CleanOverlayTier
-    {
-        Scrim,
-        DarkCalm,
-        LightCalm
-    }
-
     internal static bool UsesOverlayInfo(CardInfoLayout layout) => layout != CardInfoLayout.Footer;
 
     internal static bool UsesFrostedBand(CardInfoLayout layout) =>
@@ -314,14 +318,44 @@ internal static class CardLayoutSpec
     internal static bool IsLightCoverBottomPacked(byte packed) =>
         UnpackRegionLuma(packed).MeanLuma >= FrostedLightThreshold;
 
-    internal static CleanOverlayTier ResolveCleanOverlayTier(byte? packedSample)
+    /// <summary>
+    /// Smoothly and monotonically scales CleanOverlay tight glyph shadow opacity from the 1-byte
+    /// bottom-left sample (0.24 on pure black up to TaskbarTextOutline's 0.78 on pure white).
+    /// High-variance covers (busy bit set, σ >= 0.18) enforce a 0.72 floor to protect strokes over bright patches.
+    /// </summary>
+    internal static float ResolveGlyphShadowOpacity(byte? packedSample)
     {
-        if (packedSample is not { } packed) return CleanOverlayTier.Scrim;
+        if (packedSample is not { } packed) return GlyphShadowDefaultOpacity;
         var (mean, isBusy) = UnpackRegionLuma(packed);
-        if (isBusy) return CleanOverlayTier.Scrim;
-        if (mean <= CleanOverlayDarkMaxLuma) return CleanOverlayTier.DarkCalm;
-        if (mean >= CleanOverlayLightMinLuma) return CleanOverlayTier.LightCalm;
-        return CleanOverlayTier.Scrim;
+        double t = Math.Clamp(mean, 0.0, 1.0);
+        float baseOpacity = (float)(GlyphShadowMinOpacity + ((GlyphShadowMaxOpacity - GlyphShadowMinOpacity) * t));
+        return isBusy ? Math.Max(baseOpacity, GlyphShadowBusyFloor) : baseOpacity;
+    }
+
+    internal static float ResolveGlyphShadowDropOpacity(float tightOpacity) =>
+        Math.Clamp(tightOpacity, 0f, 1f) * GlyphShadowDropRatio;
+
+    /// <summary>
+    /// Subtle single-layer glyph shadow opacity behind theme-uniform Overlay frosted text.
+    /// Dark mode scales up with cover luma (black shadow under white ink);
+    /// Light mode scales down with cover luma (soft white halo under dark ink on dark covers).
+    /// </summary>
+    internal static float ResolveOverlayGlyphShadowOpacity(byte? packedSample, bool isLightTheme)
+    {
+        if (packedSample is not { } packed)
+            return isLightTheme ? 0.30f : 0.36f;
+
+        var (mean, isBusy) = UnpackRegionLuma(packed);
+        double t = Math.Clamp(mean, 0.0, 1.0);
+        if (isLightTheme)
+        {
+            double inv = 1.0 - t;
+            float baseLight = (float)(OverlayLightShadowMinOpacity + ((OverlayLightShadowMaxOpacity - OverlayLightShadowMinOpacity) * inv));
+            return isBusy ? Math.Max(baseLight, OverlayLightShadowBusyFloor) : baseLight;
+        }
+
+        float baseDark = (float)(OverlayDarkShadowMinOpacity + ((OverlayDarkShadowMaxOpacity - OverlayDarkShadowMinOpacity) * t));
+        return isBusy ? Math.Max(baseDark, OverlayDarkShadowBusyFloor) : baseDark;
     }
 
     /// <summary>
@@ -358,46 +392,6 @@ internal static class CardLayoutSpec
         double mean = sum / count;
         double variance = Math.Max(0.0, (sumSq / count) - (mean * mean));
         return PackRegionLuma(mean, Math.Sqrt(variance));
-    }
-
-    /// <summary>
-    /// Builds the single shared 64x32 BGRA8 premultiplied feathered scrim sprite for CleanOverlay:
-    /// #0A0F18 core (alpha 158) across x 8..55, y 8..23 fading outward with smoothstep to 0 at edges.
-    /// </summary>
-    internal static byte[] BuildCleanOverlayScrimBgra()
-    {
-        const int w = CleanOverlayScrimWidth;
-        const int h = CleanOverlayScrimHeight;
-        var buffer = new byte[w * h * 4];
-        double leftSpan = CleanOverlayScrimCoreMinX;
-        double rightSpan = (w - 1) - CleanOverlayScrimCoreMaxX;
-        double topSpan = CleanOverlayScrimCoreMinY;
-        double bottomSpan = (h - 1) - CleanOverlayScrimCoreMaxY;
-
-        for (int y = 0; y < h; y++)
-        {
-            double dy = y < CleanOverlayScrimCoreMinY
-                ? (CleanOverlayScrimCoreMinY - y) / topSpan
-                : (y > CleanOverlayScrimCoreMaxY ? (y - CleanOverlayScrimCoreMaxY) / bottomSpan : 0.0);
-            int rowOffset = y * w * 4;
-            for (int x = 0; x < w; x++)
-            {
-                double dx = x < CleanOverlayScrimCoreMinX
-                    ? (CleanOverlayScrimCoreMinX - x) / leftSpan
-                    : (x > CleanOverlayScrimCoreMaxX ? (x - CleanOverlayScrimCoreMaxX) / rightSpan : 0.0);
-                double dist = Math.Clamp(Math.Sqrt((dx * dx) + (dy * dy)), 0.0, 1.0);
-                double t = 1.0 - dist;
-                double smooth = t * t * (3.0 - (2.0 * t));
-                byte a = (byte)Math.Clamp((int)Math.Round(CleanOverlayScrimCoreAlpha * smooth), 0, 255);
-                int idx = rowOffset + (x * 4);
-                // WriteableBitmap expects premultiplied BGRA8.
-                buffer[idx] = (byte)Math.Round((CleanOverlayScrimColor.B * a) / 255.0);
-                buffer[idx + 1] = (byte)Math.Round((CleanOverlayScrimColor.G * a) / 255.0);
-                buffer[idx + 2] = (byte)Math.Round((CleanOverlayScrimColor.R * a) / 255.0);
-                buffer[idx + 3] = a;
-            }
-        }
-        return buffer;
     }
 
     internal static byte? ComputeBottomStripLuma(ReadOnlySpan<byte> bgra, int width, int height, int sampleRows = 3)

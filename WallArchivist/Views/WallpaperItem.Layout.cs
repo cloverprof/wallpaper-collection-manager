@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml.Controls;
@@ -25,18 +24,14 @@ public sealed partial class WallpaperItem
     private static readonly SolidColorBrush FrostedDarkMetaBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkMeta));
     private static readonly SolidColorBrush FrostedDarkSolidBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkSolidFallback));
 
-    private static readonly SolidColorBrush CleanDarkTitleBrush = new(ToWinUiColor(CardLayoutSpec.CleanOverlayDarkTitle));
-    private static readonly SolidColorBrush CleanDarkMetaBrush = new(ToWinUiColor(CardLayoutSpec.CleanOverlayDarkMeta));
-    private static readonly SolidColorBrush CleanLightTitleBrush = new(ToWinUiColor(CardLayoutSpec.CleanOverlayLightTitle));
-    private static readonly SolidColorBrush CleanLightMetaBrush = new(ToWinUiColor(CardLayoutSpec.CleanOverlayLightMeta));
-    private static readonly SolidColorBrush CleanScrimTitleBrush = new(ToWinUiColor(CardLayoutSpec.CleanOverlayScrimTitle));
-    private static readonly SolidColorBrush CleanScrimMetaBrush = new(ToWinUiColor(CardLayoutSpec.CleanOverlayScrimMeta));
+    private static readonly SolidColorBrush CleanTitleBrush = new(ToWinUiColor(CardLayoutSpec.CleanOverlayTitle));
+    private static readonly SolidColorBrush CleanMetaBrush = new(ToWinUiColor(CardLayoutSpec.CleanOverlayMeta));
 
     private static readonly SolidColorBrush FooterDarkInkMetaBrush = new(ToWinUiColor(CardLayoutSpec.FooterDarkInkMeta));
     private static readonly SolidColorBrush FooterLightInkMetaBrush = new(ToWinUiColor(CardLayoutSpec.FooterLightInkMeta));
 
-    // Single gallery-wide 64x32 feathered #0A0F18 scrim texture (~8 KB), shared across all cards.
-    private static ImageBrush? s_cleanOverlayScrimBrush;
+    private static readonly Color GlyphShadowBlackColor = ToWinUiColor(CardLayoutSpec.GlyphShadowColor);
+    private static readonly Color GlyphShadowWhiteColor = ToWinUiColor(CardLayoutSpec.GlyphShadowLightHaloColor);
 
     private static readonly SolidColorBrush FrostedTopHighlightBrush = new(ToWinUiColor(CardLayoutSpec.FrostedTopHighlight));
     private static readonly SolidColorBrush HoverBorderDarkBrush = new(ToWinUiColor(CardLayoutSpec.HoverBorderDark));
@@ -88,20 +83,238 @@ public sealed partial class WallpaperItem
     private string? _displayedBandPath;
     private int _lumaGeneration;
     private CancellationTokenSource? _lumaCts;
+    private GlyphShadowSlot? _titleShadow;
+    private GlyphShadowSlot? _metaLeftShadow;
+    private GlyphShadowSlot? _metaRightShadow;
 
     private static Color ToWinUiColor(ArgbColor c) => Color.FromArgb(c.A, c.R, c.G, c.B);
 
-    private static ImageBrush GetCleanOverlayScrimBrush()
+    /// <summary>
+    /// Reusable per-card GPU Composition DropShadow + TextBlock.GetAlphaMask() slot attached strictly
+    /// behind a single TextBlock. Supports TaskbarTextOutline-aligned 2-layer tight halo + +1px drop
+    /// and a 1-layer LowMemory / Overlay fallback, reused in place across ItemsRepeater recycles and
+    /// released immediately on Unloaded or when switching away from shadow layouts.
+    /// </summary>
+    private sealed class GlyphShadowSlot : IDisposable
     {
-        if (s_cleanOverlayScrimBrush is { } existing) return existing;
-        byte[] bgra = CardLayoutSpec.BuildCleanOverlayScrimBgra();
-        var bmp = new WriteableBitmap(CardLayoutSpec.CleanOverlayScrimWidth, CardLayoutSpec.CleanOverlayScrimHeight);
-        using (var stream = bmp.PixelBuffer.AsStream())
-            stream.Write(bgra, 0, bgra.Length);
-        bmp.Invalidate();
-        var brush = new ImageBrush { ImageSource = bmp, Stretch = Stretch.Fill };
-        s_cleanOverlayScrimBrush = brush;
-        return brush;
+        private readonly FrameworkElement _host;
+        private readonly TextBlock _target;
+        private ContainerVisual? _root;
+        private SpriteVisual? _tightVisual;
+        private DropShadow? _tightShadow;
+        private SpriteVisual? _dropVisual;
+        private DropShadow? _dropShadow;
+        private CompositionBrush? _mask;
+        private bool _attached;
+        private long _visibilityToken;
+        private long _textToken;
+        private long _fontSizeToken;
+        private long _fontWeightToken;
+
+        internal GlyphShadowSlot(FrameworkElement host, TextBlock target)
+        {
+            _host = host;
+            _target = target;
+        }
+
+        internal void Apply(Color color, float tightOpacity, float dropOpacity, bool dualLayer)
+        {
+            if (_host.XamlRoot is null) return;
+            try
+            {
+                if (!_attached)
+                {
+                    var compositor = ElementCompositionPreview.GetElementVisual(_host).Compositor;
+                    _root = compositor.CreateContainerVisual();
+                    _tightShadow = compositor.CreateDropShadow();
+                    _tightVisual = compositor.CreateSpriteVisual();
+                    _tightVisual.Shadow = _tightShadow;
+                    _root.Children.InsertAtTop(_tightVisual);
+
+                    ElementCompositionPreview.SetElementChildVisual(_host, _root);
+                    _host.Visibility = Visibility.Visible;
+
+                    _target.SizeChanged += Target_SizeChanged;
+                    _visibilityToken = _target.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, Target_LayoutChanged);
+                    _textToken = _target.RegisterPropertyChangedCallback(TextBlock.TextProperty, Target_ContentChanged);
+                    _fontSizeToken = _target.RegisterPropertyChangedCallback(TextBlock.FontSizeProperty, Target_ContentChanged);
+                    _fontWeightToken = _target.RegisterPropertyChangedCallback(TextBlock.FontWeightProperty, Target_ContentChanged);
+                    _attached = true;
+                }
+
+                if (_root is null || _tightShadow is null || _tightVisual is null) return;
+
+                if (dualLayer && _dropShadow is null)
+                {
+                    var compositor = _root.Compositor;
+                    _dropShadow = compositor.CreateDropShadow();
+                    _dropVisual = compositor.CreateSpriteVisual();
+                    _dropVisual.Shadow = _dropShadow;
+                    if (_mask is not null) _dropShadow.Mask = _mask;
+                    _root.Children.InsertAtBottom(_dropVisual);
+                }
+                else if (!dualLayer && _dropShadow is not null)
+                {
+                    ReleaseDropLayer();
+                }
+
+                _tightShadow.Color = color;
+                _tightShadow.Opacity = tightOpacity;
+                if (dualLayer)
+                {
+                    _tightShadow.BlurRadius = CardLayoutSpec.GlyphShadowTightBlurRadius;
+                    _tightShadow.Offset = Vector3.Zero;
+                    if (_dropShadow is not null)
+                    {
+                        _dropShadow.Color = color;
+                        _dropShadow.BlurRadius = CardLayoutSpec.GlyphShadowDropBlurRadius;
+                        _dropShadow.Offset = new Vector3(0f, CardLayoutSpec.GlyphShadowDropOffsetY, 0f);
+                        _dropShadow.Opacity = dropOpacity;
+                    }
+                }
+                else
+                {
+                    _tightShadow.BlurRadius = CardLayoutSpec.GlyphShadowLowMemBlurRadius;
+                    _tightShadow.Offset = new Vector3(0f, CardLayoutSpec.GlyphShadowLowMemOffsetY, 0f);
+                }
+
+                Sync(refreshMask: _mask is null);
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException)
+            {
+                Dispose();
+            }
+        }
+
+        private void Target_SizeChanged(object sender, SizeChangedEventArgs e) => Sync(refreshMask: true);
+
+        private void Target_LayoutChanged(DependencyObject sender, DependencyProperty dp) => Sync(refreshMask: false);
+
+        private void Target_ContentChanged(DependencyObject sender, DependencyProperty dp) => Sync(refreshMask: true);
+
+        private void Sync(bool refreshMask)
+        {
+            if (!_attached || _root is null || _tightVisual is null || _tightShadow is null) return;
+
+            if (!_target.IsLoaded
+                || _target.XamlRoot is null
+                || _target.Visibility != Visibility.Visible
+                || _target.ActualWidth <= 0.5
+                || _target.ActualHeight <= 0.5
+                || string.IsNullOrEmpty(_target.Text))
+            {
+                _root.IsVisible = false;
+                return;
+            }
+
+            try
+            {
+                var size = new Vector2((float)_target.ActualWidth, (float)_target.ActualHeight);
+                _root.Size = size;
+                _tightVisual.Size = size;
+                if (_dropVisual is not null) _dropVisual.Size = size;
+
+                if (refreshMask || _mask is null)
+                {
+                    var nextMask = _target.GetAlphaMask();
+                    _tightShadow.Mask = nextMask;
+                    if (_dropShadow is not null) _dropShadow.Mask = nextMask;
+                    _mask?.Dispose();
+                    _mask = nextMask;
+                }
+
+                _root.IsVisible = true;
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException)
+            {
+                _root.IsVisible = false;
+            }
+        }
+
+        private void ReleaseDropLayer()
+        {
+            if (_dropShadow is not null) _dropShadow.Mask = null;
+            if (_dropVisual is not null)
+            {
+                _dropVisual.Shadow = null;
+                _root?.Children.Remove(_dropVisual);
+                _dropVisual.Dispose();
+                _dropVisual = null;
+            }
+            _dropShadow?.Dispose();
+            _dropShadow = null;
+        }
+
+        public void Dispose()
+        {
+            if (_attached)
+            {
+                _target.SizeChanged -= Target_SizeChanged;
+                _target.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, _visibilityToken);
+                _target.UnregisterPropertyChangedCallback(TextBlock.TextProperty, _textToken);
+                _target.UnregisterPropertyChangedCallback(TextBlock.FontSizeProperty, _fontSizeToken);
+                _target.UnregisterPropertyChangedCallback(TextBlock.FontWeightProperty, _fontWeightToken);
+                _attached = false;
+            }
+
+            if (_tightShadow is not null) _tightShadow.Mask = null;
+            ReleaseDropLayer();
+            _mask?.Dispose();
+            _mask = null;
+
+            if (_tightVisual is not null)
+            {
+                _tightVisual.Shadow = null;
+                _root?.Children.Remove(_tightVisual);
+                _tightVisual.Dispose();
+                _tightVisual = null;
+            }
+            _tightShadow?.Dispose();
+            _tightShadow = null;
+
+            try { ElementCompositionPreview.SetElementChildVisual(_host, null); }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
+            _host.Visibility = Visibility.Collapsed;
+
+            _root?.Dispose();
+            _root = null;
+        }
+    }
+
+    private void ApplyGlyphShadowSlot(
+        ref GlyphShadowSlot? slot,
+        Canvas host,
+        TextBlock target,
+        Color color,
+        float tightOpacity,
+        float dropOpacity,
+        bool dualLayer)
+    {
+        if (!CanMutateVisuals || tightOpacity <= 0.001f || target.Visibility != Visibility.Visible)
+        {
+            slot?.Dispose();
+            slot = null;
+            return;
+        }
+        slot ??= new GlyphShadowSlot(host, target);
+        slot.Apply(color, tightOpacity, dropOpacity, dualLayer);
+    }
+
+    internal void ClearGlyphShadows()
+    {
+        _titleShadow?.Dispose();
+        _titleShadow = null;
+        _metaLeftShadow?.Dispose();
+        _metaLeftShadow = null;
+        _metaRightShadow?.Dispose();
+        _metaRightShadow = null;
+    }
+
+    private void SyncGlyphShadowsAfterLoad()
+    {
+        if (!CanMutateVisuals) return;
+        if (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
+            ApplyOverlaySurfaceBrushes(ThemeService.Active.Current);
     }
 
     private static Thickness CreateSingleOverlayPadding(CardDensity density, double horizontal)
@@ -266,52 +479,57 @@ public sealed partial class WallpaperItem
     {
         if (CardLayoutSpec.IsCleanOverlay(_currentInfoLayout))
         {
-            ApplyCleanOverlayBrushes();
+            ApplyCleanOverlayBrushes(prefs);
             return;
         }
 
-        bool lightCover = _coverBottomLuma is { } luma && CardLayoutSpec.IsLightCoverBottomPacked(luma);
+        // Theme-uniform Overlay / Minimal frosted band: follows app Light/Dark mode globally, never per-card luma flipping.
+        bool isLightTheme = ThemeService.Active.Mode == ElementTheme.Light;
         bool useSolid = prefs.LowMemory || BandImage.Source is null;
 
         MetaHost.Background = useSolid
-            ? (lightCover ? FrostedLightSolidBrush : FrostedDarkSolidBrush)
-            : (lightCover ? FrostedLightTintBrush : FrostedDarkTintBrush);
+            ? (isLightTheme ? FrostedLightSolidBrush : FrostedDarkSolidBrush)
+            : (isLightTheme ? FrostedLightTintBrush : FrostedDarkTintBrush);
         MetaHost.BorderBrush = FrostedTopHighlightBrush;
         MetaHost.BorderThickness = TopHighlightThickness;
 
-        var titleBrush = lightCover ? FrostedLightTitleBrush : FrostedDarkTitleBrush;
-        var metaBrush = lightCover ? FrostedLightMetaBrush : FrostedDarkMetaBrush;
+        var titleBrush = isLightTheme ? FrostedLightTitleBrush : FrostedDarkTitleBrush;
+        var metaBrush = isLightTheme ? FrostedLightMetaBrush : FrostedDarkMetaBrush;
         TitleText.Foreground = titleBrush;
         MetaLeftText.Foreground = metaBrush;
         MetaRightText.Foreground = metaBrush;
+
+        bool revealHidden = CardLayoutSpec.RevealsInfoOnlyOnHover(_currentInfoLayout) && !(_hovered || _focused);
+        if (useSolid || revealHidden)
+        {
+            ClearGlyphShadows();
+            return;
+        }
+
+        Color shadowColor = isLightTheme ? GlyphShadowWhiteColor : GlyphShadowBlackColor;
+        float shadowOpacity = CardLayoutSpec.ResolveOverlayGlyphShadowOpacity(_coverBottomLuma, isLightTheme);
+        ApplyGlyphShadowSlot(ref _titleShadow, TitleShadowHost, TitleText, shadowColor, shadowOpacity, 0f, dualLayer: false);
+        ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, shadowColor, shadowOpacity, 0f, dualLayer: false);
+        ApplyGlyphShadowSlot(ref _metaRightShadow, MetaRightShadowHost, MetaRightText, shadowColor, shadowOpacity, 0f, dualLayer: false);
     }
 
-    private void ApplyCleanOverlayBrushes()
+    private void ApplyCleanOverlayBrushes(AppearanceSettings prefs)
     {
+        // Zero feathered scrim box, zero black text: unified white ink + TaskbarTextOutline-aligned tight glyph shadow.
+        MetaHost.Background = TransparentBrush;
         MetaHost.BorderBrush = TransparentBrush;
         MetaHost.BorderThickness = ZeroThickness;
+        TitleText.Foreground = CleanTitleBrush;
+        MetaLeftText.Foreground = CleanMetaBrush;
+        MetaRightText.Foreground = CleanMetaBrush;
 
-        switch (CardLayoutSpec.ResolveCleanOverlayTier(_coverBottomLuma))
-        {
-            case CardLayoutSpec.CleanOverlayTier.DarkCalm:
-                MetaHost.Background = TransparentBrush;
-                TitleText.Foreground = CleanDarkTitleBrush;
-                MetaLeftText.Foreground = CleanDarkMetaBrush;
-                MetaRightText.Foreground = CleanDarkMetaBrush;
-                break;
-            case CardLayoutSpec.CleanOverlayTier.LightCalm:
-                MetaHost.Background = TransparentBrush;
-                TitleText.Foreground = CleanLightTitleBrush;
-                MetaLeftText.Foreground = CleanLightMetaBrush;
-                MetaRightText.Foreground = CleanLightMetaBrush;
-                break;
-            default:
-                MetaHost.Background = GetCleanOverlayScrimBrush();
-                TitleText.Foreground = CleanScrimTitleBrush;
-                MetaLeftText.Foreground = CleanScrimMetaBrush;
-                MetaRightText.Foreground = CleanScrimMetaBrush;
-                break;
-        }
+        float tight = CardLayoutSpec.ResolveGlyphShadowOpacity(_coverBottomLuma);
+        bool dualLayer = !prefs.LowMemory;
+        float drop = dualLayer ? CardLayoutSpec.ResolveGlyphShadowDropOpacity(tight) : 0f;
+        ApplyGlyphShadowSlot(ref _titleShadow, TitleShadowHost, TitleText, GlyphShadowBlackColor, tight, drop, dualLayer);
+        ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, GlyphShadowBlackColor, tight, drop, dualLayer);
+        _metaRightShadow?.Dispose();
+        _metaRightShadow = null;
     }
 
     internal void SetGalleryHasFolders(bool hasFolders)
@@ -389,6 +607,11 @@ public sealed partial class WallpaperItem
         SetVisualOpacity(MetaHost, target, active, animate);
         if (CardLayoutSpec.UsesFrostedBand(_currentInfoLayout) && BandImage.Visibility == Visibility.Visible)
             SetVisualOpacity(BandImage, target, active, animate);
+        if (revealOnHover)
+        {
+            if (active) ApplyOverlaySurfaceBrushes(ThemeService.Active.Current);
+            else ClearGlyphShadows();
+        }
     }
 
     private static void SetVisualOpacity(UIElement element, float target, bool active, bool animate)
@@ -489,7 +712,7 @@ public sealed partial class WallpaperItem
             MetaStack.VerticalAlignment = VerticalAlignment.Bottom;
 
             UpdateCoverBandAndLuma(prefs, Cover?.PreviewPath, entry);
-            ApplyCleanOverlayBrushes();
+            ApplyCleanOverlayBrushes(prefs);
         }
         else if (isOverlay)
         {
@@ -523,6 +746,7 @@ public sealed partial class WallpaperItem
         else
         {
             ClearFrostedBand();
+            ClearGlyphShadows();
             bool useFolderFooter = isFolder || _galleryHasFolders;
             double footerHeight = CardLayoutSpec.MetadataBarHeight(
                 prefs.CardInfoLayout, maxLines, prefs.CardDensity, hasFolders: useFolderFooter);
@@ -563,6 +787,8 @@ public sealed partial class WallpaperItem
 
         UpdateMetadataRow(Cover);
         SyncHoverAndFocusVisuals();
+        if (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
+            ApplyOverlaySurfaceBrushes(prefs);
         if (CardLayoutSpec.UsesFrostedBand(_currentInfoLayout)) UpdateBandClip();
     }
 
