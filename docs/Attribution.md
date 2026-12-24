@@ -37,6 +37,7 @@ This document lists all open-source runtimes, bundled offline vision models, opt
 | **RustyFiles `rf-glass`** (`wall_glass.dll`) | [gelenmedya/rustyfiles (`crates/rf-glass`, v1.2.1, pinned `b8cf0b58`)](https://github.com/gelenmedya/rustyfiles/tree/b8cf0b581fc3df214bc77757a590cfe22c87eea3/crates/rf-glass) · Copyright © 2026 Özer Güzel | 可选的 Windows 实时桌面折射原生模块（默认关闭）。完整许可正文与 18 个传递 Rust crate 依赖见 [`native/WallGlass/NOTICES.txt`](../native/WallGlass/NOTICES.txt) 与随包分发的 `WallGlass-NOTICES.txt` | MIT License |
 | **amazing-glass** | `tomacco/amazing-glass` (Ivan Tomac, 2026) | `rf-glass` 所致谢的上游光学折射模型与预设参考 / Upstream optical refraction model & presets acknowledged by `rf-glass` | MIT License |
 | **18 个传递 Rust Crates** | `crossbeam-channel` 0.5.17, `crossbeam-utils` 0.8.23, `log` 0.4.35, `proc-macro2` 1.0.107, `quote` 1.0.47, `syn` 2.0.119, `unicode-ident` 1.0.27, 以及 11 个 Microsoft `windows-rs` crate (`windows` 0.62.2 等) | `wall_glass.dll` 编译依赖，完整声明见 [`native/WallGlass/NOTICES.txt`](../native/WallGlass/NOTICES.txt) | MIT / Apache-2.0 / BSD-3-Clause / CC-BY-3.0 / Unicode |
+| **Oklab / OKLCH Color Space** | Björn Ottosson ([bottosson.github.io](https://bottosson.github.io/posts/oklab/)) | 亮壁纸柔和强调色与可读性色彩转换（`WallArchivist/Services/OklchColorMath.cs`） / Light-wallpaper accent & readability color math | Public Domain |
 | **RePKG** & **RePKG.Neo** | [notscuffed/repkg](https://github.com/notscuffed/repkg) / [masterLazy/RePKG.Neo](https://github.com/masterLazy/RePKG.Neo) | 格式规范参考。`WallArchivist/Services/PkgTexUnpacker.cs` 为独立洁净室纯 C# 实现，零外部可执行文件依赖，其 `.pkg`/`.mpkg`（`PKGV0001`–`PKGV0022`）及 `.tex`（`TEXV`/`TEXI`/`TEXB` v1–v4、DXT1/3/5、RGBA8888/RG88/R8、LZ4 与内嵌容器）结构定义参考上述公开文档 | MIT License |
 | **QR Code Standard (ISO/IEC 18004)** | ISO/IEC 18004 | `WallArchivist/Services/QrCodeEncoder.cs` 为零外部依赖的洁净室纯 C# 二维码编码实现 / Clean-room pure C# QR encoder with zero external QR library | Public Standard |
 | **FFmpeg (`ffmpeg` / `ffprobe`)** | [ffmpeg.org](https://ffmpeg.org/) | **不随包分发**。仅在用户本机 `PATH` 中存在时由高清导出器可选调用以加速视频壁纸定位与抽帧，缺失时自动回退至 Windows 内置 `MediaComposition` / Not bundled; optionally invoked on user `PATH` for fast-seek video export with inbox `MediaComposition` fallback | LGPL / GPL |
@@ -56,8 +57,7 @@ This document lists all open-source runtimes, bundled offline vision models, opt
 
 ## 5. 内置视觉素材、主题资源与社区贡献 (Bundled Visual Assets & Community Credits)
 
-- **主题图集**（`WallArchivist/Assets/Themes/`）：
-  - **冬日雪岭、圣诞灯火、樱色暮春、哥特蔷薇**（`Seasons.png`）：由 AI 辅助生成。
+- **主题图集**（`WallArchivist/Assets/Themes/`，共 16 张 PNG）：
   - **东京晨雾**（`Tokyo.png`）、**荒原湖畔**（`Moor.png`）、**蓝晶光轨**（`Prism.png`）、**鎏金画廊**（`Orbit.png`）及 12 张配套肌理纹理（`Beacon.png`、`Dust.png`、`Fabric.png`、`Facet.png`、`Flare.png`、`Gold.png`、`Grate.png`、`Horizon.png`、`Lamp.png`、`Lights.png`、`Rail.png`、`Towers.png`）：使用项目提供方提供的壁纸画面局部与纹理。
   - **黑白留白**：使用纯色主题，不含背景图像。
 - **内置应用图标与导览角色头像**（`WallArchivist/Assets/Icons/`）：
