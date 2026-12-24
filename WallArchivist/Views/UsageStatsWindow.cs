@@ -448,6 +448,13 @@ internal sealed partial class UsageStatsWindow : Window
             _dangerBrush.Color = Color.FromArgb(255, 185, 28, 28);
             _dangerSoftBrush.Color = Color.FromArgb(28, 239, 68, 68);
             _trackBrush.Color = Color.FromArgb(26, 15, 23, 42);
+            _goldBrush.Color = Color.FromArgb(255, 180, 83, 9);
+            _goldSoftBrush.Color = Color.FromArgb(34, 180, 83, 9);
+            _goldBorderBrush.Color = Color.FromArgb(120, 180, 83, 9);
+            _silverBrush.Color = Color.FromArgb(255, 71, 85, 105);
+            _silverSoftBrush.Color = Color.FromArgb(30, 71, 85, 105);
+            _bronzeBrush.Color = Color.FromArgb(255, 154, 52, 18);
+            _bronzeSoftBrush.Color = Color.FromArgb(32, 154, 52, 18);
         }
         else
         {
@@ -461,6 +468,13 @@ internal sealed partial class UsageStatsWindow : Window
             _dangerBrush.Color = Color.FromArgb(255, 248, 113, 113);
             _dangerSoftBrush.Color = Color.FromArgb(38, 248, 113, 113);
             _trackBrush.Color = Color.FromArgb(42, 255, 255, 255);
+            _goldBrush.Color = Color.FromArgb(255, 250, 204, 21);
+            _goldSoftBrush.Color = Color.FromArgb(46, 250, 204, 21);
+            _goldBorderBrush.Color = Color.FromArgb(120, 250, 204, 21);
+            _silverBrush.Color = Color.FromArgb(255, 203, 213, 225);
+            _silverSoftBrush.Color = Color.FromArgb(46, 203, 213, 225);
+            _bronzeBrush.Color = Color.FromArgb(255, 217, 119, 6);
+            _bronzeSoftBrush.Color = Color.FromArgb(46, 217, 119, 6);
         }
 
         _headerIcon.Foreground = _accentBrush;

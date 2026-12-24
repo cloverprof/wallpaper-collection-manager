@@ -1283,8 +1283,23 @@ public sealed partial class MainPage
             || prevStyle.Density != nextCardStyle.Density
             || prevStyle.TitleLines != nextCardStyle.TitleLines;
         bool cardStyleChanged = _lastCardStyle != nextCardStyle;
-        if (resized || cardGeometryChanged) RecalculateGalleryColumns(WallpaperList.ActualWidth, refreshOnDecodeChange: false);
+        bool restoreGalleryAnchor = false;
+        if (resized || cardGeometryChanged)
+        {
+            var gridPanel = WallpaperList.ItemsPanelRoot as ItemsWrapGrid;
+            double prevW = gridPanel?.ItemWidth ?? double.NaN;
+            double prevH = gridPanel?.ItemHeight ?? double.NaN;
+            bool canAnchor = cardGeometryChanged && _lastCardStyle is not null && gridPanel is not null && WallpaperList.Items.Count > 0;
+            if (canAnchor) RememberGalleryPosition(null, EventArgs.Empty);
+            RecalculateGalleryColumns(WallpaperList.ActualWidth, refreshOnDecodeChange: false);
+            bool itemSizeChanged = gridPanel is not null && (gridPanel.ItemWidth != prevW || gridPanel.ItemHeight != prevH);
+            if (canAnchor && itemSizeChanged && _modeChangeAnchor is not null)
+                restoreGalleryAnchor = true;
+            else if (canAnchor && !itemSizeChanged)
+                _modeChangeAnchor = null;
+        }
         if (resized || _lastScene != prefs.Scene || _lastThemeMode != themes.Mode || cardStyleChanged) RefreshRealizedCards();
+        if (restoreGalleryAnchor) WallpaperList.LayoutUpdated += RestoreGalleryPosition;
         InvalidateFilterStrip();
         RefreshPinnedSavedViews(force: true);
         if (resized)
