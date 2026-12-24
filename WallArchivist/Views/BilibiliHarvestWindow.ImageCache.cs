@@ -1,0 +1,307 @@
+using Microsoft.UI.Xaml.Media.Imaging;
+using WallArchivist.Services;
+using Windows.Graphics.Imaging;
+using System.Runtime.InteropServices.WindowsRuntime;
+
+namespace WallArchivist.Views;
+
+public sealed partial class BilibiliHarvestWindow
+{
+    private sealed class DecodedBitmapEntry(string key, WriteableBitmap bitmap, long byteSize, string logicalIdentity, int maxDim)
+    {
+        public string Key { get; } = key;
+        public WriteableBitmap Bitmap { get; } = bitmap;
+        public long ByteSize { get; } = byteSize;
+        public string LogicalIdentity { get; } = logicalIdentity;
+        public int MaxDim { get; } = maxDim;
+    }
+
+    /// <summary>
+    /// Bounded LRU cache of already-decoded WriteableBitmaps so switching videos or scrolling
+    /// commits cached frames synchronously with ZERO placeholder flash (Astra Section 03.7).
+    /// Eviction drops only cache references — never clears images currently displayed on screen.
+    /// </summary>
+    private sealed class DecodedImageLruCache
+    {
+        private readonly Dictionary<string, LinkedListNode<DecodedBitmapEntry>> _map = new(StringComparer.Ordinal);
+        private readonly LinkedList<DecodedBitmapEntry> _lru = new();
+        private long _totalBytes;
+        private long _maxBytes = 96L * 1024 * 1024;
+        private int _maxEntries = 96;
+
+        public long MaxBytes => _maxBytes;
+        public int MaxEntries => _maxEntries;
+        public int Count => _map.Count;
+        public long TotalBytes => _totalBytes;
+
+        public void SetBudget(bool lowMemory)
+        {
+            _maxBytes = lowMemory ? 24L * 1024 * 1024 : 96L * 1024 * 1024;
+            _maxEntries = lowMemory ? 24 : 96;
+            EvictIfNeeded();
+        }
+
+        public bool TryGetExact(string cacheKey, out WriteableBitmap? bitmap)
+        {
+            if (_map.TryGetValue(cacheKey, out var node))
+            {
+                Promote(node);
+                bitmap = node.Value.Bitmap;
+                return true;
+            }
+            bitmap = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Returns the highest-resolution cached bitmap for the same logical artwork so
+        /// upgrading resolution never drops back to a skeleton or placeholder.
+        /// </summary>
+        public bool TryGetAnyForLogical(string logicalIdentity, out WriteableBitmap? bitmap, out int maxDim)
+        {
+            DecodedBitmapEntry? best = null;
+            for (var node = _lru.First; node is not null; node = node.Next)
+            {
+                if (!string.Equals(node.Value.LogicalIdentity, logicalIdentity, StringComparison.Ordinal))
+                    continue;
+                if (best is null || node.Value.MaxDim > best.MaxDim)
+                    best = node.Value;
+            }
+            if (best is not null)
+            {
+                bitmap = best.Bitmap;
+                maxDim = best.MaxDim;
+                return true;
+            }
+            bitmap = null;
+            maxDim = 0;
+            return false;
+        }
+
+        public void Put(string cacheKey, string logicalIdentity, WriteableBitmap bitmap, int width, int height)
+        {
+            long bytes = Math.Max(1L, (long)width * height * 4L);
+            int maxDim = Math.Max(width, height);
+            if (_map.TryGetValue(cacheKey, out var existing))
+            {
+                _totalBytes -= existing.Value.ByteSize;
+                existing.Value = new DecodedBitmapEntry(cacheKey, bitmap, bytes, logicalIdentity, maxDim);
+                _totalBytes += bytes;
+                Promote(existing);
+            }
+            else
+            {
+                var entry = new DecodedBitmapEntry(cacheKey, bitmap, bytes, logicalIdentity, maxDim);
+                var node = new LinkedListNode<DecodedBitmapEntry>(entry);
+                _lru.AddFirst(node);
+                _map[cacheKey] = node;
+                _totalBytes += bytes;
+            }
+            EvictIfNeeded();
+        }
+
+        public void Clear()
+        {
+            _map.Clear();
+            _lru.Clear();
+            _totalBytes = 0;
+        }
+
+        private void Promote(LinkedListNode<DecodedBitmapEntry> node)
+        {
+            if (!ReferenceEquals(_lru.First, node))
+            {
+                _lru.Remove(node);
+                _lru.AddFirst(node);
+            }
+        }
+
+        private void EvictIfNeeded()
+        {
+            while ((_map.Count > _maxEntries || _totalBytes > _maxBytes) && _lru.Last is { } tail)
+            {
+                _lru.RemoveLast();
+                _map.Remove(tail.Value.Key);
+                _totalBytes -= tail.Value.ByteSize;
+            }
+        }
+    }
+
+    private readonly DecodedImageLruCache _decodedCache = new();
+    private readonly Dictionary<string, Task<(byte[] Pixels, int Width, int Height)?>> _singleFlightDecodes = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _decodeGate = new(2, 2);
+    private readonly SemaphoreSlim _downloadGate = new(4, 4);
+    private int _maxConcurrentDecodes = 2;
+    private int _activeDecodes;
+    private bool _lowMemoryImageMode;
+
+    private void InitializeImagePipeline()
+    {
+        ApplyImageCacheBudget(ThemeService.Active.Current.LowMemory);
+    }
+
+    private void ApplyImageCacheBudget(bool lowMemory)
+    {
+        _lowMemoryImageMode = lowMemory;
+        _maxConcurrentDecodes = lowMemory ? 1 : 2;
+        _decodedCache.SetBudget(lowMemory);
+    }
+
+    private void DisposeImagePipeline()
+    {
+        _decodedCache.Clear();
+        _singleFlightDecodes.Clear();
+        DisposeImageTimers();
+    }
+
+    private static string BuildLogicalImageKey(bool isBiliCover, string identityOrUrl, ulong updatedUnix) =>
+        isBiliCover ? $"bili:{identityOrUrl}" : $"ws:{identityOrUrl}:{updatedUnix}";
+
+    private static string BuildDecodedCacheKey(string logicalKey, DecodeTarget target) =>
+        $"{logicalKey}@{(int)target.Purpose}:{target.PixelWidth}x{target.PixelHeight}";
+
+    private async Task<(byte[] Pixels, int Width, int Height)?> DecodeSingleFlightAsync(
+        string cacheKey,
+        byte[] imageBytes,
+        DecodeTarget target,
+        CancellationToken ct)
+    {
+        Task<(byte[] Pixels, int Width, int Height)?> inflight;
+        bool created = false;
+        lock (_singleFlightDecodes)
+        {
+            if (!_singleFlightDecodes.TryGetValue(cacheKey, out inflight!))
+            {
+                inflight = RunDecodedWorkerAsync(imageBytes, target);
+                _singleFlightDecodes[cacheKey] = inflight;
+                created = true;
+            }
+        }
+
+        try
+        {
+            return await inflight.WaitAsync(ct);
+        }
+        finally
+        {
+            if (created)
+            {
+                lock (_singleFlightDecodes)
+                    _singleFlightDecodes.Remove(cacheKey);
+            }
+        }
+    }
+
+    private async Task<(byte[] Pixels, int Width, int Height)?> RunDecodedWorkerAsync(
+        byte[] imageBytes,
+        DecodeTarget target)
+    {
+        while (Interlocked.Increment(ref _activeDecodes) > _maxConcurrentDecodes)
+        {
+            Interlocked.Decrement(ref _activeDecodes);
+            await Task.Delay(12).ConfigureAwait(false);
+            if (_isClosed) return null;
+        }
+        await _decodeGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => DecodeSingleFrameAsync(imageBytes, target, CancellationToken.None)).ConfigureAwait(false);
+        }
+        finally
+        {
+            _decodeGate.Release();
+            Interlocked.Decrement(ref _activeDecodes);
+        }
+    }
+
+    private WriteableBitmap CreateBitmapOnUiThread(string cacheKey, string logicalKey, byte[] pixels, int width, int height)
+    {
+        var bmp = new WriteableBitmap(width, height);
+        using (var stream = bmp.PixelBuffer.AsStream())
+            stream.Write(pixels, 0, pixels.Length);
+        bmp.Invalidate();
+        _decodedCache.Put(cacheKey, logicalKey, bmp, width, height);
+        return bmp;
+    }
+
+    private static async Task<(byte[] BgraPixels, int Width, int Height)?> DecodeSingleFrameAsync(
+        byte[] imageBytes,
+        DecodeTarget target,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var ras = await ThemeArtwork.ToNativeMemoryStreamAsync(imageBytes).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        var decoder = await BitmapDecoder.CreateAsync(ras);
+        if (decoder.FrameCount == 0)
+            return null;
+
+        var chosen = await decoder.GetFrameAsync(0);
+        if (IsGifBytes(imageBytes) && decoder.FrameCount > 1 && await IsGifFrameNearlyBlankAsync(chosen))
+        {
+            uint count = decoder.FrameCount;
+            uint[] sampleFrames = [1, count / 8, count / 4, count / 2, count - 1];
+            foreach (uint index in sampleFrames.Distinct().Where(idx => idx > 0))
+            {
+                var candidate = await decoder.GetFrameAsync(index);
+                if (candidate.PixelWidth != chosen.PixelWidth || candidate.PixelHeight != chosen.PixelHeight
+                    || await IsGifFrameNearlyBlankAsync(candidate))
+                    continue;
+                chosen = candidate;
+                break;
+            }
+        }
+
+        if (chosen.PixelWidth == 0 || chosen.PixelHeight == 0)
+            return null;
+
+        var (scaledW, scaledH) = BilibiliComparisonLayout.ComputeScaledSize(
+            chosen.PixelWidth, chosen.PixelHeight, target);
+        if (scaledW == 0 || scaledH == 0)
+            return null;
+
+        var pixelData = await chosen.GetPixelDataAsync(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Premultiplied,
+            new BitmapTransform
+            {
+                ScaledWidth = scaledW,
+                ScaledHeight = scaledH,
+                InterpolationMode = BitmapInterpolationMode.Linear
+            },
+            ExifOrientationMode.RespectExifOrientation,
+            ColorManagementMode.DoNotColorManage);
+
+        byte[] bgra = pixelData.DetachPixelData();
+        return bgra.Length == scaledW * scaledH * 4
+            ? (bgra, (int)scaledW, (int)scaledH)
+            : null;
+    }
+
+    private static async Task<bool> IsGifFrameNearlyBlankAsync(BitmapFrame frame)
+    {
+        if (frame.PixelWidth == 0 || frame.PixelHeight == 0) return true;
+        var pixels = await frame.GetPixelDataAsync(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Straight,
+            new BitmapTransform
+            {
+                ScaledWidth = Math.Min(16u, frame.PixelWidth),
+                ScaledHeight = Math.Min(16u, frame.PixelHeight)
+            },
+            ExifOrientationMode.IgnoreExifOrientation,
+            ColorManagementMode.DoNotColorManage);
+        byte[] data = pixels.DetachPixelData();
+        int required = Math.Max(1, data.Length / (4 * 20));
+        int visible = 0;
+        for (int i = 0; i < data.Length; i += 4)
+        {
+            if (data[i + 3] > 32 && (data[i] > 24 || data[i + 1] > 24 || data[i + 2] > 24) && ++visible >= required)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool IsGifBytes(byte[] data) =>
+        data.Length >= 6 && data[0] == (byte)'G' && data[1] == (byte)'I' && data[2] == (byte)'F';
+}

@@ -221,14 +221,14 @@ internal static class SimilarWallpaperChecks
             && cfgWin.Contains("_hoverTimer.Tick -= HoverTimer_Tick;", StringComparison.Ordinal),
             "WallpaperConfigWindow unsubscribes timers, ThemeChanged, and AppWindow events on both direct close and Shutdown");
 
-        string biliWin = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml.cs"));
-        string biliCards = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Cards.cs"));
+        string biliTheme = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Theme.cs"));
+        string biliNav = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Navigation.cs"));
         string namingPreview = File.ReadAllText(Path.Combine(viewsDir, "WallpaperNamingDialog.Preview.cs"));
         string toastWin = File.ReadAllText(Path.Combine(viewsDir, "ToastNotificationWindow.xaml.cs"));
         string hdExportXaml = File.ReadAllText(Path.Combine(viewsDir, "WallpaperHdExportWindow.xaml"));
         string setsXaml = File.ReadAllText(Path.Combine(viewsDir, "WallpaperSetsView.xaml"));
-        check(biliWin.Contains("WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);", StringComparison.Ordinal)
-            && !biliCards.Contains("tc.CountText.Opacity = active ? 1.0 : 0.78;", StringComparison.Ordinal)
+        check(biliTheme.Contains("WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);", StringComparison.Ordinal)
+            && !biliNav.Contains("Opacity = active ? 1.0 : 0.78;", StringComparison.Ordinal)
             && namingPreview.Contains("WindowMaterialHelper.ToWinUiColor(palette.TextSecondary)", StringComparison.Ordinal)
             && toastWin.Contains("theme.IsHighContrast ? palette.TextPrimary : palette.TextSecondary", StringComparison.Ordinal)
             && !hdExportXaml.Contains("TextTrimming=\"CharacterEllipsis\" Opacity=\"0.82\"", StringComparison.Ordinal)

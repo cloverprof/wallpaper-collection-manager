@@ -1,0 +1,548 @@
+using System.Globalization;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Media;
+using WallArchivist.Services;
+using Windows.System;
+
+namespace WallArchivist.Views;
+
+public sealed partial class BilibiliHarvestWindow
+{
+    private ImageSlot _wsSourceCover = null!;
+    private Border _wsSourceCoverFrame = null!;
+    private TextBlock _wsSourceTitle = null!;
+    private TextBlock _wsSourceCreator = null!;
+    private HyperlinkButton _wsOpenVideoBtn = null!;
+    private StackPanel _wsCloudRow = null!;
+    private TextBlock _wsStatusNote = null!;
+    private CheckBox _wsCleanupCheck = null!;
+    private Button _wsSkipButton = null!;
+    private Button _wsMoreButton = null!;
+    private Grid _wsSearchHost = null!;
+    private TextBox _wsSearchBox = null!;
+    private Button _wsSearchBtn = null!;
+
+    private void InitializeWorkspace()
+    {
+        SourceInfoGrid.Children.Clear();
+        SourceInfoGrid.ColumnDefinitions.Clear();
+        SourceInfoGrid.RowDefinitions.Clear();
+        SourceInfoGrid.ColumnSpacing = 16;
+        SourceInfoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        SourceInfoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        _wsSourceCover = CreateImageSlot(cornerRadius: 8);
+        _wsSourceCoverFrame = _wsSourceCover.Frame;
+        _wsSourceCoverFrame.Width = 200;
+        _wsSourceCoverFrame.Height = 112;
+        _wsSourceCoverFrame.VerticalAlignment = VerticalAlignment.Center;
+        _wsSourceCover.Image.Stretch = Stretch.Uniform;
+        _wsSourceCoverFrame.Tapped += (_, e) =>
+        {
+            e.Handled = true;
+            if (CurrentItem is { } cur) OpenInspectorForCurrent(cur);
+        };
+        ToolTipService.SetToolTip(_wsSourceCoverFrame, UiText.Get("按空格放大对比"));
+        Grid.SetColumn(_wsSourceCoverFrame, 0);
+        SourceInfoGrid.Children.Add(_wsSourceCoverFrame);
+
+        var right = new Grid { RowSpacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var titleRow = new Grid { ColumnSpacing = 10 };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _wsSourceTitle = new TextBlock
+        {
+            FontSize = 18,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _textPrimaryBrush,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        _wsOpenVideoBtn = new HyperlinkButton
+        {
+            Content = UiText.Get("打开视频") + " ↗",
+            FontSize = 12.5,
+            Padding = new Thickness(4, 2, 4, 2),
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        Grid.SetColumn(_wsOpenVideoBtn, 1);
+        titleRow.Children.Add(_wsSourceTitle);
+        titleRow.Children.Add(_wsOpenVideoBtn);
+        Grid.SetRow(titleRow, 0);
+        right.Children.Add(titleRow);
+
+        _wsSourceCreator = new TextBlock
+        {
+            FontSize = 13.5,
+            Foreground = _textSecondaryBrush,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        Grid.SetRow(_wsSourceCreator, 1);
+        right.Children.Add(_wsSourceCreator);
+
+        _wsCloudRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
+        Grid.SetRow(_wsCloudRow, 2);
+        right.Children.Add(_wsCloudRow);
+
+        _wsStatusNote = new TextBlock
+        {
+            FontSize = 12.5,
+            Foreground = _textSecondaryBrush,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Visibility = Visibility.Collapsed
+        };
+        Grid.SetRow(_wsStatusNote, 3);
+        right.Children.Add(_wsStatusNote);
+
+        var actionRow = new Grid { ColumnSpacing = 10, Margin = new Thickness(0, 4, 0, 0) };
+        actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        _wsCleanupCheck = new CheckBox
+        {
+            MinWidth = 0,
+            FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _wsCleanupCheck.Click += (_, _) => OnWorkspaceCleanupToggled();
+
+        _wsSkipButton = new Button
+        {
+            Content = UiText.Get("跳过并保留视频"),
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12.5,
+            Background = _transparentBrush,
+            BorderThickness = new Thickness(0)
+        };
+        _wsSkipButton.Click += (_, _) => OnWorkspaceSkipClicked();
+
+        var moreMenu = UiFlyouts.CreateMenu();
+        moreMenu.Opening += (_, _) =>
+        {
+            if (CurrentItem is { } cur) PopulateWorkspaceMoreMenu(cur, moreMenu);
+        };
+        moreMenu.Closed += (_, _) => moreMenu.Items.Clear();
+        _wsMoreButton = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE712", FontSize = 14 },
+            Width = 30,
+            Height = 30,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Background = _transparentBrush,
+            BorderThickness = new Thickness(0),
+            Flyout = moreMenu
+        };
+        ToolTipService.SetToolTip(_wsMoreButton, UiText.Get("更多操作"));
+        AutomationProperties.SetName(_wsMoreButton, UiText.Get("更多操作"));
+
+        Grid.SetColumn(_wsSkipButton, 1);
+        Grid.SetColumn(_wsMoreButton, 2);
+        actionRow.Children.Add(_wsCleanupCheck);
+        actionRow.Children.Add(_wsSkipButton);
+        actionRow.Children.Add(_wsMoreButton);
+        Grid.SetRow(actionRow, 4);
+        right.Children.Add(actionRow);
+
+        Grid.SetColumn(right, 1);
+        SourceInfoGrid.Children.Add(right);
+
+        // Shared inline manual search row shown for No Match / empty candidates / manual re-search.
+        _wsSearchHost = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 0, 0, 10) };
+        _wsSearchHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _wsSearchHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _wsSearchBox = new TextBox
+        {
+            Height = 34,
+            FontSize = 13,
+            CornerRadius = new CornerRadius(6),
+            PlaceholderText = UiText.Get("输入壁纸名称或工坊ID"),
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        _wsSearchBtn = new Button
+        {
+            Content = UiText.Get("查找更多"),
+            Height = 34,
+            Padding = new Thickness(14, 0, 14, 0),
+            CornerRadius = new CornerRadius(6),
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+        };
+        _wsSearchBtn.Click += (_, _) => _ = RunWorkspaceManualSearchAsync();
+        _wsSearchBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Enter)
+            {
+                e.Handled = true;
+                _ = RunWorkspaceManualSearchAsync();
+            }
+        };
+        Grid.SetColumn(_wsSearchBtn, 1);
+        _wsSearchHost.Children.Add(_wsSearchBox);
+        _wsSearchHost.Children.Add(_wsSearchBtn);
+    }
+
+    private void UpdateSourceHeaderMetrics(BilibiliV3WindowMetrics metrics)
+    {
+        if (_wsSourceCoverFrame is null) return;
+        double coverW = Math.Clamp(Math.Round(metrics.WorkspaceWidth * 0.19), 176, 232);
+        double coverH = Math.Round(coverW * 9.0 / 16.0);
+        _wsSourceCoverFrame.Width = coverW;
+        _wsSourceCoverFrame.Height = coverH;
+        SourceInfoGrid.MinHeight = Math.Max(coverH, metrics.SourceInfoHeight - 16);
+    }
+
+    private void BindWorkspaceForItem(BilibiliHarvestItem item)
+    {
+        SourceInfoGrid.Visibility = Visibility.Visible;
+        WorkspaceToolbarHost.Visibility = Visibility.Visible;
+        var snap = _coordinator.GetWorkspaceSnapshot(item.Key);
+        if (snap is null)
+        {
+            RenderEmptyWorkspace();
+            return;
+        }
+
+        _wsSourceTitle.Foreground = _textPrimaryBrush;
+        _wsSourceCreator.Foreground = _textSecondaryBrush;
+        _wsStatusNote.Foreground = _textSecondaryBrush;
+        _wsSourceTitle.Text = string.IsNullOrWhiteSpace(snap.Video.Title) ? snap.ItemKey : snap.Video.Title;
+        string creator = string.IsNullOrWhiteSpace(snap.Video.OwnerName) ? snap.Video.SourceName : $"{snap.Video.OwnerName} · {snap.Video.SourceName}";
+        _wsSourceCreator.Text = creator;
+        BindExternalOpenButton(_wsOpenVideoBtn, snap.Video.VideoUrl);
+
+        if (snap.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
+        {
+            _wsSourceCover.ClearAll();
+            _wsSourceCoverFrame.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            _wsSourceCoverFrame.Visibility = Visibility.Visible;
+            double scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
+            var target = BilibiliComparisonLayout.ResolveBiliListDecodeTarget(_wsSourceCoverFrame.Width > 0 ? _wsSourceCoverFrame.Width : 200, scale);
+            _coordinator.TryGetDisplayCoverBytes(snap.Video.CoverUrl, target.PixelWidth, out var bytes);
+            BindImageSlot(_wsSourceCover, true, snap.Video.CoverUrl ?? snap.ItemKey, 0, snap.Video.CoverUrl, bytes, target);
+        }
+
+        // Cloud links row (domain only — never dump giant raw URLs across the workspace!)
+        RenderWorkspaceCloudLinks(snap);
+
+        // Status note (manual pick filtered out / cloud explanation / error)
+        if (snap.IsManualPickFilteredOut)
+        {
+            _wsStatusNote.Visibility = Visibility.Visible;
+            _wsStatusNote.Text = UiText.Get("之前选的版本已被筛掉");
+            _wsStatusNote.Foreground = _dotPendingBrush;
+        }
+        else if (snap.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly)
+        {
+            _wsStatusNote.Visibility = Visibility.Visible;
+            _wsStatusNote.Text = UiText.Get("视频里有网盘链接，暂时没找到对应的工坊作品。");
+            _wsStatusNote.Foreground = _textSecondaryBrush;
+        }
+        else if (snap.Bucket == BilibiliHarvestBucket.AlreadyOwned)
+        {
+            _wsStatusNote.Visibility = Visibility.Visible;
+            _wsStatusNote.Text = UiText.Get("已在库中");
+            _wsStatusNote.Foreground = _dotExactBrush;
+        }
+        else
+        {
+            _wsStatusNote.Visibility = Visibility.Collapsed;
+        }
+
+        UpdateWorkspaceCleanupControls(snap);
+        UpdateWorkspaceToolbarForItem(item, snap);
+        _wsSearchBox.Text = item.CleanedTitle.CleanedQuery;
+
+        if (snap.Bucket == BilibiliHarvestBucket.SuspectedCompilation || snap.CompilationEntries.Length > 0)
+            RenderCompilationWorkspace(item, snap);
+        else
+            RenderCandidateGrid(item, snap);
+    }
+
+    private void UpdateWorkspaceCleanupControls(WorkbenchWorkspaceSnapshot snap)
+    {
+        bool showClean = snap.CanCleanOnBilibili && snap.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper;
+        _wsCleanupCheck.Visibility = showClean ? Visibility.Visible : Visibility.Collapsed;
+        _wsCleanupCheck.IsChecked = snap.CleanedInSession || snap.ShouldCleanup;
+        _wsCleanupCheck.IsEnabled = !snap.CleanedInSession && !_isScanning && !_isExecuting;
+
+        bool isWatchLater = snap.Video.SourceKind == BilibiliSourceKind.WatchLater;
+        string targetName = isWatchLater ? UiText.Get("稍后再看") : UiText.Get("收藏夹");
+        _wsCleanupCheck.Content = snap.CleanupLabelMode switch
+        {
+            V3CleanupLabelMode.RemoveAfterSingleSubscription =>
+                isWatchLater ? UiText.Get("订阅成功后从稍后再看移出") : UiText.Format($"订阅成功后从{targetName}移出"),
+            V3CleanupLabelMode.SelectedKeepAfterSubscription =>
+                isWatchLater ? UiText.Get("订阅成功后从稍后再看移出") : UiText.Format($"订阅成功后从{targetName}移出"),
+            V3CleanupLabelMode.RemoveAfterAllCompilationSubscriptions =>
+                UiText.Get("所选壁纸全部订阅成功后移出"),
+            _ => isWatchLater ? UiText.Get("从稍后再看移出") : UiText.Get("移出收藏夹")
+        };
+
+        _wsSkipButton.Visibility = snap.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper ? Visibility.Collapsed : Visibility.Visible;
+        _wsSkipButton.IsEnabled = !_isScanning && !_isExecuting;
+        _wsSkipButton.Content = snap.IsSkipped ? UiText.Get("已跳过") : UiText.Get("跳过并保留视频");
+    }
+
+    private void RenderWorkspaceCloudLinks(WorkbenchWorkspaceSnapshot snap)
+    {
+        _wsCloudRow.Children.Clear();
+        if (snap.CloudLinks.Length == 0)
+        {
+            _wsCloudRow.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _wsCloudRow.Visibility = Visibility.Visible;
+        foreach (string rawUrl in snap.CloudLinks.Distinct(StringComparer.OrdinalIgnoreCase).Take(2))
+        {
+            string domain = TryBuildHttpUri(rawUrl, out var uri) && uri is not null ? uri.Host : TruncateUrl(rawUrl);
+            var openBtn = new HyperlinkButton
+            {
+                Content = domain + " ↗",
+                FontSize = 12.5,
+                Padding = new Thickness(2, 0, 2, 0),
+                NavigateUri = uri,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            ToolTipService.SetToolTip(openBtn, rawUrl);
+
+            var copyBtn = new Button
+            {
+                Content = UiText.Get("复制链接"),
+                Height = 24,
+                Padding = new Thickness(8, 0, 8, 0),
+                FontSize = 11.5,
+                CornerRadius = new CornerRadius(5),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            string urlCopy = rawUrl;
+            copyBtn.Click += (_, _) =>
+            {
+                CopyTextToClipboard(urlCopy);
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                _options.ShowToast(UiText.Get("已复制链接"), domain);
+            };
+            _wsCloudRow.Children.Add(openBtn);
+            _wsCloudRow.Children.Add(copyBtn);
+        }
+    }
+
+    private void RenderEmptyWorkspace()
+    {
+        SourceInfoGrid.Visibility = Visibility.Collapsed;
+        WorkspaceToolbarHost.Visibility = Visibility.Collapsed;
+        CandidateGridHost.Children.Clear();
+        CandidateGridHost.RowDefinitions.Clear();
+        CandidateGridHost.ColumnDefinitions.Clear();
+        var empty = new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(_railSearchQuery)
+                ? UiText.Get("当前分类暂无视频")
+                : UiText.Get("没有匹配搜索条件的视频"),
+            FontSize = 14,
+            Foreground = _textSecondaryBrush,
+            Margin = new Thickness(0, 48, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        CandidateGridHost.Children.Add(empty);
+    }
+
+    private void RenderHistoryWorkspace()
+    {
+        SourceInfoGrid.Visibility = Visibility.Collapsed;
+        WorkspaceToolbarHost.Visibility = Visibility.Collapsed;
+        CandidateGridHost.Children.Clear();
+        CandidateGridHost.RowDefinitions.Clear();
+        CandidateGridHost.ColumnDefinitions.Clear();
+
+        var entries = _coordinator.HistoryStore.LoadEntries();
+        _cachedHistoryCount = entries.Count;
+        var stack = new StackPanel { Spacing = 6, Padding = new Thickness(0, 4, 0, 12) };
+
+        var header = new Grid { Margin = new Thickness(4, 0, 4, 6) };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(new TextBlock
+        {
+            Text = UiText.Get("操作记录") + $"  ({entries.Count})",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _textPrimaryBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        if (entries.Count > 0)
+        {
+            var clearBtn = new Button
+            {
+                Content = UiText.Get("清空历史"),
+                Height = 30,
+                Padding = new Thickness(12, 0, 12, 0),
+                CornerRadius = new CornerRadius(6)
+            };
+            clearBtn.Click += (_, _) => _ = ConfirmAndClearHistoryAsync();
+            Grid.SetColumn(clearBtn, 1);
+            header.Children.Add(clearBtn);
+        }
+        stack.Children.Add(header);
+
+        if (entries.Count == 0)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("暂无移出历史"),
+                FontSize = 13.5,
+                Foreground = _textSecondaryBrush,
+                Margin = new Thickness(4, 24, 0, 0)
+            });
+            CandidateGridHost.Children.Add(stack);
+            return;
+        }
+
+        foreach (var entry in entries)
+        {
+            var row = new Grid { ColumnSpacing = 12 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(108) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var time = new TextBlock
+            {
+                Text = entry.TimestampUtc.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.CurrentCulture),
+                FontSize = 12,
+                Foreground = _textSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Typography.SetNumeralAlignment(time, FontNumeralAlignment.Tabular);
+
+            var title = new HyperlinkButton
+            {
+                Content = new TextBlock
+                {
+                    Text = string.IsNullOrWhiteSpace(entry.Title) ? entry.Bvid : entry.Title,
+                    FontSize = 13.5,
+                    Foreground = _textPrimaryBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                },
+                Padding = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left
+            };
+            BindExternalOpenButton(title, entry.VideoUrl);
+
+            var src = new TextBlock { Text = entry.SourceName, FontSize = 12.5, Foreground = _textSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            var ids = new TextBlock
+            {
+                Text = entry.SubscribedWorkshopIds.Length == 0 ? "—" : entry.SubscribedWorkshopIds.Length == 1
+                    ? entry.SubscribedWorkshopIds[0].ToString(CultureInfo.InvariantCulture)
+                    : $"×{entry.SubscribedWorkshopIds.Length}",
+                FontSize = 12,
+                Foreground = _textSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var open = new HyperlinkButton { Content = "↗", Padding = new Thickness(4, 0, 4, 0) };
+            BindExternalOpenButton(open, entry.VideoUrl);
+
+            Grid.SetColumn(title, 1);
+            Grid.SetColumn(src, 2);
+            Grid.SetColumn(ids, 3);
+            Grid.SetColumn(open, 4);
+            row.Children.Add(time);
+            row.Children.Add(title);
+            row.Children.Add(src);
+            row.Children.Add(ids);
+            row.Children.Add(open);
+
+            stack.Children.Add(new Border
+            {
+                Background = _cardBrush,
+                BorderBrush = _borderHairlineBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 8, 12, 8),
+                Child = row
+            });
+        }
+        CandidateGridHost.Children.Add(stack);
+    }
+
+    private void OnWorkspaceCleanupToggled()
+    {
+        if (_isScanning || _isExecuting || CurrentItem is not { } item) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        var res = _coordinator.SetCleanupChecked(item.Key, _wsCleanupCheck.IsChecked == true);
+        if (!res.Succeeded) return;
+        AfterItemMutated(item);
+    }
+
+    private void OnWorkspaceSkipClicked()
+    {
+        if (_isScanning || _isExecuting || CurrentItem is not { } item) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        var res = _coordinator.SkipVideo(item.Key);
+        if (!res.Succeeded) return;
+        AfterItemMutated(item);
+    }
+
+    private void AfterItemMutated(BilibiliHarvestItem item)
+    {
+        RefreshVisibleWheelStates();
+        if (ReferenceEquals(CurrentItem, item))
+            BindWorkspaceForItem(item);
+        UpdateExecutionBar();
+        if (_isSpaceDrawerOpen) RefreshSpaceDrawerItems();
+        PersistCheckpointNowIfIdle();
+    }
+
+    private static void BindExternalOpenButton(HyperlinkButton btn, string? url)
+    {
+        if (TryBuildHttpUri(url, out var uri))
+        {
+            btn.IsEnabled = true;
+            btn.NavigateUri = uri;
+            ToolTipService.SetToolTip(btn, url);
+        }
+        else
+        {
+            btn.IsEnabled = false;
+            btn.NavigateUri = null;
+            ToolTipService.SetToolTip(btn, null);
+        }
+    }
+
+    private static bool TryBuildHttpUri(string? url, out Uri? uri)
+    {
+        uri = null;
+        return !string.IsNullOrWhiteSpace(url)
+            && Uri.TryCreate(url, UriKind.Absolute, out uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+    }
+
+    private static async Task LaunchUrlSafeAsync(string? url)
+    {
+        if (!TryBuildHttpUri(url, out var uri) || uri is null) return;
+        try { await Launcher.LaunchUriAsync(uri); }
+        catch (Exception) { }
+    }
+
+    private static string TruncateUrl(string url) => url.Length <= 42 ? url : url[..39] + "…";
+}

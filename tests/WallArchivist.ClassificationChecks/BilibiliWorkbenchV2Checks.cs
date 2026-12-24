@@ -16,6 +16,7 @@ internal static class BilibiliWorkbenchV2Checks
         RunComparisonLayoutAndDecodeChecks(check);
         RunPreviewSchedulerAndVoteBudgetChecks(check);
         RunCheckpointV3AndSupplementChecks(check);
+        BilibiliV3UiChecks.Run(check);
     }
 
     private static void RunMetricHighlightsChecks(Action<bool, string> check)
@@ -231,26 +232,25 @@ internal static class BilibiliWorkbenchV2Checks
                 ? $"ComparisonLayout invariant holds across {sweepWidths.Length} widths (320..3840) x 0..10 candidates: totalWidth <= availableWidth"
                 : $"ComparisonLayout invariant VIOLATED: {firstViolation}");
 
-        // Static anti-regression guards against LayoutCycleException feedback loops
+        // Static anti-regression guards against LayoutCycleException feedback loops (V3 Master-Detail)
         var repoDir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (repoDir is not null && !File.Exists(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Comparison.cs")))
+        while (repoDir is not null && !File.Exists(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Wheel.cs")))
             repoDir = repoDir.Parent;
-        check(repoDir is not null, "Locate repo root for Bilibili layout cycle guards");
+        check(repoDir is not null, "Locate repo root for Bilibili V3 layout cycle guards");
         if (repoDir is not null)
         {
-            string compSrc = File.ReadAllText(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Comparison.cs"));
             string winSrc = File.ReadAllText(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.xaml.cs"));
-            string cardsSrc = File.ReadAllText(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Cards.cs"));
+            string wheelSrc = File.ReadAllText(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Wheel.cs"));
+            string gridSrc = File.ReadAllText(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.CandidateGrid.cs"));
             string inspSrc = File.ReadAllText(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Inspector.cs"));
-            check(!compSrc.Contains("body.SizeChanged +=", StringComparison.Ordinal)
-                && !compSrc.Contains("layout.SquareSide + 4", StringComparison.Ordinal)
-                && compSrc.Contains("new Grid { ColumnSpacing = 0 }", StringComparison.Ordinal)
-                && winSrc.Contains("ScheduleRowLayoutSync()", StringComparison.Ordinal)
-                && winSrc.Contains("Interlocked.Exchange(ref _rowLayoutSyncQueued, 1)", StringComparison.Ordinal)
-                && winSrc.Contains("CardsScrollViewer.SizeChanged -= OnCardsScrollViewerSizeChanged", StringComparison.Ordinal)
-                && cardsSrc.Contains("CardsScrollViewer.SizeChanged += OnCardsScrollViewerSizeChanged", StringComparison.Ordinal)
-                && inspSrc.Contains("Math.Abs(frame.Width - targetWidth) < 2.0", StringComparison.Ordinal),
-                "BilibiliHarvestWindow eliminates body.SizeChanged feedback loop, uses zero-phantom-gap columns, coalesces viewport resize via DispatcherQueue, and guards Inspector zoom.SizeChanged");
+            check(winSrc.Contains("ScheduleLayoutSync()", StringComparison.Ordinal)
+                && winSrc.Contains("Interlocked.Exchange(ref _layoutSyncQueued, 1)", StringComparison.Ordinal)
+                && winSrc.Contains("CandidateScrollViewer.SizeChanged -= OnCandidateViewportSizeChanged", StringComparison.Ordinal)
+                && winSrc.Contains("WheelRoot.SizeChanged -= OnWheelRootSizeChanged", StringComparison.Ordinal)
+                && wheelSrc.Contains("RenderTransform", StringComparison.Ordinal)
+                && gridSrc.Contains("ComputeV3GridPlan", StringComparison.Ordinal)
+                && !inspSrc.Contains("zoom.SizeChanged +=", StringComparison.Ordinal),
+                "BilibiliHarvestWindow V3 coalesces resize via DispatcherQueue, uses transform-only wheel animation, and removes legacy feedback loops");
         }
 
         // Explicit DecodeTarget fixes 9/16 square decode bug & decouples HD from >512px

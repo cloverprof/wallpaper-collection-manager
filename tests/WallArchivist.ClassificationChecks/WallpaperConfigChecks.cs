@@ -498,8 +498,8 @@ internal static class WallpaperConfigChecks
             "Astra P0-4/P1: Studio V2 removes stacked text opacity, fixes directional copy, and flags preview dimensions");
 
         // 7. Astra P1 Bilibili progressive disclosure
-        string biliCardsSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Cards.cs"));
-        check(biliCardsSrc.Contains("UpdateProgressiveChromeVisibility", StringComparison.Ordinal),
+        string biliWinSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml.cs"));
+        check(biliWinSrc.Contains("UpdateProgressiveChromeVisibility", StringComparison.Ordinal),
             "Astra P1: Bilibili harvest window applies progressive disclosure for pre-scan chrome");
 
         // 8. Astra P1 Usage Stats low-data guard

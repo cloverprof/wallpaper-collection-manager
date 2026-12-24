@@ -1,0 +1,594 @@
+using System.Globalization;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
+using WallArchivist.Services;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
+
+namespace WallArchivist.Views;
+
+public sealed partial class BilibiliHarvestWindow
+{
+    private readonly List<CheckBox> _folderCheckBoxes = [];
+    private CheckBox? _watchLaterCheck;
+    private BilibiliAccountInfo? _account;
+    private IReadOnlyList<BilibiliFavoriteFolder> _folders = [];
+    private string? _activeQrKey;
+    private int _qrRequestEpoch;
+    private DispatcherTimer? _qrPollTimer;
+    private CancellationTokenSource? _qrCts;
+    private CancellationTokenSource? _scanCts;
+    private int _scanEpoch;
+    private readonly BilibiliCompilationPriorityQueue _compilationQueue = new();
+    private CancellationTokenSource? _compilationQueueCts;
+    private bool _isCompilationQueueRunning;
+    private long _lastLiveRefreshTickMs;
+
+    private void InitializeFilterPresets()
+    {
+        _suppressFilterEvents = true;
+        try
+        {
+            MaxScanCombo.ItemsSource = new[]
+            {
+                new MaxScanPreset(0, UiText.Get("不限")),
+                new MaxScanPreset(100, "100"),
+                new MaxScanPreset(300, "300"),
+                new MaxScanPreset(500, "500"),
+                new MaxScanPreset(1000, "1000")
+            };
+            MaxScanCombo.SelectedIndex = 0;
+            MaxScanCombo.SelectionChanged += (_, _) =>
+            {
+                if (_suppressFilterEvents || _isClosed) return;
+                if (MaxScanCombo.SelectedItem is MaxScanPreset p)
+                {
+                    _suppressFilterEvents = true;
+                    MaxScanCombo.Text = p.Label;
+                    _suppressFilterEvents = false;
+                }
+                CaptureCurrentFilterState();
+                PersistRememberedScanOptions();
+                PersistCheckpointNowIfIdle();
+            };
+            CoverOcrCheck.Click += (_, _) =>
+            {
+                if (_suppressFilterEvents || _isClosed) return;
+                CaptureCurrentFilterState();
+                PersistRememberedScanOptions();
+                PersistCheckpointNowIfIdle();
+            };
+        }
+        finally { _suppressFilterEvents = false; }
+        ApplyRememberedScanOptionsToUi();
+        CaptureCurrentFilterState();
+    }
+
+    private void ToggleSourcePanelButton_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _sourcePanelExpanded = !_sourcePanelExpanded;
+        UpdateSourcePanelVisibility();
+    }
+
+    private void UpdateSourcePanelVisibility()
+    {
+        TopPanelCard.Visibility = _sourcePanelExpanded ? Visibility.Visible : Visibility.Collapsed;
+        ToggleSourceChevron.Glyph = _sourcePanelExpanded ? "\uE70E" : "\uE70D";
+        bool hasResume = _activeRestoredCheckpoint is { IsComplete: false } cp && GetRemainingQueueCount(cp) > 0;
+        bool show = !_sourcePanelExpanded && !_isScanning && !_isExecuting
+            && (_account is { IsLoggedIn: true } || _mode == HarvestMode.AiBridge || hasResume);
+        CompactRescanButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show)
+        {
+            CompactRescanLabel.Text = hasResume ? UiText.Get("继续扫描") : UiText.Get("重新扫描");
+            CompactRescanButton.Style = (Style)Application.Current.Resources[hasResume ? "AccentButtonStyle" : "DefaultButtonStyle"];
+        }
+        UpdateTitleBarPassthroughRects();
+    }
+
+    private void UpdateSourceSummaryHeader()
+    {
+        bool includeWl = _watchLaterCheck?.IsChecked ?? true;
+        var selected = _folderCheckBoxes.Where(cb => cb.IsChecked == true && cb.Tag is BilibiliFavoriteFolder)
+            .Select(cb => (BilibiliFavoriteFolder)cb.Tag).ToArray();
+        _lastSelectedSources = new BilibiliCheckpointSources(includeWl, selected.Select(f => f.MediaId).ToArray(), selected.Select(f => f.Title).ToArray());
+
+        string summary;
+        if (_mode == HarvestMode.AiBridge) summary = UiText.Get("JSON 导入");
+        else if (_account is not { IsLoggedIn: true }) summary = UiText.Get("未登录 B 站");
+        else
+        {
+            var raw = BilibiliCompareViewModel.FormatSourceSummary(includeWl, selected.Select(f => f.Title).ToArray());
+            int total = _coordinator.CurrentScanTotal;
+            summary = total > 0 ? $"{raw.Summary} · {UiText.Format($"{total} 条")}" : raw.Summary;
+        }
+        SourceSummaryText.Text = summary;
+        SourceStatusDot.Fill = _account is { IsLoggedIn: true } || _mode == HarvestMode.AiBridge ? _dotExactBrush : _dotPendingBrush;
+    }
+
+    private void SetScanControlsEnabled(bool enabled)
+    {
+        BuiltInModeButton.IsEnabled = enabled;
+        AiBridgeModeButton.IsEnabled = enabled;
+        MaxScanCombo.IsEnabled = enabled;
+        CoverOcrCheck.IsEnabled = enabled;
+        RefreshSourcesButton.IsEnabled = enabled;
+        LogoutButton.IsEnabled = enabled;
+        StartScanButton.IsEnabled = enabled;
+        ImportAiClipboardButton.IsEnabled = enabled;
+        ImportAiFileButton.IsEnabled = enabled;
+        CompactRescanButton.IsEnabled = enabled;
+        if (_watchLaterCheck is not null) _watchLaterCheck.IsEnabled = enabled;
+        foreach (var cb in _folderCheckBoxes) cb.IsEnabled = enabled;
+        UpdateBatchButtonLabels();
+    }
+
+    private void UpdateModeVisuals()
+    {
+        bool builtIn = _mode == HarvestMode.BuiltIn;
+        BuiltInModeButton.IsChecked = builtIn;
+        AiBridgeModeButton.IsChecked = !builtIn;
+        BuiltInModeButton.Background = builtIn ? _tabActiveBgBrush : _transparentBrush;
+        BuiltInModeButton.Foreground = builtIn ? _tabAccentLineBrush : _textPrimaryBrush;
+        AiBridgeModeButton.Background = !builtIn ? _tabActiveBgBrush : _transparentBrush;
+        AiBridgeModeButton.Foreground = !builtIn ? _tabAccentLineBrush : _textPrimaryBrush;
+        BuiltInModePanel.Visibility = builtIn ? Visibility.Visible : Visibility.Collapsed;
+        AiBridgeModePanel.Visibility = !builtIn ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSourceSummaryHeader();
+    }
+
+    private void BuiltInModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isScanning || _isExecuting) return;
+        _mode = HarvestMode.BuiltIn;
+        UpdateModeVisuals();
+        if (_account is not { IsLoggedIn: true } && _activeQrKey is null) _ = RefreshQrCodeAsync();
+    }
+
+    private void AiBridgeModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isScanning || _isExecuting) return;
+        _mode = HarvestMode.AiBridge;
+        StopQrPolling();
+        UpdateModeVisuals();
+    }
+
+    private int ResolveMaxScanCount()
+    {
+        string raw = MaxScanCombo.Text?.Trim() ?? "";
+        if (TryParseMaxScanText(raw, out int parsed)) return parsed;
+        return MaxScanCombo.SelectedItem is MaxScanPreset p ? p.Count : 0;
+    }
+
+    private static bool TryParseMaxScanText(string raw, out int count)
+    {
+        count = 0;
+        if (string.IsNullOrWhiteSpace(raw) || raw.Equals("不限", StringComparison.OrdinalIgnoreCase) || raw.Equals("Unlimited", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out count) && count >= 0;
+    }
+
+    private BilibiliHarvestOptions BuildHarvestOptions(bool isDryRun = true) => new(
+        IsDryRun: isDryRun,
+        FetchDetailsAndPinnedComments: true,
+        EnableCoverOcrFallback: CoverOcrCheck.IsChecked == true,
+        MaxCandidatesPerVideo: BilibiliHarvestCoordinator.MaxRetainedCandidatesPerVideo,
+        MaxVideosToScan: ResolveMaxScanCount());
+
+    private void MaxScanCombo_TextSubmitted(ComboBox sender, ComboBoxTextSubmittedEventArgs args)
+    {
+        if (!TryParseMaxScanText(args.Text?.Trim() ?? "", out int count)) { args.Handled = true; return; }
+        _suppressFilterEvents = true;
+        sender.SelectedIndex = -1;
+        sender.Text = count <= 0 ? UiText.Get("不限") : count.ToString(CultureInfo.InvariantCulture);
+        _suppressFilterEvents = false;
+        args.Handled = true;
+        CaptureCurrentFilterState();
+        PersistRememberedScanOptions();
+    }
+
+    private async Task InitializeSessionOrQrAsync()
+    {
+        var initialCp = _checkpointStore.Load();
+        if (!_isClosed && initialCp is { Mode: BilibiliCheckpointMode.AiBridge } aiCp && (aiCp.AnalyzedItems.Length > 0 || aiCp.PendingVideoQueue.Length > 0))
+        {
+            _mode = HarvestMode.AiBridge;
+            StopQrPolling();
+            UpdateModeVisuals();
+            ApplyRestoredCheckpointToUi(aiCp);
+        }
+
+        if (_apiClient.HasSavedSession)
+        {
+            SetQrStatus(UiText.Get("正在验证已保存的 B 站登录态…"));
+            try
+            {
+                var info = await _apiClient.GetAccountInfoAsync(_windowCts.Token);
+                if (_isClosed) return;
+                if (info.IsLoggedIn) { await OnLoginSucceededAsync(info); return; }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidOperationException or ObjectDisposedException or JsonException) { }
+        }
+        if (!_isClosed && _mode == HarvestMode.BuiltIn) await RefreshQrCodeAsync();
+    }
+
+    private async void RefreshQrButton_Click(object sender, RoutedEventArgs e)
+    {
+        try { await RefreshQrCodeAsync(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { SetQrStatus(ex.Message); }
+    }
+
+    private async Task RefreshQrCodeAsync()
+    {
+        if (_isClosed) return;
+        StopQrPolling();
+        int epoch = Interlocked.Increment(ref _qrRequestEpoch);
+        _qrCts = new CancellationTokenSource();
+        QrLoadingRing.IsActive = true;
+        QrLoadingRing.Visibility = Visibility.Visible;
+        RefreshQrButton.IsEnabled = false;
+        try
+        {
+            var res = await _apiClient.GenerateQrCodeAsync(_qrCts.Token);
+            if (_isClosed || epoch != _qrRequestEpoch) return;
+            byte[] pixels = res.QrMatrix.RenderBgraPixels(6, 3, out int w, out int h);
+            var wb = new WriteableBitmap(w, h);
+            using (var stream = wb.PixelBuffer.AsStream()) stream.Write(pixels, 0, pixels.Length);
+            wb.Invalidate();
+            QrCodeImage.Source = wb;
+            SetQrStatus(UiText.Get("等待扫码"));
+            StartQrPolling(res.QrcodeKey);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { SetQrStatus(ex.Message); }
+        finally
+        {
+            if (!_isClosed && epoch == _qrRequestEpoch)
+            {
+                QrLoadingRing.IsActive = false;
+                QrLoadingRing.Visibility = Visibility.Collapsed;
+                RefreshQrButton.IsEnabled = true;
+            }
+        }
+    }
+
+    private void StartQrPolling(string key)
+    {
+        StopQrPolling();
+        _activeQrKey = key;
+        _qrCts = new CancellationTokenSource();
+        _qrPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
+        _qrPollTimer.Tick += OnQrPollTick;
+        _qrPollTimer.Start();
+    }
+
+    private void StopQrPolling()
+    {
+        if (_qrPollTimer is not null)
+        {
+            _qrPollTimer.Stop();
+            _qrPollTimer.Tick -= OnQrPollTick;
+            _qrPollTimer = null;
+        }
+        _activeQrKey = null;
+        if (_qrCts is not null)
+        {
+            try { _qrCts.Cancel(); } catch (ObjectDisposedException) { }
+            _qrCts.Dispose();
+            _qrCts = null;
+        }
+    }
+
+    private async void OnQrPollTick(object? sender, object e)
+    {
+        if (_isClosed || string.IsNullOrWhiteSpace(_activeQrKey)) { StopQrPolling(); return; }
+        string key = _activeQrKey;
+        _qrPollTimer?.Stop();
+        try
+        {
+            var poll = await _apiClient.PollQrCodeAsync(key, _qrCts?.Token ?? CancellationToken.None);
+            if (_isClosed || _activeQrKey != key) return;
+            if (poll.State == BilibiliQrPollState.Waiting) { SetQrStatus(UiText.Get("等待扫码")); _qrPollTimer?.Start(); }
+            else if (poll.State == BilibiliQrPollState.Scanned) { SetQrStatus(UiText.Get("已扫码，请在手机端确认登录…")); _qrPollTimer?.Start(); }
+            else if (poll.State == BilibiliQrPollState.Expired) { StopQrPolling(); SetQrStatus(UiText.Get("二维码已过期，请点击「刷新二维码」重试。")); }
+            else if (poll.State == BilibiliQrPollState.Success)
+            {
+                StopQrPolling();
+                QrCodeImage.Source = null;
+                var info = await _apiClient.GetAccountInfoAsync(_windowCts.Token);
+                if (!_isClosed && info.IsLoggedIn) await OnLoginSucceededAsync(info);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception) { if (!_isClosed && _activeQrKey == key) _qrPollTimer?.Start(); }
+    }
+
+    private void SetQrStatus(string text) { if (!_isClosed) QrStatusText.Text = text; }
+
+    private async Task OnLoginSucceededAsync(BilibiliAccountInfo info)
+    {
+        StopQrPolling();
+        _account = info;
+        QrLoginCard.Visibility = Visibility.Collapsed;
+        LoggedInSourcePanel.Visibility = Visibility.Visible;
+        AccountNicknameText.Text = string.IsNullOrWhiteSpace(info.Nickname) ? "Bilibili" : info.Nickname;
+        AccountUidText.Text = $"UID {info.Mid}";
+        UpdateSourceSummaryHeader();
+        UpdateSourcePanelVisibility();
+        _ = LoadAccountAvatarAsync(info.AvatarUrl);
+        await LoadSourcesAsync();
+        if (!_isClosed && _coordinator.Items.Count == 0 && _mode == HarvestMode.BuiltIn)
+            TryRestoreBuiltInCheckpoint(info.Mid);
+    }
+
+    private async Task LoadAccountAvatarAsync(string url)
+    {
+        if (_isClosed || string.IsNullOrWhiteSpace(url)) return;
+        try
+        {
+            byte[]? bytes = await _apiClient.DownloadCoverBytesAsync(url, _windowCts.Token);
+            if (_isClosed || bytes is not { Length: > 0 }) return;
+            using var ras = await ThemeArtwork.ToNativeMemoryStreamAsync(bytes);
+            if (_isClosed) return;
+            var bmp = new BitmapImage { DecodePixelWidth = 64, DecodePixelType = DecodePixelType.Physical };
+            await bmp.SetSourceAsync(ras);
+            if (!_isClosed) AccountAvatarImage.Source = bmp;
+        }
+        catch (Exception) { }
+    }
+
+    private async void RefreshSourcesButton_Click(object sender, RoutedEventArgs e) => await LoadSourcesAsync();
+
+    private async Task LoadSourcesAsync()
+    {
+        if (_isClosed || _account is not { IsLoggedIn: true }) return;
+        RefreshSourcesButton.IsEnabled = false;
+        try
+        {
+            _folders = await _apiClient.GetFavoriteFoldersAsync(_account.Mid, _windowCts.Token);
+            if (_isClosed) return;
+            BuildSourceChecklist();
+            UpdateSourceSummaryHeader();
+        }
+        catch (Exception) { if (_watchLaterCheck is null) { _folders = []; BuildSourceChecklist(); } }
+        finally { if (!_isClosed && !_isScanning) RefreshSourcesButton.IsEnabled = true; }
+    }
+
+    private void BuildSourceChecklist()
+    {
+        SourceChecklistHost.Children.Clear();
+        _folderCheckBoxes.Clear();
+        bool hasSaved = TryApplyRememberedSourcesToChecklist(out bool wl, out var fids);
+        _watchLaterCheck = new CheckBox { Content = UiText.Get("稍后再看"), IsChecked = hasSaved ? wl : true, MinWidth = 0 };
+        _watchLaterCheck.Click += (_, _) => { UpdateSourceSummaryHeader(); PersistRememberedScanOptions(); };
+        SourceChecklistHost.Children.Add(_watchLaterCheck);
+
+        StackPanel? row = null;
+        int col = 0;
+        foreach (var f in _folders)
+        {
+            if (row is null || col >= 4) { row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 }; SourceChecklistHost.Children.Add(row); col = 0; }
+            var cb = new CheckBox { Content = $"{f.Title} ({f.MediaCount})", IsChecked = hasSaved && fids.Contains(f.MediaId), MinWidth = 0, Tag = f };
+            cb.Click += (_, _) => { UpdateSourceSummaryHeader(); PersistRememberedScanOptions(); };
+            _folderCheckBoxes.Add(cb);
+            row.Children.Add(cb);
+            col++;
+        }
+    }
+
+    private void LogoutButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isScanning || _isExecuting) return;
+        CancelScan();
+        if (_checkpointStore.Load() is { Mode: BilibiliCheckpointMode.BuiltIn }) { Interlocked.Increment(ref _checkpointWriteEpoch); _checkpointStore.Delete(); }
+        _activeRestoredCheckpoint = null;
+        HideRestoreBanner();
+        _coordinator.Clear();
+        _apiClient.Logout();
+        _account = null;
+        _folders = [];
+        AccountAvatarImage.Source = null;
+        LoggedInSourcePanel.Visibility = Visibility.Collapsed;
+        QrLoginCard.Visibility = Visibility.Visible;
+        _sourcePanelExpanded = true;
+        UpdateSourcePanelVisibility();
+        RefreshAllViews(preserveSelection: false);
+        _ = RefreshQrCodeAsync();
+    }
+
+    private void CompactRescanButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeRestoredCheckpoint is { IsComplete: false } cp && GetRemainingQueueCount(cp) > 0) _ = ResumeFromCheckpointAsync(cp);
+        else if (_mode == HarvestMode.AiBridge) { _sourcePanelExpanded = true; UpdateSourcePanelVisibility(); }
+        else StartScanButton_Click(sender, e);
+    }
+
+    private async void StartScanButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isScanning || _isExecuting || _account is not { IsLoggedIn: true }) return;
+        bool wl = _watchLaterCheck?.IsChecked == true;
+        var folders = _folderCheckBoxes.Where(cb => cb.IsChecked == true && cb.Tag is BilibiliFavoriteFolder).Select(cb => (BilibiliFavoriteFolder)cb.Tag).ToArray();
+        if (!wl && folders.Length == 0) { _options.ShowToast(UiText.Get("请选择扫描来源"), UiText.Get("至少勾选「稍后再看」或一个收藏夹。")); return; }
+        await RunScanCoreAsync(ct => _coordinator.ScanSelectedSourcesAsync(wl, folders, BuildHarvestOptions(), new Progress<string>(m => { if (!_isClosed) ProgressStatusText.Text = m; }), item => OnLiveScanItem(item), ct, _ => ScheduleBackgroundCheckpointFlush(false)), preserveExisting: false);
+    }
+
+    private async Task ResumeFromCheckpointAsync(BilibiliHarvestCheckpoint cp)
+    {
+        var q = _coordinator.PendingVideoQueue.Count > 0 ? _coordinator.PendingVideoQueue : cp.PendingVideoQueue;
+        if (q.Count == 0) return;
+        await RunScanCoreAsync(ct => _coordinator.ResumeScanAsync(q, BuildHarvestOptions(), new Progress<string>(m => { if (!_isClosed) ProgressStatusText.Text = m; }), item => OnLiveScanItem(item), ct), preserveExisting: true);
+    }
+
+    private async Task RunScanCoreAsync(Func<CancellationToken, Task<BilibiliHarvestAnalysisSummary>> run, bool preserveExisting)
+    {
+        CancelScan();
+        _scanCts = new CancellationTokenSource();
+        int epoch = Interlocked.Increment(ref _scanEpoch);
+        _isScanning = true;
+        _scanCompletedCleanly = false;
+        _sourcePanelExpanded = false;
+        UpdateSourcePanelVisibility();
+        ScanProgressBar.Visibility = Visibility.Visible;
+        ScanProgressBar.IsIndeterminate = true;
+        CancelScanButton.Visibility = Visibility.Visible;
+        SetScanControlsEnabled(false);
+
+        try
+        {
+            var summary = await run(_scanCts.Token);
+            if (_isClosed || epoch != _scanEpoch) return;
+            _scanCompletedCleanly = true;
+            if (!_userSwitchedTab) _activeTab = PickBestInitialTab(summary);
+            UpdateBucketVisuals();
+            RefreshAllViews(preserveSelection: preserveExisting);
+            PersistCheckpointSync(isComplete: true);
+            StartBackgroundCompilationQueue();
+        }
+        catch (OperationCanceledException) { if (!_isClosed && epoch == _scanEpoch) { PersistCheckpointSync(isComplete: false); RefreshAllViews(true); } }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { if (!_isClosed) _options.ShowToast(UiText.Get("扫描出错"), ex.Message); }
+        finally
+        {
+            if (epoch == _scanEpoch)
+            {
+                _isScanning = false;
+                if (!_isClosed) { ScanProgressBar.Visibility = Visibility.Collapsed; CancelScanButton.Visibility = Visibility.Collapsed; SetScanControlsEnabled(true); UpdateSourcePanelVisibility(); UpdateExecutionBar(); }
+            }
+        }
+    }
+
+    private void OnLiveScanItem(BilibiliHarvestItem item)
+    {
+        if (_isClosed) return;
+        ApplyRowPolicy(item);
+        long now = Environment.TickCount64;
+        if (now - Volatile.Read(ref _lastLiveRefreshTickMs) < 350) return;
+        Volatile.Write(ref _lastLiveRefreshTickMs, now);
+        DispatcherQueue.TryEnqueue(() => { if (!_isClosed && _isScanning) RefreshAllViews(preserveSelection: true); });
+    }
+
+    private void CancelScanButton_Click(object sender, RoutedEventArgs e) => CancelScan();
+
+    private void CancelScan()
+    {
+        CancelBackgroundCompilationQueue();
+        if (_scanCts is not null) { try { _scanCts.Cancel(); } catch (ObjectDisposedException) { } _scanCts.Dispose(); _scanCts = null; }
+    }
+
+    private void CancelBackgroundCompilationQueue()
+    {
+        _compilationQueue.Clear();
+        _isCompilationQueueRunning = false;
+        if (_compilationQueueCts is not null) { try { _compilationQueueCts.Cancel(); } catch (ObjectDisposedException) { } _compilationQueueCts.Dispose(); _compilationQueueCts = null; }
+    }
+
+    private void StartBackgroundCompilationQueue()
+    {
+        if (_isClosed || _isScanning || _isCompilationQueueRunning) return;
+        string[] unresolved = _coordinator.GetUnresolvedCompilationKeys();
+        if (unresolved.Length == 0) return;
+        _compilationQueue.EnqueueRange(unresolved);
+        _isCompilationQueueRunning = true;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        _compilationQueueCts = cts;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _coordinator.RunBackgroundCompilationQueueAsync(_compilationQueue, BuildHarvestOptions(), (item, state) =>
+                {
+                    if (state == CompilationResolveState.Resolved)
+                        DispatcherQueue.TryEnqueue(() => { if (!_isClosed && ReferenceEquals(CurrentItem, item)) BindWorkspaceForItem(item); });
+                }, cts.Token);
+            }
+            catch (OperationCanceledException) { }
+            finally { if (ReferenceEquals(_compilationQueueCts, cts)) { _compilationQueueCts = null; _isCompilationQueueRunning = false; cts.Dispose(); } }
+        });
+    }
+
+    private void CopyAiPromptButton_Click(object sender, RoutedEventArgs e)
+    {
+        CopyTextToClipboard(BilibiliAiBridge.GenerateAiAgentPrompt());
+        _options.ShowToast(UiText.Get("已复制提示词"), UiText.Get("可粘贴给外部浏览器或 AI 工具。"));
+    }
+
+    private async void ExportPendingJsonButton_Click(object sender, RoutedEventArgs e)
+    {
+        var pending = _coordinator.GetPendingVideosForAiExport();
+        if (pending.Count == 0) pending = _coordinator.Items.Select(i => i.Video).ToArray();
+        if (pending.Count == 0) return;
+        string? saved = await SaveJsonWithPickerAsync($"bilibili-pending-{DateTime.Now:yyyyMMdd-HHmm}.json", BilibiliAiBridge.ExportPendingForAiJson(pending));
+        if (saved is not null) { CopyTextToClipboard(BilibiliAiBridge.GenerateAiAgentPrompt(saved)); _options.ShowToast(UiText.Get("已导出并复制提示词"), System.IO.Path.GetFileName(saved)); }
+    }
+
+    private async void ImportAiClipboardButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isScanning || _isExecuting) return;
+        var data = Clipboard.GetContent();
+        if (!data.Contains(StandardDataFormats.Text)) return;
+        string raw = await data.GetTextAsync();
+        await RunAiImportAsync(raw);
+    }
+
+    private async void ImportAiFileButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isScanning || _isExecuting) return;
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        picker.FileTypeFilter.Add(".json");
+        picker.FileTypeFilter.Add(".txt");
+        var file = await picker.PickSingleFileAsync();
+        if (file is null) return;
+        string raw = await FileIO.ReadTextAsync(file, Windows.Storage.Streams.UnicodeEncoding.Utf8);
+        await RunAiImportAsync(raw);
+    }
+
+    private async Task RunAiImportAsync(string rawJson)
+    {
+        await RunScanCoreAsync(async ct =>
+        {
+            var (_, summary) = await _coordinator.ImportAiHarvestJsonAsync(rawJson, BuildHarvestOptions(), new Progress<string>(m => { if (!_isClosed) ProgressStatusText.Text = m; }), item => OnLiveScanItem(item), ct);
+            return summary;
+        }, preserveExisting: false);
+    }
+
+    private void ApplyRestoredSourcesToUi(BilibiliCheckpointSources sources)
+    {
+        if (_watchLaterCheck is not null) _watchLaterCheck.IsChecked = sources.IncludeWatchLater;
+        if (_folderCheckBoxes.Count > 0)
+        {
+            var idSet = new HashSet<long>(sources.FavoriteFolderIds ?? []);
+            foreach (var cb in _folderCheckBoxes)
+                if (cb.Tag is BilibiliFavoriteFolder f) cb.IsChecked = idSet.Contains(f.MediaId);
+        }
+        _lastSelectedSources = sources;
+    }
+
+    private void ApplyRestoredFilterStateToUi(BilibiliCheckpointFilterState fs)
+    {
+        _suppressFilterEvents = true;
+        try
+        {
+            MaxScanCombo.Text = fs.MaxVideosToScan <= 0 ? UiText.Get("不限") : fs.MaxVideosToScan.ToString(CultureInfo.InvariantCulture);
+            CoverOcrCheck.IsChecked = fs.EnableCoverOcr;
+        }
+        finally { _suppressFilterEvents = false; }
+        CaptureCurrentFilterState();
+    }
+
+    private static BilibiliTabKey PickBestInitialTab(BilibiliHarvestAnalysisSummary s)
+    {
+        if (s.HighConfidenceTotalCount > 0) return BilibiliTabKey.HighConfidence;
+        if (s.AlreadyOwnedCount > 0) return BilibiliTabKey.AlreadyOwned;
+        if (s.NeedsReviewCount > 0) return BilibiliTabKey.NeedsReview;
+        if (s.SuspectedFakeCloudOnlyCount > 0) return BilibiliTabKey.SuspectedFakeCloudOnly;
+        if (s.SuspectedCompilationCount > 0) return BilibiliTabKey.SuspectedCompilation;
+        if (s.UnmatchedCount > 0) return BilibiliTabKey.Unmatched;
+        return BilibiliTabKey.IgnoredNonWallpaper;
+    }
+}
