@@ -292,10 +292,11 @@ internal sealed class TextShadowHelper : IDisposable
 
             if (refreshMask || entry.Mask is null)
             {
+                // TextBlock owns and caches its GetAlphaMask() CompositionBrush; never Dispose() it.
                 var nextMask = target.GetAlphaMask();
                 entry.Shadow.Mask = nextMask;
-                entry.Mask?.Dispose();
-                entry.Mask = nextMask;
+                if (!ReferenceEquals(entry.Mask, nextMask))
+                    entry.Mask = nextMask;
             }
 
             entry.Visual.Offset = new Vector3((float)origin.X, (float)origin.Y, 0f);
@@ -503,7 +504,6 @@ internal sealed class TextShadowHelper : IDisposable
                 entry.EventsHooked = false;
             }
             entry.Shadow.Mask = null;
-            entry.Mask?.Dispose();
             entry.Mask = null;
             entry.Visual.Shadow = null;
             entry.Shadow.Dispose();
