@@ -334,6 +334,7 @@ internal static class TextReadabilityChecks
         }
 
         RunOklchAndFolderChromeChecks(check);
+        RunGlassSecondaryInkChecks(check);
     }
 
     private static void RunOklchAndFolderChromeChecks(Action<bool, string> check)
@@ -504,6 +505,125 @@ internal static class TextReadabilityChecks
         var hcFolder = FolderChromeReadabilityMath.Evaluate(baseAccent, brightBlueStats, isLightSurface: false, highContrast: true);
         check(!hcFolder.OverrideColors && hcFolder.ScrimAlpha == 0.0 && !hcFolder.ShadowDecision.UseShadow,
             "HighContrast bypasses FolderChrome overrides, scrim, and shadow");
+    }
+
+    private static void RunGlassSecondaryInkChecks(Action<bool, string> check)
+    {
+        // 1. Validate the four-quadrant polarity-locked glass secondary ink tokens & contrast math.
+        RgbColor darkBg = new(0x10, 0x19, 0x2B);
+        RgbColor darkAltBg = new(0x1E, 0x24, 0x30);
+        RgbColor lightBg = new(0xF2, 0xF4, 0xF8);
+        RgbColor whiteBg = new(0xFF, 0xFF, 0xFF);
+
+        RgbColor darkInk = new(0xEE, 0xF2, 0xFA);
+        RgbColor lightInk = new(0x14, 0x18, 0x1F);
+        var darkInkOklch = OklchColorMath.RgbToOklch(darkInk);
+        check(darkInkOklch.L >= 0.93 && darkInkOklch.C <= 0.015,
+            $"Glass dark-mode ink #EEF2FA satisfies OKLCH L>=0.93 and C<=0.015 (L={darkInkOklch.L:F3}, C={darkInkOklch.C:F3})");
+
+        double captionDarkContrast = ContrastRatio(Composite(darkInk, 0xC7 / 255d, darkBg), darkBg);
+        double captionDarkAltContrast = ContrastRatio(Composite(darkInk, 0xC7 / 255d, darkAltBg), darkAltBg);
+        double iconDarkContrast = ContrastRatio(Composite(darkInk, 0xD9 / 255d, darkBg), darkBg);
+        double captionLightContrast = ContrastRatio(Composite(lightInk, 0xB3 / 255d, lightBg), lightBg);
+        double captionWhiteContrast = ContrastRatio(Composite(lightInk, 0xB3 / 255d, whiteBg), whiteBg);
+        double iconLightContrast = ContrastRatio(Composite(lightInk, 0xBF / 255d, lightBg), lightBg);
+        check(captionDarkContrast >= 7.0 && captionDarkAltContrast >= 6.5 && iconDarkContrast >= 9.0
+              && captionLightContrast >= 5.5 && captionWhiteContrast >= 6.0 && iconLightContrast >= 6.5,
+            $"GlassCaptionInk/GlassIconInk achieve crisp WCAG contrast across dark & light surfaces (cd={captionDarkContrast:F2}, cd2={captionDarkAltContrast:F2}, id={iconDarkContrast:F2}, cl={captionLightContrast:F2}, cw={captionWhiteContrast:F2}, il={iconLightContrast:F2})");
+
+        // 2. Source guards across MainPage.xaml, MainPage.Shell.cs, MainPage.RailHints.cs, MainPage.WallpaperConfig.cs, MainPage.SavedViews.cs, TextShadowHelper.cs.
+        string repoSrc = NativeImageStreamGuardChecks.FindProductionSourceRoot();
+        string xaml = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.xaml"));
+        string shell = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.Shell.cs"));
+        string railHints = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.RailHints.cs"));
+        string wpConfig = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.WallpaperConfig.cs"));
+        string savedViews = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.SavedViews.cs"));
+        string shadowSrc = File.ReadAllText(Path.Combine(repoSrc, "Views", "TextShadowHelper.cs"));
+
+        check(shell.Contains("Color.FromArgb(0xC7, 0xEE, 0xF2, 0xFA)", StringComparison.Ordinal)
+              && shell.Contains("Color.FromArgb(0xB3, 0x14, 0x18, 0x1F)", StringComparison.Ordinal)
+              && shell.Contains("Color.FromArgb(0xD9, 0xEE, 0xF2, 0xFA)", StringComparison.Ordinal)
+              && shell.Contains("Color.FromArgb(0xBF, 0x14, 0x18, 0x1F)", StringComparison.Ordinal)
+              && shell.Contains("Color.FromArgb(0xFF, 0xEE, 0xF2, 0xFA)", StringComparison.Ordinal)
+              && shell.Contains("Color.FromArgb(0xFF, 0x14, 0x18, 0x1F)", StringComparison.Ordinal)
+              && shell.Contains("GlassSecondaryShadowScale = 0.8f", StringComparison.Ordinal),
+            "MainPage.Shell.cs defines exact four-quadrant GlassCaptionInk/GlassIconInk tokens, active hover ink, and 0.8x shadow scale");
+
+        check(xaml.Contains("<Style x:Key=\"RailTrailingIcon\" TargetType=\"TextBlock\">", StringComparison.Ordinal)
+              && xaml.Contains("<Setter Property=\"CharacterSpacing\" Value=\"40\" />", StringComparison.Ordinal)
+              && !xaml.Contains("Opacity=\"0.72\"", StringComparison.Ordinal)
+              && !railHints.Contains("0.72", StringComparison.Ordinal)
+              && !savedViews.Contains("Opacity = 0.55", StringComparison.Ordinal),
+            "RailSection uses CharacterSpacing=40, RailTrailingIcon targets TextBlock, and secondary dimming (0.72/0.55) is removed");
+
+        string[] trailingIcons =
+        [
+            "SubscribeWorkshopTrailingIcon",
+            "BilibiliHarvestTrailingIcon",
+            "GalleryNamingTrailingIcon",
+            "ClassificationDataTrailingIcon",
+            "SchedulePlayTrailingIcon",
+            "WallpaperConfigTrailingIcon",
+            "OpenWallpaperEngineTrailingIcon",
+            "SettingsTrailingIcon"
+        ];
+        foreach (string name in trailingIcons)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(
+                xaml,
+                $"""<TextBlock[^>]*x:Name="{name}"[^>]*FontSize="(\d+)"[^>]*/?>""");
+            bool ok = match.Success && int.TryParse(match.Groups[1].Value, out int fs) && fs >= 11;
+            check(ok, $"Trailing icon {name} is a shadow-eligible TextBlock with FontSize>=11");
+        }
+
+        var chevronMatch = System.Text.RegularExpressions.Regex.Match(
+            xaml,
+            """<TextBlock[^>]*x:Name="RailBottomFadeChevron"[^>]*FontSize="(\d+)"[^>]*/?>""");
+        check(chevronMatch.Success && int.TryParse(chevronMatch.Groups[1].Value, out int chevronSize) && chevronSize >= 11
+              && xaml.Contains("x:Name=\"RailBottomFadeChevron\"", StringComparison.Ordinal)
+              && shell.Contains("RailBottomFadeChevron", StringComparison.Ordinal),
+            "RailBottomFade chevron is a TextBlock with FontSize>=11, no secondary opacity, and wired to glass caption ink + shadow");
+
+        check(!wpConfig.Contains("WallpaperConfigTrailingIcon.Glyph", StringComparison.Ordinal)
+              && !wpConfig.Contains("WallpaperConfigTrailingIcon.Foreground = ThemeService.Brush(\"TextSecondaryBrush\")", StringComparison.Ordinal)
+              && wpConfig.Contains("WallpaperConfigTrailingIcon.Text =", StringComparison.Ordinal)
+              && wpConfig.Contains("WallpaperConfigTrailingIcon.FontSize = 12;", StringComparison.Ordinal)
+              && wpConfig.Contains("UpdateTrailingIconForeground(WallpaperConfigTrailingIcon, themes)", StringComparison.Ordinal),
+            "MainPage.WallpaperConfig.cs updates TextBlock trailing icon at 12px and preserves glass icon ink");
+
+        check(shell.Contains("secondaryTargets: _railSecondaryShadowTargets", StringComparison.Ordinal)
+              && shell.Contains("secondaryOpacityScale: GlassSecondaryShadowScale", StringComparison.Ordinal)
+              && shell.Contains("PendingReviewInstructions", StringComparison.Ordinal)
+              && shell.Contains("PendingReviewFeedback", StringComparison.Ordinal)
+              && !shell.Contains("if (!shouldOverrideInk && !_railInkOverridden && !decision.UseShadow && _railShadow is null)", StringComparison.Ordinal),
+            "ApplyRailReadability unconditionally applies glass secondary inks and 0.8x shadows, and wires bare-glass PendingReview captions");
+
+        check(shadowSrc.Contains("secondaryOpacityScale", StringComparison.Ordinal)
+              && shadowSrc.Contains("target.RenderSize.Width", StringComparison.Ordinal)
+              && !shadowSrc.Contains("GetAlphaMask().Dispose", StringComparison.Ordinal)
+              && !System.Text.RegularExpressions.Regex.IsMatch(shadowSrc, @"mask\.Dispose\(|Mask\?\.Dispose\("),
+            "TextShadowHelper supports per-target opacity scaling, sizes to RenderSize, and never disposes borrowed GetAlphaMask()");
+    }
+
+    private static RgbColor Composite(RgbColor fg, double alpha, RgbColor bg)
+    {
+        double inv = 1d - alpha;
+        return new RgbColor(
+            (byte)Math.Round(fg.R * alpha + bg.R * inv),
+            (byte)Math.Round(fg.G * alpha + bg.G * inv),
+            (byte)Math.Round(fg.B * alpha + bg.B * inv));
+    }
+
+    private static double ContrastRatio(RgbColor a, RgbColor b)
+    {
+        static double Channel(byte v)
+        {
+            double s = v / 255d;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+        static double Lum(RgbColor c) => 0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
+        double l1 = Lum(a), l2 = Lum(b);
+        return (Math.Max(l1, l2) + 0.05) / (Math.Min(l1, l2) + 0.05);
     }
 
     private static double CircularHueDelta(double a, double b)

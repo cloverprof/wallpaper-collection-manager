@@ -345,6 +345,7 @@ public sealed partial class MainPage
         PinnedSavedViewsPanel.Children.Clear();
 
         int visibleCount = Math.Min(MaxVisiblePinnedItems, pinned.Length);
+        var railCaptionBrush = ResolveRailCaptionBrush(ThemeService.Active);
         for (int i = 0; i < visibleCount; i++)
         {
             var entry = pinned[i];
@@ -364,17 +365,16 @@ public sealed partial class MainPage
                 FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = isActive ? ThemeService.Brush("PrimaryBrush") : ThemeService.Brush("TextSecondaryBrush")
+                Foreground = isActive ? ThemeService.Brush("PrimaryBrush") : railCaptionBrush
             };
             row.Children.Add(title);
 
             var badge = new TextBlock
             {
                 Text = $"^{slot}",
-                FontSize = 10,
-                Opacity = 0.55,
+                FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = ThemeService.Brush("TextSecondaryBrush")
+                Foreground = railCaptionBrush
             };
             Grid.SetColumn(badge, 1);
             row.Children.Add(badge);
@@ -424,7 +424,7 @@ public sealed partial class MainPage
                 {
                     Text = "…",
                     FontSize = 13,
-                    Foreground = ThemeService.Brush("TextSecondaryBrush")
+                    Foreground = railCaptionBrush
                 },
                 Padding = new Thickness(4, 2, 4, 2),
                 HorizontalAlignment = HorizontalAlignment.Left,

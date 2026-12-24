@@ -54,29 +54,22 @@ public sealed partial class MainPage
     private bool ShouldFallbackConfigToFloating() =>
         App.Current.IsDockMode || (ActualWidth > 0 && ActualWidth < 680);
 
+    private bool IsWallpaperConfigFloating() =>
+        _wallpaperConfigOpen
+            ? WallpaperConfigSidebarHost?.Visibility != Visibility.Visible
+            : ShouldFallbackConfigToFloating() || ConfigStore.GetPreferences().DisplayMode == WallpaperConfigDisplayMode.Floating;
+
     internal void UpdateWallpaperConfigRailState()
     {
         if (WallpaperConfigTrailingIcon is null || WallpaperConfigLeftIcon is null) return;
-        bool floating = _wallpaperConfigOpen
-            ? WallpaperConfigSidebarHost?.Visibility != Visibility.Visible
-            : ShouldFallbackConfigToFloating() || ConfigStore.GetPreferences().DisplayMode == WallpaperConfigDisplayMode.Floating;
+        bool floating = IsWallpaperConfigFloating();
         // DockRight (E90D) for docked right panel, OpenInNewWindow (E8A7) for floating window.
-        WallpaperConfigTrailingIcon.Glyph = floating ? "\uE8A7" : "\uE90D";
-        WallpaperConfigTrailingIcon.FontSize = floating ? 11 : 12;
+        WallpaperConfigTrailingIcon.Text = floating ? "\uE8A7" : "\uE90D";
+        WallpaperConfigTrailingIcon.FontSize = 12;
 
-        if (_wallpaperConfigOpen)
-        {
-            var accent = ThemeService.Brush("PrimaryBrush");
-            WallpaperConfigTrailingIcon.Foreground = accent;
-            WallpaperConfigLeftIcon.Foreground = floating
-                ? ThemeService.Brush("TextPrimaryBrush")
-                : accent;
-        }
-        else
-        {
-            WallpaperConfigTrailingIcon.Foreground = ThemeService.Brush("TextSecondaryBrush");
-            WallpaperConfigLeftIcon.Foreground = ThemeService.Brush("TextPrimaryBrush");
-        }
+        var themes = ThemeService.Active;
+        UpdateTrailingIconForeground(WallpaperConfigTrailingIcon, themes);
+        UpdateWallpaperConfigLeftIconForeground(themes, floating);
     }
 
     private WallpaperConfigStore ConfigStore =>

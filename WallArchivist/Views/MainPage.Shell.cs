@@ -31,11 +31,23 @@ public sealed partial class MainPage
     private SolidColorBrush? _folderTotalBrush, _folderJumpBrush, _folderJumpHoverBrush, _folderJumpPressedBrush;
     private bool _folderJumpResourcesInstalled;
     private SolidColorBrush? _heroAdaptiveHeadingBrush, _heroAdaptiveCaptionBrush;
-    private SolidColorBrush? _railAdaptivePrimaryBrush, _railAdaptiveSecondaryBrush;
+    private enum RailInkKind { Primary, Caption, Icon }
+
+    internal static readonly Color GlassCaptionInkDark = Color.FromArgb(0xC7, 0xEE, 0xF2, 0xFA);
+    internal static readonly Color GlassCaptionInkLight = Color.FromArgb(0xB3, 0x14, 0x18, 0x1F);
+    internal static readonly Color GlassIconInkDark = Color.FromArgb(0xD9, 0xEE, 0xF2, 0xFA);
+    internal static readonly Color GlassIconInkLight = Color.FromArgb(0xBF, 0x14, 0x18, 0x1F);
+    internal static readonly Color GlassIconActiveInkDark = Color.FromArgb(0xFF, 0xEE, 0xF2, 0xFA);
+    internal static readonly Color GlassIconActiveInkLight = Color.FromArgb(0xFF, 0x14, 0x18, 0x1F);
+    internal const float GlassSecondaryShadowScale = 0.8f;
+
+    private SolidColorBrush? _railAdaptivePrimaryBrush;
+    private SolidColorBrush? _railGlassCaptionBrush, _railGlassIconBrush, _railGlassIconActiveBrush;
     private List<TextBlock>? _railFixedLabels;
     private List<TextBlock>? _railScrolledLabels;
-    private List<(TextBlock Element, bool Secondary)>? _railInkTargets;
-    private List<(FontIcon Element, bool Secondary)>? _railIconTargets;
+    private HashSet<TextBlock>? _railSecondaryShadowTargets;
+    private List<(TextBlock Element, RailInkKind Kind)>? _railInkTargets;
+    private List<FontIcon>? _railIconTargets;
     private bool _railInkOverridden;
     private bool _compactFilterButton, _overflowSearchHelpers, _overflowSecondaryActions;
     private LinearGradientBrush? _railBottomFadeBrush;
@@ -1121,6 +1133,7 @@ public sealed partial class MainPage
         }
         SyncTitleBarCaptionForActiveSurface();
         ApplyRailReadability(themes);
+        ApplyGlassCaptionTargets(themes);
         RefreshFolderChromeWash(themes);
         ApplyFolderChromeReadability(themes);
     }
@@ -1241,19 +1254,79 @@ public sealed partial class MainPage
         _bannerShadow.Apply(decision, [LibraryHeading, LibraryCaption]);
     }
 
+    private void UpdateGlassInkBrushes(ThemeService themes)
+    {
+        bool useDarkInk = themes.RailReadability.UseDarkInk;
+        _railGlassCaptionBrush ??= new SolidColorBrush();
+        _railGlassIconBrush ??= new SolidColorBrush();
+        _railGlassIconActiveBrush ??= new SolidColorBrush();
+        _railGlassCaptionBrush.Color = useDarkInk ? GlassCaptionInkLight : GlassCaptionInkDark;
+        _railGlassIconBrush.Color = useDarkInk ? GlassIconInkLight : GlassIconInkDark;
+        _railGlassIconActiveBrush.Color = useDarkInk ? GlassIconActiveInkLight : GlassIconActiveInkDark;
+    }
+
+    private SolidColorBrush ResolveRailCaptionBrush(ThemeService themes)
+    {
+        if (themes.IsHighContrast) return ThemeService.Brush("TextSecondaryBrush");
+        UpdateGlassInkBrushes(themes);
+        return _railGlassCaptionBrush!;
+    }
+
+    private void ApplyGlassCaptionTargets(ThemeService themes)
+    {
+        if (PendingReviewInstructions is null && PendingReviewFeedback is null) return;
+        bool onGlass = !themes.IsHighContrast && (themes.ShowScene || themes.Translucent);
+        var brush = onGlass ? ResolveRailCaptionBrush(themes) : ThemeService.Brush("TextSecondaryBrush");
+        if (PendingReviewInstructions is not null) PendingReviewInstructions.Foreground = brush;
+        if (PendingReviewFeedback is not null) PendingReviewFeedback.Foreground = brush;
+    }
+
+    private void UpdateTrailingIconForeground(TextBlock icon, ThemeService themes)
+    {
+        icon.Opacity = 1.0;
+        if (_wallpaperConfigOpen && ReferenceEquals(icon, WallpaperConfigTrailingIcon))
+        {
+            icon.Foreground = ThemeService.Brush("PrimaryBrush");
+            return;
+        }
+        bool active = _activeTrailingIcons.Contains(icon);
+        if (themes.IsHighContrast)
+        {
+            icon.Foreground = ThemeService.Brush(active ? "TextPrimaryBrush" : "TextSecondaryBrush");
+            return;
+        }
+        UpdateGlassInkBrushes(themes);
+        icon.Foreground = active ? _railGlassIconActiveBrush! : _railGlassIconBrush!;
+    }
+
+    private void UpdateWallpaperConfigLeftIconForeground(ThemeService themes, bool floating)
+    {
+        if (WallpaperConfigLeftIcon is null) return;
+        if (_wallpaperConfigOpen && !floating)
+            WallpaperConfigLeftIcon.Foreground = ThemeService.Brush("PrimaryBrush");
+        else if (_railInkOverridden && _railAdaptivePrimaryBrush is not null)
+            WallpaperConfigLeftIcon.Foreground = _railAdaptivePrimaryBrush;
+        else
+            WallpaperConfigLeftIcon.Foreground = ThemeService.Brush("TextPrimaryBrush");
+    }
+
     private void CollectRailTargets()
     {
-        if (_railFixedLabels is not null && _railScrolledLabels is not null && _railInkTargets is not null && _railIconTargets is not null)
+        if (_railFixedLabels is not null && _railScrolledLabels is not null
+            && _railSecondaryShadowTargets is not null && _railInkTargets is not null && _railIconTargets is not null)
             return;
 
         _railFixedLabels = [];
         _railScrolledLabels = [];
+        _railSecondaryShadowTargets = [];
         _railInkTargets = [];
         _railIconTargets = [];
+        var sectionStyle = Resources["RailSection"] as Style;
+        var trailingIconStyle = Resources["RailTrailingIcon"] as Style;
 
         void Walk(DependencyObject node, bool inScrollViewer)
         {
-            if (ReferenceEquals(node, RailArt) || ReferenceEquals(node, PinnedSavedViewsPanel) || ReferenceEquals(node, RailBottomFade)) return;
+            if (ReferenceEquals(node, RailArt) || ReferenceEquals(node, PinnedSavedViewsPanel)) return;
             if (node is Canvas { Name: "RailTextShadowHost" }) return;
 
             bool childInScroll = inScrollViewer || ReferenceEquals(node, RailScrollViewer);
@@ -1262,15 +1335,21 @@ public sealed partial class MainPage
                 if (childInScroll) _railScrolledLabels.Add(tb);
                 else _railFixedLabels.Add(tb);
 
-                bool isSecondary = ReferenceEquals(tb, PlaybackStatusText)
-                    || (tb.Style is Style s && ReferenceEquals(s, Resources["RailSection"]));
-                _railInkTargets.Add((tb, isSecondary));
+                RailInkKind kind = tb.Style is Style s && ReferenceEquals(s, trailingIconStyle)
+                    ? RailInkKind.Icon
+                    : ReferenceEquals(tb, PlaybackStatusText)
+                        || ReferenceEquals(tb, RailBottomFadeChevron)
+                        || (tb.Style is Style rs && ReferenceEquals(rs, sectionStyle))
+                        ? RailInkKind.Caption
+                        : RailInkKind.Primary;
+                _railInkTargets.Add((tb, kind));
+                if (kind != RailInkKind.Primary)
+                    _railSecondaryShadowTargets.Add(tb);
                 return;
             }
             if (node is FontIcon icon)
             {
-                bool isSecondary = icon.Style is Style s && ReferenceEquals(s, Resources["RailTrailingIcon"]);
-                _railIconTargets.Add((icon, isSecondary));
+                _railIconTargets.Add(icon);
                 return;
             }
 
@@ -1286,10 +1365,11 @@ public sealed partial class MainPage
     {
         var decision = themes.RailReadability;
         bool themeLight = themes.Mode == ElementTheme.Light;
-        bool shouldOverrideInk = themes.ShowScene && !themes.SuppressFollowArtwork && themes.Current.Personal && decision.UseDarkInk != themeLight;
-
-        if (!shouldOverrideInk && !_railInkOverridden && !decision.UseShadow && _railShadow is null)
-            return;
+        bool highContrast = themes.IsHighContrast;
+        bool shouldOverridePrimaryInk = !highContrast && themes.ShowScene && !themes.SuppressFollowArtwork
+            && themes.Current.Personal && decision.UseDarkInk != themeLight;
+        bool allowRailShadow = !highContrast && !themes.Current.LowMemory
+            && (themes.ShowScene || themes.Translucent || themes.RailTranslucent) && decision.UseShadow;
 
         if (!RailRoot.IsLoaded)
         {
@@ -1302,35 +1382,50 @@ public sealed partial class MainPage
         }
         CollectRailTargets();
 
-        if (shouldOverrideInk)
+        if (!highContrast)
+            UpdateGlassInkBrushes(themes);
+
+        if (shouldOverridePrimaryInk)
         {
             _railAdaptivePrimaryBrush ??= new SolidColorBrush();
-            _railAdaptiveSecondaryBrush ??= new SolidColorBrush();
             _railAdaptivePrimaryBrush.Color = ToWinColor(decision.UseDarkInk
                 ? TextReadabilityMath.DarkInkHeading
                 : TextReadabilityMath.LightInkHeading);
-            _railAdaptiveSecondaryBrush.Color = ToWinColor(decision.UseDarkInk
-                ? TextReadabilityMath.DarkInkCaption
-                : TextReadabilityMath.LightInkCaption);
-
-            foreach (var (tb, secondary) in _railInkTargets!)
-                tb.Foreground = secondary ? _railAdaptiveSecondaryBrush : _railAdaptivePrimaryBrush;
-            foreach (var (icon, secondary) in _railIconTargets!)
-                icon.Foreground = secondary ? _railAdaptiveSecondaryBrush : _railAdaptivePrimaryBrush;
             _railInkOverridden = true;
         }
-        else if (_railInkOverridden)
+        else
         {
-            var primary = ThemeService.Brush("TextPrimaryBrush");
-            var secondary = ThemeService.Brush("TextSecondaryBrush");
-            foreach (var (tb, isSecondary) in _railInkTargets!)
-                tb.Foreground = isSecondary ? secondary : primary;
-            foreach (var (icon, isSecondary) in _railIconTargets!)
-                icon.Foreground = isSecondary ? secondary : primary;
             _railInkOverridden = false;
         }
 
-        if (!decision.UseShadow)
+        var primaryBrush = shouldOverridePrimaryInk ? _railAdaptivePrimaryBrush! : ThemeService.Brush("TextPrimaryBrush");
+        var captionBrush = highContrast ? ThemeService.Brush("TextSecondaryBrush") : _railGlassCaptionBrush!;
+        bool floatingConfig = IsWallpaperConfigFloating();
+
+        foreach (var (tb, kind) in _railInkTargets!)
+        {
+            switch (kind)
+            {
+                case RailInkKind.Caption:
+                    tb.Foreground = captionBrush;
+                    break;
+                case RailInkKind.Icon:
+                    UpdateTrailingIconForeground(tb, themes);
+                    break;
+                default:
+                    tb.Foreground = primaryBrush;
+                    break;
+            }
+        }
+        foreach (var icon in _railIconTargets!)
+        {
+            if (ReferenceEquals(icon, WallpaperConfigLeftIcon))
+                UpdateWallpaperConfigLeftIconForeground(themes, floatingConfig);
+            else
+                icon.Foreground = primaryBrush;
+        }
+
+        if (!allowRailShadow)
         {
             _railShadow?.Clear();
             return;
@@ -1342,7 +1437,12 @@ public sealed partial class MainPage
             var host = TextShadowHelper.EnsureBehindHost(RailRoot, "RailTextShadowHost", insertIndex: 1, margin: new Thickness(-12, 0, -12, 0));
             _railShadow = new TextShadowHelper(host, RailScrollViewer);
         }
-        _railShadow.Apply(decision, _railFixedLabels!, _railScrolledLabels);
+        _railShadow.Apply(
+            decision,
+            _railFixedLabels!,
+            _railScrolledLabels,
+            secondaryTargets: _railSecondaryShadowTargets,
+            secondaryOpacityScale: GlassSecondaryShadowScale);
     }
 
     private void ApplyThemeResources()

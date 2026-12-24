@@ -43,6 +43,7 @@ internal sealed class TextShadowHelper : IDisposable
         public required TextBlock Target { get; init; }
         public required bool InScrollViewer { get; init; }
         public required ContainerVisual Root { get; init; }
+        public float OpacityScale { get; set; } = 1f;
         public List<(SpriteVisual Visual, DropShadow Shadow)> Layers { get; } = new(5);
         public CompositionBrush? Mask { get; set; }
         public long VisibilityToken { get; set; }
@@ -100,7 +101,9 @@ internal sealed class TextShadowHelper : IDisposable
         TextReadabilityDecision decision,
         IReadOnlyList<TextBlock> targets,
         IReadOnlyList<TextBlock>? scrolledTargets = null,
-        bool singleLayerFallback = false)
+        bool singleLayerFallback = false,
+        IReadOnlySet<TextBlock>? secondaryTargets = null,
+        float secondaryOpacityScale = 1f)
     {
         if (_disposed) return;
 
@@ -122,7 +125,7 @@ internal sealed class TextShadowHelper : IDisposable
         if (!_active || !MatchesTargets(targets, scrolledTargets))
         {
             Clear();
-            Build(targets, scrolledTargets);
+            Build(targets, scrolledTargets, secondaryTargets, secondaryOpacityScale);
             return;
         }
 
@@ -130,11 +133,20 @@ internal sealed class TextShadowHelper : IDisposable
         var shadowColor = ToOpaqueColor(decision.ShadowColor);
         foreach (var entry in _entries)
         {
+            entry.OpacityScale = ResolveOpacityScale(entry.Target, secondaryTargets, secondaryOpacityScale);
             ConfigureEntryShadows(entry, shadowColor);
             SyncEntry(entry, refreshMask: false);
         }
         UpdateScrollClip();
     }
+
+    private static float ResolveOpacityScale(
+        TextBlock target,
+        IReadOnlySet<TextBlock>? secondaryTargets,
+        float secondaryOpacityScale) =>
+        secondaryTargets is not null && secondaryTargets.Contains(target)
+            ? Math.Clamp(secondaryOpacityScale, 0f, 1f)
+            : 1f;
 
     private bool MatchesTargets(IReadOnlyList<TextBlock> fixedTargets, IReadOnlyList<TextBlock>? scrolledTargets)
     {
@@ -158,7 +170,11 @@ internal sealed class TextShadowHelper : IDisposable
         return true;
     }
 
-    private void Build(IReadOnlyList<TextBlock> fixedTargets, IReadOnlyList<TextBlock>? scrolledTargets)
+    private void Build(
+        IReadOnlyList<TextBlock> fixedTargets,
+        IReadOnlyList<TextBlock>? scrolledTargets,
+        IReadOnlySet<TextBlock>? secondaryTargets,
+        float secondaryOpacityScale)
     {
         try
         {
@@ -206,12 +222,14 @@ internal sealed class TextShadowHelper : IDisposable
 
             var shadowColor = ToOpaqueColor(_decision.ShadowColor);
             foreach (var tb in fixedTargets)
-                AddEntry(compositor, _fixedRoot, tb, inScrollViewer: false, shadowColor);
+                AddEntry(compositor, _fixedRoot, tb, inScrollViewer: false, shadowColor,
+                    ResolveOpacityScale(tb, secondaryTargets, secondaryOpacityScale));
 
             if (scrolledTargets is not null && _scrollContentRoot is not null)
             {
                 foreach (var tb in scrolledTargets)
-                    AddEntry(compositor, _scrollContentRoot, tb, inScrollViewer: true, shadowColor);
+                    AddEntry(compositor, _scrollContentRoot, tb, inScrollViewer: true, shadowColor,
+                        ResolveOpacityScale(tb, secondaryTargets, secondaryOpacityScale));
             }
 
             HookAncestorLayoutObservers();
@@ -230,7 +248,7 @@ internal sealed class TextShadowHelper : IDisposable
         }
     }
 
-    private void AddEntry(Compositor compositor, ContainerVisual parent, TextBlock target, bool inScrollViewer, Color shadowColor)
+    private void AddEntry(Compositor compositor, ContainerVisual parent, TextBlock target, bool inScrollViewer, Color shadowColor, float opacityScale)
     {
         var entryRoot = compositor.CreateContainerVisual();
         entryRoot.IsVisible = false;
@@ -239,7 +257,8 @@ internal sealed class TextShadowHelper : IDisposable
         {
             Target = target,
             InScrollViewer = inScrollViewer,
-            Root = entryRoot
+            Root = entryRoot,
+            OpacityScale = opacityScale
         };
 
         ConfigureEntryShadows(entry, shadowColor);
@@ -289,6 +308,7 @@ internal sealed class TextShadowHelper : IDisposable
             shadow.Dispose();
         }
 
+        float scaledOpacity = Math.Clamp(_decision.ShadowOpacity * entry.OpacityScale, 0f, 1f);
         if (useTightMultiLayer)
         {
             // Bottom-most layer (index 0) is the subtle gravity drop; top 4 layers (1..4) hug glyph edges.
@@ -296,9 +316,9 @@ internal sealed class TextShadowHelper : IDisposable
             dropShadow.Color = shadowColor;
             dropShadow.BlurRadius = FolderChromeReadabilityMath.TightShadowDropBlurRadius;
             dropShadow.Offset = new Vector3(0f, FolderChromeReadabilityMath.TightShadowDropOffsetY, 0f);
-            dropShadow.Opacity = Math.Clamp(_decision.ShadowOpacity * FolderChromeReadabilityMath.TightShadowDropLayerScale, 0f, 1f);
+            dropShadow.Opacity = Math.Clamp(scaledOpacity * FolderChromeReadabilityMath.TightShadowDropLayerScale, 0f, 1f);
 
-            float tightAlpha = Math.Clamp(_decision.ShadowOpacity * FolderChromeReadabilityMath.TightShadowLayerScale, 0f, 1f);
+            float tightAlpha = Math.Clamp(scaledOpacity * FolderChromeReadabilityMath.TightShadowLayerScale, 0f, 1f);
             var offsets = FolderChromeReadabilityMath.TightShadowOffsets;
             for (int i = 0; i < 4; i++)
             {
@@ -314,7 +334,7 @@ internal sealed class TextShadowHelper : IDisposable
         var single = entry.Layers[0].Shadow;
         single.Color = shadowColor;
         single.BlurRadius = _decision.ShadowBlurRadius;
-        single.Opacity = _decision.ShadowOpacity;
+        single.Opacity = scaledOpacity;
         single.Offset = new Vector3(0f, _decision.ShadowOffsetY, 0f);
     }
 
