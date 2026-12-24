@@ -20,10 +20,6 @@ internal sealed record SceneTheme(string Id, string Name, string? Atlas, int Row
 {
     internal static readonly SceneTheme[] All =
     [
-        new("winter", UiText.Get("冬日雪岭"), "Seasons", 0, "10192B", "EDF3FC", "9DC8FF", "225EA1"),
-        new("noel", UiText.Get("圣诞灯火"), "Seasons", 1, "0F231F", "F4F4E9", "F3C181", "8C3C33"),
-        new("sakura", UiText.Get("樱色暮春"), "Seasons", 2, "271D29", "FBF1F0", "FFA9B4", "A33255", 7),
-        new("gothic", UiText.Get("哥特蔷薇"), "Seasons", 3, "1B111A", "F5EBEB", "F28996", "8C203E", 4),
         new("mono", UiText.Get("黑白留白"), null, 0, "151515", "F7F7F7", "EDEDED", "242424", 3),
         new("city", UiText.Get("东京晨雾"), "Tokyo", 0, "071D29", "E9F6F7", "56DEDB", "006A76", 6),
         new("camp", UiText.Get("荒原湖畔"), "Moor", 0, "171F37", "F1F2FA", "FFBE8E", "914821"),
@@ -58,6 +54,8 @@ internal sealed record AppearanceSettings
 {
     internal const string FileName = "appearance.json";
     public string Scene { get; init; } = SceneTheme.DefaultId;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ActivePresetId { get; init; }
     public string? ArtworkId { get; init; }
     public IconCrop? Icon { get; init; }
     public string? ArtworkTint { get; init; }
@@ -88,8 +86,14 @@ internal sealed record AppearanceSettings
     internal bool Personal => Scene == SceneTheme.CustomId;
     internal string Ink => !Personal ? Scene : Pattern switch { 1 => "grain", 2 => "camp", 3 => "city", _ => "none" };
     internal static bool ValidId(string? id) => id is { Length: 32 } && id.All(char.IsAsciiHexDigit);
-    internal static string ArtworkPath(string directory, string id) => ValidId(id)
+    internal static string LegacyArtworkPath(string directory, string id) => ValidId(id)
         ? Path.Combine(directory, "theme-" + id + ".png") : throw new ArgumentException(nameof(id));
+    internal static string ArtworkPath(string directory, string id)
+    {
+        if (!ValidId(id)) throw new ArgumentException(nameof(id));
+        string presetPath = ThemePresetStore.PresetArtworkPath(directory, id);
+        return File.Exists(presetPath) ? presetPath : Path.Combine(directory, "theme-" + id + ".png");
+    }
     public ThemePreference Mode { get; init; } = ThemePreference.FollowSystem;
     public string? Accent { get; init; }
     public string? Background { get; init; }
@@ -148,6 +152,7 @@ internal sealed record AppearanceSettings
     internal AppearanceSettings Normalize() => this with
     {
         Scene = Personal && !ValidId(ArtworkId) ? SceneTheme.DefaultId : Theme.Id,
+        ActivePresetId = ActivePresetId is { } pid && pid != Guid.Empty ? pid : null,
         Icon = Icon is { } icon && ValidId(icon.Id) ? icon.Clamp() : null,
         ArtworkId = ValidId(ArtworkId) ? ArtworkId : null, ArtworkTint = Hex(ArtworkTint), ArtworkAccent = Hex(ArtworkAccent),
         ArtworkAspect = double.IsFinite(ArtworkAspect) ? Math.Clamp(ArtworkAspect, .01, 100) : 16d / 9,

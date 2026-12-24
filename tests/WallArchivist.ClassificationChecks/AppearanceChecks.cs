@@ -6,9 +6,11 @@ internal static class AppearanceChecks
     public static void Run(string directory, Action<bool, string> check)
     {
         var defaults = AppearanceSettings.Read(directory);
-        check(SceneTheme.All.Select(t => t.Id).Distinct().Count() == 9 &&
-              SceneTheme.All.All(t => new[] { t.Night, t.Day, t.NightAccent, t.DayAccent }.All(c => AppearanceSettings.Hex(c) == c)),
-              "Nine scenes have valid light and dark palettes");
+        check(SceneTheme.All.Select(t => t.Id).Distinct().Count() == 5 &&
+              SceneTheme.All.All(t => t.Atlas != "Seasons" && new[] { t.Night, t.Day, t.NightAccent, t.DayAccent }.All(c => AppearanceSettings.Hex(c) == c)),
+              "Five built-in scenes have valid light and dark palettes without Seasons.png");
+        check(new[] { "winter", "noel", "sakura", "gothic" }.All(oldId => SceneTheme.Find(oldId).Id == SceneTheme.DefaultId),
+              "All four removed themes fall back smoothly to city");
         check(!defaults.RotateMature && !defaults.RotateUnknown && defaults.CanRotate, "Sensitive cover options default off");
         var settings = defaults with { Scene = "gilt", Accent = "#faf033", Background = "#181511",
             Mode = ThemePreference.Dark, RotateUnknown = true, RotateMature = true, Texture = 42, IntervalSeconds = 20 };
