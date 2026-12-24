@@ -74,25 +74,22 @@ public sealed partial class BilibiliHarvestWindow
         var outer = new StackPanel { Spacing = 10 };
         bool showSearchRow = snap.Bucket is BilibiliHarvestBucket.Unmatched
             or BilibiliHarvestBucket.SuspectedFakeCloudOnly
-            || count == 0;
-        if (showSearchRow)
-        {
-            if (_wsSearchHost.Parent is Panel prev) prev.Children.Remove(_wsSearchHost);
-            outer.Children.Add(_wsSearchHost);
-        }
+            || (count == 0 && snap.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper);
+        WorkspaceSearchHost.Visibility = showSearchRow ? Visibility.Visible : Visibility.Collapsed;
 
         if (count == 0)
         {
-            outer.Children.Add(new TextBlock
+            if (snap.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper)
             {
-                Text = snap.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper
-                    ? UiText.Get("其他视频")
-                    : UiText.Get("没找到对应的工坊作品"),
-                FontSize = 14,
-                Foreground = _textSecondaryBrush,
-                Margin = new Thickness(4, 24, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Center
-            });
+                outer.Children.Add(new TextBlock
+                {
+                    Text = UiText.Get("没找到对应的工坊作品"),
+                    FontSize = 14,
+                    Foreground = _textSecondaryBrush,
+                    Margin = new Thickness(4, 24, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+            }
             CandidateGridHost.Children.Add(outer);
             return;
         }
@@ -191,15 +188,26 @@ public sealed partial class BilibiliHarvestWindow
             _pulseTimer = DispatcherQueue.CreateTimer();
             _pulseTimer.IsRepeating = false;
             _pulseTimer.Interval = TimeSpan.FromMilliseconds(600);
-            _pulseTimer.Tick += (_, _) =>
-            {
-                _pulseWorkshopId = 0;
-                foreach (var card in _activeCards)
-                    ApplyCardPulseVisual(card, false);
-            };
+            _pulseTimer.Tick += OnPulseTimerTick;
         }
         _pulseTimer.Stop();
         _pulseTimer.Start();
+    }
+
+    private void OnPulseTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed) return;
+        _pulseWorkshopId = 0;
+        foreach (var card in _activeCards)
+            ApplyCardPulseVisual(card, false);
+    }
+
+    private void DisposePulseTimer()
+    {
+        if (_pulseTimer is null) return;
+        _pulseTimer.Stop();
+        _pulseTimer.Tick -= OnPulseTimerTick;
+        _pulseTimer = null;
     }
 
     private void ReleaseActiveCards()

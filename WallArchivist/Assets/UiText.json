@@ -4506,6 +4506,9 @@
     "{0}张封面未能重新比较": "Could not recompare {0} covers",
     "继续浏览": "Continue browsing",
     "工坊结果 {0}": "Workshop results ({0})",
-    "订阅成功后移出视频": "Remove videos after subscribing"
+    "订阅成功后移出视频": "Remove videos after subscribing",
+    "对比封面 [Space]": "Compare covers [Space]",
+    "可订阅与需要确认共用规则": "Use the same rules for Ready to subscribe and Needs review",
+    "订阅失败的视频会保留在原列表": "Videos with failed subscriptions will stay in their original list"
   }
 }

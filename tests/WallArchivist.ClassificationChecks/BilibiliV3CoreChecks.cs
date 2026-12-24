@@ -227,6 +227,23 @@ internal static class BilibiliV3CoreChecks
             && stats.ItemsLargestFirst[^1].WorkshopId == 61003 && !stats.ItemsLargestFirst[^1].IsSizeKnown
             && Math.Abs(stats.VideoShare - 300_000_000.0 / 450_000_000.0) < 1e-6,
             "Space stats deduplicate WorkshopIds, sort largest-first, keep unknown size separate from 0, and compute shares over known bytes");
+
+        // Same compilation with two entries selecting the same WorkshopId must expose BOTH EntryIds as sources.
+        var dupWs = MakeWs(62001, "Dup Comp Wall", "scene", "3840 x 2160", 80_000_000);
+        var dupComp = MakeItem("BV1dupComp", 2099, BilibiliHarvestBucket.SuspectedCompilation, [MakeRanked(dupWs, null)]);
+        dupComp.CompilationEntries =
+        [
+            new CompilationEntry("e1", "Entry 1", [MakeRanked(dupWs, null)], dupWs.Id, false, AlternativeLookupState.Loaded),
+            new CompilationEntry("e2", "Entry 2", [MakeRanked(dupWs, null)], dupWs.Id, false, AlternativeLookupState.Loaded)
+        ];
+        dupComp.SelectedWorkshopIds.Add(dupWs.Id);
+        dupComp.ShouldSubscribe = true;
+        var dupStats = BilibiliHarvestSpaceStats.Compute([dupComp]);
+        check(dupStats.UniqueItemCount == 1
+            && dupStats.ItemsLargestFirst.Length == 1
+            && dupStats.ItemsLargestFirst[0].SourceCount == 2
+            && dupStats.ItemsLargestFirst[0].Sources.Select(s => s.EntryId).OrderBy(x => x).SequenceEqual(["e1", "e2"]),
+            "Space stats track every EntryId when multiple entries in the same compilation select the same WorkshopId");
     }
 
     private static async Task RunCompilationAlternativesAndCheckpointCompatChecksAsync(Action<bool, string> check)

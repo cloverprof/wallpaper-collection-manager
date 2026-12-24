@@ -242,8 +242,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         AppWindow.SetPresenter(presenter);
         AppWindow.IsShownInSwitchers = true;
 
-        try { AppWindow.SetIcon(App.AppIconPath); }
-        catch (Exception ex) when (ex is IOException or ArgumentException or COMException) { }
+        WindowMaterialHelper.ApplySharedIcon(this, App.AppIconPath);
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarDragArea);
@@ -941,6 +940,7 @@ public sealed partial class WorkshopBrowserWindow : Window
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        Closed -= Window_Closed;
         SaveLastBrowseStateOnClose();
         StopRateLimitCountdown();
         CancelDebouncedSearch();
@@ -975,6 +975,16 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         // Mandatory per-HWND liquid-glass teardown (never affects MainWindow)
         WindowMaterialHelper.Detach(this, ref _backdrop);
+        try
+        {
+            InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
+                .SetRegionRects(NonClientRegionKind.Passthrough, []);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException) { }
+        try { SetTitleBar(null); } catch (Exception) { }
+        try { ExtendsContentIntoTitleBar = false; } catch (Exception) { }
+        try { AppWindow.TitleBar.ResetToDefault(); } catch (Exception) { }
+        try { Content = null; } catch (Exception) { }
         _windowCts.Dispose();
     }
 }

@@ -30,6 +30,7 @@ public sealed partial class BilibiliHarvestWindow
     }
 
     private readonly WheelSlotView[] _wheelSlots = new WheelSlotView[WheelPoolSize];
+    private readonly RectangleGeometry _wheelClipGeometry = new();
     private double _wheelHeight = 420;
     private double _wheelPitch = 60;
     private double _wheelVisualIndex;
@@ -61,13 +62,11 @@ public sealed partial class BilibiliHarvestWindow
 
     private WheelSlotView CreateWheelSlotView(int poolSlot)
     {
-        var coverSlot = CreateImageSlot(cornerRadius: 6);
+        var coverSlot = CreateImageSlot(cornerRadius: 6, showErrorOverlay: false);
         coverSlot.Frame.Width = _currentMetrics.WheelCoverWidth;
         coverSlot.Frame.Height = _currentMetrics.WheelCoverHeight;
         coverSlot.Frame.VerticalAlignment = VerticalAlignment.Center;
         coverSlot.Image.Stretch = Stretch.UniformToFill;
-        if (coverSlot.ErrorOverlay is not null)
-            coverSlot.ErrorOverlay.Visibility = Visibility.Collapsed;
 
         var title = new TextBlock
         {
@@ -181,7 +180,9 @@ public sealed partial class BilibiliHarvestWindow
         double h = e.NewSize.Height;
         double w = e.NewSize.Width;
         if (w <= 0 || h <= 0) return;
-        WheelRoot.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
+        _wheelClipGeometry.Rect = new Rect(0, 0, w, h);
+        if (!ReferenceEquals(WheelRoot.Clip, _wheelClipGeometry))
+            WheelRoot.Clip = _wheelClipGeometry;
         if (Math.Abs(h - _wheelHeight) >= 1.0)
         {
             _wheelHeight = h;
@@ -466,20 +467,26 @@ public sealed partial class BilibiliHarvestWindow
             if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
             {
                 slot.Cover.ClearAll();
+                slot.CoverFrame.Visibility = Visibility.Collapsed;
             }
-            else if (rebound || allowHeavyDecode)
+            else
             {
-                var target = new DecodeTarget(240, 135, PreviewPurpose.BiliList);
-                _coordinator.TryGetDisplayCoverBytes(item.Video.CoverUrl, target.PixelWidth, out var bytes);
-                BindImageSlot(
-                    slot.Cover,
-                    isBiliCover: true,
-                    identity: item.Video.CoverUrl ?? item.Key,
-                    updatedUnix: 0,
-                    url: item.Video.CoverUrl,
-                    cachedBytes: bytes,
-                    target: target,
-                    cacheOnly: !allowHeavyDecode && _wheelAnimating);
+                if (slot.CoverFrame.Visibility != Visibility.Visible)
+                    slot.CoverFrame.Visibility = Visibility.Visible;
+                if (rebound || allowHeavyDecode)
+                {
+                    var target = new DecodeTarget(240, 135, PreviewPurpose.BiliList);
+                    _coordinator.TryGetDisplayCoverBytes(item.Video.CoverUrl, target.PixelWidth, out var bytes);
+                    BindImageSlot(
+                        slot.Cover,
+                        isBiliCover: true,
+                        identity: item.Video.CoverUrl ?? item.Key,
+                        updatedUnix: 0,
+                        url: item.Video.CoverUrl,
+                        cachedBytes: bytes,
+                        target: target,
+                        cacheOnly: !allowHeavyDecode && _wheelAnimating);
+                }
             }
         }
     }

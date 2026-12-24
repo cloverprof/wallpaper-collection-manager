@@ -428,5 +428,14 @@ public sealed partial class BilibiliHarvestWindow
         AfterItemMutated(item);
     }
 
-    private void DisposeInspector() => CloseInspector();
+    private void DisposeInspector()
+    {
+        CloseInspector();
+        _inspSrcSlot?.ClearAll();
+        _inspRefSlot?.ClearAll();
+        _inspCurSlot?.ClearAll();
+        foreach (var t in _inspThumbSlots) t.ClearAll();
+        _inspThumbSlots.Clear();
+        _inspStrip?.Children.Clear();
+    }
 }

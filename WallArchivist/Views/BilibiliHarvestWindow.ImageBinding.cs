@@ -18,6 +18,7 @@ public sealed partial class BilibiliHarvestWindow
         public required Border Frame { get; init; }
         public required Border Skeleton { get; init; }
         public Button? ErrorOverlay { get; set; }
+        public bool ShowErrorOverlay { get; init; } = true;
         public RoutedEventHandler? RetryHandler { get; set; }
         private CancellationTokenSource? _cts;
         public CancellationTokenSource? Cts
@@ -37,6 +38,15 @@ public sealed partial class BilibiliHarvestWindow
             try { cts.Dispose(); } catch (ObjectDisposedException) { }
         }
 
+        public void DetachRetryHandler()
+        {
+            if (ErrorOverlay is not null && RetryHandler is not null)
+            {
+                ErrorOverlay.Click -= RetryHandler;
+                RetryHandler = null;
+            }
+        }
+
         public void ClearAll()
         {
             Generation++;
@@ -47,11 +57,7 @@ public sealed partial class BilibiliHarvestWindow
             Skeleton.Visibility = Visibility.Visible;
             if (ErrorOverlay is not null)
             {
-                if (RetryHandler is not null)
-                {
-                    ErrorOverlay.Click -= RetryHandler;
-                    RetryHandler = null;
-                }
+                DetachRetryHandler();
                 ErrorOverlay.Visibility = Visibility.Collapsed;
             }
         }
@@ -60,7 +66,7 @@ public sealed partial class BilibiliHarvestWindow
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _prefetchTimer;
     private readonly List<Action> _deferredDecodes = [];
 
-    private ImageSlot CreateImageSlot(double cornerRadius = 8)
+    private ImageSlot CreateImageSlot(double cornerRadius = 8, bool showErrorOverlay = true)
     {
         var skeleton = new Border
         {
@@ -75,25 +81,28 @@ public sealed partial class BilibiliHarvestWindow
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        var errorBtn = new Button
-        {
-            Visibility = Visibility.Collapsed,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Padding = new Thickness(10, 4, 10, 4),
-            CornerRadius = new CornerRadius(6),
-            FontSize = 11.5,
-            Background = _panelBrush,
-            Foreground = _textSecondaryBrush,
-            BorderThickness = new Thickness(1),
-            BorderBrush = _borderHairlineBrush,
-            Content = UiText.Get("图片加载失败") + " · " + UiText.Get("重试")
-        };
+        Button? errorBtn = showErrorOverlay
+            ? new Button
+            {
+                Visibility = Visibility.Collapsed,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(10, 4, 10, 4),
+                CornerRadius = new CornerRadius(6),
+                FontSize = 11.5,
+                Background = _panelBrush,
+                Foreground = _textSecondaryBrush,
+                BorderThickness = new Thickness(1),
+                BorderBrush = _borderHairlineBrush,
+                Content = UiText.Get("图片加载失败") + " · " + UiText.Get("重试")
+            }
+            : null;
 
         var inner = new Grid();
         inner.Children.Add(skeleton);
         inner.Children.Add(img);
-        inner.Children.Add(errorBtn);
+        if (errorBtn is not null)
+            inner.Children.Add(errorBtn);
 
         var frame = new Border
         {
@@ -106,7 +115,8 @@ public sealed partial class BilibiliHarvestWindow
             Image = img,
             Frame = frame,
             Skeleton = skeleton,
-            ErrorOverlay = errorBtn
+            ErrorOverlay = errorBtn,
+            ShowErrorOverlay = showErrorOverlay
         };
     }
 
@@ -139,22 +149,24 @@ public sealed partial class BilibiliHarvestWindow
         if (slot.BoundCacheKey == cacheKey && (slot.Image.Source is not null || slot.Cts is not null))
             return;
 
-        // Retry button re-triggers binding cleanly only on confirmed failure.
-        if (slot.ErrorOverlay is not null)
+        // Retry button re-triggers binding cleanly only on confirmed failure without capturing cachedBytes.
+        if (slot.ShowErrorOverlay && slot.ErrorOverlay is not null)
         {
             slot.ErrorOverlay.Visibility = Visibility.Collapsed;
-            if (slot.RetryHandler is not null)
-            {
-                slot.ErrorOverlay.Click -= slot.RetryHandler;
-                slot.RetryHandler = null;
-            }
+            slot.DetachRetryHandler();
             RoutedEventHandler handler = (_, _) =>
             {
                 slot.BoundCacheKey = null;
-                BindImageSlot(slot, isBiliCover, identity, updatedUnix, url, cachedBytes, target, cacheWorkshopId, externalCt, cacheOnly: false);
+                byte[]? retryBytes = LookupCachedSlotBytes(isBiliCover, url, target, cacheWorkshopId);
+                BindImageSlot(slot, isBiliCover, identity, updatedUnix, url, retryBytes, target, cacheWorkshopId, externalCt, cacheOnly: false);
             };
             slot.RetryHandler = handler;
             slot.ErrorOverlay.Click += handler;
+        }
+        else if (slot.ErrorOverlay is not null)
+        {
+            slot.DetachRetryHandler();
+            slot.ErrorOverlay.Visibility = Visibility.Collapsed;
         }
 
         // 2. Exact decoded cache hit -> commit synchronously on UI thread (ZERO skeleton flash!).
@@ -167,6 +179,7 @@ public sealed partial class BilibiliHarvestWindow
             slot.Image.Stretch = Stretch.Uniform;
             slot.Image.Source = exactBmp;
             slot.Skeleton.Visibility = Visibility.Collapsed;
+            slot.DetachRetryHandler();
             return;
         }
 
@@ -240,6 +253,7 @@ public sealed partial class BilibiliHarvestWindow
                     slot.Image.Stretch = Stretch.Uniform;
                     slot.Image.Source = bmp;
                     slot.Skeleton.Visibility = Visibility.Collapsed;
+                    slot.DetachRetryHandler();
                     if (slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Collapsed;
                 }
                 if (!needHigherAsset || cacheOnly)
@@ -252,14 +266,16 @@ public sealed partial class BilibiliHarvestWindow
                 if (bytes is null && Current() && slot.Image.Source is null)
                 {
                     slot.Skeleton.Visibility = Visibility.Visible;
-                    if (slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Visible;
+                    if (slot.ShowErrorOverlay && slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Visible;
                 }
                 return;
             }
 
-            await _downloadGate.WaitAsync(ct);
+            bool acquiredDownload = false;
             try
             {
+                await _downloadGate.WaitAsync(ct);
+                acquiredDownload = true;
                 if (!Current()) return;
                 byte[]? fetched = isBiliCover
                     ? (target.UsesFullResolutionAsset
@@ -269,7 +285,7 @@ public sealed partial class BilibiliHarvestWindow
 
                 if (fetched is not { Length: > 0 })
                 {
-                    if (Current() && slot.Image.Source is null && slot.ErrorOverlay is not null)
+                    if (Current() && slot.Image.Source is null && slot.ShowErrorOverlay && slot.ErrorOverlay is not null)
                         slot.ErrorOverlay.Visibility = Visibility.Visible;
                     return;
                 }
@@ -292,18 +308,23 @@ public sealed partial class BilibiliHarvestWindow
                     slot.Image.Stretch = Stretch.Uniform;
                     slot.Image.Source = bmp;
                     slot.Skeleton.Visibility = Visibility.Collapsed;
+                    slot.DetachRetryHandler();
                     if (slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Collapsed;
                 }
             }
+            catch (ObjectDisposedException) when (Volatile.Read(ref _imagePipelineDisposed) != 0 || _isClosed) { }
             finally
             {
-                _downloadGate.Release();
+                if (acquiredDownload)
+                {
+                    try { _downloadGate.Release(); } catch (ObjectDisposedException) { }
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (Current() && slot.Image.Source is null && slot.ErrorOverlay is not null)
+            if (Current() && slot.Image.Source is null && slot.ShowErrorOverlay && slot.ErrorOverlay is not null)
                 slot.ErrorOverlay.Visibility = Visibility.Visible;
             System.Diagnostics.Debug.WriteLine($"V3 image slot skipped: {ex.GetType().Name}");
         }
@@ -315,6 +336,20 @@ public sealed partial class BilibiliHarvestWindow
                 try { localCts.Dispose(); } catch (ObjectDisposedException) { }
             }
         }
+    }
+
+    private byte[]? LookupCachedSlotBytes(bool isBiliCover, string? url, DecodeTarget target, ulong? cacheWorkshopId)
+    {
+        if (isBiliCover)
+            return _coordinator.TryGetDisplayCoverBytes(url, target.PixelWidth, out var b) ? b : null;
+        if (cacheWorkshopId is { } id and > 0)
+        {
+            if (_coordinator.TryGetCardPreview(id, out var cardBytes) && cardBytes is { Length: > 0 })
+                return cardBytes;
+            if (_coordinator.TryGetCachedPreviewBytes(id, out var cached) && cached is { Length: > 0 })
+                return cached;
+        }
+        return null;
     }
 
     private void ScheduleAdjacentPrefetch(int selectedIndex)

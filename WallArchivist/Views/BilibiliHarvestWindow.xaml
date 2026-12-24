@@ -381,6 +381,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="44" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
@@ -398,8 +399,12 @@
                         <!-- Candidate / Compilation Toolbar (44 DIP) -->
                         <Grid x:Name="WorkspaceToolbarHost" Grid.Row="3" Height="44" />
 
+                        <!-- Fixed dedicated manual search row (toggled via Visibility only — zero reparenting) -->
+                        <Grid x:Name="WorkspaceSearchHost" Grid.Row="4" ColumnSpacing="8" Margin="0,0,0,2"
+                              Visibility="Collapsed" />
+
                         <!-- Zero-Pagination Responsive Multi-Row Candidate / Compilation / History Grid -->
-                        <ScrollViewer x:Name="CandidateScrollViewer" Grid.Row="4"
+                        <ScrollViewer x:Name="CandidateScrollViewer" Grid.Row="5"
                                       VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled"
                                       Padding="0,4,4,8">

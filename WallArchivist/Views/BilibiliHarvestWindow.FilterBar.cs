@@ -104,7 +104,7 @@ public sealed partial class BilibiliHarvestWindow
             Padding = new Thickness(10, 0, 10, 0),
             CornerRadius = new CornerRadius(6),
             FontSize = 12.5,
-            Content = $"{UiText.Get("对比封面")} [Space]"
+            Content = UiText.Get("对比封面 [Space]")
         };
         _tbCompareBtn.Click += (_, _) =>
         {
@@ -201,7 +201,7 @@ public sealed partial class BilibiliHarvestWindow
             int total = snap.CompilationEntries.Length;
             int picked = snap.CompilationEntries.Count(e => e.SelectedWorkshopId is > 0);
             _compSummaryText.Text = UiText.Format($"共{total}张，已选{picked}张");
-            _compSelectAllBtn.Content = UiText.Format($"全选{total}张");
+            _compSelectAllBtn.Content = total == 0 ? UiText.Get("全选") : UiText.Format($"全选{total}张");
             _compSelectAllBtn.IsEnabled = interactive && total > 0;
             _compDeselectAllBtn.IsEnabled = interactive && picked > 0;
             _compLookupAltsBtn.IsEnabled = interactive && total > 0;
@@ -281,7 +281,7 @@ public sealed partial class BilibiliHarvestWindow
                 _candidatePresetBar = null;
         };
 
-        var linked = new CheckBox { Content = UiText.Get("已匹配与待确认共用规则"), IsChecked = Preferences.LinkTabs };
+        var linked = new CheckBox { Content = UiText.Get("可订阅与需要确认共用规则"), IsChecked = Preferences.LinkTabs };
         panel.Children.Add(linked);
 
         var visRow = new Grid();

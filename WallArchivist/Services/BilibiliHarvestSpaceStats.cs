@@ -96,9 +96,7 @@ internal static class BilibiliHarvestSpaceStats
                 if (candidate is null) continue;
                 if (isEligible is not null && !isEligible(item, wsId)) continue;
 
-                string? entryId = ResolveEntryId(item, wsId);
-                var source = new PendingSubscriptionSource(item.Key, entryId, videoTitle, tab, sourceName);
-
+                var entryIds = ResolveEntryIds(item, wsId);
                 if (!byWorkshopId.TryGetValue(wsId, out var acc))
                 {
                     var ws = candidate.Item;
@@ -119,8 +117,20 @@ internal static class BilibiliHarvestSpaceStats
                     acc.IsSizeKnown = true;
                 }
 
-                if (!acc.ContainsSource(item.Key, entryId))
-                    acc.Sources.Add(source);
+                if (entryIds.Count == 0)
+                {
+                    if (!acc.ContainsSource(item.Key, null))
+                        acc.Sources.Add(new PendingSubscriptionSource(item.Key, null, videoTitle, tab, sourceName));
+                }
+                else
+                {
+                    for (int k = 0; k < entryIds.Count; k++)
+                    {
+                        string entryId = entryIds[k];
+                        if (!acc.ContainsSource(item.Key, entryId))
+                            acc.Sources.Add(new PendingSubscriptionSource(item.Key, entryId, videoTitle, tab, sourceName));
+                    }
+                }
             }
         }
 
@@ -256,17 +266,18 @@ internal static class BilibiliHarvestSpaceStats
         return null;
     }
 
-    private static string? ResolveEntryId(BilibiliHarvestItem item, ulong workshopId)
+    private static List<string> ResolveEntryIds(BilibiliHarvestItem item, ulong workshopId)
     {
+        var ids = new List<string>();
         if (item.CompilationEntries is not { Count: > 0 })
-            return null;
+            return ids;
         for (int i = 0; i < item.CompilationEntries.Count; i++)
         {
             var entry = item.CompilationEntries[i];
             if (entry.SelectedWorkshopId == workshopId)
-                return entry.EntryId;
+                ids.Add(entry.EntryId);
         }
-        return null;
+        return ids;
     }
 
     private sealed class Accumulator(

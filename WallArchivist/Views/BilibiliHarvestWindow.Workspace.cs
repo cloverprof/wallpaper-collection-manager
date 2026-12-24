@@ -22,7 +22,6 @@ public sealed partial class BilibiliHarvestWindow
     private CheckBox _wsCleanupCheck = null!;
     private Button _wsSkipButton = null!;
     private Button _wsMoreButton = null!;
-    private Grid _wsSearchHost = null!;
     private TextBox _wsSearchBox = null!;
     private Button _wsSearchBtn = null!;
 
@@ -163,10 +162,11 @@ public sealed partial class BilibiliHarvestWindow
         Grid.SetColumn(right, 1);
         SourceInfoGrid.Children.Add(right);
 
-        // Shared inline manual search row shown for No Match / empty candidates / manual re-search.
-        _wsSearchHost = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 0, 0, 10) };
-        _wsSearchHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _wsSearchHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // Fixed dedicated inline manual search row in WorkspaceContentGrid (never reparented).
+        WorkspaceSearchHost.Children.Clear();
+        WorkspaceSearchHost.ColumnDefinitions.Clear();
+        WorkspaceSearchHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        WorkspaceSearchHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _wsSearchBox = new TextBox
         {
             Height = 34,
@@ -193,8 +193,8 @@ public sealed partial class BilibiliHarvestWindow
             }
         };
         Grid.SetColumn(_wsSearchBtn, 1);
-        _wsSearchHost.Children.Add(_wsSearchBox);
-        _wsSearchHost.Children.Add(_wsSearchBtn);
+        WorkspaceSearchHost.Children.Add(_wsSearchBox);
+        WorkspaceSearchHost.Children.Add(_wsSearchBtn);
     }
 
     private void UpdateSourceHeaderMetrics(BilibiliV3WindowMetrics metrics)
@@ -243,12 +243,23 @@ public sealed partial class BilibiliHarvestWindow
         // Cloud links row (domain only — never dump giant raw URLs across the workspace!)
         RenderWorkspaceCloudLinks(snap);
 
-        // Status note (manual pick filtered out / cloud explanation / error)
+        bool isIgnored = snap.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper;
+        WorkspaceToolbarHost.Visibility = isIgnored ? Visibility.Collapsed : Visibility.Visible;
+        if (isIgnored)
+            WorkspaceSearchHost.Visibility = Visibility.Collapsed;
+
+        // Status note (manual pick filtered out / cloud explanation / non-wallpaper note)
         if (snap.IsManualPickFilteredOut)
         {
             _wsStatusNote.Visibility = Visibility.Visible;
             _wsStatusNote.Text = UiText.Get("之前选的版本已被筛掉");
             _wsStatusNote.Foreground = _dotPendingBrush;
+        }
+        else if (isIgnored)
+        {
+            _wsStatusNote.Visibility = Visibility.Visible;
+            _wsStatusNote.Text = UiText.Get("非壁纸视频，不加载封面，不参与订阅或移出。");
+            _wsStatusNote.Foreground = _textSecondaryBrush;
         }
         else if (snap.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly)
         {
@@ -349,6 +360,7 @@ public sealed partial class BilibiliHarvestWindow
     {
         SourceInfoGrid.Visibility = Visibility.Collapsed;
         WorkspaceToolbarHost.Visibility = Visibility.Collapsed;
+        WorkspaceSearchHost.Visibility = Visibility.Collapsed;
         CandidateGridHost.Children.Clear();
         CandidateGridHost.RowDefinitions.Clear();
         CandidateGridHost.ColumnDefinitions.Clear();
@@ -369,6 +381,7 @@ public sealed partial class BilibiliHarvestWindow
     {
         SourceInfoGrid.Visibility = Visibility.Collapsed;
         WorkspaceToolbarHost.Visibility = Visibility.Collapsed;
+        WorkspaceSearchHost.Visibility = Visibility.Collapsed;
         CandidateGridHost.Children.Clear();
         CandidateGridHost.RowDefinitions.Clear();
         CandidateGridHost.ColumnDefinitions.Clear();
