@@ -824,67 +824,32 @@ public sealed partial class WorkshopBrowserWindow : Window
         bool alt = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
         // Ctrl+Shift+G always resets immediately to safe G-only mode even inside TextBoxes
-        if (ctrl && shift && e.Key == VirtualKey.G)
+        if (ctrl && shift && e.Key == VirtualKey.G) { e.Handled = true; ResetToSafeEveryoneOnly(); return; }
+        if (ctrl && !shift && !alt && e.Key == VirtualKey.F && _activeTab == WorkshopBrowserTab.Explore)
         {
-            e.Handled = true;
-            ResetToSafeEveryoneOnly();
-            return;
+            e.Handled = true; SearchInput.Focus(FocusState.Keyboard); SearchInput.SelectAll(); return;
         }
-
         if (e.Key == VirtualKey.Escape)
         {
             if (_detailDrawerOpen || OverlayDrawerHost.Visibility == Visibility.Visible)
-            {
-                e.Handled = true;
-                CloseDetailDrawer();
-                CloseOverlayDrawer();
-                return;
-            }
-            if (IsTextInputFocused())
-            {
-                e.Handled = true;
-                CardsScrollViewer.Focus(FocusState.Programmatic);
-            }
+            { e.Handled = true; CloseDetailDrawer(); CloseOverlayDrawer(); }
+            else if (_queueExpanded)
+            { e.Handled = true; _queueExpanded = false; UpdateQueueDrawerVisibility(); }
+            else if (IsTextInputFocused() && _activeTab == WorkshopBrowserTab.Explore)
+            { e.Handled = true; CardsScrollViewer.Focus(FocusState.Programmatic); }
             return;
         }
-
-        if (alt && e.Key == VirtualKey.Left)
-        {
-            e.Handled = true;
-            NavigateHistory(-1);
-            return;
-        }
-        if (alt && e.Key == VirtualKey.Right)
-        {
-            e.Handled = true;
-            NavigateHistory(1);
-            return;
-        }
-
-        if (IsTextInputFocused() || _activeTab != WorkshopBrowserTab.Explore)
-            return;
-
+        if (alt && e.Key == VirtualKey.Left) { e.Handled = true; NavigateHistory(-1); return; }
+        if (alt && e.Key == VirtualKey.Right) { e.Handled = true; NavigateHistory(1); return; }
+        if (IsTextInputFocused() || _activeTab != WorkshopBrowserTab.Explore) return;
         // '/' key focuses omni-search box
         if ((int)e.Key == 191 && !ctrl && !shift && !alt)
         {
-            e.Handled = true;
-            SearchInput.Focus(FocusState.Keyboard);
-            SearchInput.SelectAll();
-            return;
+            e.Handled = true; SearchInput.Focus(FocusState.Keyboard); SearchInput.SelectAll(); return;
         }
-
         // '[' / ']' paginate previous / next
-        if ((int)e.Key == 219 && !ctrl && !alt)
-        {
-            e.Handled = true;
-            GoToRelativePage(-1);
-            return;
-        }
-        if ((int)e.Key == 221 && !ctrl && !alt)
-        {
-            e.Handled = true;
-            GoToRelativePage(1);
-        }
+        if ((int)e.Key == 219 && !ctrl && !alt) { e.Handled = true; GoToRelativePage(-1); return; }
+        if ((int)e.Key == 221 && !ctrl && !alt) { e.Handled = true; GoToRelativePage(1); }
     }
 
     internal void RefreshExternalLibraryState()

@@ -472,17 +472,15 @@ public sealed partial class WorkshopBrowserWindow
             var def = defs[i];
             var btn = new Button
             {
-                Content = def.GetDisplayName(!UiText.IsEnglish),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 FontSize = 11,
                 Height = 25,
                 Padding = new Thickness(6, 0, 6, 0),
                 CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(1),
-                BorderBrush = _borderHairlineBrush,
-                Background = _panelSubtleBrush,
-                Foreground = _textPrimaryBrush
+                BorderThickness = new Thickness(1)
             };
+            PaintTag(btn, def.Tag);
             btn.Click += (_, _) => CycleTagState(def.Tag);
             btn.RightTapped += (_, args) =>
             {
@@ -539,23 +537,28 @@ public sealed partial class WorkshopBrowserWindow
     private void PaintTag(Button btn, string tag)
     {
         string label = WorkshopFacetCatalog.GetDisplayName(tag, !UiText.IsEnglish);
+        string text = _includedTags.Contains(tag) ? "+ " + label : _excludedTags.Contains(tag) ? "− " + label : label;
+        if (btn.Content is TextBlock tb) tb.Text = text;
+        else
+        {
+            btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            btn.Content = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, TextAlignment = TextAlignment.Center };
+        }
+        ToolTipService.SetToolTip(btn, text);
         if (_includedTags.Contains(tag))
         {
-            btn.Content = "+ " + label;
             btn.Background = _safeGreenBgBrush;
             btn.Foreground = _safeGreenBrush;
             btn.BorderBrush = _safeGreenBrush;
         }
         else if (_excludedTags.Contains(tag))
         {
-            btn.Content = "− " + label;
             btn.Background = _dangerRedBgBrush;
             btn.Foreground = _dangerRedBrush;
             btn.BorderBrush = _dangerRedBrush;
         }
         else
         {
-            btn.Content = label;
             btn.Background = _panelSubtleBrush;
             btn.Foreground = _textPrimaryBrush;
             btn.BorderBrush = _borderHairlineBrush;
