@@ -118,8 +118,7 @@ internal sealed class PinnedItemsStore(string profileDirectory)
                 next.Add(key);
             }
             if (next is null) return false;
-            _scopes[normScope] = next;
-            SaveLocked();
+            CommitScopeLocked(normScope, next);
             return true;
         }
     }
@@ -138,9 +137,7 @@ internal sealed class PinnedItemsStore(string profileDirectory)
             if (!_scopes.TryGetValue(normScope, out var list) || list.Count == 0) return false;
             var remaining = list.Where(entry => !targets.Contains(entry)).ToList();
             if (remaining.Count == list.Count) return false;
-            if (remaining.Count == 0) _scopes.Remove(normScope);
-            else _scopes[normScope] = remaining;
-            SaveLocked();
+            CommitScopeLocked(normScope, remaining);
             return true;
         }
     }
@@ -184,8 +181,7 @@ internal sealed class PinnedItemsStore(string profileDirectory)
                 int fromIdx = sameKindIndices[posInKind], toIdx = sameKindIndices[targetPos];
                 (next[fromIdx], next[toIdx]) = (next[toIdx], next[fromIdx]);
             }
-            _scopes[normScope] = next;
-            SaveLocked();
+            CommitScopeLocked(normScope, next);
             return true;
         }
     }
@@ -199,10 +195,8 @@ internal sealed class PinnedItemsStore(string profileDirectory)
         {
             var current = _scopes.TryGetValue(normScope, out var list) ? list : [];
             if (current.Count == next.Count && current.SequenceEqual(next, StringComparer.OrdinalIgnoreCase)) return false;
-            if (next.Count == 0) _scopes.Remove(normScope);
-            else if (_scopes.ContainsKey(normScope) || _scopes.Count < MaxScopes) _scopes[normScope] = next;
-            else return false;
-            SaveLocked();
+            if (next.Count > 0 && !_scopes.ContainsKey(normScope) && _scopes.Count >= MaxScopes) return false;
+            CommitScopeLocked(normScope, next);
             return true;
         }
     }
@@ -214,12 +208,7 @@ internal sealed class PinnedItemsStore(string profileDirectory)
         string normScope = NormalizeToken(scope, 512);
         if (normScope.Length == 0) return;
         var normalized = snapshot is null ? [] : NormalizeList(snapshot);
-        lock (_gate)
-        {
-            if (normalized.Count == 0) _scopes.Remove(normScope);
-            else _scopes[normScope] = normalized;
-            SaveLocked();
-        }
+        lock (_gate) CommitScopeLocked(normScope, normalized);
     }
 
     internal T[] ApplyPinnedOrder<T>(string scope, T[] sortedItems, Func<T, string?> keySelector, Func<T, bool> isFolder)
@@ -287,6 +276,23 @@ internal sealed class PinnedItemsStore(string profileDirectory)
             }
         }
         return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new PinnedItemsPayload(CurrentVersion, local), WriteJsonOptions));
+    }
+
+    private void CommitScopeLocked(string normScope, List<string>? next)
+    {
+        bool hadPrev = _scopes.TryGetValue(normScope, out var prev);
+        if (next is { Count: > 0 }) _scopes[normScope] = next;
+        else _scopes.Remove(normScope);
+        try
+        {
+            SaveLocked();
+        }
+        catch
+        {
+            if (hadPrev && prev is not null) _scopes[normScope] = prev;
+            else _scopes.Remove(normScope);
+            throw;
+        }
     }
 
     private void SaveLocked() =>

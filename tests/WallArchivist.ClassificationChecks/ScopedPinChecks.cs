@@ -19,6 +19,7 @@ internal static class ScopedPinChecks
             TestSameKindMovesAndBoundaries(tempRoot.FullName, check);
             TestBatchPinAndUndoRoundTrip(tempRoot.FullName, check);
             TestRecoveryFromCorruptPrimary(tempRoot.FullName, check);
+            TestSaveFailureRollsBackMemoryState(tempRoot.FullName, check);
             TestVaultReplaceAndSmartMerge(tempRoot.FullName, check);
             TestSourceGuards(check);
         }
@@ -258,6 +259,47 @@ internal static class ScopedPinChecks
         store.Reload();
         check(store.GetPinned("all").SequenceEqual(["workshop:1"]),
             "PinnedItemsStore recovers from .previous when primary JSON is corrupted");
+    }
+
+    private static void TestSaveFailureRollsBackMemoryState(string root, Action<bool, string> check)
+    {
+        string dir = Path.Combine(root, "save-fail");
+        Directory.CreateDirectory(dir);
+        string jsonPath = Path.Combine(dir, PinnedItemsStore.FileName);
+        var store = new PinnedItemsStore(dir);
+        check(store.Pin("all", ["workshop:1"]), "Seed initial pin before blocking save path");
+
+        // Replace target file with a directory of the same name to force an IO failure on SaveLocked().
+        File.Delete(jsonPath);
+        Directory.CreateDirectory(jsonPath);
+        try
+        {
+            static bool ThrowsIo(Action action)
+            {
+                try { action(); return false; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
+            }
+
+            check(ThrowsIo(() => store.Pin("all", ["workshop:2"]))
+                  && store.GetPinned("all").SequenceEqual(["workshop:1"]),
+                "Failed Pin() throws and rolls back in-memory scope state");
+            check(ThrowsIo(() => store.Pin("facet:Work", ["folder:Work:a"]))
+                  && store.GetPinned("facet:Work").Length == 0,
+                "Failed Pin() on a new scope leaves no ghost entry in memory");
+            check(ThrowsIo(() => store.Unpin("all", ["workshop:1"]))
+                  && store.GetPinned("all").SequenceEqual(["workshop:1"]),
+                "Failed Unpin() throws and preserves existing pins in memory");
+            check(ThrowsIo(() => store.Reorder("all", ["workshop:3"]))
+                  && store.GetPinned("all").SequenceEqual(["workshop:1"]),
+                "Failed Reorder() throws and rolls back in-memory order");
+            check(ThrowsIo(() => store.RestoreScope("all", []))
+                  && store.GetPinned("all").SequenceEqual(["workshop:1"]),
+                "Failed RestoreScope() throws and preserves previous pins in memory");
+        }
+        finally
+        {
+            if (Directory.Exists(jsonPath)) Directory.Delete(jsonPath, recursive: true);
+        }
     }
 
     private static void TestVaultReplaceAndSmartMerge(string root, Action<bool, string> check)
