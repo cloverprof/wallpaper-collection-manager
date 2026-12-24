@@ -1,15 +1,22 @@
 using System.IO;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 using WallArchivist.ViewModels;
+using Windows.System;
 
 namespace WallArchivist.Views;
 
 internal sealed class ClassificationTagEditor
 {
+    private const double CoverSize = 160;
+    private const double BatchThumbSize = 48;
+    private const int MaxBatchThumbs = 6;
+
     private sealed record KindChoice(FacetKind Kind)
     {
         public override string ToString() => MainPage.FacetName(Kind);
@@ -18,18 +25,20 @@ internal sealed class ClassificationTagEditor
     private readonly MainViewModel _viewModel;
     private readonly WallpaperInfo[] _wallpapers;
     private readonly bool _batch;
-    private readonly string? _reviewRevision;
+    private readonly bool _isReviewMode;
+    private readonly List<WallpaperInfo> _reviewQueue;
+    private readonly IImageCacheService? _imageCache;
     private readonly Dictionary<FacetKey, ClassificationTag> _catalog;
-    private readonly Dictionary<FacetKey, ClassificationTag> _selected;
-    private readonly HashSet<FacetKey> _original;
-    private readonly bool _hasOverrides;
+    private readonly Dictionary<FacetKey, ClassificationTag> _selected = [];
+    private readonly HashSet<FacetKey> _original = [];
     private readonly ContentDialog _dialog;
-    private readonly ListView _current = TagList(132);
-    private readonly ListView _results = TagList(164);
-    private readonly TextBlock _currentHeading = new();
-    private readonly TextBlock _empty = new() { Text = UiText.Get("暂无可编辑的标签") };
-    private readonly TextBlock _noResults = new() { Text = UiText.Get("没有可加入的匹配标签"), TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _error = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly XamlRoot _root;
+    private readonly ListView _current = TagList(140);
+    private readonly ListView _results = TagList(168);
+    private readonly TextBlock _currentHeading = new() { FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    private readonly TextBlock _empty = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _noResults = new() { Text = UiText.Get("没有可加入的匹配标签"), FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _error = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly TextBox _search = new() { Header = UiText.Get("搜索标签"), PlaceholderText = UiText.Get("名称或别名"), MaxLength = 200 };
     private readonly Button _create = new() { Content = UiText.Get("新建标签…"), Visibility = Visibility.Collapsed };
     private readonly Button _reset = new() { Content = UiText.Get("恢复自动标签") };
@@ -39,7 +48,21 @@ internal sealed class ClassificationTagEditor
     {
         Header = UiText.Get("角色所属作品"), DisplayMemberPath = nameof(ClassificationTag.Name), HorizontalAlignment = HorizontalAlignment.Stretch
     };
+    private readonly TextBlock _nameText = new() { FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _metaText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Image _coverImage = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly FontIcon _coverPlaceholder = new() { Glyph = "\uEB9F", FontSize = 30, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly List<Image> _batchImages = [];
+    private readonly TextBlock? _progressText;
+    private readonly Button? _prevButton;
+    private readonly Button? _nextButton;
+    private CancellationTokenSource? _previewCts;
+    private WallpaperInfo _activeWallpaper;
+    private string? _reviewRevision;
+    private int _reviewIndex;
+    private bool _hasOverrides;
     private bool _resetRequested;
+    private bool _closed;
 
     public ClassificationTagEditor(MainViewModel viewModel, WallpaperInfo wallpaper, XamlRoot root, string? reviewRevision = null)
         : this(viewModel, [wallpaper], root, batch: false, reviewRevision) { }
@@ -53,32 +76,36 @@ internal sealed class ClassificationTagEditor
         _viewModel = viewModel;
         _wallpapers = wallpapers;
         _batch = batch;
+        _root = root;
+        _isReviewMode = reviewRevision is not null;
         _reviewRevision = reviewRevision;
-        var wallpaper = wallpapers[0];
-        bool CanChoose(ClassificationTag tag) => reviewRevision is not null
-            ? ReviewLabel.IsReviewable(tag.Key) : WallpaperTagOverrides.CanEdit(tag.Key);
-        _catalog = viewModel.WallpaperTagChoices().Where(CanChoose).ToDictionary(tag => tag.Key);
-        _selected = batch ? [] : viewModel.ClassificationTags(wallpaper).Where(CanChoose)
-            .ToDictionary(tag => tag.Key);
-        _original = _selected.Keys.ToHashSet();
-        _hasOverrides = reviewRevision is null && !batch && viewModel.HasWallpaperTagOverrides(wallpaper);
-        if (batch) _empty.Text = UiText.Get("搜索并加入要添加的标签");
-        if (reviewRevision is not null) _empty.Text = UiText.Get("暂无匹配标签。可以补标签，也可以确认留空。");
+        _activeWallpaper = wallpapers[0];
+        _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
+        _reviewQueue = BuildReviewQueue(_viewModel, _activeWallpaper, _isReviewMode, out _reviewIndex);
 
-        var name = new TextBlock
-        {
-            Text = batch ? UiText.Format($"将为 {wallpapers.Length:N0} 张壁纸添加标签") : wallpaper.DisplayName,
-            TextWrapping = TextWrapping.Wrap,
-            MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis
-        };
-        ToolTipService.SetToolTip(name, name.Text);
+        bool CanChoose(ClassificationTag tag) => _isReviewMode
+            ? ReviewLabel.IsReviewable(tag.Key)
+            : WallpaperTagOverrides.CanEdit(tag.Key);
+        _catalog = viewModel.WallpaperTagChoices().Where(CanChoose).ToDictionary(tag => tag.Key);
+
+        var secondaryBrush = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+        _empty.Foreground = secondaryBrush;
+        _noResults.Foreground = secondaryBrush;
+        _metaText.Foreground = secondaryBrush;
+        _coverPlaceholder.Foreground = secondaryBrush;
+
+        if (batch) _empty.Text = UiText.Get("搜索并加入要添加的标签");
+        else if (_isReviewMode) _empty.Text = UiText.Get("暂无匹配标签。可以补标签，也可以确认留空。");
+        else _empty.Text = UiText.Get("暂无可编辑的标签");
+
+        AutomationProperties.SetName(_current, UiText.Get("当前标签"));
+        AutomationProperties.SetName(_results, UiText.Get("可加入的标签"));
+        AutomationProperties.SetLiveSetting(_error, AutomationLiveSetting.Polite);
+
         var currentSection = new StackPanel { Spacing = 5 };
         currentSection.Children.Add(_currentHeading);
         currentSection.Children.Add(_current);
         currentSection.Children.Add(_empty);
-        AutomationProperties.SetName(_current, UiText.Get("当前标签"));
-        AutomationProperties.SetName(_results, UiText.Get("可加入的标签"));
-        AutomationProperties.SetLiveSetting(_error, AutomationLiveSetting.Polite);
 
         var searchSection = new StackPanel { Spacing = 5 };
         searchSection.Children.Add(_search);
@@ -86,86 +113,514 @@ internal sealed class ClassificationTagEditor
         searchSection.Children.Add(_noResults);
         searchSection.Children.Add(_create);
         searchSection.Children.Add(_createPanel);
-        var body = new StackPanel { Spacing = 14 };
-        body.Children.Add(name);
-        body.Children.Add(currentSection);
-        body.Children.Add(searchSection);
-        body.Children.Add(_error);
-        body.Children.Add(_reset);
+
+        var editorColumn = new StackPanel { Spacing = 12 };
+        editorColumn.Children.Add(currentSection);
+        editorColumn.Children.Add(searchSection);
+        editorColumn.Children.Add(_error);
+        editorColumn.Children.Add(_reset);
+
+        FrameworkElement body;
+        if (batch)
+        {
+            var stack = new StackPanel { Spacing = 14 };
+            stack.Children.Add(BuildBatchHeader(wallpapers, secondaryBrush));
+            stack.Children.Add(editorColumn);
+            body = stack;
+        }
+        else
+        {
+            body = BuildSingleLayout(root.Size.Width < 540, editorColumn);
+        }
+
+        object titleContent;
+        if (_isReviewMode)
+        {
+            var (header, progressText, prevButton, nextButton) = BuildReviewHeader();
+            titleContent = header;
+            _progressText = progressText;
+            _prevButton = prevButton;
+            _nextButton = nextButton;
+        }
+        else
+        {
+            titleContent = batch ? UiText.Get("批量补标签") : UiText.Get("编辑标签");
+        }
+
         _dialog = new ContentDialog
         {
-            Title = reviewRevision is not null ? UiText.Get("确认分类标签") : batch ? UiText.Get("批量补标签") : UiText.Get("编辑标签"), XamlRoot = root,
+            Title = titleContent,
+            XamlRoot = root,
             RequestedTheme = ThemeService.Active.Mode,
             Content = new ScrollViewer
             {
-                MaxHeight = Math.Max(150, Math.Min(470, root.Size.Height - 145)),
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body
+                MaxHeight = Math.Max(180, Math.Min(500, root.Size.Height - 150)),
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = body
             },
-            PrimaryButtonText = reviewRevision is not null ? UiText.Get("确认标签") : UiText.Get("保存"),
-            CloseButtonText = UiText.Get("取消"), IsPrimaryButtonEnabled = false
+            PrimaryButtonText = _isReviewMode ? UiText.Get("确认并下一张") : UiText.Get("保存"),
+            SecondaryButtonText = _isReviewMode ? UiText.Get("跳过") : "",
+            CloseButtonText = UiText.Get("取消"),
+            DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = false
         };
-        if (reviewRevision is not null)
-        {
-            _dialog.PrimaryButtonStyle = WithButtonTip(_dialog.PrimaryButtonStyle, UiText.Get("保存标签修改，把这张壁纸移出待确认区。"));
-            _dialog.CloseButtonStyle = WithButtonTip(_dialog.CloseButtonStyle, UiText.Get("放弃本次修改，这张壁纸会继续等待确认。"));
-        }
+
+        double targetMaxWidth = batch ? 560 : 700;
         if (root.Size.Width < 360)
         {
             _dialog.Resources["ContentDialogMinWidth"] = Math.Max(210, root.Size.Width - 12);
             _dialog.Resources["ContentDialogPadding"] = new Thickness(12);
         }
-        _dialog.Opened += (_, _) => _search.Focus(FocusState.Programmatic);
+        else if (root.Size.Width >= 560)
+        {
+            _dialog.Resources["ContentDialogMaxWidth"] = Math.Min(targetMaxWidth, root.Size.Width - 32);
+            _dialog.Resources["ContentDialogMinWidth"] = Math.Min(batch ? 440 : 580, root.Size.Width - 32);
+        }
+
+        if (_isReviewMode)
+        {
+            _dialog.PrimaryButtonStyle = WithButtonTip(_dialog.PrimaryButtonStyle, UiText.Get("保存标签修改，把这张壁纸移出待确认区。"));
+            _dialog.SecondaryButtonStyle = WithButtonTip(_dialog.SecondaryButtonStyle, UiText.Get("跳过当前壁纸，继续审核下一张。"));
+            _dialog.CloseButtonStyle = WithButtonTip(_dialog.CloseButtonStyle, UiText.Get("放弃本次修改，这张壁纸会继续等待确认。"));
+        }
+
+        _dialog.Opened += OnDialogOpened;
+        _dialog.Closed += OnDialogClosed;
         _dialog.PrimaryButtonClick += Save;
-        _search.TextChanged += (_, _) =>
-        {
-            ShowError(null);
-            _createPanel.Visibility = Visibility.Collapsed;
-            RefreshResults();
-        };
-        _create.Click += (_, _) =>
-        {
-            _createPanel.Visibility = _createPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-            if (_createPanel.Visibility == Visibility.Visible) _newKind.Focus(FocusState.Programmatic);
-        };
+        _dialog.SecondaryButtonClick += OnSkipClick;
+        _dialog.PreviewKeyDown += OnDialogPreviewKeyDown;
+
+        _search.TextChanged += OnSearchTextChanged;
+        _create.Click += OnCreateToggleClick;
         ToolTipService.SetToolTip(_create, UiText.Get("用搜索框里的名称创建一个新标签。"));
         _newKind.ItemsSource = new[] { FacetKind.Custom, FacetKind.Work, FacetKind.Character, FacetKind.Scenery }
             .Select(kind => new KindChoice(kind)).ToArray();
         _newKind.SelectedIndex = 0;
-        _newKind.SelectionChanged += (_, _) =>
-        {
-            ShowError(null);
-            RefreshParentChoices();
-        };
+        _newKind.SelectionChanged += OnNewKindSelectionChanged;
+
         var addNew = new Button { Content = UiText.Get("加入新标签") };
         ToolTipService.SetToolTip(addNew, UiText.Get("把新建标签加入当前选择。"));
         addNew.Click += (_, _) => CreateTag();
         _createPanel.Children.Add(_newKind);
         _createPanel.Children.Add(_parent);
         _createPanel.Children.Add(addNew);
-        _reset.Visibility = _hasOverrides ? Visibility.Visible : Visibility.Collapsed;
+
         ToolTipService.SetToolTip(_reset, UiText.Get("恢复规则匹配出的标签，保存后生效。"));
-        _reset.Click += (_, _) =>
-        {
-            _selected.Clear();
-            foreach (var tag in _viewModel.AutomaticWallpaperTags(wallpaper)) _selected[tag.Key] = tag;
-            _resetRequested = true;
-            ShowError(null);
-            Refresh();
-        };
-        Refresh();
+        _reset.Click += OnResetClick;
+
+        LoadActiveItem(_activeWallpaper, _reviewRevision);
     }
 
     public async Task ShowAsync() => await _dialog.ShowAsync();
     public int AddedToCount { get; private set; }
 
+    private static List<WallpaperInfo> BuildReviewQueue(MainViewModel viewModel, WallpaperInfo current, bool isReviewMode, out int index)
+    {
+        if (!isReviewMode)
+        {
+            index = 0;
+            return [];
+        }
+        var visible = viewModel.VisiblePendingReviews();
+        int match = visible.FindIndex(item => ReferenceEquals(item, current) || Equals(item, current)
+            || (!string.IsNullOrEmpty(current.WorkshopId) && item.WorkshopId == current.WorkshopId));
+        if (match < 0)
+        {
+            index = 0;
+            return [current];
+        }
+        index = match;
+        return visible;
+    }
+
+    private (Grid Header, TextBlock Progress, Button Prev, Button Next) BuildReviewHeader()
+    {
+        var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var titleText = new TextBlock
+        {
+            Text = UiText.Get("确认分类标签"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        header.Children.Add(titleText);
+
+        var progressText = new TextBlock
+        {
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = ReviewSetVisuals.ResolveCoverBadgeForegroundBrush(),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Typography.SetNumeralAlignment(progressText, FontNumeralAlignment.Tabular);
+        var progressPill = new Border
+        {
+            CornerRadius = ReviewSetVisuals.ResolveBadgeCornerRadius(),
+            Background = ReviewSetVisuals.ResolveCoverBadgeBackgroundBrush(),
+            Padding = new Thickness(8, 3, 8, 3),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = progressText
+        };
+
+        var prev = NavButton("\uE76B", UiText.Get("上一张（←）"));
+        var next = NavButton("\uE76C", UiText.Get("下一张（→）"));
+        prev.Click += (_, _) => NavigateReview(-1);
+        next.Click += (_, _) => NavigateReview(1);
+
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        controls.Children.Add(progressPill);
+        controls.Children.Add(prev);
+        controls.Children.Add(next);
+        header.Children.Add(controls);
+        Grid.SetColumn(controls, 1);
+        return (header, progressText, prev, next);
+    }
+
+    private static Button NavButton(string glyph, string label)
+    {
+        var button = new Button
+        {
+            Width = 30,
+            Height = 30,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Content = new FontIcon { Glyph = glyph, FontSize = 12 }
+        };
+        AutomationProperties.SetName(button, label);
+        ToolTipService.SetToolTip(button, label);
+        return button;
+    }
+
+    private FrameworkElement BuildSingleLayout(bool stacked, StackPanel editorColumn)
+    {
+        var coverFrame = new Border
+        {
+            Width = CoverSize,
+            Height = CoverSize,
+            CornerRadius = ReviewSetVisuals.ResolveCardCornerRadius(),
+            Background = ReviewSetVisuals.ResolveCardBrush(),
+            BorderBrush = ReviewSetVisuals.ResolveHoverBorderBrush(),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = stacked ? HorizontalAlignment.Center : HorizontalAlignment.Left
+        };
+        var coverInner = new Grid();
+        coverInner.Children.Add(_coverPlaceholder);
+        coverInner.Children.Add(_coverImage);
+        coverFrame.Child = coverInner;
+
+        var leftPane = new StackPanel
+        {
+            Spacing = 8,
+            Width = stacked ? double.NaN : CoverSize,
+            HorizontalAlignment = stacked ? HorizontalAlignment.Stretch : HorizontalAlignment.Left
+        };
+        leftPane.Children.Add(coverFrame);
+        leftPane.Children.Add(_nameText);
+        leftPane.Children.Add(_metaText);
+
+        if (stacked)
+        {
+            var stack = new StackPanel { Spacing = 14 };
+            stack.Children.Add(leftPane);
+            stack.Children.Add(editorColumn);
+            return stack;
+        }
+
+        var grid = new Grid { ColumnSpacing = 16 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(CoverSize) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.Children.Add(leftPane);
+        grid.Children.Add(editorColumn);
+        Grid.SetColumn(editorColumn, 1);
+        return grid;
+    }
+
+    private StackPanel BuildBatchHeader(WallpaperInfo[] wallpapers, Brush secondaryBrush)
+    {
+        var header = new StackPanel { Spacing = 8 };
+        var strip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var cardBg = ReviewSetVisuals.ResolveCardBrush();
+        int shown = Math.Min(MaxBatchThumbs, wallpapers.Length);
+
+        for (int i = 0; i < shown; i++)
+        {
+            var thumbImage = new Image { Stretch = ReviewSetVisuals.ResolveImageStretch() };
+            var placeholder = new FontIcon { Glyph = "\uEB9F", FontSize = 18, Foreground = secondaryBrush };
+            var inner = new Grid();
+            inner.Children.Add(placeholder);
+            inner.Children.Add(thumbImage);
+
+            var tile = new Border
+            {
+                Width = BatchThumbSize,
+                Height = BatchThumbSize,
+                CornerRadius = new CornerRadius(6),
+                Background = cardBg,
+                BorderBrush = cardBg,
+                BorderThickness = new Thickness(1.5),
+                Margin = i == 0 ? new Thickness(0) : new Thickness(-12, 0, 0, 0),
+                Child = inner
+            };
+            Canvas.SetZIndex(tile, shown - i);
+            strip.Children.Add(tile);
+            _batchImages.Add(thumbImage);
+            LoadBatchThumb(thumbImage, placeholder, wallpapers[i].PreviewPath);
+        }
+
+        if (wallpapers.Length > shown)
+        {
+            var moreBadge = new Border
+            {
+                CornerRadius = ReviewSetVisuals.ResolveBadgeCornerRadius(),
+                Background = ReviewSetVisuals.ResolveCoverBadgeBackgroundBrush(),
+                Padding = new Thickness(7, 3, 7, 3),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = $"+{wallpapers.Length - shown:N0}",
+                    FontSize = 12,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = ReviewSetVisuals.ResolveCoverBadgeForegroundBrush()
+                }
+            };
+            strip.Children.Add(moreBadge);
+        }
+
+        _nameText.Text = UiText.Format($"将为 {wallpapers.Length:N0} 张壁纸添加标签");
+        ToolTipService.SetToolTip(_nameText, _nameText.Text);
+        header.Children.Add(strip);
+        header.Children.Add(_nameText);
+        return header;
+    }
+
+    private async void LoadBatchThumb(Image image, FontIcon placeholder, string? previewPath)
+    {
+        var cts = ReplacePreviewCtsIfNull();
+        int decodePx = ReviewSetVisuals.ComputeDecodeWidth(BatchThumbSize, _root, minPx: 80, maxPx: 144);
+        bool ok = await ReviewSetVisuals.LoadSquareThumbnailAsync(
+            image, previewPath, decodePx, cts.Token, _imageCache, () => !_closed);
+        if (!_closed && !cts.IsCancellationRequested)
+            placeholder.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private CancellationTokenSource ReplacePreviewCtsIfNull() => _previewCts ??= new CancellationTokenSource();
+
+    private void LoadActiveItem(WallpaperInfo wallpaper, string? reviewRevision)
+    {
+        _activeWallpaper = wallpaper;
+        _reviewRevision = reviewRevision;
+        _resetRequested = false;
+        _hasOverrides = !_isReviewMode && !_batch && _viewModel.HasWallpaperTagOverrides(wallpaper);
+
+        bool CanChoose(ClassificationTag tag) => _isReviewMode
+            ? ReviewLabel.IsReviewable(tag.Key)
+            : WallpaperTagOverrides.CanEdit(tag.Key);
+
+        _selected.Clear();
+        if (!_batch)
+        {
+            foreach (var tag in _viewModel.ClassificationTags(wallpaper).Where(CanChoose))
+                _selected[tag.Key] = tag;
+        }
+        _original.Clear();
+        foreach (var key in _selected.Keys) _original.Add(key);
+
+        if (!_batch)
+        {
+            _nameText.Text = wallpaper.DisplayName;
+            ToolTipService.SetToolTip(_nameText, _nameText.Text);
+            string meta = ReviewSetVisuals.FormatWallpaperMeta(wallpaper);
+            _metaText.Text = meta;
+            _metaText.Visibility = meta.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            LoadSingleCoverAsync(wallpaper.PreviewPath);
+        }
+
+        _search.Text = "";
+        _createPanel.Visibility = Visibility.Collapsed;
+        _reset.Visibility = _hasOverrides ? Visibility.Visible : Visibility.Collapsed;
+        ShowError(null);
+        UpdateReviewChrome();
+        Refresh();
+    }
+
+    private async void LoadSingleCoverAsync(string? previewPath)
+    {
+        CancelPreviewLoads();
+        _coverImage.Source = null;
+        _coverImage.Stretch = ReviewSetVisuals.ResolveImageStretch();
+        _coverPlaceholder.Visibility = Visibility.Visible;
+
+        if (_closed || string.IsNullOrWhiteSpace(previewPath)) return;
+        var cts = new CancellationTokenSource();
+        _previewCts = cts;
+        int decodePx = ReviewSetVisuals.ComputeDecodeWidth(CoverSize, _root, minPx: 160, maxPx: 400);
+        bool ok = await ReviewSetVisuals.LoadSquareThumbnailAsync(
+            _coverImage, previewPath, decodePx, cts.Token, _imageCache, () => !_closed && ReferenceEquals(_previewCts, cts));
+        if (!_closed && ReferenceEquals(_previewCts, cts) && !cts.IsCancellationRequested)
+            _coverPlaceholder.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UpdateReviewChrome()
+    {
+        if (!_isReviewMode || _progressText is null || _prevButton is null || _nextButton is null)
+            return;
+        int total = Math.Max(1, _reviewQueue.Count);
+        int displayIndex = Math.Clamp(_reviewIndex + 1, 1, total);
+        _progressText.Text = $"{displayIndex} / {total}";
+        _prevButton.IsEnabled = _reviewIndex > 0;
+        _nextButton.IsEnabled = _reviewIndex < _reviewQueue.Count - 1;
+        _dialog.PrimaryButtonText = _reviewQueue.Count > 1
+            ? UiText.Get("确认并下一张")
+            : UiText.Get("确认标签");
+    }
+
+    private void NavigateReview(int delta)
+    {
+        if (!_isReviewMode || _reviewQueue.Count <= 1) return;
+        int target = Math.Clamp(_reviewIndex + delta, 0, _reviewQueue.Count - 1);
+        if (target == _reviewIndex) return;
+
+        int step = delta < 0 ? -1 : 1;
+        for (int i = target; i >= 0 && i < _reviewQueue.Count; i += step)
+        {
+            var candidate = _reviewQueue[i];
+            if (_viewModel.ReviewRevisionOf(candidate) is { } rev)
+            {
+                _reviewIndex = i;
+                LoadActiveItem(candidate, rev);
+                _search.Focus(FocusState.Programmatic);
+                return;
+            }
+        }
+    }
+
+    private bool AdvanceAfterRemoveCurrent()
+    {
+        if (_reviewQueue.Count == 0) return false;
+        _reviewIndex = Math.Clamp(_reviewIndex, 0, _reviewQueue.Count - 1);
+        for (int i = _reviewIndex; i < _reviewQueue.Count; i++)
+        {
+            var candidate = _reviewQueue[i];
+            if (_viewModel.ReviewRevisionOf(candidate) is { } rev)
+            {
+                _reviewIndex = i;
+                LoadActiveItem(candidate, rev);
+                _search.Focus(FocusState.Programmatic);
+                return true;
+            }
+        }
+        for (int i = Math.Min(_reviewIndex - 1, _reviewQueue.Count - 1); i >= 0; i--)
+        {
+            var candidate = _reviewQueue[i];
+            if (_viewModel.ReviewRevisionOf(candidate) is { } rev)
+            {
+                _reviewIndex = i;
+                LoadActiveItem(candidate, rev);
+                _search.Focus(FocusState.Programmatic);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void OnDialogOpened(ContentDialog sender, ContentDialogOpenedEventArgs args) =>
+        _search.Focus(FocusState.Programmatic);
+
+    private void OnDialogClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
+    {
+        _closed = true;
+        CancelPreviewLoads();
+        _coverImage.Source = null;
+        foreach (var img in _batchImages)
+            ReviewSetVisuals.CancelAndClearImage(img);
+        _batchImages.Clear();
+        _current.Items.Clear();
+        _results.Items.Clear();
+
+        _dialog.Opened -= OnDialogOpened;
+        _dialog.Closed -= OnDialogClosed;
+        _dialog.PrimaryButtonClick -= Save;
+        _dialog.SecondaryButtonClick -= OnSkipClick;
+        _dialog.PreviewKeyDown -= OnDialogPreviewKeyDown;
+        _search.TextChanged -= OnSearchTextChanged;
+        _create.Click -= OnCreateToggleClick;
+        _newKind.SelectionChanged -= OnNewKindSelectionChanged;
+        _reset.Click -= OnResetClick;
+    }
+
+    private void OnDialogPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (!_isReviewMode || e.Key is not (VirtualKey.Left or VirtualKey.Right)) return;
+        bool altDown = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var focused = FocusManager.GetFocusedElement(_root);
+        bool inEditable = focused is TextBox or ComboBox or ComboBoxItem or ListViewItem;
+        if (!altDown && inEditable) return;
+
+        e.Handled = true;
+        NavigateReview(e.Key == VirtualKey.Left ? -1 : 1);
+    }
+
+    private void OnSkipClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    {
+        if (!_isReviewMode || _reviewQueue.Count <= 1 || _reviewIndex >= _reviewQueue.Count - 1)
+            return;
+        args.Cancel = true;
+        NavigateReview(1);
+    }
+
+    private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+    {
+        ShowError(null);
+        _createPanel.Visibility = Visibility.Collapsed;
+        RefreshResults();
+    }
+
+    private void OnCreateToggleClick(object sender, RoutedEventArgs e)
+    {
+        _createPanel.Visibility = _createPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        if (_createPanel.Visibility == Visibility.Visible) _newKind.Focus(FocusState.Programmatic);
+    }
+
+    private void OnNewKindSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        ShowError(null);
+        RefreshParentChoices();
+    }
+
+    private void OnResetClick(object sender, RoutedEventArgs e)
+    {
+        _selected.Clear();
+        foreach (var tag in _viewModel.AutomaticWallpaperTags(_activeWallpaper)) _selected[tag.Key] = tag;
+        _resetRequested = true;
+        ShowError(null);
+        Refresh();
+    }
+
+    private void CancelPreviewLoads()
+    {
+        if (_previewCts is not { } cts) return;
+        _previewCts = null;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+        try { cts.Dispose(); }
+        catch (ObjectDisposedException) { }
+    }
+
     private void Refresh()
     {
-        _currentHeading.Text = _batch ? UiText.Format($"要添加的标签（{_selected.Count}）") : UiText.Format($"当前标签（{_selected.Count}）");
-        SetRows(_current, _selected.Values.OrderBy(tag => tag.Key.Kind).ThenBy(tag => tag.Name), UiText.Get("移除"), Remove,
-            isAdd: false, showEvidence: _reviewRevision is not null);
+        _currentHeading.Text = _batch
+            ? UiText.Format($"要添加的标签（{_selected.Count}）")
+            : UiText.Format($"当前标签（{_selected.Count}）");
+        SetRows(_current, _selected.Values.OrderBy(tag => tag.Key.Kind).ThenBy(tag => tag.Name),
+            UiText.Get("移除"), Remove, isAdd: false, showEvidence: _isReviewMode);
         _empty.Visibility = _selected.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _reset.IsEnabled = !_resetRequested;
-        _dialog.IsPrimaryButtonEnabled = _reviewRevision is not null || _resetRequested || !_original.SetEquals(_selected.Keys);
+        _dialog.IsPrimaryButtonEnabled = _isReviewMode || _resetRequested || !_original.SetEquals(_selected.Keys);
         RefreshResults();
         RefreshParentChoices();
     }
@@ -253,10 +708,16 @@ internal sealed class ClassificationTagEditor
     {
         try
         {
-            if (_reviewRevision is not null)
-                _viewModel.ConfirmWallpaperReview(_wallpapers[0], _reviewRevision, _original, _selected);
+            if (_isReviewMode && _reviewRevision is not null)
+            {
+                _viewModel.ConfirmWallpaperReview(_activeWallpaper, _reviewRevision, _original, _selected);
+                if (_reviewIndex >= 0 && _reviewIndex < _reviewQueue.Count)
+                    _reviewQueue.RemoveAt(_reviewIndex);
+                if (AdvanceAfterRemoveCurrent())
+                    args.Cancel = true;
+            }
             else if (_batch) AddedToCount = _viewModel.AddWallpaperTags(_wallpapers, _selected.Values);
-            else _viewModel.SaveWallpaperTags(_wallpapers[0], _original, _selected, _resetRequested);
+            else _viewModel.SaveWallpaperTags(_activeWallpaper, _original, _selected, _resetRequested);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -285,21 +746,26 @@ internal sealed class ClassificationTagEditor
         bool isAdd, bool showEvidence = false)
     {
         list.Items.Clear();
+        Brush secondary = ReviewSetVisuals.ResolveSecondaryMetaBrush();
         foreach (var tag in tags)
         {
             var label = new TextBlock
             {
-                Text = tag.Name, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis
+                Text = tag.Name,
+                FontSize = 13,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2,
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
             ToolTipService.SetToolTip(label, tag.Name);
             string kind = MainPage.FacetName(tag.Key.Kind);
             var type = new TextBlock
             {
                 Text = showEvidence && !string.IsNullOrWhiteSpace(tag.Evidence) ? $"{kind} · {tag.Evidence}" : kind,
-                FontSize = 12, TextWrapping = TextWrapping.Wrap
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = secondary
             };
-            if (Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out var brush) && brush is Brush secondary)
-                type.Foreground = secondary;
             var text = new StackPanel { Spacing = 1 };
             text.Children.Add(label);
             text.Children.Add(type);
@@ -322,8 +788,10 @@ internal sealed class ClassificationTagEditor
             Grid.SetColumn(button, 1);
             list.Items.Add(new ListViewItem
             {
-                Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(0, 0, 4, 0), IsTabStop = false
+                Content = row,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(0, 0, 4, 0),
+                IsTabStop = false
             });
         }
         list.Visibility = list.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;

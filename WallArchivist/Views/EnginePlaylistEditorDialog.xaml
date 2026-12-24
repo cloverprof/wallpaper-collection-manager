@@ -21,16 +21,33 @@
                     Click="Refresh_Click" ToolTipService.ToolTip="{StaticResource Text_ReloadTheSavedPlaylistsFromWallpaperEngine}" />
         </Grid>
         <TextBox x:Name="PlaylistName" Header="{StaticResource Text_PlaylistName}" TextChanged="PlaylistName_TextChanged" />
-        <ListView x:Name="PlaylistItems" Height="220" SelectionMode="Single"
+        <ListView x:Name="PlaylistItems" Height="240" SelectionMode="Single"
                   CanDragItems="True" AllowDrop="True" CanReorderItems="True"
                   SelectionChanged="PlaylistItems_SelectionChanged" AutomationProperties.Name="{StaticResource Text_PlaylistWallpapers}">
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="views:EnginePlaylistRow">
-                    <StackPanel Margin="0,4" Spacing="2" ToolTipService.ToolTip="{x:Bind Detail}">
-                        <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{x:Bind Detail}" TextTrimming="CharacterEllipsis" FontSize="12"
-                                   Foreground="{ThemeResource TextSecondaryBrush}" />
-                    </StackPanel>
+                    <Grid ColumnSpacing="10" Padding="0,4" ToolTipService.ToolTip="{x:Bind Detail}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="40" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Width="40" Height="40" CornerRadius="6" Background="{ThemeResource SurfaceBrush}">
+                            <Grid>
+                                <FontIcon Glyph="&#xEB9F;" FontSize="16"
+                                          Foreground="{ThemeResource TextSecondaryBrush}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <Image x:Name="EngineRowThumb" Stretch="UniformToFill"
+                                       Loaded="EngineThumb_Loaded"
+                                       DataContextChanged="EngineThumb_DataContextChanged"
+                                       Unloaded="EngineThumb_Unloaded" />
+                            </Grid>
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="{x:Bind Title}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{x:Bind Detail}" TextTrimming="CharacterEllipsis" FontSize="12"
+                                       Loaded="EngineDetail_Loaded" />
+                        </StackPanel>
+                    </Grid>
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>

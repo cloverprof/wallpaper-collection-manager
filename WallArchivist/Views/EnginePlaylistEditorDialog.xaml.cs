@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -8,14 +9,16 @@ namespace WallArchivist.Views;
 
 public sealed class EnginePlaylistRow
 {
-    internal EnginePlaylistRow(JsonNode? item, string title, string detail)
+    internal EnginePlaylistRow(JsonNode? item, string title, string detail, string? previewPath = null)
     {
         Item = item;
         Title = title;
         Detail = detail;
+        PreviewPath = previewPath;
     }
 
     internal JsonNode? Item { get; }
+    internal string? PreviewPath { get; }
     public string Title { get; }
     public string Detail { get; }
     public override string ToString() => Title;
@@ -23,37 +26,99 @@ public sealed class EnginePlaylistRow
 
 public sealed partial class EnginePlaylistEditorDialog : ContentDialog
 {
+    private const int ThumbnailDecodePx = 80;
+
     private readonly WallpaperEnginePlaylists _store;
+    private readonly IImageCacheService? _imageCache;
     private readonly ObservableCollection<EnginePlaylistRow> _items = [];
-    private readonly Dictionary<string, string> _wallpaperNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, WallpaperInfo> _wallpapersByDir = new(StringComparer.OrdinalIgnoreCase);
     private EnginePlaylistSnapshot? _current;
     private CancellationTokenSource? _saveCancellation;
     private string _originalName = "";
     private bool _loading = true;
     private bool _writing;
+    private bool _closed;
 
     internal EnginePlaylistEditorDialog(WallpaperEnginePlaylists store, IEnumerable<WallpaperInfo> library)
     {
         _store = store;
+        _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
         foreach (var wallpaper in library)
         {
             if (wallpaper.ProjectJsonPath?.Replace('\\', '/') is not { } path) continue;
             int slash = path.LastIndexOf('/');
-            if (slash > 0) _wallpaperNames.TryAdd(path[..slash], wallpaper.DisplayName);
+            if (slash > 0) _wallpapersByDir.TryAdd(path[..slash], wallpaper);
         }
 
         InitializeComponent();
+        StatusText.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
         PlaylistItems.ItemsSource = _items;
-        _items.CollectionChanged += (_, _) => UpdateActions();
-        Loaded += (_, _) => RefreshPlaylists();
-        Closing += (_, args) =>
-        {
-            if (_writing) args.Cancel = true;
-            else _saveCancellation?.Cancel();
-        };
+        _items.CollectionChanged += OnItemsCollectionChanged;
+        Loaded += OnDialogLoaded;
+        Closing += OnDialogClosing;
     }
 
-    internal void FitEntries(double height) => PlaylistItems.Height = Math.Clamp(height - 360, 80, 250);
+    internal void FitEntries(double height) => PlaylistItems.Height = Math.Clamp(height - 360, 100, 280);
+
+    private void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateActions();
+
+    private void OnDialogLoaded(object sender, RoutedEventArgs e)
+    {
+        _closed = false;
+        StatusText.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+        RefreshPlaylists();
+    }
+
+    private void OnDialogClosing(ContentDialog sender, ContentDialogClosingEventArgs args)
+    {
+        if (_writing)
+        {
+            args.Cancel = true;
+            return;
+        }
+        _closed = true;
+        _saveCancellation?.Cancel();
+        ReviewSetVisuals.ClearImagesInTree(PlaylistItems.ItemsPanelRoot);
+        _items.Clear();
+        PlaylistItems.ItemsSource = null;
+        _items.CollectionChanged -= OnItemsCollectionChanged;
+        Loaded -= OnDialogLoaded;
+        Closing -= OnDialogClosing;
+    }
+
+    private void EngineDetail_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is TextBlock detail)
+            detail.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+    }
+
+    private void EngineThumb_Loaded(object sender, RoutedEventArgs e) =>
+        RefreshRowThumbnail((Image)sender);
+
+    private void EngineThumb_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args) =>
+        RefreshRowThumbnail((Image)sender);
+
+    private void EngineThumb_Unloaded(object sender, RoutedEventArgs e) =>
+        ReviewSetVisuals.CancelAndClearImage((Image)sender);
+
+    private void RefreshRowThumbnail(Image image)
+    {
+        var placeholder = (image.Parent as Grid)?.Children.OfType<FontIcon>().FirstOrDefault();
+        if (_closed)
+        {
+            ReviewSetVisuals.CancelAndClearImage(image);
+            if (placeholder is not null) placeholder.Visibility = Visibility.Visible;
+            return;
+        }
+        var row = image.DataContext as EnginePlaylistRow;
+        ReviewSetVisuals.LoadRowThumbnail(
+            image,
+            placeholder,
+            row?.PreviewPath,
+            ThumbnailDecodePx,
+            _imageCache,
+            () => !_closed && image.IsLoaded && ReferenceEquals(image.DataContext, row));
+    }
 
     private bool HasEdits => _current is { } current &&
         (PlaylistName.Text != _originalName || !current.Items.SequenceEqual(_items.Select(row => row.Item)));
@@ -151,7 +216,8 @@ public sealed partial class EnginePlaylistEditorDialog : ContentDialog
         string directory = slash >= 0 ? path[..slash] : "";
         while (directory.Length > 0)
         {
-            if (_wallpaperNames.TryGetValue(directory, out string? name)) return new(item, name, path);
+            if (_wallpapersByDir.TryGetValue(directory, out var wallpaper))
+                return new(item, wallpaper.DisplayName, path, wallpaper.PreviewPath);
             int parent = directory.LastIndexOf('/');
             if (parent < 0) break;
             directory = directory[..parent];

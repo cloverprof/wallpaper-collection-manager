@@ -4025,6 +4025,10 @@
     "另含 {0:N0} 张本地非工坊壁纸，不会被退订。": "{0:N0} local non-Workshop item(s) will not be unsubscribed.",
     "将从当前 Steam 账号取消订阅：{0}": "Unsubscribe from the current Steam account: {0}",
     "正在取消工坊订阅（0 / {0:N0}）…": "Unsubscribing from Workshop (0 / {0:N0})…",
-    "正在取消工坊订阅（{0:N0} / {1:N0}）…": "Unsubscribing from Workshop ({0:N0} / {1:N0})…"
+    "正在取消工坊订阅（{0:N0} / {1:N0}）…": "Unsubscribing from Workshop ({0:N0} / {1:N0})…",
+    "确认并下一张": "Confirm & next",
+    "上一张（←）": "Previous (←)",
+    "下一张（→）": "Next (→)",
+    "跳过当前壁纸，继续审核下一张。": "Skip this wallpaper and move to the next one."
   }
 }
