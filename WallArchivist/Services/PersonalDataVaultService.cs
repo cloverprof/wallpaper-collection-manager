@@ -132,6 +132,7 @@ public sealed class PersonalDataVaultService : IDisposable
         AppearanceSettings.FileName,             // appearance.json
         SessionStateStore.FileName,              // session-state.json
         WallpaperSetStore.FileName,              // wallpaper-sets.json
+        PinnedItemsStore.FileName,               // pinned-items.json
         "saved-views.json",
         "wallpaper-config.json",
         WallpaperFxStore.FileName,               // wallpaper-fx.json
@@ -940,6 +941,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 "wallpaper-theme-overrides.json" => MergeThemeOverrides(localBytes, importedBytes),
                 "theme-presets.json" => ThemePresetStore.MergeJsonBytes(localBytes, importedBytes),
                 "wallpaper-sets.json" => MergeWallpaperSets(localBytes, importedBytes),
+                PinnedItemsStore.FileName => PinnedItemsStore.MergeJsonBytes(localBytes, importedBytes),
                 "saved-views.json" => MergeSavedViewsFile(localBytes, importedBytes),
                 "classification.directory.json" => MergeDirectorySettings(localBytes, importedBytes),
                 "classification.rules.json" => MergeClassificationRules(localBytes, importedBytes),

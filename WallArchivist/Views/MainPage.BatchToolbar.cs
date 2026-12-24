@@ -345,6 +345,45 @@ public sealed partial class MainPage
 
         menu.Items.Add(new MenuFlyoutSeparator());
 
+        // Scoped multi-pin batch actions for selected folders and/or wallpapers.
+        if (summary.HasSelection && CurrentGalleryPinScope() is { } batchPinScope)
+        {
+            var selectedKeys = entries.Select(EntryPinItemKey)
+                .Where(static k => !string.IsNullOrEmpty(k))
+                .Select(static k => k!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            var unpinnedKeys = selectedKeys.Where(k => !ViewModel.IsItemPinned(batchPinScope, k)).ToArray();
+            var pinnedKeys = selectedKeys.Where(k => ViewModel.IsItemPinned(batchPinScope, k)).ToArray();
+
+            if (unpinnedKeys.Length > 0)
+            {
+                var pinBatchItem = new MenuFlyoutItem
+                {
+                    Text = UiText.Get("在此层置顶"),
+                    Icon = new FontIcon { Glyph = "\uE718" }
+                };
+                ToolTipService.SetToolTip(pinBatchItem, UiText.Get("将所选文件夹或壁纸按当前选择顺序固定在当前层级最前。"));
+                pinBatchItem.Click += (_, _) => RunBatchPinItems(batchPinScope, unpinnedKeys, pin: true);
+                menu.Items.Add(pinBatchItem);
+            }
+
+            if (pinnedKeys.Length > 0)
+            {
+                var unpinBatchItem = new MenuFlyoutItem
+                {
+                    Text = UiText.Get("取消此层置顶"),
+                    Icon = new FontIcon { Glyph = "\uE77A" }
+                };
+                ToolTipService.SetToolTip(unpinBatchItem, UiText.Get("取消所选项目在当前层级的置顶状态。"));
+                unpinBatchItem.Click += (_, _) => RunBatchPinItems(batchPinScope, pinnedKeys, pin: false);
+                menu.Items.Add(unpinBatchItem);
+            }
+
+            if (unpinnedKeys.Length > 0 || pinnedKeys.Length > 0)
+                menu.Items.Add(new MenuFlyoutSeparator());
+        }
+
         // Conditional lower section: reset auto cover only appears when at least 1 selected folder has a custom cover.
         if (BatchToolbarLayout.ShouldShowResetAutoCover(summary))
         {
@@ -476,6 +515,33 @@ public sealed partial class MainPage
                 items.Add(favs);
                 break;
             }
+        }
+    }
+
+    private void RunBatchPinItems(string scope, string[] keys, bool pin)
+    {
+        if (keys.Length == 0) return;
+        try
+        {
+            string description = pin
+                ? UiText.Format($"在此层置顶 {keys.Length:N0} 项")
+                : UiText.Format($"取消此层置顶 {keys.Length:N0} 项");
+            bool changed = pin
+                ? ViewModel.PinItemsInScope(scope, keys, description)
+                : ViewModel.UnpinItemsInScope(scope, keys, description);
+            if (!changed) return;
+            UiSoundService.Shared.Play(pin ? UiSoundCue.Confirm : UiSoundCue.SoftBack);
+            UpdateUI();
+            ShowBatchUndoToast(
+                pin ? UiText.Get("已在此层置顶") : UiText.Get("已取消此层置顶"),
+                pin
+                    ? UiText.Format($"已置顶 {keys.Length:N0} 项（Ctrl+Z 可撤销）。")
+                    : UiText.Format($"已取消 {keys.Length:N0} 项的置顶（Ctrl+Z 可撤销）。"));
+        }
+        catch (Exception ex) when (IsClassificationError(ex) || IsBatchError(ex))
+        {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            ShowToastNotification(UiText.Get("置顶保存失败"), ex.Message);
         }
     }
 

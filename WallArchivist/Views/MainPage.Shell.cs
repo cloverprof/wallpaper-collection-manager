@@ -429,6 +429,8 @@ public sealed partial class MainPage
             else
             {
                 UpdateUI();
+                if (WallpaperSetsHost.Visibility == Visibility.Visible && (effects & WallArchivist.Classification.UndoEffects.GridStructure) != 0)
+                    _wallpaperSetsView?.RefreshDirectoryIfOpen();
             }
             if (ClassificationPanel.Visibility == Visibility.Visible && WallpaperSetsHost.Visibility != Visibility.Visible)
                 ShowClassificationNotice(UiText.Format($"已撤销：{description}"), undoToken: null, showToast: false);
@@ -675,7 +677,11 @@ public sealed partial class MainPage
         if (Shell.DisplayMode == SplitViewDisplayMode.Overlay) Shell.IsPaneOpen = false;
     }
 
-    private void AllWallpapersTab_Click(object sender, RoutedEventArgs e) => OpenLibrary(false);
+    private void AllWallpapersTab_Click(object sender, RoutedEventArgs e)
+    {
+        _activeSmartSetId = null;
+        OpenLibrary(false);
+    }
 
     private void OpenLibrary(bool folders)
     {

@@ -25,6 +25,8 @@ public sealed partial class WallpaperSetsView : UserControl
     private readonly Action<string, WallpaperInfo[], int, string>? _onStartSetSlideshow;
     private readonly Func<WallpaperSetFolder, Task>? _onApplySmartSet;
     private readonly Action? _onSetsChanged;
+    private readonly Action<string, string>? _onUndoableToast;
+    private readonly Action<string, string>? _onErrorToast;
     private readonly IImageCacheService? _imageCache;
     private readonly HashSet<string> _picked = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WallpaperInfo> _library = new(StringComparer.OrdinalIgnoreCase);
@@ -67,7 +69,9 @@ public sealed partial class WallpaperSetsView : UserControl
         Action<WallpaperInfo[], string>? onRandomFromSet = null,
         Action<string, WallpaperInfo[], int, string>? onStartSetSlideshow = null,
         Func<WallpaperSetFolder, Task>? onApplySmartSet = null,
-        Action? onSetsChanged = null)
+        Action? onSetsChanged = null,
+        Action<string, string>? onUndoableToast = null,
+        Action<string, string>? onErrorToast = null)
     {
         _model = model;
         _applyWallpaper = applyWallpaper;
@@ -78,6 +82,8 @@ public sealed partial class WallpaperSetsView : UserControl
         _onStartSetSlideshow = onStartSetSlideshow;
         _onApplySmartSet = onApplySmartSet;
         _onSetsChanged = onSetsChanged;
+        _onUndoableToast = onUndoableToast;
+        _onErrorToast = onErrorToast;
         _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
         InitializeComponent();
         SetSortMode.ItemsSource = new[]
@@ -492,6 +498,12 @@ public sealed partial class WallpaperSetsView : UserControl
             _tourChrome?.ScheduleFirstVisitHintIfUnseen();
     }
 
+    internal void RefreshDirectoryIfOpen()
+    {
+        if (!_isDisposed && !_isUnloaded && _page == Page.Directory && _loaded)
+            RefreshDirectory();
+    }
+
     internal void RefreshLibrary()
     {
         if (_busy) return;
@@ -736,18 +748,24 @@ public sealed partial class WallpaperSetsView : UserControl
         }
         else
         {
+            string setPinScope = PinnedItemsStore.SetScope(_folderId!.Value);
+            var setPinnedSet = new HashSet<string>(_model.GetPinnedKeys(setPinScope), StringComparer.OrdinalIgnoreCase);
+
             var rawFolders = _store.Children(_folderId);
             if (query.Length > 0)
                 rawFolders = rawFolders.Where(folder => folder.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
 
-            var orderedFolders = rawFolders.OrderBy(folder => folder.Name, StringComparer.CurrentCultureIgnoreCase);
+            var orderedFolders = rawFolders.OrderBy(folder => folder.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+            if (setPinnedSet.Count > 0 && orderedFolders.Length > 1)
+                orderedFolders = _model.OrderWithScopedPins(setPinScope, orderedFolders, static f => PinnedItemsStore.SetFolderItemKey(f.Id), static _ => true);
             var folders = orderedFolders.Select(folder =>
             {
                 int visibleCount = _store.WallpapersIn([folder.Id])
                     .DistinctBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
                     .Count(item => !_library.TryGetValue(item.Key, out var wp) || _model.MatchesContentRating(wp));
                 var collage = ResolveFolderCollagePaths(folder.Id);
-                return new WallpaperSetRow(folder, UiText.Format($"{visibleCount:N0} 张"), collage);
+                bool pinned = setPinnedSet.Contains(PinnedItemsStore.SetFolderItemKey(folder.Id));
+                return new WallpaperSetRow(folder, UiText.Format($"{visibleCount:N0} 张"), collage, isPinned: pinned);
             });
 
             var items = _folderId is { } id ? _store.Get(id).Wallpapers : [];
@@ -761,7 +779,8 @@ public sealed partial class WallpaperSetsView : UserControl
                     long bytes = _model.DiskSizeOf(wp);
                     if (bytes > 0) detail = WallpaperDiskSize.FormatCompact(bytes);
                 }
-                return new WallpaperSetRow(item, wp, detail);
+                bool pinned = setPinnedSet.Contains(item.Key);
+                return new WallpaperSetRow(item, wp, detail, isPinned: pinned);
             }).Where(row => row.Wallpaper is null || _model.MatchesContentRating(row.Wallpaper));
 
             if (query.Length > 0)
@@ -782,8 +801,11 @@ public sealed partial class WallpaperSetsView : UserControl
                                        .ThenBy(row => row.Title, StringComparer.CurrentCultureIgnoreCase),
                 _ => resolvedWallpapers
             };
+            var wallpaperArray = sortedWallpapers.ToArray();
+            if (setPinnedSet.Count > 0 && wallpaperArray.Length > 1)
+                wallpaperArray = _model.OrderWithScopedPins(setPinScope, wallpaperArray, static r => r.Item?.Key, static _ => false);
 
-            rows = folders.Concat(sortedWallpapers).ToArray();
+            rows = folders.Concat(wallpaperArray).ToArray();
         }
         SetDirectoryList.ItemsSource = rows;
         SelectSetRowsButton.IsEnabled = rows.Any(r => !r.IsSectionHeader);
@@ -980,7 +1002,18 @@ public sealed partial class WallpaperSetsView : UserControl
                 pin.Click += (_, _) => TogglePinSet(folder);
                 menu.Items.Add(pin);
             }
-            if (folder.ParentId is { } parent) menu.Items.Add(MoveAction(row, parent));
+            if (folder.ParentId is { } parent)
+            {
+                menu.Items.Add(MainPage.CreateScopedPinMenuItem(
+                    _model,
+                    PinnedItemsStore.SetScope(parent),
+                    PinnedItemsStore.SetFolderItemKey(folder.Id),
+                    folder.Name,
+                    afterChange: RefreshDirectory,
+                    showUndoToast: (title, msg) => _onUndoableToast?.Invoke(title, msg),
+                    showErrorToast: (title, msg) => _onErrorToast?.Invoke(title, msg)));
+                menu.Items.Add(MoveAction(row, parent));
+            }
             var remove = new MenuFlyoutItem
             {
                 Text = folder.ParentId is null ? UiText.Get("删除壁纸集") : UiText.Get("删除文件夹"),
@@ -999,6 +1032,14 @@ public sealed partial class WallpaperSetsView : UserControl
         }
         else if (_folderId is { } id && row.Item is { } item)
         {
+            menu.Items.Add(MainPage.CreateScopedPinMenuItem(
+                _model,
+                PinnedItemsStore.SetScope(id),
+                item.Key,
+                row.Title,
+                afterChange: RefreshDirectory,
+                showUndoToast: (title, msg) => _onUndoableToast?.Invoke(title, msg),
+                showErrorToast: (title, msg) => _onErrorToast?.Invoke(title, msg)));
             menu.Items.Add(MoveAction(row, id));
             var remove = new MenuFlyoutItem { Text = UiText.Get("移出此文件夹"), Icon = new SymbolIcon(Symbol.Remove) };
             ToolTipService.SetToolTip(remove, UiText.Get("从当前壁纸集移除这张壁纸的引用。"));

@@ -631,6 +631,7 @@ WallArchivist.ClassificationChecks.TopicWorkToggleChecks.Run(Check);
 WallArchivist.ClassificationChecks.ArchiveRatingChecks.Run(Check);
 WallArchivist.ClassificationChecks.TagOrganizerChecks.Run(Check);
 WallArchivist.ClassificationChecks.PreReleaseVaultShareChecks.Run(Check);
+WallArchivist.ClassificationChecks.ScopedPinChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");
