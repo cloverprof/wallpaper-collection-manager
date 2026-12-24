@@ -11,10 +11,74 @@ public sealed record CharacterRule(string Id, string Name, string[]? Aliases, bo
 public sealed record WorkRule(string Id, string Name, string[]? Aliases, CharacterRule[]? Characters);
 public sealed record CharacterReference(string WorkId, string CharacterId, string? Evidence = null);
 public sealed record VisualEvidence(string Source, string? Clue);
+public sealed record ItemVisualPatch(
+    string[]? StyleScales = null,
+    string[]? ColorTones = null,
+    string? Brightness = null,
+    string? Complexity = null,
+    bool? Lock = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasAnyDimension =>
+        StyleScales is not null || ColorTones is not null || Brightness is not null || Complexity is not null;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsEffectiveLock => Lock ?? true;
+
+    internal void Validate(string itemId)
+    {
+        if (StyleScales is not null)
+        {
+            foreach (string id in StyleScales)
+            {
+                if (string.IsNullOrWhiteSpace(id) || !VisualStyleTaxonomy.TryGet(FacetKind.StyleScale, id, out _))
+                    throw new InvalidDataException(UiText.Format($"项目 {itemId} 的视觉分类 styleScales 包含无效 ID：{id}"));
+            }
+        }
+        if (ColorTones is not null)
+        {
+            foreach (string id in ColorTones)
+            {
+                if (string.IsNullOrWhiteSpace(id) || !VisualStyleTaxonomy.TryGet(FacetKind.ColorTone, id, out _))
+                    throw new InvalidDataException(UiText.Format($"项目 {itemId} 的视觉分类 colorTones 包含无效 ID：{id}"));
+            }
+        }
+        if (Brightness is not null
+            && (string.IsNullOrWhiteSpace(Brightness) || !VisualStyleTaxonomy.TryGet(FacetKind.Brightness, Brightness, out _)))
+        {
+            throw new InvalidDataException(UiText.Format($"项目 {itemId} 的视觉分类 brightness 无效：{Brightness}"));
+        }
+        if (Complexity is not null
+            && (string.IsNullOrWhiteSpace(Complexity) || !VisualStyleTaxonomy.TryGet(FacetKind.Complexity, Complexity, out _)))
+        {
+            throw new InvalidDataException(UiText.Format($"项目 {itemId} 的视觉分类 complexity 无效：{Complexity}"));
+        }
+    }
+
+    internal ItemVisualPatch Normalize() => new(
+        StyleScales?.Distinct(StringComparer.Ordinal).ToArray(),
+        ColorTones?.Distinct(StringComparer.Ordinal).ToArray(),
+        Brightness,
+        Complexity,
+        Lock);
+}
+
 public sealed record ItemLabels(
     string[]? WorkIds, CharacterReference[]? Characters, string[]? SceneryIds, string[]? CustomTags,
     VisualEvidence? Vision = null, Dictionary<string, string>? WorkEvidence = null,
-    bool? ReplaceTitleWorksAndCharacters = null);
+    bool? ReplaceTitleWorksAndCharacters = null,
+    ItemVisualPatch? Visual = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool HasSemanticContent =>
+        (WorkIds is { Length: > 0 })
+        || (Characters is { Length: > 0 })
+        || (SceneryIds is { Length: > 0 })
+        || (CustomTags is { Length: > 0 })
+        || Vision is not null
+        || (WorkEvidence is { Count: > 0 })
+        || ReplaceTitleWorksAndCharacters == true;
+}
 
 public sealed partial record ClassificationRules(
     int Version, WorkRule[]? Works, NameRule[]? Scenery, Dictionary<string, ItemLabels>? Items)
@@ -88,6 +152,7 @@ public sealed partial record ClassificationRules(
             if (labels.Vision is { } vision
                 && (!ValidText(vision.Source) || vision.Clue?.Length > 240))
                 throw new InvalidDataException(UiText.Format($"项目 {id} 的视觉依据无效。"));
+            labels.Visual?.Validate(id);
         }
     }
 

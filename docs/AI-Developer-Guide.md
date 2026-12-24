@@ -215,17 +215,18 @@
 | `wallpaper-config.json` | 混合（**写出 PascalCase**，读取不区分大小写） | `Version` (`1`), `Preferences`（Studio 浮窗/侧栏位置尺寸置顶等）, `PresetsByWallpaper`, `CachedValues`, `FilterRecipes`（WE 原生属性缓存与预设，键将 `\` 规范为 `/`） |
 | `wallpaper-fx.json` | **整数** | `version` (`1`), `profilesByWallpaper`（键为正斜杠路径），`customFxRecipes`（`id`, `name`, `fxProfile`, `weProperties`, `createdUtc`, `updatedUtc`）。`fxProfile` 核心字段：`enabled` (`bool`), `temperature` / `tint` (`-100..100`), `blackPoint` (`-50..100`), `nightDim` (`0..80`), `vignetteStrength` (`0..100`), `vignetteRadius` (`20..95`), `grainStrength` (`0..100`), `grainScale` (`50..250`), `grainAnimated` (`bool`), `scanlineStrength` (`0..100`), `scanlineDensity` (`1..4`), `staticFogDensity` (`0..100`), `staticFogHeight` (`15..100`), `staticFogPlacement`（`FogPlacement` **整数**：`0` Bottom / `1` Top / `2` Edges / `3` Full）, `staticFogColorHex` (`#D8E4F2`), `dynamicFogDensity` (`0..100`), `dynamicFogSpeed` (`10..200`), `dynamicFogScale` (`40..200`), `dynamicFogHeight` (`20..100`), `dynamicFogAngleDeg` (`-180..180`), `dynamicFogColorHex` (`#DCE8F8`), `dustDensity` (`0..100`), `dustSpeed` (`10..200`), `dustSize` (`50..200`), `dustColorHex` (`#FFF4DC`) |
 
-### 5.6 `visual-style-index.json`（只读理解，暂不建议手改）
+### 5.6 `visual-style-index.json`（支持按字段锁定，建议通过 `patch.json` 更新）
 
-来源：`Services/VisualStyleIndex.cs`、`Services/VisualStyleTaxonomy.cs`（camelCase 紧凑 JSON）。
+来源：`Services/VisualStyleIndex.cs`、`Services/VisualStyleTaxonomy.cs`、`Classification/ClassificationRules.cs`（camelCase 紧凑 JSON）。
 
-- **结构**：`version`（`2`），`entries` 字典键格式为 `workshop:<十进制ID>`（工坊壁纸）或本地 `project.json` 路径；每条含 `colorTones` (`string[]`)、`brightness` (`string`)、`complexity` (`string`)、`styleScales` (`string[]`)、`previewWriteTicks` (`long`)、`previewLength` (`long`)、`analyzerVersion`（当前 `2`）、`hasSemantic` (`bool`)。
+- **结构**：`version`（`2`），`entries` 字典键格式为 `workshop:<十进制ID>`（工坊壁纸）或本地 `project.json` 路径；每条含 `colorTones` (`string[]`)、`brightness` (`string`)、`complexity` (`string`)、`styleScales` (`string[]`)、`previewWriteTicks` (`long`)、`previewLength` (`long`)、`analyzerVersion`（当前 `2`；新建未扫条目或解锁待重算条目为 `0`）、`hasSemantic` (`bool`)，以及可选位标志 `lockedFields`（`[Flags]` 整数，值为 `0` 时省略以保持与旧版 JSON 100% 兼容）。
+- **`lockedFields` 位标志**：`1` = `ColorTones`、`2` = `Brightness`、`4` = `Complexity`、`8` = `StyleScales`（`15` = 全部 4 个字段）。`VisualStyleIndex.UpsertBatch` 在合并扫描结果时会原样保留所有已锁定字段，仅刷新未锁定字段以及时间戳/版本号；因此无论是增量扫、全量重扫还是 `AnalyzerVersion` 升级重扫，都不会覆盖锁定字段。
 - **4 个视觉维度 ID 枚举**：
   - `colorTones`（12 项）：`blue`、`cyan`、`red`、`pink`、`orange`、`yellow`、`green`、`purple`、`monochrome`、`ivory`、`multicolor`、`unclassified`
   - `brightness`（3 项）：`dark`、`balanced`、`bright`
   - `complexity`（3 项）：`minimal`、`moderate`、`intricate`
   - `styleScales`（14 类 + `unclassified`）：`grand-epic`、`character-closeup`、`duo-group`、`ornate-painterly`、`anime-fresh`、`scifi-mecha`、`chinese-ink`、`high-fantasy`、`photorealistic`、`minimal-abstract`、`pixel-retro`、`dark-gothic`、`urban-city`、`nature-ecology`、`unclassified`
-- **暂不建议 AI 直接手改覆盖**：当前版本没有锁定或手动覆盖字段；重新扫描时只要 `analyzerVersion`、`previewWriteTicks` 或 `previewLength` 不匹配（或语义模式遇到 `hasSemantic: false`），软件就会重算并直接覆盖该条目。
+- **推荐更新通道**：日常纠偏不要直接手改磁盘上的 `visual-style-index.json`，请在 `patch.json` 的 `items["<WorkshopId>"].visual` 中填写待纠偏字段（未写 `"lock": false` 时默认锁定对应已提供字段；`"lock": false` 可解锁对应字段或全部解锁并置 `analyzerVersion = 0` 以便下次小模型重扫重新计算）。导入合并时软件会严格校验所有视觉 ID，将纠偏原子写入 `visual-style-index.json`，并剥离 `visual` 字段后再保存 `classification.rules.json`；社区投稿清洗也会自动剥离个人 `visual` 纠偏与 `customTags`。
 
 ## 6. 硬工程红线与避坑表
 

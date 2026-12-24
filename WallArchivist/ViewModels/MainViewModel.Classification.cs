@@ -1218,9 +1218,12 @@ public partial class MainViewModel
     {
         if (System.Text.Encoding.UTF8.GetByteCount(json) > ClassificationStore.MaxRuleBytes)
             throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
-        var personal = await Task.Run(() => ClassificationRules.Parse(json));
+        var parsed = await Task.Run(() => ClassificationRules.Parse(json));
+        var (personal, visualOverrides) = parsed.ExtractAndStripVisualOverrides();
         await WithClassificationUpdateAsync(async () =>
         {
+            if (visualOverrides.Length > 0)
+                await Task.Run(() => _visualStyleIndex.ApplyVisualOverrides(visualOverrides, save: true));
             var effective = CommunityClassification.Combine(_communityRules, personal, _communityState);
             await RebuildClassificationAsync(effective, _workshopCache, savePersonalRules: personal, resetHistoryMatches: true);
             ClassificationNotice = null;
@@ -1242,8 +1245,8 @@ public partial class MainViewModel
             throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
         var activeCommunity = _communityState.Enabled ? _communityRules : null;
         var nextPersonal = fullReplace
-            ? ClassificationRules.Parse(rawText)
-            : CommunityClassification.MergePatchIntoPersonal(_personalRules, activeCommunity, rawText).PersonalRules;
+            ? ClassificationRules.Parse(rawText).ExtractAndStripVisualOverrides().CleanedRules
+            : CommunityClassification.MergePatchWithVisuals(_personalRules, activeCommunity, rawText).PersonalRules;
         var nextEffective = CommunityClassification.Combine(_communityRules, nextPersonal, _communityState);
         var wallpapers = _wallpapers.Where(w => w.ProjectJsonPath is not null).ToArray();
         var inputs = wallpapers.Select(w => IndexInput(w, _workshopCache)).ToArray();
@@ -1293,11 +1296,18 @@ public partial class MainViewModel
         await WithClassificationUpdateAsync(async () =>
         {
             var activeCommunity = _communityState.Enabled ? _communityRules : null;
-            var (mergedPersonal, mergeSummary) = await Task.Run(() =>
-                CommunityClassification.MergePatchIntoPersonal(_personalRules, activeCommunity, rawText));
+            var (mergedPersonal, mergeSummary, visualOverrides) = await Task.Run(() =>
+                CommunityClassification.MergePatchWithVisuals(_personalRules, activeCommunity, rawText));
             summary = mergeSummary;
-            var effective = CommunityClassification.Combine(_communityRules, mergedPersonal, _communityState);
-            await RebuildClassificationAsync(effective, _workshopCache, savePersonalRules: mergedPersonal);
+            bool hasSemanticChanges = mergeSummary.AddedWorks + mergeSummary.UpdatedWorks
+                + mergeSummary.AddedCharacters + mergeSummary.AddedScenery + mergeSummary.UpsertedItems > 0;
+            if (visualOverrides.Length > 0)
+                await Task.Run(() => _visualStyleIndex.ApplyVisualOverrides(visualOverrides, save: true));
+            var effective = hasSemanticChanges
+                ? CommunityClassification.Combine(_communityRules, mergedPersonal, _communityState)
+                : _classificationRules;
+            await RebuildClassificationAsync(effective, _workshopCache,
+                savePersonalRules: hasSemanticChanges ? mergedPersonal : null);
             ClassificationNotice = null;
             FilterWallpapers(forceNotify: true);
         });

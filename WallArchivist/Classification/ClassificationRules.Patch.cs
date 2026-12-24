@@ -13,9 +13,10 @@ public sealed record PatchMergeSummary(
     int AddedCharacters,
     int AddedScenery,
     int UpsertedItems,
-    int SkippedGenericAliases = 0)
+    int SkippedGenericAliases = 0,
+    int VisualOverrides = 0)
 {
-    public bool HasChanges => AddedWorks + UpdatedWorks + AddedCharacters + AddedScenery + UpsertedItems > 0;
+    public bool HasChanges => AddedWorks + UpdatedWorks + AddedCharacters + AddedScenery + UpsertedItems + VisualOverrides > 0;
 }
 
 public sealed partial record ClassificationRules
@@ -279,7 +280,7 @@ public sealed partial record ClassificationRules
         var items = Items is null
             ? new Dictionary<string, ItemLabels>(StringComparer.Ordinal)
             : new Dictionary<string, ItemLabels>(Items, StringComparer.Ordinal);
-        int upsertedItems = 0;
+        int upsertedItems = 0, visualOverrides = 0;
 
         foreach (var (rawKey, rawLabels) in patch.Items ?? [])
         {
@@ -352,6 +353,17 @@ public sealed partial record ClassificationRules
                 }
             }
 
+            ItemVisualPatch? resolvedVisual = null;
+            if (rawLabels.Visual is { } rawVisual)
+            {
+                rawVisual.Validate(itemId);
+                if (rawVisual.HasAnyDimension || rawVisual.Lock is not null)
+                {
+                    resolvedVisual = rawVisual.Normalize();
+                    visualOverrides++;
+                }
+            }
+
             var normalizedPatch = new ItemLabels(
                 resolvedWorkIds.Count > 0 ? resolvedWorkIds.ToArray() : null,
                 resolvedChars.Count > 0 ? DeduplicateCharacterRefs(resolvedChars) : null,
@@ -359,7 +371,8 @@ public sealed partial record ClassificationRules
                 resolvedCustom.Length > 0 ? resolvedCustom : null,
                 resolvedVision,
                 resolvedWorkEvidence,
-                rawLabels.ReplaceTitleWorksAndCharacters);
+                rawLabels.ReplaceTitleWorksAndCharacters,
+                resolvedVisual);
 
             if (items.TryGetValue(itemId, out var prev) && normalizedPatch.ReplaceTitleWorksAndCharacters != true)
             {
@@ -369,7 +382,8 @@ public sealed partial record ClassificationRules
             {
                 items[itemId] = normalizedPatch;
             }
-            upsertedItems++;
+            if (normalizedPatch.HasSemanticContent || resolvedVisual is null)
+                upsertedItems++;
         }
 
         var mergedRules = new ClassificationRules(
@@ -379,7 +393,7 @@ public sealed partial record ClassificationRules
             items.Count > 0 ? items : null);
 
         var validated = Parse(mergedRules.ToJson());
-        return (validated, new PatchMergeSummary(addedWorks, updatedWorks, addedCharacters, addedScenery, upsertedItems, skippedGenericAliases));
+        return (validated, new PatchMergeSummary(addedWorks, updatedWorks, addedCharacters, addedScenery, upsertedItems, skippedGenericAliases, visualOverrides));
     }
 
     internal static bool IsPoisonAlias(string? candidate)
@@ -679,7 +693,45 @@ public sealed partial record ClassificationRules
             customTags.Length > 0 ? customTags : null,
             patch.Vision ?? prev.Vision,
             workEvidence,
-            patch.ReplaceTitleWorksAndCharacters ?? prev.ReplaceTitleWorksAndCharacters);
+            patch.ReplaceTitleWorksAndCharacters ?? prev.ReplaceTitleWorksAndCharacters,
+            MergeVisualPatches(prev.Visual, patch.Visual));
+    }
+
+    internal static ItemVisualPatch? MergeVisualPatches(ItemVisualPatch? prev, ItemVisualPatch? patch)
+    {
+        if (patch is null) return prev;
+        if (prev is null || (!patch.HasAnyDimension && patch.Lock is not null)) return patch;
+        return new ItemVisualPatch(
+            patch.StyleScales ?? prev.StyleScales,
+            patch.ColorTones ?? prev.ColorTones,
+            patch.Brightness ?? prev.Brightness,
+            patch.Complexity ?? prev.Complexity,
+            patch.Lock ?? prev.Lock);
+    }
+
+    internal (ClassificationRules CleanedRules, KeyValuePair<string, ItemVisualPatch>[] VisualOverrides) ExtractAndStripVisualOverrides()
+    {
+        if (Items is not { Count: > 0 }) return (this, []);
+        List<KeyValuePair<string, ItemVisualPatch>>? extracted = null;
+        Dictionary<string, ItemLabels>? cleanedItems = null;
+        foreach (var (itemId, item) in Items)
+        {
+            if (item.Visual is not { } visual) continue;
+            cleanedItems ??= new Dictionary<string, ItemLabels>(Items, StringComparer.Ordinal);
+            if (visual.HasAnyDimension || visual.Lock is not null)
+            {
+                string key = VisualStyleIndex.KeyOf(itemId, null)!;
+                (extracted ??= new List<KeyValuePair<string, ItemVisualPatch>>()).Add(new(key, visual.Normalize()));
+            }
+            var stripped = item with { Visual = null };
+            if (stripped.HasSemanticContent)
+                cleanedItems[itemId] = stripped;
+            else
+                cleanedItems.Remove(itemId);
+        }
+        if (cleanedItems is null) return (this, []);
+        var cleaned = this with { Items = cleanedItems.Count > 0 ? cleanedItems : null };
+        return (cleaned, extracted?.ToArray() ?? []);
     }
 
     private static CharacterReference[] DeduplicateCharacterRefs(IEnumerable<CharacterReference> refs) =>

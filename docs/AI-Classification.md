@@ -25,7 +25,7 @@ Key files inside the profile directory:
 | `classification.community.meta.json` | Local category merge redirects and community toggle state | Do not edit by hand |
 | `classification.history.json` | Per-ID history for unsubscribed/removed wallpapers | Do not edit by hand |
 | `classification.directory.json` | Grouping order and `ShowTopicWorksInWorkView` preference | Read-only unless requested |
-| `visual-style-index.json` | Visual V2 index (`version: 2`, `analyzerVersion: 2`) | Separate from semantic rules; never mix into `classification.rules.json` |
+| `visual-style-index.json` | Visual V2 index (`version: 2`, `analyzerVersion: 2`, optional `lockedFields` bitmask) | Updated by in-app visual scan and by `items[*].visual` entries imported via `patch.json`; never edit by hand or copy into `classification.rules.json` |
 | `AutoBackup/` and `Backups/` | Layer-1 rolling backups and pre-restore snapshots | Keep intact; trigger a backup before bulk changes |
 
 **Locating local Steam Workshop wallpapers (read-only):** WallArchivist does not store Workshop roots in a `settings.json`; it discovers Steam libraries from Steam's install paths and `steamapps/libraryfolders.vdf` (matching `WallArchivist/Services/SteamLibraryService.cs`). Each item lives under `<SteamLibrary>\steamapps\workshop\content\431960\<WorkshopId>\` and typically contains `project.json` and `preview.*` (`preview.jpg`, `preview.png`, `preview.gif`, or `preview.webp`).
@@ -72,12 +72,22 @@ Text-only exports miss untitled items, pure numeric titles, and 2025–2026 game
    - **Delivery is identical in both modes:** always emit a validated `patch.json` (`version: 1`) for WallArchivist to preview and incrementally merge; never mutate live Profile files directly.
 2. Inspect distinct visual details (outfit motifs, weapon silhouettes, signature hair/eyes, UI logos, scene composition). Do not guess from uploader name, adjacent grid cells, palette alone, or file numbers.
 3. For 2025–2026 works/characters not yet in `ruleCatalog`, add a clean canonical `id`, official Chinese `name`, and reliable `aliases` (official English/Japanese names) in `works`, then reference them in `items`. If uncertain, skip the cell rather than inventing an identity.
-4. Keep `visual-style-index.json` untouched. Visual V2 dimensions (**13 active facets total**: 9 regular + 4 visual; `Mood` has been removed) are computed offline in-app:
-   - `ColorTone` (12): `blue`, `cyan`, `red`, `pink`, `orange`, `yellow`, `green`, `purple`, `monochrome`, `ivory`, `multicolor`, `unclassified`
-   - `Brightness` (3): `dark`, `balanced`, `bright`
-   - `Complexity` (3): `minimal`, `moderate`, `intricate`
-   - `StyleScale` (14 + `unclassified` fallback): strict cosine, adjusted score, lead margin, and probability thresholds
-5. Note on `topic-*` folders: generic topic works (`topic-landscape`, `topic-city-architecture`, etc.) remain useful when no specific IP applies. Users can hide them in the **By Work** tree via **Show generic topic folders in By Work** (`ShowTopicWorksInWorkView` in `classification.directory.json`) without affecting search or tags.
+4. **Recommended "small model first, AI cleanup second" workflow:** run WallArchivist's built-in ~23 MB offline visual scan first, then have your local multimodal AI Harness (`deepseek-flash`, Claude, Gemini, GPT) inspect unmapped or misclassified items in one read-only pass to fill work/character IDs, correct and lock `visual.styleScales` (and optional `colorTones` / `brightness` / `complexity`), and add objective `customTags` from the 4 standard categories below. Never edit `visual-style-index.json` directly on disk; put overrides inside `patch.json` under `items["<WorkshopId>"].visual`.
+   - Visual V2 active dimensions (**13 active facets total**: 9 regular + 4 visual; `Mood` has been removed):
+     - `colorTones` (12): `blue`, `cyan`, `red`, `pink`, `orange`, `yellow`, `green`, `purple`, `monochrome`, `ivory`, `multicolor`, `unclassified`
+     - `brightness` (3): `dark`, `balanced`, `bright`
+     - `complexity` (3): `minimal`, `moderate`, `intricate`
+     - `styleScales` (14 + `unclassified` fallback): `grand-epic`, `character-closeup`, `duo-group`, `ornate-painterly`, `anime-fresh`, `scifi-mecha`, `chinese-ink`, `high-fantasy`, `photorealistic`, `minimal-abstract`, `pixel-retro`, `dark-gothic`, `urban-city`, `nature-ecology`, `unclassified`
+5. **Standard objective `customTags` vocabulary (4 high-value groups):** prefer these flat searchable tags over creating fragmented folders; they work directly in search (`tag:...`) and `SmartSetQuery`:
+   - **构图与桌面适配**: `左侧留白`, `右侧留白`, `居中满屏`, `无人风景`, `单人近景`, `单人全身`, `双人`, `群像`, `背影`
+   - **公共场合安全度（4 档分级）**: `全年龄`, `轻度擦边`, `工作场所不宜`, `R-18`
+   - **时间、天气与季节**: `白天`, `夕阳黄昏`, `夜景星空`, `室内灯光`, `雨天`, `雪景`, `樱花春`, `海边夏`, `枫叶秋`, `晴空云海`
+   - **精选高频画面元素与服饰**: `泳装`, `校服`, `和服汉服`, `礼服`, `女仆装`, `机能战术`, `机甲`, `兽耳`, `翅膀光环`, `乐器`, `雨伞`, `花海`, `水面反射`, `夜景霓虹`
+   - **Safety & pitfall discipline:**
+     - **Protect cloud API accounts from moderation flags:** by default, **skip** Steam Workshop items already rated `Mature` (or explicitly marked R-18) so high-risk images are never sent to cloud models; run cloud AI only on `Everyone` / `Questionable` / `Unknown` items to catch under-rated suggestive covers. If a single item triggers a safety refusal, skip it immediately and record it for manual review without retrying or bypassing; if `>= 3` consecutive items trigger refusals, pause the batch immediately and notify the user.
+     - **Never downgrade ratings from covers alone:** Steam `preview.*` covers are often cropped or censored. Cover-only inspection may tighten a rating (e.g. `Everyone → 轻度擦边 / 工作场所不宜`), but **must never downgrade `Mature / R-18` from `preview.*` alone**; downgrading requires inspecting the full actual wallpaper (live run or unpacked full media) and should be confirmed by the user manually.
+     - **No speculative cover tags:** never invent subjective mood words (e.g. `热血张力`, `治愈`, `史诗`); do not flag cover corner badges/watermarks/UI clocks or infer FPS/audio reactivity from static `preview.*` thumbnails (many clean wallpapers only display promo text like `4K HDR / 60FPS / LIVE2D` on their Workshop thumbnail).
+6. Note on `topic-*` folders: generic topic works (`topic-landscape`, `topic-city-architecture`, etc.) remain useful when no specific IP applies. Users can hide them in the **By Work** tree via **Show generic topic folders in By Work** (`ShowTopicWorksInWorkView` in `classification.directory.json`) without affecting search or tags.
 
 > **DeepSeek API note:** When connecting an AI Harness to the DeepSeek API for image inspection, select the native multimodal model `deepseek-flash` (**DeepSeek-V4.1-Flash**, OpenAI/Anthropic-compatible API, roughly 384 tokens per image). Do **not** configure legacy text-only `deepseek-chat` or `deepseek-reasoner` for contact sheets or wallpaper previews.
 
@@ -125,7 +135,15 @@ The snippet below is a **fictional test fixture** checked by `WallArchivist.Clas
       "characters": [
         { "workId": "example-work", "characterId": "example-character" }
       ],
-      "sceneryIds": ["example-lake"]
+      "sceneryIds": ["example-lake"],
+      "customTags": ["左侧留白", "全年龄", "白天"],
+      "visual": {
+        "styleScales": ["anime-fresh", "urban-city"],
+        "colorTones": ["blue"],
+        "brightness": "dark",
+        "complexity": "moderate",
+        "lock": true
+      }
     }
   }
 }
@@ -137,8 +155,13 @@ The snippet below is a **fictional test fixture** checked by `WallArchivist.Clas
 - `items` keys must be positive decimal Workshop ID **strings**, without prefixes or leading zeroes. Keep numeric IDs as strings across JSON tooling.
 - Every referenced work, `(workId, characterId)` pair, and scenery ID must exist in the active catalog or in this patch.
 - Reject generic poison aliases such as `4K`, `60fps`, `Live2D`, `wallpaper`, `anime`, `动态`, `壁纸`, format names, and single ASCII characters. Set `requiresWork: true` for single CJK character names or ambiguous names. Set `matchWholeWords: true` for short Latin names.
-- Omit evidence on straightforward matches. For difficult cases, use `workEvidence` (keyed by an ID also listed in `workIds`), character `evidence`, or `vision` (`source`, optional `clue`). Never claim to have viewed a frame you did not inspect. Use `customTags` only when explicitly requested for private organization.
-- Incremental merge preserves prior personal item labels; empty arrays do not clear existing tags. **Omit `replaceTitleWorksAndCharacters` by default.** Setting it to `true` suppresses title matching and replaces the personal item assignment.
+- Omit evidence on straightforward matches. For difficult cases, use `workEvidence` (keyed by an ID also listed in `workIds`), character `evidence`, or `vision` (`source`, optional `clue`). Never claim to have viewed a frame you did not inspect. Use `customTags` from the 4 standard objective groups above for private search and smart sets (community submission sanitization strips `customTags` and `visual` automatically).
+- Optional `items[*].visual` contract (backward compatible with `version: 1`, applied atomically to `visual-style-index.json` and stripped before saving `classification.rules.json`):
+  - All four subfields are optional: `styleScales` (`string[]`), `colorTones` (`string[]`), `brightness` (`string`), `complexity` (`string`). For example, supply only `styleScales` to correct style without overriding pixel-derived `colorTones`, `brightness`, or `complexity`.
+  - Every provided ID is strictly validated against `VisualStyleTaxonomy` (exact lowercase canonical IDs listed in section 3). Unknown, misspelled, uppercase, or blank IDs fail validation with an error naming the item ID and field.
+  - `lock` semantics: when any visual subfield is provided and `lock` is omitted or `true`, those provided fields are locked (`lockedFields` bitmask) and preserved verbatim across incremental scans, full rescans, and `analyzerVersion` upgrades while unlocked fields continue updating normally. Set `"lock": false` with specific subfields to unlock those fields (or `{"lock": false}` alone to unlock all four fields) so the next small-model scan recomputes them.
+  - Visual-only item entries (without `workIds`/`characters`/`sceneryIds`) are supported and also work on wallpapers that have not been scanned yet (creating a `visual-style-index.json` entry with `analyzerVersion: 0` so it appears immediately and the next scan fills only unlocked fields).
+- Incremental merge preserves prior personal item labels; empty arrays do not clear existing semantic tags. **Omit `replaceTitleWorksAndCharacters` by default.** Setting it to `true` suppresses title matching and replaces the personal item assignment.
 
 ## 6. Validate before delivery
 
