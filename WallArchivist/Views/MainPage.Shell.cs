@@ -27,6 +27,7 @@ public sealed partial class MainPage
     private TextShadowHelper? _bannerShadow;
     private TextShadowHelper? _railShadow;
     private TextShadowHelper? _folderChromeShadow;
+    private TextShadowHelper? _folderNoticeShadow;
     private SolidColorBrush? _folderTotalBrush, _folderJumpBrush, _folderJumpHoverBrush, _folderJumpPressedBrush;
     private bool _folderJumpResourcesInstalled;
     private SolidColorBrush? _heroAdaptiveHeadingBrush, _heroAdaptiveCaptionBrush;
@@ -224,14 +225,14 @@ public sealed partial class MainPage
         };
         _backShortcut.Invoked += (_, args) =>
         {
-            if (!Available() || ClassificationPanel.Visibility != Visibility.Visible || !_canNavigateFolderBack) return;
+            if (!Available() || _isBatchMode || ClassificationPanel.Visibility != Visibility.Visible || !_canNavigateFolderBack) return;
             CloseNavigation();
             NavigateFolderHistory(-1);
             args.Handled = true;
         };
         _forwardShortcut.Invoked += (_, args) =>
         {
-            if (!Available() || ClassificationPanel.Visibility != Visibility.Visible || !_canNavigateFolderForward) return;
+            if (!Available() || _isBatchMode || ClassificationPanel.Visibility != Visibility.Visible || !_canNavigateFolderForward) return;
             CloseNavigation();
             NavigateFolderHistory(1);
             args.Handled = true;
@@ -1059,6 +1060,8 @@ public sealed partial class MainPage
         _railShadow = null;
         _folderChromeShadow?.Dispose();
         _folderChromeShadow = null;
+        _folderNoticeShadow?.Dispose();
+        _folderNoticeShadow = null;
     }
 
     private void OnRailRootLoadedForReadability(object sender, RoutedEventArgs e)
@@ -1150,6 +1153,7 @@ public sealed partial class MainPage
             if (ClassificationNoticeUndoButton is not null)
                 ClassificationNoticeUndoButton.Foreground = ThemeService.Brush("PrimaryBrush");
             _folderChromeShadow?.Clear();
+            _folderNoticeShadow?.Clear();
             return;
         }
 
@@ -1187,15 +1191,31 @@ public sealed partial class MainPage
         if (!decision.ShadowDecision.UseShadow || ClassificationToolbar.XamlRoot is null)
         {
             _folderChromeShadow?.Clear();
+            _folderNoticeShadow?.Clear();
             return;
         }
 
+        bool singleLayer = themes.Current.LowMemory;
         if (_folderChromeShadow is null)
         {
             var host = TextShadowHelper.EnsureBehindHost(ClassificationToolbar, "FolderChromeTextShadowHost", insertIndex: 0);
             _folderChromeShadow = new TextShadowHelper(host);
         }
-        _folderChromeShadow.Apply(decision.ShadowDecision, [FolderTotal, ClassificationJumpLabel]);
+        _folderChromeShadow.Apply(decision.ShadowDecision, [FolderTotal, ClassificationJumpLabel], singleLayerFallback: singleLayer);
+
+        if (ClassificationNoticeRow is not null && ClassificationNoticeUndoLabel is not null && ClassificationNoticeRow.XamlRoot is not null)
+        {
+            if (_folderNoticeShadow is null)
+            {
+                var noticeHost = TextShadowHelper.EnsureBehindHost(ClassificationNoticeRow, "FolderNoticeTextShadowHost", insertIndex: 0);
+                _folderNoticeShadow = new TextShadowHelper(noticeHost);
+            }
+            _folderNoticeShadow.Apply(decision.ShadowDecision, [ClassificationNoticeUndoLabel], singleLayerFallback: singleLayer);
+        }
+        else
+        {
+            _folderNoticeShadow?.Clear();
+        }
     }
 
     private void ApplyBannerTextShadow(bool collapsed)

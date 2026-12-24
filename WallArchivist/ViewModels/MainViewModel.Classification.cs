@@ -918,18 +918,17 @@ public partial class MainViewModel
     internal static FacetKey ManualGroupKey(string groupName) =>
         new(FacetKind.Preference, TextKey.Normalize(ManualGroupPrefix + groupName));
 
-    internal void HideClassificationFolder(FacetOption option)
+    internal bool HideClassificationFolder(FacetOption option)
     {
-        var previous = HiddenClassificationFolders.FirstOrDefault(folder => folder.Key == option.Key);
+        if (HiddenClassificationFolders.Any(folder => folder.Key == option.Key))
+            return false;
         SaveDirectorySettings(_directorySettings with
         {
-            HiddenFolders = [.. HiddenClassificationFolders.Where(folder => folder.Key != option.Key), new(option.Key, option.Name)]
+            HiddenFolders = [.. HiddenClassificationFolders, new(option.Key, option.Name)]
         });
-        if (previous is null)
-        {
-            var key = option.Key;
-            UndoManager.Push(UiText.Format($"隐藏「{option.Name}」"), () => UnhideClassificationFolder(key));
-        }
+        var key = option.Key;
+        UndoManager.Push(UiText.Format($"隐藏「{option.Name}」"), () => UnhideClassificationFolder(key));
+        return true;
     }
 
     internal int RestoreClassificationFolders(IEnumerable<FacetKey> keys)

@@ -1,5 +1,6 @@
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Media;
+using WallArchivist.Classification;
 using WallArchivist.Services;
 
 namespace WallArchivist.Views;
@@ -11,6 +12,8 @@ public sealed partial class MainPage
     private readonly List<int> _distinctWaveDelays = [];
     private readonly Dictionary<int, (int Total, int Seen)> _waveBuckets = [];
     private readonly List<(Microsoft.UI.Dispatching.DispatcherQueueTimer Timer, Windows.Foundation.TypedEventHandler<Microsoft.UI.Dispatching.DispatcherQueueTimer, object> Handler)> _coverStaggerTimers = [];
+    private readonly List<(FacetKey Key, int CoverCount, string? PreviewPath)> _lastCoverEntries = [];
+    private int _lastScheduledCoverColumns;
     private (bool CanRun, int IntervalSeconds, CoverRotationPattern Pattern, int TransitionMs) _lastCoverPolicy;
     private (double Width, double LeftPad, double RightPad, CardDensity Density, CardAspectRatio Aspect, CardInfoLayout Layout, int TitleLines, bool HasFolders, bool LowMemory, double Scale, int Columns) _cachedGridColumns;
     private bool _coversThemeSubscribed;
@@ -125,6 +128,47 @@ public sealed partial class MainPage
     {
         _coverTimer.Stop();
         _coverCycleNeedsFullWait = false;
+        _lastScheduledCoverColumns = 0;
+        _lastCoverEntries.Clear();
+        ClearCoverStaggerTimers();
+    }
+
+    private void NotifyCoverEntriesChanged(IReadOnlyList<WallpaperGalleryEntry> entries)
+    {
+        int folderCount = 0;
+        bool changed = false;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (entries[i].Folder is not { } folder) continue;
+            int coverCount = entries[i].Covers?.Count ?? 0;
+            string? preview = entries[i].Wallpaper?.PreviewPath;
+            if (!changed && folderCount < _lastCoverEntries.Count)
+            {
+                var prev = _lastCoverEntries[folderCount];
+                if (prev.Key != folder.Key
+                    || prev.CoverCount != coverCount
+                    || !string.Equals(prev.PreviewPath, preview, StringComparison.OrdinalIgnoreCase))
+                {
+                    changed = true;
+                }
+            }
+            else if (folderCount >= _lastCoverEntries.Count)
+            {
+                changed = true;
+            }
+            folderCount++;
+        }
+        if (folderCount != _lastCoverEntries.Count)
+            changed = true;
+        if (!changed) return;
+
+        _lastCoverEntries.Clear();
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (entries[i].Folder is not { } folder) continue;
+            _lastCoverEntries.Add((folder.Key, entries[i].Covers?.Count ?? 0, entries[i].Wallpaper?.PreviewPath));
+        }
+        _coverCycleNeedsFullWait = false;
         ClearCoverStaggerTimers();
     }
 
@@ -229,6 +273,20 @@ public sealed partial class MainPage
         }
         var prefs = ThemeService.Active.Current;
         _lastCoverPolicy = ReadCoverPolicy();
+        if (prefs.CoverRotationPattern != CoverRotationPattern.Random)
+        {
+            int columns = GetCachedGridColumns(prefs);
+            if (_lastScheduledCoverColumns > 0 && _lastScheduledCoverColumns != columns)
+            {
+                ClearCoverStaggerTimers();
+                _coverCycleNeedsFullWait = false;
+            }
+            _lastScheduledCoverColumns = columns;
+        }
+        else
+        {
+            _lastScheduledCoverColumns = 0;
+        }
         int totalMs = Math.Clamp(prefs.IntervalSeconds, 5, 120) * 1000;
         int desiredMs = prefs.CoverRotationPattern == CoverRotationPattern.Random
             ? CoverRotationScheduler.ComputeTickPlan(prefs.IntervalSeconds, visibleRotatingCount: 0).IntervalMs
@@ -281,6 +339,7 @@ public sealed partial class MainPage
             XamlRoot is null || VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(p => p.Child is not ToolTip) ||
             WallpaperList.ItemsPanelRoot is not ItemsWrapGrid grid || grid.FirstVisibleIndex < 0)
         {
+            ClearCoverStaggerTimers();
             if (prefs.CoverRotationPattern != CoverRotationPattern.Random && _coverCycleNeedsFullWait)
             {
                 _coverCycleNeedsFullWait = false;
@@ -309,6 +368,7 @@ public sealed partial class MainPage
             if (_coverTimer.Interval != desiredInterval) _coverTimer.Interval = desiredInterval;
             if (count == 0)
             {
+                ClearCoverStaggerTimers();
                 _rotatingCoverTargets.Clear();
                 _rotatingGridIndices.Clear();
                 return;
@@ -339,6 +399,7 @@ public sealed partial class MainPage
 
         if (count == 0)
         {
+            ClearCoverStaggerTimers();
             _coverCycleNeedsFullWait = false;
             var idleInterval = TimeSpan.FromMilliseconds(CoverRotationScheduler.ComputeTickPlan(prefs.IntervalSeconds, 0).IntervalMs);
             if (_coverTimer.Interval != idleInterval) _coverTimer.Interval = idleInterval;

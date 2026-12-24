@@ -571,8 +571,11 @@ internal static class AppearanceChecks
         {
             string itemXaml = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.xaml"));
             string itemCode = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.xaml.cs"));
-            string itemLayoutCode = string.Join("\n", File.ReadAllLines(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.Layout.cs"))
+            string itemLayoutOnly = string.Join("\n", File.ReadAllLines(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.Layout.cs"))
                 .Where(line => !line.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+            string itemGlyphShadowOnly = string.Join("\n", File.ReadAllLines(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.GlyphShadow.cs"))
+                .Where(line => !line.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+            string itemLayoutCode = itemLayoutOnly + "\n" + itemGlyphShadowOnly;
             string itemXamlNorm = itemXaml.Replace("\r\n", "\n", StringComparison.Ordinal);
             check(!itemXaml.Contains("R18Badge", StringComparison.Ordinal)
                   && !itemXaml.Contains("FolderIcon", StringComparison.Ordinal)
@@ -589,6 +592,8 @@ internal static class AppearanceChecks
                   && itemLayoutCode.Contains("DualMicroOffset", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("_mask?.Dispose", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("_target.IsLoaded", StringComparison.Ordinal)
+                  && !itemGlyphShadowOnly.Contains("private GlyphShadowMode _mode;", StringComparison.Ordinal)
+                  && itemGlyphShadowOnly.Contains("dq is not null && dq.TryEnqueue(FlushPostLayoutSync)", StringComparison.Ordinal)
                   && itemLayoutCode.Contains("ClearGlyphShadows", StringComparison.Ordinal)
                   && itemLayoutCode.Contains("ThemeService.Active.Mode == ElementTheme.Light", StringComparison.Ordinal)
                   && itemLayoutCode.Contains("_target.RenderSize.Width", StringComparison.Ordinal)
@@ -598,13 +603,15 @@ internal static class AppearanceChecks
                   && itemLayoutCode.Contains("TextWrappingProperty", StringComparison.Ordinal)
                   && itemLayoutCode.Contains("TextTrimmingProperty", StringComparison.Ordinal)
                   && itemLayoutCode.Contains("ApplyOverlaySurfaceBrushes(ThemeService.Active.Current)", StringComparison.Ordinal)
+                  && itemLayoutOnly.Contains("applyBrushes: false", StringComparison.Ordinal)
+                  && itemLayoutOnly.Contains("applyOverlayBrushes: false", StringComparison.Ordinal)
                   && itemXamlNorm.Contains("x:Name=\"TitleText\" FontSize=\"13.5\" FontWeight=\"SemiBold\"\n                                   HorizontalAlignment=\"Left\"", StringComparison.Ordinal)
                   && itemXamlNorm.Contains("x:Name=\"MetaLeftText\" FontSize=\"12\" FontWeight=\"Normal\"\n                                       HorizontalAlignment=\"Left\"", StringComparison.Ordinal)
                   && itemCode.Contains("ClearGlyphShadows", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("TextSecondaryBrush", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("070B12", StringComparison.OrdinalIgnoreCase)
                   && !itemLayoutCode.Contains("7, 11, 18", StringComparison.Ordinal),
-                "Card XAML/layout uses RenderSize-aligned 4-way dilated DropShadow+GetAlphaMask with post-layout LayoutUpdated sync, left-aligned Title/MetaLeft, zero borrowed mask disposal, and no legacy scrim/R18Badge/FolderIcon/#070B12");
+                "Card XAML/layout (split Layout + GlyphShadow) uses RenderSize-aligned 4-way dilated DropShadow+GetAlphaMask, checks TryEnqueue return value, deduplicates overlay brush calls, drops unused _mode, and has zero legacy scrim/R18Badge/FolderIcon/#070B12");
 
             string textShadowCode = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "TextShadowHelper.cs"));
             float tightBlur = CardLayoutSpec.GlyphShadowTightBlurRadius;
