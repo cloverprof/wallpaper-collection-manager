@@ -79,6 +79,7 @@
     <Compile Include="..\..\WallArchivist\Services\BilibiliCoverFeatures.cs" Link="BilibiliCoverFeatures.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliCoverAlignment.cs" Link="BilibiliCoverAlignment.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliCoverMatcher.cs" Link="BilibiliCoverMatcher.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BoundedFifoCache.cs" Link="BoundedFifoCache.cs" />
     <Compile Include="..\..\WallArchivist\Services\ScreenshotImportCoordinator.cs" Link="ScreenshotImportCoordinator.cs" />
     <Compile Include="..\..\WallArchivist\Services\ScreenshotUnmatchedCollageExporter.cs" Link="ScreenshotUnmatchedCollageExporter.cs" />
     <Compile Include="..\..\WallArchivist\Services\QrCodeEncoder.cs" Link="QrCodeEncoder.cs" />

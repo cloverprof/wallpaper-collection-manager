@@ -79,7 +79,7 @@ internal sealed class DesktopGlass
             if (_watch is null)
             {
                 _watch = new DispatcherTimer();
-                _watch.Tick += (_, _) => Check();
+                _watch.Tick += OnWatchTick;
             }
             _watch.Interval = TimeSpan.FromMilliseconds(400);
             _watch.Start();
@@ -93,6 +93,16 @@ internal sealed class DesktopGlass
         }
     }
 
+    private void OnWatchTick(object? sender, object e) => Check();
+
+    private void StopWatch()
+    {
+        if (_watch is null) return;
+        _watch.Stop();
+        _watch.Tick -= OnWatchTick;
+        _watch = null;
+    }
+
     private void Check()
     {
         nint window = _state.Window;
@@ -104,19 +114,19 @@ internal sealed class DesktopGlass
         bool handled = _state.RecordCheck(state, isForeground, out bool statusChanged, out bool failedNow, out nint detachedWindow);
         if (failedNow)
         {
-            _watch?.Stop();
+            StopWatch();
             TryDetachNative(detachedWindow);
             Changed?.Invoke();
             return;
         }
         if (!handled)
         {
-            if (state == 0) _watch!.Interval = TimeSpan.FromMilliseconds(isForeground ? 400 : 1600);
+            if (state == 0 && _watch is not null) _watch.Interval = TimeSpan.FromMilliseconds(isForeground ? 400 : 1600);
             return;
         }
         if (statusChanged)
         {
-            _watch!.Interval = TimeSpan.FromMilliseconds(state == 0 ? 400 : 2400);
+            if (_watch is not null) _watch.Interval = TimeSpan.FromMilliseconds(state == 0 ? 400 : 2400);
             Changed?.Invoke();
         }
     }
@@ -125,7 +135,7 @@ internal sealed class DesktopGlass
 
     internal void Stop(bool failed = false)
     {
-        _watch?.Stop();
+        StopWatch();
         nint previousWindow = _state.Stop(failed);
         TryDetachNative(previousWindow);
     }

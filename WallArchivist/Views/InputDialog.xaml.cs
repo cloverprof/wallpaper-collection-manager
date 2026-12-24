@@ -41,7 +41,6 @@ public sealed partial class InputDialog : Window
     {
         if (_closed) return;
         var theme = ThemeService.Active;
-        WindowChrome.DisableBorder(this);
         WindowMaterialHelper.Sync(this, RootGrid, ref _backdrop, ApplyMaterial, enableLiveGlass: true);
         var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);

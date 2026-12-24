@@ -152,7 +152,7 @@ public sealed partial class MainPage
             {
                 UiSoundService.Shared.Play(UiSoundCue.Confirm);
                 UpdateUI();
-                ShowToastNotification(UiText.Get("已补标签"), UiText.Format($"已为 {editor.AddedToCount:N0} 张壁纸添加标签（Ctrl+Z 可撤销）。"));
+                ShowBatchUndoToast(UiText.Get("已补标签"), UiText.Format($"已为 {editor.AddedToCount:N0} 张壁纸添加标签（Ctrl+Z 可撤销）。"));
             }
         }
         catch (Exception error) when (IsBatchError(error))
@@ -215,7 +215,7 @@ public sealed partial class MainPage
             {
                 UiSoundService.Shared.Play(UiSoundCue.Confirm);
                 UpdateUI();
-                ShowToastNotification(UiText.Get("已移除标签"), UiText.Format($"已更新 {updated:N0} 张壁纸（Ctrl+Z 可撤销）。"));
+                ShowBatchUndoToast(UiText.Get("已移除标签"), UiText.Format($"已更新 {updated:N0} 张壁纸（Ctrl+Z 可撤销）。"));
             }
         }
         catch (Exception error) when (IsBatchError(error))
@@ -235,13 +235,30 @@ public sealed partial class MainPage
             {
                 UiSoundService.Shared.Play(UiSoundCue.Confirm);
                 UpdateUI();
-                ShowToastNotification(UiText.Get("已恢复自动标签"), UiText.Format($"已清除 {cleared:N0} 张壁纸的手动标签覆盖（Ctrl+Z 可撤销）。"));
+                ShowBatchUndoToast(UiText.Get("已恢复自动标签"), UiText.Format($"已清除 {cleared:N0} 张壁纸的手动标签覆盖（Ctrl+Z 可撤销）。"));
             }
         }
         catch (Exception error) when (IsBatchError(error))
         {
             UiSoundService.Shared.Play(UiSoundCue.SoftBack);
             ShowToastNotification(UiText.Get("清除失败"), error.Message);
+        }
+    }
+
+    private void ShowBatchUndoToast(string title, string message)
+    {
+        long? undoToken = ViewModel.UndoManager.PeekToken;
+        if (undoToken is { } token)
+        {
+            ShowToastNotification(title, message, UiText.Get("撤销"), () =>
+            {
+                if (ViewModel.UndoManager.MatchesTop(token))
+                    PerformUndo();
+            });
+        }
+        else
+        {
+            ShowToastNotification(title, message);
         }
     }
 

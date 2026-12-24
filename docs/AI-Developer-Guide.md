@@ -58,7 +58,7 @@
 | 创意工坊三通道 | `Services/WorkshopSearchGateway.cs`, `Services/WorkshopNativeQueryAdapter.cs`, `Services/WorkshopSsrParser.cs`, `Services/WorkshopWebApiClient.cs`, `Views/WorkshopBrowserWindow.*.cs` | 原生 `ISteamUGC`、Web SSR 与可选 Web API Key（DPAPI `CurrentUser` 加密），统一 `WA-*` 诊断码 |
 | Studio V2 与桌面 GPU 滤镜 | `Views/WallpaperConfigPanel.*.cs`, `Services/WallpaperFxProfile.cs`, `Services/DesktopWorkerWHost.cs`, `Services/DesktopFxRenderer.cs` | 4 标签工作台、36 DIP `StudioScrubberBar`、`wallpaper-fx.json` 配方，纯 C# P/Invoke 调用 `d3d11.dll` / `dcomp.dll` / `d3dcompiler_47.dll`，零外部插件，静态配置仅渲染 1 帧 |
 | 高清导出与 PKG/TEX 解包 | `Services/WallpaperHdExporter.cs`, `Services/PkgTexUnpacker.cs`, `Views/WallpaperHdExportWindow.*.cs` | Image/Video/Scene/Web 四类导出，纯 C# 流式解析 `.pkg`/`.mpkg` 与 `.tex` |
-| 三层数据保险箱 | `Services/PersonalDataVaultService.cs`, `Services/LibraryBackupStore.cs` | `AutoBackup\` 滚动日快照、单文件 `.wallarchivist-backup.zip`（38 项个人文件 + 预设底图，逐文件 SHA-256，上限 80 MB，排除缓存与 DPAPI 凭据）、可选云盘同步镜像 |
+| 三层数据保险箱 | `Services/PersonalDataVaultService.cs`, `Services/LibraryBackupStore.cs` | `AutoBackup\` 滚动日快照、单文件 `.wallarchivist-backup.zip`（37 项个人文件 + 预设底图，逐文件 SHA-256，上限 80 MB，排除缓存与 DPAPI 凭据）、可选云盘同步镜像 |
 
 ## 4. 本机数据路径与安全边界
 

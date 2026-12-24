@@ -26,6 +26,7 @@ internal static class PreReleaseVaultShareChecks
             CheckA14ScreenshotCoordinatorBoundedCaches(check);
             CheckA15BuiltInScenePresetClearsArtworkId(repoRoot, check);
             CheckA21NamingAndFullImportRatingNotice(repoRoot, check);
+            CheckB7HygieneAndBoundedFifoCache(repoRoot, check);
         }
         finally
         {
@@ -517,5 +518,81 @@ internal static class PreReleaseVaultShareChecks
               && classVmCs.Contains("LastImportStrippedRatingOverrides", StringComparison.Ordinal)
               && classVmCs.Contains("StrippedRatingOverrides = strippedRatingOverrides", StringComparison.Ordinal),
             "A21: WallpaperNamingDialog supports FacetKind.Rating and MainViewModel.Classification surfaces stripped rating overrides");
+    }
+
+    private static void CheckB7HygieneAndBoundedFifoCache(string repoRoot, Action<bool, string> check)
+    {
+        // BoundedFifoCache direct FIFO semantics & bounds checks
+        bool invalidCapRejected = false;
+        try { _ = new BoundedFifoCache<string, int>(0); }
+        catch (ArgumentOutOfRangeException) { invalidCapRejected = true; }
+
+        var cache = new BoundedFifoCache<string, int>(2, StringComparer.OrdinalIgnoreCase);
+        cache.Set("a", 1);
+        cache.Set("b", 2);
+        cache.Set("A", 10); // overwrite preserves FIFO order
+        cache.Set("c", 3);  // evicts "a", keeps "b" and "c"
+        bool fifoOk = invalidCapRejected
+            && !cache.ContainsKey("a")
+            && cache.TryGetValue("b", out int bv) && bv == 2
+            && cache.TryGetValue("c", out int cv) && cv == 3;
+        cache.Clear();
+        check(fifoOk && !cache.ContainsKey("b") && !cache.ContainsKey("c"),
+            "B7: BoundedFifoCache enforces FIFO eviction, case-insensitive overwrite order, and Clear()");
+
+        // DesktopGlass.Stop unsubscribes _watch.Tick cleanly
+        string desktopGlassCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "DesktopGlass.cs"));
+        check(desktopGlassCs.Contains("_watch.Tick += OnWatchTick;", StringComparison.Ordinal)
+              && desktopGlassCs.Contains("_watch.Tick -= OnWatchTick;", StringComparison.Ordinal)
+              && desktopGlassCs.Contains("internal void Stop(bool failed = false)", StringComparison.Ordinal)
+              && desktopGlassCs.Contains("StopWatch();", StringComparison.Ordinal)
+              && !desktopGlassCs.Contains("_watch.Tick += (_, _) => Check();", StringComparison.Ordinal),
+            "B7: DesktopGlass.Stop unsubscribes named _watch.Tick handler via StopWatch()");
+
+        // Dead fields removed, Dispose() used, duplicate DisableBorder removed
+        string biliCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "BilibiliHarvestWindow.xaml.cs"));
+        string statsCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "UsageStatsWindow.cs"));
+        string deckCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "RandomPickDeckWindow.xaml.cs"));
+        string inputCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "InputDialog.xaml.cs"));
+        string toastCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "ToastNotificationWindow.xaml.cs"));
+        check(!biliCs.Contains("_whiteBrush", StringComparison.Ordinal)
+              && !statsCs.Contains("_pillDarkBgBrush", StringComparison.Ordinal)
+              && !statsCs.Contains("_pillWhiteFgBrush", StringComparison.Ordinal)
+              && deckCs.Contains("_textShadowHelper?.Dispose()", StringComparison.Ordinal)
+              && !inputCs.Contains("WindowChrome.DisableBorder(this)", StringComparison.Ordinal)
+              && !toastCs.Contains("WindowChrome.DisableBorder(this)", StringComparison.Ordinal),
+            "B7: Unused brushes removed, RandomPickDeck disposes TextShadowHelper, and duplicate DisableBorder calls removed");
+
+        // All 9 target Flyout sites go through UiFlyouts.Decorate
+        (string RelPath, int ExpectedCount)[] decoratedFlyoutFiles =
+        [
+            ("WallArchivist/Views/MainPage.Appearance.cs", 1),
+            ("WallArchivist/Views/BilibiliHarvestWindow.FilterBar.cs", 1),
+            ("WallArchivist/Views/MainPage.PersonalTheme.cs", 1),
+            ("WallArchivist/Views/MainPage.Shortcuts.cs", 1),
+            ("WallArchivist/Views/WallpaperConfigPanel.Controls.cs", 2),
+            ("WallArchivist/Views/WallpaperConfigPanel.cs", 1),
+            ("WallArchivist/Views/WallpaperConfigPanel.StudioV2.cs", 1),
+            ("WallArchivist/Views/WorkshopSubscribeDialog.Screenshot.cs", 1),
+        ];
+        bool allDecorated = true;
+        foreach (var (rel, expected) in decoratedFlyoutFiles)
+        {
+            string src = File.ReadAllText(Path.Combine(repoRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
+            int totalNew = src.Split("new Flyout", StringSplitOptions.None).Length - 1;
+            int totalDecorated = src.Split("UiFlyouts.Decorate(new Flyout", StringSplitOptions.None).Length - 1;
+            if (totalNew != expected || totalDecorated != expected)
+                allDecorated = false;
+        }
+        check(allDecorated, "B7: All 9 target Flyout creation sites are wrapped with UiFlyouts.Decorate()");
+
+        // B6 batch tag toasts use inline Undo button bound to UndoManager.PeekToken + MatchesTop
+        string batchActionsCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "MainPage.BatchActions.cs"));
+        int inlineCalls = batchActionsCs.Split("ShowBatchUndoToast(", StringSplitOptions.None).Length - 1;
+        check(inlineCalls >= 4 // 1 declaration + 3 call sites
+              && batchActionsCs.Contains("ViewModel.UndoManager.PeekToken", StringComparison.Ordinal)
+              && batchActionsCs.Contains("ViewModel.UndoManager.MatchesTop(token)", StringComparison.Ordinal)
+              && batchActionsCs.Contains("PerformUndo();", StringComparison.Ordinal),
+            "B6: All 3 batch tag toasts expose inline Undo action guarded by PeekToken/MatchesTop");
     }
 }

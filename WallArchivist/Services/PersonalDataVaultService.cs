@@ -137,7 +137,6 @@ public sealed class PersonalDataVaultService : IDisposable
         WallpaperFxStore.FileName,               // wallpaper-fx.json
         "workshop.json",
         "visual-style-index.json",
-        LocalVisionModels.SceneryBankFile,       // visual-scenery-bank.json
         "onboarding.json",
         OnboardingState.FileName,                // onboarding.state.json
         InteractiveTourState.FileName,           // tour.state.json
@@ -160,6 +159,8 @@ public sealed class PersonalDataVaultService : IDisposable
     ];
 
     private static readonly HashSet<string> CuratedFileSet = new(CuratedRelativeFiles, StringComparer.OrdinalIgnoreCase);
+    // Read-only bundled model assets formerly included in older Vault archives; accepted on inspect/restore and skipped on write.
+    private static readonly HashSet<string> LegacyIgnoredPayloadFiles = new([LocalVisionModels.SceneryBankFile], StringComparer.OrdinalIgnoreCase);
 
     private readonly string _profileDirectory;
     private readonly string _autoBackupDirectory;
@@ -251,6 +252,12 @@ public sealed class PersonalDataVaultService : IDisposable
         string normalized = NormalizeRelativePath(relativePath);
         return !string.IsNullOrEmpty(normalized)
             && (CuratedFileSet.Contains(normalized) || ThemePresetStore.IsPresetArtworkRelativePath(normalized));
+    }
+
+    private static bool IsLegacyIgnoredPayloadFile(string relativePath)
+    {
+        string normalized = NormalizeRelativePath(relativePath);
+        return !string.IsNullOrEmpty(normalized) && LegacyIgnoredPayloadFiles.Contains(normalized);
     }
 
     private static long MaxBytesForPayload(string normalizedRelativePath) =>
@@ -796,7 +803,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 throw new InvalidDataException($"Unexpected archive entry outside payload: '{entry.FullName}'.");
 
             string rel = NormalizeRelativePath(entry.FullName[PayloadPrefix.Length..]);
-            if (string.IsNullOrEmpty(rel) || !IsCuratedPayloadFile(rel))
+            if (string.IsNullOrEmpty(rel) || (!IsCuratedPayloadFile(rel) && !IsLegacyIgnoredPayloadFile(rel)))
                 throw new InvalidDataException($"Backup archive contains non-curated or unsafe file: '{entry.FullName}'.");
 
             if (!payloadZipEntries.TryAdd(rel, entry))
@@ -816,6 +823,7 @@ public sealed class PersonalDataVaultService : IDisposable
 
         var verifiedPayloads = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var seenInManifest = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int verifiedCount = 0;
 
         foreach (var fileMeta in manifest.Files)
         {
@@ -823,7 +831,8 @@ public sealed class PersonalDataVaultService : IDisposable
                 throw new InvalidDataException("Manifest contains an incomplete file entry.");
 
             string rel = NormalizeRelativePath(fileMeta.RelativePath);
-            if (!IsCuratedPayloadFile(rel))
+            bool isLegacyIgnored = IsLegacyIgnoredPayloadFile(rel);
+            if (!IsCuratedPayloadFile(rel) && !isLegacyIgnored)
                 throw new InvalidDataException($"Manifest references non-curated path: '{fileMeta.RelativePath}'.");
             if (!seenInManifest.Add(rel))
                 throw new InvalidDataException($"Manifest contains duplicate path: '{rel}'.");
@@ -838,10 +847,12 @@ public sealed class PersonalDataVaultService : IDisposable
             if (!StringComparer.OrdinalIgnoreCase.Equals(actualSha, fileMeta.Sha256))
                 throw new InvalidDataException($"SHA-256 integrity check failed for '{rel}'.");
 
-            verifiedPayloads[rel] = payloadBytes;
+            verifiedCount++;
+            if (!isLegacyIgnored)
+                verifiedPayloads[rel] = payloadBytes;
         }
 
-        if (payloadZipEntries.Count != verifiedPayloads.Count)
+        if (payloadZipEntries.Count != verifiedCount)
             throw new InvalidDataException("Archive contains unindexed payload files not declared in manifest.");
 
         return (fileInfo.Length, manifest, verifiedPayloads);

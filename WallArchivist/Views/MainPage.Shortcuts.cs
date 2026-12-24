@@ -20,7 +20,7 @@ public sealed partial class MainPage
     {
         if (sender is not FrameworkElement anchor) return;
 
-        var flyout = new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+        var flyout = UiFlyouts.Decorate(new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
         var root = new StackPanel { Width = UiText.IsEnglish ? 420 : 356, Spacing = 10, Padding = new Thickness(2) };
 
         var header = new StackPanel { Spacing = 3 };

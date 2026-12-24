@@ -239,7 +239,7 @@ internal sealed partial class WallpaperConfigPanel
                     Header = def.Label, Width = 180, Text = FormatNumber(slider.Value, def),
                     FontSize = 14, FontFamily = new FontFamily("Consolas")
                 };
-                var flyout = new Flyout { Content = input };
+                var flyout = UiFlyouts.Decorate(new Flyout { Content = input });
                 bool cancel = false;
                 flyout.Opened += (_, _) => { input.Focus(FocusState.Programmatic); input.SelectAll(); };
                 input.KeyDown += (_, e) =>
@@ -315,7 +315,7 @@ internal sealed partial class WallpaperConfigPanel
         swatchContent.Children.Add(hexLabel);
 
         ColorPicker? lazyPicker = null;
-        var flyout = new Flyout();
+        var flyout = UiFlyouts.Decorate(new Flyout());
         flyout.Opening += (_, _) =>
         {
             if (lazyPicker is null)

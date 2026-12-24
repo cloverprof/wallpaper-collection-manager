@@ -2246,7 +2246,7 @@ internal sealed partial class WallpaperConfigPanel
         swatchContent.Children.Add(hexLabel);
 
         ColorPicker? lazyPicker = null;
-        var flyout = new Flyout();
+        var flyout = UiFlyouts.Decorate(new Flyout());
         void ApplyPickedColor(Color c, bool immediate)
         {
             currentColor = c;

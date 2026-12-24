@@ -730,7 +730,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         pinRow.Children.Add(_overflowAlwaysOnTopToggle);
         stack.Children.Add(pinRow);
 
-        return new Flyout { Content = stack };
+        return UiFlyouts.Decorate(new Flyout { Content = stack });
     }
 
     public void SyncPreferencesToUi(WallpaperConfigWindowPreferences prefs)

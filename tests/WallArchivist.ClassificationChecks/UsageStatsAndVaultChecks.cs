@@ -911,6 +911,68 @@ internal static class UsageStatsAndVaultChecks
         check(Math.Abs(reloadedPrefs.Opacity - 0.55) < 0.001 && !reloadedPrefs.AlwaysOnTop
               && File.ReadAllText(Path.Combine(pcA, "language.txt")).Trim() == "en-US",
             "WallpaperConfigStore.ReloadFromDisk() refreshes singleton state after Vault Replace import");
+
+        // B7: visual-scenery-bank.json is a read-only bundled model asset and excluded from new exports (37 curated files),
+        // while legacy backup archives that still include it remain inspectable and restorable without writing it to Library.
+        check(PersonalDataVaultService.CuratedRelativeFiles.Length == 37
+              && !PersonalDataVaultService.CuratedRelativeFiles.Contains(LocalVisionModels.SceneryBankFile, StringComparer.OrdinalIgnoreCase)
+              && !PersonalDataVaultService.IsCuratedPayloadFile(LocalVisionModels.SceneryBankFile),
+            "B7: CuratedRelativeFiles has 37 entries and excludes bundled visual-scenery-bank.json");
+
+        string legacyZip = Path.Combine(root, "legacy-scenery-bank" + PersonalDataVaultService.BackupExtension);
+        byte[] favBytes = Encoding.UTF8.GetBytes("""["workshop:9001"]""");
+        byte[] bankBytes = Encoding.UTF8.GetBytes("""{"legacy":true}""");
+        var legacyManifest = new VaultManifest(
+            SchemaVersion: PersonalDataVaultService.CurrentSchemaVersion,
+            AppVersion: "1.0.0-legacy",
+            CreatedUtc: t2,
+            MachineTag: "OLDPC",
+            ProfileTag: "Library",
+            Files:
+            [
+                new VaultFileEntry("favorites.json", "payload/favorites.json", favBytes.Length,
+                    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(favBytes))),
+                new VaultFileEntry(LocalVisionModels.SceneryBankFile, "payload/" + LocalVisionModels.SceneryBankFile, bankBytes.Length,
+                    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bankBytes)))
+            ],
+            Summary: new VaultItemCounts(2, favBytes.Length + bankBytes.Length, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0));
+        using (var fs = new FileStream(legacyZip, FileMode.Create, FileAccess.Write))
+        using (var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: false, Encoding.UTF8))
+        {
+            using (var ms = zip.CreateEntry("vault-manifest.json").Open())
+                JsonSerializer.Serialize(ms, legacyManifest, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            using (var fs1 = zip.CreateEntry("payload/favorites.json").Open())
+                fs1.Write(favBytes);
+            using (var fs2 = zip.CreateEntry("payload/" + LocalVisionModels.SceneryBankFile).Open())
+                fs2.Write(bankBytes);
+        }
+        string legacyTarget = Path.Combine(root, "legacy-restore");
+        Directory.CreateDirectory(legacyTarget);
+        var legacyInspection = vault.InspectBackupPackage(legacyZip);
+        var legacyReplaceResult = vault.ImportBackupPackage(legacyZip, legacyTarget, VaultImportMode.Replace);
+        check(legacyInspection.Manifest.Files.Count == 2
+              && legacyReplaceResult.FilesWritten == 1
+              && File.Exists(Path.Combine(legacyTarget, "favorites.json"))
+              && !File.Exists(Path.Combine(legacyTarget, LocalVisionModels.SceneryBankFile)),
+            "B7: Legacy Vault backup containing visual-scenery-bank.json inspects and restores cleanly without writing the model asset");
+
+        // Tampered legacy entry SHA-256 must still fail verification.
+        string tamperedLegacyZip = Path.Combine(root, "legacy-scenery-bank-tampered" + PersonalDataVaultService.BackupExtension);
+        using (var fs = new FileStream(tamperedLegacyZip, FileMode.Create, FileAccess.Write))
+        using (var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: false, Encoding.UTF8))
+        {
+            using (var ms = zip.CreateEntry("vault-manifest.json").Open())
+                JsonSerializer.Serialize(ms, legacyManifest, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            using (var fs1 = zip.CreateEntry("payload/favorites.json").Open())
+                fs1.Write(favBytes);
+            using (var fs2 = zip.CreateEntry("payload/" + LocalVisionModels.SceneryBankFile).Open())
+                fs2.Write(Encoding.UTF8.GetBytes("""{"tampered":true}"""));
+        }
+        bool tamperedRejected = false;
+        try { _ = vault.InspectBackupPackage(tamperedLegacyZip); }
+        catch (InvalidDataException) { tamperedRejected = true; }
+        check(tamperedRejected,
+            "B7: Tampered legacy visual-scenery-bank.json inside Vault backup is still rejected by SHA-256 check");
     }
 
     private static void TestFormattersAndLocalization(string root, Action<bool, string> check)
