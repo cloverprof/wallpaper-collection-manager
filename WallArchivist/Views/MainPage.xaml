@@ -271,6 +271,8 @@
                                                 <MenuFlyoutItem Text="{StaticResource Text_LocalSceneryPreClassify}" Click="LocalSceneryPreClassifyMenu_Click" />
                                                 <MenuFlyoutItem x:Name="ClassificationAuthorsAction" Text="{StaticResource Text_FetchWorkshopAuthorsFromSteam}" Click="ClassificationAuthors_Click" />
                                                 <MenuFlyoutItem x:Name="ClassificationRestoreHiddenAction" Text="{StaticResource Text_RestoreHiddenCategories}" IsEnabled="False" Click="ClassificationRestoreHidden_Click" />
+                                                <MenuFlyoutSeparator />
+                                                <ToggleMenuFlyoutItem x:Name="ClassificationShowTopicWorksAction" Text="{StaticResource Text_ShowTopicWorksInWorkView}" ToolTipService.ToolTip="{StaticResource Text_ShowTopicWorksInWorkViewTip}" IsChecked="True" Click="ClassificationShowTopicWorks_Click" />
                                             </MenuFlyoutSubItem>
                                             <MenuFlyoutSeparator />
                                             <MenuFlyoutSubItem Text="{StaticResource Text_AIAndRules}">

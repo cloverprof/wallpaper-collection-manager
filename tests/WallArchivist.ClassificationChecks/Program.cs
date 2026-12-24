@@ -623,6 +623,7 @@ WallArchivist.ClassificationChecks.SearchChipsAndCommunityVersionChecks.Run(Chec
 WallArchivist.ClassificationChecks.WindowPresetsChecks.Run(Check);
 WallArchivist.ClassificationChecks.BatchToolbarAndLinkageChecks.Run(Check);
 WallArchivist.ClassificationChecks.StatusBarUndoChecks.Run(Check);
+WallArchivist.ClassificationChecks.TopicWorkToggleChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");

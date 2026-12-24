@@ -138,10 +138,33 @@ internal sealed record ClassificationFolderCover(FacetKey[] Path, string Wallpap
 internal sealed record ClassificationDirectorySettings(Dictionary<int, FacetKind> Groupings,
     HiddenClassificationFolder[] HiddenFolders, ClassificationFolderCover[] Covers)
 {
+    public const string GenericTopicWorkIdPrefix = "topic-";
+
     public GallerySortRule[] SortRules { get; init; } = [];
     public SavedGalleryView[] SavedViews { get; init; } = [];
     public SceneryShortcut? SceneryShortcut { get; init; }
     public WallpaperDisplayPrefixSettings DisplayPrefixes { get; init; } = WallpaperDisplayPrefixSettings.Default;
+    public bool ShowTopicWorksInWorkView { get; init; } = true;
+
+    public static bool IsGenericTopicWorkId(string? id) =>
+        !string.IsNullOrEmpty(id) && id.StartsWith(GenericTopicWorkIdPrefix, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsGenericTopicWork(FacetKey key) =>
+        key.Kind == FacetKind.Work && IsGenericTopicWorkId(key.Id);
+
+    public static int WorkFolderSortBucket(FacetKey? folderKey) =>
+        folderKey is null ? 2 : IsGenericTopicWork(folderKey.Value) ? 1 : 0;
+
+    public static IReadOnlyList<FacetOption> ApplyTopicWorkView(
+        IReadOnlyList<FacetOption> options, FacetKind kind, bool showTopicWorks)
+    {
+        if (kind != FacetKind.Work || options.Count == 0) return options;
+        if (!showTopicWorks)
+            return options.Where(option => !IsGenericTopicWork(option.Key)).ToArray();
+        return options.Any(option => IsGenericTopicWork(option.Key))
+            ? options.OrderBy(option => IsGenericTopicWork(option.Key)).ToArray()
+            : options;
+    }
 
     public string? CoverFor(IReadOnlyList<FacetKey> path) =>
         Covers.LastOrDefault(cover => cover.Path.SequenceEqual(path))?.WallpaperIdentity;
