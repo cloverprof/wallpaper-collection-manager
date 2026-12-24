@@ -124,6 +124,15 @@ public sealed partial class MainPage
 
         menu.Items.Add(new MenuFlyoutSeparator());
 
+        var enterOrganizer = new MenuFlyoutItem
+        {
+            Text = UiText.Get("进入标签整理"),
+            Icon = new FontIcon { Glyph = "\uE8EC" }
+        };
+        ToolTipService.SetToolTip(enterOrganizer, UiText.Get("携带当前选区进入快速标签整理模式。"));
+        enterOrganizer.Click += (_, _) => EnterTagOrganizerWithCurrentSelection();
+        menu.Items.Add(enterOrganizer);
+
         var setsMenu = new MenuFlyoutSubItem { Text = UiText.Get("加入壁纸集"), Icon = new FontIcon { Glyph = "\uE8B9" }, MaxHeight = 360 };
         PopulateWallpaperSetTargets(setsMenu.Items, selected);
         menu.Items.Add(setsMenu);

@@ -71,6 +71,11 @@ public sealed partial class WallpaperItem
     private static readonly Thickness CleanOverlayPadding = new(10, 5, 12, 6);
     private static readonly CornerRadius ZeroCornerRadius = new(0);
 
+    private static readonly SolidColorBrush OrganizerDarkBgAccentBrush = new();
+    private static readonly SolidColorBrush OrganizerLightBgAccentBrush = new();
+    private static Color _lastOrganizerSourceAccent;
+    private static Microsoft.UI.Input.InputCursor? _handCursor;
+
     private CardInfoLayout _currentInfoLayout = CardInfoLayout.Footer;
     private bool _galleryHasFolders;
     private bool _showTypeBadge = true;
@@ -79,6 +84,8 @@ public sealed partial class WallpaperItem
     private bool _focused;
     private bool _selected;
     private bool _bandHooksWired;
+    private bool _handCursorActive;
+    private TagOrganizerCardDisplay? _organizerDisplay;
     private byte? _coverBottomLuma;
     private string? _displayedBandPath;
     private int _lumaGeneration;
@@ -265,10 +272,9 @@ public sealed partial class WallpaperItem
         var titleBrush = isLightTheme ? FrostedLightTitleBrush : FrostedDarkTitleBrush;
         var metaBrush = isLightTheme ? FrostedLightMetaBrush : FrostedDarkMetaBrush;
         TitleText.Foreground = titleBrush;
-        MetaLeftText.Foreground = metaBrush;
-        MetaRightText.Foreground = metaBrush;
+        ApplyOrganizerOrDefaultMetaForeground(metaBrush, isLightBackground: isLightTheme);
 
-        bool revealHidden = CardLayoutSpec.RevealsInfoOnlyOnHover(_currentInfoLayout) && !(_hovered || _focused);
+        bool revealHidden = _organizerDisplay is null && CardLayoutSpec.RevealsInfoOnlyOnHover(_currentInfoLayout) && !(_hovered || _focused);
         if (useSolid || revealHidden)
         {
             ClearGlyphShadows();
@@ -289,7 +295,7 @@ public sealed partial class WallpaperItem
         MetaHost.BorderBrush = TransparentBrush;
         MetaHost.BorderThickness = ZeroThickness;
         TitleText.Foreground = CleanTitleBrush;
-        MetaLeftText.Foreground = CleanMetaBrush;
+        ApplyOrganizerOrDefaultMetaForeground(CleanMetaBrush, isLightBackground: false);
         MetaRightText.Foreground = CleanMetaBrush;
 
         float tight = CardLayoutSpec.ResolveGlyphShadowOpacity(_coverBottomLuma);
@@ -299,6 +305,93 @@ public sealed partial class WallpaperItem
         ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, GlyphShadowBlackColor, tight, drop, mode);
         _metaRightShadow?.Dispose();
         _metaRightShadow = null;
+    }
+
+    private static SolidColorBrush GetOrganizerAccentBrush(bool isLightBackground)
+    {
+        var accent = ThemeService.Active.AccentColor;
+        if (accent != _lastOrganizerSourceAccent || OrganizerDarkBgAccentBrush.Color.A == 0)
+        {
+            _lastOrganizerSourceAccent = accent;
+            var rgb = new RgbColor(accent.R, accent.G, accent.B);
+            var darkRgb = TagOrganizerState.ComputeReadableAccent(rgb, isLightSurface: false);
+            var lightRgb = TagOrganizerState.ComputeReadableAccent(rgb, isLightSurface: true);
+            OrganizerDarkBgAccentBrush.Color = Color.FromArgb(255, darkRgb.R, darkRgb.G, darkRgb.B);
+            OrganizerLightBgAccentBrush.Color = Color.FromArgb(255, lightRgb.R, lightRgb.G, lightRgb.B);
+        }
+        return isLightBackground ? OrganizerLightBgAccentBrush : OrganizerDarkBgAccentBrush;
+    }
+
+    private void ApplyOrganizerOrDefaultMetaForeground(Brush defaultBrush, bool isLightBackground)
+    {
+        if (_organizerDisplay is { } org)
+        {
+            bool useAccent = org.IsPendingRemoval || org.IsBrushHovered || org.IsModified;
+            MetaLeftText.Foreground = useAccent ? GetOrganizerAccentBrush(isLightBackground) : defaultBrush;
+            MetaLeftText.Opacity = !useAccent && org.IsEmpty ? 0.62 : 1.0;
+            MetaRightText.Foreground = defaultBrush;
+        }
+        else
+        {
+            MetaLeftText.Foreground = defaultBrush;
+            MetaLeftText.Opacity = 1.0;
+            MetaRightText.Foreground = defaultBrush;
+        }
+    }
+
+    internal void SetOrganizerDisplay(TagOrganizerCardDisplay? display)
+    {
+        if (Equals(_organizerDisplay, display)) return;
+        _organizerDisplay = display;
+        if (Entry is null)
+        {
+            Art.Opacity = 1.0;
+            MetaLeftText.Opacity = 1.0;
+            SetHandCursor(false);
+            return;
+        }
+
+        Art.Opacity = display is { IsPendingRemoval: true } ? 0.55 : 1.0;
+        SetHandCursor(display is { IsBrushHovered: true });
+        MetaLeftText.FontWeight = display is not null || CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout)
+            ? FontWeights.Medium
+            : FontWeights.Normal;
+        UpdateMetadataRow(Cover);
+        SyncHoverAndFocusVisuals(applyOverlayBrushes: false);
+        if (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
+        {
+            ApplyOverlaySurfaceBrushes(ThemeService.Active.Current);
+        }
+        else
+        {
+            bool isLightSurface = ThemeService.Active.IsLightAdaptiveSurface();
+            Brush metaBrush = isLightSurface ? FooterDarkInkMetaBrush : FooterLightInkMetaBrush;
+            ApplyOrganizerOrDefaultMetaForeground(metaBrush, isLightBackground: isLightSurface);
+            if (display is not null && !ThemeService.Active.Current.LowMemory && ThemeService.Active.Mode == ElementTheme.Dark)
+            {
+                float shadowOpacity = CardLayoutSpec.ResolveOverlayGlyphShadowOpacity((byte)46, isLightTheme: false);
+                ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, GlyphShadowBlackColor, shadowOpacity, 0f, GlyphShadowMode.SingleOverlay);
+            }
+            else if (display is null)
+            {
+                ClearGlyphShadows();
+            }
+        }
+    }
+
+    internal void SetHandCursor(bool hand)
+    {
+        if (_handCursorActive == hand) return;
+        _handCursorActive = hand;
+        if (hand)
+        {
+            _handCursor ??= Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
+            ProtectedCursor = _handCursor;
+        }
+        else
+        {
+            ProtectedCursor = null;
+        }
     }
 
     internal void SetGalleryHasFolders(bool hasFolders)
@@ -331,6 +424,7 @@ public sealed partial class WallpaperItem
         bool active = _hovered || _focused;
         var neutralHoverBrush = isLightSurface ? HoverBorderLightBrush : HoverBorderDarkBrush;
 
+        bool brushHover = _organizerDisplay is { IsBrushHovered: true };
         if (isOverlay)
         {
             Tile.Background = ThemeService.Brush("SurfaceBrush");
@@ -338,6 +432,11 @@ public sealed partial class WallpaperItem
             {
                 Tile.BorderBrush = ThemeService.Brush("PrimaryBrush");
                 Tile.BorderThickness = SelectedBorderThickness;
+            }
+            else if (brushHover)
+            {
+                Tile.BorderBrush = ThemeService.Brush("PrimaryBrush");
+                Tile.BorderThickness = OneThickness;
             }
             else
             {
@@ -362,7 +461,9 @@ public sealed partial class WallpaperItem
                 Tile.BorderBrush = TransparentBrush;
                 Tile.BorderThickness = ZeroThickness;
             }
-            Art.BorderBrush = active ? neutralHoverBrush : ThemeService.Brush("BorderBrush");
+            Art.BorderBrush = brushHover
+                ? ThemeService.Brush("PrimaryBrush")
+                : (active ? neutralHoverBrush : ThemeService.Brush("BorderBrush"));
             Art.BorderThickness = OneThickness;
         }
 
@@ -371,7 +472,7 @@ public sealed partial class WallpaperItem
 
     private void UpdateMetaHostOpacity(bool active, bool animate, bool applyOverlayBrushes = true)
     {
-        bool revealOnHover = CardLayoutSpec.RevealsInfoOnlyOnHover(_currentInfoLayout);
+        bool revealOnHover = _organizerDisplay is null && CardLayoutSpec.RevealsInfoOnlyOnHover(_currentInfoLayout);
         float target = revealOnHover && !active ? 0f : 1f;
         SetVisualOpacity(MetaHost, target, active, animate);
         if (CardLayoutSpec.UsesFrostedBand(_currentInfoLayout) && BandImage.Visibility == Visibility.Visible)
@@ -465,9 +566,10 @@ public sealed partial class WallpaperItem
         MetaStack.Spacing = isFolder ? CardLayoutSpec.FolderMetaSpacing(prefs.CardDensity) : CardLayoutSpec.SingleMetaSpacing(prefs.CardDensity);
         MetaRow.MinHeight = isFolder ? CardLayoutSpec.FolderMetaRowMinHeight(prefs.CardDensity) : CardLayoutSpec.SingleMetaRowMinHeight(prefs.CardDensity);
         MetaLeftText.FontSize = metaFont;
-        MetaLeftText.FontWeight = isOverlay ? FontWeights.Medium : FontWeights.Normal;
+        MetaLeftText.FontWeight = isOverlay || _organizerDisplay is not null ? FontWeights.Medium : FontWeights.Normal;
         MetaRightText.FontSize = metaFont;
         MetaRightText.FontWeight = isOverlay ? FontWeights.Medium : FontWeights.Normal;
+        Art.Opacity = _organizerDisplay is { IsPendingRemoval: true } ? 0.55 : 1.0;
 
         if (isCleanOverlay)
         {
@@ -554,8 +656,7 @@ public sealed partial class WallpaperItem
                 : ThemeService.Brush("WallpaperTitleBrush");
             Brush metaBrush = isLightSurface ? FooterDarkInkMetaBrush : FooterLightInkMetaBrush;
             TitleText.Foreground = titleBrush;
-            MetaLeftText.Foreground = metaBrush;
-            MetaRightText.Foreground = metaBrush;
+            ApplyOrganizerOrDefaultMetaForeground(metaBrush, isLightBackground: isLightSurface);
         }
 
         UpdateMetadataRow(Cover);
@@ -568,6 +669,20 @@ public sealed partial class WallpaperItem
     private void UpdateMetadataRow(WallpaperInfo? cover)
     {
         var entry = Entry;
+        if (_organizerDisplay is { } org)
+        {
+            string orgText = org.IsPendingRemoval
+                ? TagOrganizerState.FormatPendingRemovalMeta(org.PendingRemovalLabel ?? "", org.PendingRemovalWasRemoved)
+                : (org.IsBrushHovered && !string.IsNullOrEmpty(org.BrushHoverLabel)
+                    ? TagOrganizerState.FormatBrushHoverMeta(org.BrushHoverLabel)
+                    : org.DimensionText);
+            MetaLeftText.Text = orgText;
+            MetaRightText.Text = "";
+            MetaLeftText.Visibility = Visibility.Visible;
+            MetaRightText.Visibility = Visibility.Collapsed;
+            MetaRow.Visibility = Visibility.Visible;
+            return;
+        }
         bool isClean = CardLayoutSpec.IsCleanOverlay(_currentInfoLayout);
         if (entry?.Folder is { } folder)
         {

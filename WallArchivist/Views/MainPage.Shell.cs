@@ -238,6 +238,7 @@ public sealed partial class MainPage
         _backShortcut.Invoked += (_, args) =>
         {
             if (!Available() || _isBatchMode || ClassificationPanel.Visibility != Visibility.Visible || !_canNavigateFolderBack) return;
+            if (_tagOrganizer.IsActive) return;
             CloseNavigation();
             NavigateFolderHistory(-1);
             args.Handled = true;
@@ -245,6 +246,7 @@ public sealed partial class MainPage
         _forwardShortcut.Invoked += (_, args) =>
         {
             if (!Available() || _isBatchMode || ClassificationPanel.Visibility != Visibility.Visible || !_canNavigateFolderForward) return;
+            if (_tagOrganizer.IsActive) return;
             CloseNavigation();
             NavigateFolderHistory(1);
             args.Handled = true;
@@ -275,6 +277,12 @@ public sealed partial class MainPage
             {
                 SetWallpaperSetsOpen(false);
                 WallpaperList.Focus(FocusState.Programmatic);
+                args.Handled = true;
+                return;
+            }
+            if (_tagOrganizer.IsActive)
+            {
+                HandleTagOrganizerEscape();
                 args.Handled = true;
                 return;
             }
@@ -393,7 +401,16 @@ public sealed partial class MainPage
                 return;
             }
             UiSoundService.Shared.Play(UiSoundCue.SoftBack);
-            UpdateUI();
+            if (_tagOrganizer.IsActive)
+            {
+                SyncOrganizerPendingAfterUndo();
+                RefreshRealizedOrganizerCards();
+                RefreshTagOrganizerBar();
+            }
+            else
+            {
+                UpdateUI();
+            }
             if (ClassificationPanel.Visibility == Visibility.Visible && WallpaperSetsHost.Visibility != Visibility.Visible)
                 ShowClassificationNotice(UiText.Format($"已撤销：{description}"), undoToken: null, showToast: false);
             ShowToastNotification(UiText.Get("已撤销"), description);
@@ -645,6 +662,7 @@ public sealed partial class MainPage
         CloseNavigation();
         if (WallpaperSetsToggle.IsChecked == true) SetWallpaperSetsOpen(false);
         if (_isBatchMode) SetBatchMode(false);
+        if (_tagOrganizer.IsActive) ExitTagOrganizer(refreshIfPending: true);
         SetPendingReviewsVisible(false);
         if (ViewModel.GeneralSceneryOnly) SetGeneralSceneryOnly(false);
         SetClassificationPanelOpen(folders);
@@ -699,6 +717,8 @@ public sealed partial class MainPage
             : scenery || !folders ? UiText.Format($"{ViewModel.Wallpapers.Count:N0} 张壁纸")
             : _headerCollapse.IsCollapsed ? _collapsedSummary
             : narrow ? _compactSummary : _folderSummary;
+        if (TagOrganizerToggle is not null)
+            TagOrganizerToggle.IsChecked = _tagOrganizer.IsActive;
         if (UndoLastEditAction is not null)
         {
             bool canUndo = !ViewModel.IsLoading && ViewModel.UndoManager.CanUndo;
@@ -805,7 +825,7 @@ public sealed partial class MainPage
             ? new Thickness(inset, 0, captionBeside ? captionReserve + 12 : inset, 0)
             : captionBeside ? new Thickness(20, 7, captionReserve + 8, 7)
             : new Thickness(inset, small ? 10 : 14, inset, 10);
-        bool canShowCompactBack = headerCollapsed && !sets && !_showingPendingReviews && !scenery && !_isBatchMode
+        bool canShowCompactBack = headerCollapsed && !sets && !_showingPendingReviews && !scenery && !_isBatchMode && !_tagOrganizer.IsActive
             && ClassificationPanel.Visibility == Visibility.Visible && _folderPath.Depth > 0;
         bool hasLeading = MenuButton.Visibility == Visibility.Visible || canShowCompactBack;
         // Explicit gaps instead of Grid.ColumnSpacing so an empty leading column adds no offset and the
@@ -908,6 +928,7 @@ public sealed partial class MainPage
         WorkshopFavoritesToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
         ThemeCachedOnlyToggle.Visibility = scenery || _showingPendingReviews ? Visibility.Collapsed : Visibility.Visible;
         PendingReviewButton.Visibility = WallpaperSetsToggle.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
+        TagOrganizerToggle.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
         BatchOperationsButton.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
         GalleryNamingButton.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
         if (!_isListening) SearchBox.PlaceholderText = SearchPlaceholder();
@@ -921,6 +942,7 @@ public sealed partial class MainPage
         if (headerTransitionOnly) return;
         RefreshPinnedSavedViews();
         UpdateBatchToolbarLayout(width);
+        UpdateTagOrganizerLayout(width);
         UpdateCoverTimer();
     }
 

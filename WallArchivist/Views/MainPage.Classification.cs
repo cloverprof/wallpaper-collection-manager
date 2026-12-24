@@ -258,6 +258,7 @@ public sealed partial class MainPage
         if (IsShowingClassificationFolders && _folderPath.TryOpen(folder))
         {
             MarkFirstRunUserInteracted();
+            if (_tagOrganizer.IsActive) _tagOrganizer.ClearPendingRemovals();
             ApplyClassificationFolder();
         }
     }
@@ -304,6 +305,7 @@ public sealed partial class MainPage
 
     private void GoToClassificationFolder(int depth)
     {
+        if (_tagOrganizer.IsActive) _tagOrganizer.ClearPendingRemovals();
         _folderPath.GoTo(depth);
         ApplyClassificationFolder();
     }
@@ -498,7 +500,7 @@ public sealed partial class MainPage
 
     private void Gallery_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
     {
-        if (_isBatchMode || e.OriginalSource is not DependencyObject source
+        if (_isBatchMode || _tagOrganizer.IsActive || e.OriginalSource is not DependencyObject source
             || FindParentOfType<GridViewItem>(source) is not { Content: WallpaperGalleryEntry entry } container)
             return;
 

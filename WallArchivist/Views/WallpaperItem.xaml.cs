@@ -75,6 +75,10 @@ public sealed partial class WallpaperItem : UserControl
         {
             _isUnloaded = true;
             _selected = false;
+            _organizerDisplay = null;
+            Art.Opacity = 1.0;
+            MetaLeftText.Opacity = 1.0;
+            SetHandCursor(false);
             ClearDisplayedImages();
             ClearGlyphShadows();
             ClearHover();

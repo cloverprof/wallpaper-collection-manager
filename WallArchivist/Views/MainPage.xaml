@@ -231,6 +231,18 @@
                                     </Grid>
                                 </ToggleButton>
                                 <TextBlock Text="{StaticResource Text_Organize}" Style="{StaticResource RailSection}" />
+                                <ToggleButton x:Name="TagOrganizerToggle" Style="{StaticResource NavTab}" Click="TagOrganizerToggle_Click"
+                                        AutomationProperties.Name="{StaticResource Text_TagOrganizer}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE8EC;" FontSize="16" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Margin="12,0,4,0" Text="{StaticResource Text_TagOrganizer}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_TagOrganizer}" />
+                                    </Grid>
+                                </ToggleButton>
                                 <Button x:Name="GalleryNamingButton" Style="{StaticResource RailToolButton}" Click="GalleryNamingButton_Click"
                                         AutomationProperties.Name="{StaticResource Text_BatchRename}">
                                     <Grid>
@@ -880,6 +892,8 @@
                             <Grid x:Name="BatchToolbarContainer" Grid.Row="3" Visibility="Collapsed">
                                 <!-- 批量工具栏将在这里动态创建 -->
                             </Grid>
+                            <!-- 快速标签整理条 (默认隐藏，与批量工具栏互斥) -->
+                            <Grid x:Name="TagOrganizerContainer" Grid.Row="3" Visibility="Collapsed" />
 
                             <!-- 壁纸列表 -->
                             <ProgressRing x:Name="LoadingRing" Grid.Row="4" Width="36" Height="36" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Visible" />

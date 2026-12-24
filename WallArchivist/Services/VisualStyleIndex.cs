@@ -315,6 +315,25 @@ internal sealed class VisualStyleIndex
         return changed;
     }
 
+    internal void RestoreEntries(IEnumerable<KeyValuePair<string, VisualStyleEntry?>> snapshot, bool save = true)
+    {
+        lock (_gate)
+        {
+            Dictionary<string, VisualStyleEntry>? next = null;
+            foreach (var (key, entry) in snapshot)
+            {
+                if (string.IsNullOrWhiteSpace(key)) continue;
+                next ??= new Dictionary<string, VisualStyleEntry>(_entries, StringComparer.OrdinalIgnoreCase);
+                if (entry is null) next.Remove(key);
+                else next[key] = entry.InternCanonicalIds();
+            }
+            if (next is null) return;
+            _entries = next;
+            Volatile.Write(ref _snapshot, next);
+            if (save) SaveLocked();
+        }
+    }
+
     internal int PruneOrphans(IReadOnlySet<string> activeKeys, bool save = true)
     {
         int removed = 0;

@@ -116,6 +116,7 @@
     <Compile Include="..\..\WallArchivist\Services\WallpaperNamingPresets.cs" Link="WallpaperNamingPresets.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperHdExportPreferences.cs" Link="WallpaperHdExportPreferences.cs" />
     <Compile Include="..\..\WallArchivist\Services\BatchToolbarModel.cs" Link="BatchToolbarModel.cs" />
+    <Compile Include="..\..\WallArchivist\Services\TagOrganizerState.cs" Link="TagOrganizerState.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopSubscriptions*.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

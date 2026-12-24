@@ -138,6 +138,7 @@ public sealed partial class MainPage
         {
             _searchBeforeSceneryMode = _searchChips.EffectiveQuery;
             SetBatchMode(false);
+            if (_tagOrganizer.IsActive) ExitTagOrganizer(refreshIfPending: true);
             if (WallpaperSetsToggle.IsChecked == true) SetWallpaperSetsOpen(false);
             SetPendingReviewsVisible(false);
             _foldersBeforeScenery = ClassificationPanel.Visibility == Visibility.Visible;
