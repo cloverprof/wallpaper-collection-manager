@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,6 +19,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 using WallArchivist.ViewModels;
+using Windows.Graphics.Imaging;
 using Windows.UI;
 
 namespace WallArchivist.Views;
@@ -34,7 +36,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     private readonly SolidColorBrush LiveFgBrush = new(Color.FromArgb(255, 134, 239, 172));
     private readonly SolidColorBrush PendingBgBrush = new(Color.FromArgb(55, 250, 204, 21));
     private readonly SolidColorBrush PendingFgBrush = new(Color.FromArgb(255, 253, 224, 71));
-    private readonly SolidColorBrush AlertInfoBrush = new(Color.FromArgb(42, 59, 130, 246));
+    private readonly SolidColorBrush AlertInfoBrush = new(Color.FromArgb(42, 148, 163, 184));
     private readonly SolidColorBrush AlertWarnBrush = new(Color.FromArgb(42, 234, 179, 8));
     private readonly SolidColorBrush AlertDangerBrush = new(Color.FromArgb(42, 239, 68, 68));
     private readonly SolidColorBrush AlertSuccessBrush = new(Color.FromArgb(42, 34, 197, 94));
@@ -65,6 +67,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     private string? _pendingDeltaFileKey;
     private readonly SemaphoreSlim _applyGate = new(1, 1);
     private readonly CancellationTokenSource _disposeCts = new();
+    private int _thumbLoadGeneration;
     private DispatcherTimer? _debounceTimer;
     private CancellationTokenSource? _loadCts;
     private InteractiveTourController? _tourController;
@@ -151,13 +154,16 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 120 });
         _headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        _thumbImage = new Image { Stretch = Stretch.UniformToFill };
+        _thumbImage = new Image
+        {
+            Stretch = ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform
+        };
         _headerBar.Children.Add(new Border
         {
-            Width = 48,
-            Height = 34,
+            Width = 40,
+            Height = 40,
             Margin = new Thickness(0, 0, 8, 0),
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(6),
             Background = ThumbFallbackBrush,
             VerticalAlignment = VerticalAlignment.Center,
             Child = _thumbImage
@@ -615,6 +621,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _loadCts = null;
         try { _disposeCts.Cancel(); }
         catch (ObjectDisposedException) { }
+        _thumbLoadGeneration++;
         _thumbImage.Source = null;
         _pages.Clear();
         // Intentionally do NOT dispose _applyGate while an async apply/switch may still hold or await it;
@@ -628,6 +635,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         EndPeek();
         CleanupFxOnDisposeOrSwitch(clearLivePreview: true);
         _framingCanvas?.ClearPreview();
+        _thumbLoadGeneration++;
         _thumbImage.Source = null;
     }
 
@@ -942,17 +950,61 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
     private void LoadThumbnail(string? path)
     {
+        int generation = ++_thumbLoadGeneration;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) { _thumbImage.Source = null; return; }
+        if (path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
+        {
+            _ = LoadGifThumbnailFirstFrameAsync(path, generation, _disposeCts.Token);
+            return;
+        }
         try
         {
             _thumbImage.Source = new BitmapImage
             {
-                DecodePixelWidth = 96,
+                DecodePixelWidth = 80,
                 DecodePixelType = DecodePixelType.Physical,
+                CreateOptions = BitmapCreateOptions.IgnoreImageCache,
                 UriSource = new Uri(path)
             };
         }
         catch (Exception ex) when (ex is UriFormatException or IOException or ArgumentException) { _thumbImage.Source = null; }
+    }
+
+    private async Task LoadGifThumbnailFirstFrameAsync(string path, int generation, CancellationToken token)
+    {
+        try
+        {
+            const ulong maxGifBytes = 32UL * 1024 * 1024;
+            var fi = new FileInfo(path);
+            if (!fi.Exists || !NativeImageStreamGuard.IsReadableSize((ulong)fi.Length, maxGifBytes)) return;
+            using var ras = await ThemeArtwork.OpenNativeReadStreamAsync(path, token);
+            if (!NativeImageStreamGuard.IsReadableSize(ras.Size, maxGifBytes)) return;
+            var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras).AsTask(token);
+            if (decoder.FrameCount == 0 || decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return;
+
+            uint scaledW = Math.Max(1u, Math.Min(80u, decoder.PixelWidth));
+            uint scaledH = Math.Max(1u, (uint)Math.Round(decoder.PixelHeight * ((double)scaledW / decoder.PixelWidth)));
+            var frame = await decoder.GetFrameAsync(0).AsTask(token);
+            var pixels = await frame.GetPixelDataAsync(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Premultiplied,
+                new BitmapTransform { ScaledWidth = scaledW, ScaledHeight = scaledH, InterpolationMode = BitmapInterpolationMode.Fant },
+                ExifOrientationMode.IgnoreExifOrientation,
+                ColorManagementMode.DoNotColorManage).AsTask(token);
+            byte[] bgra = pixels.DetachPixelData();
+            if (token.IsCancellationRequested || _disposed || _hidden || generation != _thumbLoadGeneration) return;
+
+            var wb = new WriteableBitmap((int)scaledW, (int)scaledH);
+            using (var stream = wb.PixelBuffer.AsStream())
+                await stream.WriteAsync(bgra, 0, bgra.Length, token);
+            wb.Invalidate();
+            if (!token.IsCancellationRequested && !_disposed && !_hidden && generation == _thumbLoadGeneration)
+                _thumbImage.Source = wb;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException or COMException or ArgumentException or NotSupportedException)
+        {
+            if (!_disposed && generation == _thumbLoadGeneration) _thumbImage.Source = null;
+        }
     }
 
     private void OnPropertyEdited(WallpaperPropertyDefinition def, JsonNode? newValue, bool immediate)

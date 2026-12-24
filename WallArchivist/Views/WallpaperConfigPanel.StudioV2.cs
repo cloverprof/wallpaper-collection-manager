@@ -149,7 +149,13 @@ internal sealed partial class WallpaperConfigPanel
         var theme = ThemeService.Active;
         bool light = theme.Mode == ElementTheme.Light;
         var accent = theme.AccentColor;
-        if (accent.A == 0) accent = Color.FromArgb(255, 59, 130, 246);
+        if (accent.A == 0 && ThemeService.Brush("PrimaryBrush") is SolidColorBrush primaryBrush && primaryBrush.Color.A > 0)
+            accent = primaryBrush.Color;
+        if (accent.A == 0)
+            accent = ThemeService.Brush("TextPrimaryBrush").Color;
+
+        AlertInfoBrush.Color = Color.FromArgb(light ? (byte)34 : (byte)42, accent.R, accent.G, accent.B);
+        _thumbImage.Stretch = theme.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
 
         FooterBorderBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(40, 255, 255, 255);
         DividerBrush.Color = light ? Color.FromArgb(40, 15, 23, 42) : Color.FromArgb(45, 255, 255, 255);

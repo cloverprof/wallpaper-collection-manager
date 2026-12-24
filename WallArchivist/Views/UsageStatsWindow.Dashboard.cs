@@ -299,7 +299,7 @@ internal sealed partial class UsageStatsWindow
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        grid.Children.Add(BuildThumbnailBox(ins.CurrentActiveWallpaper, 108, 62, gen, token));
+        grid.Children.Add(BuildThumbnailBox(ins.CurrentActiveWallpaper, 48, 48, gen, token));
 
         var info = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         var eyebrow = new StackPanel
@@ -311,15 +311,17 @@ internal sealed partial class UsageStatsWindow
                 new TextBlock { Text = UiText.Get("当前桌面壁纸"), FontSize = 12, Foreground = _textSecondaryBrush },
                 new Border
                 {
-                    CornerRadius = new CornerRadius(999),
-                    Padding = new Thickness(7, 1, 7, 1),
-                    Background = ins.IsCurrentlyViewing ? _successSoftBrush : _warningSoftBrush,
+                    CornerRadius = new CornerRadius(4),
+                    BorderBrush = _borderBrush,
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Background = _cardSubtleBrush,
                     Child = new TextBlock
                     {
                         Text = ins.IsCurrentlyViewing ? UiText.Get("进行中") : UiText.Get("已暂停"),
                         FontSize = 11.5,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = ins.IsCurrentlyViewing ? _successBrush : _warningBrush
+                        FontWeight = FontWeights.Medium,
+                        Foreground = _textSecondaryBrush
                     }
                 }
             }
@@ -416,7 +418,7 @@ internal sealed partial class UsageStatsWindow
         {
             Width = 32,
             Height = 32,
-            CornerRadius = new CornerRadius(999),
+            CornerRadius = new CornerRadius(4),
             Background = badgeBg,
             BorderBrush = rank <= 3 ? badgeFg : _borderBrush,
             BorderThickness = new Thickness(rank <= 3 ? 1 : 0),
@@ -424,7 +426,7 @@ internal sealed partial class UsageStatsWindow
             Child = new TextBlock
             {
                 Text = $"#{rank}",
-                FontSize = rank <= 9 ? 12.5 : 11,
+                FontSize = rank <= 9 ? 12.5 : 11.5,
                 FontWeight = FontWeights.Bold,
                 Foreground = badgeFg,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -434,7 +436,7 @@ internal sealed partial class UsageStatsWindow
         row.Children.Add(rankBadge);
 
         // Thumbnail
-        var thumb = BuildThumbnailBox(item.Wallpaper, 112, 63, gen, token);
+        var thumb = BuildThumbnailBox(item.Wallpaper, 48, 48, gen, token);
         Grid.SetColumn(thumb, 1);
         row.Children.Add(thumb);
 
@@ -454,11 +456,13 @@ internal sealed partial class UsageStatsWindow
         {
             titleRow.Children.Add(new Border
             {
-                CornerRadius = new CornerRadius(999),
-                Padding = new Thickness(7, 1, 7, 1),
-                Background = _successSoftBrush,
+                CornerRadius = new CornerRadius(4),
+                BorderBrush = _borderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(6, 1, 6, 1),
+                Background = _cardSubtleBrush,
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = UiText.Get("当前使用中"), FontSize = 11.5, Foreground = _successBrush, FontWeight = FontWeights.SemiBold }
+                Child = new TextBlock { Text = UiText.Get("当前使用中"), FontSize = 11.5, Foreground = _textSecondaryBrush, FontWeight = FontWeights.Medium }
             });
         }
         details.Children.Add(titleRow);
@@ -497,7 +501,7 @@ internal sealed partial class UsageStatsWindow
             actions.Children.Add(new TextBlock
             {
                 Text = UiText.Get("不在当前库"),
-                FontSize = 11,
+                FontSize = 11.5,
                 Foreground = _textSecondaryBrush,
                 VerticalAlignment = VerticalAlignment.Center
             });
@@ -646,7 +650,7 @@ internal sealed partial class UsageStatsWindow
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            row.Children.Add(BuildThumbnailBox(wp, 76, 44, gen, token));
+            row.Children.Add(BuildThumbnailBox(wp, 48, 48, gen, token));
 
             var info = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
             var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
@@ -661,14 +665,16 @@ internal sealed partial class UsageStatsWindow
             });
             top.Children.Add(new Border
             {
-                CornerRadius = new CornerRadius(999),
-                Padding = new Thickness(7, 1, 7, 1),
-                Background = _accentSoftBrush,
+                CornerRadius = new CornerRadius(4),
+                BorderBrush = _borderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(6, 1, 6, 1),
+                Background = _cardSubtleBrush,
                 Child = new TextBlock
                 {
                     Text = UsageStatsFormatters.FormatSwitchSource(session.Source),
                     FontSize = 11.5,
-                    Foreground = _accentBrush
+                    Foreground = _textSecondaryBrush
                 }
             });
             info.Children.Add(top);
@@ -791,7 +797,7 @@ internal sealed partial class UsageStatsWindow
             cardRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             cardRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            cardRow.Children.Add(BuildThumbnailBox(wp, 104, 60, gen, token));
+            cardRow.Children.Add(BuildThumbnailBox(wp, 48, 48, gen, token));
 
             var info = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
             info.Children.Add(new TextBlock

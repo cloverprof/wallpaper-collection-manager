@@ -328,9 +328,23 @@ public sealed partial class ThemeCropperDialog : Window
         WindowMaterialHelper.SetBrushColor(_subtleCardBrush, palette.PanelSubtle);
         TargetSwitchCard.Background = _subtleCardBrush;
         AutoChip.Background = _subtleCardBrush;
+        var scrimPeak = ResolveCoverBadgeColor();
+        BannerScrimStop0.Color = scrimPeak;
+        BannerScrimStop1.Color = Windows.UI.Color.FromArgb((byte)Math.Round(scrimPeak.A * 0.27), scrimPeak.R, scrimPeak.G, scrimPeak.B);
+        BannerScrimStop2.Color = Windows.UI.Color.FromArgb(0, scrimPeak.R, scrimPeak.G, scrimPeak.B);
         WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
         _tourChrome?.UpdateTheme(WindowMaterialHelper.ToWinUiColor(palette.TextPrimary), ThemeService.Brush("PrimaryBrush"));
         return true;
+    }
+
+    private static Windows.UI.Color ResolveCoverBadgeColor()
+    {
+        if (Application.Current?.Resources.TryGetValue("CoverBadgeBackground", out var res) == true)
+        {
+            if (res is SolidColorBrush brush) return brush.Color;
+            if (res is Windows.UI.Color color) return color;
+        }
+        return Windows.UI.Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18);
     }
 
     private void StartCropperTour()

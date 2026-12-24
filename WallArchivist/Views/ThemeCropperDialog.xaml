@@ -239,9 +239,9 @@
                                 <Border>
                                     <Border.Background>
                                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                            <GradientStop Color="#B0040C1A" Offset="0" />
-                                            <GradientStop Color="#30040C1A" Offset="0.43" />
-                                            <GradientStop Color="#00040C1A" Offset="0.77" />
+                                            <GradientStop x:Name="BannerScrimStop0" Color="#B30A0F18" Offset="0" />
+                                            <GradientStop x:Name="BannerScrimStop1" Color="#300A0F18" Offset="0.43" />
+                                            <GradientStop x:Name="BannerScrimStop2" Color="#000A0F18" Offset="0.77" />
                                         </LinearGradientBrush>
                                     </Border.Background>
                                 </Border>

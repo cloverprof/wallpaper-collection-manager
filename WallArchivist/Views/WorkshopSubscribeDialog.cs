@@ -1605,9 +1605,13 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         for (int c = 0; c < columns; c++)
             _cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var surfaceBrush = Application.Current.Resources.TryGetValue("SurfaceBrush", out var s) ? s as Brush : null;
+        var cardBrush = ResolvePaletteCardBrush();
         var borderBrush = Application.Current.Resources.TryGetValue("BorderBrush", out var b) ? b as Brush : null;
-        var secBrush = Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var sec) ? sec as Brush : null;
+        var secBrush = ResolveAdaptiveSecondaryBrush();
+        var badgeBgBrush = new SolidColorBrush(ResolveCoverBadgeBackground());
+        var badgeFgBrush = new SolidColorBrush(ResolveCoverBadgeForeground());
+        var badgeRadius = ResolveBadgeCornerRadius();
+        var previewStretch = FillPreviewStretch();
 
         for (int i = 0; i < visible.Length; i++)
         {
@@ -1615,7 +1619,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                 _cardsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var item = visible[i];
-            var binding = CreateCard(item, surfaceBrush, borderBrush, secBrush);
+            var binding = CreateCard(item, cardBrush, borderBrush, secBrush, badgeBgBrush, badgeFgBrush, badgeRadius, previewStretch);
             _cardBindings[item.Id] = binding;
             Grid.SetColumn(binding.Root, i % columns);
             Grid.SetRow(binding.Root, i / columns);
@@ -1627,12 +1631,20 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         UpdateSelectionSummary();
     }
 
-    private CardBinding CreateCard(WorkshopRemoteItem item, Brush? surfaceBrush, Brush? borderBrush, Brush? secBrush)
+    private CardBinding CreateCard(
+        WorkshopRemoteItem item,
+        Brush cardBrush,
+        Brush? borderBrush,
+        Brush secBrush,
+        Brush badgeBgBrush,
+        Brush badgeFgBrush,
+        CornerRadius badgeRadius,
+        Stretch previewStretch)
     {
         var coverImage = new Image
         {
             Height = 132,
-            Stretch = Stretch.UniformToFill,
+            Stretch = previewStretch,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -1643,20 +1655,20 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         {
             Height = 132,
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(ColorHelper.FromArgb(255, 22, 24, 30))
+            Background = cardBrush
         };
         coverBox.Children.Add(coverImage);
 
         var statusBadgeText = new TextBlock
         {
-            FontSize = 11,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Colors.White)
+            Foreground = badgeFgBrush
         };
         var statusBadge = new Border
         {
-            Background = new SolidColorBrush(ColorHelper.FromArgb(204, 20, 24, 32)),
-            CornerRadius = new CornerRadius(5),
+            Background = badgeBgBrush,
+            CornerRadius = badgeRadius,
             Padding = new Thickness(6, 2, 6, 2),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
@@ -1665,7 +1677,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         statusBadge.Child = statusBadgeText;
         coverBox.Children.Add(statusBadge);
 
-        // Top-right overlay: Size + Age Rating
+        // Top-right overlay: Size + Age Rating (unified CoverBadge token)
         var rightOverlay = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -1682,28 +1694,20 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             string sizeLabel = overSize
                 ? UiText.Format($"{WallpaperDiskSize.FormatCompact(item.FileSizeBytes)} 超限")
                 : WallpaperDiskSize.FormatCompact(item.FileSizeBytes);
-            var sizeBg = overSize
-                ? ColorHelper.FromArgb(230, 185, 28, 28)
-                : ColorHelper.FromArgb(204, 15, 23, 42);
-            rightOverlay.Children.Add(MakeOverlayPill(sizeLabel, sizeBg));
+            rightOverlay.Children.Add(MakeOverlayPill(sizeLabel, badgeBgBrush, badgeFgBrush, badgeRadius));
         }
         if (typeExcluded)
         {
-            rightOverlay.Children.Add(MakeOverlayPill(UiText.Get("类型不符"), ColorHelper.FromArgb(220, 180, 83, 9)));
+            rightOverlay.Children.Add(MakeOverlayPill(UiText.Get("类型不符"), badgeBgBrush, badgeFgBrush, badgeRadius));
         }
         if (_animatedPreviewIds.Contains(item.Id))
         {
-            rightOverlay.Children.Add(MakeOverlayPill("GIF", ColorHelper.FromArgb(220, 124, 58, 237)));
+            rightOverlay.Children.Add(MakeOverlayPill("GIF", badgeBgBrush, badgeFgBrush, badgeRadius));
         }
         string ratingShort = RatingShortLabel(item.Rating);
         if (ratingShort.Length > 0)
         {
-            var ratingColor = item.Rating == WallpaperContentRating.Mature
-                ? ColorHelper.FromArgb(220, 185, 28, 28)
-                : item.Rating == WallpaperContentRating.Questionable
-                    ? ColorHelper.FromArgb(220, 180, 83, 9)
-                    : ColorHelper.FromArgb(210, 21, 128, 61);
-            rightOverlay.Children.Add(MakeOverlayPill(ratingShort, ratingColor));
+            rightOverlay.Children.Add(MakeOverlayPill(ratingShort, badgeBgBrush, badgeFgBrush, badgeRadius));
         }
         coverBox.Children.Add(rightOverlay);
 
@@ -1762,10 +1766,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         var metaText = new TextBlock
         {
             Text = string.Join(" · ", metaParts),
-            FontSize = 11,
+            FontSize = 12,
+            Foreground = secBrush,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        if (secBrush is not null) metaText.Foreground = secBrush;
 
         var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
 
@@ -1779,10 +1783,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             var sourceBlock = new TextBlock
             {
                 Text = _isLinksMode ? UiText.Format($"来自合集：{hintVal}") : UiText.Format($"匹配词：{hintVal}"),
-                FontSize = 11,
+                FontSize = 12,
+                Foreground = secBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
-            if (secBrush is not null) sourceBlock.Foreground = secBrush;
             cardPanel.Children.Add(sourceBlock);
         }
         cardPanel.Children.Add(actionRow);
@@ -1792,9 +1796,9 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(8),
+            Background = cardBrush,
             Child = cardPanel
         };
-        if (surfaceBrush is not null) cardBorder.Background = surfaceBrush;
         if (borderBrush is not null) cardBorder.BorderBrush = borderBrush;
 
         var binding = new CardBinding
@@ -1833,7 +1837,6 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         if (locallyInstalled || (steamInstalled && !downloading && !pending))
         {
             binding.StatusBadgeText.Text = UiText.Get("已入库");
-            binding.StatusBadge.Background = new SolidColorBrush(ColorHelper.FromArgb(215, 22, 163, 74));
             binding.StatusBadge.Visibility = Visibility.Visible;
         }
         else if (downloading)
@@ -1847,13 +1850,11 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             {
                 binding.StatusBadgeText.Text = UiText.Get("正在下载");
             }
-            binding.StatusBadge.Background = new SolidColorBrush(ColorHelper.FromArgb(220, 79, 70, 229));
             binding.StatusBadge.Visibility = Visibility.Visible;
         }
         else if (pending || subscribed)
         {
             binding.StatusBadgeText.Text = pending ? UiText.Get("等待下载") : UiText.Get("已订阅");
-            binding.StatusBadge.Background = new SolidColorBrush(ColorHelper.FromArgb(215, 37, 99, 235));
             binding.StatusBadge.Visibility = Visibility.Visible;
         }
         else
@@ -1873,12 +1874,12 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         {
             binding.DownloadButton = null;
             binding.CanDownload = false;
-            var applyBtn = new Button { Content = UiText.Get("设为壁纸"), Padding = new Thickness(8, 3, 8, 3), FontSize = 11, CornerRadius = new CornerRadius(5) };
+            var applyBtn = new Button { Content = UiText.Get("设为壁纸"), Padding = new Thickness(8, 3, 8, 3), FontSize = 12, CornerRadius = new CornerRadius(5) };
             ToolTipService.SetToolTip(applyBtn, UiText.Get("立即将这张已下载的壁纸设为桌面壁纸。"));
             applyBtn.Click += (_, _) => _wallpaperService?.SwitchWallpaper(projectPath);
             binding.ActionRow.Children.Add(applyBtn);
 
-            var dirBtn = new Button { Content = UiText.Get("本地目录"), Padding = new Thickness(8, 3, 8, 3), FontSize = 11, CornerRadius = new CornerRadius(5) };
+            var dirBtn = new Button { Content = UiText.Get("本地目录"), Padding = new Thickness(8, 3, 8, 3), FontSize = 12, CornerRadius = new CornerRadius(5) };
             ToolTipService.SetToolTip(dirBtn, UiText.Get("在文件资源管理器中定位这张壁纸的本地文件夹。"));
             dirBtn.Click += (_, _) => WallpaperItem.OpenWallpaperLocation(projectPath);
             binding.ActionRow.Children.Add(dirBtn);
@@ -1889,7 +1890,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             {
                 Content = subscribed ? UiText.Get("已提交下载") : UiText.Get("立即下载"),
                 Padding = new Thickness(8, 3, 8, 3),
-                FontSize = 11,
+                FontSize = 12,
                 CornerRadius = new CornerRadius(5),
                 IsEnabled = !subscribed && !_isBusy
             };
@@ -1906,7 +1907,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         {
             Content = UiText.Get("工坊页"),
             Padding = new Thickness(4, 2, 4, 2),
-            FontSize = 11,
+            FontSize = 12,
             NavigateUri = new Uri($"https://steamcommunity.com/sharedfiles/filedetails/?id={item.Id}")
         };
         ToolTipService.SetToolTip(pageLink, UiText.Get("在浏览器中打开这张壁纸的 Steam 创意工坊页面。"));
@@ -2057,17 +2058,61 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private bool IsLocallyInstalled(WorkshopRemoteItem item) =>
         _viewModel.FindInstalledWallpaperByWorkshopId(item.Id) is not null;
 
-    private static Border MakeOverlayPill(string text, Windows.UI.Color background) => new()
+    private static Windows.UI.Color ResolveCoverBadgeBackground()
     {
-        Background = new SolidColorBrush(background),
-        CornerRadius = new CornerRadius(5),
-        Padding = new Thickness(5, 2, 5, 2),
+        if (Application.Current?.Resources.TryGetValue("CoverBadgeBackground", out var res) == true)
+        {
+            if (res is SolidColorBrush brush) return brush.Color;
+            if (res is Windows.UI.Color color) return color;
+        }
+        return ColorHelper.FromArgb(0xB3, 0x0A, 0x0F, 0x18);
+    }
+
+    private static Windows.UI.Color ResolveCoverBadgeForeground()
+    {
+        if (Application.Current?.Resources.TryGetValue("CoverBadgeForeground", out var res) == true)
+        {
+            if (res is SolidColorBrush brush) return brush.Color;
+            if (res is Windows.UI.Color color) return color;
+        }
+        return ColorHelper.FromArgb(0xFF, 0xF2, 0xF6, 0xFC);
+    }
+
+    private static CornerRadius ResolveBadgeCornerRadius()
+    {
+        if (Application.Current?.Resources.TryGetValue("BadgeCornerRadius", out var res) == true)
+        {
+            if (res is CornerRadius cr) return cr;
+            if (res is double d) return new CornerRadius(d);
+        }
+        return new CornerRadius(4);
+    }
+
+    private static SolidColorBrush ResolvePaletteCardBrush() =>
+        WindowMaterialHelper.CreateCardBrush(ThemeService.Active);
+
+    private static SolidColorBrush ResolveAdaptiveSecondaryBrush()
+    {
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(
+            WindowMaterialHelper.CaptureSecondaryThemeSignature(ThemeService.Active));
+        var ink = palette.TextPrimary;
+        return new SolidColorBrush(ColorHelper.FromArgb(0xB8, ink.R, ink.G, ink.B));
+    }
+
+    private static Stretch FillPreviewStretch() =>
+        ThemeService.Active.Current.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
+
+    private static Border MakeOverlayPill(string text, Brush background, Brush foreground, CornerRadius cornerRadius) => new()
+    {
+        Background = background,
+        CornerRadius = cornerRadius,
+        Padding = new Thickness(6, 2, 6, 2),
         Child = new TextBlock
         {
             Text = text,
-            FontSize = 10,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Colors.White)
+            Foreground = foreground
         }
     };
 
