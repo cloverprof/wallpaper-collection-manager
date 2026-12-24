@@ -87,10 +87,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private readonly CheckBox _batchNamesCheck = new() { Content = UiText.Get("多行批量搜名") };
     private readonly ComboBox _sortBox = new() { MinWidth = 128 };
     private readonly ComboBox _typeBox = new() { MinWidth = 108 };
-    private readonly CheckBox _ratingEveryone = new() { Content = UiText.Get("G"), MinWidth = 0, IsChecked = true };
-    private readonly CheckBox _ratingQuestionable = new() { Content = UiText.Get("PG-13"), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _ratingEveryone = new() { Content = UiText.Get("全年龄"), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _ratingQuestionable = new() { Content = UiText.Get("轻度擦边"), MinWidth = 0, IsChecked = true };
     private readonly CheckBox _ratingMature = new() { Content = UiText.Get("R-18"), MinWidth = 0, IsChecked = false };
-    private readonly CheckBox _ratingUnknown = new() { Content = UiText.Get("未知分级"), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _ratingUnknown = new() { Content = UiText.Get("未分级"), MinWidth = 0, IsChecked = true };
     private readonly CheckBox _hideInstalledCheck = new() { Content = UiText.Get("隐藏已入库") };
 
     // Batch link controls
@@ -288,10 +288,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         ToolTipService.SetToolTip(_typeAppCheck, UiText.Get("允许筛选与勾选应用类型壁纸。"));
         ToolTipService.SetToolTip(_autoPlayGifCheck, UiText.Get("提前播放工坊 GIF 动态预览封面，方便下单前确认动态效果。"));
 
-        ToolTipService.SetToolTip(_ratingEveryone, UiText.Get("允许在搜索结果中显示大众级（G）壁纸。"));
-        ToolTipService.SetToolTip(_ratingQuestionable, UiText.Get("允许在搜索结果中显示家长指导级（PG-13）壁纸。"));
-        ToolTipService.SetToolTip(_ratingMature, UiText.Get("允许在搜索结果中显示限制级（R-18）壁纸；默认不勾选，按需当场勾选。"));
-        ToolTipService.SetToolTip(_ratingUnknown, UiText.Get("允许在搜索结果中显示未标明分级的壁纸。"));
+        ToolTipService.SetToolTip(_ratingEveryone, UiText.Get("允许在搜索结果中显示全年龄壁纸。"));
+        ToolTipService.SetToolTip(_ratingQuestionable, UiText.Get("允许在搜索结果中显示轻度擦边壁纸。"));
+        ToolTipService.SetToolTip(_ratingMature, UiText.Get("允许在搜索结果中显示 R-18 壁纸；默认不勾选，按需当场勾选。"));
+        ToolTipService.SetToolTip(_ratingUnknown, UiText.Get("允许在搜索结果中显示未分级壁纸。"));
 
         ToolTipService.SetToolTip(_hideInstalledCheck, UiText.Get("在候选列表中隐藏本地壁纸库里已经存在的项目。"));
 
@@ -2095,8 +2095,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     {
         var palette = WindowMaterialHelper.ComputeSurfacePalette(
             WindowMaterialHelper.CaptureSecondaryThemeSignature(ThemeService.Active));
-        var ink = palette.TextPrimary;
-        return new SolidColorBrush(ColorHelper.FromArgb(0xB8, ink.R, ink.G, ink.B));
+        return new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(
+            ThemeService.Active.IsHighContrast ? palette.TextPrimary : palette.TextSecondary));
     }
 
     private static Stretch FillPreviewStretch() => Stretch.Uniform;
@@ -2117,18 +2117,18 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
     private static string RatingShortLabel(WallpaperContentRating rating) => rating switch
     {
-        WallpaperContentRating.Everyone => "G",
-        WallpaperContentRating.Questionable => "PG-13",
-        WallpaperContentRating.Mature => "R-18",
+        WallpaperContentRating.Everyone => UiText.Get("全年龄"),
+        WallpaperContentRating.Questionable => UiText.Get("轻度擦边"),
+        WallpaperContentRating.Mature => UiText.Get("R-18"),
         _ => ""
     };
 
     private static string LocalizedRatingName(WallpaperContentRating rating) => rating switch
     {
-        WallpaperContentRating.Everyone => UiText.Get("大众级（G）"),
-        WallpaperContentRating.Questionable => UiText.Get("家长指导级（PG-13）"),
-        WallpaperContentRating.Mature => UiText.Get("限制级／成人级（R-18）"),
-        _ => UiText.Get("分级未知")
+        WallpaperContentRating.Everyone => UiText.Get("全年龄"),
+        WallpaperContentRating.Questionable => UiText.Get("轻度擦边"),
+        WallpaperContentRating.Mature => UiText.Get("R-18"),
+        _ => UiText.Get("未分级")
     };
 
     private static string LocalizedTypeName(string? type) => (type ?? "").ToLowerInvariant() switch

@@ -122,15 +122,28 @@ public sealed partial class MainPage
 
         try
         {
-            if (visible.Count > 1)
+            int skipped = visible.Count(w => ViewModel.RatingSuggestionOf(w) is not null);
+            int confirmable = visible.Count - skipped;
+            if (confirmable == 0)
             {
+                ShowToastNotification(
+                    UiText.Get("确认批量通过"),
+                    UiText.Format($"这 {visible.Count:N0} 张壁纸包含待确认分级建议，请逐张打开确认。"));
+                return;
+            }
+
+            if (confirmable > 1 || skipped > 0)
+            {
+                string prompt = skipped > 0
+                    ? UiText.Format($"确定按当前标签结果批量确认其中 {confirmable:N0} 张待确认壁纸吗？其余 {skipped:N0} 张含分级建议，已自动跳过，需逐张确认。")
+                    : UiText.Format($"确定按当前标签结果批量确认这 {confirmable:N0} 张待确认壁纸吗？");
                 var dialog = new ContentDialog
                 {
                     XamlRoot = XamlRoot,
                     Title = UiText.Get("确认批量通过"),
                     Content = new TextBlock
                     {
-                        Text = UiText.Format($"确定按当前标签结果批量确认这 {visible.Count:N0} 张待确认壁纸吗？"),
+                        Text = prompt,
                         TextWrapping = TextWrapping.Wrap
                     },
                     PrimaryButtonText = UiText.Get("确定"),
@@ -145,7 +158,16 @@ public sealed partial class MainPage
             if (confirmed > 0)
             {
                 UpdateUI();
-                ShowToastNotification(UiText.Get("已确认待确认标签"), UiText.Format($"已按当前结果确认 {confirmed:N0} 张壁纸。"));
+                string message = skipped > 0
+                    ? UiText.Format($"已确认 {confirmed:N0} 张壁纸；其余 {skipped:N0} 张含分级建议，已跳过。")
+                    : UiText.Format($"已按当前结果确认 {confirmed:N0} 张壁纸。");
+                ShowToastNotification(UiText.Get("已确认待确认标签"), message);
+            }
+            else
+            {
+                ShowToastNotification(
+                    UiText.Get("确认批量通过"),
+                    UiText.Get("没有可批量确认的壁纸（含分级建议的条目需逐张确认）。"));
             }
         }
         catch (Exception error) when (IsClassificationError(error) || error is InvalidOperationException)

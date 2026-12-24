@@ -235,11 +235,23 @@ public sealed partial class SimilarWallpapersWindow : Window
         WindowMaterialHelper.SetBrushColor(_accentBrush, signature.PrimaryColor);
         double accentLuma = (0.2126 * signature.PrimaryColor.R + 0.7152 * signature.PrimaryColor.G + 0.0722 * signature.PrimaryColor.B) / 255.0;
         WindowMaterialHelper.SetBrushColor(_accentInkBrush, accentLuma > 0.62 ? Color.FromArgb(255, 17, 24, 39) : Colors.White);
-        WindowMaterialHelper.SetBrushColor(_goodBrush, light ? Color.FromArgb(255, 5, 122, 85) : Color.FromArgb(255, 52, 211, 153));
-        WindowMaterialHelper.SetBrushColor(_goodBgBrush, light ? Color.FromArgb(32, 16, 185, 129) : Color.FromArgb(42, 16, 185, 129));
-        WindowMaterialHelper.SetBrushColor(_warnBrush, light ? Color.FromArgb(255, 146, 64, 14) : Color.FromArgb(255, 251, 191, 36));
-        WindowMaterialHelper.SetBrushColor(_warnBgBrush, light ? Color.FromArgb(34, 245, 158, 11) : Color.FromArgb(42, 245, 158, 11));
-        WindowMaterialHelper.SetBrushColor(_dangerBrush, light ? Color.FromArgb(255, 185, 28, 28) : Color.FromArgb(255, 248, 113, 113));
+        if (theme.IsHighContrast)
+        {
+            WindowMaterialHelper.SetBrushColor(_goodBrush, palette.TextPrimary);
+            WindowMaterialHelper.SetBrushColor(_goodBgBrush, palette.PanelSubtle);
+            WindowMaterialHelper.SetBrushColor(_warnBrush, palette.TextPrimary);
+            WindowMaterialHelper.SetBrushColor(_warnBgBrush, palette.PanelSubtle);
+            WindowMaterialHelper.SetBrushColor(_dangerBrush, palette.TextPrimary);
+            WindowMaterialHelper.SetBrushColor(_specDiffBrush, palette.PanelSubtle);
+        }
+        else
+        {
+            WindowMaterialHelper.SetBrushColor(_goodBrush, light ? Color.FromArgb(255, 5, 122, 85) : Color.FromArgb(255, 52, 211, 153));
+            WindowMaterialHelper.SetBrushColor(_goodBgBrush, light ? Color.FromArgb(32, 16, 185, 129) : Color.FromArgb(42, 16, 185, 129));
+            WindowMaterialHelper.SetBrushColor(_warnBrush, light ? Color.FromArgb(255, 146, 64, 14) : Color.FromArgb(255, 251, 191, 36));
+            WindowMaterialHelper.SetBrushColor(_warnBgBrush, light ? Color.FromArgb(34, 245, 158, 11) : Color.FromArgb(42, 245, 158, 11));
+            WindowMaterialHelper.SetBrushColor(_dangerBrush, light ? Color.FromArgb(255, 185, 28, 28) : Color.FromArgb(255, 248, 113, 113));
+        }
 
         var chromeRim = WindowMaterialHelper.UpdateGlassRimBrush(
             ref _glassRimBrush, palette.IsTranslucent, light, _borderHairlineBrush);

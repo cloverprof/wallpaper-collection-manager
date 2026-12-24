@@ -122,7 +122,7 @@ public sealed partial class SimilarWallpapersWindow
         specsPanel.Children.Add(CreateSpecRow(UiText.Get("预览"), resText, diffs.ResolutionDiff, resBadges));
 
         string ratingText = SimilarWallpaperCompareModel.FormatArchiveRating(snapshot.Rating);
-        if (ratingText.Length == 0) ratingText = UiText.Get("未知");
+        if (ratingText.Length == 0) ratingText = UiText.Get("未分级");
         specsPanel.Children.Add(CreateSpecRow(UiText.Get("分级"), ratingText, diffs.RatingDiff, []));
 
         string workshopIdText = snapshot.WorkshopId != 0

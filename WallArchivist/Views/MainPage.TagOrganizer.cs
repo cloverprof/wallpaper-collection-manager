@@ -177,7 +177,10 @@ public sealed partial class MainPage
         UpdateCoverTimer();
         UpdateHeading();
         if (refreshIfPending && hadPending)
+        {
+            ViewModel.FilterWallpapers(forceNotify: true);
             UpdateUI(resetScroll: false);
+        }
     }
 
     private void HandleTagOrganizerEscape()
@@ -205,7 +208,11 @@ public sealed partial class MainPage
             RefreshRealizedOrganizerCards();
             UpdateCoverTimer();
             UpdateHeading();
-            if (hadPending) UpdateUI(resetScroll: false);
+            if (hadPending)
+            {
+                ViewModel.FilterWallpapers(forceNotify: true);
+                UpdateUI(resetScroll: false);
+            }
             WallpaperList.Focus(FocusState.Programmatic);
         }
     }
@@ -427,6 +434,7 @@ public sealed partial class MainPage
         _organizerRefreshLink.Click += (_, _) =>
         {
             _tagOrganizer.ClearPendingRemovals();
+            ViewModel.FilterWallpapers(forceNotify: true);
             UpdateUI(resetScroll: false);
             RefreshTagOrganizerBar();
         };

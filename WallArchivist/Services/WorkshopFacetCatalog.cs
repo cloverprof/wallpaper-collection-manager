@@ -63,8 +63,8 @@ internal static class WorkshopFacetCatalog
 
     public static IReadOnlyList<WorkshopFacetOption> Ratings { get; } =
     [
-        new(WorkshopFacetGroup.Rating, "Everyone", "大众级 (G)", "Everyone (G)", Aliases: ["G", "所有人", "大众级"]),
-        new(WorkshopFacetGroup.Rating, "Questionable", "家长指导 (PG-13)", "Questionable (PG-13)", Aliases: ["PG13", "PG-13", "R15"]),
+        new(WorkshopFacetGroup.Rating, "Everyone", "全年龄 (G)", "Everyone (G)", Aliases: ["G", "所有人", "大众级", "全年龄"]),
+        new(WorkshopFacetGroup.Rating, "Questionable", "轻度擦边 (PG-13)", "Mild (PG-13)", Aliases: ["PG13", "PG-13", "R15", "家长指导", "轻度擦边"]),
         new(WorkshopFacetGroup.Rating, "Mature", "成人向 (R-18)", "Mature (R-18)", Aliases: ["R18", "R-18"])
     ];
 

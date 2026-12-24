@@ -83,8 +83,8 @@ public sealed partial class MainPage
         if (sceneryOnly)
         {
             ActiveFilterChipsPanel.Children.Add(BuildFilterChip(
-                UiText.Get("大众级风景"),
-                UiText.Get("大众级风景"),
+                UiText.Get("全年龄风景"),
+                UiText.Get("全年龄风景"),
                 () => SetGeneralSceneryOnly(false)));
         }
 

@@ -216,7 +216,7 @@ public sealed partial class RandomPickDeckWindow : Window
             new(
                 Id: "deck-scope",
                 Title: UiText.Get("限定抽取范围"),
-                Body: UiText.Get("按作品、角色、壁纸集或色调氛围自由组合抽取范围。"),
+                Body: UiText.Get("按作品、角色、壁纸集或色调与画风自由组合抽取范围。"),
                 ResolveTarget: () => ScopeDrawerButton),
             new(
                 Id: "deck-draw",

@@ -437,7 +437,30 @@ internal sealed partial class UsageStatsWindow : Window
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
         WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
 
-        if (_isLight)
+        if (themes.IsHighContrast)
+        {
+            var textPrimary = WindowMaterialHelper.ToWinUiColor(palette.TextPrimary);
+            var panelSubtle = WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle);
+            var borderHairline = WindowMaterialHelper.ToWinUiColor(palette.BorderHairline);
+            _borderStrongBrush.Color = textPrimary;
+            _accentBrush.Color = accent;
+            _accentSoftBrush.Color = panelSubtle;
+            _successBrush.Color = textPrimary;
+            _successSoftBrush.Color = panelSubtle;
+            _warningBrush.Color = textPrimary;
+            _warningSoftBrush.Color = panelSubtle;
+            _dangerBrush.Color = textPrimary;
+            _dangerSoftBrush.Color = panelSubtle;
+            _trackBrush.Color = borderHairline;
+            _goldBrush.Color = textPrimary;
+            _goldSoftBrush.Color = panelSubtle;
+            _goldBorderBrush.Color = borderHairline;
+            _silverBrush.Color = textPrimary;
+            _silverSoftBrush.Color = panelSubtle;
+            _bronzeBrush.Color = textPrimary;
+            _bronzeSoftBrush.Color = panelSubtle;
+        }
+        else if (_isLight)
         {
             _borderStrongBrush.Color = Color.FromArgb(135, accent.R, accent.G, accent.B);
             _accentBrush.Color = Color.FromArgb(255, accent.R, accent.G, accent.B);

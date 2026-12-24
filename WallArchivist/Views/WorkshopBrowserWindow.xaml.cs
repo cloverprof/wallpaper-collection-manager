@@ -359,7 +359,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         AutomationProperties.SetName(SettingsMotionCombo, UiText.Get("预览动图模式"));
 
         HideInstalledToggle.Content = UiText.Get("隐藏已入库");
-        PrivacyBlurToggle.Content = UiText.Get("遮罩非 G");
+        PrivacyBlurToggle.Content = UiText.Get("遮罩非全年龄");
         PrivacyBlurToggle.IsChecked = _maskSensitive;
 
         EmptyResetFiltersButton.Content = UiText.Get("重置筛选");
@@ -401,7 +401,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         ToolTipService.SetToolTip(ToggleFiltersButton, UiText.Get("展开或收起左侧筛选栏"));
         ToolTipService.SetToolTip(RatingSafetyPillButton, UiText.Get("年龄分级保护（Ctrl+Shift+G 仅看全年龄）"));
         ToolTipService.SetToolTip(ShortcutsHelpButton, UiText.Get("查看键盘快捷键"));
-        ToolTipService.SetToolTip(PrivacyBlurToggle, UiText.Get("隐藏未知及非 G 级的封面和详情预览。关闭后会显示当前分级允许的图片。"));
+        ToolTipService.SetToolTip(PrivacyBlurToggle, UiText.Get("隐藏未分级及非全年龄的封面和详情预览。关闭后会显示当前分级允许的图片。"));
 
         AutomationProperties.SetName(ExploreModeButton, ExploreModeLabel.Text);
         AutomationProperties.SetName(LinksModeButton, LinksModeLabel.Text);
@@ -448,14 +448,28 @@ public sealed partial class WorkshopBrowserWindow : Window
         WindowMaterialHelper.SetBrushColor(_pillBorderBrush, palette.PillBorder);
         WindowMaterialHelper.SetBrushColor(_accentBrush, signature.PrimaryColor);
 
-        WindowMaterialHelper.SetBrushColor(_safeGreenBrush, light ? Color.FromArgb(255, 5, 122, 85) : Color.FromArgb(255, 52, 211, 153));
-        WindowMaterialHelper.SetBrushColor(_safeGreenBgBrush, light ? Color.FromArgb(34, 16, 185, 129) : Color.FromArgb(44, 16, 185, 129));
-        WindowMaterialHelper.SetBrushColor(_warnAmberBrush, light ? Color.FromArgb(255, 146, 64, 14) : Color.FromArgb(255, 251, 191, 36));
-        WindowMaterialHelper.SetBrushColor(_warnAmberBgBrush, light ? Color.FromArgb(38, 245, 158, 11) : Color.FromArgb(44, 245, 158, 11));
-        WindowMaterialHelper.SetBrushColor(_dangerRedBrush, light ? Color.FromArgb(255, 185, 28, 28) : Color.FromArgb(255, 248, 113, 113));
-        WindowMaterialHelper.SetBrushColor(_dangerRedBgBrush, light ? Color.FromArgb(36, 239, 68, 68) : Color.FromArgb(44, 239, 68, 68));
-        WindowMaterialHelper.SetBrushColor(_infoBlueBrush, light ? Color.FromArgb(255, 29, 78, 216) : Color.FromArgb(255, 96, 165, 250));
-        WindowMaterialHelper.SetBrushColor(_infoBlueBgBrush, light ? Color.FromArgb(30, 59, 130, 246) : Color.FromArgb(44, 59, 130, 246));
+        if (theme.IsHighContrast)
+        {
+            WindowMaterialHelper.SetBrushColor(_safeGreenBrush, palette.TextPrimary);
+            WindowMaterialHelper.SetBrushColor(_safeGreenBgBrush, palette.PanelSubtle);
+            WindowMaterialHelper.SetBrushColor(_warnAmberBrush, palette.TextPrimary);
+            WindowMaterialHelper.SetBrushColor(_warnAmberBgBrush, palette.PanelSubtle);
+            WindowMaterialHelper.SetBrushColor(_dangerRedBrush, palette.TextPrimary);
+            WindowMaterialHelper.SetBrushColor(_dangerRedBgBrush, palette.PanelSubtle);
+            WindowMaterialHelper.SetBrushColor(_infoBlueBrush, palette.TextPrimary);
+            WindowMaterialHelper.SetBrushColor(_infoBlueBgBrush, palette.PanelSubtle);
+        }
+        else
+        {
+            WindowMaterialHelper.SetBrushColor(_safeGreenBrush, light ? Color.FromArgb(255, 5, 122, 85) : Color.FromArgb(255, 52, 211, 153));
+            WindowMaterialHelper.SetBrushColor(_safeGreenBgBrush, light ? Color.FromArgb(34, 16, 185, 129) : Color.FromArgb(44, 16, 185, 129));
+            WindowMaterialHelper.SetBrushColor(_warnAmberBrush, light ? Color.FromArgb(255, 146, 64, 14) : Color.FromArgb(255, 251, 191, 36));
+            WindowMaterialHelper.SetBrushColor(_warnAmberBgBrush, light ? Color.FromArgb(38, 245, 158, 11) : Color.FromArgb(44, 245, 158, 11));
+            WindowMaterialHelper.SetBrushColor(_dangerRedBrush, light ? Color.FromArgb(255, 185, 28, 28) : Color.FromArgb(255, 248, 113, 113));
+            WindowMaterialHelper.SetBrushColor(_dangerRedBgBrush, light ? Color.FromArgb(36, 239, 68, 68) : Color.FromArgb(44, 239, 68, 68));
+            WindowMaterialHelper.SetBrushColor(_infoBlueBrush, light ? Color.FromArgb(255, 29, 78, 216) : Color.FromArgb(255, 96, 165, 250));
+            WindowMaterialHelper.SetBrushColor(_infoBlueBgBrush, light ? Color.FromArgb(30, 59, 130, 246) : Color.FromArgb(44, 59, 130, 246));
+        }
 
         var chromeRim = WindowMaterialHelper.UpdateGlassRimBrush(
             ref _glassRimBrush, palette.IsTranslucent, light, _borderHairlineBrush);

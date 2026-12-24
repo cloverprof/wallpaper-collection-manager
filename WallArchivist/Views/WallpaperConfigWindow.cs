@@ -237,16 +237,23 @@ internal sealed class WallpaperConfigWindow : Window
         if (_opacitySaveTimer is null)
         {
             _opacitySaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
-            _opacitySaveTimer.Tick += (_, _) =>
-            {
-                _opacitySaveTimer.Stop();
-                var prefs = _store.GetPreferences();
-                prefs.Opacity = _opacity;
-                _store.SavePreferences(prefs);
-            };
+            _opacitySaveTimer.Tick += OpacitySaveTimer_Tick;
         }
         _opacitySaveTimer.Stop();
         _opacitySaveTimer.Start();
+    }
+
+    private void OpacitySaveTimer_Tick(object? sender, object e) => FlushOpacitySave();
+
+    private void FlushOpacitySave()
+    {
+        if (_opacitySaveTimer is null) return;
+        bool pending = _opacitySaveTimer.IsEnabled;
+        _opacitySaveTimer.Stop();
+        if (!pending) return;
+        var prefs = _store.GetPreferences();
+        prefs.Opacity = _opacity;
+        _store.SavePreferences(prefs);
     }
 
     public void SetAutoCollapse(bool enabled)
@@ -283,7 +290,12 @@ internal sealed class WallpaperConfigWindow : Window
         _isCleanedUp = true;
         _hoverTimer.Stop();
         _hoverTimer.Tick -= HoverTimer_Tick;
-        _opacitySaveTimer?.Stop();
+        if (_opacitySaveTimer is not null)
+        {
+            FlushOpacitySave();
+            _opacitySaveTimer.Tick -= OpacitySaveTimer_Tick;
+            _opacitySaveTimer = null;
+        }
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         AppWindow.Changed -= AppWindow_Changed;
         AppWindow.Closing -= AppWindow_Closing;
