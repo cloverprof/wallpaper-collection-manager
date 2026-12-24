@@ -109,7 +109,6 @@ public sealed partial class BilibiliHarvestWindow : Window
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
-    private readonly SolidColorBrush _whiteBrush = new(Colors.White);
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
     private bool _themeBindingsInitialized;

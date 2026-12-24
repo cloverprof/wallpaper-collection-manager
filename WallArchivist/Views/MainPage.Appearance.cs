@@ -755,7 +755,7 @@ public sealed partial class MainPage
                     string value = $"{color.R:X2}{color.G:X2}{color.B:X2}";
                     Preview(accent ? Current with { Accent = value } : Current with { Background = value });
                 };
-                new Flyout { Content = new ScrollViewer { Content = picker, MaxHeight = 450 } }.ShowAt(button);
+                UiFlyouts.Decorate(new Flyout { Content = new ScrollViewer { Content = picker, MaxHeight = 450 } }).ShowAt(button);
             };
             return button;
         }

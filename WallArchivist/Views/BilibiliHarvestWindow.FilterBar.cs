@@ -262,7 +262,7 @@ public sealed partial class BilibiliHarvestWindow
         var draft = CurrentPolicy;
         var rows = _coordinator.Items.Where(item => item.Bucket == bucket).ToArray();
         var panel = new StackPanel { Spacing = 6, Padding = new Thickness(0, 0, 12, 0) };
-        var flyout = new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        var flyout = UiFlyouts.Decorate(new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft });
         var layout = new Grid { Width = 356, MaxHeight = Math.Clamp(Root.ActualHeight - 180, 280, 740), RowSpacing = 8 };
         layout.RowDefinitions.Add(new RowDefinition());
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

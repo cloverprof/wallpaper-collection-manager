@@ -71,7 +71,7 @@
 本机配置目录按 `LocalDataPaths.cs` 顺序解析：启动参数 `--profile` > 环境变量 `WALLARCHIVIST_DATA_DIRECTORY` > 程序旁的 `WallArchivist.profile.txt`（便携版）> 默认安装版 `%LOCALAPPDATA%\WallArchivist`。
 
 - 全部核心 JSON 采用临时文件原子替换（`ClassificationStore.WriteAtomic`），并保留 `.previous` 快照。
-- 个人数据保险箱（`PersonalDataVaultService`）提供三层防护：`AutoBackup\` 本地滚动自动备份（`latest` + 7 天日快照）、单文件 `.wallarchivist-backup.zip`（含 **38 项**个人文件及主题预设底图，逐文件 SHA-256 校验，上限 80 MB，支持智能合并与覆盖）、以及可选云盘同步目录镜像。不打包缓存和 DPAPI 凭据。
+- 个人数据保险箱（`PersonalDataVaultService`）提供三层防护：`AutoBackup\` 本地滚动自动备份（`latest` + 7 天日快照）、单文件 `.wallarchivist-backup.zip`（含 **37 项**个人文件及主题预设底图，逐文件 SHA-256 校验，上限 80 MB，支持智能合并与覆盖）、以及可选云盘同步目录镜像。不打包缓存和 DPAPI 凭据。
 - 删除或退订壁纸后，个人规则的 `items` 与 `classification.history.json` 会按十进制工坊 ID 保留分类，重新订阅同一 ID 后会自动补回。
 
 ## 6. 补全工坊作者与冷启动缓存

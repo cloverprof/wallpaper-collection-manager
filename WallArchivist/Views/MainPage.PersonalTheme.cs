@@ -556,7 +556,7 @@ public sealed partial class MainPage
         {
             var choices = page.ViewModel.Wallpapers.Where(w => !string.IsNullOrWhiteSpace(w.ProjectJsonPath)
                 && !string.Equals(w.WallpaperType, "preset", StringComparison.OrdinalIgnoreCase)).ToArray();
-            var flyout = new Flyout();
+            var flyout = UiFlyouts.Decorate(new Flyout());
             var search = new TextBox { PlaceholderText = UiText.Get("在当前结果中搜索壁纸") };
             var empty = new TextBlock { Text = UiText.Get("当前范围没有可提取的壁纸"), TextWrapping = TextWrapping.Wrap };
             var list = new ListView

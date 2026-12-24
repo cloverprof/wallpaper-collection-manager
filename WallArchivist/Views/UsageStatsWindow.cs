@@ -122,8 +122,6 @@ internal sealed partial class UsageStatsWindow : Window
     private SolidColorBrush _silverSoftBrush = new(Color.FromArgb(46, 203, 213, 225));
     private SolidColorBrush _bronzeBrush = new(Color.FromArgb(255, 217, 119, 6));
     private SolidColorBrush _bronzeSoftBrush = new(Color.FromArgb(46, 217, 119, 6));
-    private SolidColorBrush _pillDarkBgBrush = new(Color.FromArgb(184, 14, 18, 28));
-    private SolidColorBrush _pillWhiteFgBrush = new(Colors.White);
 
     internal UsageStatsWindow(UsageStatsWindowOptions options, UsageStatsTab initialTab = UsageStatsTab.Overview)
     {

@@ -80,7 +80,6 @@ public sealed partial class ToastNotificationWindow : Window
     {
         if (_closed) return;
         var theme = ThemeService.Active;
-        WindowChrome.DisableBorder(this);
         // Toasts are non-activating transient overlays: keep enableLiveGlass false so they match
         // the active glass palette via DWM backdrop without stealing MainWindow's single live-glass slot.
         WindowMaterialHelper.Sync(this, RootCard, ref _backdrop, ApplyMaterial, enableLiveGlass: false);

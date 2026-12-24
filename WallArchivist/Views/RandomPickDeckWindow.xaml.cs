@@ -1802,7 +1802,7 @@ public sealed partial class RandomPickDeckWindow : Window
         Root.SizeChanged -= Root_SizeChanged;
         TitleBarTourHost.SizeChanged -= TitleBarTourHost_SizeChanged;
         Root.KeyDown -= Root_KeyDown;
-        try { _textShadowHelper?.Clear(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        try { _textShadowHelper?.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
         _textShadowHelper = null;
         ReleaseActiveImages();
         DeckGridHost.Children.Clear();

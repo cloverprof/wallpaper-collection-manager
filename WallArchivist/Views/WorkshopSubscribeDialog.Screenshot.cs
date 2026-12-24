@@ -1344,7 +1344,7 @@ internal sealed partial class WorkshopSubscribeDialog
 
     private void ShowZoomComparisonFlyout(FrameworkElement anchor, ScreenshotSourceCard sourceCard, RankedCandidateResult? candidate)
     {
-        var flyout = new Flyout();
+        var flyout = UiFlyouts.Decorate(new Flyout());
         var cardBrush = ResolvePaletteCardBrush();
         var root = new StackPanel { Spacing = 8, MaxWidth = 760 };
 
