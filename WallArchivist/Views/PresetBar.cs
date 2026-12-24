@@ -308,6 +308,8 @@ internal sealed class PresetBar : Grid
         Action<string> onConfirm,
         string? excludeId = null)
     {
+        var themeMode = ThemeService.Active.Mode;
+        bool isLight = themeMode == ElementTheme.Light;
         var flyout = UiFlyouts.Decorate(new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
         var nameBox = new TextBox
         {
@@ -321,7 +323,9 @@ internal sealed class PresetBar : Grid
         {
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 248, 113, 113)),
+            Foreground = new SolidColorBrush(isLight
+                ? Windows.UI.Color.FromArgb(255, 185, 28, 28)
+                : Windows.UI.Color.FromArgb(255, 248, 113, 113)),
             Visibility = Visibility.Collapsed
         };
         var cancelBtn = new Button
@@ -384,7 +388,7 @@ internal sealed class PresetBar : Grid
         buttons.Children.Add(cancelBtn);
         buttons.Children.Add(confirmBtn);
 
-        var body = new StackPanel { Spacing = 8, Padding = new Thickness(2), Width = 248 };
+        var body = new StackPanel { Spacing = 8, Padding = new Thickness(2), Width = 248, RequestedTheme = themeMode };
         body.Children.Add(new TextBlock
         {
             Text = heading,
@@ -407,6 +411,7 @@ internal sealed class PresetBar : Grid
 
     private void ShowDeleteConfirmFlyout(PresetBarItem target)
     {
+        var themeMode = ThemeService.Active.Mode;
         var flyout = UiFlyouts.Decorate(new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
         var cancelBtn = new Button
         {
@@ -443,7 +448,7 @@ internal sealed class PresetBar : Grid
         buttons.Children.Add(cancelBtn);
         buttons.Children.Add(deleteBtn);
 
-        var body = new StackPanel { Spacing = 8, Padding = new Thickness(2), Width = 248 };
+        var body = new StackPanel { Spacing = 8, Padding = new Thickness(2), Width = 248, RequestedTheme = themeMode };
         body.Children.Add(new TextBlock
         {
             Text = UiText.Format($"删除预设“{target.Name}”？"),

@@ -65,6 +65,18 @@ internal static class UiFlyouts
         return flyout;
     }
 
+    internal static void RefreshTheme(FlyoutBase flyout)
+    {
+        if (!Decorated.TryGetValue(flyout, out var state))
+        {
+            Decorate(flyout);
+            return;
+        }
+        ApplyState(flyout, state);
+        if (flyout is Flyout f && f.Content is FrameworkElement content)
+            UpdateLiveFlyoutPresenter(content, state.IsSolidApplied);
+    }
+
     private static void OnFlyoutOpening(object? sender, object e)
     {
         if (sender is FlyoutBase flyout && Decorated.TryGetValue(flyout, out var state))
@@ -154,22 +166,58 @@ internal static class UiFlyouts
         }
     }
 
+    private static void UpdateLiveFlyoutPresenter(FrameworkElement content, bool isSolidApplied)
+    {
+        var theme = TryGetThemeService();
+        bool highContrast = theme?.IsHighContrast ?? s_accessibility.HighContrast;
+        bool light = theme?.Mode == ElementTheme.Light;
+        DependencyObject? current = content;
+        while (current is not null)
+        {
+            if (current is FlyoutPresenter presenter)
+            {
+                if (highContrast)
+                {
+                    if (isSolidApplied)
+                    {
+                        var ui = new UISettings();
+                        presenter.Background = new SolidColorBrush(ui.GetColorValue(UIColorType.Background));
+                        presenter.BorderBrush = new SolidColorBrush(ui.GetColorValue(UIColorType.Foreground));
+                        presenter.BorderThickness = new Thickness(2);
+                    }
+                }
+                else
+                {
+                    presenter.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
+                    if (isSolidApplied)
+                    {
+                        presenter.Background = new SolidColorBrush(light ? SolidLightBackground : SolidDarkBackground);
+                        presenter.BorderBrush = new SolidColorBrush(light ? SolidLightBorder : SolidDarkBorder);
+                        presenter.BorderThickness = new Thickness(1);
+                    }
+                }
+                return;
+            }
+            current = VisualTreeHelper.GetParent(current);
+        }
+    }
+
     private static Style GetSolidFlyoutStyle(bool light)
     {
         if (light)
             return s_solidLightFlyoutStyle ??= BuildSolidStyle(
-                typeof(FlyoutPresenter), "DefaultFlyoutPresenterStyle", SolidLightBackground, SolidLightBorder);
+                typeof(FlyoutPresenter), "DefaultFlyoutPresenterStyle", SolidLightBackground, SolidLightBorder, light: true);
         return s_solidDarkFlyoutStyle ??= BuildSolidStyle(
-            typeof(FlyoutPresenter), "DefaultFlyoutPresenterStyle", SolidDarkBackground, SolidDarkBorder);
+            typeof(FlyoutPresenter), "DefaultFlyoutPresenterStyle", SolidDarkBackground, SolidDarkBorder, light: false);
     }
 
     private static Style GetSolidMenuStyle(bool light)
     {
         if (light)
             return s_solidLightMenuStyle ??= BuildSolidStyle(
-                typeof(MenuFlyoutPresenter), "DefaultMenuFlyoutPresenterStyle", SolidLightBackground, SolidLightBorder);
+                typeof(MenuFlyoutPresenter), "DefaultMenuFlyoutPresenterStyle", SolidLightBackground, SolidLightBorder, light: true);
         return s_solidDarkMenuStyle ??= BuildSolidStyle(
-            typeof(MenuFlyoutPresenter), "DefaultMenuFlyoutPresenterStyle", SolidDarkBackground, SolidDarkBorder);
+            typeof(MenuFlyoutPresenter), "DefaultMenuFlyoutPresenterStyle", SolidDarkBackground, SolidDarkBorder, light: false);
     }
 
     private static Style GetHighContrastFlyoutStyle() =>
@@ -178,11 +226,12 @@ internal static class UiFlyouts
     private static Style GetHighContrastMenuStyle() =>
         s_highContrastMenuStyle ??= BuildHighContrastStyle(typeof(MenuFlyoutPresenter), "DefaultMenuFlyoutPresenterStyle");
 
-    private static Style BuildSolidStyle(Type targetType, string baseStyleKey, Color background, Color border)
+    private static Style BuildSolidStyle(Type targetType, string baseStyleKey, Color background, Color border, bool light)
     {
         var style = new Style(targetType);
         if (Application.Current.Resources.TryGetValue(baseStyleKey, out var baseStyle) && baseStyle is Style s)
             style.BasedOn = s;
+        style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, light ? ElementTheme.Light : ElementTheme.Dark));
         style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(background)));
         style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(border)));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));

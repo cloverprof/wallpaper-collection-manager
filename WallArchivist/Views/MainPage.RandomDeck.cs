@@ -199,12 +199,11 @@ public sealed partial class MainPage
         ShowToastNotification(UiText.Get("未在当前视图找到"), target.DisplayName);
     }
 
-    private static IReadOnlyList<(string Id, string Name, HashSet<string> MemberKeys)> LoadWallpaperSetMembersForDeck()
+    private IReadOnlyList<(string Id, string Name, HashSet<string> MemberKeys)> LoadWallpaperSetMembersForDeck()
     {
         try
         {
-            var store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
-            store.Load();
+            var store = ViewModel.GetWallpaperSetsStore();
             var manualFolders = store.ManualFolders.ToArray();
             if (manualFolders.Length == 0) return [];
 

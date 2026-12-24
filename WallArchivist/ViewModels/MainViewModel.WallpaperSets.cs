@@ -7,6 +7,7 @@ namespace WallArchivist.ViewModels;
 
 public partial class MainViewModel
 {
+    private readonly object _wallpaperSetStoreGate = new();
     private WallpaperSetStore? _wallpaperSetStore;
 
     internal IReadOnlyList<WallpaperInfo> WallpaperSetLibrary => _wallpapers;
@@ -16,23 +17,32 @@ public partial class MainViewModel
     internal static WallpaperSetItem ToWallpaperSetItem(WallpaperInfo wallpaper) =>
         new(ClassificationFolderCover.IdentityOf(wallpaper)!, WallpaperSetTitle(wallpaper));
 
+    internal void ResetWallpaperSetsStore()
+    {
+        lock (_wallpaperSetStoreGate)
+            _wallpaperSetStore = null;
+    }
+
     internal WallpaperSetStore GetWallpaperSetsStore(bool reload = false)
     {
-        if (_wallpaperSetStore is null || reload)
+        lock (_wallpaperSetStoreGate)
         {
-            var store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
-            store.Load();
-            try
+            if (_wallpaperSetStore is null || reload)
             {
-                store.MigrateSavedViews(_directorySettings.SavedViews);
+                var store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
+                store.Load();
+                try
+                {
+                    store.MigrateSavedViews(_directorySettings.SavedViews);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Legacy savedViews migration skipped: {ex.Message}");
+                }
+                _wallpaperSetStore = store;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
-            {
-                System.Diagnostics.Debug.WriteLine($"Legacy savedViews migration skipped: {ex.Message}");
-            }
-            _wallpaperSetStore = store;
+            return _wallpaperSetStore;
         }
-        return _wallpaperSetStore;
     }
 
     internal WallpaperSetFolder[] OrderedUnifiedWallpaperSets(bool reload = false)
@@ -152,8 +162,7 @@ public partial class MainViewModel
 
         try
         {
-            var sets = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
-            sets.Load();
+            var sets = GetWallpaperSetsStore();
             foreach (var folder in sets.ManualFolders)
             {
                 string label = UiText.Format($"壁纸集「{folder.Name}」");

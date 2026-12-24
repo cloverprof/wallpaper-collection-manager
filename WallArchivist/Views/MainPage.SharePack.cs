@@ -111,7 +111,11 @@ public sealed partial class MainPage
                 pack,
                 root,
                 onLibraryUpdated: () => DispatcherQueue.TryEnqueue(() => UpdateUI()),
-                onWallpaperSetsUpdated: () => DispatcherQueue.TryEnqueue(() => _wallpaperSetsView?.ReloadFromDisk()));
+                onWallpaperSetsUpdated: () => DispatcherQueue.TryEnqueue(() =>
+                {
+                    _wallpaperSetsView?.ReloadFromDisk();
+                    RefreshPinnedSavedViews(force: true);
+                }));
 
             await dialog.ShowAsync();
             if (dialog.HasUnrefreshedDownloads && !ViewModel.IsLoading)
@@ -120,6 +124,7 @@ public sealed partial class MainPage
                 catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Post-share refresh skipped: {ex.Message}"); }
                 UpdateUI();
                 _wallpaperSetsView?.ReloadFromDisk();
+                RefreshPinnedSavedViews(force: true);
             }
             else if (dialog.LibraryRefreshed)
             {
@@ -140,8 +145,7 @@ public sealed partial class MainPage
     {
         try
         {
-            var store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
-            store.Load();
+            var store = ViewModel.GetWallpaperSetsStore();
             var subtree = store.ExportSubtree(folder.Id);
             var byIdentity = ViewModel.WallpaperSetLibrary
                 .Select(w => (Key: ClassificationFolderCover.IdentityOf(w), Wallpaper: w))

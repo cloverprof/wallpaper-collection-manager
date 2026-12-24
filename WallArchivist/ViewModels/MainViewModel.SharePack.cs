@@ -54,8 +54,7 @@ public partial class MainViewModel
 
         try
         {
-            var store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
-            store.Load();
+            var store = GetWallpaperSetsStore();
             var byIdentity = _wallpapers
                 .Select(w => (Key: ClassificationFolderCover.IdentityOf(w), Wallpaper: w))
                 .Where(p => !string.IsNullOrEmpty(p.Key))
@@ -175,8 +174,7 @@ public partial class MainViewModel
 
     internal WallpaperSetFolder ImportSharePackWallpaperSet(WallpaperSetImport tree)
     {
-        var store = new WallpaperSetStore(LocalDataPaths.ProfileDirectory);
-        store.Load();
-        return store.ImportRootSet(tree);
+        lock (_wallpaperSetStoreGate)
+            return GetWallpaperSetsStore().ImportRootSet(tree);
     }
 }

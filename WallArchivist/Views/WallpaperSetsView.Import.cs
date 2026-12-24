@@ -139,6 +139,7 @@ public sealed partial class WallpaperSetsView
             var tree = await _model.BuildWallpaperSetImportAsync(source.Folder.Name, SourceKeys(), _importRules.ToArray(), source.Wallpapers);
             var imported = _store.ImportFolder(destination, tree);
             _folderId = imported.Id;
+            _onSetsChanged?.Invoke();
             ShowPage(Page.Directory, UiText.Format($"已将 {source.Wallpapers.Length:N0} 张壁纸导入「{imported.Name}」。"));
         }
         catch (Exception error) when (IsSetError(error))
