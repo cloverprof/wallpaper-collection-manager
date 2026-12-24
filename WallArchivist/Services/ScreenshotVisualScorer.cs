@@ -59,6 +59,7 @@ internal sealed record RankedCandidateResult(
     string EvidenceSummary)
 {
     public bool IsCreatorMatched { get; init; }
+    public bool? IsHighConfidenceEligible { get; init; }
 }
 
 internal sealed record CandidateRankingOutcome(
@@ -402,11 +403,13 @@ internal static class ScreenshotVisualScorer
 
             VisualSimilarityMetrics? vis = null;
             float? visualScore = null;
+            bool? isHighConfEligible = null;
             bool passedSimilar = false;
             if (precomputedEvidence is not null && precomputedEvidence.TryGetValue(item.Id, out var ev)
                 && ev.Kind != CoverMatchKind.None)
             {
                 visualScore = ev.VisualScore;
+                isHighConfEligible = ev.IsHighConfidenceEligible;
                 usedEvidence![item.Id] = ev;
             }
             else if (sourceCover is not null && candidateCovers is not null
@@ -459,7 +462,8 @@ internal static class ScreenshotVisualScorer
                 ScreenshotMatchConfidence.Review,
                 "")
             {
-                IsCreatorMatched = isCreatorMatched
+                IsCreatorMatched = isCreatorMatched,
+                IsHighConfidenceEligible = isHighConfEligible
             });
         }
 

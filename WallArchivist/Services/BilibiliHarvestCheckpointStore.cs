@@ -106,7 +106,7 @@ internal sealed class BilibiliHarvestCheckpointStore
     public const int MinSupportedVersion = 1;
     public const int CurrentVersion = 3;
     public const int CurrentDiscoveryVersion = 2;
-    public const int CurrentVisualScorerVersion = 1;
+    public const int CurrentVisualScorerVersion = BilibiliCoverMatcher.MatcherVersion;
     public const long MaxFileBytes = 12L * 1024 * 1024;
 
     private static readonly Regex ResolutionTagKeepPattern = new(
@@ -341,6 +341,11 @@ internal sealed class BilibiliHarvestCheckpointStore
             LastSuccessfulScanUtc = v2.LastSuccessfulScanUtc ?? (v2.IsComplete ? v2.UpdatedUtc : null)
         };
     }
+
+    internal static bool NeedsCoverRescore(BilibiliHarvestCheckpoint? cp) =>
+        cp is not null
+        && cp.AnalyzedItems.Length > 0
+        && (cp.VisualScorerVersion ?? 1) < CurrentVisualScorerVersion;
 
     /// <summary>
     /// Detects legacy 3-candidate snapshots without falsely flagging a fresh V3 scan that

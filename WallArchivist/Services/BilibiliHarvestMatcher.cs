@@ -938,6 +938,7 @@ internal static class BilibiliHarvestMatcher
         if (rankedCandidates.Count == 0) return false;
         var top1 = rankedCandidates[0];
         if (top1.HasTitleConflict) return false;
+        if (top1.IsHighConfidenceEligible == false) return false;
 
         var top2 = rankedCandidates.Count > 1 ? rankedCandidates[1] : null;
         float bestVisual = top1.VisualScore ?? 0f;
@@ -1008,8 +1009,10 @@ internal static class BilibiliHarvestMatcher
         // OR when a distinctive title (>= 6 chars) matches strongly (titleScore >= 0.85 && visual >= 0.55)
         // OR when creator attribution matched!
         int distinctTitleLen = CountDistinctTitleLength(cleanedQuery ?? top1?.Item.Title);
+        bool coverAllowsVisualBypass = top1 is not null && top1.IsHighConfidenceEligible != false;
         bool cloudBypassed = top1 is not null
             && !top1.HasTitleConflict
+            && coverAllowsVisualBypass
             && (bestVisual >= FakeCloudVisualBypassThreshold
                 || (top1.IsCreatorMatched && top1.TitleScore >= 0.42f)
                 || (distinctTitleLen >= 6 && top1.TitleScore >= 0.85f && bestVisual >= NeedsReviewVisualThreshold));

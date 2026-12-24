@@ -207,6 +207,7 @@ internal static class BilibiliCoverFeatures
     internal const int MaxFeatureDim = 96;
     internal const int MaxBytesPerProfile = 20 * 1024;
     internal const int DecodeMaxDimension = 384;
+    internal const int MaxEncodedImageBytes = 64 * 1024 * 1024;
     internal const float LowTextureLumaStdThreshold = 6.0f;
     internal const float LowTextureGradRmsThreshold = 3.0f;
 
@@ -320,7 +321,7 @@ internal static class BilibiliCoverFeatures
     }
 
     internal static CoverFeatureProfile? ExtractFromImageBytes(byte[] encodedBytes) =>
-        encodedBytes is { Length: > 0 }
+        encodedBytes is { Length: > 0 and <= MaxEncodedImageBytes }
         && TryDecodeImageBytesWic(encodedBytes, DecodeMaxDimension, out byte[]? bgra, out int w, out int h)
         && bgra is not null
             ? Extract(bgra, w, h)
@@ -462,7 +463,7 @@ internal static class BilibiliCoverFeatures
     internal static bool TryDecodeImageBytesWic(byte[] encodedBytes, int maxDimension, out byte[]? bgraPixels, out int width, out int height)
     {
         bgraPixels = null; width = 0; height = 0;
-        if (encodedBytes is not { Length: > 0 }) return false;
+        if (encodedBytes is not { Length: > 0 and <= MaxEncodedImageBytes }) return false;
         object? factoryObj = null; IWICStream? wicStream = null; IWICBitmapDecoder? decoder = null; GCHandle pin = default;
         try
         {

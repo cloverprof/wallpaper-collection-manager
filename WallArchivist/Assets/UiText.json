@@ -4242,6 +4242,16 @@
     "{0}/{1} 条有达标候选": "{0}/{1} have eligible candidates",
     "查看全部 {0} 项": "View all {0}",
     "封面相似度 {0}%（待人工确认，共 {1} 个候选）": "Cover similarity {0}% (needs review, {1} candidates)",
-    "封面相似度 {0}%（待人工确认）": "Cover similarity {0}% (needs review)"
+    "封面相似度 {0}%（待人工确认）": "Cover similarity {0}% (needs review)",
+    "重新计算封面": "Recalculate covers",
+    "重新计算封面（旧版算法可重算）": "Recalculate covers (legacy scorer)",
+    "旧版封面算法可重算": "Legacy cover scorer can be recalculated",
+    "使用新版封面匹配算法重算相似度（复用缓存封面，不重拉 B 站）": "Recalculate cover similarity with the V2 matcher (reuses cached covers without re-fetching Bilibili)",
+    "正在重算封面 ({0}/{1})：{2}": "Recalculating covers ({0}/{1}): {2}",
+    "已重算 {0} 条封面，更新排序 {1} 条": "Recalculated {0} covers, re-ranked {1}",
+    "未找到可用于重算的封面": "No covers available to recalculate",
+    "封面重算完成": "Cover recalculation finished",
+    "已取消封面重算": "Cover recalculation canceled",
+    "封面重算失败": "Cover recalculation failed"
   }
 }
