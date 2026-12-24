@@ -242,7 +242,7 @@ dotnet publish WallArchivist/WallArchivist.csproj -c Release -r win-x64 --self-c
 
 ## AI Harness 协作与自助魔改
 
-如果你平时在用 Claude Code、Codex、Antigravity、Cursor 或 DeepSeek 等本地 AI Harness，可以直接把仓库里的两份专用文档交给它：
+如果你平时在用 Claude Code、Codex、Antigravity、Cursor 或 DeepSeek 等本地 AI Harness，可以直接把仓库里的两类专用文档（安装包/便携包中也已随 `WallArchivist.exe` 同级附带同名 `.md`）交给它：
 
 - **看图分类与补全 2025–2026 新角色/新作品**：配合导出的 20 格预览拼图，将 [docs/AI-Classification.md](docs/AI-Classification.md) 和 [docs/AI-Classification-Tutorial.md](docs/AI-Classification-Tutorial.md) 交给多模态 AI 生成 `version: 1` 增量补丁（若接入 DeepSeek API，请选用支持原生识图的 `deepseek-flash` / DeepSeek-V4.1-Flash，不要用纯文本 `deepseek-chat` 或 `deepseek-reasoner`）。
 - **读懂架构、自己修 bug、加自定义功能**：直接把 [docs/AI-Developer-Guide.md](docs/AI-Developer-Guide.md) 交给本地 AI Harness，内含核心模块地图、本机数据目录安全规范、静态守卫红线与验证命令。

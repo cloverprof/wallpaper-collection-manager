@@ -123,7 +123,7 @@ WallArchivist 提供 **13 种可任意叠加的分类维度**（分类栏为双�
 | B 站导入无法自动登录或扫描中断 | B 站凭据采用当前 Windows 用户 DPAPI 加密，跨机迁移后需重新扫码登录；中途关闭窗口后重开可直接从断点继续扫描，不会重复消耗已匹配条目。 |
 | 液态玻璃实时折射导致录屏/截图黑屏 | 关闭 **外观与性能 → 实时桌面折射** 即可恢复常规捕获，仍可正常使用亚克力、云母或内置液态玻璃。 |
 | 工坊搜索提示 `WA-WS-*` 或封面加载报 `WA-CDN-001` | 通常是本地网络无法直连 Steam 创意工坊或图片 CDN（并非程序卡死）。可点提示里的 **Steamcommunity 302** 参考链接排查（与代理软件同开时请注意 hosts 冲突）；若是 `WA-STM-*` 或 `WA-WE-*`，请按卡片操作按钮启动 Steam / Wallpaper Engine 或检查磁盘空间。 |
-| AI Harness 辅助补标签与改功能 | 把 [AI-Classification.md](AI-Classification.md) / [AI-Classification-Tutorial.md](AI-Classification-Tutorial.md) 交给多模态 AI 看拼图补新角色（接 DeepSeek API 请选 `deepseek-flash` / DeepSeek-V4.1-Flash）；想让 AI 理解架构帮忙修 bug 或加功能，直接把 [AI-Developer-Guide.md](AI-Developer-Guide.md) 交给它。 |
+| AI Harness 辅助补标签与改功能 | 把 [AI-Classification.md](AI-Classification.md) / [AI-Classification-Tutorial.md](AI-Classification-Tutorial.md) 交给多模态 AI 看拼图补新角色（接 DeepSeek API 请选 `deepseek-flash` / DeepSeek-V4.1-Flash）；想让 AI 理解架构帮忙修 bug 或加功能，直接把随包同级附带的 [AI-Developer-Guide.md](AI-Developer-Guide.md) 交给它。 |
 | 升级安装版或便携版会丢数据吗 | 标准安装版默认安装于 `%LOCALAPPDATA%\Programs\WallArchivist`，用户数据独立存于 `%LOCALAPPDATA%\WallArchivist`，升级与卸载均不会删除个人数据；便携版请保留资料库及程序旁路径文件。 |
 
 [项目主页](https://github.com/cloverprof/wallpaper-collection-manager) · [更新日志](../CHANGELOG.md) · [报告问题](https://github.com/cloverprof/wallpaper-collection-manager/issues)

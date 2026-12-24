@@ -242,7 +242,7 @@ dotnet publish WallArchivist/WallArchivist.csproj -c Release -r win-x64 --self-c
 
 ## AI Harness Collaboration & Self-Customization
 
-If you use a local AI Harness (Claude Code, Codex, Antigravity, Cursor, DeepSeek, etc.), two dedicated docs let your assistant help directly:
+If you use a local AI Harness (Claude Code, Codex, Antigravity, Cursor, DeepSeek, etc.), pass the dedicated docs (also bundled right next to `WallArchivist.exe` in installer and portable packages) straight to your assistant:
 
 - **Vision-based tagging for 2025–2026 works and characters**: Export 20-grid preview sheets and pass [AI-Classification.md](AI-Classification.md) (and the Chinese walkthrough [AI-Classification-Tutorial.md](AI-Classification-Tutorial.md)) to produce safe `version: 1` incremental patches. If connecting to the DeepSeek API for image recognition, pick `deepseek-flash` (**DeepSeek-V4.1-Flash**, OpenAI/Anthropic-compatible, ~384 tokens/image), not text-only `deepseek-chat` or `deepseek-reasoner`.
 - **Architecture guide, bug fixes, and custom features**: Hand [AI-Developer-Guide.md](AI-Developer-Guide.md) (ZH) to your local AI Harness for the module map, data safety rules, static guard red lines, and verification commands.
