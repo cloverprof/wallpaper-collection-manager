@@ -126,6 +126,7 @@ namespace WallArchivist.Views
             ReleaseRandomDeckHooks();
             ReleaseRailHints();
             ReleaseTextReadability();
+            ReleaseTagOrganizer();
 
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
             App.Current.WindowModeChanging -= RememberGalleryPosition;
@@ -220,6 +221,7 @@ namespace WallArchivist.Views
             InitializeBrowsingKeys();
             InitializeAgeRatingFilters();
             InitializeHeaderCollapse();
+            InitializeTagOrganizer();
             ConfigureCardViewFlyout();
             if (ClassificationDataButton.Flyout is { } dataFlyout)
                 UiFlyouts.Decorate(dataFlyout);
@@ -308,6 +310,16 @@ namespace WallArchivist.Views
             else if ((e.PropertyName is nameof(MainViewModel.Wallpapers) or nameof(MainViewModel.IsLoading)
                 or nameof(MainViewModel.PendingReviewCount)) && !_galleryRefreshQueued)
             {
+                if (_tagOrganizer.IsActive && e.PropertyName == nameof(MainViewModel.Wallpapers) && !ViewModel.IsLoading)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!CanTouchUi || !IsLoaded || !_tagOrganizer.IsActive) return;
+                        RefreshRealizedOrganizerCards();
+                        RefreshTagOrganizerBar();
+                    });
+                    return;
+                }
                 _galleryRefreshQueued = DispatcherQueue.TryEnqueue(() =>
                 {
                     if (!CanTouchUi || !IsLoaded)
@@ -410,7 +422,9 @@ namespace WallArchivist.Views
             _galleryHasFolders = hasFolders;
             if (galleryHasFoldersChanged)
                 RecalculateGalleryColumns(WallpaperList.ActualWidth, refreshOnDecodeChange: false);
-            var selected = _isBatchMode ? WallpaperList.SelectedItems.OfType<WallpaperGalleryEntry>().ToArray() : [];
+            var selected = (_isBatchMode || (_tagOrganizer.IsActive && _tagOrganizer.Mode == TagOrganizerMode.MultiSelect))
+                ? WallpaperList.SelectedItems.OfType<WallpaperGalleryEntry>().ToArray()
+                : [];
             WallpaperList.ItemsSource = entries;
             if (galleryHasFoldersChanged && ThemeService.Active.Current.CardInfoLayout == CardInfoLayout.Footer)
                 SyncRealizedFolderFooterState(hasFolders);
@@ -531,14 +545,14 @@ namespace WallArchivist.Views
         {
             if (e.Key == Windows.System.VirtualKey.Back)
             {
-                if (ClassificationPanel.Visibility == Visibility.Visible && _folderPath.Depth > 0 && !_isBatchMode)
+                if (ClassificationPanel.Visibility == Visibility.Visible && _folderPath.Depth > 0 && !_isBatchMode && !_tagOrganizer.IsActive)
                 {
                     GoToClassificationFolder(_folderPath.Depth - 1);
                     e.Handled = true;
                 }
                 return;
             }
-            if (e.Key == Windows.System.VirtualKey.Enter && !_isBatchMode && XamlRoot is { } root)
+            if (e.Key == Windows.System.VirtualKey.Enter && !_isBatchMode && !_tagOrganizer.IsActive && XamlRoot is { } root)
             {
                 try
                 {
@@ -569,6 +583,11 @@ namespace WallArchivist.Views
             if (_isBatchMode || _isDraggingGallery || e.ClickedItem is not WallpaperGalleryEntry entry) return;
             try
             {
+                if (_tagOrganizer.IsActive)
+                {
+                    await HandleTagOrganizerItemClickAsync(entry);
+                    return;
+                }
                 if (entry.Folder is { } folder)
                 {
                     UiSoundService.Shared.Play(UiSoundCue.Tap);
@@ -630,8 +649,8 @@ namespace WallArchivist.Views
                 var pt = e.GetCurrentPoint(_wallpaperList);
                 if (pt.Properties.IsLeftButtonPressed && _wallpaperList != null)
                 {
-                    // 在批量模式下，不执行拖拽逻辑，避免干扰选择
-                    if (!_isBatchMode)
+                    // 在批量模式或标签整理模式下，不执行拖拽逻辑，避免干扰选择或画笔点击
+                    if (!_isBatchMode && !_tagOrganizer.IsActive)
                     {
                         _isGridPointerPressed = true;
                         _isDraggingGallery = false;
@@ -655,8 +674,8 @@ namespace WallArchivist.Views
 
         private void GridView_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
         {
-            // 在批量模式下，不执行拖拽逻辑，避免干扰选择
-            if (_isBatchMode) return;
+            // 在批量模式或标签整理模式下，不执行拖拽逻辑，避免干扰选择或画笔点击
+            if (_isBatchMode || _tagOrganizer.IsActive) return;
 
             if (!_isGridPointerPressed || _wallpaperScrollViewer == null)
                 return;
@@ -688,8 +707,8 @@ namespace WallArchivist.Views
 
         private void GridView_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
         {
-            // 在批量模式下，不执行惯性相关的逻辑，避免干扰选择
-            if (_isBatchMode)
+            // 在批量模式或标签整理模式下，不执行惯性相关的逻辑，避免干扰选择或画笔点击
+            if (_isBatchMode || _tagOrganizer.IsActive)
             {
                 _isGridPointerPressed = false;
                 _isDraggingGallery = false;
@@ -1097,6 +1116,7 @@ namespace WallArchivist.Views
             CloseNavigation();
             if (open && _showingPendingReviews) SetPendingReviewsVisible(false);
             if (open && _isBatchMode) SetBatchMode(false);
+            if (open && _tagOrganizer.IsActive) ExitTagOrganizer(refreshIfPending: true);
             StopInertia();
             LibrarySurface.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
             WallpaperSetsHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
@@ -1400,6 +1420,8 @@ namespace WallArchivist.Views
         private void SetBatchMode(bool enabled)
         {
             if (_isBatchMode == enabled) return;
+            if (enabled && _tagOrganizer.IsActive)
+                ExitTagOrganizer(refreshIfPending: true);
             try
             {
                 bool wasShowingFolders = IsShowingClassificationFolders;

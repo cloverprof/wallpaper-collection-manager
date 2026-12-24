@@ -377,6 +377,39 @@ public sealed class ClassificationIndex
         }
     }
 
+    internal void UpdateVisualStyleTags(string key, Services.VisualStyleEntry? visual)
+    {
+        if (!_entries.TryGetValue(key, out var entry)) return;
+        var replacements = new List<ClassificationTag>(6);
+        if (visual is not null)
+        {
+            AddVisualStyleTags(visual, (kind, id, name, evidence, aliases, nameInWork) =>
+            {
+                var facetKey = new FacetKey(kind, id);
+                var tag = new ClassificationTag(facetKey, name, evidence, aliases, nameInWork);
+                replacements.Add(tag);
+                _namedTags[facetKey] = tag;
+            });
+        }
+
+        entry.AutomaticTags = ReplaceVisualTags(entry.AutomaticTags, replacements);
+        entry.Tags = ReplaceVisualTags(entry.Tags, replacements);
+
+        static ClassificationTag[] ReplaceVisualTags(ClassificationTag[] tags, List<ClassificationTag> visualTags)
+        {
+            int nonVisualCount = 0;
+            for (int i = 0; i < tags.Length; i++)
+                if (!Services.VisualStyleTaxonomy.IsVisualFacet(tags[i].Key.Kind)) nonVisualCount++;
+            var merged = new ClassificationTag[nonVisualCount + visualTags.Count];
+            int idx = 0;
+            for (int i = 0; i < tags.Length; i++)
+                if (!Services.VisualStyleTaxonomy.IsVisualFacet(tags[i].Key.Kind)) merged[idx++] = tags[i];
+            for (int i = 0; i < visualTags.Count; i++)
+                merged[idx++] = visualTags[i];
+            return merged;
+        }
+    }
+
     internal IEnumerable<ClassificationTag> EditableTags() => _entries.Values.SelectMany(entry => entry.Tags)
         .Concat(_namedTags.Values).Concat(_entries.Values.SelectMany(entry => entry.AutomaticTags))
         .Where(tag => WallpaperTagOverrides.CanEdit(tag.Key)).DistinctBy(tag => tag.Key);

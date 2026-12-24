@@ -1,0 +1,358 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+
+namespace WallArchivist.ClassificationChecks;
+
+internal static class TagOrganizerChecks
+{
+    public static void Run(Action<bool, string> check)
+    {
+        CheckDimensionsAndCycling(check);
+        CheckTriStateSemantics(check);
+        CheckPendingRemovalAndDimensionSwitch(check);
+        CheckBrushModeAndMatureDowngradeSession(check);
+        CheckEscapeAndShortcutResolution(check);
+        CheckNarrowWindowBreakpoints(check);
+        CheckFormattingAndOklchAccent(check);
+        CheckStandardVocabularyAlignment(check);
+        CheckVisualStyleLockAndUndoRoundTrip(check);
+        CheckManualSetIsolationAndTriStateHelper(check);
+        CheckUiTextBilingualCoverage(check);
+    }
+
+    private static void CheckDimensionsAndCycling(Action<bool, string> check)
+    {
+        check(TagOrganizerTaxonomy.AllDimensions.Length == 6,
+            "Tag organizer exposes exactly 6 dimensions");
+        check(!TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.Rating),
+            "Rating dimension is single-value replace");
+        check(TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.Style)
+            && TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.WorkCharacter)
+            && TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.Scenery)
+            && TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.CustomTag)
+            && TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.WallpaperSet),
+            "Style, WorkCharacter, Scenery, CustomTag, and WallpaperSet are multi-value dimensions");
+        check(TagOrganizerTaxonomy.Cycle(TagOrganizerDimension.Rating, -1) == TagOrganizerDimension.WallpaperSet
+            && TagOrganizerTaxonomy.Cycle(TagOrganizerDimension.WallpaperSet, 1) == TagOrganizerDimension.Rating
+            && TagOrganizerTaxonomy.Cycle(TagOrganizerDimension.Style, 1) == TagOrganizerDimension.WorkCharacter,
+            "Dimension cycling wraps cleanly in both directions");
+        check(TagOrganizerTaxonomy.RatingValues().Length == 4
+            && TagOrganizerTaxonomy.RatingValues()[0].Rating == ArchiveRating.Safe
+            && TagOrganizerTaxonomy.RatingValues()[1].Rating == ArchiveRating.Mild
+            && TagOrganizerTaxonomy.RatingValues()[2].Rating == ArchiveRating.Nsfw
+            && TagOrganizerTaxonomy.RatingValues()[3].Rating == ArchiveRating.Adult,
+            "Rating quick buttons cover all 4 ArchiveRating tiers in order");
+    }
+
+    private static void CheckTriStateSemantics(Action<bool, string> check)
+    {
+        check(TagOrganizerState.ComputeTriState(0, 5) == TagOrganizerChipTriState.None
+            && TagOrganizerState.ComputeTriState(0, 0) == TagOrganizerChipTriState.None
+            && TagOrganizerState.ComputeTriState(2, 5) == TagOrganizerChipTriState.Some
+            && TagOrganizerState.ComputeTriState(5, 5) == TagOrganizerChipTriState.All,
+            "Gmail-style tri-state computes None, Some, and All accurately");
+        check(TagOrganizerState.ShouldAddOnClick(TagOrganizerChipTriState.None)
+            && TagOrganizerState.ShouldAddOnClick(TagOrganizerChipTriState.Some)
+            && !TagOrganizerState.ShouldAddOnClick(TagOrganizerChipTriState.All),
+            "Tri-state click removes only when all selected items have the value, otherwise adds");
+        check(TagOrganizerState.TriStatePrefix(TagOrganizerChipTriState.All) == "✓ "
+            && TagOrganizerState.TriStatePrefix(TagOrganizerChipTriState.Some) == "– "
+            && TagOrganizerState.TriStatePrefix(TagOrganizerChipTriState.None) == "",
+            "Tri-state visual prefix matches spec");
+    }
+
+    private static void CheckPendingRemovalAndDimensionSwitch(Action<bool, string> check)
+    {
+        var state = new TagOrganizerState();
+        state.Enter(TagOrganizerDimension.Rating, TagOrganizerMode.MultiSelect);
+        state.RecordModified("workshop:1", stillMatchesFilter: false, newValueLabel: "全年龄");
+        state.RecordModified("workshop:2", stillMatchesFilter: true, newValueLabel: "R-18");
+
+        check(state.PendingRemovalCount == 1
+            && state.IsPendingRemoval("workshop:1", out var lbl) && lbl == "全年龄"
+            && !state.IsPendingRemoval("workshop:2", out _)
+            && state.IsModified("workshop:1") && state.IsModified("workshop:2"),
+            "Out-of-filter edits stay in pending removal while matching edits stay only modified");
+
+        state.SetDimension(TagOrganizerDimension.Style);
+        state.CycleDimension(1);
+        check(state.PendingRemovalCount == 1
+            && state.IsPendingRemoval("workshop:1", out var stillLbl) && stillLbl == "全年龄",
+            "Switching dimension preserves pending-removal placeholders (no grid jump)");
+
+        state.RecordModified("workshop:1", stillMatchesFilter: true, newValueLabel: "R-18");
+        check(state.PendingRemovalCount == 0 && !state.IsPendingRemoval("workshop:1", out _),
+            "Re-editing an item back into the current filter clears its pending-removal marker");
+
+        state.RecordModified("workshop:3", stillMatchesFilter: false, newValueLabel: "全年龄");
+        state.ClearPendingRemovals();
+        check(state.PendingRemovalCount == 0 && state.IsModified("workshop:3"),
+            "Explicit refresh clears pending removals while preserving modified highlight");
+    }
+
+    private static void CheckBrushModeAndMatureDowngradeSession(Action<bool, string> check)
+    {
+        var state = new TagOrganizerState();
+        state.Enter(TagOrganizerDimension.Rating, TagOrganizerMode.Brush);
+        check(!state.BrushMatureDowngradeConfirmed, "Brush Mature downgrade prompt starts unconfirmed");
+
+        state.BrushMatureDowngradeConfirmed = true;
+        state.SetDimension(TagOrganizerDimension.Style);
+        state.SetDimension(TagOrganizerDimension.Rating);
+        check(state.BrushMatureDowngradeConfirmed,
+            "Brush Mature downgrade confirmation persists across dimension switches in one session");
+
+        state.Exit();
+        check(!state.BrushMatureDowngradeConfirmed && !state.IsActive,
+            "Exiting organizer resets session Mature downgrade confirmation");
+
+        state.Enter(TagOrganizerDimension.Rating, TagOrganizerMode.Brush);
+        check(!state.BrushMatureDowngradeConfirmed,
+            "Re-entering organizer asks again on the first Mature downgrade in brush mode");
+    }
+
+    private static void CheckEscapeAndShortcutResolution(Action<bool, string> check)
+    {
+        var state = new TagOrganizerState();
+        state.Enter(TagOrganizerDimension.Style, TagOrganizerMode.Brush);
+        var values = Enumerable.Range(1, 10)
+            .Select(i => new TagOrganizerValue(TagOrganizerDimension.Style, $"s{i}", $"画风{i}", StyleId: $"s{i}"))
+            .ToArray();
+
+        check(TagOrganizerState.ResolveShortcutValue(1, values)?.Id == "s1"
+            && TagOrganizerState.ResolveShortcutValue(9, values)?.Id == "s9"
+            && TagOrganizerState.ResolveShortcutValue(0, values) is null
+            && TagOrganizerState.ResolveShortcutValue(10, values) is null,
+            "Numeric shortcuts 1-9 map strictly left-to-right across uncollapsed values");
+
+        state.ActiveBrushTarget = values[2];
+        state.SetDimension(TagOrganizerDimension.CustomTag);
+        check(state.ActiveBrushTarget is null, "Brush target is tracked per dimension");
+        state.SetDimension(TagOrganizerDimension.Style);
+        check(state.ActiveBrushTarget?.Id == "s3", "Returning to dimension restores its brush target");
+
+        var firstEsc = state.HandleEscape();
+        check(firstEsc == TagOrganizerEscapeAction.ExitBrushToMultiSelect
+            && state.IsActive && state.Mode == TagOrganizerMode.MultiSelect,
+            "First Escape in brush mode returns to multi-select");
+
+        var secondEsc = state.HandleEscape();
+        check(secondEsc == TagOrganizerEscapeAction.ExitOrganizer && !state.IsActive,
+            "Second Escape in multi-select exits organizer mode");
+
+        var wcState = new TagOrganizerState();
+        wcState.Enter(TagOrganizerDimension.WorkCharacter);
+        for (int i = 1; i <= 8; i++)
+            wcState.AddRecent(TagOrganizerDimension.WorkCharacter, new(TagOrganizerDimension.WorkCharacter, $"c{i}", $"角色{i}"));
+        check(wcState.GetRecentValues(TagOrganizerDimension.WorkCharacter).Count == 6
+            && wcState.GetRecentValues(TagOrganizerDimension.WorkCharacter)[0].Id == "c8",
+            "Work/Character recent list caps at 6 and keeps most recent first");
+    }
+
+    private static void CheckNarrowWindowBreakpoints(Action<bool, string> check)
+    {
+        check(TagOrganizerLayout.ShouldCollapseDimensions(719)
+            && !TagOrganizerLayout.ShouldCollapseDimensions(720)
+            && !TagOrganizerLayout.ShouldCollapseDimensions(0),
+            "Dimensions collapse into dropdown strictly below 720 DIP");
+        check(TagOrganizerLayout.ShouldHideStatusText(559)
+            && !TagOrganizerLayout.ShouldHideStatusText(560)
+            && !TagOrganizerLayout.ShouldHideStatusText(0),
+            "Status text hides strictly below 560 DIP");
+
+        double[] widths = [80, 80, 80, 80, 80];
+        check(TagOrganizerLayout.ComputeVisibleChipCount(500, widths, moreButtonWidth: 60) == 5,
+            "All chips stay visible when width fits");
+        int narrowVisible = TagOrganizerLayout.ComputeVisibleChipCount(260, widths, moreButtonWidth: 60);
+        check(narrowVisible == 2,
+            $"Narrow width collapses chips from the right (got {narrowVisible})");
+    }
+
+    private static void CheckFormattingAndOklchAccent(Action<bool, string> check)
+    {
+        check(TagOrganizerState.FormatDimensionMeta(TagOrganizerDimension.Rating, ["全年龄"]) == "全年龄",
+            "Rating metadata shows 全年龄 explicitly");
+        check(TagOrganizerState.FormatDimensionMeta(TagOrganizerDimension.Style, []) == "—",
+            "Empty dimension metadata displays em dash");
+        check(TagOrganizerState.FormatDimensionMeta(TagOrganizerDimension.CustomTag, ["雨天", "校服", "樱花春", "双人"]) == "雨天 · 校服 +2",
+            "Multi-value metadata displays first 2 values plus +N");
+        check(TagOrganizerState.FormatBrushHoverMeta("轻度擦边") == "→ 轻度擦边",
+            "Brush hover preview formats with leading arrow");
+        check(TagOrganizerState.FormatPendingRemovalMeta("全年龄").Contains("全年龄")
+            && TagOrganizerState.FormatPendingRemovalMeta("全年龄").Contains("稍后移出"),
+            "Pending-removal metadata communicates new value and deferred removal");
+
+        var darkAccent = TagOrganizerState.ComputeReadableAccent(new RgbColor(0x3B, 0x82, 0xF6), isLightSurface: false);
+        var darkOklch = OklchColorMath.RgbToOklch(darkAccent);
+        check(darkOklch.L >= 0.855 && darkOklch.L <= 0.935,
+            $"Dark-surface organizer accent hits OKLCH L 0.86-0.93 range (got {darkOklch.L:0.000})");
+
+        var lightAccent = TagOrganizerState.ComputeReadableAccent(new RgbColor(0x3B, 0x82, 0xF6), isLightSurface: true);
+        var lightOklch = OklchColorMath.RgbToOklch(lightAccent);
+        check(lightOklch.L >= 0.37 && lightOklch.L <= 0.52,
+            $"Light-surface organizer accent hits readable dark-ink range (got {lightOklch.L:0.000})");
+    }
+
+    private static void CheckStandardVocabularyAlignment(Action<bool, string> check)
+    {
+        check(TagOrganizerTaxonomy.StandardCustomTagGroups.Length == 4,
+            "Standard custom tag dropdown contains exactly the 4 groups confirmed in #507");
+        check(!TagOrganizerTaxonomy.StandardCustomTagGroups
+                .SelectMany(g => g.Tags)
+                .Any(t => t.Contains("水印") || t.Contains("角标")),
+            "Standard custom tag dropdown excludes deprecated watermark/badge guesses");
+        check(TagOrganizerTaxonomy.StyleGroups
+                .SelectMany(g => g.StyleIds)
+                .Distinct(StringComparer.Ordinal)
+                .Count() == VisualStyleTaxonomy.StyleScales.Length,
+            "Style groups cover every VisualStyleTaxonomy.StyleScales entry without omission");
+    }
+
+    private static void CheckVisualStyleLockAndUndoRoundTrip(Action<bool, string> check)
+    {
+        var temp = Directory.CreateTempSubdirectory("wallarchivist-tag-org-");
+        try
+        {
+            var styleIndex = new VisualStyleIndex(temp.FullName);
+            const string key = "workshop:9001";
+            var scannedInitial = new VisualStyleEntry
+            {
+                ColorTones = ["blue"],
+                Brightness = "dark",
+                Complexity = "moderate",
+                StyleScales = ["photorealistic"],
+                AnalyzerVersion = VisualStyleIndex.CurrentAnalyzerVersion,
+                HasSemantic = true
+            };
+            styleIndex.UpsertBatch([new(key, scannedInitial)], save: true);
+            styleIndex.TryGet(key, out var beforeEdit);
+
+            // Simulate organizer style lock override
+            styleIndex.ApplyVisualOverrides([new(key, new ItemVisualPatch(StyleScales: ["anime-fresh"], Lock: true))], save: true);
+            check(styleIndex.TryGet(key, out var afterEdit)
+                && afterEdit.StyleScales.SequenceEqual(["anime-fresh"])
+                && afterEdit.IsLocked(VisualStyleFieldLock.StyleScales)
+                && afterEdit.ColorTones.SequenceEqual(["blue"]),
+                "Organizer style edit locks StyleScales while keeping pixel facets intact");
+
+            // Rescan must not overwrite locked StyleScales
+            var rescan = scannedInitial with { ColorTones = ["red"], StyleScales = ["dark-gothic"] };
+            styleIndex.UpsertBatch([new(key, rescan)], save: true);
+            check(styleIndex.TryGet(key, out var afterRescan)
+                && afterRescan.StyleScales.SequenceEqual(["anime-fresh"])
+                && afterRescan.ColorTones.SequenceEqual(["red"])
+                && afterRescan.IsLocked(VisualStyleFieldLock.StyleScales),
+                "Small-model rescan preserves locked StyleScales while refreshing unlocked pixel tones");
+
+            // ClassificationIndex live update reflects locked style immediately
+            var rules = new ClassificationRules(1, [], [], []);
+            var clsIndex = new ClassificationIndex(
+                [new ClassificationInput("p1", "9001", "Test", null, "scene", [], [], null, null)],
+                rules,
+                styleIndex.Snapshot());
+            check(clsIndex.GetTags("p1").Any(t => t.Key == new FacetKey(FacetKind.StyleScale, "anime-fresh")),
+                "ClassificationIndex indexes organizer StyleScale");
+
+            // Undo round-trip restores exact pre-edit VisualStyleEntry (unlocked photorealistic)
+            var undo = new LibraryUndoManager();
+            undo.Push("style undo", () =>
+            {
+                styleIndex.RestoreEntries([new(key, beforeEdit)], save: true);
+                styleIndex.TryGet(key, out var restored);
+                clsIndex.UpdateVisualStyleTags("p1", restored);
+            });
+            check(undo.TryUndo(out _), "Undo manager executes style rollback");
+            check(styleIndex.TryGet(key, out var restoredEntry)
+                && restoredEntry.StyleScales.SequenceEqual(["photorealistic"])
+                && !restoredEntry.IsLocked(VisualStyleFieldLock.StyleScales)
+                && clsIndex.GetTags("p1").Any(t => t.Key == new FacetKey(FacetKind.StyleScale, "photorealistic"))
+                && !clsIndex.GetTags("p1").Any(t => t.Key == new FacetKey(FacetKind.StyleScale, "anime-fresh")),
+                "Undo restores exact VisualStyleEntry, lock state, and live ClassificationIndex tags");
+
+            // Also verify undo when wallpaper had no prior visual index entry
+            const string unindexedKey = "workshop:9002";
+            styleIndex.ApplyVisualOverrides([new(unindexedKey, new ItemVisualPatch(StyleScales: ["urban-city"], Lock: true))], save: true);
+            check(styleIndex.TryGet(unindexedKey, out _), "Organizer creates visual entry for unscanned wallpaper");
+            styleIndex.RestoreEntries([new(unindexedKey, null)], save: true);
+            check(!styleIndex.TryGet(unindexedKey, out _), "Undo removes newly created visual entry when absent before edit");
+        }
+        finally
+        {
+            if (temp.Exists) temp.Delete(recursive: true);
+        }
+    }
+
+    private static void CheckManualSetIsolationAndTriStateHelper(Action<bool, string> check)
+    {
+        var temp = Directory.CreateTempSubdirectory("wallarchivist-tag-org-sets-");
+        try
+        {
+            var store = new WallpaperSetStore(temp.FullName);
+            Guid manualId = store.CreateFolder(null, "精选桌面");
+            store.CreateSmartSet("最近动态", new SmartSetQuery([], new(), [], "", false, false, WallpaperRatingFilter.All, false, false, false, false, null, null));
+            check(store.ManualFolders.Count() == 1 && store.ManualFolders.Single().Id == manualId,
+                "ManualFolders excludes smart sets so organizer never targets smart sets");
+
+            var undo = new LibraryUndoManager();
+            var item = new WallpaperSetItem("workshop:1", "Wall 1");
+            store.AddWallpapers(manualId, [item]);
+            undo.Push("add to set", () => store.RemoveWallpapers(manualId, [item.Key]));
+            check(store.Find(manualId)?.Wallpapers.Length == 1, "Manual set received item");
+            undo.TryUndo(out _);
+            check(store.Find(manualId)?.Wallpapers.Length == 0, "Undo removes item from manual wallpaper set");
+        }
+        finally
+        {
+            if (temp.Exists) temp.Delete(recursive: true);
+        }
+    }
+
+    private static void CheckUiTextBilingualCoverage(Action<bool, string> check)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
+            dir = dir.Parent;
+        check(dir is not null, "Locate UiText.json for TagOrganizer localization check");
+        if (dir is null) return;
+
+        string jsonPath = Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json");
+        using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
+        var resources = doc.RootElement.GetProperty("Resources");
+        var english = doc.RootElement.GetProperty("English");
+
+        check(resources.TryGetProperty("Text_TagOrganizer", out var resVal)
+            && english.TryGetProperty(resVal.GetString() ?? "", out var engVal)
+            && !string.IsNullOrWhiteSpace(engVal.GetString()),
+            "UiText.json contains paired Chinese/English Text_TagOrganizer resource");
+
+        foreach (var group in TagOrganizerTaxonomy.StandardCustomTagGroups)
+        {
+            check(english.TryGetProperty(group.GroupName, out var gVal) && !string.IsNullOrWhiteSpace(gVal.GetString()),
+                $"UiText.json translates standard tag group '{group.GroupName}'");
+        }
+        foreach (var (groupName, _) in TagOrganizerTaxonomy.StyleGroups)
+        {
+            check(english.TryGetProperty(groupName, out var sVal) && !string.IsNullOrWhiteSpace(sVal.GetString()),
+                $"UiText.json translates style group '{groupName}'");
+        }
+
+        // Verify organizer source files keep <1,000 lines and zero bare MenuFlyout / AsRandomAccessStream violations
+        foreach (string rel in new[]
+        {
+            "Services/TagOrganizerState.cs",
+            "ViewModels/MainViewModel.TagOrganizer.cs",
+            "Views/MainPage.TagOrganizer.cs",
+            "Views/MainPage.TagOrganizer.Actions.cs"
+        })
+        {
+            string full = Path.Combine(dir.FullName, "WallArchivist", rel.Replace('/', Path.DirectorySeparatorChar));
+            string src = File.ReadAllText(full);
+            int lineCount = src.Split('\n').Length;
+            check(lineCount < 1000, $"{rel} stays under 1,000 lines (actual {lineCount})");
+            check(!Regex.IsMatch(src, @"\bnew\s+MenuFlyout\s*[({]"), $"{rel} contains zero bare new MenuFlyout()");
+            check(!src.Contains(".AsRandomAccessStream(", StringComparison.Ordinal), $"{rel} contains zero .AsRandomAccessStream(");
+        }
+    }
+}

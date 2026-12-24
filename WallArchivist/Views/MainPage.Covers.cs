@@ -185,6 +185,7 @@ public sealed partial class MainPage
             if (tile.ContentTemplateRoot is WallpaperItem recycled)
             {
                 recycled.SetSelected(false);
+                recycled.SetOrganizerDisplay(null);
                 recycled.ClearDisplayedImages();
             }
             ToolTipService.SetToolTip(tile, null);
@@ -195,6 +196,7 @@ public sealed partial class MainPage
         {
             boundCard.SetGalleryHasFolders(_galleryHasFolders);
             boundCard.SetSelected(tile.IsSelected);
+            boundCard.SetOrganizerDisplay(BuildOrganizerCardDisplay(entry, isBrushHovered: false));
         }
 
         string tip = entry.Name;
@@ -219,14 +221,24 @@ public sealed partial class MainPage
             card.RefreshPreview();
     }
 
-    private static void EnterTile(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private void EnterTile(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is GridViewItem { ContentTemplateRoot: WallpaperItem card }) card.SetHovered(true);
+        if (sender is GridViewItem { Content: WallpaperGalleryEntry entry, ContentTemplateRoot: WallpaperItem card })
+        {
+            card.SetHovered(true);
+            if (_tagOrganizer.IsActive)
+                card.SetOrganizerDisplay(BuildOrganizerCardDisplay(entry, isBrushHovered: IsOrganizerBrushHoverEligible(entry)));
+        }
     }
 
-    private static void ExitTile(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private void ExitTile(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is GridViewItem { ContentTemplateRoot: WallpaperItem card }) card.SetHovered(false);
+        if (sender is GridViewItem { Content: WallpaperGalleryEntry entry, ContentTemplateRoot: WallpaperItem card })
+        {
+            card.SetHovered(false);
+            if (_tagOrganizer.IsActive)
+                card.SetOrganizerDisplay(BuildOrganizerCardDisplay(entry, isBrushHovered: false));
+        }
     }
 
     private static void FocusTile(object sender, RoutedEventArgs e)
@@ -247,7 +259,7 @@ public sealed partial class MainPage
 
     private bool CanRunCovers()
     {
-        if (!CanTouchUi || !IsLoaded || _previewsPaused || ViewModel.IsLoading || _isBatchMode ||
+        if (!CanTouchUi || !IsLoaded || _previewsPaused || ViewModel.IsLoading || _isBatchMode || _tagOrganizer.IsActive ||
             _showingPendingReviews || !IsShowingClassificationFolders ||
             WallpaperSetsToggle.IsChecked == true ||
             !ThemeService.Active.Current.CanRotate || !ThemeService.Active.Animations)

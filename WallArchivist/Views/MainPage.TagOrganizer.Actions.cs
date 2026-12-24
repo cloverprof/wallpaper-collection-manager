@@ -1,0 +1,685 @@
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+using WallArchivist.ViewModels;
+using Windows.System;
+using Windows.UI.Core;
+
+namespace WallArchivist.Views;
+
+public sealed partial class MainPage
+{
+    private void RebuildOrganizerValueRow()
+    {
+        if (_organizerLeadingInputHost is null || _organizerChipsHost is null || _organizerMoreButton is null) return;
+        _organizerLeadingInputHost.Children.Clear();
+        _organizerChipsHost.Children.Clear();
+        _organizerChipSlots.Clear();
+        _organizerQuickValues.Clear();
+        _organizerAllCandidates.Clear();
+
+        var dim = _tagOrganizer.Dimension;
+        var scope = CurrentOrganizerViewScope();
+
+        switch (dim)
+        {
+            case TagOrganizerDimension.Rating:
+            {
+                _organizerQuickValues.AddRange(TagOrganizerTaxonomy.RatingValues());
+                for (int i = 0; i < _organizerQuickValues.Count; i++)
+                    AddQuickChipButton(_organizerQuickValues[i], i + 1, isNeutralRating: true);
+                var restoreVal = TagOrganizerTaxonomy.RestoreRatingValue();
+                var restoreBtn = new Button
+                {
+                    Content = restoreVal.Label,
+                    Height = 28,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    CornerRadius = new CornerRadius(6),
+                    BorderThickness = new Thickness(0),
+                    Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                    Foreground = ThemeService.Brush("TextSecondaryBrush"),
+                    FontSize = 12
+                };
+                restoreBtn.Click += async (_, _) => await HandleOrganizerQuickValueClickAsync(restoreVal);
+                _organizerChipsHost.Children.Add(restoreBtn);
+                _organizerMoreButton.Visibility = Visibility.Collapsed;
+                break;
+            }
+
+            case TagOrganizerDimension.Style:
+            case TagOrganizerDimension.Scenery:
+            {
+                _organizerEnumSearchBox = new TextBox
+                {
+                    Width = 180,
+                    Height = 28,
+                    MinHeight = 28,
+                    FontSize = 12,
+                    Padding = new Thickness(8, 3, 8, 3),
+                    PlaceholderText = dim == TagOrganizerDimension.Style ? UiText.Get("筛选画风…") : UiText.Get("筛选景色…"),
+                    Text = _organizerEnumQuery,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                _organizerEnumSearchBox.TextChanged += (_, _) =>
+                {
+                    _organizerEnumQuery = _organizerEnumSearchBox.Text ?? "";
+                    PopulateFilteredEnumChips();
+                };
+                _organizerLeadingInputHost.Children.Add(_organizerEnumSearchBox);
+                _organizerAllCandidates = (dim == TagOrganizerDimension.Style
+                    ? ViewModel.GetOrganizerStyleCandidates(scope)
+                    : ViewModel.GetOrganizerSceneryCandidates(scope)).ToList();
+                PopulateFilteredEnumChips();
+                _organizerMoreButton.Visibility = Visibility.Visible;
+                break;
+            }
+
+            case TagOrganizerDimension.WorkCharacter:
+            {
+                _organizerAllCandidates = ViewModel.GetOrganizerWorkCharacterCandidates(scope).ToList();
+                _organizerSuggestBox = CreateOrganizerSuggestBox(240, UiText.Get("搜索作品或角色…"));
+                _organizerLeadingInputHost.Children.Add(_organizerSuggestBox);
+                var recents = _tagOrganizer.GetRecentValues(dim);
+                _organizerQuickValues.AddRange(recents.Take(6));
+                for (int i = 0; i < _organizerQuickValues.Count; i++)
+                    AddQuickChipButton(_organizerQuickValues[i], i + 1, isNeutralRating: false);
+                _organizerMoreButton.Visibility = Visibility.Collapsed;
+                break;
+            }
+
+            case TagOrganizerDimension.CustomTag:
+            {
+                _organizerAllCandidates = ViewModel.GetOrganizerCustomTagCandidates(scope).ToList();
+                _organizerSuggestBox = CreateOrganizerSuggestBox(200, UiText.Get("输入或新建自定义标签…"));
+                _organizerLeadingInputHost.Children.Add(_organizerSuggestBox);
+                var recents = _tagOrganizer.GetRecentValues(dim);
+                _organizerQuickValues.AddRange(recents.Take(8));
+                for (int i = 0; i < _organizerQuickValues.Count; i++)
+                    AddQuickChipButton(_organizerQuickValues[i], i + 1, isNeutralRating: false);
+                _organizerMoreButton.Visibility = Visibility.Visible;
+                break;
+            }
+
+            case TagOrganizerDimension.WallpaperSet:
+            {
+                _organizerAllCandidates = ViewModel.GetOrganizerManualSetCandidates().ToList();
+                _organizerSuggestBox = CreateOrganizerSuggestBox(200, UiText.Get("搜索手动壁纸集…"));
+                _organizerLeadingInputHost.Children.Add(_organizerSuggestBox);
+                var recents = _tagOrganizer.GetRecentValues(dim);
+                _organizerQuickValues.AddRange(recents.Take(8));
+                for (int i = 0; i < _organizerQuickValues.Count; i++)
+                    AddQuickChipButton(_organizerQuickValues[i], i + 1, isNeutralRating: false);
+                _organizerMoreButton.Visibility = _organizerAllCandidates.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                break;
+            }
+        }
+
+        MeasureOrganizerChips();
+    }
+
+    private void PopulateFilteredEnumChips()
+    {
+        if (_organizerChipsHost is null) return;
+        _organizerChipsHost.Children.Clear();
+        _organizerChipSlots.Clear();
+        _organizerQuickValues.Clear();
+        string q = (_organizerEnumQuery ?? "").Trim();
+        var filtered = string.IsNullOrEmpty(q)
+            ? _organizerAllCandidates.Take(8)
+            : _organizerAllCandidates.Where(v => v.Label.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || v.Id.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(8);
+        _organizerQuickValues.AddRange(filtered);
+        for (int i = 0; i < _organizerQuickValues.Count; i++)
+            AddQuickChipButton(_organizerQuickValues[i], i + 1, isNeutralRating: false);
+        MeasureOrganizerChips();
+        RefreshTagOrganizerStatusAndTriStates();
+        UpdateTagOrganizerLayout(_lastTagOrganizerWidth > 0 ? _lastTagOrganizerWidth : Workspace.ActualWidth);
+    }
+
+    private AutoSuggestBox CreateOrganizerSuggestBox(double width, string placeholder)
+    {
+        var box = new AutoSuggestBox
+        {
+            Width = width,
+            Height = 28,
+            MinHeight = 28,
+            FontSize = 12,
+            PlaceholderText = placeholder,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        box.TextChanged += (sender, args) =>
+        {
+            if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+            string q = (sender.Text ?? "").Trim();
+            var dim = _tagOrganizer.Dimension;
+            var matches = _organizerAllCandidates
+                .Where(v => string.IsNullOrEmpty(q)
+                    || v.Label.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || v.Id.Contains(q, StringComparison.OrdinalIgnoreCase))
+                .Take(12)
+                .Select(v => v.Count > 0 || dim == TagOrganizerDimension.WorkCharacter ? $"{v.Label} · {v.Count:N0}" : v.Label)
+                .ToList();
+            if (dim == TagOrganizerDimension.CustomTag && q.Length > 0
+                && !_organizerAllCandidates.Any(v => string.Equals(v.Label, q, StringComparison.OrdinalIgnoreCase)))
+            {
+                _organizerPendingCreateRawName = q;
+                _organizerPendingCreateLabel = UiText.Format($"新建「{q}」");
+                matches.Add(_organizerPendingCreateLabel);
+            }
+            else
+            {
+                _organizerPendingCreateLabel = null;
+                _organizerPendingCreateRawName = null;
+            }
+            sender.ItemsSource = matches;
+        };
+        box.SuggestionChosen += (sender, args) =>
+        {
+            if (args.SelectedItem is string chosen)
+            {
+                sender.Text = string.Equals(chosen, _organizerPendingCreateLabel, StringComparison.Ordinal)
+                    ? (_organizerPendingCreateRawName ?? chosen)
+                    : StripOrganizerCountSuffix(chosen);
+            }
+        };
+        box.QuerySubmitted += async (sender, args) =>
+        {
+            string raw = (args.ChosenSuggestion as string) ?? args.QueryText ?? "";
+            raw = raw.Trim();
+            if (raw.Length == 0) return;
+            var resolved = ResolveSubmittedOrganizerValue(raw);
+            if (resolved is null) return;
+            sender.Text = "";
+            await HandleOrganizerQuickValueClickAsync(resolved);
+        };
+        return box;
+    }
+
+    private static string StripOrganizerCountSuffix(string label)
+    {
+        int idx = label.LastIndexOf(" · ", StringComparison.Ordinal);
+        return idx > 0 ? label[..idx] : label;
+    }
+
+    private TagOrganizerValue? ResolveSubmittedOrganizerValue(string raw)
+    {
+        var dim = _tagOrganizer.Dimension;
+        string cleaned = string.Equals(raw, _organizerPendingCreateLabel, StringComparison.Ordinal)
+            ? (_organizerPendingCreateRawName ?? "").Trim()
+            : StripOrganizerCountSuffix(raw).Trim();
+        if (dim == TagOrganizerDimension.CustomTag)
+        {
+            var existing = _organizerAllCandidates.FirstOrDefault(v =>
+                string.Equals(v.Label, cleaned, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(v.Id, cleaned, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null) return existing;
+            if (cleaned.Length == 0) return null;
+            return new TagOrganizerValue(
+                TagOrganizerDimension.CustomTag,
+                cleaned,
+                cleaned,
+                FacetKey: new FacetKey(FacetKind.Custom, cleaned));
+        }
+        return _organizerAllCandidates.FirstOrDefault(v =>
+            string.Equals(v.Label, cleaned, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(v.Id, cleaned, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void AddQuickChipButton(TagOrganizerValue value, int shortcutDigit, bool isNeutralRating)
+    {
+        if (_organizerChipsHost is null) return;
+        var btn = new Button
+        {
+            Content = $"{shortcutDigit} {value.Label}",
+            Height = 28,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            FontSize = 12,
+            Background = ThemeService.Brush("SurfaceBrush"),
+            BorderBrush = ThemeService.Brush("BorderBrush"),
+            Foreground = ThemeService.Brush("TextPrimaryBrush"),
+            Tag = shortcutDigit,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (isNeutralRating)
+            ToolTipService.SetToolTip(btn, UiText.Format($"按 {shortcutDigit} 设为「{value.Label}」"));
+        else
+            ToolTipService.SetToolTip(btn, UiText.Format($"快捷键 {shortcutDigit} · {value.Label}"));
+        var captured = value;
+        btn.Click += async (_, _) => await HandleOrganizerQuickValueClickAsync(captured);
+        _organizerChipsHost.Children.Add(btn);
+        _organizerChipSlots.Add((btn, value));
+    }
+
+    private void MeasureOrganizerChips()
+    {
+        var infinite = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
+        _organizerChipWidths = new double[_organizerChipSlots.Count];
+        for (int i = 0; i < _organizerChipSlots.Count; i++)
+        {
+            var btn = _organizerChipSlots[i].Button;
+            var prev = btn.Visibility;
+            btn.Visibility = Visibility.Visible;
+            btn.Measure(infinite);
+            _organizerChipWidths[i] = Math.Ceiling(btn.DesiredSize.Width);
+            btn.Visibility = prev;
+        }
+    }
+
+    private void UpdateTagOrganizerLayout(double width)
+    {
+        if (!_tagOrganizer.IsActive || _tagOrganizerCard is null || width <= 0) return;
+        _lastTagOrganizerWidth = width;
+
+        bool collapseDims = TagOrganizerLayout.ShouldCollapseDimensions(width);
+        if (_organizerDimensionStrip is not null)
+            _organizerDimensionStrip.Visibility = collapseDims ? Visibility.Collapsed : Visibility.Visible;
+        if (_organizerDimensionDropdown is not null)
+            _organizerDimensionDropdown.Visibility = collapseDims ? Visibility.Visible : Visibility.Collapsed;
+        if (_organizerStatusText is not null)
+            _organizerStatusText.Visibility = TagOrganizerLayout.ShouldHideStatusText(width) ? Visibility.Collapsed : Visibility.Visible;
+
+        if (_organizerChipsHost is null || _organizerChipSlots.Count == 0) return;
+        double leadingWidth = _organizerLeadingInputHost is { Children.Count: > 0 } lead
+            ? (lead.DesiredSize.Width > 0 ? lead.DesiredSize.Width : (_tagOrganizer.Dimension == TagOrganizerDimension.WorkCharacter ? 246 : 206))
+            : 0;
+        double moreWidth = _organizerMoreButton?.Visibility == Visibility.Visible ? 64 : 0;
+        double available = Math.Max(0, width - 58 - leadingWidth);
+        int visibleCount = TagOrganizerLayout.ComputeVisibleChipCount(available, _organizerChipWidths, moreWidth);
+        for (int i = 0; i < _organizerChipSlots.Count; i++)
+            _organizerChipSlots[i].Button.Visibility = i < visibleCount ? Visibility.Visible : Visibility.Collapsed;
+        if (_organizerMoreButton is not null && visibleCount < _organizerChipSlots.Count)
+            _organizerMoreButton.Visibility = Visibility.Visible;
+    }
+
+    private void RefreshTagOrganizerStatusAndTriStates()
+    {
+        if (!_tagOrganizer.IsActive) return;
+        var summary = ComputeOrganizerSelectionSummary(out var expanded);
+        if (_organizerStatusText is not null)
+            _organizerStatusText.Text = TagOrganizerState.FormatStatusText(
+                _tagOrganizer.Mode, summary.DirectCount, expanded.Length, _tagOrganizer.ActiveBrushTarget);
+
+        bool isMultiMode = _tagOrganizer.Mode == TagOrganizerMode.MultiSelect;
+        bool isMultiDim = TagOrganizerTaxonomy.IsMultiValue(_tagOrganizer.Dimension);
+        Dictionary<Guid, HashSet<string>>? setLookup = null;
+        if (_tagOrganizer.Dimension == TagOrganizerDimension.WallpaperSet && expanded.Length > 0)
+        {
+            var store = ViewModel.GetWallpaperSetsStore();
+            setLookup = store.ManualFolders.ToDictionary(
+                f => f.Id,
+                f => f.Wallpapers.Select(w => w.Key).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        }
+
+        for (int i = 0; i < _organizerChipSlots.Count; i++)
+        {
+            var (btn, val) = _organizerChipSlots[i];
+            int digit = i + 1;
+            bool isBrushActive = !isMultiMode && _tagOrganizer.ActiveBrushTarget is { } active && string.Equals(active.Id, val.Id, StringComparison.OrdinalIgnoreCase);
+
+            string prefix = "";
+            bool hasSomeOrAll = false;
+            if (isMultiMode && isMultiDim && expanded.Length > 0)
+            {
+                int matched = 0;
+                foreach (var wp in expanded)
+                    if (ViewModel.WallpaperHasOrganizerValue(wp, val, setLookup)) matched++;
+                var tri = TagOrganizerState.ComputeTriState(matched, expanded.Length);
+                prefix = TagOrganizerState.TriStatePrefix(tri);
+                hasSomeOrAll = tri != TagOrganizerChipTriState.None;
+            }
+            btn.Content = $"{digit} {prefix}{val.Label}";
+            btn.IsEnabled = !isMultiMode || expanded.Length > 0 || val.IsRestoreRating;
+
+            if (isBrushActive || (hasSomeOrAll && val.Dimension != TagOrganizerDimension.Rating))
+            {
+                btn.Background = ThemeService.Brush("SelectionBrush");
+                btn.BorderBrush = ThemeService.Brush("PrimaryBrush");
+            }
+            else
+            {
+                btn.Background = ThemeService.Brush("SurfaceBrush");
+                btn.BorderBrush = ThemeService.Brush("BorderBrush");
+            }
+        }
+    }
+
+    private (int FolderCount, int DirectCount) ComputeOrganizerSelectionSummary(out WallpaperInfo[] expanded)
+    {
+        var entries = SelectedGalleryEntries();
+        expanded = ResolveGalleryPlaylistSelection(entries).Wallpapers;
+        int folders = entries.Count(e => e.Folder is not null);
+        int direct = entries.Length - folders;
+        return (folders, direct);
+    }
+
+    private void OrganizerMoreButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement anchor) return;
+        var menu = UiFlyouts.CreateMenu(FlyoutPlacementMode.BottomEdgeAlignedRight);
+        var dim = _tagOrganizer.Dimension;
+
+        // Include any right-overflowed quick values first so narrow windows keep full access.
+        var overflowed = _organizerChipSlots.Where(s => s.Button.Visibility == Visibility.Collapsed).ToArray();
+        if (overflowed.Length > 0)
+        {
+            foreach (var (_, val) in overflowed)
+            {
+                var captured = val;
+                var item = new MenuFlyoutItem { Text = val.Label };
+                item.Click += async (_, _) => await HandleOrganizerQuickValueClickAsync(captured);
+                menu.Items.Add(item);
+            }
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+
+        if (dim == TagOrganizerDimension.Style)
+        {
+            foreach (var (groupName, ids) in TagOrganizerTaxonomy.StyleGroups)
+            {
+                var sub = new MenuFlyoutSubItem { Text = UiText.Get(groupName) };
+                foreach (string id in ids)
+                {
+                    if (!VisualStyleTaxonomy.TryGet(FacetKind.StyleScale, id, out var def)) continue;
+                    var val = new TagOrganizerValue(dim, def.Id, UiText.Get(def.Name), StyleId: def.Id, Group: groupName);
+                    var item = new MenuFlyoutItem { Text = val.Label };
+                    item.Click += async (_, _) => await HandleOrganizerQuickValueClickAsync(val);
+                    sub.Items.Add(item);
+                }
+                menu.Items.Add(sub);
+            }
+        }
+        else if (dim == TagOrganizerDimension.CustomTag)
+        {
+            foreach (var group in TagOrganizerTaxonomy.StandardCustomTagGroups)
+            {
+                var sub = new MenuFlyoutSubItem { Text = UiText.Get(group.GroupName) };
+                foreach (string tag in group.Tags)
+                {
+                    var val = new TagOrganizerValue(dim, tag, tag, FacetKey: new FacetKey(FacetKind.Custom, tag), Group: group.GroupName);
+                    var item = new MenuFlyoutItem { Text = tag };
+                    item.Click += async (_, _) => await HandleOrganizerQuickValueClickAsync(val);
+                    sub.Items.Add(item);
+                }
+                menu.Items.Add(sub);
+            }
+        }
+        else
+        {
+            foreach (var val in _organizerAllCandidates)
+            {
+                var captured = val;
+                var item = new MenuFlyoutItem { Text = val.Count > 0 ? $"{val.Label} · {val.Count:N0}" : val.Label };
+                item.Click += async (_, _) => await HandleOrganizerQuickValueClickAsync(captured);
+                menu.Items.Add(item);
+            }
+        }
+
+        if (menu.Items.Count > 0) menu.ShowAt(anchor);
+    }
+
+    private async Task HandleOrganizerQuickValueClickAsync(TagOrganizerValue value)
+    {
+        if (value.IsRestoreRating)
+        {
+            await ApplyOrganizerValueToSelectionAsync(value);
+            return;
+        }
+        if (_tagOrganizer.Mode == TagOrganizerMode.Brush)
+        {
+            _tagOrganizer.ActiveBrushTarget = value;
+            _tagOrganizer.AddRecent(value.Dimension, value);
+            RefreshTagOrganizerBar();
+            RefreshRealizedOrganizerCards();
+            return;
+        }
+        await ApplyOrganizerValueToSelectionAsync(value);
+    }
+
+    private async Task HandleTagOrganizerItemClickAsync(WallpaperGalleryEntry entry)
+    {
+        if (_organizerOperationRunning) return;
+        if (entry.Folder is { } folder)
+        {
+            bool shiftDown = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & CoreVirtualKeyStates.Down) != 0;
+            if (!shiftDown)
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                OpenClassificationFolder(folder);
+                return;
+            }
+            if (_tagOrganizer.ActiveBrushTarget is not { } target)
+            {
+                ShowToastNotification(UiText.Get("标签整理"), UiText.Get("请先在上方选择画笔目标值。"));
+                return;
+            }
+            var folderWalls = ResolveGalleryPlaylistSelection([entry]).Wallpapers;
+            if (folderWalls.Length == 0 || XamlRoot is null) return;
+            var confirm = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = UiText.Get("批量应用到文件夹"),
+                Content = new TextBlock
+                {
+                    Text = TagOrganizerState.FormatFolderBrushConfirm(folder.Name, folderWalls.Length, target.Label),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                PrimaryButtonText = UiText.Get("应用"),
+                CloseButtonText = UiText.Get("取消"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            FitBatchDialog(confirm);
+            if (await TryShowContentDialogAsync(confirm) != ContentDialogResult.Primary) return;
+            await ApplyOrganizerValueToWallpapersAsync(folderWalls, folderCount: 1, target, isBrush: true);
+            return;
+        }
+
+        if (entry.Wallpaper is not { } wp) return;
+        if (_tagOrganizer.Mode != TagOrganizerMode.Brush) return;
+        if (_tagOrganizer.ActiveBrushTarget is not { } brushVal)
+        {
+            ShowToastNotification(UiText.Get("标签整理"), UiText.Get("请先在上方选择画笔目标值。"));
+            return;
+        }
+        await ApplyOrganizerValueToWallpapersAsync([wp], folderCount: 0, brushVal, isBrush: true);
+    }
+
+    private async Task ApplyOrganizerValueToSelectionAsync(TagOrganizerValue value)
+    {
+        var (folderCount, _) = ComputeOrganizerSelectionSummary(out var expanded);
+        if (expanded.Length == 0)
+        {
+            ShowToastNotification(UiText.Get("标签整理"), UiText.Get("请先选择壁纸或文件夹。"));
+            return;
+        }
+        await ApplyOrganizerValueToWallpapersAsync(expanded, folderCount, value, isBrush: false);
+    }
+
+    private async Task ApplyOrganizerValueToWallpapersAsync(
+        WallpaperInfo[] targets,
+        int folderCount,
+        TagOrganizerValue value,
+        bool isBrush)
+    {
+        if (_organizerOperationRunning || targets.Length == 0) return;
+        _organizerOperationRunning = true;
+        try
+        {
+            bool add = true;
+            if (!isBrush && TagOrganizerTaxonomy.IsMultiValue(value.Dimension) && !value.IsRestoreRating)
+            {
+                int matched = targets.Count(w => ViewModel.WallpaperHasOrganizerValue(w, value));
+                var tri = TagOrganizerState.ComputeTriState(matched, targets.Length);
+                add = TagOrganizerState.ShouldAddOnClick(tri);
+            }
+
+            if (value.Dimension == TagOrganizerDimension.Rating && value.Rating is { } rating && rating < ArchiveRating.Adult)
+            {
+                int matureCount = targets.Count(w => w.RawWorkshopRating == WallpaperContentRating.Mature);
+                if (matureCount > 0 && !(isBrush && _tagOrganizer.BrushMatureDowngradeConfirmed))
+                {
+                    if (!await ConfirmOrganizerMatureDowngradeAsync(matureCount, isBrush))
+                        return;
+                }
+            }
+
+            int changed = value.Dimension switch
+            {
+                TagOrganizerDimension.Rating => value.IsRestoreRating
+                    ? ViewModel.SetWallpapersArchiveRating(targets, null, null, recordUndo: true)
+                    : ViewModel.SetWallpapersArchiveRating(targets, value.Rating, RatingSource.Manual, recordUndo: true),
+                TagOrganizerDimension.Style => ViewModel.ApplyOrganizerStyleScale(targets, value.StyleId!, add, recordUndo: true, refreshFilter: false),
+                TagOrganizerDimension.WallpaperSet => ViewModel.ApplyOrganizerWallpaperSetMutation(targets, value.SetId!.Value, value.Label, add, recordUndo: true),
+                _ => ViewModel.ApplyOrganizerTagMutation(targets, value, add, recordUndo: true, refreshFilter: false)
+            };
+
+            if (changed <= 0) return;
+            _tagOrganizer.AddRecent(value.Dimension, value);
+
+            string valueLabel = value.IsRestoreRating ? UiText.Get("工坊原分级") : value.Label;
+            foreach (var wp in targets)
+            {
+                string id = MainViewModel.OrganizerIdentityOf(wp);
+                bool stillMatches = ViewModel.WallpaperMatchesCurrentOrganizerScope(wp);
+                string cardLabel = value.Dimension == TagOrganizerDimension.Rating
+                    ? WallpaperContentRatings.DisplayName(wp.EffectiveArchiveRating)
+                    : valueLabel;
+                _tagOrganizer.RecordModified(id, stillMatches, cardLabel);
+            }
+
+            UiSoundService.Shared.Play(UiSoundCue.Confirm);
+            RefreshRealizedOrganizerCards();
+            RefreshTagOrganizerBar();
+
+            string message = TagOrganizerState.FormatActionToast(changed, folderCount, valueLabel, add);
+            long? undoToken = ViewModel.UndoManager.PeekToken;
+            if (undoToken is { } token)
+            {
+                ShowToastNotification(UiText.Get("标签整理"), message, UiText.Get("撤销"), () =>
+                {
+                    if (ViewModel.UndoManager.MatchesTop(token)) PerformUndo();
+                });
+            }
+            else
+            {
+                ShowToastNotification(UiText.Get("标签整理"), message);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            ShowToastNotification(UiText.Get("标签整理失败"), ex.Message);
+        }
+        finally
+        {
+            _organizerOperationRunning = false;
+        }
+    }
+
+    private async Task<bool> ConfirmOrganizerMatureDowngradeAsync(int matureCount, bool isBrush)
+    {
+        if (XamlRoot is null) return false;
+        var panel = new StackPanel { Spacing = 10 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = TagOrganizerState.FormatMatureDowngradePrompt(matureCount),
+            TextWrapping = TextWrapping.Wrap
+        });
+        CheckBox? suppressCheck = null;
+        if (isBrush)
+        {
+            suppressCheck = new CheckBox
+            {
+                Content = UiText.Get("本次整理不再提示"),
+                IsChecked = true
+            };
+            panel.Children.Add(suppressCheck);
+        }
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = UiText.Get("覆盖工坊 Mature 标记"),
+            Content = panel,
+            PrimaryButtonText = UiText.Get("覆盖"),
+            CloseButtonText = UiText.Get("取消"),
+            DefaultButton = ContentDialogButton.Close
+        };
+        FitBatchDialog(dialog);
+        var result = await TryShowContentDialogAsync(dialog);
+        if (result != ContentDialogResult.Primary) return false;
+        if (isBrush && suppressCheck?.IsChecked == true)
+            _tagOrganizer.BrushMatureDowngradeConfirmed = true;
+        return true;
+    }
+
+    private void SyncOrganizerPendingAfterUndo()
+    {
+        foreach (var entry in WallpaperList.Items.OfType<WallpaperGalleryEntry>())
+        {
+            if (entry.Wallpaper is not { } wp) continue;
+            string id = MainViewModel.OrganizerIdentityOf(wp);
+            if (!_tagOrganizer.IsModified(id) && !_tagOrganizer.IsPendingRemoval(id, out _)) continue;
+            bool matches = ViewModel.WallpaperMatchesCurrentOrganizerScope(wp);
+            string label = TagOrganizerState.FormatDimensionMeta(_tagOrganizer.Dimension, ViewModel.GetOrganizerLabels(wp, _tagOrganizer.Dimension));
+            _tagOrganizer.SyncPendingRemoval(id, matches, label);
+        }
+    }
+
+    private bool IsOrganizerBrushHoverEligible(WallpaperGalleryEntry entry) =>
+        _tagOrganizer.IsActive
+        && _tagOrganizer.Mode == TagOrganizerMode.Brush
+        && entry.Folder is null
+        && entry.Wallpaper is not null
+        && _tagOrganizer.ActiveBrushTarget is not null;
+
+    private TagOrganizerCardDisplay? BuildOrganizerCardDisplay(
+        WallpaperGalleryEntry entry,
+        bool isBrushHovered,
+        IReadOnlyDictionary<string, List<string>>? setNamesByKey = null)
+    {
+        if (!_tagOrganizer.IsActive) return null;
+        if (entry.Folder is { } folder)
+        {
+            return new TagOrganizerCardDisplay(
+                folder.ShortCountLabel,
+                IsEmpty: false,
+                IsModified: false,
+                IsPendingRemoval: false,
+                PendingRemovalLabel: null,
+                IsBrushHovered: false,
+                BrushHoverLabel: null);
+        }
+        if (entry.Wallpaper is not { } wp) return null;
+        string id = MainViewModel.OrganizerIdentityOf(wp);
+        var labels = ViewModel.GetOrganizerLabels(wp, _tagOrganizer.Dimension, setNamesByKey);
+        string meta = TagOrganizerState.FormatDimensionMeta(_tagOrganizer.Dimension, labels);
+        bool isPending = _tagOrganizer.IsPendingRemoval(id, out var pendingLabel);
+        bool isMod = _tagOrganizer.IsModified(id);
+        string? hoverLabel = isBrushHovered && _tagOrganizer.ActiveBrushTarget is { } bt ? bt.Label : null;
+        return new TagOrganizerCardDisplay(
+            meta,
+            IsEmpty: labels.Length == 0,
+            IsModified: isMod,
+            IsPendingRemoval: isPending,
+            PendingRemovalLabel: pendingLabel,
+            IsBrushHovered: isBrushHovered && hoverLabel is not null,
+            BrushHoverLabel: hoverLabel);
+    }
+
+    private void RefreshRealizedOrganizerCards()
+    {
+        if (WallpaperList?.ItemsPanelRoot is not { } panel) return;
+        Dictionary<string, List<string>>? setNames = _tagOrganizer.IsActive && _tagOrganizer.Dimension == TagOrganizerDimension.WallpaperSet
+            ? ViewModel.BuildManualSetNamesByWallpaperKey()
+            : null;
+        foreach (var child in panel.Children)
+        {
+            if (child is GridViewItem { Content: WallpaperGalleryEntry entry, ContentTemplateRoot: WallpaperItem item })
+                item.SetOrganizerDisplay(_tagOrganizer.IsActive ? BuildOrganizerCardDisplay(entry, isBrushHovered: false, setNames) : null);
+        }
+    }
+}
