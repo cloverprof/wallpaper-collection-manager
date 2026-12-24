@@ -64,13 +64,19 @@ public partial class MainViewModel
         wallpaper.WorkshopId is { } id && _reviewLibrary.GetValueOrDefault(id) == wallpaper
             ? _reviewQueue?.Pending.GetValueOrDefault(id)?.Revision : null;
 
+    internal PendingRatingSuggestion? RatingSuggestionOf(WallpaperInfo wallpaper) =>
+        wallpaper.WorkshopId is { } id && _reviewLibrary.GetValueOrDefault(id) == wallpaper
+            ? _reviewQueue?.Pending.GetValueOrDefault(id)?.RatingSuggestion : null;
+
     internal void ConfirmWallpaperReview(WallpaperInfo wallpaper, string revision, IReadOnlySet<FacetKey> original,
-        IReadOnlyDictionary<FacetKey, ClassificationTag> selected)
+        IReadOnlyDictionary<FacetKey, ClassificationTag> selected, ArchiveRating? acceptedSuggestedRating = null)
     {
         EnsureReviewAvailable();
         if (ReviewRevisionOf(wallpaper) != revision)
             throw new InvalidOperationException(UiText.Get("这张壁纸的标签已更新。请重新打开后确认。"));
         if (!original.SetEquals(selected.Keys)) SaveWallpaperTags(wallpaper, original, selected, reset: false);
+        if (acceptedSuggestedRating is { } target && target != ArchiveRating.Unknown)
+            SetWallpapersArchiveRating([wallpaper], target, RatingSource.Manual, recordUndo: true);
         CompleteClassificationReviews([wallpaper.WorkshopId!]);
     }
 
@@ -79,15 +85,51 @@ public partial class MainViewModel
         EnsureReviewAvailable();
         var pending = _reviewQueue?.Pending;
         if (pending is null || pending.Count == 0) return 0;
+        // Skip items that carry a pending rating downgrade/conflict suggestion so batch tag approval never silently drops it.
         var ids = wallpapers
             .Select(w => w.WorkshopId)
-            .Where(id => id is { Length: > 0 } && pending.ContainsKey(id))
+            .Where(id => id is { Length: > 0 } && pending.TryGetValue(id, out var entry) && entry.RatingSuggestion is null)
             .Distinct(StringComparer.Ordinal)
             .Cast<string>()
             .ToArray();
         if (ids.Length == 0) return 0;
         CompleteClassificationReviews(ids);
         return ids.Length;
+    }
+
+    private void EnqueuePendingRatingSuggestions(IEnumerable<PendingRatingChange> changes)
+    {
+        var list = changes.ToArray();
+        if (list.Length == 0 || _classificationIndex is not { } index) return;
+        try
+        {
+            var queue = _reviewQueue ?? _classificationStore.ReadReviewQueue()
+                ?? ClassificationReviewQueue.Baseline(_reviewLibrary.Keys);
+            var payload = list.Select(change =>
+            {
+                ReviewLabel[] labels = [];
+                if (_reviewLibrary.TryGetValue(change.WorkshopId, out var wp) && wp.ProjectJsonPath is { } path)
+                {
+                    labels = index.GetTags(path).Where(tag => ReviewLabel.IsReviewable(tag.Key))
+                        .OrderBy(tag => tag.Key.Kind).ThenBy(tag => tag.Key.Id, StringComparer.Ordinal)
+                        .Select(tag => new ReviewLabel(tag.Key.Kind, tag.Key.Id, tag.Name, tag.Evidence)).ToArray();
+                }
+                return (change.WorkshopId, change.Title, labels, change.Suggestion);
+            });
+            var updated = queue.EnqueueRatingSuggestions(payload, DateTimeOffset.UtcNow);
+            if (!ReferenceEquals(updated, queue))
+            {
+                _classificationStore.SaveReviewQueue(updated);
+                _reviewQueue = updated;
+                ClassificationReviewNotice = null;
+                OnPropertyChanged(nameof(PendingReviewCount));
+            }
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            System.Diagnostics.Debug.WriteLine(error);
+            ClassificationReviewNotice = UiText.Get("无法读取或保存待确认记录。请检查资料库内的 Review/queue.json。");
+        }
     }
 
     private void EnsureReviewAvailable()

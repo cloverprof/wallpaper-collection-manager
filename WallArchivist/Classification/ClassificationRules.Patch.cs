@@ -14,9 +14,13 @@ public sealed record PatchMergeSummary(
     int AddedScenery,
     int UpsertedItems,
     int SkippedGenericAliases = 0,
-    int VisualOverrides = 0)
+    int VisualOverrides = 0,
+    int RatingOverrides = 0,
+    int RejectedCoverDowngrades = 0,
+    int PendingRatingReviews = 0)
 {
-    public bool HasChanges => AddedWorks + UpdatedWorks + AddedCharacters + AddedScenery + UpsertedItems + VisualOverrides > 0;
+    public bool HasChanges =>
+        AddedWorks + UpdatedWorks + AddedCharacters + AddedScenery + UpsertedItems + VisualOverrides + RatingOverrides > 0;
 }
 
 public sealed partial record ClassificationRules
@@ -280,7 +284,7 @@ public sealed partial record ClassificationRules
         var items = Items is null
             ? new Dictionary<string, ItemLabels>(StringComparer.Ordinal)
             : new Dictionary<string, ItemLabels>(Items, StringComparer.Ordinal);
-        int upsertedItems = 0, visualOverrides = 0;
+        int upsertedItems = 0, visualOverrides = 0, ratingOverrides = 0;
 
         foreach (var (rawKey, rawLabels) in patch.Items ?? [])
         {
@@ -364,6 +368,14 @@ public sealed partial record ClassificationRules
                 }
             }
 
+            rawLabels.ValidateRating(itemId);
+            string? resolvedRating = rawLabels.Rating;
+            string? resolvedRatingBasis = resolvedRating is not null
+                ? (rawLabels.RatingBasis ?? "cover")
+                : null;
+            if (resolvedRating is not null)
+                ratingOverrides++;
+
             var normalizedPatch = new ItemLabels(
                 resolvedWorkIds.Count > 0 ? resolvedWorkIds.ToArray() : null,
                 resolvedChars.Count > 0 ? DeduplicateCharacterRefs(resolvedChars) : null,
@@ -372,7 +384,9 @@ public sealed partial record ClassificationRules
                 resolvedVision,
                 resolvedWorkEvidence,
                 rawLabels.ReplaceTitleWorksAndCharacters,
-                resolvedVisual);
+                resolvedVisual,
+                resolvedRating,
+                resolvedRatingBasis);
 
             if (items.TryGetValue(itemId, out var prev) && normalizedPatch.ReplaceTitleWorksAndCharacters != true)
             {
@@ -382,7 +396,7 @@ public sealed partial record ClassificationRules
             {
                 items[itemId] = normalizedPatch;
             }
-            if (normalizedPatch.HasSemanticContent || resolvedVisual is null)
+            if (normalizedPatch.HasSemanticContent || (resolvedVisual is null && resolvedRating is null))
                 upsertedItems++;
         }
 
@@ -393,7 +407,7 @@ public sealed partial record ClassificationRules
             items.Count > 0 ? items : null);
 
         var validated = Parse(mergedRules.ToJson());
-        return (validated, new PatchMergeSummary(addedWorks, updatedWorks, addedCharacters, addedScenery, upsertedItems, skippedGenericAliases, visualOverrides));
+        return (validated, new PatchMergeSummary(addedWorks, updatedWorks, addedCharacters, addedScenery, upsertedItems, skippedGenericAliases, visualOverrides, ratingOverrides));
     }
 
     internal static bool IsPoisonAlias(string? candidate)
@@ -694,7 +708,9 @@ public sealed partial record ClassificationRules
             patch.Vision ?? prev.Vision,
             workEvidence,
             patch.ReplaceTitleWorksAndCharacters ?? prev.ReplaceTitleWorksAndCharacters,
-            MergeVisualPatches(prev.Visual, patch.Visual));
+            MergeVisualPatches(prev.Visual, patch.Visual),
+            patch.Rating ?? prev.Rating,
+            patch.Rating is not null ? (patch.RatingBasis ?? "cover") : prev.RatingBasis);
     }
 
     internal static ItemVisualPatch? MergeVisualPatches(ItemVisualPatch? prev, ItemVisualPatch? patch)
@@ -707,6 +723,33 @@ public sealed partial record ClassificationRules
             patch.Brightness ?? prev.Brightness,
             patch.Complexity ?? prev.Complexity,
             patch.Lock ?? prev.Lock);
+    }
+
+    internal (ClassificationRules CleanedRules, ItemRatingPatch[] RatingOverrides) ExtractAndStripRatingOverrides()
+    {
+        if (Items is not { Count: > 0 }) return (this, []);
+        List<ItemRatingPatch>? extracted = null;
+        Dictionary<string, ItemLabels>? cleanedItems = null;
+        foreach (var (itemId, item) in Items)
+        {
+            if (item.Rating is null && item.RatingBasis is null) continue;
+            item.ValidateRating(itemId);
+            cleanedItems ??= new Dictionary<string, ItemLabels>(Items, StringComparer.Ordinal);
+            if (item.Rating is not null
+                && WallpaperContentRatings.TryParsePatchRating(item.Rating, out var rating)
+                && WallpaperContentRatings.TryParseRatingBasis(item.RatingBasis, out string basis))
+            {
+                (extracted ??= new List<ItemRatingPatch>()).Add(new ItemRatingPatch(itemId, rating, basis));
+            }
+            var stripped = item with { Rating = null, RatingBasis = null };
+            if (stripped.HasSemanticContent || stripped.Visual is not null)
+                cleanedItems[itemId] = stripped;
+            else
+                cleanedItems.Remove(itemId);
+        }
+        if (cleanedItems is null) return (this, []);
+        var cleaned = this with { Items = cleanedItems.Count > 0 ? cleanedItems : null };
+        return (cleaned, extracted?.ToArray() ?? []);
     }
 
     internal (ClassificationRules CleanedRules, KeyValuePair<string, ItemVisualPatch>[] VisualOverrides) ExtractAndStripVisualOverrides()

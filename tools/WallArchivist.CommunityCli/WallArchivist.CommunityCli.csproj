@@ -14,6 +14,7 @@
     <Compile Include="..\..\WallArchivist\Services\VisualStyleTaxonomy.cs" Link="Services\VisualStyleTaxonomy.cs" />
     <Compile Include="..\..\WallArchivist\Services\VisualStyleIndex.cs" Link="Services\VisualStyleIndex.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperContentRatings.cs" Link="Services\WallpaperContentRatings.cs" />
+    <Compile Include="..\..\WallArchivist\Services\ArchiveRatingPatch.cs" Link="Services\ArchiveRatingPatch.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperEngineService.cs" Link="Services\WallpaperEngineService.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperScanCache.cs" Link="Services\WallpaperScanCache.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopDiagnostics.cs" Link="Services\WorkshopDiagnostics.cs" />

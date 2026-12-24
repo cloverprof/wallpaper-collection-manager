@@ -38,7 +38,8 @@ internal static class WallpaperNamingChecks
         favorites.SetR18(project, true);
         favorites.AddGroupToWallpaper(project, "Another");
         favorites.RemoveGroupFromWallpaper(project, "Another");
-        check(favorites.GetAllMetadataMap()[project] is { CustomDisplayName: "守岸人 · 鸣潮 · 雨夜", IsR18: true }
+        check(favorites.GetAllMetadataMap()[project] is { CustomDisplayName: "守岸人 · 鸣潮 · 雨夜", RefinedRating: ArchiveRating.Adult, RatingSource: RatingSource.Manual }
+            && favorites.IsR18(project)
             && favorites.GetGroups(project)?.SequenceEqual(["Keep"]) == true,
             "Other metadata edits preserve display names");
 
@@ -61,7 +62,7 @@ internal static class WallpaperNamingChecks
         var reset = restore.Preview([wallpaper], _ => []).Changes.Single();
         favorites.SetDisplayNames(new Dictionary<string, (string?, string?)> { [project] = (reset.Previous, reset.Name) });
         var reloaded = new FavoritesService().GetAllMetadataMap()[project];
-        check(reloaded is { Alias: "Kept title", CustomDisplayName: null, IsR18: true }
+        check(reloaded is { Alias: "Kept title", CustomDisplayName: null, RefinedRating: ArchiveRating.Adult, RatingSource: RatingSource.Manual }
             && File.ReadAllText(metadataPath + ".previous") == before,
             "Restoring the original title survives restart and leaves a metadata backup");
 
@@ -265,7 +266,7 @@ internal static class WallpaperNamingChecks
                 && mergedWork.Items!["102"].Characters!.Single() is { WorkId: "echo", CharacterId: "extra" },
                 "Merging two works transfers characters, aliases, workIds, workEvidence, and item references cleanly");
 
-            // All 13 active FacetKind values round-trip safely while deprecated Mood is stripped
+            // All 14 active FacetKind values round-trip safely while deprecated Mood is stripped
             var allKinds = Enum.GetValues<FacetKind>();
             var activeKinds = allKinds.Where(ClassificationFolderPath.IsActiveFacetKind).ToArray();
             var allKindsSettings = WallpaperDisplayPrefixSettings.Normalize(defaults with
@@ -273,11 +274,11 @@ internal static class WallpaperNamingChecks
                 Mode = WallpaperDisplayPrefixMode.Uniform,
                 UniformKinds = allKinds
             });
-            check(allKinds.Length == 14
-                && activeKinds.Length == 13
+            check(allKinds.Length == 15
+                && activeKinds.Length == 14
                 && !allKindsSettings.UniformKinds.Contains(FacetKind.Mood)
                 && allKindsSettings.UniformKinds.SequenceEqual(activeKinds),
-                "WallpaperDisplayPrefixSettings preserves all 13 active FacetKind values and strips deprecated Mood");
+                "WallpaperDisplayPrefixSettings preserves all 14 active FacetKind values and strips deprecated Mood");
         }
         finally
         {

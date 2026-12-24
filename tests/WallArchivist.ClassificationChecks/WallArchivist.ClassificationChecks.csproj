@@ -24,6 +24,7 @@
     <Compile Include="..\..\WallArchivist\Services\WallpaperAspectClassifier.cs" Link="WallpaperAspectClassifier.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperScanCache.cs" Link="WallpaperScanCache.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperContentRatings.cs" Link="WallpaperContentRatings.cs" />
+    <Compile Include="..\..\WallArchivist\Services\ArchiveRatingPatch.cs" Link="ArchiveRatingPatch.cs" />
     <Compile Include="..\..\WallArchivist\Services\SteamLibraryService.cs" Link="SteamLibraryService.cs" />
     <Compile Include="..\..\WallArchivist\Services\FavoritesService.cs" Link="FavoritesService.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopWallpaperReference.cs" Link="WorkshopWallpaperReference.cs" />

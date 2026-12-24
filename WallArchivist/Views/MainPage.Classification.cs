@@ -74,6 +74,7 @@ public sealed partial class MainPage
         FacetKind.Brightness => UiText.Get("明暗度"),
         FacetKind.Complexity => UiText.Get("画面繁简"),
         FacetKind.StyleScale => UiText.Get("画风"),
+        FacetKind.Rating => UiText.Get("分级"),
         _ => kind.ToString()
     };
 
@@ -1051,6 +1052,12 @@ public sealed partial class MainPage
         string text = UiText.Format($"将增量合并：新增作品 {summary.AddedWorks:N0} 个、扩充作品 {summary.UpdatedWorks:N0} 个、新增角色 {summary.AddedCharacters:N0} 个、新增景色 {summary.AddedScenery:N0} 个、更新单张归类 {summary.UpsertedItems:N0} 条。未提及的旧规则与手动标签都会保留，并自动备份上一版。");
         if (summary.VisualOverrides > 0)
             text += "\n" + UiText.Format($"（含视觉分类纠偏/解锁 {summary.VisualOverrides:N0} 条，将写入 visual-style-index.json）");
+        if (summary.RatingOverrides > 0)
+            text += "\n" + UiText.Format($"（含精细分级建议 {summary.RatingOverrides:N0} 条）");
+        if (summary.RejectedCoverDowngrades > 0)
+            text += "\n" + UiText.Format($"已拒绝 {summary.RejectedCoverDowngrades:N0} 条仅凭封面的降级");
+        if (summary.PendingRatingReviews > 0)
+            text += "\n" + UiText.Format($"（另有 {summary.PendingRatingReviews:N0} 条分级建议将进入「待确认标签」由你确认）");
         if (summary.SkippedGenericAliases > 0)
             text += "\n" + UiText.Format($"（已自动过滤 {summary.SkippedGenericAliases:N0} 个泛词别名）");
         return text;
@@ -1060,9 +1067,14 @@ public sealed partial class MainPage
     {
         var summary = await ViewModel.MergeClassificationRulesAsync(rawText);
         UpdateUI();
-        ShowClassificationNotice(summary.VisualOverrides > 0
+        string notice = summary.VisualOverrides > 0
             ? UiText.Format($"已增量合并：+{summary.AddedWorks:N0} 作品、+{summary.AddedCharacters:N0} 角色、{summary.UpsertedItems:N0} 条归类、{summary.VisualOverrides:N0} 条视觉纠偏，壁纸已重新分类。")
-            : UiText.Format($"已增量合并：+{summary.AddedWorks:N0} 作品、+{summary.AddedCharacters:N0} 角色、{summary.UpsertedItems:N0} 条归类，壁纸已重新分类。"));
+            : UiText.Format($"已增量合并：+{summary.AddedWorks:N0} 作品、+{summary.AddedCharacters:N0} 角色、{summary.UpsertedItems:N0} 条归类，壁纸已重新分类。");
+        if (summary.RejectedCoverDowngrades > 0)
+            notice += " " + UiText.Format($"已拒绝 {summary.RejectedCoverDowngrades:N0} 条仅凭封面的降级。");
+        if (summary.PendingRatingReviews > 0)
+            notice += " " + UiText.Format($"另有 {summary.PendingRatingReviews:N0} 条分级建议已加入待确认。");
+        ShowClassificationNotice(notice);
     }
 
     private async Task ApplyImportedRulesAsync(string json)

@@ -89,7 +89,7 @@ public sealed partial class MainPage
             };
 
             _batchSelectAllButton = CreateBatchButton(UiText.Get("全选"), UiText.Get("选中当前显示的壁纸和文件夹。"), SelectAllButton_Click);
-            _batchTagsButton = CreateBatchButton(UiText.Get("批量标签…"), UiText.Get("批量添加或移除标签、清除覆盖、标记 R18 或加入壁纸集。"), BatchAddTagsButton_Click);
+            _batchTagsButton = CreateBatchButton(UiText.Get("批量标签…"), UiText.Get("批量添加或移除标签、清除覆盖、设置分级或加入壁纸集。"), BatchAddTagsButton_Click);
             _addToPlaylistButton = CreateBatchButton(UiText.Get("加入播放列表"), UiText.Get("把选中的壁纸和文件夹里的壁纸加入播放列表。"), AddToPlaylistButton_Click);
             _batchGroupButton = CreateBatchButton(UiText.Get("加入分组"), UiText.Get("选择本地分组，整理所选壁纸及文件夹内壁纸。"), AddToGroupButton_Click);
             _batchHideButton = CreateBatchButton(UiText.Get("暂时隐藏"), UiText.Get("暂时移走所选壁纸及文件夹内壁纸，可撤销或重载壁纸库恢复。"), BatchHideButton_Click);
@@ -287,6 +287,18 @@ public sealed partial class MainPage
             }
         };
         menu.Items.Add(renameItem);
+
+        menu.Items.Add(ArchiveRatingMenus.CreateSubmenu(
+            expanded,
+            ViewModel,
+            XamlRoot,
+            onChanged: () => UpdateUI(),
+            showToast: (title, msg, actionText, action) =>
+            {
+                if (actionText is not null && action is not null) ShowToastNotification(title, msg, actionText, action);
+                else ShowToastNotification(title, msg);
+            },
+            findHostPage: () => this));
 
         var configItem = new MenuFlyoutItem
         {

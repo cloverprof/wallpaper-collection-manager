@@ -378,6 +378,8 @@ public sealed partial class MainPage
         UpdateBrowsingKeys();
     }
 
+    internal void InvokeUndoFromToast() => PerformUndo();
+
     private void UndoLastEdit_Click(object sender, RoutedEventArgs e) => PerformUndo();
 
     private void PerformUndo()

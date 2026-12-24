@@ -248,8 +248,8 @@ internal sealed class WorkshopFilterPresetsStore
         WallpaperRatingFilter rating,
         bool allowRememberQuestionable)
     {
-        // Hard invariant: Mature (R-18) is NEVER persisted under any circumstance.
-        var sanitized = (rating & WallpaperRatingFilter.All) & ~WallpaperRatingFilter.Mature;
+        // Hard invariant: Mature (R-18) and Nsfw are NEVER persisted under any circumstance.
+        var sanitized = (rating & WallpaperRatingFilter.LegacyAll) & ~WallpaperRatingFilter.Mature;
         if (!allowRememberQuestionable)
             sanitized &= ~(WallpaperRatingFilter.Questionable | WallpaperRatingFilter.Unknown);
 

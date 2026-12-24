@@ -10,10 +10,10 @@ internal sealed class FolderCoverRotation(AppearanceSettings settings)
     internal void Include(FacetKey key, WallpaperInfo wallpaper, int priority)
     {
         if (!settings.CanRotate || priority is -1 or int.MaxValue || string.IsNullOrEmpty(wallpaper.PreviewPath)) return;
-        bool allowed = wallpaper.EffectiveRating switch
+        bool allowed = wallpaper.EffectiveArchiveRating switch
         {
-            WallpaperContentRating.Everyone or WallpaperContentRating.Questionable => true,
-            WallpaperContentRating.Mature => settings.RotateMature,
+            ArchiveRating.Safe or ArchiveRating.Mild => true,
+            ArchiveRating.Nsfw or ArchiveRating.Adult => settings.RotateMature,
             _ => settings.RotateUnknown
         };
         if (!allowed) return;

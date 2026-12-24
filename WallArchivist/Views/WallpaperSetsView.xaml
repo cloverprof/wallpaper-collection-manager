@@ -191,6 +191,7 @@
                                 <StackPanel Spacing="2">
                                     <CheckBox x:Name="SetEveryoneRating" Content="{StaticResource Text_EveryoneG}" MinWidth="0" Checked="SetRating_Changed" Unchecked="SetRating_Changed" />
                                     <CheckBox x:Name="SetGuidanceRating" Content="{StaticResource Text_ParentalGuidancePG13}" MinWidth="0" Checked="SetRating_Changed" Unchecked="SetRating_Changed" />
+                                    <CheckBox x:Name="SetNsfwRating" Content="{StaticResource Text_RatingNsfw}" MinWidth="0" Checked="SetRating_Changed" Unchecked="SetRating_Changed" />
                                     <CheckBox x:Name="SetMatureRating" Content="{StaticResource Text_MatureR18}" MinWidth="0" Checked="SetRating_Changed" Unchecked="SetRating_Changed" />
                                     <CheckBox x:Name="SetUnknownRating" Content="{StaticResource Text_UnknownRating}" MinWidth="0" Checked="SetRating_Changed" Unchecked="SetRating_Changed" />
                                 </StackPanel>

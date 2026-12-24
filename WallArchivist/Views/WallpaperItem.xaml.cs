@@ -787,16 +787,16 @@ public sealed partial class WallpaperItem : UserControl
         groups.Items.Add(addGroup);
         menu.Items.Add(groups);
 
-        var rating = new ToggleMenuFlyoutItem { Text = UiText.Get("手动标记为 R18"), IsChecked = wallpaper.IsR18 };
-        rating.Click += (_, _) =>
-        {
-            wallpaper.IsR18 = rating.IsChecked;
-            favorites?.SetR18(projectPath, wallpaper.IsR18);
-            viewModel?.UpdateHistoryRating(wallpaper);
-            if (ReferenceEquals(Entry?.Wallpaper, wallpaper)) UpdateEntry();
-            viewModel?.RefreshFilters();
-        };
-        menu.Items.Add(rating);
+        menu.Items.Add(ArchiveRatingMenus.CreateSubmenu(
+            [wallpaper],
+            viewModel,
+            XamlRoot,
+            onChanged: () =>
+            {
+                if (ReferenceEquals(Entry?.Wallpaper, wallpaper)) UpdateEntry();
+                viewModel?.RefreshFilters();
+            },
+            findHostPage: () => ArchiveRatingMenus.FindMainPage(this)));
 
         if (unsubscribeAction is not null)
         {
@@ -843,11 +843,22 @@ public sealed partial class WallpaperItem : UserControl
     {
         if (XamlRoot is not { } root) return;
         var lines = tags.Select(tag => $"{MainPage.FacetName(tag.Key.Kind)} · {tag.Name}\n{tag.Evidence}");
-        var list = new TextBlock { Text = string.Join("\n\n", lines), TextWrapping = TextWrapping.Wrap };
+        var contentPanel = new StackPanel { Spacing = 8 };
+        if (WallpaperContentRatings.FormatOriginNote(wallpaper) is { } originNote)
+        {
+            contentPanel.Children.Add(new TextBlock
+            {
+                Text = originNote,
+                FontSize = 11.5,
+                Foreground = ThemeService.Brush("TextSecondaryBrush"),
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+        contentPanel.Children.Add(new TextBlock { Text = string.Join("\n\n", lines), TextWrapping = TextWrapping.Wrap });
         var dialog = new ContentDialog
         {
             Title = wallpaper.DisplayName,
-            Content = new ScrollViewer { MaxHeight = 360, Content = list },
+            Content = new ScrollViewer { MaxHeight = 360, Content = contentPanel },
             XamlRoot = root,
             CloseButtonText = UiText.Get("关闭"),
             DefaultButton = ContentDialogButton.Close

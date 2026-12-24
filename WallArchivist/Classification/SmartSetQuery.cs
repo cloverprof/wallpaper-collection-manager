@@ -26,7 +26,8 @@ internal sealed record SmartSetQuery(
     bool ThemeCachedOnly,
     bool WorkshopFavoriteFilter,
     ulong[]? WorkshopFavoriteIds,
-    GallerySortRule[]? SortRules)
+    GallerySortRule[]? SortRules,
+    int RatingFilterVersion = 0)
 {
     internal const int MaxNameLength = 60;
     internal const int MaxFavoriteIds = 50_000;
@@ -54,9 +55,7 @@ internal sealed record SmartSetQuery(
             chips.AddCommitted(raw);
         var committedTokens = chips.CommittedTokens.ToArray();
 
-        var ratings = (query.AgeRatings & ~WallpaperRatingFilter.All) == 0
-            ? query.AgeRatings
-            : WallpaperRatingFilter.All;
+        var ratings = WallpaperContentRatings.MigrateLegacyFilter(query.AgeRatings, query.RatingFilterVersion);
 
         bool hasWorkshopFav = query.WorkshopFavoriteFilter;
         ulong[]? favoriteIds = hasWorkshopFav
@@ -83,7 +82,8 @@ internal sealed record SmartSetQuery(
             query.ThemeCachedOnly,
             hasWorkshopFav,
             favoriteIds,
-            sortRules);
+            sortRules,
+            WallpaperContentRatings.CurrentFilterVersion);
     }
 
     public static SmartSetQuery FromSavedView(SavedGalleryView view)
@@ -108,7 +108,8 @@ internal sealed record SmartSetQuery(
             view.ThemeCachedOnly,
             WorkshopFavoriteFilter: false,
             WorkshopFavoriteIds: null,
-            SortRules: sortRules));
+            SortRules: sortRules,
+            RatingFilterVersion: WallpaperContentRatings.CurrentFilterVersion));
     }
 
     public static bool HasRandomSort(IReadOnlyList<GallerySortRule>? rules) =>

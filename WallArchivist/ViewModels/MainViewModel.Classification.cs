@@ -606,7 +606,10 @@ public partial class MainViewModel
             _personalRulesLoaded = true;
         }
         for (int i = 0; i < wallpapers.Length; i++)
+        {
             wallpapers[i].WorkshopRating = WallpaperContentRatings.FromTags(snapshot[i].WorkshopTags);
+            index.UpdateRatingTag(snapshot[i].Key, wallpapers[i].EffectiveArchiveRating, WallpaperContentRatings.FormatOriginNote(wallpapers[i]));
+        }
         _history = await Task.Run(() => ClassificationHistory.Refresh(LocalDataPaths.ProfileDirectory,
             _personalRules, effectiveRules, index, wallpapers, resetHistoryMatches));
         for (int i = 0; i < wallpapers.Length; i++)
@@ -629,7 +632,9 @@ public partial class MainViewModel
             .Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         return new ClassificationInput(wallpaper.ProjectJsonPath!, wallpaper.WorkshopId, wallpaper.Title ?? "",
             wallpaper.Alias, wallpaper.WallpaperType, tags, [], metadata?.AuthorId,
-            string.IsNullOrWhiteSpace(name) ? wallpaper.ProjectAuthor : name);
+            string.IsNullOrWhiteSpace(name) ? wallpaper.ProjectAuthor : name,
+            wallpaper.EffectiveArchiveRating,
+            WallpaperContentRatings.FormatOriginNote(wallpaper));
     }
 
     public void SetClassificationFilters(IReadOnlyList<FacetKey> filters)
@@ -731,7 +736,7 @@ public partial class MainViewModel
                 if (favOnly && !wallpaper.IsFavorite) continue;
                 if (categoryFilter is not null && wallpaper.Category != categoryFilter) continue;
                 if (workshopFavorites is not null && !workshopFavorites.Contains(WorkshopSubscriptions.IdOf(wallpaper))) continue;
-                if (filterRating && !effectiveRatings.Allows(wallpaper.EffectiveRating)) continue;
+                if (filterRating && !effectiveRatings.Allows(wallpaper.EffectiveArchiveRating)) continue;
             }
 
             if (hasClassificationOrSearch)
@@ -1220,6 +1225,7 @@ public partial class MainViewModel
             throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
         var parsed = await Task.Run(() => ClassificationRules.Parse(json));
         var (personal, visualOverrides) = parsed.ExtractAndStripVisualOverrides();
+        (personal, _) = personal.ExtractAndStripRatingOverrides();
         await WithClassificationUpdateAsync(async () =>
         {
             if (visualOverrides.Length > 0)
@@ -1236,7 +1242,15 @@ public partial class MainViewModel
         if (System.Text.Encoding.UTF8.GetByteCount(rawText) > ClassificationStore.MaxRuleBytes)
             throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
         var activeCommunity = _communityState.Enabled ? _communityRules : null;
-        return CommunityClassification.MergePatchIntoPersonal(_personalRules, activeCommunity, rawText).Summary;
+        var (_, summary, _, ratingOverrides) = CommunityClassification.MergePatchWithOverrides(_personalRules, activeCommunity, rawText);
+        if (ratingOverrides.Length == 0)
+            return summary;
+        var plan = EvaluateRatingPatch(ratingOverrides);
+        return summary with
+        {
+            RejectedCoverDowngrades = plan.RejectedCoverDowngrades.Length,
+            PendingRatingReviews = plan.TotalPendingCount
+        };
     }
 
     internal ClassificationImpactDiff PreviewPersonalRuleImpact(string rawText, bool fullReplace)
@@ -1245,8 +1259,8 @@ public partial class MainViewModel
             throw new InvalidDataException(UiText.Get("规则文件不得大于 8 MB。"));
         var activeCommunity = _communityState.Enabled ? _communityRules : null;
         var nextPersonal = fullReplace
-            ? ClassificationRules.Parse(rawText).ExtractAndStripVisualOverrides().CleanedRules
-            : CommunityClassification.MergePatchWithVisuals(_personalRules, activeCommunity, rawText).PersonalRules;
+            ? ClassificationRules.Parse(rawText).ExtractAndStripVisualOverrides().CleanedRules.ExtractAndStripRatingOverrides().CleanedRules
+            : CommunityClassification.MergePatchWithOverrides(_personalRules, activeCommunity, rawText).PersonalRules;
         var nextEffective = CommunityClassification.Combine(_communityRules, nextPersonal, _communityState);
         var wallpapers = _wallpapers.Where(w => w.ProjectJsonPath is not null).ToArray();
         var inputs = wallpapers.Select(w => IndexInput(w, _workshopCache)).ToArray();
@@ -1296,22 +1310,73 @@ public partial class MainViewModel
         await WithClassificationUpdateAsync(async () =>
         {
             var activeCommunity = _communityState.Enabled ? _communityRules : null;
-            var (mergedPersonal, mergeSummary, visualOverrides) = await Task.Run(() =>
-                CommunityClassification.MergePatchWithVisuals(_personalRules, activeCommunity, rawText));
-            summary = mergeSummary;
+            var (mergedPersonal, mergeSummary, visualOverrides, ratingOverrides) = await Task.Run(() =>
+                CommunityClassification.MergePatchWithOverrides(_personalRules, activeCommunity, rawText));
+
+            var ratingPlan = ratingOverrides.Length > 0 ? EvaluateRatingPatch(ratingOverrides) : null;
+            summary = ratingPlan is null
+                ? mergeSummary
+                : mergeSummary with
+                {
+                    RejectedCoverDowngrades = ratingPlan.RejectedCoverDowngrades.Length,
+                    PendingRatingReviews = ratingPlan.TotalPendingCount
+                };
+
             bool hasSemanticChanges = mergeSummary.AddedWorks + mergeSummary.UpdatedWorks
                 + mergeSummary.AddedCharacters + mergeSummary.AddedScenery + mergeSummary.UpsertedItems > 0;
             if (visualOverrides.Length > 0)
                 await Task.Run(() => _visualStyleIndex.ApplyVisualOverrides(visualOverrides, save: true));
+
+            if (ratingPlan is { ApplyDirect.Length: > 0 })
+                ApplyDirectRatingPlan(ratingPlan.ApplyDirect);
+
             var effective = hasSemanticChanges
                 ? CommunityClassification.Combine(_communityRules, mergedPersonal, _communityState)
                 : _classificationRules;
             await RebuildClassificationAsync(effective, _workshopCache,
                 savePersonalRules: hasSemanticChanges ? mergedPersonal : null);
+
+            if (ratingPlan is { TotalPendingCount: > 0 })
+                EnqueuePendingRatingSuggestions(ratingPlan.PendingDowngrades.Concat(ratingPlan.PendingManualConflicts));
+
             ClassificationNotice = null;
             FilterWallpapers(forceNotify: true);
         });
         return summary;
+    }
+
+    private RatingPatchPlan EvaluateRatingPatch(IReadOnlyList<ItemRatingPatch> patches)
+    {
+        var byWorkshopId = _wallpapers
+            .Where(w => !string.IsNullOrEmpty(w.WorkshopId) && !string.IsNullOrEmpty(w.ProjectJsonPath))
+            .DistinctBy(w => w.WorkshopId!, StringComparer.Ordinal)
+            .ToDictionary(w => w.WorkshopId!, StringComparer.Ordinal);
+
+        return ArchiveRatingPatchPlanner.Evaluate(patches, id =>
+            byWorkshopId.TryGetValue(id, out var wp)
+                ? new RatingPatchTarget(id, wp.ProjectJsonPath!, wp.Title ?? id, wp.RawWorkshopRating, wp.RefinedRating, wp.RatingSource)
+                : null);
+    }
+
+    private void ApplyDirectRatingPlan(DirectRatingChange[] directChanges)
+    {
+        var byPath = _wallpapers
+            .Where(w => !string.IsNullOrEmpty(w.ProjectJsonPath))
+            .DistinctBy(w => w.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(w => w.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
+
+        var metadataChanges = new List<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)>(directChanges.Length);
+        var touched = new List<WallpaperInfo>(directChanges.Length);
+        foreach (var change in directChanges)
+        {
+            if (!byPath.TryGetValue(change.ProjectJsonPath, out var wp)) continue;
+            wp.RefinedRating = change.Rating;
+            wp.RatingSource = change.Source;
+            metadataChanges.Add((change.ProjectJsonPath, change.Rating, change.Source));
+            touched.Add(wp);
+        }
+        if (metadataChanges.Count > 0)
+            ApplyPersistedRatingChanges(metadataChanges, touched);
     }
 
     internal async Task RenameClassificationCategoryAsync(FacetKey key, string newName, bool keepOldNameAsAlias)

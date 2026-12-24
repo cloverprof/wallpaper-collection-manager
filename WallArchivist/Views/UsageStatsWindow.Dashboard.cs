@@ -811,7 +811,7 @@ internal sealed partial class UsageStatsWindow
             info.Children.Add(new TextBlock
             {
                 Text = UsageStatsFormatters.FormatWallpaperType(wp.WallpaperType)
-                    + (wp.EffectiveRating == WallpaperContentRating.Mature ? " · R-18" : ""),
+                    + (CardLayoutSpec.FormatRatingText(wp.EffectiveArchiveRating) is { Length: > 0 } badge ? $" · {badge}" : ""),
                 FontSize = 12,
                 Foreground = _textSecondaryBrush
             });

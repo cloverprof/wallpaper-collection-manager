@@ -137,6 +137,8 @@ The snippet below is a **fictional test fixture** checked by `WallArchivist.Clas
       ],
       "sceneryIds": ["example-lake"],
       "customTags": ["左侧留白", "全年龄", "白天"],
+      "rating": "safe",
+      "ratingBasis": "cover",
       "visual": {
         "styleScales": ["anime-fresh", "urban-city"],
         "colorTones": ["blue"],
@@ -156,6 +158,13 @@ The snippet below is a **fictional test fixture** checked by `WallArchivist.Clas
 - Every referenced work, `(workId, characterId)` pair, and scenery ID must exist in the active catalog or in this patch.
 - Reject generic poison aliases such as `4K`, `60fps`, `Live2D`, `wallpaper`, `anime`, `动态`, `壁纸`, format names, and single ASCII characters. Set `requiresWork: true` for single CJK character names or ambiguous names. Set `matchWholeWords: true` for short Latin names.
 - Omit evidence on straightforward matches. For difficult cases, use `workEvidence` (keyed by an ID also listed in `workIds`), character `evidence`, or `vision` (`source`, optional `clue`). Never claim to have viewed a frame you did not inspect. Use `customTags` from the 4 standard objective groups above for private search and smart sets (community submission sanitization strips `customTags` and `visual` automatically).
+- Optional `items[*].rating` & `items[*].ratingBasis` contract (backward compatible with `version: 1`, applied to personal `metadata.json` and stripped before saving `classification.rules.json` or community packs):
+  - `rating`: exact lowercase `"safe" | "mild" | "nsfw" | "adult"` (display names: 全年龄 / 轻度擦边 / 工作场所不宜 / R-18). Invalid values fail validation with an error naming the item ID and field.
+  - `ratingBasis`: optional exact lowercase `"cover" | "full"` (omitted defaults to `"cover"`). Supplying `ratingBasis` without `rating` fails validation.
+  - Strict downgrade and manual-override guardrails:
+    - **Manual ratings are never overwritten:** if the wallpaper has `RatingSource == Manual`, AI patches never alter it directly; stricter proposals enter **Pending review** as suggestions.
+    - **`ratingBasis: "cover"` (default):** tightening or filling `Unknown` applies immediately as `RatingSource.AiPatch`; any downgrade looser than the Steam Workshop mapping (`Everyone → safe`, `Questionable → mild`, `Mature → adult`) is **rejected**, and the import preview reports `已拒绝 N 条仅凭封面的降级`.
+    - **`ratingBasis: "full"`:** tightening applies immediately; any downgrade relative to Workshop **never auto-applies** and enters **Pending review** as a rating downgrade suggestion requiring explicit user opt-in.
 - Optional `items[*].visual` contract (backward compatible with `version: 1`, applied atomically to `visual-style-index.json` and stripped before saving `classification.rules.json`):
   - All four subfields are optional: `styleScales` (`string[]`), `colorTones` (`string[]`), `brightness` (`string`), `complexity` (`string`). For example, supply only `styleScales` to correct style without overriding pixel-derived `colorTones`, `brightness`, or `complexity`.
   - Every provided ID is strictly validated against `VisualStyleTaxonomy` (exact lowercase canonical IDs listed in section 3). Unknown, misspelled, uppercase, or blank IDs fail validation with an error naming the item ID and field.

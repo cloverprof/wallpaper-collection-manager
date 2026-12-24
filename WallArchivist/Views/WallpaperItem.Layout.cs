@@ -601,7 +601,7 @@ public sealed partial class WallpaperItem
                 _showSizeBadge,
                 entry?.DiskSizeLabel,
                 _showRatingBadge,
-                cover?.EffectiveRating ?? WallpaperContentRating.Unknown,
+                cover?.EffectiveArchiveRating ?? ArchiveRating.Unknown,
                 entry?.SortBadge);
             MetaLeftText.Text = inline;
             MetaRightText.Text = "";
@@ -617,7 +617,7 @@ public sealed partial class WallpaperItem
             _showSizeBadge,
             entry?.DiskSizeLabel,
             _showRatingBadge,
-            cover?.EffectiveRating ?? WallpaperContentRating.Unknown);
+            cover?.EffectiveArchiveRating ?? ArchiveRating.Unknown);
         string singleRight = CardLayoutSpec.FormatSingleMetaRight(_showSizeBadge, entry?.SortBadge);
 
         MetaLeftText.Text = singleLeft;

@@ -544,13 +544,20 @@
                                         <Flyout x:Name="AgeRatingFlyout" Placement="BottomEdgeAlignedLeft">
                                             <StackPanel MinWidth="218" Spacing="8">
                                                 <TextBlock Text="{StaticResource Text_AgeRating}" FontWeight="SemiBold" />
+                                                <ToggleButton x:Name="PublicModeToggle" Content="{StaticResource Text_PublicMode}"
+                                                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                              Click="PublicModeToggle_Click"
+                                                              ToolTipService.ToolTip="{StaticResource Text_PublicModeTip}" />
                                                 <StackPanel Spacing="2">
                                                     <CheckBox x:Name="EveryoneRating" Content="{StaticResource Text_EveryoneG}" MinWidth="0" />
                                                     <CheckBox x:Name="GuidanceRating" Content="{StaticResource Text_ParentalGuidancePG13}" MinWidth="0" />
+                                                    <CheckBox x:Name="NsfwRating" Content="{StaticResource Text_RatingNsfw}" MinWidth="0" />
                                                     <CheckBox x:Name="MatureRating" Content="{StaticResource Text_MatureR18}" MinWidth="0" />
                                                     <CheckBox x:Name="UnknownRating" Content="{StaticResource Text_UnknownRating}" MinWidth="0"
                                                               ToolTipService.ToolTip="{StaticResource Text_ShowWallpapersWithoutAKnownRating}" />
                                                 </StackPanel>
+                                                <HyperlinkButton x:Name="RefinedRatingsLink" Padding="0,2,0,0" FontSize="11.5"
+                                                                 Visibility="Collapsed" Click="RefinedRatingsLink_Click" />
                                                 <Border Height="1" Background="{ThemeResource BorderBrush}" />
                                                 <ToggleButton x:Name="MissingCharacterToggle" Content="{StaticResource Text_MissingCharacterTags}"
                                                               Click="MissingCharacterToggle_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"

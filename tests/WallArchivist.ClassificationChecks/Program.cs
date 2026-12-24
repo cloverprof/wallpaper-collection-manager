@@ -361,7 +361,7 @@ var coverCandidates = new Dictionary<string, WallpaperInfo> { ["21"] = everyone,
 int CoverPriority(FacetKey _, string key) => ClassificationFolderCover.PriorityOf(coverCandidates[key]);
 Check(directoryIndex.Options(FacetKind.Work, ["22", "21"], [], coverPriority: CoverPriority).Single() is { Count: 2, CoverWallpaperKey: "21" }
     && new[] { everyone, questionable, unknown, mature, new WallpaperInfo() }
-        .Select(wallpaper => ClassificationFolderCover.PriorityOf(wallpaper)).SequenceEqual([0, 1, 2, 3, int.MaxValue]),
+        .Select(wallpaper => ClassificationFolderCover.PriorityOf(wallpaper)).SequenceEqual([0, 1, 2, 4, int.MaxValue]),
     "Automatic covers use the lowest known rating and require a preview");
 everyone.IsR18 = true;
 Check(everyone.EffectiveRating == WallpaperContentRating.Mature && mature.EffectiveRating == WallpaperContentRating.Mature,
@@ -506,7 +506,7 @@ try
     folderStore.SaveDirectorySettings(saved with
     {
         SceneryShortcut = sceneryShortcut,
-        SavedViews = [legacyView, legacyView with { Name = "Mixed ratings", AgeRatings = mixedRatings }]
+        SavedViews = [legacyView, legacyView with { Name = "Mixed ratings", AgeRatings = mixedRatings, RatingFilterVersion = WallpaperContentRatings.CurrentFilterVersion }]
     });
     var ratingSettings = folderStore.ReadDirectorySettings();
     Check(ratingSettings.SceneryShortcut == sceneryShortcut
@@ -628,6 +628,7 @@ WallArchivist.ClassificationChecks.WindowPresetsChecks.Run(Check);
 WallArchivist.ClassificationChecks.BatchToolbarAndLinkageChecks.Run(Check);
 WallArchivist.ClassificationChecks.StatusBarUndoChecks.Run(Check);
 WallArchivist.ClassificationChecks.TopicWorkToggleChecks.Run(Check);
+WallArchivist.ClassificationChecks.ArchiveRatingChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");
@@ -920,7 +921,7 @@ static async Task InspectLibraryAsync(string workshop, string ruleFile, bool fet
         var metadata = item.WorkshopId is { } id ? cache.Items.GetValueOrDefault(id) : null;
         var combinedTags = item.WorkshopTags.Concat(metadata?.Tags ?? []).ToArray();
         item.WorkshopRating = WallpaperContentRatings.FromTags(combinedTags);
-        item.IsR18 = localMetadata.GetValueOrDefault(item.ProjectJsonPath!)?.IsR18 == true;
+        (item.RefinedRating, item.RatingSource) = localMetadata.GetValueOrDefault(item.ProjectJsonPath!)?.ResolveRefinedRating() ?? default;
         return new ClassificationInput(item.ProjectJsonPath!, item.WorkshopId, item.Title ?? "", item.Alias,
             item.WallpaperType, combinedTags, [],
             metadata?.AuthorId, metadata?.AuthorId is { } authorId ? cache.Names.GetValueOrDefault(authorId) : item.ProjectAuthor);

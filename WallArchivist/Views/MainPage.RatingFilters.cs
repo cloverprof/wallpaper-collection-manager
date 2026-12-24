@@ -11,8 +11,9 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
-    private (CheckBox Box, WallpaperRatingFilter Rating)[] _ageRatingOptions = [];
+    private (CheckBox Box, WallpaperRatingFilter Rating, ArchiveRating Archive)[] _ageRatingOptions = [];
     private bool _refreshingRatingFilters;
+    private WallpaperRatingFilter _ratingsBeforePublicMode = WallpaperRatingFilter.All;
     private string _searchBeforeSceneryMode = "";
     private bool _foldersBeforeScenery;
     private bool _editingSceneryShortcut;
@@ -23,16 +24,18 @@ public sealed partial class MainPage
     {
         _ageRatingOptions =
         [
-            (EveryoneRating, WallpaperRatingFilter.Everyone),
-            (GuidanceRating, WallpaperRatingFilter.Questionable),
-            (MatureRating, WallpaperRatingFilter.Mature),
-            (UnknownRating, WallpaperRatingFilter.Unknown)
+            (EveryoneRating, WallpaperRatingFilter.Everyone, ArchiveRating.Safe),
+            (GuidanceRating, WallpaperRatingFilter.Questionable, ArchiveRating.Mild),
+            (NsfwRating, WallpaperRatingFilter.Nsfw, ArchiveRating.Nsfw),
+            (MatureRating, WallpaperRatingFilter.Mature, ArchiveRating.Adult),
+            (UnknownRating, WallpaperRatingFilter.Unknown, ArchiveRating.Unknown)
         ];
-        foreach (var (box, _) in _ageRatingOptions)
+        foreach (var (box, _, _) in _ageRatingOptions)
         {
             box.Checked += AgeRating_Changed;
             box.Unchecked += AgeRating_Changed;
         }
+        AgeRatingFlyout.Opening += (_, _) => RefreshAgeRatingFilters();
         RefreshAgeRatingFilters();
         UpdateSceneryShortcutBinding();
     }
@@ -44,12 +47,28 @@ public sealed partial class MainPage
         {
             bool sceneryOnly = ViewModel.GeneralSceneryOnly;
             var displayedRatings = sceneryOnly ? WallpaperRatingFilter.Everyone : ViewModel.AgeRatings;
-            foreach (var (box, rating) in _ageRatingOptions)
+            var (safeCount, mildCount, nsfwCount, adultCount, unknownCount, refinedCount) = ViewModel.GetArchiveRatingCounts();
+            foreach (var (box, rating, archive) in _ageRatingOptions)
             {
+                int count = archive switch
+                {
+                    ArchiveRating.Safe => safeCount,
+                    ArchiveRating.Mild => mildCount,
+                    ArchiveRating.Nsfw => nsfwCount,
+                    ArchiveRating.Adult => adultCount,
+                    _ => unknownCount
+                };
+                box.Content = $"{WallpaperContentRatings.DisplayName(archive)} {count:N0}";
                 box.IsChecked = (displayedRatings & rating) != 0;
                 box.IsEnabled = !sceneryOnly;
             }
+            PublicModeToggle.IsChecked = !sceneryOnly && ViewModel.AgeRatings == WallpaperRatingFilter.Everyone;
+            PublicModeToggle.IsEnabled = !sceneryOnly;
             SceneryModeToggle.IsChecked = sceneryOnly;
+
+            RefinedRatingsLink.Visibility = refinedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (refinedCount > 0)
+                RefinedRatingsLink.Content = UiText.Format($"其中 {refinedCount:N0} 张已修正");
 
             string description = sceneryOnly ? UiText.Get("正在显示大众级风景。退出此模式可恢复年龄分级勾选。")
                 : UiText.Get("可同时勾选多个年龄分级。在菜单下方可直接打开大众级风景模式。");
@@ -63,10 +82,44 @@ public sealed partial class MainPage
     {
         if (_refreshingRatingFilters || ViewModel.GeneralSceneryOnly) return;
         var ratings = WallpaperRatingFilter.None;
-        foreach (var (box, rating) in _ageRatingOptions)
+        foreach (var (box, rating, _) in _ageRatingOptions)
             if (box.IsChecked == true) ratings |= rating;
         ViewModel.AgeRatings = ratings;
+        _refreshingRatingFilters = true;
+        try { PublicModeToggle.IsChecked = ratings == WallpaperRatingFilter.Everyone; }
+        finally { _refreshingRatingFilters = false; }
         UpdateUI(resetScroll: true);
+    }
+
+    private void PublicModeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_refreshingRatingFilters || ViewModel.GeneralSceneryOnly) return;
+        bool enable = PublicModeToggle.IsChecked == true;
+        if (enable)
+        {
+            if (ViewModel.AgeRatings != WallpaperRatingFilter.Everyone)
+                _ratingsBeforePublicMode = ViewModel.AgeRatings;
+            ViewModel.AgeRatings = WallpaperRatingFilter.Everyone;
+        }
+        else
+        {
+            ViewModel.AgeRatings = _ratingsBeforePublicMode == WallpaperRatingFilter.Everyone
+                || _ratingsBeforePublicMode == WallpaperRatingFilter.None
+                ? WallpaperRatingFilter.All
+                : _ratingsBeforePublicMode;
+        }
+        RefreshAgeRatingFilters();
+        UpdateUI(resetScroll: true);
+    }
+
+    private void RefinedRatingsLink_Click(object sender, RoutedEventArgs e)
+    {
+        AgeRatingFlyout.Hide();
+        if (ViewModel.GeneralSceneryOnly)
+            SetGeneralSceneryOnly(false);
+        string current = _searchChips.EffectiveQuery;
+        string next = WallpaperSearchQuery.ToggleSyntaxToken(current, "is:rating-edited");
+        RestoreSearchStateFromCombined(next, updateUi: true);
     }
 
     private void SceneryModeToggle_Changed(object sender, RoutedEventArgs e)

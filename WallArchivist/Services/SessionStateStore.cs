@@ -74,6 +74,7 @@ internal sealed record SessionState
     public string SearchText { get; init; } = "";
     public string ClassificationSearchText { get; init; } = "";
     public WallpaperRatingFilter AgeRatings { get; init; } = WallpaperRatingFilter.All;
+    public int RatingFilterVersion { get; init; } = 0;
     public string SelectedCategory { get; init; } = "All";
     public bool MissingCharacterOnly { get; init; }
     public bool UnclassifiedOnly { get; init; }
@@ -88,7 +89,7 @@ internal sealed record SessionState
         var normalizedMode = Enum.IsDefined(WindowMode) ? WindowMode : SessionWindowMode.Dock;
         var normalizedSection = Enum.IsDefined(ActiveSection) ? ActiveSection : SessionWorkspaceSection.Classification;
         var normalizedBounds = WindowBounds is { IsValid: true } validBounds ? validBounds : null;
-        var normalizedRatings = (AgeRatings & ~WallpaperRatingFilter.All) == 0 ? AgeRatings : WallpaperRatingFilter.All;
+        var normalizedRatings = WallpaperContentRatings.MigrateLegacyFilter(AgeRatings, RatingFilterVersion);
 
         var folders = NormalizeFolders(ClassificationFolders);
         var groupings = (ClassificationGroupings ?? [])
@@ -123,6 +124,7 @@ internal sealed record SessionState
             SearchText = SearchText ?? "",
             ClassificationSearchText = ClassificationSearchText ?? "",
             AgeRatings = normalizedRatings,
+            RatingFilterVersion = WallpaperContentRatings.CurrentFilterVersion,
             SelectedCategory = safeCategory,
             WorkshopFavoritesOnly = safeWorkshopFavOnly,
             WorkshopFavoriteIds = safeFavIds,

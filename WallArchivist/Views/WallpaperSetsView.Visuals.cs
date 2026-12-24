@@ -273,7 +273,7 @@ internal static class ReviewSetVisuals
         if (type.Length > 0) parts.Add(type);
         if (wallpaper.CachedDiskBytes > 0)
             parts.Add(WallpaperDiskSize.FormatCompact(wallpaper.CachedDiskBytes));
-        string rating = CardLayoutSpec.FormatRatingText(wallpaper.EffectiveRating);
+        string rating = CardLayoutSpec.FormatRatingText(wallpaper.EffectiveArchiveRating);
         if (rating.Length > 0) parts.Add(rating);
         return string.Join(" · ", parts);
     }

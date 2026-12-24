@@ -110,13 +110,17 @@ public sealed partial class MainPage
 
         menu.Items.Add(new MenuFlyoutSeparator());
 
-        var markR18 = new MenuFlyoutItem { Text = UiText.Get("批量标记为 R18") };
-        markR18.Click += (_, _) => RunBatchR18(selected, isR18: true);
-        menu.Items.Add(markR18);
-
-        var unmarkR18 = new MenuFlyoutItem { Text = UiText.Get("批量取消 R18 标记") };
-        unmarkR18.Click += (_, _) => RunBatchR18(selected, isR18: false);
-        menu.Items.Add(unmarkR18);
+        menu.Items.Add(ArchiveRatingMenus.CreateSubmenu(
+            selected,
+            ViewModel,
+            XamlRoot,
+            onChanged: () => UpdateUI(),
+            showToast: (title, msg, actionText, action) =>
+            {
+                if (actionText is not null && action is not null) ShowToastNotification(title, msg, actionText, action);
+                else ShowToastNotification(title, msg);
+            },
+            findHostPage: () => this));
 
         menu.Items.Add(new MenuFlyoutSeparator());
 
@@ -229,27 +233,6 @@ public sealed partial class MainPage
         {
             UiSoundService.Shared.Play(UiSoundCue.SoftBack);
             ShowToastNotification(UiText.Get("清除失败"), error.Message);
-        }
-    }
-
-    private void RunBatchR18(WallpaperInfo[] selected, bool isR18)
-    {
-        try
-        {
-            int updated = ViewModel.SetWallpapersR18(selected, isR18);
-            if (updated > 0)
-            {
-                UiSoundService.Shared.Play(UiSoundCue.Confirm);
-                UpdateUI();
-                ShowToastNotification(UiText.Get("分级已更新"),
-                    isR18 ? UiText.Format($"已将 {updated:N0} 张壁纸标记为 R18（Ctrl+Z 可撤销）。")
-                          : UiText.Format($"已取消 {updated:N0} 张壁纸的 R18 标记（Ctrl+Z 可撤销）。"));
-            }
-        }
-        catch (Exception error) when (IsBatchError(error))
-        {
-            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
-            ShowToastNotification(UiText.Get("错误"), error.Message);
         }
     }
 

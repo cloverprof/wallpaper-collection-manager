@@ -152,8 +152,8 @@ internal sealed class WallpaperSearchQuery
             }
             case SearchField.Rating:
             {
-                var wanted = ParseRatingAlias(clause.RawValue);
-                return wanted is not null && wp.EffectiveRating == wanted.Value;
+                var wanted = WallpaperContentRatings.ParseArchiveRatingAlias(clause.RawValue);
+                return wanted is not null && wp.EffectiveArchiveRating == wanted.Value;
             }
             case SearchField.WorkshopId:
             {
@@ -263,10 +263,16 @@ internal sealed class WallpaperSearchQuery
                 ctx.HasManualOverride,
             "approved" or "trophy" or "精选" =>
                 ctx.IsApproved,
-            "r18" or "mature" or "nsfw" or "成人" =>
-                ctx.Wallpaper.EffectiveRating == WallpaperContentRating.Mature,
-            "g" or "everyone" or "safe" or "大众" =>
-                ctx.Wallpaper.EffectiveRating == WallpaperContentRating.Everyone,
+            "r18" or "mature" or "adult" or "成人" =>
+                ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Adult,
+            "nsfw" or "工作场所不宜" =>
+                ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Nsfw,
+            "mild" or "擦边" or "轻度擦边" =>
+                ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Mild,
+            "rating-edited" or "rating-refined" or "已修正分级" or "分级已修正" =>
+                ctx.Wallpaper.IsRatingRefined,
+            "g" or "everyone" or "safe" or "大众" or "全年龄" =>
+                ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Safe,
             "cached" or "themecache" or "已缓存" or "主题缓存" =>
                 ctx.HasThemeCache,
             "themed" or "themeoverride" or "已调主题" or "自定义主题" =>
@@ -404,15 +410,6 @@ internal sealed class WallpaperSearchQuery
         "image" or "图片" => "image",
         "unknown" or "未知" => "unknown",
         var other => other
-    };
-
-    private static WallpaperContentRating? ParseRatingAlias(string raw) => raw.Trim().ToLowerInvariant() switch
-    {
-        "g" or "everyone" or "safe" or "大众" or "大众级" => WallpaperContentRating.Everyone,
-        "pg13" or "pg-13" or "questionable" or "家长指导" => WallpaperContentRating.Questionable,
-        "r18" or "r-18" or "mature" or "nsfw" or "成人" or "限制级" => WallpaperContentRating.Mature,
-        "unknown" or "未知" => WallpaperContentRating.Unknown,
-        _ => null
     };
 
     private static bool TryParseSize(string value, out long bytes, out SizeCompareOp op)
