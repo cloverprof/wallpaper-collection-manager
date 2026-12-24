@@ -613,7 +613,90 @@ internal static class AppearanceChecks
               && string.IsNullOrEmpty(CardLayoutSpec.FormatWallpaperTypeLabel("unknown_type")),
             "Wallpaper type labels resolve known WE types cleanly and skip unknown types");
 
+        RunCoverRotationConfigChecks(directory, check);
         File.Delete(Path.Combine(directory, AppearanceSettings.FileName));
+    }
+
+    private static void RunCoverRotationConfigChecks(string directory, Action<bool, string> check)
+    {
+        // Backward compatibility: legacy appearance.json omitting rotation pattern/transition defaults to Random + 300ms.
+        File.WriteAllText(Path.Combine(directory, AppearanceSettings.FileName), """{"scene":"city","intervalSeconds":12}""");
+        var legacy = AppearanceSettings.Read(directory);
+        check(legacy is { CoverRotationPattern: CoverRotationPattern.Random, CoverTransitionMs: 300, IntervalSeconds: 12 },
+            "Legacy appearance.json defaults CoverRotationPattern to Random and CoverTransitionMs to 300ms");
+
+        // All 6 patterns and transition presets round-trip through appearance.json.
+        foreach (var pattern in Enum.GetValues<CoverRotationPattern>())
+        {
+            int transition = CoverRotationScheduler.TransitionDurationPresetsMs[(int)pattern % CoverRotationScheduler.TransitionDurationPresetsMs.Length];
+            var saved = legacy with { CoverRotationPattern = pattern, CoverTransitionMs = transition, IntervalSeconds = 20 };
+            saved.Save(directory);
+            var loaded = AppearanceSettings.Read(directory);
+            check(loaded.CoverRotationPattern == pattern && loaded.CoverTransitionMs == transition && loaded.IntervalSeconds == 20,
+                $"Rotation pattern {pattern} and transition {transition}ms round-trip cleanly");
+        }
+
+        // Clamping and invalid enum fallback.
+        var lowClamp = (legacy with { CoverTransitionMs = -50, CoverRotationPattern = (CoverRotationPattern)99 }).Normalize();
+        var edgeLow = (legacy with { CoverTransitionMs = 199 }).Normalize();
+        var highClamp = (legacy with { CoverTransitionMs = 2001 }).Normalize();
+        var exactHigh = (legacy with { CoverTransitionMs = 2000 }).Normalize();
+        var customMid = (legacy with { CoverTransitionMs = 800 }).Normalize();
+        check(lowClamp is { CoverTransitionMs: 200, CoverRotationPattern: CoverRotationPattern.Random }
+              && edgeLow.CoverTransitionMs == 200
+              && highClamp.CoverTransitionMs == 2000
+              && exactHigh.CoverTransitionMs == 2000
+              && customMid.CoverTransitionMs == 800,
+            "CoverTransitionMs clamps to 200..2000 and invalid CoverRotationPattern falls back to Random");
+
+        // Deliberate isolation from ThemePresetStore: preset snapshot neither stores nor overwrites rotation preferences.
+        var presetSnapshot = ThemePresetSettings.FromAppearance(legacy with
+        {
+            Scene = "gilt",
+            CoverRotationPattern = CoverRotationPattern.DiagonalWave,
+            CoverTransitionMs = 1500,
+            IntervalSeconds = 60,
+            RotateCovers = false
+        });
+        string presetJson = System.Text.Json.JsonSerializer.Serialize(presetSnapshot, ClassificationRules.JsonOptions);
+        check(!presetJson.Contains("coverRotationPattern", StringComparison.OrdinalIgnoreCase)
+              && !presetJson.Contains("coverTransitionMs", StringComparison.OrdinalIgnoreCase),
+            "ThemePresetSettings deliberately excludes CoverRotationPattern and CoverTransitionMs");
+
+        var currentPrefs = legacy with
+        {
+            Scene = "city",
+            CoverRotationPattern = CoverRotationPattern.Checkerboard,
+            CoverTransitionMs = 1000,
+            IntervalSeconds = 8,
+            RotateCovers = true
+        };
+        var applied = presetSnapshot.ApplyTo(currentPrefs);
+        check(applied.Scene == "gilt"
+              && applied.CoverRotationPattern == CoverRotationPattern.Checkerboard
+              && applied.CoverTransitionMs == 1000
+              && applied.IntervalSeconds == 8
+              && applied.RotateCovers,
+            "Applying a theme preset preserves user's local rotation pattern, transition duration, interval, and toggle");
+
+        // Source-level regression guards for timer wiring, transition plumbing, preview cleanup, and guardrails.
+        string? repoRoot = FindRepoRootForCardChecks();
+        if (repoRoot is not null)
+        {
+            string coversCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "MainPage.Covers.cs"));
+            string itemCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.xaml.cs"));
+            string appearanceCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "MainPage.Appearance.cs"));
+            check(coversCs.Contains("ThemeService.Active.ThemeChanged += Covers_ThemeChanged", StringComparison.Ordinal)
+                  && coversCs.Contains("ThemeService.Active.ThemeChanged -= Covers_ThemeChanged", StringComparison.Ordinal)
+                  && coversCs.Contains("CardLayoutSpec.ComputeGridMetrics(", StringComparison.Ordinal)
+                  && coversCs.Contains("CoverRotationScheduler.ComputeCycleDelays(", StringComparison.Ordinal)
+                  && coversCs.Contains("UpdateCoverTimer()", StringComparison.Ordinal)
+                  && itemCs.Contains("CoverTransitionMs", StringComparison.Ordinal)
+                  && !itemCs.Contains("TimeSpan.FromMilliseconds(CoverCrossfadeStateMachine.CrossfadeDurationMs)", StringComparison.Ordinal)
+                  && appearanceCs.Contains("_rotationPreviewTimer", StringComparison.Ordinal)
+                  && appearanceCs.Contains("timer.Tick -= RotationPreviewTimer_Tick", StringComparison.Ordinal),
+                "Covers timer reacts live to ThemeChanged, uses cached grid columns, passes CoverTransitionMs, and releases preview timer");
+        }
     }
 
     private static string? FindRepoRootForCardChecks()

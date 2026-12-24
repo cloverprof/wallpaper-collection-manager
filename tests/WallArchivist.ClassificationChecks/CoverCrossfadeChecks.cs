@@ -196,5 +196,75 @@ internal static class CoverCrossfadeChecks
             && !sm.HasDisplayedCover
             && sm.ActiveCoverKey is null,
             "Clearing/pausing active item resets both layers cleanly");
+
+        // 15. Wave / Sequential / Checkerboard / Random grid-coordinate scheduler checks (4 cols x 3 rows).
+        int[] grid4x3 = Enumerable.Range(0, 12).ToArray();
+        check(CoverRotationScheduler.ComputeWaveSweepMs(5) == 2000
+            && CoverRotationScheduler.ComputeWaveSweepMs(12) == 4800
+            && CoverRotationScheduler.ComputeWaveSweepMs(15) == 6000
+            && CoverRotationScheduler.ComputeWaveSweepMs(30) == 6000
+            && CoverRotationScheduler.ComputeWaveSweepMs(120) == 6000,
+            "Wave sweep duration equals min(interval * 40%, 6000ms)");
+
+        var rowWave = CoverRotationScheduler.ComputeCycleDelays(grid4x3, columns: 4, CoverRotationPattern.RowWave, intervalSeconds: 12);
+        check(rowWave.Length == 12
+            && rowWave.Where(x => x.Row == 0).All(x => x.WaveOrder == 0 && x.DelayMs == 0)
+            && rowWave.Where(x => x.Row == 1).All(x => x.WaveOrder == 1 && x.DelayMs == 2400)
+            && rowWave.Where(x => x.Row == 2).All(x => x.WaveOrder == 2 && x.DelayMs == 4800),
+            "RowWave groups by real GridView row and spans 4800ms for 12s interval");
+
+        var rowWaveCap = CoverRotationScheduler.ComputeCycleDelays(grid4x3, columns: 4, CoverRotationPattern.RowWave, intervalSeconds: 30);
+        check(rowWaveCap.Max(x => x.DelayMs) == 6000 && rowWaveCap.Where(x => x.Row == 1).All(x => x.DelayMs == 3000),
+            "RowWave caps total sweep at 6000ms for 30s interval");
+
+        var colWave = CoverRotationScheduler.ComputeCycleDelays(grid4x3, columns: 4, CoverRotationPattern.ColumnWave, intervalSeconds: 12);
+        check(colWave.Where(x => x.Column == 0).All(x => x.WaveOrder == 0 && x.DelayMs == 0)
+            && colWave.Where(x => x.Column == 1).All(x => x.WaveOrder == 1 && x.DelayMs == 1600)
+            && colWave.Where(x => x.Column == 2).All(x => x.WaveOrder == 2 && x.DelayMs == 3200)
+            && colWave.Where(x => x.Column == 3).All(x => x.WaveOrder == 3 && x.DelayMs == 4800),
+            "ColumnWave groups by real GridView column and spreads evenly over sweep");
+
+        var diagWave = CoverRotationScheduler.ComputeCycleDelays(grid4x3, columns: 4, CoverRotationPattern.DiagonalWave, intervalSeconds: 12);
+        check(diagWave.All(x => x.WaveOrder == x.Row + x.Column)
+            && diagWave.Min(x => x.DelayMs) == 0
+            && diagWave.Max(x => x.DelayMs) == 4800
+            && diagWave.GroupBy(x => x.WaveOrder).All(g => g.Select(x => x.DelayMs).Distinct().Count() == 1)
+            && diagWave.GroupBy(x => x.WaveOrder).OrderBy(g => g.Key).Select(g => g.First().DelayMs)
+                .Zip(diagWave.GroupBy(x => x.WaveOrder).OrderBy(g => g.Key).Skip(1).Select(g => g.First().DelayMs), (a, b) => a < b).All(x => x),
+            "DiagonalWave orders strictly along row + col anti-diagonals within sweep");
+
+        var seq4 = CoverRotationScheduler.ComputeCycleDelays([10, 2, 7, 0], columns: 4, CoverRotationPattern.Sequential, intervalSeconds: 12);
+        check(seq4.Select(x => x.GridIndex).SequenceEqual([0, 2, 7, 10])
+            && seq4.Select(x => x.DelayMs).SequenceEqual([0, 3000, 6000, 9000]),
+            "Sequential sorts unsorted visible indices in real grid order with step = interval / count");
+
+        var seq12 = CoverRotationScheduler.ComputeCycleDelays(grid4x3, columns: 4, CoverRotationPattern.Sequential, intervalSeconds: 12);
+        check(seq12.Select(x => x.DelayMs).SequenceEqual(Enumerable.Range(0, 12).Select(i => i * 1000)),
+            "Sequential fires 12 visible folders at exact 1000ms steps over 12s cycle");
+
+        var checker = CoverRotationScheduler.ComputeCycleDelays(grid4x3, columns: 4, CoverRotationPattern.Checkerboard, intervalSeconds: 12);
+        check(checker.Where(x => (x.Row + x.Column) % 2 == 0).All(x => x.WaveOrder == 0 && x.DelayMs == 0)
+            && checker.Where(x => (x.Row + x.Column) % 2 == 1).All(x => x.WaveOrder == 1 && x.DelayMs == 6000),
+            "Checkerboard splits by (row + col) % 2 with exact half-cycle offset");
+
+        var randomDelays = CoverRotationScheduler.ComputeCycleDelays(grid4x3, columns: 4, CoverRotationPattern.Random, intervalSeconds: 12);
+        check(randomDelays.Length == 12
+            && randomDelays.All(x => x.DelayMs >= 0 && x.DelayMs < 12000)
+            && randomDelays.Select(x => x.WaveOrder).Distinct().Count() == 12
+            && !randomDelays.Select(x => x.WaveOrder).SequenceEqual(Enumerable.Range(0, 12)),
+            "Random assigns every card a distinct non-sequential slot inside interval");
+
+        // 16. Scrolled viewport normalization & edge cases.
+        int[] scrolled = Enumerable.Range(16, 12).ToArray();
+        var scrolledWave = CoverRotationScheduler.ComputeCycleDelays(scrolled, columns: 4, CoverRotationPattern.RowWave, intervalSeconds: 12);
+        check(scrolledWave.Where(x => x.Row == 4).All(x => x.WaveOrder == 0 && x.DelayMs == 0)
+            && scrolledWave.Where(x => x.Row == 6).All(x => x.WaveOrder == 2 && x.DelayMs == 4800),
+            "Scrolled non-zero starting row normalizes first visible wave to 0ms");
+
+        check(CoverRotationScheduler.ComputeCycleDelays([], columns: 4, CoverRotationPattern.RowWave, 12).Length == 0
+            && CoverRotationScheduler.ComputeCycleDelays([5], columns: 0, CoverRotationPattern.DiagonalWave, 12) is [{ Row: 5, Column: 0, WaveOrder: 0, DelayMs: 0 }]
+            && CoverRotationScheduler.ComputeCycleDelays([0, 1, 2], columns: 4, CoverRotationPattern.RowWave, 12).All(x => x.DelayMs == 0)
+            && CoverRotationScheduler.TransitionDurationPresetsMs.SequenceEqual([300, 500, 800, 1000, 1500]),
+            "Wave scheduler handles empty, single-card, single-row, columns<=0, and exact transition presets");
     }
 }

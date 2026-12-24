@@ -13,6 +13,8 @@ public enum ThemePreference { FollowSystem, Light, Dark }
 public enum TextReadabilityMode { Auto, AlwaysShadow, Off }
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum CloseBehavior { AskOnce, MinimizeToTray, Exit }
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum CoverRotationPattern { Random = 0, RowWave = 1, ColumnWave = 2, DiagonalWave = 3, Sequential = 4, Checkerboard = 5 }
 internal enum WindowFinish { Solid, Acrylic, Blur, Glass, Mica }
 
 internal sealed record SceneTheme(string Id, string Name, string? Atlas, int Row, string Night, string Day,
@@ -105,6 +107,8 @@ internal sealed record AppearanceSettings
     public bool RotateUnknown { get; init; }
     public bool RotateCovers { get; init; } = true;
     public int IntervalSeconds { get; init; } = 12;
+    public CoverRotationPattern CoverRotationPattern { get; init; } = CoverRotationPattern.Random;
+    public int CoverTransitionMs { get; init; } = CoverCrossfadeStateMachine.DefaultCrossfadeDurationMs;
     public int Texture { get; init; } = 70;
     public bool CompactHeader { get; init; }
     public bool FillPreviews { get; init; } = true;
@@ -171,6 +175,8 @@ internal sealed record AppearanceSettings
         CardDensity = Enum.IsDefined(CardDensity) ? CardDensity : CardDensity.Standard,
         CardTitleLines = CardLayoutSpec.ResolveTitleMaxLines(CardTitleLines),
         Texture = Math.Clamp(Texture, 0, 100), Accent = Hex(Accent), Background = Hex(Background), IntervalSeconds = Math.Clamp(IntervalSeconds, 5, 120),
+        CoverRotationPattern = Enum.IsDefined(CoverRotationPattern) ? CoverRotationPattern : CoverRotationPattern.Random,
+        CoverTransitionMs = Math.Clamp(CoverTransitionMs, CoverCrossfadeStateMachine.MinCrossfadeDurationMs, CoverCrossfadeStateMachine.MaxCrossfadeDurationMs),
         ThemeCacheLimitMb = ThemeCacheLimitMb <= 0 ? 0 : Math.Clamp(ThemeCacheLimitMb, 50, 4096),
         UiSoundPack = UiSoundPackIds.Normalize(UiSoundPack),
         UiSoundVolume = double.IsFinite(UiSoundVolume) ? Math.Clamp(Math.Round(UiSoundVolume, 3), 0d, 1d) : 0.55,

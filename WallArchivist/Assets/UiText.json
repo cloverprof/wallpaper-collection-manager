@@ -4121,6 +4121,22 @@
     "置顶": "Pin",
     "请选择一个智能集。": "Select a smart set.",
     "输入智能集名称": "Enter smart set name",
-    "重命名失败": "Rename failed"
+    "重命名失败": "Rename failed",
+    "0.3 秒（利落）": "0.3 s (Crisp)",
+    "0.5 秒": "0.5 s",
+    "0.8 秒": "0.8 s",
+    "1.0 秒": "1.0 s",
+    "1.5 秒（舒缓）": "1.5 s (Gentle)",
+    "低占用模式或关闭动画时自动暂停": "Automatically pauses in low-memory mode or when animations are off",
+    "对角线波浪": "Diagonal wave",
+    "按列波浪": "Column wave",
+    "按行波浪": "Row wave",
+    "文件夹封面轮换": "Folder cover rotation",
+    "棋盘交错": "Checkerboard",
+    "每个文件夹封面大约多久换一次": "About how often each folder cover changes",
+    "过渡时长": "Transition duration",
+    "轮换周期": "Rotation cycle",
+    "轮换方式": "Rotation pattern",
+    "逐个依次": "One by one"
   }
 }

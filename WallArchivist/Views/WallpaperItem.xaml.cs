@@ -462,7 +462,11 @@ public sealed partial class WallpaperItem : UserControl
             : ElementCompositionPreview.GetElementVisual(outgoing);
         var compositor = visual.Compositor;
         var easing = GetCrossfadeEasing(compositor);
-        var duration = TimeSpan.FromMilliseconds(CoverCrossfadeStateMachine.CrossfadeDurationMs);
+        int transitionMs = Math.Clamp(
+            ThemeService.Active.Current.CoverTransitionMs,
+            CoverCrossfadeStateMachine.MinCrossfadeDurationMs,
+            CoverCrossfadeStateMachine.MaxCrossfadeDurationMs);
+        var duration = TimeSpan.FromMilliseconds(transitionMs);
         visual.Opacity = 0f;
 
         var fade = compositor.CreateScalarKeyFrameAnimation();
