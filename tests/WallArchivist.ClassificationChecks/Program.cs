@@ -618,6 +618,7 @@ WallArchivist.ClassificationChecks.WallpaperFxChecks.Run(Check);
 WallArchivist.ClassificationChecks.DockAndStudioSidebarChecks.Run(Check);
 WallArchivist.ClassificationChecks.ImageCacheShutdownChecks.Run(Check);
 WallArchivist.ClassificationChecks.NativeImageStreamGuardChecks.Run(Check);
+WallArchivist.ClassificationChecks.MenuFlyoutGuardChecks.Run(Check);
 WallArchivist.ClassificationChecks.SearchChipsAndCommunityVersionChecks.Run(Check);
 WallArchivist.ClassificationChecks.WindowPresetsChecks.Run(Check);
 CheckEnglishTranslations();

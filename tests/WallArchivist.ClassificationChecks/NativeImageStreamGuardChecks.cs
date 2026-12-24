@@ -66,7 +66,7 @@ internal static partial class NativeImageStreamGuardChecks
                 : "Forbidden AsRandomAccessStream() calls found: " + string.Join(", ", violations));
     }
 
-    private static string FindProductionSourceRoot()
+    internal static string FindProductionSourceRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
@@ -103,7 +103,7 @@ internal static partial class NativeImageStreamGuardChecks
     }
 
     // Preserves newline positions while blanking comments and string/char literals.
-    private static string StripCommentsAndStrings(string source)
+    internal static string StripCommentsAndStrings(string source)
     {
         var sb = new StringBuilder(source.Length);
         int i = 0;

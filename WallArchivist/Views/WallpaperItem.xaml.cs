@@ -661,7 +661,7 @@ public sealed partial class WallpaperItem : UserControl
         var favorites = services.GetService(typeof(IFavoritesService)) as IFavoritesService;
         var viewModel = services.GetService(typeof(MainViewModel)) as MainViewModel;
         var wallpaperService = services.GetService(typeof(IWallpaperService)) as IWallpaperService;
-        var menu = new MenuFlyout();
+        var menu = UiFlyouts.CreateMenu();
         if (wallpaper.ProjectJsonPath is not { Length: > 0 } projectPath) return menu;
 
         viewModel?.LoadMonitors();

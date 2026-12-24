@@ -1004,7 +1004,7 @@ internal static class ThemeVisualAnalyzer
     }
 
     /// <summary>
-    /// Computes readability statistics for a built-in scene atlas row (e.g. Seasons.png) or single-row theme image.
+    /// Computes readability statistics for a built-in scene atlas row or single-row theme image.
     /// </summary>
     internal static ArtworkReadabilityStats AnalyzeAtlasRow(
         ReadOnlySpan<byte> bgra,

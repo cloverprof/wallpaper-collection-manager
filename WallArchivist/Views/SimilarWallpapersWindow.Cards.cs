@@ -354,7 +354,7 @@ public sealed partial class SimilarWallpapersWindow
                 Foreground = _textPrimaryBrush
             };
             split.Click += (_, _) => _options.SwitchWallpaper?.Invoke(projectPath, -1);
-            var menu = new MenuFlyout();
+            var menu = UiFlyouts.CreateMenu();
             var allItem = new MenuFlyoutItem { Text = UiText.Get("应用到所有显示器") };
             allItem.Click += (_, _) => _options.SwitchWallpaper?.Invoke(projectPath, -1);
             menu.Items.Add(allItem);

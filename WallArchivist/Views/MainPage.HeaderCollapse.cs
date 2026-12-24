@@ -313,7 +313,7 @@ public sealed partial class MainPage
 
     private static double ComputeExpandedMastheadHeight(double width, bool small, bool scene, AppearanceSettings prefs) =>
         !scene || prefs.CompactHeader ? (small ? 62 : 78)
-        : small ? 94 : Math.Clamp(width * (prefs.Theme.Atlas == "Seasons" ? .138 : .16), 112, 196);
+        : small ? 94 : Math.Clamp(width * .16, 112, 196);
 
     private static double ComputeCollapsedMastheadHeight(bool small) => small ? 42 : 48;
 

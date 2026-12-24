@@ -822,7 +822,7 @@ internal sealed partial class UsageStatsWindow : Window
                 UiSoundService.Shared.Play(UiSoundCue.Confirm);
                 _options.ApplyWallpaper(wallpaper, -1);
             };
-            var menu = new MenuFlyout();
+            var menu = UiFlyouts.CreateMenu();
             var allItem = new MenuFlyoutItem { Text = UiText.Get("应用到所有显示器") };
             allItem.Click += (_, _) =>
             {

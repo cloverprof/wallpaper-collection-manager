@@ -114,7 +114,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private Button MoreActions(RowController ctrl)
     {
-        var flyout = new MenuFlyout();
+        var flyout = UiFlyouts.CreateMenu();
         flyout.Opening += (_, _) => PopulateCardMoreMenu(ctrl, flyout);
         flyout.Closed += (_, _) => flyout.Items.Clear();
         var button = new Button

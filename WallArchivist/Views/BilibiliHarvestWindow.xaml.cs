@@ -185,6 +185,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         RenderActiveTab();
         UpdateFooterSummary();
 
+        UiFlyouts.Decorate(BatchActionsFlyout);
         BatchActionsFlyout.Opening += OnBatchActionsFlyoutOpening;
         Root.Loaded += Root_Loaded;
         Root.SizeChanged += Root_SizeChanged;

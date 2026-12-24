@@ -75,7 +75,7 @@ public sealed partial class BilibiliHarvestWindow
         Button Menu(int column, string label, Func<string[]> labels, Func<int> selected, Action<int> apply)
         {
             var button = Add(column, label);
-            var menu = new MenuFlyout();
+            var menu = UiFlyouts.CreateMenu();
             menu.Opening += (_, _) =>
             {
                 menu.Items.Clear();
@@ -117,7 +117,7 @@ public sealed partial class BilibiliHarvestWindow
         var more = Add(7, "");
         more.Content = new FontIcon { Glyph = "\uE712", FontSize = 14 };
         AutomationProperties.SetName(more, UiText.Get("更多操作"));
-        var overflow = new MenuFlyout();
+        var overflow = UiFlyouts.CreateMenu();
         var reset = new MenuFlyoutItem { Text = UiText.Get("恢复自动") };
         reset.Click += (_, _) => FinishBatch(_coordinator.BatchResetAutoInBucket(CurrentBucket, CurrentPolicy).UndoSnapshot);
         overflow.Items.Add(reset);
