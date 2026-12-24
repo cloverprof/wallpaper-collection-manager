@@ -42,6 +42,11 @@ public sealed partial record ClassificationRules
     {
         string payload = ExtractJsonPayload(rawText);
         ClassificationRules patch = ParsePatchPayload(payload);
+        return MergeWithParsedPatch(patch);
+    }
+
+    internal (ClassificationRules Rules, PatchMergeSummary Summary) MergeWithParsedPatch(ClassificationRules patch)
+    {
 
         var works = (Works ?? []).ToList();
         var workIndexById = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -767,7 +772,7 @@ public sealed partial record ClassificationRules
                 (extracted ??= new List<KeyValuePair<string, ItemVisualPatch>>()).Add(new(key, visual.Normalize()));
             }
             var stripped = item with { Visual = null };
-            if (stripped.HasSemanticContent)
+            if (stripped.HasSemanticContent || stripped.HasRatingOverride)
                 cleanedItems[itemId] = stripped;
             else
                 cleanedItems.Remove(itemId);

@@ -196,7 +196,7 @@ internal static class TagOrganizerLayout
 
 internal sealed class TagOrganizerState
 {
-    private readonly record struct PendingRemovalEntry(string Label, bool WasRemoved);
+    private readonly record struct PendingRemovalEntry(string Label, bool WasRemoved, TagOrganizerDimension Dimension);
 
     private readonly Dictionary<TagOrganizerDimension, List<TagOrganizerValue>> _recents = new();
     private readonly Dictionary<TagOrganizerDimension, TagOrganizerValue?> _brushTargets = new();
@@ -280,23 +280,29 @@ internal sealed class TagOrganizerState
             list.RemoveRange(cap, list.Count - cap);
     }
 
-    internal void RecordModified(string? key, bool stillMatchesFilter, string? newValueLabel, bool wasRemoved = false)
+    internal void RecordModified(string? key, bool stillMatchesFilter, string? newValueLabel, bool wasRemoved = false, TagOrganizerDimension? dimension = null)
     {
         if (string.IsNullOrWhiteSpace(key)) return;
         _modifiedKeys.Add(key);
         if (stillMatchesFilter)
             _pendingRemoval.Remove(key);
         else
-            _pendingRemoval[key] = new PendingRemovalEntry(newValueLabel ?? "", wasRemoved);
+            _pendingRemoval[key] = new PendingRemovalEntry(newValueLabel ?? "", wasRemoved, dimension ?? Dimension);
     }
 
-    internal void SyncPendingRemoval(string? key, bool stillMatchesFilter, string? newValueLabel, bool wasRemoved = false)
+    internal void SyncPendingRemoval(string? key, bool stillMatchesFilter, string? newValueLabel, bool? wasRemoved = null, TagOrganizerDimension? dimension = null)
     {
         if (string.IsNullOrWhiteSpace(key)) return;
         if (stillMatchesFilter)
+        {
             _pendingRemoval.Remove(key);
-        else
-            _pendingRemoval[key] = new PendingRemovalEntry(newValueLabel ?? "", wasRemoved);
+            return;
+        }
+        var activeDim = dimension ?? Dimension;
+        if (_pendingRemoval.TryGetValue(key, out var existing) && existing.Dimension != activeDim)
+            return;
+        bool resolvedWasRemoved = wasRemoved ?? existing.WasRemoved;
+        _pendingRemoval[key] = new PendingRemovalEntry(newValueLabel ?? "", resolvedWasRemoved, activeDim);
     }
 
     internal void ClearPendingRemovals() => _pendingRemoval.Clear();

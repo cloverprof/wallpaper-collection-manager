@@ -91,6 +91,32 @@ internal static class TagOrganizerChecks
         state.ClearPendingRemovals();
         check(state.PendingRemovalCount == 0 && state.IsModified("workshop:3"),
             "Explicit refresh clears pending removals while preserving modified highlight");
+
+        // Undo round-trip: downgrade R-18 -> Mild marks pending removal, undo back to R-18 clears it cleanly.
+        state.Enter(TagOrganizerDimension.Rating, TagOrganizerMode.MultiSelect);
+        state.RecordModified("workshop:r18", stillMatchesFilter: false, newValueLabel: "轻度擦边", wasRemoved: false, dimension: TagOrganizerDimension.Rating);
+        check(state.IsPendingRemoval("workshop:r18", out var downgradedLabel, out bool downgradedRemoved)
+            && downgradedLabel == "轻度擦边" && !downgradedRemoved,
+            "Downgrading out of R-18 filter records pending-removal state");
+        state.SyncPendingRemoval("workshop:r18", stillMatchesFilter: true, newValueLabel: "R-18", dimension: TagOrganizerDimension.Rating);
+        check(state.PendingRemovalCount == 0 && !state.IsPendingRemoval("workshop:r18", out _),
+            "Undo back into R-18 filter clears pending-removal state immediately");
+
+        // Cross-dimension undo still out of scope keeps original dimension's label and WasRemoved flag.
+        state.SetDimension(TagOrganizerDimension.Scenery);
+        state.RecordModified("workshop:rain", stillMatchesFilter: false, newValueLabel: "雨景", wasRemoved: true, dimension: TagOrganizerDimension.Scenery);
+        state.SetDimension(TagOrganizerDimension.Style);
+        state.SyncPendingRemoval("workshop:rain", stillMatchesFilter: false, newValueLabel: "厚涂插画", dimension: TagOrganizerDimension.Style);
+        check(state.IsPendingRemoval("workshop:rain", out var crossDimLbl, out bool crossDimRemoved)
+            && crossDimLbl == "雨景" && crossDimRemoved,
+            "Cross-dimension undo while still out of scope preserves original pending-removal label and WasRemoved flag");
+
+        // Same-dimension undo while still out of scope preserves WasRemoved when wasRemoved is omitted.
+        state.SetDimension(TagOrganizerDimension.Scenery);
+        state.SyncPendingRemoval("workshop:rain", stillMatchesFilter: false, newValueLabel: "雨景", dimension: TagOrganizerDimension.Scenery);
+        check(state.IsPendingRemoval("workshop:rain", out var sameDimLbl, out bool sameDimRemoved)
+            && sameDimLbl == "雨景" && sameDimRemoved,
+            "Same-dimension undo while still out of scope preserves WasRemoved flag when omitted");
     }
 
     private static void CheckBrushModeAndMatureDowngradeSession(Action<bool, string> check)

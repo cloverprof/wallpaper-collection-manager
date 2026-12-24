@@ -42,7 +42,7 @@ public sealed partial class MainPage
     private static readonly Color SceneCollapsedLightHairlineColor = Color.FromArgb(0x1F, 0x00, 0x00, 0x00);
     private static readonly Color SceneCollapsedLightForegroundColor = Color.FromArgb(0xFF, 0x14, 0x18, 0x1F);
     private static readonly Color SceneCollapsedLightCaptionColor = Color.FromArgb(0xD9, 0x1F, 0x27, 0x33);
-    private static readonly SolidColorBrush CollapsedTransparentSurfaceBrush = new(Microsoft.UI.Colors.Transparent);
+    private SolidColorBrush? _collapsedTransparentSurfaceBrush;
     private const byte CollapsedDarkExtremeSnowScrimAlpha = 0x59; // ~35%, only when dark-mode caption luma >= 0.78
     private const byte CollapsedLightExtremeDarkScrimAlpha = 0x66; // ~40%, only when light-mode caption luma <= 0.22
     private const double CollapsedLightExtremeDarkMaxLuma = 0.22;
@@ -341,7 +341,7 @@ public sealed partial class MainPage
                 themes.IsHighContrast);
             if (scrimAlpha == 0)
             {
-                _collapsedSurfaceBrush = CollapsedTransparentSurfaceBrush;
+                _collapsedSurfaceBrush = _collapsedTransparentSurfaceBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             }
             else
             {
@@ -360,7 +360,7 @@ public sealed partial class MainPage
         else
         {
             _collapsedSurfaceBrush = themes.Translucent
-                ? CollapsedTransparentSurfaceBrush
+                ? (_collapsedTransparentSurfaceBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent))
                 : ThemeService.Brush("BackgroundBrush");
             _collapsedHairlineBrush = ThemeService.Brush("BorderBrush");
             _collapsedForegroundBrush = ThemeService.Brush("TextPrimaryBrush");
