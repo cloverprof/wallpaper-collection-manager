@@ -25,7 +25,7 @@ public sealed partial class BilibiliHarvestWindow
         public required ImageSlot Cover;
         public required Grid BodyGrid;
         public required Grid MetricGrid;
-        public required Border ExcludedSeparator;
+        public required Grid ExcludedSeparator;
 
         public required TextBlock CoverLabel;
         public required TextBlock CoverValue;
@@ -53,9 +53,10 @@ public sealed partial class BilibiliHarvestWindow
 
         public void CancelLookup()
         {
-            Lookup?.Cancel();
-            Lookup?.Dispose();
+            var cts = Lookup;
             Lookup = null;
+            if (cts is null) return;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
         }
 
         public void Clear()
@@ -210,28 +211,37 @@ public sealed partial class BilibiliHarvestWindow
         {
             Width = 1,
             Background = _borderHairlineBrush,
+            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Stretch,
-            Margin = new Thickness(0, 4, 0, 4)
+            Margin = new Thickness(0, 2, 0, 4)
         };
-        var sepTag = new TextBlock
+        var sepTag = new Border
         {
-            Text = UiText.Get("未达标"),
-            FontSize = 11.5,
-            Foreground = _dotPendingBrush,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            Background = _cardBrush,
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(4, 0, 4, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, -16, 0, 0),
-            TextWrapping = TextWrapping.NoWrap
+            Margin = new Thickness(6, -18, 0, 0),
+            Child = new TextBlock
+            {
+                Text = UiText.Get("未达标"),
+                FontSize = 11.5,
+                Foreground = _dotPendingBrush,
+                TextWrapping = TextWrapping.NoWrap
+            }
         };
-        var sepHost = new Border
+        var sepHost = new Grid
         {
-            Width = 1,
             Visibility = Visibility.Collapsed,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Stretch,
             Margin = new Thickness(-8, 0, 0, 0),
-            Child = new Grid { Children = { sepLine, sepTag } }
+            IsHitTestVisible = false
         };
+        Canvas.SetZIndex(sepHost, 2);
+        sepHost.Children.Add(sepLine);
+        sepHost.Children.Add(sepTag);
         if (!showExcludedSeparator)
             sepHost.Visibility = Visibility.Collapsed;
 

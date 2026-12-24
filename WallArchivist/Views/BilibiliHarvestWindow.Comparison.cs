@@ -654,11 +654,13 @@ public sealed partial class BilibiliHarvestWindow
 
     private async Task FillAuthorAsync(CandidateCell cell, WorkshopRemoteItem ws, CancellationTokenSource lookup)
     {
+        using var _ = lookup;
         var token = lookup.Token;
         try
         {
             string? author = await _authors.ResolveAsync(ws, token);
             if (token.IsCancellationRequested || _isClosed || string.IsNullOrWhiteSpace(author)) return;
+            if (!ReferenceEquals(cell.Presentation?.Candidate.Item, ws)) return;
             cell.MetaLine.Text = FormatCompactMeta(ws, author);
         }
         catch (OperationCanceledException) { }
@@ -669,10 +671,7 @@ public sealed partial class BilibiliHarvestWindow
         finally
         {
             if (ReferenceEquals(cell.Lookup, lookup))
-            {
                 cell.Lookup = null;
-                lookup.Dispose();
-            }
         }
     }
 

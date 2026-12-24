@@ -198,6 +198,13 @@ public sealed partial class BilibiliHarvestWindow
         page.Range.Text = FormatCandidatePageRange(page.Start, page.Slots, total);
         page.Previous.IsEnabled = page.Start > 0;
         page.Next.IsEnabled = page.Start + page.Slots < total;
+        if (page.Plan is { } plan && plan.EligibleCount > 0 && plan.ExcludedCount > 0 && plan.FirstExcludedIndex >= 0)
+        {
+            bool allOnPageExcluded = page.Start >= plan.FirstExcludedIndex;
+            page.EligibilityLabel.Text = allOnPageExcluded
+                ? UiText.Format($"{plan.EligibleCount} 项达标 · {plan.ExcludedCount} 项未达标") + " · " + UiText.Get("未达标")
+                : UiText.Format($"{plan.EligibleCount} 项达标 · {plan.ExcludedCount} 项未达标");
+        }
         UpdatePageSelectedJump(page, item);
     }
 
