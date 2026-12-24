@@ -53,6 +53,7 @@ internal sealed class ClassificationTagEditor
     private readonly Image _coverImage = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly FontIcon _coverPlaceholder = new() { Glyph = "\uEB9F", FontSize = 30, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly List<Image> _batchImages = [];
+    private readonly List<CancellationTokenSource> _batchCts = [];
     private readonly TextBlock? _progressText;
     private readonly Button? _prevButton;
     private readonly Button? _nextButton;
@@ -399,15 +400,27 @@ internal sealed class ClassificationTagEditor
 
     private async void LoadBatchThumb(Image image, FontIcon placeholder, string? previewPath)
     {
-        var cts = ReplacePreviewCtsIfNull();
-        int decodePx = ReviewSetVisuals.ComputeDecodeWidth(BatchThumbSize, _root, minPx: 80, maxPx: 144);
-        bool ok = await ReviewSetVisuals.LoadSquareThumbnailAsync(
-            image, previewPath, decodePx, cts.Token, _imageCache, () => !_closed);
-        if (!_closed && !cts.IsCancellationRequested)
-            placeholder.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
+        if (_closed || string.IsNullOrWhiteSpace(previewPath)) return;
+        using var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        _batchCts.Add(cts);
+        try
+        {
+            int decodePx = ReviewSetVisuals.ComputeDecodeWidth(BatchThumbSize, _root, minPx: 80, maxPx: 144);
+            bool ok = await ReviewSetVisuals.LoadSquareThumbnailAsync(
+                image, previewPath, decodePx, token, _imageCache, () => !_closed);
+            if (!_closed && !token.IsCancellationRequested)
+                placeholder.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ClassificationTagEditor batch thumb skipped: {ex.Message}");
+        }
+        finally
+        {
+            _batchCts.Remove(cts);
+        }
     }
-
-    private CancellationTokenSource ReplacePreviewCtsIfNull() => _previewCts ??= new CancellationTokenSource();
 
     private void LoadActiveItem(WallpaperInfo wallpaper, string? reviewRevision)
     {
@@ -455,13 +468,26 @@ internal sealed class ClassificationTagEditor
         _coverPlaceholder.Visibility = Visibility.Visible;
 
         if (_closed || string.IsNullOrWhiteSpace(previewPath)) return;
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
+        var token = cts.Token;
         _previewCts = cts;
-        int decodePx = ReviewSetVisuals.ComputeDecodeWidth(CoverSize, _root, minPx: 160, maxPx: 400);
-        bool ok = await ReviewSetVisuals.LoadSquareThumbnailAsync(
-            _coverImage, previewPath, decodePx, cts.Token, _imageCache, () => !_closed && ReferenceEquals(_previewCts, cts));
-        if (!_closed && ReferenceEquals(_previewCts, cts) && !cts.IsCancellationRequested)
-            _coverPlaceholder.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
+        try
+        {
+            int decodePx = ReviewSetVisuals.ComputeDecodeWidth(CoverSize, _root, minPx: 160, maxPx: 400);
+            bool ok = await ReviewSetVisuals.LoadSquareThumbnailAsync(
+                _coverImage, previewPath, decodePx, token, _imageCache, () => !_closed && ReferenceEquals(_previewCts, cts));
+            if (!_closed && ReferenceEquals(_previewCts, cts) && !token.IsCancellationRequested)
+                _coverPlaceholder.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ClassificationTagEditor cover load skipped: {ex.Message}");
+        }
+        finally
+        {
+            if (ReferenceEquals(_previewCts, cts))
+                _previewCts = null;
+        }
     }
 
     private void UpdateReviewChrome()
@@ -603,11 +629,23 @@ internal sealed class ClassificationTagEditor
 
     private void CancelPreviewLoads()
     {
-        if (_previewCts is not { } cts) return;
-        _previewCts = null;
+        if (_previewCts is { } cts)
+        {
+            _previewCts = null;
+            SafeCancel(cts);
+        }
+        if (_batchCts.Count > 0)
+        {
+            var snapshot = _batchCts.ToArray();
+            _batchCts.Clear();
+            foreach (var batchCts in snapshot)
+                SafeCancel(batchCts);
+        }
+    }
+
+    private static void SafeCancel(CancellationTokenSource cts)
+    {
         try { cts.Cancel(); }
-        catch (ObjectDisposedException) { }
-        try { cts.Dispose(); }
         catch (ObjectDisposedException) { }
     }
 

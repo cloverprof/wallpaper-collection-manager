@@ -88,7 +88,7 @@ internal static class ReviewSetVisuals
         if (s_imageLoads.TryGetValue(image, out var previous))
         {
             s_imageLoads.Remove(image);
-            CancelAndDispose(previous);
+            SafeCancel(previous);
         }
         image.Source = null;
     }
@@ -112,10 +112,9 @@ internal static class ReviewSetVisuals
         Func<bool> isAlive)
     {
         image.Stretch = ResolveImageStretch();
-        var cts = ReplaceImageCts(image);
         if (string.IsNullOrWhiteSpace(previewPath) || !isAlive())
         {
-            image.Source = null;
+            CancelAndClearImage(image);
             if (placeholder is not null) placeholder.Visibility = Visibility.Visible;
             return;
         }
@@ -124,11 +123,25 @@ internal static class ReviewSetVisuals
         image.Source = null;
         if (placeholder is not null) placeholder.Visibility = Visibility.Visible;
 
-        bool loaded = await LoadSquareThumbnailAsync(
-            image, previewPath, decodePixelWidth, cts.Token, imageCache, isAlive);
+        using var cts = ReplaceImageCts(image);
+        var token = cts.Token;
+        try
+        {
+            bool loaded = await LoadSquareThumbnailAsync(
+                image, previewPath, decodePixelWidth, token, imageCache, isAlive);
 
-        if (!cts.IsCancellationRequested && isAlive() && placeholder is not null)
-            placeholder.Visibility = loaded ? Visibility.Collapsed : Visibility.Visible;
+            if (!token.IsCancellationRequested && isAlive() && placeholder is not null)
+                placeholder.Visibility = loaded ? Visibility.Collapsed : Visibility.Visible;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ReviewSetVisuals row thumbnail skipped: {ex.Message}");
+        }
+        finally
+        {
+            if (s_imageLoads.TryGetValue(image, out var current) && ReferenceEquals(current, cts))
+                s_imageLoads.Remove(image);
+        }
     }
 
     internal static async Task<bool> LoadSquareThumbnailAsync(
@@ -269,17 +282,15 @@ internal static class ReviewSetVisuals
     private static CancellationTokenSource ReplaceImageCts(Image image)
     {
         if (s_imageLoads.TryGetValue(image, out var previous))
-            CancelAndDispose(previous);
+            SafeCancel(previous);
         var next = new CancellationTokenSource();
         s_imageLoads.AddOrUpdate(image, next);
         return next;
     }
 
-    private static void CancelAndDispose(CancellationTokenSource cts)
+    private static void SafeCancel(CancellationTokenSource cts)
     {
         try { cts.Cancel(); }
-        catch (ObjectDisposedException) { }
-        try { cts.Dispose(); }
         catch (ObjectDisposedException) { }
     }
 
