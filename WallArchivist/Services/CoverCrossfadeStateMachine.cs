@@ -35,7 +35,10 @@ internal readonly record struct CoverTransitionDecision(
 /// </summary>
 internal sealed class CoverCrossfadeStateMachine
 {
-    public const int CrossfadeDurationMs = 300;
+    public const int DefaultCrossfadeDurationMs = 300;
+    public const int MinCrossfadeDurationMs = 200;
+    public const int MaxCrossfadeDurationMs = 2000;
+    public const int CrossfadeDurationMs = DefaultCrossfadeDurationMs;
     public const float EaseOutX1 = 0.22f;
     public const float EaseOutY1 = 0.0f;
     public const float EaseOutX2 = 0.18f;
@@ -211,14 +214,123 @@ internal sealed class CoverCrossfadeStateMachine
 }
 
 internal readonly record struct CoverRotationTickPlan(int IntervalMs, int BatchCount, int CardsPerTick);
+internal readonly record struct CoverWaveCardDelay(int GridIndex, int Row, int Column, int WaveOrder, int DelayMs);
 
 /// <summary>
-/// Spreads folder cover rotations evenly across the configured interval so
-/// visible folders do not hit disk/WIC simultaneously on the same timer tick.
+/// Spreads folder cover rotations across the configured interval using either
+/// coprime-strided random slots or grid-aware wave/sequential/checkerboard schedules
+/// so visible folders do not hit disk/WIC simultaneously on the same timer tick.
 /// </summary>
 internal static class CoverRotationScheduler
 {
     public const int DefaultMinIntervalMs = 450;
+    public const int MaxWaveSweepMs = 6000;
+    public const double WaveSweepFraction = 0.40;
+    public static readonly int[] TransitionDurationPresetsMs = [300, 500, 800, 1000, 1500];
+
+    public static int ComputeWaveSweepMs(int intervalSeconds)
+    {
+        int totalMs = Math.Clamp(intervalSeconds, 5, 120) * 1000;
+        return (int)Math.Round(Math.Min(totalMs * WaveSweepFraction, MaxWaveSweepMs));
+    }
+
+    public static CoverWaveCardDelay[] ComputeCycleDelays(
+        IReadOnlyList<int> visibleGridIndices,
+        int columns,
+        CoverRotationPattern pattern,
+        int intervalSeconds)
+    {
+        if (visibleGridIndices is null || visibleGridIndices.Count == 0)
+            return [];
+
+        int safeCols = Math.Max(1, columns);
+        int totalMs = Math.Clamp(intervalSeconds, 5, 120) * 1000;
+        int count = visibleGridIndices.Count;
+
+        var ordered = new int[count];
+        for (int i = 0; i < count; i++)
+            ordered[i] = Math.Max(0, visibleGridIndices[i]);
+        Array.Sort(ordered);
+
+        var result = new CoverWaveCardDelay[count];
+        switch (pattern)
+        {
+            case CoverRotationPattern.RowWave:
+            case CoverRotationPattern.ColumnWave:
+            case CoverRotationPattern.DiagonalWave:
+            {
+                int minWave = int.MaxValue;
+                int maxWave = int.MinValue;
+                var waves = new int[count];
+                for (int i = 0; i < count; i++)
+                {
+                    int row = ordered[i] / safeCols;
+                    int col = ordered[i] % safeCols;
+                    int wave = pattern switch
+                    {
+                        CoverRotationPattern.RowWave => row,
+                        CoverRotationPattern.ColumnWave => col,
+                        _ => row + col
+                    };
+                    waves[i] = wave;
+                    if (wave < minWave) minWave = wave;
+                    if (wave > maxWave) maxWave = wave;
+                }
+
+                int span = maxWave - minWave;
+                int sweepMs = ComputeWaveSweepMs(intervalSeconds);
+                double stepMs = span <= 0 ? 0.0 : sweepMs / (double)span;
+                for (int i = 0; i < count; i++)
+                {
+                    int row = ordered[i] / safeCols;
+                    int col = ordered[i] % safeCols;
+                    int waveOrder = waves[i] - minWave;
+                    int delayMs = span <= 0 ? 0 : (int)Math.Round(waveOrder * stepMs);
+                    result[i] = new CoverWaveCardDelay(ordered[i], row, col, waveOrder, delayMs);
+                }
+                return result;
+            }
+
+            case CoverRotationPattern.Sequential:
+            {
+                double stepMs = totalMs / (double)count;
+                for (int i = 0; i < count; i++)
+                {
+                    int row = ordered[i] / safeCols;
+                    int col = ordered[i] % safeCols;
+                    result[i] = new CoverWaveCardDelay(ordered[i], row, col, i, (int)Math.Round(i * stepMs));
+                }
+                return result;
+            }
+
+            case CoverRotationPattern.Checkerboard:
+            {
+                int halfMs = totalMs / 2;
+                for (int i = 0; i < count; i++)
+                {
+                    int row = ordered[i] / safeCols;
+                    int col = ordered[i] % safeCols;
+                    int group = (row + col) & 1;
+                    result[i] = new CoverWaveCardDelay(ordered[i], row, col, group, group == 0 ? 0 : halfMs);
+                }
+                return result;
+            }
+
+            default:
+            {
+                var plan = ComputeTickPlan(intervalSeconds, count);
+                for (int i = 0; i < count; i++)
+                {
+                    int row = ordered[i] / safeCols;
+                    int col = ordered[i] % safeCols;
+                    int slot = PermuteSlot(i % plan.BatchCount, plan.BatchCount);
+                    int delayMs = Math.Min(totalMs - 1, slot * plan.IntervalMs);
+                    result[i] = new CoverWaveCardDelay(ordered[i], row, col, slot, delayMs);
+                }
+                return result;
+            }
+        }
+    }
 
     public static CoverRotationTickPlan ComputeTickPlan(int intervalSeconds, int visibleRotatingCount,
         int minIntervalMs = DefaultMinIntervalMs)

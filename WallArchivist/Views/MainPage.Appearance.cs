@@ -317,6 +317,8 @@ public sealed partial class MainPage
                     buttons[j].IsChecked = j == index;
                     panels[j].Visibility = j == index ? Visibility.Visible : Visibility.Collapsed;
                 }
+                _performanceTabActive = index == 2;
+                UpdateRotationPreviewTimer(_performanceTabActive);
                 _viewport.ChangeView(null, 0, null, true);
                 if (index == 3) OpenIconPage();
                 _viewport.DispatcherQueue?.TryEnqueue(UpdateScrollFade);
@@ -356,7 +358,20 @@ public sealed partial class MainPage
         private readonly Border _accent = new(), _background = new();
         private readonly ToggleSwitch _limited = new(), _rotate = new(), _compact = new();
         private readonly ToggleSwitch _mature = new(), _unknown = new(), _showRail = new(), _smartFaceFraming = new();
-        private readonly ComboBox _mode = new(), _interval = new(), _cacheLimit = new();
+        private readonly ComboBox _mode = new(), _interval = new(), _rotationPattern = new(), _transitionMs = new(), _cacheLimit = new();
+        private readonly StackPanel _rotationSubControls = new() { Spacing = 8 };
+        private readonly Border _rotationPreviewBox = new() { Width = 48, Height = 36, CornerRadius = new CornerRadius(5), Padding = new Thickness(4) };
+        private readonly Border[] _rotationPreviewDots = new Border[12];
+        private readonly SolidColorBrush _rotationPreviewAccent = new();
+        private static readonly int[] PreviewGridIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+        private Grid? _rotationGroupHeader;
+        private DispatcherTimer? _rotationPreviewTimer;
+        private CoverRotationPattern? _rotationPreviewPattern;
+        private int[] _rotationPreviewDotSteps = new int[12];
+        private int _rotationPreviewTick;
+        private int _rotationPreviewTotalSteps = 15;
+        private bool _performanceTabActive;
+        private bool _previewReleased;
         private readonly Slider _ink = new() { Minimum = 0, Maximum = 100, StepFrequency = 5 };
         private readonly TextBlock _modeHint = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
         private readonly TextBlock _cacheSummary = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
@@ -387,24 +402,114 @@ public sealed partial class MainPage
             _modeHint.Text = UiText.Get("关闭场景、纹理、封面轮播和过渡动画，缩小缩略图缓存。退出后恢复原设置。");
             _performance.Children.Add(_modeHint);
             _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
-            AddSwitch(_rotate, UiText.Get("文件夹封面轮播"), value => Current with { RotateCovers = value });
+            _rotate.OffContent = _rotate.OnContent = "";
+            _rotate.MinWidth = 0;
+            _rotate.Width = 54;
+            string rotateTitle = UiText.Get("文件夹封面轮换");
+            AutomationProperties.SetName(_rotate, rotateTitle);
+            _rotate.Toggled += (_, _) =>
+            {
+                if (_syncing) return;
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                Preview(Current with { RotateCovers = _rotate.IsOn });
+            };
+            _rotationGroupHeader = Row(new TextBlock
+            {
+                Text = rotateTitle,
+                FontSize = 13,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap
+            }, _rotate);
+            _performance.Children.Add(_rotationGroupHeader);
+
             int[] seconds = [5, 8, 12, 20, 30, 60, 120, Current.IntervalSeconds];
             seconds = seconds.Distinct().Order().ToArray();
             _interval.ItemsSource = seconds.Select(s => UiText.Format($"{s} 秒")).ToArray();
             _interval.SelectionChanged += (_, _) =>
             {
-                if (_interval.SelectedIndex >= 0) Preview(Current with { IntervalSeconds = seconds[_interval.SelectedIndex] });
+                if (!_syncing && _interval.SelectedIndex >= 0)
+                    Preview(Current with { IntervalSeconds = seconds[_interval.SelectedIndex] });
             };
             _syncing = true;
             _interval.SelectedIndex = Array.IndexOf(seconds, Current.IntervalSeconds);
             _syncing = false;
-            _performance.Children.Add(Row(new TextBlock { Text = UiText.Get("轮换间隔") }, _interval));
-            AddSwitch(_mature, UiText.Get("轮播允许限制级（R-18）"), value => Current with { RotateMature = value });
-            AddSwitch(_unknown, UiText.Get("轮播允许分级未知"), value => Current with { RotateUnknown = value });
-            _performance.Children.Add(new TextBlock
+            var intervalPanel = new StackPanel { Spacing = 2 };
+            intervalPanel.Children.Add(Row(new TextBlock { Text = UiText.Get("轮换周期"), TextWrapping = TextWrapping.Wrap }, _interval));
+            intervalPanel.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("每个文件夹封面大约多久换一次"),
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = ThemeService.Brush("TextSecondaryBrush")
+            });
+            _rotationSubControls.Children.Add(intervalPanel);
+
+            CoverRotationPattern[] patterns =
+            [
+                CoverRotationPattern.Random,
+                CoverRotationPattern.RowWave,
+                CoverRotationPattern.ColumnWave,
+                CoverRotationPattern.DiagonalWave,
+                CoverRotationPattern.Sequential,
+                CoverRotationPattern.Checkerboard
+            ];
+            _rotationPattern.ItemsSource = new[]
+            {
+                UiText.Get("随机"),
+                UiText.Get("按行波浪"),
+                UiText.Get("按列波浪"),
+                UiText.Get("对角线波浪"),
+                UiText.Get("逐个依次"),
+                UiText.Get("棋盘交错")
+            };
+            _rotationPattern.SelectionChanged += (_, _) =>
+            {
+                if (!_syncing && _rotationPattern.SelectedIndex >= 0)
+                    Preview(Current with { CoverRotationPattern = patterns[_rotationPattern.SelectedIndex] });
+            };
+            _syncing = true;
+            _rotationPattern.SelectedIndex = Math.Max(0, Array.IndexOf(patterns, Current.CoverRotationPattern));
+            _syncing = false;
+            BuildRotationPreviewMatrix();
+            if (narrow)
+            {
+                _rotationPattern.HorizontalAlignment = HorizontalAlignment.Stretch;
+                _rotationSubControls.Children.Add(Row(new TextBlock { Text = UiText.Get("轮换方式"), TextWrapping = TextWrapping.Wrap }, _rotationPreviewBox));
+                _rotationSubControls.Children.Add(_rotationPattern);
+            }
+            else
+            {
+                var patternRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+                patternRight.Children.Add(_rotationPattern);
+                patternRight.Children.Add(_rotationPreviewBox);
+                _rotationSubControls.Children.Add(Row(new TextBlock { Text = UiText.Get("轮换方式"), TextWrapping = TextWrapping.Wrap }, patternRight));
+            }
+
+            int[] transitionOptions = [.. CoverRotationScheduler.TransitionDurationPresetsMs, Current.CoverTransitionMs];
+            transitionOptions = transitionOptions.Distinct().Order().ToArray();
+            _transitionMs.ItemsSource = transitionOptions.Select(FormatTransitionLabel).ToArray();
+            _transitionMs.SelectionChanged += (_, _) =>
+            {
+                if (!_syncing && _transitionMs.SelectedIndex >= 0)
+                    Preview(Current with { CoverTransitionMs = transitionOptions[_transitionMs.SelectedIndex] });
+            };
+            _syncing = true;
+            _transitionMs.SelectedIndex = Array.IndexOf(transitionOptions, Current.CoverTransitionMs);
+            _syncing = false;
+            _rotationSubControls.Children.Add(Row(new TextBlock { Text = UiText.Get("过渡时长"), TextWrapping = TextWrapping.Wrap }, _transitionMs));
+
+            _rotationSubControls.Children.Add(SwitchRow(_mature, UiText.Get("轮播允许限制级（R-18）"), value => Current with { RotateMature = value }));
+            _rotationSubControls.Children.Add(SwitchRow(_unknown, UiText.Get("轮播允许分级未知"), value => Current with { RotateUnknown = value }));
+            _rotationSubControls.Children.Add(new TextBlock
             {
                 Text = UiText.Get("只轮播当前筛选内的壁纸。固定封面不参与轮播。"),
-                TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = ThemeService.Brush("TextSecondaryBrush")
+                TextWrapping = TextWrapping.Wrap, FontSize = 11.5, Foreground = ThemeService.Brush("TextSecondaryBrush")
+            });
+            _performance.Children.Add(_rotationSubControls);
+            _performance.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("低占用模式或关闭动画时自动暂停"),
+                TextWrapping = TextWrapping.Wrap, FontSize = 11.5, Foreground = ThemeService.Brush("TextSecondaryBrush")
             });
             _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
             BuildCardCustomization();
@@ -468,8 +573,114 @@ public sealed partial class MainPage
             Preview(Current);
         }
 
+        private static string FormatTransitionLabel(int ms) => ms switch
+        {
+            300 => UiText.Get("0.3 秒（利落）"),
+            500 => UiText.Get("0.5 秒"),
+            800 => UiText.Get("0.8 秒"),
+            1000 => UiText.Get("1.0 秒"),
+            1500 => UiText.Get("1.5 秒（舒缓）"),
+            _ => $"{ms} ms"
+        };
+
+        private void BuildRotationPreviewMatrix()
+        {
+            _rotationPreviewBox.BorderThickness = new Thickness(1);
+            _rotationPreviewBox.BorderBrush = ThemeService.Brush("BorderBrush");
+            var grid = new Grid { RowSpacing = 3, ColumnSpacing = 4, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            for (int c = 0; c < 4; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            for (int r = 0; r < 3; r++) grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+            for (int i = 0; i < 12; i++)
+            {
+                var dot = new Border
+                {
+                    Width = 6,
+                    Height = 6,
+                    CornerRadius = new CornerRadius(3),
+                    Background = _rotationPreviewAccent,
+                    Opacity = 0.20
+                };
+                Grid.SetRow(dot, i / 4);
+                Grid.SetColumn(dot, i % 4);
+                _rotationPreviewDots[i] = dot;
+                grid.Children.Add(dot);
+            }
+            _rotationPreviewBox.Child = grid;
+            RebuildRotationPreviewSchedule(Current.CoverRotationPattern);
+        }
+
+        private void RebuildRotationPreviewSchedule(CoverRotationPattern pattern)
+        {
+            _rotationPreviewPattern = pattern;
+            _rotationPreviewTick = 0;
+            const int previewIntervalSeconds = 5;
+            const int totalSteps = 15; // 15 * 160ms = 2.4s loop
+            _rotationPreviewTotalSteps = totalSteps;
+            var delays = CoverRotationScheduler.ComputeCycleDelays(PreviewGridIndices, columns: 4, pattern, previewIntervalSeconds);
+            double scale = (totalSteps - 2) / (double)(previewIntervalSeconds * 1000);
+            for (int i = 0; i < delays.Length && i < _rotationPreviewDotSteps.Length; i++)
+                _rotationPreviewDotSteps[i] = Math.Clamp((int)Math.Round(delays[i].DelayMs * scale), 0, totalSteps - 1);
+            StepRotationPreviewDots(advance: false);
+        }
+
+        private void StepRotationPreviewDots(bool advance)
+        {
+            int total = Math.Max(1, _rotationPreviewTotalSteps);
+            int phase = _rotationPreviewTick % total;
+            for (int i = 0; i < _rotationPreviewDots.Length; i++)
+            {
+                int age = (phase - _rotationPreviewDotSteps[i] + total) % total;
+                _rotationPreviewDots[i].Opacity = age switch
+                {
+                    0 => 1.0,
+                    1 => 0.62,
+                    2 => 0.34,
+                    _ => 0.16
+                };
+            }
+            if (advance) _rotationPreviewTick = (phase + 1) % total;
+        }
+
+        private void RotationPreviewTimer_Tick(object? sender, object e)
+        {
+            if (_previewReleased || !_performanceTabActive || !Current.CanRotate || !themes.Animations)
+            {
+                _rotationPreviewTimer?.Stop();
+                return;
+            }
+            StepRotationPreviewDots(advance: true);
+        }
+
+        private void UpdateRotationPreviewTimer(bool tabVisible)
+        {
+            bool shouldRun = !_previewReleased && tabVisible && Current.CanRotate && themes.Animations;
+            if (!shouldRun)
+            {
+                _rotationPreviewTimer?.Stop();
+                for (int i = 0; i < _rotationPreviewDots.Length; i++)
+                    if (_rotationPreviewDots[i] is not null) _rotationPreviewDots[i].Opacity = 0.22;
+                return;
+            }
+            if (_rotationPreviewPattern != Current.CoverRotationPattern)
+                RebuildRotationPreviewSchedule(Current.CoverRotationPattern);
+            if (_rotationPreviewTimer is null)
+            {
+                _rotationPreviewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+                _rotationPreviewTimer.Tick += RotationPreviewTimer_Tick;
+            }
+            if (!_rotationPreviewTimer.IsEnabled)
+                _rotationPreviewTimer.Start();
+        }
+
         internal void ReleasePreviews()
         {
+            _previewReleased = true;
+            if (_rotationPreviewTimer is { } timer)
+            {
+                timer.Stop();
+                timer.Tick -= RotationPreviewTimer_Tick;
+                _rotationPreviewTimer = null;
+            }
             ReleasePresetPreviews();
             _sample?.ClearResources();
         }
@@ -496,11 +707,19 @@ public sealed partial class MainPage
                 _background.Background = new SolidColorBrush(themes.CanvasColor);
                 _follow.IsOn = Current.FollowWallpaper;
                 _limited.IsOn = Current.LowMemory;
+                bool rotationEnvEnabled = !Current.LowMemory && themes.Animations;
+                bool rotationActive = Current.CanRotate && themes.Animations;
                 _rotate.IsOn = Current.RotateCovers;
-                _rotate.IsEnabled = themes.Animations;
+                _rotate.IsEnabled = rotationEnvEnabled;
+                if (_rotationGroupHeader is not null) _rotationGroupHeader.Opacity = rotationEnvEnabled ? 1.0 : 0.45;
                 _mature.IsOn = Current.RotateMature;
                 _unknown.IsOn = Current.RotateUnknown;
-                _unknown.IsEnabled = _mature.IsEnabled = _interval.IsEnabled = Current.CanRotate && themes.Animations;
+                _unknown.IsEnabled = _mature.IsEnabled = _interval.IsEnabled = _rotationPattern.IsEnabled = _transitionMs.IsEnabled = rotationActive;
+                _rotationSubControls.Opacity = rotationActive ? 1.0 : 0.45;
+                _rotationPreviewAccent.Color = themes.AccentColor;
+                if (_rotationPreviewPattern != Current.CoverRotationPattern)
+                    RebuildRotationPreviewSchedule(Current.CoverRotationPattern);
+                UpdateRotationPreviewTimer(_performanceTabActive);
                 SyncCardCustomization();
                 _showRail.IsOn = Current.RailVisible;
                 _showRail.IsEnabled = themes.ShowScene;
