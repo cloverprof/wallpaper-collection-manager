@@ -550,7 +550,7 @@ internal sealed class WallpaperSetStore(string directory)
             var imp = NormalizeForMerge(raw, impIsV1);
             if (imp is null || imp.Kind != WallpaperSetKind.SmartFilter) continue;
 
-            if (byId.TryGetValue(imp.Id, out var existingById))
+            if (byId.TryGetValue(imp.Id, out var existingById) && existingById.Kind == WallpaperSetKind.SmartFilter)
             {
                 byId[imp.Id] = existingById with { Pinned = existingById.Pinned || imp.Pinned };
             }
@@ -562,8 +562,9 @@ internal sealed class WallpaperSetStore(string directory)
             }
             else
             {
+                Guid targetId = byId.ContainsKey(imp.Id) ? Guid.NewGuid() : imp.Id;
                 string uniqueName = SmartSetQuery.DeduplicateName(imp.Name, n => byParentAndName.ContainsKey((null, n)));
-                var added = imp with { Name = uniqueName };
+                var added = imp with { Id = targetId, Name = uniqueName };
                 byId[added.Id] = added;
                 byParentAndName[(null, added.Name)] = added.Id;
             }

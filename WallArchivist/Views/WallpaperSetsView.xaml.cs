@@ -695,8 +695,16 @@ public sealed partial class WallpaperSetsView : UserControl
                 ShowPage(Page.Directory);
                 break;
             default:
-                if (_folderId is { } id) _folderId = _store.Get(id).ParentId;
-                ShowPage(Page.Directory);
+                if (_folderId is { } id)
+                {
+                    _folderId = _store.Get(id).ParentId;
+                    ShowPage(Page.Directory);
+                    _onSetsChanged?.Invoke();
+                }
+                else
+                {
+                    ShowPage(Page.Directory);
+                }
                 break;
         }
     }
@@ -705,9 +713,12 @@ public sealed partial class WallpaperSetsView : UserControl
     {
         if (_busy || sender.ItemsSource is not string[] labels || e.Index == labels.Length - 1) return;
         var path = _folderId is { } id ? _store.PathTo(id) : [];
-        _folderId = e.Index == 0 ? null : path[e.Index - 1].Id;
+        Guid? nextFolder = e.Index == 0 ? null : path[e.Index - 1].Id;
+        bool folderChanged = nextFolder != _folderId;
+        _folderId = nextFolder;
         _picked.Clear();
         ShowPage(Page.Directory);
+        if (folderChanged) _onSetsChanged?.Invoke();
     }
 
     private void RefreshDirectory()
@@ -863,6 +874,7 @@ public sealed partial class WallpaperSetsView : UserControl
         {
             Guid id = _store.CreateFolder(parent, name);
             if (parent is null) _folderId = id;
+            _onSetsChanged?.Invoke();
         });
     }
 
@@ -1118,7 +1130,7 @@ public sealed partial class WallpaperSetsView : UserControl
     private async Task<string?> AskNameAsync(string title, Guid? parent, WallpaperSetFolder? folder = null)
     {
         if (_busy || !_loaded || XamlRoot is null) return null;
-        var input = new TextBox { Header = UiText.Get("名称"), Text = folder?.Name ?? "", MaxLength = 120 };
+        var input = new TextBox { Header = UiText.Get("名称"), Text = folder?.Name ?? "", MaxLength = SmartSetQuery.MaxNameLength };
         var error = new TextBlock { Text = UiText.Get("这一层已有同名项目。"), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
         var content = new StackPanel { Spacing = 6, Children = { input, error } };
         var dialog = SetDialog(title, content, folder is null ? UiText.Get("创建") : UiText.Get("保存"));

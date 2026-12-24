@@ -249,6 +249,40 @@ internal static class WallpaperSetChecks
                   && mergedStore.SmartSets.Single(s => s.Name == "SortNull").Pinned,
                 "MergeDocumentsJson merges V2 smart sets, ORs Pinned on match, and preserves empty SortRules[]");
 
+            // 10b. Importing a SmartFilter whose Guid collides with a local Manual child folder must never mutate or pin the child folder
+            var collidingChildId = verifyStore.CreateFolder(existingManualId, "ChildManual");
+            string collidingRemoteJson = JsonSerializer.Serialize(new
+            {
+                version = 2,
+                folders = new[]
+                {
+                    new
+                    {
+                        id = collidingChildId,
+                        parentId = (Guid?)null,
+                        name = "RemoteSmartCollision",
+                        wallpapers = Array.Empty<object>(),
+                        kind = (int)WallpaperSetKind.SmartFilter,
+                        pinned = true,
+                        smartQuery = qNull
+                    }
+                }
+            }, ClassificationRules.JsonOptions);
+            byte[] collidedMerged = WallpaperSetStore.MergeDocumentsJson(
+                File.ReadAllBytes(setsPath),
+                System.Text.Encoding.UTF8.GetBytes(collidingRemoteJson));
+            string dirCollided = Path.Combine(dir, "collided");
+            Directory.CreateDirectory(dirCollided);
+            File.WriteAllBytes(Path.Combine(dirCollided, WallpaperSetStore.FileName), collidedMerged);
+            var collidedStore = new WallpaperSetStore(dirCollided);
+            collidedStore.Load();
+            var intactChild = collidedStore.Get(collidingChildId);
+            check(intactChild.Kind == WallpaperSetKind.Manual
+                  && intactChild.ParentId == existingManualId
+                  && !intactChild.Pinned
+                  && collidedStore.SmartSets.Any(s => s.Name == "RemoteSmartCollision" && s.Id != collidingChildId && s.Pinned),
+                "MergeDocumentsJson keeps local Manual child unpinned and remaps colliding SmartFilter Guid");
+
             // 11. Vault CountEntries distinguishes Manual vs SmartFilter counts
             using var doc = JsonDocument.Parse(mergedBytes);
             var (manualCnt, smartCnt) = WallpaperSetStore.CountEntries(doc.RootElement);

@@ -14,7 +14,6 @@ public sealed partial class MainPage
 
     private bool _applyingSavedGalleryView;
     private Guid? _activeSmartSetId;
-    private SmartSetQuery? _activeSmartSetBaseline;
     private string _lastPinnedViewsSignature = "";
     private string _lastSmartSetSaveHostSignature = "";
 
@@ -55,11 +54,9 @@ public sealed partial class MainPage
         if (found is not { Kind: WallpaperSetKind.SmartFilter, SmartQuery: { } baseline })
         {
             _activeSmartSetId = null;
-            _activeSmartSetBaseline = null;
             return false;
         }
         activeSet = found;
-        _activeSmartSetBaseline = baseline;
         return !currentQuery.ContentEquals(baseline);
     }
 
@@ -171,7 +168,6 @@ public sealed partial class MainPage
             var store = ViewModel.GetWallpaperSetsStore();
             store.UpdateSmartSetQuery(activeSet.Id, query);
             _activeSmartSetId = activeSet.Id;
-            _activeSmartSetBaseline = query;
             _wallpaperSetsView?.ReloadFromDisk();
             RefreshPinnedSavedViews(force: true);
             _lastSmartSetSaveHostSignature = "";
@@ -269,7 +265,6 @@ public sealed partial class MainPage
             {
                 var created = store.CreateSmartSet(nameBox.Text.Trim(), query, pinCheck.IsChecked == true);
                 _activeSmartSetId = created.Id;
-                _activeSmartSetBaseline = created.SmartQuery;
                 flyout.Hide();
                 _wallpaperSetsView?.ReloadFromDisk();
                 RefreshPinnedSavedViews(force: true);
@@ -310,7 +305,6 @@ public sealed partial class MainPage
         if (_activeSmartSetId is { } id && ViewModel.GetWallpaperSetsStore().Find(id) is null)
         {
             _activeSmartSetId = null;
-            _activeSmartSetBaseline = null;
         }
         RefreshPinnedSavedViews(force: true);
         _lastSmartSetSaveHostSignature = "";
@@ -554,7 +548,6 @@ public sealed partial class MainPage
                 if (_activeSmartSetId == entry.Id)
                 {
                     _activeSmartSetId = null;
-                    _activeSmartSetBaseline = null;
                 }
                 _wallpaperSetsView?.ReloadFromDisk();
                 RefreshPinnedSavedViews(force: true);
@@ -696,7 +689,6 @@ public sealed partial class MainPage
             ClassificationPanel.Visibility = query.ClassificationOpen ? Visibility.Visible : Visibility.Collapsed;
             _showFolderWallpapers = query.ShowWallpapers && _folderPath.Depth > 0;
             _activeSmartSetId = set.Id;
-            _activeSmartSetBaseline = query;
 
             RecordFolderHistory();
             UpdateClassificationNavigation();
