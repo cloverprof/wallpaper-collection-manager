@@ -1,5 +1,6 @@
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using System.Runtime.InteropServices;
 using WallArchivist.Services;
 using Windows.System;
@@ -10,7 +11,10 @@ namespace WallArchivist.Views;
 public sealed partial class InputDialog : Window
 {
     private readonly TaskCompletionSource<bool> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private SystemBackdrop? _backdrop;
+    private LinearGradientBrush? _glassRimBrush;
     private bool _shown;
+    private bool _closed;
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint handle);
@@ -23,12 +27,68 @@ public sealed partial class InputDialog : Window
     public InputDialog()
     {
         InitializeComponent();
-        RootGrid.RequestedTheme = ThemeService.Active.Mode;
-        OkButton.Click += (_, _) => Finish(true);
-        CancelButton.Click += (_, _) => Finish(false);
+        OkButton.Click += OnOkClick;
+        CancelButton.Click += OnCancelClick;
         RootGrid.KeyDown += OnKeyDown;
-        InputBox.TextChanged += (_, _) => { if (_shown) ValidateInput(showError: true); };
-        Closed += (_, _) => _result.TrySetResult(false);
+        RootGrid.Loaded += OnRootLoaded;
+        InputBox.TextChanged += OnInputTextChanged;
+        ThemeService.Active.ThemeChanged += OnThemeChanged;
+        Closed += OnClosed;
+        ApplyMaterial();
+    }
+
+    private void ApplyMaterial()
+    {
+        if (_closed) return;
+        var theme = ThemeService.Active;
+        WindowChrome.DisableBorder(this);
+        WindowMaterialHelper.Sync(this, RootGrid, ref _backdrop, ApplyMaterial, enableLiveGlass: true);
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        RootGrid.BorderBrush = WindowMaterialHelper.UpdateGlassRimBrush(
+            ref _glassRimBrush,
+            palette.IsTranslucent,
+            palette.IsLight,
+            ThemeService.Brush("BorderBrush"));
+        WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        if (_closed) return;
+        ApplyMaterial();
+    }
+
+    private void OnOkClick(object sender, RoutedEventArgs e) => Finish(true);
+    private void OnCancelClick(object sender, RoutedEventArgs e) => Finish(false);
+    private void OnInputTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_shown) ValidateInput(showError: true);
+    }
+
+    private void OnRootLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_closed) return;
+        _shown = true;
+        ApplyMaterial();
+        FitToContent();
+        InputBox.Focus(FocusState.Programmatic);
+        InputBox.SelectAll();
+    }
+
+    private void OnClosed(object sender, WindowEventArgs args)
+    {
+        if (_closed) return;
+        _closed = true;
+        OkButton.Click -= OnOkClick;
+        CancelButton.Click -= OnCancelClick;
+        RootGrid.KeyDown -= OnKeyDown;
+        RootGrid.Loaded -= OnRootLoaded;
+        InputBox.TextChanged -= OnInputTextChanged;
+        ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        Closed -= OnClosed;
+        WindowMaterialHelper.Detach(this, ref _backdrop);
+        _result.TrySetResult(false);
     }
 
     private void ValidateInput(bool showError)
@@ -69,8 +129,8 @@ public sealed partial class InputDialog : Window
         var area = display.WorkArea;
         double scale = Math.Max(1, GetDpiForWindow(WindowNative.GetWindowHandle(owner)) / 96d);
         int width = Math.Min(area.Width, (int)Math.Ceiling(420 * scale));
-        DialogBody.Measure(new Windows.Foundation.Size(width / scale - 50, double.PositiveInfinity));
-        int height = Math.Min(area.Height, (int)Math.Ceiling((DialogBody.DesiredSize.Height + 52) * scale));
+        DialogBody.Measure(new Windows.Foundation.Size(width / scale - 42, double.PositiveInfinity));
+        int height = Math.Min(area.Height, (int)Math.Ceiling((DialogBody.DesiredSize.Height + 38) * scale));
         AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X + (area.Width - width) / 2,
             area.Y + (area.Height - height) / 2, width, height), display);
     }
@@ -84,15 +144,9 @@ public sealed partial class InputDialog : Window
         AppWindow.SetPresenter(presenter);
         WindowChrome.SetFrameless(this, true, rounded: true);
         AppWindow.IsShownInSwitchers = false;
+        ApplyMaterial();
         ValidateInput(showError: false);
         FitToContent();
-        RootGrid.Loaded += (_, _) =>
-        {
-            _shown = true;
-            FitToContent();
-            InputBox.Focus(FocusState.Programmatic);
-            InputBox.SelectAll();
-        };
         Activate();
         return _result.Task;
     }

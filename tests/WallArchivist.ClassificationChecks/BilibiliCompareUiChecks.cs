@@ -246,18 +246,21 @@ internal static class BilibiliCompareUiChecks
 
         string settingsSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "MainPage.Settings.cs"));
         check(settingsSrc.Contains("UiText.Get(\"颜色模式\")", StringComparison.Ordinal)
-            && settingsSrc.Contains("new ToggleMenuFlyoutItem", StringComparison.Ordinal)
-            && settingsSrc.Contains("UiText.Get(\"深色（默认）\")", StringComparison.Ordinal)
+            && settingsSrc.Contains("new ToggleButton", StringComparison.Ordinal)
+            && settingsSrc.Contains("UiFlyouts.Decorate(new Flyout", StringComparison.Ordinal)
+            && !settingsSrc.Contains("new MenuFlyout", StringComparison.Ordinal)
+            && !settingsSrc.Contains("ToolTipService.SetToolTip", StringComparison.Ordinal)
+            && settingsSrc.Contains("UiText.Get(\"深色\")", StringComparison.Ordinal)
             && settingsSrc.Contains("ThemePreference.Dark", StringComparison.Ordinal)
             && settingsSrc.Contains("UiText.Get(\"浅色\")", StringComparison.Ordinal)
             && settingsSrc.Contains("ThemePreference.Light", StringComparison.Ordinal)
             && settingsSrc.Contains("UiText.Get(\"跟随系统\")", StringComparison.Ordinal)
             && settingsSrc.Contains("ThemePreference.FollowSystem", StringComparison.Ordinal)
-            && settingsSrc.Contains("ThemeService.Active.GetPreference()", StringComparison.Ordinal)
-            && settingsSrc.Contains("themes.SetPreference(value)", StringComparison.Ordinal)
+            && settingsSrc.Contains("themes.GetPreference()", StringComparison.Ordinal)
+            && settingsSrc.Contains("active.SetPreference(colorValues[index])", StringComparison.Ordinal)
             && settingsSrc.Contains("AppearanceSettings.PersistThemeMode(", StringComparison.Ordinal)
-            && settingsSrc.Contains("themes.RecordPersisted(", StringComparison.Ordinal),
-            "Settings flyout exposes Color mode submenu with 3 ToggleMenuFlyoutItem choices wired to ThemeService + appearance.json");
+            && settingsSrc.Contains("active.RecordPersisted(", StringComparison.Ordinal),
+            "Settings Quick Settings flyout exposes inline 3-segment Color mode ToggleButtons wired to ThemeService + appearance.json with zero MenuFlyout/ToolTips");
 
         string cardsSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Cards.cs"));
         check(cardsSrc.Contains("SupportsInlineCleanupBar(BilibiliTabKey tab)", StringComparison.Ordinal)

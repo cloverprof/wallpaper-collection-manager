@@ -389,7 +389,7 @@ public sealed partial class MainPage
         MenuFlyout menu;
         if (entry.Folder is { } folder)
         {
-            menu = new MenuFlyout();
+            menu = UiFlyouts.CreateMenu();
             var open = new MenuFlyoutItem { Text = UiText.Get("打开文件夹"), Icon = new SymbolIcon(Symbol.Folder) };
             open.Click += (_, _) => OpenClassificationFolder(folder);
             menu.Items.Add(open);

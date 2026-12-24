@@ -2,16 +2,30 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using WallArchivist.Services;
 using Windows.Graphics;
+using Windows.UI;
 
 namespace WallArchivist.Views;
 
 public sealed partial class ToastNotificationWindow : Window
 {
     private static ToastNotificationWindow? _current;
+    private static readonly Color SuccessDarkColor = Color.FromArgb(0xFF, 0x6C, 0xCB, 0x5F);
+    private static readonly Color SuccessLightColor = Color.FromArgb(0xFF, 0x2B, 0x8A, 0x3E);
+
     private readonly DispatcherTimer _timer = new();
+    private readonly bool _isFailure;
+    private readonly bool _isSuccess;
+    private readonly SolidColorBrush _titleBrush = new();
+    private readonly SolidColorBrush _messageBrush = new();
+    private readonly SolidColorBrush _statusBrush = new();
+    private SystemBackdrop? _backdrop;
+    private LinearGradientBrush? _glassRimBrush;
     private bool _closed;
+    private bool _cleanedUp;
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint hwnd);
@@ -19,20 +33,20 @@ public sealed partial class ToastNotificationWindow : Window
     public ToastNotificationWindow(string title, string message, bool showSpeechLinks = false)
     {
         InitializeComponent();
-        RootCard.RequestedTheme = ThemeService.Active.Mode;
         TitleText.Text = title;
+        TitleText.Foreground = _titleBrush;
         MessageText.Text = message.Trim();
-        MessageArea.Visibility = MessageText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        MessageText.Visibility = MessageText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        MessageText.Foreground = _messageBrush;
         ActionPanel.Visibility = showSpeechLinks ? Visibility.Visible : Visibility.Collapsed;
+
         string[] errors = ["失败", "无法", "错误", "异常", "failed", "error", "cannot", "could not"];
         string[] success = ["成功", "已", "保存", "saved", "updated", "complete", "success", "applied"];
-        bool failure = errors.Any(word => title.Contains(word, StringComparison.OrdinalIgnoreCase));
-        if (failure)
-        {
-            Halo.Fill = Status.Foreground = ThemeService.Brush("ErrorBrush");
-            Status.Glyph = "\uE7BA";
-        }
-        else if (success.Any(word => title.Contains(word, StringComparison.OrdinalIgnoreCase))) Status.Glyph = "\uE73E";
+        _isFailure = errors.Any(word => title.Contains(word, StringComparison.OrdinalIgnoreCase));
+        _isSuccess = !_isFailure && success.Any(word => title.Contains(word, StringComparison.OrdinalIgnoreCase));
+        if (_isFailure) Status.Glyph = "\uE7BA";
+        else if (_isSuccess) Status.Glyph = "\uE73E";
+        Status.Foreground = _statusBrush;
 
         AppWindow.IsShownInSwitchers = false;
         var presenter = OverlappedPresenter.Create();
@@ -42,41 +56,107 @@ public sealed partial class ToastNotificationWindow : Window
         AppWindow.SetPresenter(presenter);
         WindowChrome.SetFrameless(this, true, rounded: true);
 
-        _timer.Interval = TimeSpan.FromSeconds(showSpeechLinks || failure || message.Length > 90 ? 9 : 4);
+        ApplyMaterial();
+
+        _timer.Interval = TimeSpan.FromSeconds(4);
         _timer.Tick += TimerTick;
-        RootCard.PointerEntered += (_, _) => _timer.Stop();
-        RootCard.PointerExited += (_, _) => { if (!_closed) _timer.Start(); };
-        Closed += (_, _) =>
+        RootCard.PointerEntered += OnPointerEntered;
+        RootCard.PointerExited += OnPointerExited;
+        RootCard.Loaded += OnRootLoaded;
+        ThemeService.Active.ThemeChanged += OnThemeChanged;
+        Closed += OnClosed;
+    }
+
+    private void ApplyMaterial()
+    {
+        if (_closed) return;
+        var theme = ThemeService.Active;
+        WindowChrome.DisableBorder(this);
+        // Toasts are non-activating transient overlays: keep enableLiveGlass false so they match
+        // the active glass palette via DWM backdrop without stealing MainWindow's single live-glass slot.
+        WindowMaterialHelper.Sync(this, RootCard, ref _backdrop, ApplyMaterial, enableLiveGlass: false);
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        RootCard.BorderBrush = WindowMaterialHelper.UpdateGlassRimBrush(
+            ref _glassRimBrush,
+            palette.IsTranslucent,
+            palette.IsLight,
+            ThemeService.Brush("BorderBrush"));
+
+        var primary = WindowMaterialHelper.ToWinUiColor(palette.TextPrimary);
+        if (_titleBrush.Color != primary)
+            _titleBrush.Color = primary;
+        if (theme.IsHighContrast)
         {
-            _closed = true;
-            _timer.Stop();
-            _timer.Tick -= TimerTick;
-            if (_current == this) _current = null;
-        };
-        RootCard.Loaded += (_, _) =>
+            _messageBrush.Color = primary;
+        }
+        else
         {
-            if (_closed) return;
-            FitToContent(RootCard.XamlRoot.RasterizationScale);
-            if (ThemeService.Active.Animations)
-            {
-                var visual = ElementCompositionPreview.GetElementVisual(RootCard);
-                var animation = visual.Compositor.CreateScalarKeyFrameAnimation();
-                animation.InsertKeyFrame(0, .4f);
-                animation.InsertKeyFrame(1, 1f);
-                animation.Duration = TimeSpan.FromMilliseconds(165);
-                visual.StartAnimation("Opacity", animation);
-            }
-            _timer.Start();
-        };
+            byte ink = palette.IsLight ? (byte)0x14 : (byte)0xF5;
+            _messageBrush.Color = Color.FromArgb(184, ink, ink, ink);
+        }
+
+        _statusBrush.Color = _isFailure
+            ? ThemeService.Brush("ErrorBrush").Color
+            : _isSuccess
+                ? (palette.IsLight ? SuccessLightColor : SuccessDarkColor)
+                : ThemeService.Brush("PrimaryBrush").Color;
+
+        WindowMaterialHelper.ApplyTitleBarColors(this, primary);
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        if (_closed) return;
+        ApplyMaterial();
+    }
+
+    private void OnPointerEntered(object sender, PointerRoutedEventArgs e) => _timer.Stop();
+
+    private void OnPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_closed) _timer.Start();
+    }
+
+    private void OnRootLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_closed) return;
+        ApplyMaterial();
+        FitToContent(RootCard.XamlRoot.RasterizationScale);
+        if (ThemeService.Active.Animations)
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(RootCard);
+            var animation = visual.Compositor.CreateScalarKeyFrameAnimation();
+            animation.InsertKeyFrame(0, .4f);
+            animation.InsertKeyFrame(1, 1f);
+            animation.Duration = TimeSpan.FromMilliseconds(165);
+            visual.StartAnimation("Opacity", animation);
+        }
+        _timer.Start();
+    }
+
+    private void OnClosed(object sender, WindowEventArgs args)
+    {
+        if (_cleanedUp) return;
+        _cleanedUp = true;
+        _closed = true;
+        _timer.Stop();
+        _timer.Tick -= TimerTick;
+        RootCard.PointerEntered -= OnPointerEntered;
+        RootCard.PointerExited -= OnPointerExited;
+        RootCard.Loaded -= OnRootLoaded;
+        ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        Closed -= OnClosed;
+        WindowMaterialHelper.Detach(this, ref _backdrop);
+        if (_current == this) _current = null;
     }
 
     private void FitToContent(double scale)
     {
         var display = DisplayArea.GetFromWindowId(App.Current.MainWindow.AppWindow.Id, DisplayAreaFallback.Nearest);
         var area = display.WorkArea;
-        int gap = (int)Math.Round(18 * scale);
+        int gap = (int)Math.Round(16 * scale);
         int width = Math.Min((int)Math.Ceiling(360 * scale), area.Width - 2 * gap);
-        MessageArea.MaxHeight = Math.Clamp(area.Height / scale - 200, 80, 280);
         RootCard.Measure(new Windows.Foundation.Size(width / scale, double.PositiveInfinity));
         int height = Math.Min((int)Math.Ceiling(RootCard.DesiredSize.Height * scale), area.Height - 2 * gap);
         var outer = display.OuterBounds;

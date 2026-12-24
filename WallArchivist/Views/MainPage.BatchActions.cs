@@ -28,7 +28,7 @@ public sealed partial class MainPage
         var selected = ResolveSelectedBatchWallpapers();
         if (selected.Length == 0) return;
 
-        var menu = new MenuFlyout();
+        var menu = UiFlyouts.CreateMenu();
 
         if (_showingPendingReviews && ViewModel.CanReviewClassification)
         {
@@ -355,7 +355,7 @@ public sealed partial class MainPage
         if (_batchOperationRunning || sender is not FrameworkElement anchor) return;
         var selected = WallpaperList.SelectedItems.ToHashSet();
         var entries = WallpaperList.Items.OfType<WallpaperGalleryEntry>().Where(selected.Contains);
-        var menu = new MenuFlyout();
+        var menu = UiFlyouts.CreateMenu();
         PopulatePlaylistTargets(menu.Items, ResolveGalleryPlaylistSelection(entries));
         menu.ShowAt(anchor);
     }

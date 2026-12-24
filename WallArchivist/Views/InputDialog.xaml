@@ -2,13 +2,12 @@
     x:Class="WallArchivist.Views.InputDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:WallArchivist.Views"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
     Title="">
 
-    <Border x:Name="RootGrid" Padding="24" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+    <Grid x:Name="RootGrid" Padding="20,18,20,18" CornerRadius="{StaticResource OverlayCornerRadius}" BorderThickness="1">
         <Grid x:Name="DialogBody">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -17,16 +16,16 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <TextBlock x:Name="DialogTitle" TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}" FontSize="19" FontWeight="SemiBold" Text="{StaticResource Text_Rename}" Margin="0,0,0,16" />
+            <TextBlock x:Name="DialogTitle" TextWrapping="Wrap" Foreground="{ThemeResource TextPrimaryBrush}" FontSize="15" FontWeight="SemiBold" Text="{StaticResource Text_Rename}" Margin="0,0,0,12" />
 
-            <TextBox x:Name="InputBox" CornerRadius="7" Grid.Row="1" Height="36" Margin="0,0,0,6" HorizontalAlignment="Stretch" />
+            <TextBox x:Name="InputBox" CornerRadius="{StaticResource ControlCornerRadius}" Grid.Row="1" Height="34" Margin="0,0,0,6" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" />
 
-            <TextBlock x:Name="ErrorText" Grid.Row="2" Foreground="{ThemeResource ErrorBrush}" MinHeight="20" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock x:Name="ErrorText" Grid.Row="2" FontSize="12" Foreground="{ThemeResource ErrorBrush}" MinHeight="18" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
 
-            <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-                <Button x:Name="CancelButton" Content="{StaticResource Text_Cancel}" Margin="0,0,8,0" MinWidth="80" />
-                <Button x:Name="OkButton" Content="{StaticResource Text_Save}" MinWidth="80" Style="{StaticResource AccentButtonStyle}" />
+            <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,12,0,0">
+                <Button x:Name="CancelButton" Content="{StaticResource Text_Cancel}" CornerRadius="{StaticResource ControlCornerRadius}" MinWidth="80" />
+                <Button x:Name="OkButton" Content="{StaticResource Text_Save}" CornerRadius="{StaticResource ControlCornerRadius}" MinWidth="80" Style="{StaticResource AccentButtonStyle}" />
             </StackPanel>
         </Grid>
-    </Border>
+    </Grid>
 </Window>

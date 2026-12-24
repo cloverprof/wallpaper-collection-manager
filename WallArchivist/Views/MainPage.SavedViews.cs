@@ -167,7 +167,7 @@ public sealed partial class MainPage
 
     private MenuFlyout BuildSavedViewActionsMenu(SavedGalleryView saved, Flyout? parentFlyout, Action? onChanged)
     {
-        var menu = new MenuFlyout();
+        var menu = UiFlyouts.CreateMenu();
 
         var overwrite = new MenuFlyoutItem
         {

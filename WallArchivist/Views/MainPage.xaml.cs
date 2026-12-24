@@ -223,6 +223,10 @@ namespace WallArchivist.Views
             InitializeAgeRatingFilters();
             InitializeHeaderCollapse();
             ConfigureCardViewFlyout();
+            if (ClassificationDataButton.Flyout is { } dataFlyout)
+                UiFlyouts.Decorate(dataFlyout);
+            UiFlyouts.Decorate(ToolbarOverflowFlyout);
+            UiFlyouts.Decorate(CardViewFlyout);
 
             _wallpaperList.Loaded += (_, _) =>
             {
@@ -820,7 +824,7 @@ namespace WallArchivist.Views
         private void ShowMonitorSelectionMenu(FrameworkElement anchor)
         {
             // Create a menu flyout for monitor selection
-            MenuFlyout menuFlyout = new MenuFlyout();
+            MenuFlyout menuFlyout = UiFlyouts.CreateMenu();
 
             // Add "Apply to All Monitors" menu item
             MenuFlyoutItem allMonitorsItem = new MenuFlyoutItem { Text = UiText.Get("应用到所有显示器") };
@@ -1610,7 +1614,7 @@ namespace WallArchivist.Views
                         .OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase)
                         .ToArray();
 
-                    MenuFlyout groupMenu = new MenuFlyout();
+                    MenuFlyout groupMenu = UiFlyouts.CreateMenu();
                     foreach (var group in existingGroups)
                     {
                         MenuFlyoutItem groupItem = new MenuFlyoutItem { Text = group };

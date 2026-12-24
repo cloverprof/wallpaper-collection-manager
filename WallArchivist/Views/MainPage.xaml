@@ -914,7 +914,7 @@
                 <Border x:Name="RailHintCard" Visibility="Collapsed" MaxWidth="296" Padding="12,9"
                         CornerRadius="8" BorderThickness="1"
                         BorderBrush="{StaticResource BorderBrush}"
-                        Background="{StaticResource ToolTipBackground}">
+                        Background="{ThemeResource ToolTipBackground}">
                     <Border.RenderTransform>
                         <TranslateTransform x:Name="RailHintTransform" />
                     </Border.RenderTransform>

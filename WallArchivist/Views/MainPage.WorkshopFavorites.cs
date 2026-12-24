@@ -15,7 +15,7 @@ public sealed partial class MainPage
         int local = selected.Count(id => id == 0);
         bool filterActive = ViewModel.WorkshopFavoriteFilter is not null;
 
-        var menu = new MenuFlyout();
+        var menu = UiFlyouts.CreateMenu();
         var filter = new ToggleMenuFlyoutItem { Text = UiText.Get("只看 Wallpaper Engine 收藏"), IsChecked = filterActive };
         ToolTipService.SetToolTip(filter, filterActive ? UiText.Get("取消按 Wallpaper Engine 收藏筛选。")
             : UiText.Get("用当前 Steam 账号的 Wallpaper Engine 收藏筛选壁纸。"));
