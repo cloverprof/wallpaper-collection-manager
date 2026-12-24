@@ -43,7 +43,7 @@ Fresh installs launch with a curated translucent glass/acrylic preset and deskto
 
 | Capability | Stock Wallpaper Engine | WallArchivist v1.0.0 |
 | --- | --- | --- |
-| **Library Organization & Search** | Flat list and manual folders tied to raw Workshop titles | **14 composable classification facets** stacked in any order, bundled Community Catalog (1,638 curated IDs / 178 works / 979 characters), `1:1` full-cover cards & bold folder hierarchy |
+| **Library Organization & Search** | Flat list and manual folders tied to raw Workshop titles | **14 composable classification facets** stacked in any order, bundled Community Catalog (1,638 curated IDs / 178 works / 978 characters), `1:1` full-cover cards & bold folder hierarchy |
 | **Workshop Browsing & Subscribe** | Paginated client view with limited tag combinations and opaque errors | **Built-in standalone Workshop browser** (Steam native / Web SSR / optional Web API Key), tri-state include/exclude tags, collection expansion, hover GIFs, `WA-*` error codes & anti-spin timeouts |
 | **Framing & Desktop Atmosphere** | Numeric per-wallpaper sliders without geometry preview or desktop atmosphere shaders | **Studio V2**: 4-tab workspace (`Frame / Color / FX / Props`), 36 DIP semantic gradient scrubber bars, **Drag-to-Peek live desktop preview**, 25 annotated LUTs, and a zero-dependency **native D3D11/DirectComposition `WorkerW` Desktop GPU FX engine** (6 presets, 22 controls, 0% steady-state GPU on static filters) |
 | **External Discovery & Import** | Manual URL copy-pasting into Steam one item at a time | **Bilibili V2 Fast/Zero-Miss Importer & Multi-Candidate Comparison UI** (8–10x concurrent HTTP Workshop search + batched 75-ID metadata + checkpoint auto-restore + hidden compilation & cloud-bait detection + Tri-Pane HD Zoom Inspector) + `Ctrl+V` offline OCR screenshot batch search |
@@ -57,11 +57,11 @@ Fresh installs launch with a curated translucent glass/acrylic preset and deskto
 ### 1. 14-Facet Classification, Community Catalog & 42-Dimension Offline Visual Search
 
 - **14 Composable Classification Facets**: Combine **9 semantic/metadata facets** (Work, Character, Workshop Author, Wallpaper Type, Scenery, Workshop Tag, Favorites, Title Keyword, Custom Tag) with **5 offline visual facets** (Color Tone, Brightness, Complexity, Mood, Style & Scale). Stack facets in any order with automatic single-child flattening and zero file duplication.
-- **Bundled Community Catalog**: Ships with the SHA-256 verified [Community Catalog](../community/manifest.json) (supporting online updates, offline imports, disable/restore, and desensitized contribution packs) with strict priority layering: **Manual Edits > Personal Rules > Community Catalog**:
+- **Bundled Community Catalog (`v2026.12.24.3`)**: Ships with the SHA-256 verified [Community Catalog](../community/manifest.json) (supporting online updates with strict **upgrade-only** numeric version checks, offline imports, disable/restore, desensitized contribution packs, plus EN-ZH character normalization and official Chinese naming) with strict priority layering: **Manual Edits > Personal Rules > Community Catalog**:
 
   | Works | Characters | Scenery Categories | Curated Workshop IDs |
   | :---: | :---: | :---: | :---: |
-  | **178** | **979** | **21** | **1,638** |
+  | **178** | **978** | **21** | **1,638** |
 
 - **Classification Hygiene & Span Suppression**: Folds CJK character trailing noise suffixes (`DE`, `4K`, `HDR`, `Live2D`, etc.) only when uniquely matching an existing primary name without polluting aliases or altering valid names such as `Yorktown II`; applies longest-match span suppression across works and same-work characters (preventing `Arknights` from swallowing `Arknights: Endfield` or `York` from swallowing `Yorktown II` / `Duke of York`); and strips purely redundant multilingual work-name tails from display prefixes.
 - **1:1 Full-Cover Cards & Bold Folder Hierarchy**: The main gallery defaults to `1:1` square full-cover cards with customizable aspect ratio (`1:1` / `4:3` / `16:9`), density (`Compact` / `Standard` / `Large`), info layout (`Overlay` / `Footer` / `Minimal`), title lines (`1–2`), and type/size/rating badge toggles. Category folders use larger bold titles with an adaptive scrim so dense libraries stay easy to scan.
@@ -82,7 +82,7 @@ Fresh installs launch with a curated translucent glass/acrylic preset and deskto
 
 | Query / Shortcut | Purpose |
 | --- | --- |
-| `Ctrl+F` / `Ctrl+K` | Focus search bar; supports direct Workshop URLs/IDs, voice search, and the `?` syntax helper |
+| `Ctrl+F` / `Ctrl+K` | Focus search bar; press Enter to commit input as independent filter chips and clear the box (deleting draft text does not remove committed chips; prefix with `-` e.g. `-landscape` to exclude). Supports Workshop URLs/IDs, voice search, and the `?` helper |
 | `work:"Violet Evergarden" type:video size:<16m` | Combine work, media type, and file-size filters (both English and Chinese field prefixes supported) |
 | `tone:blue brightness:dark mood:melancholic -r18` | Combine 42-dimension visual facets with `-` exclusions (`tone:` / `brightness:` / `complexity:` / `mood:` / `style:`) |
 | `is:unclassified` / `is:fav` | Quickly filter untagged works or Wallpaper Engine favorites |

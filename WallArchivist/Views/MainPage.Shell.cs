@@ -395,8 +395,8 @@ public sealed partial class MainPage
         _shortcutsSlashShortcut.IsEnabled = Free(_shortcutsSlashShortcut);
         foreach (var acc in _savedViewShortcuts) acc.IsEnabled = Free(acc);
         ToolTipService.SetToolTip(SearchBox, _searchShortcut.IsEnabled
-            ? UiText.Get("输入关键词按回车添加筛选，可连续叠加多个；加减号（如 -横屏）可排除。高级语法点右侧“?”（Ctrl+F）")
-            : UiText.Get("输入关键词按回车添加筛选，可连续叠加多个；加减号（如 -横屏）可排除。高级语法点右侧“?”"));
+            ? UiText.Get("输入关键词按回车添加筛选，可连续叠加多个；词前加 -（如 -横屏）可排除。高级语法点右侧“?”（Ctrl+F）")
+            : UiText.Get("输入关键词按回车添加筛选，可连续叠加多个；词前加 -（如 -横屏）可排除。高级语法点右侧“?”"));
         ToolTipService.SetToolTip(ClassificationUp, UiText.Get("返回上一级") + (_upShortcut.IsEnabled ? "  Alt+↑" : ""));
     }
 
