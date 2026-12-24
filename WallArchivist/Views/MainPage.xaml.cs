@@ -1091,7 +1091,7 @@ namespace WallArchivist.Views
             WallpaperSetsHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(WallpaperSetsToggle, open
                 ? UiText.Get("关闭壁纸集，返回壁纸库。")
-                : UiText.Get("新建收藏文件夹，手动整理壁纸。"));
+                : UiText.Get("统一管理手动壁纸集与智能筛选集。"));
             if (open)
             {
                 if (_wallpaperSetsView is null)
@@ -1107,7 +1107,9 @@ namespace WallArchivist.Views
                             UpdateUI();
                         },
                         onRandomFromSet: PickRandomFromWallpaperSet,
-                        onStartSetSlideshow: StartTemporarySlideshowFromWallpaperSet);
+                        onStartSetSlideshow: StartTemporarySlideshowFromWallpaperSet,
+                        onApplySmartSet: ApplySmartSetFromSetsViewAsync,
+                        onSetsChanged: OnUnifiedSetsChangedFromView);
                     _wallpaperSetsView.ScrollOffsetChanged += WallpaperSetsView_ScrollOffsetChanged;
                     _wallpaperSetsView.ScrollResetRequested += WallpaperSetsView_ScrollResetRequested;
                     _wallpaperSetsView.SessionStateChanged += OnWallpaperSetsSessionChanged;
@@ -1122,6 +1124,7 @@ namespace WallArchivist.Views
             }
             ResetHeaderCollapse(refreshLayout: false);
             UpdateToolbarLayout();
+            RefreshPinnedSavedViews(force: true);
             ScheduleSessionWorkspaceSave();
         }
 
@@ -1517,7 +1520,6 @@ namespace WallArchivist.Views
 
         private void UpdateBatchToolbarState()
         {
-            GalleryViewsButton.IsEnabled = !_isBatchMode && !_showingPendingReviews && !ViewModel.GeneralSceneryOnly && !ViewModel.IsLoading;
             if (!_isBatchMode || _batchToolbar is null || _batchSelectionCount is null) return;
             int count = WallpaperList.SelectedItems.Count;
             int wallpaperCount = SelectedGalleryWallpapers().Count();

@@ -47,10 +47,7 @@ public sealed partial class MainPage
         RegisterStaticRailHint("sets", WallpaperSetsToggle,
             () => (UiText.Get("壁纸集"), WallpaperSetsToggle.IsChecked == true
                 ? UiText.Get("关闭壁纸集，返回壁纸库。")
-                : UiText.Get("新建收藏文件夹，手动整理壁纸。")));
-        RegisterStaticRailHint("savedViews", GalleryViewsButton,
-            () => (UiText.Get("保存的视图"), UiText.Get("保存、切换或固定浏览条件。")),
-            GalleryViewsTrailingIcon);
+                : UiText.Get("统一管理手动壁纸集与智能筛选集。")));
         RegisterStaticRailHint("subscribe", SubscribeWorkshopButton,
             () => (UiText.Get("搜索与订阅"), UiText.Get("搜索工坊、粘贴链接或从截图找壁纸。")),
             SubscribeWorkshopTrailingIcon);

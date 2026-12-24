@@ -224,9 +224,11 @@ public partial class MainViewModel
     internal bool HasThemeCache(WallpaperInfo wallpaper) => _themeCacheStore.ContainsWallpaper(wallpaper);
     internal bool HasThemeOverride(WallpaperInfo wallpaper) => _themeOverrideStore.ContainsWallpaper(wallpaper);
 
-    internal void SetActiveViewSortOverride(GallerySortRule[]? rules)
+    internal void SetActiveViewSortOverride(GallerySortRule[]? rules, bool rerollRandom = true)
     {
-        _activeViewSortOverride = rules is { Length: > 0 } ? rules : null;
+        _activeViewSortOverride = rules is null ? null : GallerySortRule.Normalize(rules);
+        if (rerollRandom && SmartSetQuery.HasRandomSort(_activeViewSortOverride))
+            RerollRandomSortSeed();
     }
 
     internal void SaveGallerySortRules(GallerySortRule[] rules)
@@ -248,7 +250,7 @@ public partial class MainViewModel
         WorkshopSubscriptions.SaveStatsCache(LocalDataPaths.ProfileDirectory, stats);
     }
 
-    internal void RerollRandomSortSeed() => _randomSortSeed = Random.Shared.Next(1, int.MaxValue);
+    internal void RerollRandomSortSeed() => _randomSortSeed = SmartSetRandomSeed.Next(_randomSortSeed);
 
     internal int RandomRankOf(string? key)
     {
@@ -646,18 +648,30 @@ public partial class MainViewModel
         List<WallpaperInfo> source,
         bool useFolderFilters,
         bool applyCategoryAndRating,
-        bool generalSceneryOnly)
+        bool generalSceneryOnly,
+        SmartSetQuery? smartQuery = null,
+        bool intersectCurrentAgeRatings = false)
     {
-        bool favOnly = applyCategoryAndRating && !generalSceneryOnly && SelectedCategory == "Favorites";
-        string? categoryFilter = applyCategoryAndRating && !generalSceneryOnly && !favOnly && SelectedCategory != "All" ? SelectedCategory : null;
-        var workshopFavorites = applyCategoryAndRating && !generalSceneryOnly ? WorkshopFavoriteFilter : null;
-        bool filterRating = applyCategoryAndRating && !generalSceneryOnly && AgeRatings != WallpaperRatingFilter.All;
+        bool isSmart = smartQuery is not null;
+        bool favOnly = !isSmart && applyCategoryAndRating && !generalSceneryOnly && SelectedCategory == "Favorites";
+        string? categoryFilter = !isSmart && applyCategoryAndRating && !generalSceneryOnly && !favOnly && SelectedCategory != "All" ? SelectedCategory : null;
+        var workshopFavorites = isSmart
+            ? (smartQuery!.WorkshopFavoriteFilter ? (smartQuery.WorkshopFavoriteIds ?? []).ToHashSet() : null)
+            : (applyCategoryAndRating && !generalSceneryOnly ? WorkshopFavoriteFilter : null);
+        var effectiveRatings = isSmart
+            ? (intersectCurrentAgeRatings ? (smartQuery!.AgeRatings & AgeRatings) : smartQuery!.AgeRatings)
+            : AgeRatings;
+        bool filterRating = isSmart
+            ? effectiveRatings != WallpaperRatingFilter.All
+            : (applyCategoryAndRating && !generalSceneryOnly && effectiveRatings != WallpaperRatingFilter.All);
 
-        var query = WallpaperSearchQuery.Parse(SearchText);
-        var filters = useFolderFilters ? _classificationFilters : [];
-        bool missingCharacter = useFolderFilters && MissingCharacterOnly;
-        bool unclassifiedOnly = useFolderFilters && UnclassifiedOnly;
-        bool themeCachedOnly = useFolderFilters && ThemeCachedOnly;
+        var query = WallpaperSearchQuery.Parse(isSmart ? smartQuery!.ToSearchQuery() : SearchText);
+        var filters = isSmart
+            ? (smartQuery!.ClassificationOpen ? smartQuery.Folders.Select(f => f.Key).ToArray() : [])
+            : (useFolderFilters ? _classificationFilters : []);
+        bool missingCharacter = isSmart ? smartQuery!.MissingCharacterOnly : (useFolderFilters && MissingCharacterOnly);
+        bool unclassifiedOnly = isSmart ? smartQuery!.UnclassifiedOnly : (useFolderFilters && UnclassifiedOnly);
+        bool themeCachedOnly = isSmart ? smartQuery!.ThemeCachedOnly : (useFolderFilters && ThemeCachedOnly);
         bool hasClassificationOrSearch = !query.IsEmpty || filters.Count > 0 || missingCharacter || unclassifiedOnly || themeCachedOnly;
 
         if (!generalSceneryOnly && !favOnly && categoryFilter is null && workshopFavorites is null && !filterRating && !hasClassificationOrSearch)
@@ -710,7 +724,7 @@ public partial class MainViewModel
                 if (favOnly && !wallpaper.IsFavorite) continue;
                 if (categoryFilter is not null && wallpaper.Category != categoryFilter) continue;
                 if (workshopFavorites is not null && !workshopFavorites.Contains(WorkshopSubscriptions.IdOf(wallpaper))) continue;
-                if (filterRating && !MatchesContentRating(wallpaper)) continue;
+                if (filterRating && !effectiveRatings.Allows(wallpaper.EffectiveRating)) continue;
             }
 
             if (hasClassificationOrSearch)
@@ -741,7 +755,7 @@ public partial class MainViewModel
                     if (!query.IsEmpty)
                     {
                         var prefs = Preferences(wallpaper).ToArray();
-                        bool isWeFav = WorkshopFavoriteFilter?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true;
+                        bool isWeFav = workshopFavorites?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true;
                         var ctx = new WallpaperSearchContext(
                             wallpaper,
                             index,
@@ -768,7 +782,7 @@ public partial class MainViewModel
                             Preferences(wallpaper).ToArray(),
                             PreferenceKey,
                             HasWallpaperTagOverrides(wallpaper),
-                            WorkshopFavoriteFilter?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true,
+                            workshopFavorites?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true,
                             IsApprovedOf(wallpaper),
                             DiskSizeOf(wallpaper),
                             hasCache,

@@ -178,20 +178,7 @@
                                         <TextBlock Grid.Column="1" Margin="12,0,4,0" Text="{StaticResource Text_WallpaperSets}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_WallpaperSets}" />
                                     </Grid>
                                 </ToggleButton>
-                                <Button x:Name="GalleryViewsButton" Style="{StaticResource RailToolButton}" Click="GalleryViewsButton_Click"
-                                        AutomationProperties.Name="{StaticResource Text_SavedViews}">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="16" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <FontIcon Glyph="&#xE8A3;" FontSize="16" />
-                                        <TextBlock Grid.Column="1" Margin="12,0,4,0" Text="{StaticResource Text_SavedViews}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{StaticResource Text_SavedViews}" />
-                                        <FontIcon x:Name="GalleryViewsTrailingIcon" Grid.Column="2" Width="14" Style="{StaticResource RailTrailingIcon}" Glyph="&#xE76C;" FontSize="10" AutomationProperties.AccessibilityView="Raw" />
-                                    </Grid>
-                                </Button>
-                                <StackPanel x:Name="PinnedSavedViewsPanel" Spacing="2" Margin="14,0,0,2" Visibility="Collapsed" />
+                                <StackPanel x:Name="PinnedSavedViewsPanel" Spacing="1" Margin="12,0,0,4" Visibility="Collapsed" />
                                 <TextBlock Text="{StaticResource Text_Workshop}" Style="{StaticResource RailSection}" />
                                 <Button x:Name="SubscribeWorkshopButton" Style="{StaticResource RailToolButton}" Click="SubscribeWorkshopButton_Click"
                                         AutomationProperties.Name="{StaticResource Text_SubscribeFromWorkshop}">
@@ -829,10 +816,17 @@
                             <!-- 生效筛选与排序状态条 -->
                             <Grid x:Name="LibraryFilterChrome" Grid.Row="2">
                             <Border x:Name="ActiveFilterStrip" Visibility="Collapsed" Margin="16,0,16,6">
-                                <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
-                                              HorizontalScrollMode="Auto" VerticalScrollMode="Disabled">
-                                    <StackPanel x:Name="ActiveFilterChipsPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" />
-                                </ScrollViewer>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                                                  HorizontalScrollMode="Auto" VerticalScrollMode="Disabled">
+                                        <StackPanel x:Name="ActiveFilterChipsPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" />
+                                    </ScrollViewer>
+                                    <StackPanel x:Name="SmartSetSaveHost" Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Visibility="Collapsed" />
+                                </Grid>
                             </Border>
                             </Grid>
 

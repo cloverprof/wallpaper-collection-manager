@@ -22,7 +22,6 @@ public sealed partial class MainPage
         ClassificationToggle,
         AllWallpapersTab,
         WallpaperSetsToggle,
-        GalleryViewsButton,
         SubscribeWorkshopButton,
         BilibiliHarvestButton,
         CheckWorkshopButton,

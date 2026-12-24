@@ -23,10 +23,11 @@ internal sealed class LibraryBackupStore(string profile)
     private const string Playback = "playback_config.json";
     private const string ThemeOverrides = WallpaperThemeOverrideStore.FileName;
     private const string ThemePresets = ThemePresetStore.FileName;
+    private const string WallpaperSets = WallpaperSetStore.FileName;
     private static readonly string[] RequiredSections =
         [Rules, Manual, DirectorySettings, Favorites, Metadata, Categories, Groups, Playlists, PlaylistContents, Playback];
     private static readonly string[] Sections =
-        [Rules, Manual, DirectorySettings, Favorites, Metadata, Categories, Groups, Playlists, PlaylistContents, Playback, ThemeOverrides, ThemePresets];
+        [Rules, Manual, DirectorySettings, Favorites, Metadata, Categories, Groups, Playlists, PlaylistContents, Playback, ThemeOverrides, ThemePresets, WallpaperSets];
     private static readonly JsonSerializerOptions Json = ClassificationRules.JsonOptions;
 
     private sealed record PlaybackSettings(string? CurrentPlayingPlaylist = null, int PlayInterval = 300,
@@ -34,7 +35,7 @@ internal sealed class LibraryBackupStore(string profile)
 
     public static string Summarize(LibraryBackup backup)
     {
-        int works = 0, manual = 0, groups = 0, playlists = 0, favorites = 0, themeOverrides = 0, themePresets = 0;
+        int works = 0, manual = 0, groups = 0, playlists = 0, favorites = 0, themeOverrides = 0, themePresets = 0, manualSets = 0, smartSets = 0;
         try
         {
             if (backup.Files.TryGetValue(Rules, out var r) && r.TryGetProperty("works", out var w) && w.ValueKind == JsonValueKind.Array)
@@ -53,6 +54,8 @@ internal sealed class LibraryBackupStore(string profile)
                 && (tp.TryGetProperty("presets", out var tpArr) || tp.TryGetProperty("Presets", out tpArr))
                 && tpArr.ValueKind == JsonValueKind.Array)
                 themePresets = tpArr.GetArrayLength();
+            if (backup.Files.TryGetValue(WallpaperSets, out var ws))
+                (manualSets, smartSets) = WallpaperSetStore.CountEntries(ws);
         }
         catch { }
         string summary = UiText.Format($"内含：{works:N0} 作品规则 · {manual:N0} 条手动标签 · {groups:N0} 个分组 · {playlists:N0} 个播放列表 · {favorites:N0} 条收藏");
@@ -60,6 +63,8 @@ internal sealed class LibraryBackupStore(string profile)
             summary += UiText.Format($" · {themeOverrides:N0} 条壁纸主题设置");
         if (themePresets > 0)
             summary += UiText.Format($" · {themePresets:N0} 套主题预设");
+        if (manualSets > 0 || smartSets > 0)
+            summary += UiText.Format($" · {manualSets:N0} 个壁纸集 · {smartSets:N0} 个智能集");
         return summary;
     }
 
@@ -215,6 +220,7 @@ internal sealed class LibraryBackupStore(string profile)
             Playback => JsonSerializer.SerializeToElement(Read<PlaybackSettings>(value) with { IsPlaying = false }),
             ThemeOverrides => SerializeThemeOverrides(value, map),
             ThemePresets => ThemePresetStore.NormalizeDocumentJson(value),
+            WallpaperSets => WallpaperSetStore.NormalizeDocumentJson(value),
             _ => throw new InvalidDataException(UiText.Get("备份含无法识别的项目。"))
         };
     }

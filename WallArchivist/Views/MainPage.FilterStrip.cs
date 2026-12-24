@@ -34,6 +34,7 @@ public sealed partial class MainPage
         {
             if (ActiveFilterStrip.Visibility != Visibility.Collapsed)
                 ActiveFilterStrip.Visibility = Visibility.Collapsed;
+            UpdateSmartSetSaveHost(canSave: false);
             return;
         }
 
@@ -59,8 +60,13 @@ public sealed partial class MainPage
                 _lastFilterStripSignature = "";
                 ActiveFilterChipsPanel.Children.Clear();
             }
+            UpdateSmartSetSaveHost(canSave: false);
             return;
         }
+
+        bool canSaveSmartSet = !sceneryOnly
+            && (nonDefaultRatings || hasCommittedSearch || missingChar || unclassified || workshopFav || themeCached || hasCustomSort);
+        UpdateSmartSetSaveHost(canSaveSmartSet);
 
         string sortSig = hasCustomSort
             ? string.Join(",", sortRules.Select(r => $"{(int)r.Field}:{(r.Descending ? 1 : 0)}"))
@@ -346,7 +352,7 @@ public sealed partial class MainPage
             try
             {
                 if (ViewModel.HasActiveViewSortOverride)
-                    ViewModel.SetActiveViewSortOverride(flipped);
+                    ViewModel.SetActiveViewSortOverride(flipped, rerollRandom: false);
                 else
                     ViewModel.SaveGallerySortRules(flipped);
                 UpdateUI(resetScroll: true);

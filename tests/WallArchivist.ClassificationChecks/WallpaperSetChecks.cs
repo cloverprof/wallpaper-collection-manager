@@ -1,8 +1,17 @@
+using System.IO;
+using System.Text.Json;
 using WallArchivist.Classification;
+using WallArchivist.Services;
 
 internal static class WallpaperSetChecks
 {
     internal static void Run(string profile, Action<bool, string> check)
+    {
+        RunLegacyManualTreeChecks(profile, check);
+        RunV2MigrationAndSmartSetChecks(check);
+    }
+
+    private static void RunLegacyManualTreeChecks(string profile, Action<bool, string> check)
     {
         var store = new WallpaperSetStore(profile);
         store.Load();
@@ -36,5 +45,273 @@ internal static class WallpaperSetChecks
         reloaded.RemoveFolder(custom);
         check(!reloaded.Children(set).Any(folder => folder.Id == custom) && reloaded.Children(set).Single().Id == importedAgain.Id,
             "Removing a branch leaves sibling folders and their references intact");
+    }
+
+    private static void RunV2MigrationAndSmartSetChecks(Action<bool, string> check)
+    {
+        var tempDir = Directory.CreateTempSubdirectory("wallarchivist-sets-v2-");
+        try
+        {
+            string dir = tempDir.FullName;
+            string setsPath = Path.Combine(dir, WallpaperSetStore.FileName);
+
+            // 1. V1 wallpaper-sets.json loads cleanly with Kind=Manual, Pinned=false, SmartQuery=null
+            Guid existingManualId = Guid.NewGuid();
+            string v1Json = JsonSerializer.Serialize(new
+            {
+                version = 1,
+                folders = new[]
+                {
+                    new
+                    {
+                        id = existingManualId,
+                        parentId = (Guid?)null,
+                        name = "Genshin",
+                        wallpapers = new[] { new { key = "workshop:101", title = "Raiden" } }
+                    }
+                }
+            }, ClassificationRules.JsonOptions);
+            File.WriteAllText(setsPath, v1Json);
+
+            var store = new WallpaperSetStore(dir);
+            store.Load();
+            check(!store.SavedViewsMigrated
+                  && store.ManualFolders.Count() == 1
+                  && store.Get(existingManualId).Kind == WallpaperSetKind.Manual
+                  && !store.Get(existingManualId).Pinned
+                  && store.Get(existingManualId).SmartQuery is null,
+                "V1 wallpaper-sets.json loads cleanly into V2 store as Manual unpinned set");
+
+            // 2. Lossless migration of legacy SavedGalleryView entries (name collision deduplication + null vs empty sort)
+            var legacyViews = new[]
+            {
+                new SavedGalleryView(
+                    "Genshin",
+                    [new SavedGalleryFolder(new FacetKey(FacetKind.Work, "genshin"), "原神")],
+                    new Dictionary<int, FacetKind> { [0] = FacetKind.Work },
+                    0,
+                    false,
+                    "type:video -r18",
+                    "",
+                    true,
+                    true,
+                    [], // explicit empty array = default order
+                    WallpaperRatingFilter.Everyone,
+                    UnclassifiedOnly: false,
+                    Pinned: true,
+                    ThemeCachedOnly: true),
+                new SavedGalleryView(
+                    "NullSort",
+                    [],
+                    [],
+                    0,
+                    true,
+                    "tone:blue",
+                    "foo",
+                    false,
+                    false,
+                    null!, // omitted/null sortRules
+                    WallpaperRatingFilter.All,
+                    UnclassifiedOnly: true,
+                    Pinned: false,
+                    ThemeCachedOnly: false)
+            };
+
+            int migratedCount = store.MigrateSavedViews(legacyViews);
+            check(migratedCount == 2 && store.SavedViewsMigrated,
+                "MigrateSavedViews migrates all legacy views into V2 SmartFilter entries");
+
+            var reloaded = new WallpaperSetStore(dir);
+            reloaded.Load();
+            var migratedGenshin = reloaded.SmartSets.Single(s => s.Name.StartsWith("Genshin", StringComparison.Ordinal));
+            var migratedNull = reloaded.SmartSets.Single(s => s.Name == "NullSort");
+            check(migratedGenshin.Name == "Genshin (2)"
+                  && migratedGenshin.Pinned
+                  && migratedGenshin.SmartQuery is { } gq
+                  && gq.CommittedTokens.SequenceEqual(["type:video", "-r18"])
+                  && gq.SortRules is { Length: 0 } // exact empty array preserved, NOT null!
+                  && gq.ThemeCachedOnly
+                  && gq.AgeRatings == WallpaperRatingFilter.Everyone,
+                "Migrated smart set deduplicates colliding manual name, preserves Pinned, CommittedTokens, and empty SortRules[]");
+
+            check(migratedNull.SmartQuery is { } nq
+                  && nq.SortRules is null // null preserved, distinct from []!
+                  && nq.MissingCharacterOnly
+                  && nq.UnclassifiedOnly
+                  && nq.CommittedTokens.SequenceEqual(["tone:blue"]),
+                "Migrated smart set preserves null SortRules distinct from empty array");
+
+            // Deleting migrated smart sets must NOT resurrect them on re-migration
+            reloaded.RemoveFolder(migratedNull.Id);
+            check(reloaded.MigrateSavedViews(legacyViews) == 0 && reloaded.SmartSets.Count() == 1,
+                "SavedViewsMigrated flag makes migration idempotent and prevents resurrecting deleted sets");
+
+            // 3. CommittedTokens isolation from live SearchChipState draft
+            var chips = new SearchChipState();
+            chips.AddCommitted("type:video");
+            chips.SetDraft("uncommitted draft text");
+            var isolatedQuery = SmartSetQuery.Normalize(new SmartSetQuery(
+                [], [], chips.CommittedTokens.ToArray(), "", false, false,
+                WallpaperRatingFilter.All, false, false, false,
+                WorkshopFavoriteFilter: true, WorkshopFavoriteIds: [9001UL, 9002UL, 9001UL], SortRules: null));
+            check(isolatedQuery.CommittedTokens.SequenceEqual(["type:video"])
+                  && !isolatedQuery.ToSearchQuery().Contains("uncommitted", StringComparison.Ordinal)
+                  && isolatedQuery.WorkshopFavoriteFilter
+                  && isolatedQuery.WorkshopFavoriteIds is [9001UL, 9002UL],
+                "SmartSetQuery isolates committed chips from live draft and deduplicates WorkshopFavoriteIds");
+
+            // 4. SortRules null vs [] vs [...] JSON round-trip & ContentEquals
+            var qNull = isolatedQuery with { SortRules = null };
+            var qEmpty = isolatedQuery with { SortRules = [] };
+            var qSub = isolatedQuery with { SortRules = [new GallerySortRule(GallerySortField.WorkshopSubscribers, Descending: true)] };
+            check(!qNull.ContentEquals(qEmpty) && !qEmpty.ContentEquals(qSub) && qEmpty.ContentEquals(isolatedQuery with { SortRules = [] }),
+                "SmartSetQuery.ContentEquals distinguishes null vs [] vs non-empty SortRules");
+
+            var createdNull = reloaded.CreateSmartSet("SortNull", qNull, pinned: false);
+            var createdEmpty = reloaded.CreateSmartSet("SortEmpty", qEmpty, pinned: true);
+            var createdSub = reloaded.CreateSmartSet("SortSub", qSub, pinned: false);
+            string rawV2 = File.ReadAllText(setsPath);
+            check(rawV2.Contains("\"version\": 2", StringComparison.Ordinal)
+                  && rawV2.Contains("\"sortRules\": []", StringComparison.Ordinal),
+                "V2 wallpaper-sets.json writes version 2 and explicit empty sortRules array");
+
+            var verifyStore = new WallpaperSetStore(dir);
+            verifyStore.Load();
+            check(verifyStore.Get(createdNull.Id).SmartQuery!.SortRules is null
+                  && verifyStore.Get(createdEmpty.Id).SmartQuery!.SortRules is { Length: 0 }
+                  && verifyStore.Get(createdSub.Id).SmartQuery!.SortRules is [{ Field: GallerySortField.WorkshopSubscribers, Descending: true }],
+                "Reloading V2 wallpaper-sets.json preserves null vs [] vs non-empty SortRules");
+
+            // 5. OrderedUnifiedEntries: Pinned -> Manual -> SmartFilter
+            var unified = verifyStore.OrderedUnifiedEntries();
+            int lastPinnedIdx = Array.FindLastIndex(unified, f => f.Pinned);
+            int firstManualIdx = Array.FindIndex(unified, f => !f.Pinned && f.Kind == WallpaperSetKind.Manual);
+            int firstSmartIdx = Array.FindIndex(unified, f => !f.Pinned && f.Kind == WallpaperSetKind.SmartFilter);
+            check(lastPinnedIdx < firstManualIdx && firstManualIdx < firstSmartIdx,
+                "OrderedUnifiedEntries orders Pinned -> Manual -> SmartFilter");
+
+            // 6. TogglePin & manual Children exclusion
+            check(verifyStore.Children(null).All(f => f.Kind == WallpaperSetKind.Manual),
+                "Children(null) returns Manual folders only, excluding SmartFilter entries");
+            check(verifyStore.TogglePin(existingManualId) && verifyStore.Get(existingManualId).Pinned,
+                "TogglePin pins top-level manual wallpaper sets");
+
+            // 7. Random reroll helper guarantees a distinct seed even if RNG collides
+            var randomRules = new[] { new GallerySortRule(GallerySortField.Random, Descending: false) };
+            check(SmartSetQuery.HasRandomSort(randomRules)
+                  && !SmartSetQuery.HasRandomSort([])
+                  && !SmartSetQuery.HasRandomSort(null)
+                  && SmartSetRandomSeed.Next(42, (_, _) => 42) != 42,
+                "Random sort detection and SmartSetRandomSeed.Next always reroll to a distinct seed");
+
+            // 8. FreezeSmartSetToManual copies snapshot into new Manual root without altering smart set
+            var frozen = verifyStore.FreezeSmartSetToManual(createdSub.Id, "Frozen",
+                [new WallpaperSetItem("workshop:555", "One"), new WallpaperSetItem("workshop:555", "Dup"), new WallpaperSetItem("workshop:777", "Two")]);
+            check(frozen.Kind == WallpaperSetKind.Manual
+                  && frozen.ParentId is null
+                  && frozen.Wallpapers.Length == 2
+                  && verifyStore.Get(createdSub.Id).Kind == WallpaperSetKind.SmartFilter,
+                "FreezeSmartSetToManual creates deduplicated Manual root set and leaves SmartFilter intact");
+
+            // 9. Default smart set name generation
+            string autoName = SmartSetQuery.BuildDefaultName(
+                qSub with
+                {
+                    ClassificationOpen = true,
+                    Folders = [new SavedGalleryFolder(new FacetKey(FacetKind.Work, "genshin"), "原神")],
+                    CommittedTokens = ["type:视频"],
+                    WorkshopFavoriteFilter = false,
+                    WorkshopFavoriteIds = null
+                },
+                f => f == GallerySortField.WorkshopSubscribers ? "订阅" : f.ToString(),
+                _ => "G",
+                "Smart Set");
+            check(autoName == "原神 · 视频 · 按订阅",
+                $"SmartSetQuery.BuildDefaultName generates concise name (got: {autoName})");
+
+            // 10. MergeDocumentsJson preserves V2 SmartFilter + null vs [] SortRules + V1 Manual tree
+            string dirB = Path.Combine(dir, "pc-b");
+            Directory.CreateDirectory(dirB);
+            var storeB = new WallpaperSetStore(dirB);
+            storeB.Load();
+            storeB.CreateSmartSet("RemoteEmpty", qEmpty, pinned: false);
+            storeB.CreateSmartSet("SortNull", qNull, pinned: true); // collides by name -> OR Pinned
+            var mergedBytes = WallpaperSetStore.MergeDocumentsJson(
+                File.ReadAllBytes(setsPath),
+                File.ReadAllBytes(Path.Combine(dirB, WallpaperSetStore.FileName)));
+            string dirMerged = Path.Combine(dir, "merged");
+            Directory.CreateDirectory(dirMerged);
+            File.WriteAllBytes(Path.Combine(dirMerged, WallpaperSetStore.FileName), mergedBytes);
+            var mergedStore = new WallpaperSetStore(dirMerged);
+            mergedStore.Load();
+            check(mergedStore.SavedViewsMigrated
+                  && mergedStore.SmartSets.Any(s => s.Name == "RemoteEmpty" && s.SmartQuery!.SortRules is { Length: 0 })
+                  && mergedStore.SmartSets.Single(s => s.Name == "SortNull").Pinned,
+                "MergeDocumentsJson merges V2 smart sets, ORs Pinned on match, and preserves empty SortRules[]");
+
+            // 10b. Importing a SmartFilter whose Guid collides with a local Manual child folder must never mutate or pin the child folder
+            var collidingChildId = verifyStore.CreateFolder(existingManualId, "ChildManual");
+            string collidingRemoteJson = JsonSerializer.Serialize(new
+            {
+                version = 2,
+                folders = new[]
+                {
+                    new
+                    {
+                        id = collidingChildId,
+                        parentId = (Guid?)null,
+                        name = "RemoteSmartCollision",
+                        wallpapers = Array.Empty<object>(),
+                        kind = (int)WallpaperSetKind.SmartFilter,
+                        pinned = true,
+                        smartQuery = qNull
+                    }
+                }
+            }, ClassificationRules.JsonOptions);
+            byte[] collidedMerged = WallpaperSetStore.MergeDocumentsJson(
+                File.ReadAllBytes(setsPath),
+                System.Text.Encoding.UTF8.GetBytes(collidingRemoteJson));
+            string dirCollided = Path.Combine(dir, "collided");
+            Directory.CreateDirectory(dirCollided);
+            File.WriteAllBytes(Path.Combine(dirCollided, WallpaperSetStore.FileName), collidedMerged);
+            var collidedStore = new WallpaperSetStore(dirCollided);
+            collidedStore.Load();
+            var intactChild = collidedStore.Get(collidingChildId);
+            check(intactChild.Kind == WallpaperSetKind.Manual
+                  && intactChild.ParentId == existingManualId
+                  && !intactChild.Pinned
+                  && collidedStore.SmartSets.Any(s => s.Name == "RemoteSmartCollision" && s.Id != collidingChildId && s.Pinned),
+                "MergeDocumentsJson keeps local Manual child unpinned and remaps colliding SmartFilter Guid");
+
+            // 11. Vault CountEntries distinguishes Manual vs SmartFilter counts
+            using var doc = JsonDocument.Parse(mergedBytes);
+            var (manualCnt, smartCnt) = WallpaperSetStore.CountEntries(doc.RootElement);
+            check(manualCnt == 2 && smartCnt >= 4,
+                $"CountEntries splits Manual ({manualCnt}) and SmartFilter ({smartCnt}) accurately");
+
+            // 12. SessionState preserves HasActiveViewSortOverride for empty SortRules[]
+            var sessionWithEmptyOverride = new SessionState
+            {
+                SortRules = [],
+                HasActiveViewSortOverride = true
+            }.Normalize();
+            check(sessionWithEmptyOverride.HasActiveViewSortOverride && sessionWithEmptyOverride.SortRules.Length == 0,
+                "SessionState.Normalize preserves HasActiveViewSortOverride when SortRules is explicit empty []");
+
+            // 13. LibraryBackupStore includes optional V2 wallpaper-sets.json section
+            string backupFile = Path.Combine(dir, "backup-v2.json");
+            var backupStore = new LibraryBackupStore(dir);
+            backupStore.Export(backupFile, """{"version":1,"works":[],"scenery":[]}""");
+            var readBackup = LibraryBackupStore.Read(backupFile);
+            string summary = LibraryBackupStore.Summarize(readBackup);
+            check(readBackup.Files.ContainsKey(WallpaperSetStore.FileName)
+                  && summary.Contains("壁纸集", StringComparison.Ordinal)
+                  && summary.Contains("智能集", StringComparison.Ordinal),
+                "LibraryBackupStore exports, reads, and summarizes V2 wallpaper-sets.json");
+        }
+        finally
+        {
+            try { tempDir.Delete(recursive: true); } catch { }
+        }
     }
 }
