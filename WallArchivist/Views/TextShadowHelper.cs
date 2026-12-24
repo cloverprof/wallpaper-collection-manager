@@ -24,6 +24,7 @@ internal sealed class TextShadowHelper : IDisposable
     private ContainerVisual? _scrollContentRoot;
     private InsetClip? _scrollClip;
     private TextReadabilityDecision _decision;
+    private bool _tightSingleLayerFallback;
     private bool _active;
     private bool _scrollHooked;
     private bool _scrollContentHooked;
@@ -41,8 +42,8 @@ internal sealed class TextShadowHelper : IDisposable
     {
         public required TextBlock Target { get; init; }
         public required bool InScrollViewer { get; init; }
-        public required SpriteVisual Visual { get; init; }
-        public required DropShadow Shadow { get; init; }
+        public required ContainerVisual Root { get; init; }
+        public List<(SpriteVisual Visual, DropShadow Shadow)> Layers { get; } = new(5);
         public CompositionBrush? Mask { get; set; }
         public long VisibilityToken { get; set; }
         public long TextToken { get; set; }
@@ -95,7 +96,11 @@ internal sealed class TextShadowHelper : IDisposable
         return host;
     }
 
-    internal void Apply(TextReadabilityDecision decision, IReadOnlyList<TextBlock> targets, IReadOnlyList<TextBlock>? scrolledTargets = null)
+    internal void Apply(
+        TextReadabilityDecision decision,
+        IReadOnlyList<TextBlock> targets,
+        IReadOnlyList<TextBlock>? scrolledTargets = null,
+        bool singleLayerFallback = false)
     {
         if (_disposed) return;
 
@@ -112,6 +117,7 @@ internal sealed class TextShadowHelper : IDisposable
         }
 
         _decision = decision;
+        _tightSingleLayerFallback = singleLayerFallback;
 
         if (!_active || !MatchesTargets(targets, scrolledTargets))
         {
@@ -120,14 +126,11 @@ internal sealed class TextShadowHelper : IDisposable
             return;
         }
 
-        // Fast path: reuse existing GPU visuals and only update color/blur/opacity + geometry.
+        // Fast path: reuse existing GPU visuals and only update layer count, color/blur/opacity, and geometry.
         var shadowColor = ToOpaqueColor(decision.ShadowColor);
         foreach (var entry in _entries)
         {
-            entry.Shadow.Color = shadowColor;
-            entry.Shadow.BlurRadius = decision.ShadowBlurRadius;
-            entry.Shadow.Opacity = decision.ShadowOpacity;
-            entry.Shadow.Offset = new Vector3(0f, decision.ShadowOffsetY, 0f);
+            ConfigureEntryShadows(entry, shadowColor);
             SyncEntry(entry, refreshMask: false);
         }
         UpdateScrollClip();
@@ -229,23 +232,17 @@ internal sealed class TextShadowHelper : IDisposable
 
     private void AddEntry(Compositor compositor, ContainerVisual parent, TextBlock target, bool inScrollViewer, Color shadowColor)
     {
-        var shadow = compositor.CreateDropShadow();
-        shadow.Color = shadowColor;
-        shadow.BlurRadius = _decision.ShadowBlurRadius;
-        shadow.Opacity = _decision.ShadowOpacity;
-        shadow.Offset = new Vector3(0f, _decision.ShadowOffsetY, 0f);
-
-        var visual = compositor.CreateSpriteVisual();
-        visual.Shadow = shadow;
-        visual.IsVisible = false;
+        var entryRoot = compositor.CreateContainerVisual();
+        entryRoot.IsVisible = false;
 
         var entry = new ShadowEntry
         {
             Target = target,
             InScrollViewer = inScrollViewer,
-            Visual = visual,
-            Shadow = shadow
+            Root = entryRoot
         };
+
+        ConfigureEntryShadows(entry, shadowColor);
 
         entry.SizeHandler = (_, _) => SyncEntry(entry, refreshMask: true);
         entry.LoadedHandler = (_, _) => SyncEntry(entry, refreshMask: true);
@@ -260,8 +257,65 @@ internal sealed class TextShadowHelper : IDisposable
         entry.TextWrappingToken = target.RegisterPropertyChangedCallback(TextBlock.TextWrappingProperty, (_, _) => OnTargetContentChanged(entry));
         entry.EventsHooked = true;
 
-        parent.Children.InsertAtTop(visual);
+        parent.Children.InsertAtTop(entryRoot);
         _entries.Add(entry);
+    }
+
+    private void ConfigureEntryShadows(ShadowEntry entry, Color shadowColor)
+    {
+        bool useTightMultiLayer = _decision.TightGlyphShadow && !_tightSingleLayerFallback;
+        int desiredLayers = useTightMultiLayer ? 5 : 1;
+        var compositor = entry.Root.Compositor;
+
+        while (entry.Layers.Count < desiredLayers)
+        {
+            var shadow = compositor.CreateDropShadow();
+            if (entry.Mask is not null) shadow.Mask = entry.Mask;
+            var visual = compositor.CreateSpriteVisual();
+            visual.Shadow = shadow;
+            entry.Root.Children.InsertAtTop(visual);
+            entry.Layers.Add((visual, shadow));
+        }
+
+        while (entry.Layers.Count > desiredLayers)
+        {
+            int last = entry.Layers.Count - 1;
+            var (visual, shadow) = entry.Layers[last];
+            entry.Layers.RemoveAt(last);
+            shadow.Mask = null;
+            visual.Shadow = null;
+            entry.Root.Children.Remove(visual);
+            visual.Dispose();
+            shadow.Dispose();
+        }
+
+        if (useTightMultiLayer)
+        {
+            // Bottom-most layer (index 0) is the subtle gravity drop; top 4 layers (1..4) hug glyph edges.
+            var dropShadow = entry.Layers[0].Shadow;
+            dropShadow.Color = shadowColor;
+            dropShadow.BlurRadius = FolderChromeReadabilityMath.TightShadowDropBlurRadius;
+            dropShadow.Offset = new Vector3(0f, FolderChromeReadabilityMath.TightShadowDropOffsetY, 0f);
+            dropShadow.Opacity = Math.Clamp(_decision.ShadowOpacity * FolderChromeReadabilityMath.TightShadowDropLayerScale, 0f, 1f);
+
+            float tightAlpha = Math.Clamp(_decision.ShadowOpacity * FolderChromeReadabilityMath.TightShadowLayerScale, 0f, 1f);
+            var offsets = FolderChromeReadabilityMath.TightShadowOffsets;
+            for (int i = 0; i < 4; i++)
+            {
+                var sh = entry.Layers[i + 1].Shadow;
+                sh.Color = shadowColor;
+                sh.BlurRadius = FolderChromeReadabilityMath.TightShadowBlurRadius;
+                sh.Offset = new Vector3(offsets[i].X, offsets[i].Y, 0f);
+                sh.Opacity = tightAlpha;
+            }
+            return;
+        }
+
+        var single = entry.Layers[0].Shadow;
+        single.Color = shadowColor;
+        single.BlurRadius = _decision.ShadowBlurRadius;
+        single.Opacity = _decision.ShadowOpacity;
+        single.Offset = new Vector3(0f, _decision.ShadowOffsetY, 0f);
     }
 
     private void SyncEntry(ShadowEntry entry, bool refreshMask)
@@ -272,21 +326,22 @@ internal sealed class TextShadowHelper : IDisposable
         // WinUI 3 TextBlock.GetAlphaMask() spans RenderSize (the arranged box), NOT ActualWidth (tight text width).
         double width = target.RenderSize.Width > 0.5 ? target.RenderSize.Width : target.ActualWidth;
         double height = target.RenderSize.Height > 0.5 ? target.RenderSize.Height : target.ActualHeight;
-        if (!target.IsLoaded
-            || target.XamlRoot is null
+        // Do not gate on target.IsLoaded: WinUI 3 can leave IsLoaded stale/false while visibly rendered
+        // after layout/mode switches. Check live XamlRoot, Visibility, arranged size, and non-empty Text instead.
+        if (target.XamlRoot is null
             || target.Visibility != Visibility.Visible
             || width <= 0.5
             || height <= 0.5
             || string.IsNullOrEmpty(target.Text))
         {
-            entry.Visual.IsVisible = false;
+            entry.Root.IsVisible = false;
             return;
         }
 
         // Guard against collapsed/hidden ancestor chains (e.g. CollapsedSurface, hidden panels).
         if (!IsVisuallyAncestorVisible(target))
         {
-            entry.Visual.IsVisible = false;
+            entry.Root.IsVisible = false;
             return;
         }
 
@@ -299,7 +354,7 @@ internal sealed class TextShadowHelper : IDisposable
             var origin = target.TransformToVisual(coordRoot).TransformPoint(new Point(0, 0));
             if (!double.IsFinite(origin.X) || !double.IsFinite(origin.Y))
             {
-                entry.Visual.IsVisible = false;
+                entry.Root.IsVisible = false;
                 return;
             }
 
@@ -307,18 +362,24 @@ internal sealed class TextShadowHelper : IDisposable
             {
                 // TextBlock owns and caches its GetAlphaMask() CompositionBrush; never Dispose() it.
                 var nextMask = target.GetAlphaMask();
-                entry.Shadow.Mask = nextMask;
                 if (!ReferenceEquals(entry.Mask, nextMask))
+                {
+                    for (int i = 0; i < entry.Layers.Count; i++)
+                        entry.Layers[i].Shadow.Mask = nextMask;
                     entry.Mask = nextMask;
+                }
             }
 
-            entry.Visual.Offset = new Vector3((float)origin.X, (float)origin.Y, 0f);
-            entry.Visual.Size = new Vector2((float)width, (float)height);
-            entry.Visual.IsVisible = true;
+            var size = new Vector2((float)width, (float)height);
+            entry.Root.Offset = new Vector3((float)origin.X, (float)origin.Y, 0f);
+            entry.Root.Size = size;
+            for (int i = 0; i < entry.Layers.Count; i++)
+                entry.Layers[i].Visual.Size = size;
+            entry.Root.IsVisible = true;
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException)
         {
-            entry.Visual.IsVisible = false;
+            entry.Root.IsVisible = false;
         }
     }
 
@@ -401,7 +462,7 @@ internal sealed class TextShadowHelper : IDisposable
     private void OnTargetContentChanged(ShadowEntry entry)
     {
         if (string.IsNullOrEmpty(entry.Target.Text))
-            entry.Visual.IsVisible = false;
+            entry.Root.IsVisible = false;
         ScheduleLayoutResync(refreshMask: true);
     }
 
@@ -470,7 +531,7 @@ internal sealed class TextShadowHelper : IDisposable
         if (_scrollClipRoot is null || _scrollClip is null || _scrollContentRoot is null || _scrollViewer is null)
             return;
 
-        if (!_scrollViewer.IsLoaded || _scrollViewer.ActualWidth <= 0 || _scrollViewer.ActualHeight <= 0)
+        if (_scrollViewer.XamlRoot is null || _scrollViewer.ActualWidth <= 0 || _scrollViewer.ActualHeight <= 0)
             return;
 
         try
@@ -552,11 +613,18 @@ internal sealed class TextShadowHelper : IDisposable
                 entry.Target.UnregisterPropertyChangedCallback(TextBlock.TextWrappingProperty, entry.TextWrappingToken);
                 entry.EventsHooked = false;
             }
-            entry.Shadow.Mask = null;
+            for (int i = entry.Layers.Count - 1; i >= 0; i--)
+            {
+                var (visual, shadow) = entry.Layers[i];
+                shadow.Mask = null;
+                visual.Shadow = null;
+                entry.Root.Children.Remove(visual);
+                visual.Dispose();
+                shadow.Dispose();
+            }
+            entry.Layers.Clear();
             entry.Mask = null;
-            entry.Visual.Shadow = null;
-            entry.Shadow.Dispose();
-            entry.Visual.Dispose();
+            entry.Root.Dispose();
         }
         _entries.Clear();
 

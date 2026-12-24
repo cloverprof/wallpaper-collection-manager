@@ -465,7 +465,7 @@ public sealed partial class ThemeService : IThemeService
             isLightSurface: IsLightAdaptiveSurface(),
             mode: prefs.TextReadability,
             highContrast: highContrast,
-            lowMemory: prefs.LowMemory || !showScene);
+            lowMemory: prefs.LowMemory || !(showScene || Translucent));
     }
 
     private static ArtworkReadabilityStats ComputeStatsFromSample(SampleBuffer sample, AppearanceSettings prefs)

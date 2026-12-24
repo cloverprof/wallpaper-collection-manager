@@ -253,14 +253,13 @@ public sealed partial class WallpaperItem : UserControl
     internal void ApplyAppearance()
     {
         var prefs = ThemeService.Active.Current;
-        ApplyCardLayoutAndBadges(prefs);
         if (!prefs.CanRotate || !ThemeService.Active.Animations)
         {
             CancelPendingPreview();
             Cover = Entry?.Wallpaper;
-            UpdateRatingBadge(Cover);
             _coverIndex = 0;
         }
+        ApplyCardLayoutAndBadges(prefs);
         RefreshPreview();
     }
 

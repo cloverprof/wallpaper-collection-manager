@@ -589,7 +589,7 @@ public sealed partial class MainPage
         {
             try
             {
-                ViewModel.HideClassificationFolder(option);
+                if (!ViewModel.HideClassificationFolder(option)) return;
                 UpdateUI();
                 ShowClassificationNotice(
                     UiText.Format($"已隐藏「{option.Name}」。可在「规则与数据」中恢复。"),

@@ -546,7 +546,8 @@ internal readonly record struct TextReadabilityDecision(
     ArgbColor ShadowColor,
     float ShadowBlurRadius,
     float ShadowOpacity,
-    float ShadowOffsetY = 1f);
+    float ShadowOffsetY = 1f,
+    bool TightGlyphShadow = false);
 
 internal readonly record struct FolderChromeReadabilityDecision(
     bool OverrideColors,
@@ -750,7 +751,7 @@ internal static class TextReadabilityMath
 /// <summary>
 /// Deterministic readability policy for the bare-glass FolderChrome row (ClassificationPanel).
 /// Applies restrained OKLCH lightness/chroma nudges, optional vertical-feathered ambient scrim,
-/// and subtle Composition text shadow strictly when the region is bright under dark polarity.
+/// and continuous tight Composition glyph shadow under dark glass polarity so colored links stay crisp.
 /// </summary>
 internal static class FolderChromeReadabilityMath
 {
@@ -761,11 +762,37 @@ internal static class FolderChromeReadabilityMath
     internal const double AccentMaxChroma = 0.08;
     internal const double SecondaryCountChroma = 0.015;
     internal const double MinTintedChroma = 0.005;
-    internal const float SoftShadowBlurRadius = 6f;
-    internal const float SoftShadowOpacity = 0.24f;
-    internal const float SoftShadowOffsetY = 0.5f;
+    internal const float TightShadowBlurRadius = 1.9f;
+    internal const float TightShadowLayerScale = 0.38f;
+    internal const float TightShadowDropBlurRadius = 3.8f;
+    internal const float TightShadowDropOffsetY = 1.1f;
+    internal const float TightShadowDropLayerScale = 0.36f;
+    internal const float TightShadowMinOpacity = 0.24f;
+    internal const float TightShadowMaxOpacity = 0.72f;
+    internal const float TightShadowBusyFloor = 0.58f;
+    internal const double TightShadowBusyMinStdDev = 0.18;
+
+    internal static readonly (float X, float Y)[] TightShadowOffsets =
+    [
+        (-0.75f, 0.0f),
+        (0.75f, 0.0f),
+        (0.0f, -0.75f),
+        (0.0f, 0.75f)
+    ];
 
     internal static readonly ArgbColor ScrimBaseColor = new(0xFF, 0x0A, 0x0F, 0x18);
+
+    /// <summary>
+    /// Smoothly scales tight glyph shadow opacity with background perceptual luma (no cliff threshold),
+    /// gently separating colored accent strokes on dark glass and cleanly outlining them on mid-gray/bright glass.
+    /// </summary>
+    internal static float ComputeShadowOpacity(double folderChromeLuma, double lumaStdDev = 0.0)
+    {
+        double t = double.IsFinite(folderChromeLuma) ? Math.Clamp(folderChromeLuma, 0.0, 1.0) : 0.5;
+        float baseOpacity = (float)(TightShadowMinOpacity + ((TightShadowMaxOpacity - TightShadowMinOpacity) * t));
+        bool isBusy = double.IsFinite(lumaStdDev) && lumaStdDev >= TightShadowBusyMinStdDev;
+        return isBusy ? Math.Max(baseOpacity, TightShadowBusyFloor) : baseOpacity;
+    }
 
     internal static double ComputeScrimAlpha(double folderChromeLuma, bool isLightSurface, bool highContrast = false)
     {
@@ -815,7 +842,7 @@ internal static class FolderChromeReadabilityMath
                 AccentPressedColor: baseAccent,
                 SecondaryCountColor: baseAccent,
                 ScrimAlpha: 0.0,
-                ShadowDecision: new TextReadabilityDecision(isLightSurface, false, TextReadabilityMath.DarkShadowColor, 0f, 0f, SoftShadowOffsetY));
+                ShadowDecision: new TextReadabilityDecision(isLightSurface, false, TextReadabilityMath.DarkShadowColor, 0f, 0f, TightShadowDropOffsetY));
         }
 
         double luma = double.IsFinite(folderChromeStats.MeanLuma)
@@ -841,22 +868,24 @@ internal static class FolderChromeReadabilityMath
         }
         else
         {
-            accentL = Math.Clamp(lBg + 0.14, 0.80, 0.90);
-            hoverL = 0.92;
-            pressedL = 0.80;
-            secondaryL = 0.92;
+            accentL = Math.Clamp(lBg + 0.18, 0.86, 0.93);
+            hoverL = 0.96;
+            pressedL = 0.82;
+            secondaryL = 0.93;
         }
 
         var normalizedMode = Enum.IsDefined(mode) ? mode : TextReadabilityMode.Auto;
         double scrimAlpha = ComputeScrimAlpha(luma, isLightSurface, highContrast: false);
-        bool useShadow = !lowMemory && normalizedMode != TextReadabilityMode.Off && !isLightSurface && luma >= BrightLumaThreshold;
+        bool useShadow = !lowMemory && normalizedMode != TextReadabilityMode.Off && !isLightSurface;
+        float shadowOpacity = useShadow ? ComputeShadowOpacity(luma, folderChromeStats.LumaStdDev) : 0f;
         var shadowDecision = new TextReadabilityDecision(
             UseDarkInk: isLightSurface,
             UseShadow: useShadow,
             ShadowColor: TextReadabilityMath.DarkShadowColor,
-            ShadowBlurRadius: useShadow ? SoftShadowBlurRadius : 0f,
-            ShadowOpacity: useShadow ? SoftShadowOpacity : 0f,
-            ShadowOffsetY: SoftShadowOffsetY);
+            ShadowBlurRadius: useShadow ? TightShadowBlurRadius : 0f,
+            ShadowOpacity: shadowOpacity,
+            ShadowOffsetY: TightShadowDropOffsetY,
+            TightGlyphShadow: useShadow);
 
         return new FolderChromeReadabilityDecision(
             OverrideColors: true,

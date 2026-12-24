@@ -354,8 +354,11 @@ namespace WallArchivist.Views
                 hasFolders: _galleryHasFolders);
             double cacheLength = prefs.LowMemory ? .25 : .75;
             if (panel.CacheLength != cacheLength) panel.CacheLength = cacheLength;
-            if (panel.ItemWidth != metrics.ItemWidth) panel.ItemWidth = metrics.ItemWidth;
+            bool itemWidthChanged = panel.ItemWidth != metrics.ItemWidth;
+            if (itemWidthChanged) panel.ItemWidth = metrics.ItemWidth;
             if (panel.ItemHeight != metrics.ItemHeight) panel.ItemHeight = metrics.ItemHeight;
+            if (itemWidthChanged)
+                UpdateCoverTimer();
             if (App.Current.Services.GetService(typeof(IImageCacheService)) is IImageCacheService cache
                 && cache.SetCardDecodeTarget(metrics.DecodeHeight, prefs.CardAspectRatio)
                 && refreshOnDecodeChange)
@@ -426,6 +429,7 @@ namespace WallArchivist.Views
             UpdateBatchToolbarState();
             UpdateActiveFilterStrip();
             UpdateHeading();
+            NotifyCoverEntriesChanged(entries);
             UpdateCoverTimer();
 
             LoadingRing.Visibility = ViewModel.IsLoading ? Visibility.Visible : Visibility.Collapsed;

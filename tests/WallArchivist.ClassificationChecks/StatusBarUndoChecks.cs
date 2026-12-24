@@ -219,21 +219,39 @@ internal static class StatusBarUndoChecks
             "MainPage.Classification.cs gates inline undo visibility and clicks strictly on UndoManager.MatchesTop");
 
         check(batchToolbarCs.Contains("ShowClassificationNotice(message, undoToken: undoToken, showToast: false);", StringComparison.Ordinal)
-            && batchToolbarCs.Contains("ViewModel.UndoManager.MatchesTop(token)", StringComparison.Ordinal),
-            "Batch reset folder cover displays inline undo button and guards toast undo by top token");
+            && batchToolbarCs.Contains("ViewModel.UndoManager.MatchesTop(token)", StringComparison.Ordinal)
+            && !batchToolbarCs.Contains("PeekDescription", StringComparison.Ordinal),
+            "BatchToolbar guards all toast undo callbacks (reset cover, group add, batch hide) strictly with PeekToken/MatchesTop");
 
         check(shellCs.Contains("SyncClassificationNoticeUndoButton();", StringComparison.Ordinal)
             && shellCs.Contains("UiText.Format($\"已撤销：{description}\"), undoToken: null, showToast: false", StringComparison.Ordinal)
-            && shellCs.Contains("FindParentOfType<TextBox>(focused) is not null", StringComparison.Ordinal),
-            "MainPage.Shell.cs refreshes inline undo status to undone text (hiding button) and preserves Ctrl+Z outside TextBox");
+            && shellCs.Contains("FindParentOfType<TextBox>(focused) is not null", StringComparison.Ordinal)
+            && shellCs.Contains("!Available() || _isBatchMode || ClassificationPanel.Visibility != Visibility.Visible || !_canNavigateFolderBack", StringComparison.Ordinal)
+            && shellCs.Contains("!Available() || _isBatchMode || ClassificationPanel.Visibility != Visibility.Visible || !_canNavigateFolderForward", StringComparison.Ordinal),
+            "MainPage.Shell.cs refreshes inline undo status, preserves Ctrl+Z outside TextBox, and blocks Alt+Left/Right during batch mode");
 
         check(vmClassCs.Contains("internal bool SetClassificationFolderCover(", StringComparison.Ordinal)
+            && vmClassCs.Contains("internal bool HideClassificationFolder(", StringComparison.Ordinal)
+            && classCs.Contains("if (!ViewModel.HideClassificationFolder(option)) return;", StringComparison.Ordinal)
             && vmClassCs.Contains("ClearCoversWithSnapshot(paths)", StringComparison.Ordinal)
             && vmClassCs.Contains("RestoreClassificationFolderCovers(snapshot)", StringComparison.Ordinal)
             && vmClassCs.Contains("RestoreSingleFolderCover(pathSnapshot, previous)", StringComparison.Ordinal)
             && vmClassCs.Contains("UnhideClassificationFolder(key)", StringComparison.Ordinal)
             && vmClassCs.Contains("RestoreHiddenEntries(removed)", StringComparison.Ordinal),
-            "MainViewModel.Classification.cs hooks single/batch folder cover and hide/restore mutations into UndoManager");
+            "MainViewModel.Classification.cs returns bool from HideClassificationFolder (skipping duplicate write/notice) and hooks cover/hide/restore into UndoManager");
+
+        string coversCs = File.ReadAllText(Path.Combine(appDir, "Views", "MainPage.Covers.cs"));
+        string mainPageCs = File.ReadAllText(Path.Combine(appDir, "Views", "MainPage.xaml.cs"));
+        check(coversCs.Contains("_lastScheduledCoverColumns", StringComparison.Ordinal)
+            && coversCs.Contains("NotifyCoverEntriesChanged(", StringComparison.Ordinal)
+            && mainPageCs.Contains("NotifyCoverEntriesChanged(entries);", StringComparison.Ordinal)
+            && (mainPageCs.Contains("if (itemWidthChanged)\r\n                UpdateCoverTimer();", StringComparison.Ordinal)
+                || mainPageCs.Contains("if (itemWidthChanged)\n                UpdateCoverTimer();", StringComparison.Ordinal)),
+            "MainPage.Covers.cs invalidates stale wave timers and full-wait flag on column or folder-entry changes");
+
+        int clearCalls = coversCs.Split("ClearCoverStaggerTimers();", StringSplitOptions.None).Length - 1;
+        check(clearCalls >= 7,
+            $"MainPage.Covers.cs clears stagger timers on stop, entry change, column change, drag/popup pause, and empty rotating counts (calls={clearCalls})");
 
         // Verify UiText.json remains UTF-8 without BOM, pure CRLF, and valid JSON.
         byte[] uiBytes = File.ReadAllBytes(Path.Combine(appDir, "Assets", "UiText.json"));

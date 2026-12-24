@@ -625,13 +625,12 @@ public sealed partial class MainPage
             int added = ViewModel.AddWallpapersToGroup(selected, groupName);
             ViewModel.RefreshGroupsAndFilter();
             string message = BatchSelectionSummary.FormatGroupToast(added, summary.SelectedFolderCount, groupName);
-            if (added > 0)
+            long? undoToken = ViewModel.UndoManager.PeekToken;
+            if (added > 0 && undoToken is { } token)
             {
-                string? expectedUndo = ViewModel.UndoManager.PeekDescription;
                 ShowToastNotification(UiText.Get("成功"), message, UiText.Get("撤销"), () =>
                 {
-                    if (ViewModel.UndoManager.CanUndo
-                        && string.Equals(ViewModel.UndoManager.PeekDescription, expectedUndo, StringComparison.Ordinal))
+                    if (ViewModel.UndoManager.MatchesTop(token))
                         PerformUndo();
                 });
             }
@@ -664,13 +663,19 @@ public sealed partial class MainPage
             if (count <= 0) return;
 
             string message = BatchSelectionSummary.FormatHideToast(count, summary.SelectedFolderCount);
-            string? expectedUndo = ViewModel.UndoManager.PeekDescription;
-            ShowToastNotification(UiText.Get("已隐藏"), message, UiText.Get("撤销"), () =>
+            long? undoToken = ViewModel.UndoManager.PeekToken;
+            if (undoToken is { } token)
             {
-                if (ViewModel.UndoManager.CanUndo
-                    && string.Equals(ViewModel.UndoManager.PeekDescription, expectedUndo, StringComparison.Ordinal))
-                    PerformUndo();
-            });
+                ShowToastNotification(UiText.Get("已隐藏"), message, UiText.Get("撤销"), () =>
+                {
+                    if (ViewModel.UndoManager.MatchesTop(token))
+                        PerformUndo();
+                });
+            }
+            else
+            {
+                ShowToastNotification(UiText.Get("已隐藏"), message);
+            }
         }
         catch (Exception error)
         {

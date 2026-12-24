@@ -746,7 +746,7 @@
                                                              Foreground="{StaticResource PrimaryBrush}" Padding="4,0"
                                                              Click="ClassificationJumpToWallpapers_Click"
                                                              ToolTipService.ToolTip="{StaticResource Text_JumpToWallpapersShownAtThisLevel}">
-                                                <TextBlock x:Name="ClassificationJumpLabel" FontWeight="Medium" />
+                                                <TextBlock x:Name="ClassificationJumpLabel" FontWeight="SemiBold" />
                                             </HyperlinkButton>
                                         </StackPanel>
                                         <Grid x:Name="ClassificationControls" Grid.Column="2" ColumnSpacing="4">
@@ -785,7 +785,7 @@
                                                          ToolTipService.ToolTip="{StaticResource Text_UndoCtrlZ}"
                                                          AutomationProperties.Name="{StaticResource Text_UndoCtrlZ}">
                                             <TextBlock x:Name="ClassificationNoticeUndoLabel" Text="{StaticResource Text_Undo}"
-                                                       FontWeight="Medium" />
+                                                       FontWeight="SemiBold" />
                                         </HyperlinkButton>
                                     </Grid>
                                 </StackPanel>

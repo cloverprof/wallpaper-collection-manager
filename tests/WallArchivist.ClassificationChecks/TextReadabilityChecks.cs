@@ -435,26 +435,54 @@ internal static class TextReadabilityChecks
         check(Math.Abs(brightBlueStats.MeanOklabL - bgSampleOklch.L) < 0.002,
             $"FolderChrome carries exact Oklab L (got={brightBlueStats.MeanOklabL:F3}, expected={bgSampleOklch.L:F3})");
         check(darkPolarityBright.OverrideColors
-              && dL >= 0.138
-              && outAccent.L is >= 0.795 and <= 0.905
+              && dL >= 0.178
+              && outAccent.L is >= 0.855 and <= 0.935
               && outAccent.C <= 0.082
               && dH < 4.0,
-            $"Bright-blue same-hue accent lifts dL~0.14 with C<=0.08 and locked hue (rgb=#{darkPolarityBright.AccentColor.ToHex()}, dL={dL:F3}, L={outAccent.L:F3}, C={outAccent.C:F3}, dH={dH:F2})");
-        check(Math.Abs(outHover.L - 0.92) < 0.01 && Math.Abs(outPressed.L - 0.80) < 0.01,
-            $"Hyperlink hover/pressed stay hue-locked at L~0.92 / L~0.80 (hover={outHover.L:F3}, pressed={outPressed.L:F3})");
-        check(Math.Abs(outSec.L - 0.92) < 0.01 && outSec.C <= 0.018,
-            $"Secondary count shifts to soft L~0.92 with subtle theme tint (L={outSec.L:F3}, C={outSec.C:F3})");
+            $"Bright-blue same-hue accent lifts dL~0.18 into [0.86,0.93] with C<=0.08 and locked hue (rgb=#{darkPolarityBright.AccentColor.ToHex()}, dL={dL:F3}, L={outAccent.L:F3}, C={outAccent.C:F3}, dH={dH:F2})");
+        check(Math.Abs(outHover.L - 0.96) < 0.01 && Math.Abs(outPressed.L - 0.82) < 0.01,
+            $"Hyperlink hover/pressed stay hue-locked at L~0.96 / L~0.82 (hover={outHover.L:F3}, pressed={outPressed.L:F3})");
+        check(Math.Abs(outSec.L - 0.93) < 0.01 && outSec.C <= 0.018,
+            $"Secondary count shifts to soft L~0.93 with subtle theme tint (L={outSec.L:F3}, C={outSec.C:F3})");
         check(darkPolarityBright.ShadowDecision.UseShadow
-              && darkPolarityBright.ShadowDecision.ShadowBlurRadius == 6f
-              && darkPolarityBright.ShadowDecision.ShadowOpacity == 0.24f
-              && darkPolarityBright.ShadowDecision.ShadowOffsetY == 0.5f,
-            "FolderChrome soft shadow enables at luma>=0.55 with Blur=6, Opacity=0.24, OffsetY=0.5");
+              && darkPolarityBright.ShadowDecision.TightGlyphShadow
+              && darkPolarityBright.ShadowDecision.ShadowBlurRadius == FolderChromeReadabilityMath.TightShadowBlurRadius
+              && darkPolarityBright.ShadowDecision.ShadowOffsetY == FolderChromeReadabilityMath.TightShadowDropOffsetY
+              && darkPolarityBright.ShadowDecision.ShadowOpacity > 0.50f,
+            $"FolderChrome tight glyph shadow scales smoothly on bright blue glass (opacity={darkPolarityBright.ShadowDecision.ShadowOpacity:F3})");
 
-        // Dark wallpaper disables shadow & scrim while keeping restrained accent
+        // Continuous shadow curve: zero cliff at luma 0.55; mid-gray glass (0.45..0.54) gets crisp tight shadow.
         var darkWall = FolderChromeReadabilityMath.Evaluate(baseAccent, RegionVisualStats.DarkCalm, isLightSurface: false);
-        check(!darkWall.ShadowDecision.UseShadow && darkWall.ScrimAlpha == 0.0
-              && Math.Abs(OklchColorMath.RgbToOklch(darkWall.AccentColor).L - 0.80) < 0.01,
-            "Dark wallpaper keeps FolderChrome scrim=0, shadow=false, and accent at L~0.80");
+        var midGray45 = FolderChromeReadabilityMath.Evaluate(baseAccent, new RegionVisualStats(0.45, 0.05), isLightSurface: false);
+        var midGray549 = FolderChromeReadabilityMath.Evaluate(baseAccent, new RegionVisualStats(0.549, 0.05), isLightSurface: false);
+        var midGray550 = FolderChromeReadabilityMath.Evaluate(baseAccent, new RegionVisualStats(0.550, 0.05), isLightSurface: false);
+        var busyMid = FolderChromeReadabilityMath.Evaluate(baseAccent, new RegionVisualStats(0.45, 0.25), isLightSurface: false);
+        check(darkWall.ScrimAlpha == 0.0
+              && darkWall.ShadowDecision.UseShadow && darkWall.ShadowDecision.TightGlyphShadow
+              && Math.Abs(OklchColorMath.RgbToOklch(darkWall.AccentColor).L - 0.86) < 0.01,
+            $"Dark wallpaper keeps FolderChrome scrim=0, soft tight shadow={darkWall.ShadowDecision.ShadowOpacity:F3}, and accent at L~0.86");
+        check(midGray45.ShadowDecision.UseShadow && midGray45.ShadowDecision.TightGlyphShadow
+              && midGray45.ShadowDecision.ShadowOpacity > darkWall.ShadowDecision.ShadowOpacity
+              && midGray549.ShadowDecision.ShadowOpacity > midGray45.ShadowDecision.ShadowOpacity
+              && Math.Abs(midGray550.ShadowDecision.ShadowOpacity - midGray549.ShadowDecision.ShadowOpacity) < 0.005f
+              && darkPolarityBright.ShadowDecision.ShadowOpacity > midGray550.ShadowDecision.ShadowOpacity
+              && busyMid.ShadowDecision.ShadowOpacity >= FolderChromeReadabilityMath.TightShadowBusyFloor,
+            $"FolderChrome tight shadow ramps continuously with zero 0.55 cliff (dark={darkWall.ShadowDecision.ShadowOpacity:F3}, 0.45={midGray45.ShadowDecision.ShadowOpacity:F3}, 0.549={midGray549.ShadowDecision.ShadowOpacity:F3}, 0.550={midGray550.ShadowDecision.ShadowOpacity:F3}, bright={darkPolarityBright.ShadowDecision.ShadowOpacity:F3}, busy={busyMid.ShadowDecision.ShadowOpacity:F3})");
+
+        // Source guards: TextShadowHelper drops stale IsLoaded gates and supports tight multi-layer mode without disposing borrowed masks.
+        string repoSrc = NativeImageStreamGuardChecks.FindProductionSourceRoot();
+        string textShadowSrc = File.ReadAllText(Path.Combine(repoSrc, "Views", "TextShadowHelper.cs"));
+        string shellSrc = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.Shell.cs"));
+        string textShadowCodeOnly = string.Join("\n", File.ReadAllLines(Path.Combine(repoSrc, "Views", "TextShadowHelper.cs"))
+            .Where(line => !line.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+        check(!textShadowCodeOnly.Contains("target.IsLoaded", StringComparison.Ordinal)
+              && !textShadowCodeOnly.Contains("_scrollViewer.IsLoaded", StringComparison.Ordinal)
+              && textShadowSrc.Contains("TightGlyphShadow", StringComparison.Ordinal)
+              && textShadowSrc.Contains("singleLayerFallback", StringComparison.Ordinal)
+              && FolderChromeReadabilityMath.TightShadowOffsets.Length == 4
+              && shellSrc.Contains("_folderNoticeShadow", StringComparison.Ordinal)
+              && shellSrc.Contains("ClassificationNoticeUndoLabel", StringComparison.Ordinal),
+            "TextShadowHelper drops stale IsLoaded gates, supports 4-way tight+drop mode with single-layer fallback, and wires FolderChrome notice undo shadow");
 
         // LowMemory and TextReadabilityMode.Off suppress FolderChrome shadow
         var lowMemFolder = FolderChromeReadabilityMath.Evaluate(baseAccent, brightBlueStats, isLightSurface: false, lowMemory: true);
