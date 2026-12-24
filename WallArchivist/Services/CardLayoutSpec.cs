@@ -213,9 +213,7 @@ internal static class CardLayoutSpec
         _ => (8.0, 7.0)
     };
 
-    internal static (double Top, double Bottom) FolderOverlayPadding(
-        CardDensity density,
-        CardAspectRatio aspect = CardAspectRatio.Square) => density switch
+    internal static (double Top, double Bottom) FolderOverlayPadding(CardDensity density) => density switch
     {
         CardDensity.Compact => (6.0, 6.0),
         CardDensity.Large => (8.0, 7.0),
@@ -249,7 +247,7 @@ internal static class CardLayoutSpec
             return Math.Ceiling(top + bottom + (lines * TitleLineHeight(density)) + gap + metaH);
         }
 
-        var (folderTop, folderBottom) = FolderOverlayPadding(density, aspect);
+        var (folderTop, folderBottom) = FolderOverlayPadding(density);
         return Math.Ceiling(folderTop
                             + folderBottom
                             + (lines * FolderTitleLineHeight(density))
@@ -403,6 +401,10 @@ internal static class CardLayoutSpec
         return string.Join(" · ", parts);
     }
 
+    /// <summary>
+    /// Secondary sort metric shares the CardShowSizeBadge toggle ("显示大小或排序指标"):
+    /// disk size sits on the left via DiskSizeLabel, while non-size sort metrics (subs/favs/score/date) sit on the right.
+    /// </summary>
     internal static string FormatSingleMetaRight(bool showSize, string? sortBadge) =>
         showSize && !string.IsNullOrWhiteSpace(sortBadge) ? sortBadge.Trim() : "";
 

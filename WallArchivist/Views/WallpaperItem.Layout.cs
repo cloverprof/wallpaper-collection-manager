@@ -167,6 +167,12 @@ public sealed partial class WallpaperItem
                 BandImage.Visibility = band is not null ? Visibility.Visible : Visibility.Collapsed;
                 UpdateBandClip();
             }
+            if (BandImage.Visibility == Visibility.Visible)
+                SetVisualOpacity(
+                    BandImage,
+                    CardLayoutSpec.RevealsInfoOnlyOnHover(prefs.CardInfoLayout) && !(_hovered || _focused) ? 0f : 1f,
+                    active: false,
+                    animate: false);
         }
         else
         {

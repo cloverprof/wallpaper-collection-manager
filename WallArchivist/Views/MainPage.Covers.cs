@@ -40,7 +40,11 @@ public sealed partial class MainPage
         tile.LostFocus -= UnfocusTile;
         if (args.InRecycleQueue || args.Item is not WallpaperGalleryEntry entry)
         {
-            if (tile.ContentTemplateRoot is WallpaperItem recycled) recycled.ClearDisplayedImages();
+            if (tile.ContentTemplateRoot is WallpaperItem recycled)
+            {
+                recycled.SetSelected(false);
+                recycled.ClearDisplayedImages();
+            }
             ToolTipService.SetToolTip(tile, null);
             return;
         }

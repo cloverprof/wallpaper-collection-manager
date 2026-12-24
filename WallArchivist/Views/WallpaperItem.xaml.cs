@@ -73,6 +73,7 @@ public sealed partial class WallpaperItem : UserControl
         Unloaded += (_, _) =>
         {
             _isUnloaded = true;
+            _selected = false;
             ClearDisplayedImages();
             ClearHover();
         };
@@ -228,7 +229,6 @@ public sealed partial class WallpaperItem : UserControl
     {
         _hovered = false;
         _focused = false;
-        _selected = false;
         SyncHoverAndFocusVisuals();
     }
 
