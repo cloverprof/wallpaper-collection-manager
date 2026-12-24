@@ -30,6 +30,15 @@
 改完运行 Release x64 零警告编译和 ClassificationChecks，告诉我改了什么、测试结果和怎么替换试用。
 ```
 
+**模板 C：让本地 AI 按自然语言直接帮你配置软件**
+
+```text
+帮我直接修改 WallArchivist 的本机配置：<用一句话描述需求，例如“新建一个只看全年龄蓝调场景的智能壁纸集” / “把封面轮换改成对角线波浪 0.8 秒” / “隐藏按作品视图里的泛题材文件夹”>。
+先读当前目录的 AI-Developer-Guide.md（仓库内位于 docs/AI-Developer-Guide.md）第 4–5 节，严格核对目标 JSON 的真实键名、默认值和枚举格式（字符串 vs 整数），严禁猜测键名。
+动手前按第 5.1 节安全改配流程执行：确认 WallArchivist.exe（含托盘）已退出 -> 给目标文件留好 .previous 备份 -> 用 UTF-8 无 BOM 原子写入 -> 校验 JSON 语法和枚举有效 -> 完成后提醒我重启验收。
+严禁触碰 bilibili-session.local.dat、workshop.webapi-key.dpapi、我的 Library 媒体目录、Steam 原文件和未经我点名的 classification.manual.json。
+```
+
 ## 1. 先检查更新与备份，认清本机数据目录
 
 1. 先点“规则与数据 → 检查更新社区分类库…”。当前内置社区库为 `v2026.12.24.3`（178 部作品，其中 7 个 `topic-*` 泛题材文件夹；978 个角色、21 类景色、1,638 条已归类工坊 ID）。如果只有零星几张错标，直接右键“编辑标签…”更快。

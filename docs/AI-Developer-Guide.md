@@ -13,7 +13,7 @@
 1. **定位程序与数据目录**：确认 `WallArchivist.exe` 目录与本文件；按第 4 节解析用户数据目录（安装版默认 `%LOCALAPPDATA%\WallArchivist`，便携版看 `WallArchivist.profile.txt`）。
 2. **`git clone` 源码**：在独立工作目录拉取开源仓库：`git clone https://github.com/cloverprof/wallpaper-collection-manager.git`（已在仓库内则跳过）。
 3. **复现修 Bug / 加功能**：先用最小搜索确认目标模块，使用隔离参数 `--profile "$env:TEMP\WallArchivist-DevProfile" --windowed` 复现与验证，严禁触碰用户 `Library`、Steam 原文件或 `classification.manual.json`。
-4. **快验与热更新**：按第 6 节跑 Release x64 零警告编译与 `ClassificationChecks`；如需让本地程序用上新改动，先提醒用户退出运行中的 `WallArchivist.exe` 并留好备份，再替换或从构建目录启动测试。
+4. **快验与热更新**：按第 7 节跑 Release x64 零警告编译与 `ClassificationChecks`；如需让本地程序用上新改动，先提醒用户退出运行中的 `WallArchivist.exe` 并留好备份，再替换或从构建目录启动测试。
 
 可以直接给 AI 助手发这段话：
 
@@ -69,7 +69,165 @@
 
 写任何个人 JSON 都走 `ClassificationStore.WriteAtomic(path, json, keepBackup: true)`（临时文件替换 + `.previous` 快照），不要用裸 `File.WriteAllText` 覆盖正式配置。`classification.manual.json` 是用户手动编辑，任何自动扫描、视觉索引或社区更新逻辑都不得写入或覆盖它。
 
-## 5. 硬工程红线与避坑表
+## 5. 常用本机配置文件 JSON 字段速查表与安全改配流程
+
+本节字段名、默认值、取值范围和枚举序列化类型均直接核对自当前源码（`JsonSerializerDefaults.Web` 默认为 **camelCase** 键名；**特别注意每个文件究竟使用字符串枚举还是整数枚举**，写错类型会导致读取失败或回退默认值）。
+
+### 5.1 安全改配 5 步铁律
+
+直接修改 Profile 目录（按第 4 节解析）下的个人 JSON 配置前，必须按顺序执行：
+
+1. **确认退出**：先确认 `WallArchivist.exe`（含系统托盘驻留进程）已完全退出，避免内存态在退出或防抖保存时回写覆盖磁盘改动。
+2. **改前备份**：将目标文件原样复制一份 `<原文件名>.previous`（或带时间戳的副本），保证随时可回滚。
+3. **UTF-8 无 BOM 原子写入**：先写入同目录临时文件 `<原文件名>.tmp`（UTF-8 无 BOM），确认写完且校验无误后再替换正式文件，禁止裸覆盖截断。
+4. **校验语法与枚举**：用 `ConvertFrom-Json` 或 `python -m json.tool` 检查 JSON 合法，并逐项核对数值范围、必填字段以及枚举类型（字符串 vs 整数）。
+5. **重启验收**：重新启动 `WallArchivist.exe` 核对效果；如软件提示文件损坏或表现异常，立即退出并还原 `.previous` 备份。
+
+> **严禁 AI 擅自触碰的文件**：
+> - `bilibili-session.local.dat`（DPAPI `CurrentUser` 加密的 B 站登录态，严禁读取、复制、外发或修改）
+> - `workshop.webapi-key.dpapi`（DPAPI `CurrentUser` 加密的 Steam Web API Key）
+> - 用户 `Library` 媒体目录及 Steam 工坊原文件（`<SteamLibrary>\steamapps\workshop\content\431960\...`）
+> - `classification.manual.json` 与 `classification.overrides.json`（用户手动标签优先级最高；**除非用户明确点名要改某一条目**，日常补分类一律输出 `patch.json` 走软件预览合并）
+> - 其余如 `AutoBackup\` 快照、`session-state.json`、`usage-stats.json`、`bilibili-harvest-checkpoint.json`（`version: 3`）仅在排障且用户确认时改动。
+
+### 5.2 `wallpaper-sets.json`（手动集与智能集 V2）
+
+来源：`Classification/WallpaperSetStore.cs`、`Classification/SmartSetQuery.cs`。序列化器为 `ClassificationRules.JsonOptions`（camelCase，**枚举为整数**）。
+
+- **顶层字段**：`version`（固定写 `2`；兼容读取 `1` 并自动升版）、`folders`（`WallpaperSetFolder[]`）、`savedViewsMigrated`（`bool`，是否已完成旧 `saved-views.json` 迁移）。
+- **节点字段**：
+  - `id`：`Guid` 字符串（非空且唯一）
+  - `parentId`：`Guid | null`（`SmartFilter` 必须为 `null`；手动子文件夹必须指向 `Manual` 父节点）
+  - `name`：`string`（同层级唯一，最多 `60` 字符）
+  - `wallpapers`：`{ "key": "workshop:<十进制ID>", "title": "<标题>" }[]`（`key` 大小写不敏感去重；`SmartFilter` 必须为 `[]`）
+  - `kind`：`WallpaperSetKind` **整数**：`0` = `Manual`，`1` = `SmartFilter`（虽然内部统计兼容字符串，但反序列化必须写整数）
+  - `pinned`：`bool`（仅顶层有效；置顶项按名称顺序映射 `Ctrl+1..9`）
+  - `smartQuery`：`Manual` 写 `null`；`SmartFilter` 必填
+- **`smartQuery` 核心字段**：
+  - `folders`：`[{ "key": { "kind": <FacetKind整数>, "id": "<slug或空>" }, "name": "<显示名>" }]`
+  - `groupings`：`{ "0": <FacetKind整数> }`（键为层级深度 `>= 0`）
+  - `committedTokens`：`string[]`（已提交检索 chip，如排除词 `-xxx`、维度词等）
+  - `folderSearch`：`string`
+  - `classificationOpen` / `showWallpapers` / `missingCharacterOnly` / `unclassifiedOnly` / `themeCachedOnly`：`bool`
+  - `ageRatings`：`WallpaperRatingFilter` **整数位掩码**（`1` = Everyone，`2` = Questionable，`4` = Mature，`8` = Unknown，`15` = All）
+  - `workshopFavoriteFilter`：`bool`；`workshopFavoriteIds`：`ulong[] | null`（上限 `50000`，未开启过滤写 `null`）
+  - `sortRules`：`[{ "field": <GallerySortField整数>, "descending": bool }] | null`（**区分语义**：`null` 表示继承全局排序，`[]` 表示显式恢复默认顺序）
+- **常用整数枚举速查**：
+  - `FacetKind`：`0` Work，`1` Character，`2` Author，`3` Type，`4` Scenery，`5` WorkshopTag，`6` Preference，`7` TitleKeyword，`8` Custom，`9` ColorTone，`10` Brightness，`11` Complexity，~~`12` Mood（已弃用仅占位）~~，`13` StyleScale
+  - `GallerySortField`：`0` WallpaperCount，`1` Name，`2` SubscriptionTime，`3` DiskSize，`4` CreationTime，`5` UpdateTime，`6` WorkshopSubscribers，`7` WorkshopFavorites，`8` WorkshopScore，`9` ApprovedTrophy，`10` Random
+
+最小结构示例（`CheckGuideExamples()` 仅校验 `AI-Classification.md` 与 `library-classification.md`，此处示例不会干扰单测）：
+
+```json
+{
+  "version": 2,
+  "savedViewsMigrated": true,
+  "folders": [
+    {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "parentId": null,
+      "name": "精选静态",
+      "wallpapers": [{ "key": "workshop:1234567890", "title": "示例壁纸" }],
+      "kind": 0,
+      "pinned": true,
+      "smartQuery": null
+    },
+    {
+      "id": "22222222-2222-2222-2222-222222222222",
+      "parentId": null,
+      "name": "蓝调全年龄场景",
+      "wallpapers": [],
+      "kind": 1,
+      "pinned": false,
+      "smartQuery": {
+        "folders": [
+          { "key": { "kind": 9, "id": "blue" }, "name": "蓝调" },
+          { "key": { "kind": 3, "id": "scene" }, "name": "场景" }
+        ],
+        "groupings": {},
+        "committedTokens": [],
+        "folderSearch": "",
+        "classificationOpen": true,
+        "showWallpapers": true,
+        "ageRatings": 1,
+        "missingCharacterOnly": false,
+        "unclassifiedOnly": false,
+        "themeCachedOnly": false,
+        "workshopFavoriteFilter": false,
+        "workshopFavoriteIds": null,
+        "sortRules": null
+      }
+    }
+  ]
+}
+```
+
+### 5.3 外观、主界面与分类视图设置
+
+- **`appearance.json`**（`Services/AppearanceSettings.cs`，camelCase；注意**字符串枚举与整数枚举混用**，已逐项标明）：
+
+| 分组 | 字段名 | 类型 / 取值与枚举格式 | 默认值 / 说明 |
+| --- | --- | --- | --- |
+| 卡片布局 | `cardInfoLayout` | **字符串**：`Footer` / `Overlay` / `Minimal` / `CleanOverlay` | `Footer`；改此字段建议同步置 `cardLayoutUserSet: true`，避免旧迁移逻辑将未标记的 `Overlay` 改回 `Footer` |
+| 卡片布局 | `cardAspectRatio` | **字符串**：`Square` / `FourThree` / `Widescreen` | `Square` |
+| 卡片布局 | `cardDensity` | **字符串**：`Compact` / `Standard` / `Large` | `Standard` |
+| 卡片布局 | `cardTitleLines` | `int`：`1` 或 `2` | `2` |
+| 卡片布局 | `fillPreviews`, `cardShowTypeBadge`, `cardShowSizeBadge`, `cardShowRatingBadge` | `bool` | 均为 `true` |
+| 封面轮换 | `rotateCovers`, `rotateMature`, `rotateUnknown` | `bool` | `true` / `false` / `false` |
+| 封面轮换 | `coverRotationPattern` | **字符串**：`Random` / `RowWave` / `ColumnWave` / `DiagonalWave` / `Sequential` / `Checkerboard` | `Random` |
+| 封面轮换 | `coverTransitionMs` | `int`：`200..2000`（UI 常用档：`300` / `500` / `800` / `1000` / `1500`） | `300` |
+| 封面轮换 | `intervalSeconds` | `int`：`5..120` | `12` |
+| 主题与材质 | `mode` | **整数** `ThemePreference`：`0` FollowSystem / `1` Light / `2` Dark | 新装默认 `2` |
+| 主题与材质 | `scene` | `string`：`mono` / `city` / `camp` / `prism` / `gilt` / `custom` | `city`（`custom` 需有效 `artworkId`） |
+| 主题与材质 | `finish` | **整数** `WindowFinish`：`0` Solid / `1` Acrylic / `2` Blur / `3` Glass / `4` Mica | 有 `wall_glass.dll` 且 Win11 x64 新装默认 `3`，否则 `1` |
+| 主题与材质 | `realtimeGlass` | `bool` | `false`（实时桌面折射主开关，对应液态玻璃） |
+| 主题与材质 | `surface`, `tint`, `frost`, `refraction`, `saturation` | `int`：`0..100` | `38` / `45` / `31` / `69` / `62` |
+| 主题与材质 | `shade` / `pattern` / `texture` / `freezeBehind` | `int 0..80` / `0..3` / `0..100` / `bool` | `12` / `1` / `70` / `true` |
+| 主题与材质 | `textReadability` | **整数** `TextReadabilityMode`：`0` Auto / `1` AlwaysShadow / `2` Off | `0` |
+| 主题与材质 | `accent`, `background` | 6 位 hex 字符串或 `null` | `null`（自动取色） |
+| 主题与材质 | `followWallpaper`, `smartFaceFraming`, `compactHeader`, `activePresetId` | `bool` / `bool` / `bool` / `Guid?` | `true` / `true` / `false` / 省略 |
+| 侧栏 | `railVisible`, `railFollowWindowMaterial`, `railTranslucent`, `railSurface`, `railArtworkOpacity` | `bool` / `bool` / `bool` / `0..100` / `0..100` | `true` / `true` / `true` / `35` / `45` |
+| 性能与行为 | `lowMemory` | `bool`（开启会禁用轮换和 UI 音效并降解码预算） | `false` |
+| 性能与行为 | `themeCacheLimitMb` | `int`：`0`（不限）或 `50..4096` | `250` |
+| 性能与行为 | `uiSoundsEnabled`, `uiSoundPack`, `uiSoundVolume`, `uiSoundCustomFolder` | `bool` / `soft_glass`\|`soft_tactile`\|`dewdrop`\|`soft_wood`\|`muted_synth`\|`custom` / `0.0..1.0` / `string` | `false` / `soft_glass` / `0.55` / `""` |
+| 性能与行为 | `autoBackupEnabled`, `extraBackupFolder`, `autoCheckUpdates` | `bool` / `string` / `bool` | `true` / `""` / `true` |
+| 性能与行为 | `closeBehavior` | **字符串**：`AskOnce` / `MinimizeToTray` / `Exit` | `AskOnce` |
+
+- **`classification.directory.json`**（`ClassificationDirectorySettings`，camelCase，整数枚举）：核心开关为 `showTopicWorksInWorkView`（`bool`，默认 `true`，控制“按作品”视图是否显示 `topic-*` 泛题材夹）；其余字段含 `groupings`（深度到 `FacetKind` 整数）、`hiddenFolders`、`covers`、`sortRules`、`savedViews`（旧 V1）、`sceneryShortcut`、`displayPrefixes`。
+- **`language.txt`**（`Services/UiText.cs`）：纯文本单值文件（UTF-8 无 BOM），仅接受 `zh-CN` 或 `en-US`。
+
+### 5.4 `theme-presets.json`（主题预设与引用计数底图）
+
+来源：`Services/ThemePresetStore.cs`（camelCase，枚举同 `appearance.json`）。
+
+- **顶层结构**：`version`（`1`）、`presets`（`ThemePreset[]`，上限 `200` 套，名称最长 `60` 字符且不可重名）。
+- **单条结构**：`id`（`Guid`）、`name`、`settings`（含 `scene`、`artworkId`、`artworkTint`、`artworkAccent`、`artworkAspect`、`focusX`/`Y`、`zoom`、`rail*`、`textReadability`、`finish`、`surface`/`tint`/`frost`/`refraction`/`realtimeGlass`/`saturation`/`freezeBehind`、`shade`/`pattern`/`texture`、`mode`、`accent`、`background`、`compactHeader`、`followWallpaper`、`smartFaceFraming`；**不含**卡片布局和系统行为字段）、`sourceWallpaperKey`（可空）、`createdUtc`、`updatedUtc`。
+- **底图引用计数注意**：自定义底图存放于 `theme-presets/<artworkId>.png`（`artworkId` 为 32 位小写十六进制；旧版根目录 `theme-<artworkId>.png` 仅作回退兼容）。软件按 `theme-presets.json` 与 `appearance.json` 联合引用计数回收孤儿底图；**不要**单独删除或改名 `theme-presets/*.png`，改 `artworkId` 时必须同步核对目标 PNG 文件存在。
+
+### 5.5 窗口预设与 `wallpaper-fx.json`
+
+| 文件名 | 枚举格式 | 顶层 / 核心字段（camelCase） |
+| --- | --- | --- |
+| `bilibili-candidate-preferences.json` | **字符串** | `version` (`1`), `linkTabs`, `displayLimit` (`3`/`5`/`8`/`10`, 默认 `5`), `autoCleanupOnSelect`, `highConfidence` / `needsReview`（含 `sort` [`Recommended`/`Subscribers`/`WilsonRating`/`SizeAscending`/`SizeDescending`/`CoverSimilarity`]、`typePreference` [`Balanced`/`Scene`/`Video`/`Web`]、`minVisualPercent`、`minSubscribers`、`allowedTypes`、`sizeRules`、`minResolutionHeight`、`preferCraftedScenes`、`autoSelectFirst`）, `customPresets`（上限 `50`）, `activePresetId`, `lastScanOptions`（`includeWatchLater`, `favoriteFolderIds`, `maxVideosToScan`, `enableCoverOcr`） |
+| `workshop-filter-presets.json` | **整数** | `schemaVersion` (`1`), `rememberQuestionable`, `activePresetId`, `lastBrowseState`（`sort`, `requiredTags`, `excludedTags`, `hideLocallyInstalled`）, `presets`（上限 `50`，每项 `id`/`name`/`query`/`updatedUtc`）, `recentSearches`（上限 `30`）。安全不变量：保存与加载均强制剥离 `Mature`(R-18) 且永不含 Steam Web API Key |
+| `wallpaper-naming-presets.json` | **字符串** | `schemaVersion` (`1`), `activePresetId`, `lastRule`, `presets`（上限 `50`）。规则字段：`mode` (`Prefix`/`Replace`/`Restore`), `kinds`（`FacetKind` 名称数组，如 `["Character"]`）, `separator`（默认 `" · "`，最长 `16`）, `requireAllKinds`, `overwrite`, `skipTitleMatches`, `skipAliasMatches` |
+| `hd-export-preferences.json` | **字符串** | `version` (`1`), `lastExportDirectory`, `lastUnpackDirectory`, `imageFormat` (`Png`/`Jpeg`/`Webp`), `resolutionPreset` (`Original`/`Fhd1080p`/`Qhd1440p`/`Uhd4k`/`Custom`), `customWidth`, `customHeight`, `convertTexToPng`, `unpackFilter` (`All`/`Visual`/`Audio`/`Video`) |
+| `wallpaper-config.json` | 混合 | `version` (`1`), `preferences`（Studio 浮窗/侧栏位置尺寸置顶等）, `presetsByWallpaper`, `cachedValues`, `filterRecipes`（WE 原生属性缓存与预设，键将 `\` 规范为 `/`） |
+| `wallpaper-fx.json` | **整数** | `version` (`1`), `profilesByWallpaper`（键为正斜杠路径），`customFxRecipes`（`id`, `name`, `fxProfile`, `weProperties`, `createdUtc`, `updatedUtc`）。`fxProfile` 核心字段：`enabled` (`bool`), `temperature` / `tint` (`-100..100`), `blackPoint` (`-50..100`), `nightDim` (`0..80`), `vignetteStrength` (`0..100`), `vignetteRadius` (`20..95`), `grainStrength` (`0..100`), `grainScale` (`50..250`), `grainAnimated` (`bool`), `scanlineStrength` (`0..100`), `scanlineDensity` (`1..4`), `staticFogDensity` (`0..100`), `staticFogHeight` (`15..100`), `staticFogPlacement`（`FogPlacement` **整数**：`0` Bottom / `1` Top / `2` Edges / `3` Full）, `staticFogColorHex` (`#D8E4F2`), `dynamicFogDensity` (`0..100`), `dynamicFogSpeed` (`10..200`), `dynamicFogScale` (`40..200`), `dynamicFogHeight` (`20..100`), `dynamicFogAngleDeg` (`-180..180`), `dynamicFogColorHex` (`#DCE8F8`), `dustDensity` (`0..100`), `dustSpeed` (`10..200`), `dustSize` (`50..200`), `dustColorHex` (`#FFF4DC`) |
+
+### 5.6 `visual-style-index.json`（只读理解，暂不建议手改）
+
+来源：`Services/VisualStyleIndex.cs`、`Services/VisualStyleTaxonomy.cs`（camelCase 紧凑 JSON）。
+
+- **结构**：`version`（`2`），`entries` 字典键格式为 `workshop:<十进制ID>`（工坊壁纸）或本地 `project.json` 路径；每条含 `colorTones` (`string[]`)、`brightness` (`string`)、`complexity` (`string`)、`styleScales` (`string[]`)、`previewWriteTicks` (`long`)、`previewLength` (`long`)、`analyzerVersion`（当前 `2`）、`hasSemantic` (`bool`)。
+- **4 个视觉维度 ID 枚举**：
+  - `colorTones`（12 项）：`blue`、`cyan`、`red`、`pink`、`orange`、`yellow`、`green`、`purple`、`monochrome`、`ivory`、`multicolor`、`unclassified`
+  - `brightness`（3 项）：`dark`、`balanced`、`bright`
+  - `complexity`（3 项）：`minimal`、`moderate`、`intricate`
+  - `styleScales`（14 类 + `unclassified`）：`grand-epic`、`character-closeup`、`duo-group`、`ornate-painterly`、`anime-fresh`、`scifi-mecha`、`chinese-ink`、`high-fantasy`、`photorealistic`、`minimal-abstract`、`pixel-retro`、`dark-gothic`、`urban-city`、`nature-ecology`、`unclassified`
+- **暂不建议 AI 直接手改覆盖**：当前版本没有锁定或手动覆盖字段；重新扫描时只要 `analyzerVersion`、`previewWriteTicks` 或 `previewLength` 不匹配（或语义模式遇到 `hasSemantic: false`），软件就会重算并直接覆盖该条目。
+
+## 6. 硬工程红线与避坑表
 
 下面这些约束有的是血泪闪退经验，有的已经写进 `tests/WallArchivist.ClassificationChecks` 的静态扫描守卫，破线会直接挂 CI 或引发线上崩盘：
 
@@ -87,7 +245,7 @@
 | 文档示例 JSON 可直接导入 | `docs/AI-Classification.md` 与 `docs/library-classification.md` 中的每一个 ```` ```json ```` 代码块都会被 `Program.cs` 的 `CheckGuideExamples()` 当作补丁解析测试 | 放非补丁 JSON 示例时请改用 `text` 围栏，避免破坏单测 |
 | 保持内置底包字节一致 | 更新 `community/community-classification.json` 时同步更新 `WallArchivist/Assets/ClassificationRules.json` 和 `community/manifest.json` | `CharacterGroupingChecks` 校验两者字节完全一致，`--validate-community` 校验 SHA-256 |
 
-## 6. 标准构建、单测与校验命令
+## 7. 标准构建、单测与校验命令
 
 环境需要 **Windows 10/11 x64** 和 **.NET 10 SDK**（仓库 `scripts/build-installer.ps1` 也会自动探测便携 SDK 目录）。
 
@@ -121,7 +279,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -BuildPorta
 WallArchivist.exe --profile "$env:TEMP\WallArchivist-DevProfile" --windowed
 ```
 
-## 7. 给想贡献 PR 的开发者
+## 8. 给想贡献 PR 的开发者
 
 - 提 bug 修复或功能 PR 前，确认以上第 1–3 条命令全部通过。
 - 只改文档时，确认相对路径无死链、UTF-8 编码干净、不破坏 `CheckGuideExamples()`，并跑一遍 `ClassificationChecks`。
