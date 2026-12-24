@@ -265,15 +265,19 @@ internal static class WallpaperNamingChecks
                 && mergedWork.Items!["102"].Characters!.Single() is { WorkId: "echo", CharacterId: "extra" },
                 "Merging two works transfers characters, aliases, workIds, workEvidence, and item references cleanly");
 
-            // All 14 FacetKind values round-trip safely in DisplayPrefixSettings
-            var all14Kinds = Enum.GetValues<FacetKind>();
+            // All 13 active FacetKind values round-trip safely while deprecated Mood is stripped
+            var allKinds = Enum.GetValues<FacetKind>();
+            var activeKinds = allKinds.Where(ClassificationFolderPath.IsActiveFacetKind).ToArray();
             var allKindsSettings = WallpaperDisplayPrefixSettings.Normalize(defaults with
             {
                 Mode = WallpaperDisplayPrefixMode.Uniform,
-                UniformKinds = all14Kinds
+                UniformKinds = allKinds
             });
-            check(all14Kinds.Length == 14 && allKindsSettings.UniformKinds.SequenceEqual(all14Kinds),
-                "WallpaperDisplayPrefixSettings preserves all 14 FacetKind values cleanly");
+            check(allKinds.Length == 14
+                && activeKinds.Length == 13
+                && !allKindsSettings.UniformKinds.Contains(FacetKind.Mood)
+                && allKindsSettings.UniformKinds.SequenceEqual(activeKinds),
+                "WallpaperDisplayPrefixSettings preserves all 13 active FacetKind values and strips deprecated Mood");
         }
         finally
         {

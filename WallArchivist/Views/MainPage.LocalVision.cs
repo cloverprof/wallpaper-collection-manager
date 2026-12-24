@@ -32,7 +32,7 @@ public sealed partial class MainPage
         try { await OpenVisualVibeScanDialogAsync(); }
         catch (Exception ex) when (IsLocalVisionError(ex))
         {
-            ShowClassificationNotice(UiText.Format($"色调与氛围扫描失败。{FormatLocalVisionErrorDetail(ex)}"));
+            ShowClassificationNotice(UiText.Format($"色调与画风扫描失败。{FormatLocalVisionErrorDetail(ex)}"));
         }
     }
 
@@ -397,8 +397,8 @@ public sealed partial class MainPage
             body.Children.Add(new TextBlock
             {
                 Text = hasSemantic
-                    ? UiText.Get("单次解码同步提取主色调（10类）、明暗度、画面繁简度、情绪氛围（12类）与场面画风（14类）。结果写入独立索引文件，绝不污染你的手动分类规则，模型空闲 18 秒后自动释放内存。")
-                    : UiText.Get("未找到离线氛围向量库，将仅执行极速像素分析（主色调、明暗度、画面繁简度）。结果写入独立索引文件，不修改分类规则。"),
+                    ? UiText.Get("单次解码同步提取视觉色调（含多彩与未分类）、明暗度、画面繁简与画风（不确定则归入未分类）。结果写入独立索引文件，绝不污染你的手动分类规则，模型空闲 18 秒后自动释放内存。")
+                    : UiText.Get("未找到离线画风向量库，将仅执行极速像素分析（视觉色调、明暗度、画面繁简）。结果写入独立索引文件，不修改分类规则。"),
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 12,
                 Foreground = ThemeService.Brush("TextSecondaryBrush")
@@ -414,7 +414,7 @@ public sealed partial class MainPage
 
             var startDialog = new ContentDialog
             {
-                Title = UiText.Get("扫描色调与氛围"),
+                Title = UiText.Get("扫描色调与画风"),
                 XamlRoot = XamlRoot,
                 Content = body,
                 PrimaryButtonText = pendingCount > 0 ? UiText.Get("开始增量扫描") : UiText.Get("重新扫描"),
@@ -438,7 +438,7 @@ public sealed partial class MainPage
             }
             else if (report.ScannedCount == 0 && report.SkippedUpToDateCount > 0)
             {
-                ShowClassificationNotice(UiText.Format($"全部 {report.SkippedUpToDateCount:N0} 张壁纸视觉索引均已是最新，可直接按视觉色调、氛围或画风浏览与搜索。"));
+                ShowClassificationNotice(UiText.Format($"全部 {report.SkippedUpToDateCount:N0} 张壁纸视觉索引均已是最新，可直接按色调、明暗、画面繁简或画风浏览与搜索。"));
             }
             else
             {
@@ -447,7 +447,7 @@ public sealed partial class MainPage
         }
         catch (Exception ex) when (IsLocalVisionError(ex))
         {
-            ShowClassificationNotice(UiText.Format($"色调与氛围扫描失败。{FormatLocalVisionErrorDetail(ex)}"));
+            ShowClassificationNotice(UiText.Format($"色调与画风扫描失败。{FormatLocalVisionErrorDetail(ex)}"));
         }
         finally
         {
@@ -473,7 +473,7 @@ public sealed partial class MainPage
 
         var dialog = new ContentDialog
         {
-            Title = UiText.Get("扫描色调与氛围"),
+            Title = UiText.Get("扫描色调与画风"),
             XamlRoot = XamlRoot,
             Content = content,
             CloseButtonText = UiText.Get("取消")

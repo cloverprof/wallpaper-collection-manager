@@ -757,12 +757,32 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <ComboBox x:Name="ClassificationKind" MinWidth="84" Height="36" CornerRadius="9"
-                                                      Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}"
-                                                      VerticalContentAlignment="Center" PlaceholderText="{StaticResource Text_GroupBy}"
-                                                      SelectionChanged="ClassificationKind_SelectionChanged"
-                                                      AutomationProperties.Name="{StaticResource Text_GroupSubfoldersBy}"
-                                                      ToolTipService.ToolTip="{StaticResource Text_ChooseHowToGroupSubfolders}" />
+                                            <DropDownButton x:Name="ClassificationKind" MinWidth="96" Height="36" CornerRadius="9"
+                                                            Padding="10,0,8,0"
+                                                            Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}"
+                                                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                                                            AutomationProperties.Name="{StaticResource Text_GroupSubfoldersBy}"
+                                                            ToolTipService.ToolTip="{StaticResource Text_ChooseHowToGroupSubfolders}">
+                                                <TextBlock x:Name="ClassificationKindLabel" TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <DropDownButton.Flyout>
+                                                    <Flyout x:Name="ClassificationKindFlyout" Placement="BottomEdgeAlignedLeft"
+                                                            Opening="ClassificationKindFlyout_Opening"
+                                                            Opened="ClassificationKindFlyout_Opened"
+                                                            Closed="ClassificationKindFlyout_Closed">
+                                                        <Grid x:Name="ClassificationKindGrid" ColumnSpacing="14" Padding="2">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel x:Name="ClassificationRegularColumn" MinWidth="136" Spacing="2" />
+                                                            <Border Grid.Column="1" Width="1" Margin="0,4" Background="{ThemeResource BorderBrush}" Opacity="0.7" />
+                                                            <StackPanel x:Name="ClassificationVisualColumn" Grid.Column="2" MinWidth="136" Spacing="2" />
+                                                        </Grid>
+                                                    </Flyout>
+                                                </DropDownButton.Flyout>
+                                            </DropDownButton>
                                             <TextBox x:Name="ClassificationFolderSearch" BorderBrush="{StaticResource BorderBrush}" Background="{StaticResource SurfaceBrush}"
                                                      Grid.Column="1" Width="216" MinWidth="0" Height="36" CornerRadius="9" VerticalContentAlignment="Center"
                                                      PlaceholderText="{StaticResource Text_SearchCurrentFolder}" TextChanged="ClassificationFolderSearch_TextChanged"

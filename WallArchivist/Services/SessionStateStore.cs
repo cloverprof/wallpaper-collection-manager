@@ -92,7 +92,7 @@ internal sealed record SessionState
 
         var folders = NormalizeFolders(ClassificationFolders);
         var groupings = (ClassificationGroupings ?? [])
-            .Where(pair => pair.Key >= 0 && Enum.IsDefined(pair.Value))
+            .Where(pair => pair.Key >= 0 && ClassificationFolderPath.IsActiveFacetKind(pair.Value))
             .ToDictionary(pair => pair.Key, pair => pair.Value);
 
         double safeScroll = double.IsNaN(ScrollVerticalOffset) || double.IsInfinity(ScrollVerticalOffset) || ScrollVerticalOffset < 0
@@ -138,7 +138,7 @@ internal sealed record SessionState
         var seenKinds = new HashSet<FacetKind>();
         foreach (var folder in raw)
         {
-            if (folder is null || !Enum.IsDefined(folder.Key.Kind) || string.IsNullOrWhiteSpace(folder.Name))
+            if (folder is null || !ClassificationFolderPath.IsActiveFacetKind(folder.Key.Kind) || string.IsNullOrWhiteSpace(folder.Name))
                 break;
             if (string.IsNullOrWhiteSpace(folder.Key.Id)
                 && folder.Key.Kind is not (FacetKind.Work or FacetKind.Author or FacetKind.Type))
@@ -550,7 +550,7 @@ public sealed class SessionStateStore : IDisposable
         var seenKinds = new HashSet<FacetKind>();
         foreach (var folder in savedFolders)
         {
-            if (folder is null || !Enum.IsDefined(folder.Key.Kind) || string.IsNullOrWhiteSpace(folder.Name))
+            if (folder is null || !ClassificationFolderPath.IsActiveFacetKind(folder.Key.Kind) || string.IsNullOrWhiteSpace(folder.Name))
                 break;
             if (string.IsNullOrWhiteSpace(folder.Key.Id)
                 && folder.Key.Kind is not (FacetKind.Work or FacetKind.Author or FacetKind.Type))

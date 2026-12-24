@@ -4,7 +4,7 @@ internal sealed record WallpaperTagOverrides(ClassificationTag[] Added, FacetKey
 {
     public bool IsEmpty => Added.Length == 0 && Removed.Length == 0;
 
-    public static bool CanEdit(FacetKey key) => Enum.IsDefined(key.Kind)
+    public static bool CanEdit(FacetKey key) => ClassificationFolderPath.IsActiveFacetKind(key.Kind)
         && key.Kind is not (FacetKind.Preference or FacetKind.TitleKeyword)
         && !Services.VisualStyleTaxonomy.IsVisualFacet(key.Kind)
         && !string.IsNullOrWhiteSpace(key.Id);

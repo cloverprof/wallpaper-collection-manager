@@ -29,9 +29,9 @@ internal delegate Task<(int Width, int Height, byte[] Bgra)?> VisualFrameDecoder
     CancellationToken cancellationToken);
 
 /// <summary>
-/// Fast incremental batch scanner for visual color tone, brightness, complexity, mood, and style.
+/// Fast incremental batch scanner for visual color tone, brightness, complexity, and style.
 /// Decodes each changed/unindexed wallpaper preview ONCE and runs both deterministic pixel statistics
-/// and TinyCLIP mood/style classification in a single pass, persisting incrementally to
+/// and TinyCLIP style classification in a single pass, persisting incrementally to
 /// <see cref="VisualStyleIndex"/>.
 /// </summary>
 internal static class VisualVibeScanner
@@ -181,9 +181,6 @@ internal static class VisualVibeScanner
         long previewWriteTicks,
         long previewLength)
     {
-        string[] moodIds = classification.Moods.Length == 0
-            ? []
-            : Array.ConvertAll(classification.Moods, m => m.Id);
         string[] styleIds = classification.StyleScales.Length == 0
             ? []
             : Array.ConvertAll(classification.StyleScales, s => s.Id);
@@ -193,7 +190,6 @@ internal static class VisualVibeScanner
             ColorTones = classification.Pixel.ColorTones,
             Brightness = classification.Pixel.Brightness,
             Complexity = classification.Pixel.Complexity,
-            Moods = moodIds,
             StyleScales = styleIds,
             PreviewWriteTicks = previewWriteTicks,
             PreviewLength = previewLength,

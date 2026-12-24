@@ -99,7 +99,7 @@ public sealed partial class MainPage
         if (FirstRunVisualActionButton is null) return;
         FirstRunVisualActionButton.Content = _firstRunHasVisualIndex
             ? UiText.Get("按视觉色调")
-            : UiText.Get("扫描色调与氛围…");
+            : UiText.Get("扫描色调与画风…");
     }
 
     private void DismissFirstRunWelcomeBanner()
@@ -265,7 +265,7 @@ public sealed partial class MainPage
             new(
                 Id: "search",
                 Title: UiText.Get("搜索与语法"),
-                Body: UiText.Get("直接搜名称或标签，也可点击右侧“?”按色调、氛围或大小组合筛选。"),
+                Body: UiText.Get("直接搜名称或标签，也可点击右侧“?”按色调、画风或大小组合筛选。"),
                 ResolveTarget: () => FirstVisibleElement(SearchBox, CompactSearchButton),
                 PreferredPlacement: TourPlacementSide.Bottom,
                 OnBeforeEnter: () =>

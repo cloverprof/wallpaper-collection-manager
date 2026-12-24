@@ -199,14 +199,14 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
 
     internal static ClassificationDirectorySettings NormalizeDirectorySettings(ClassificationDirectorySettings settings)
     {
-        var groupings = (settings.Groupings ?? []).Where(pair => pair.Key >= 0 && Enum.IsDefined(pair.Value))
+        var groupings = (settings.Groupings ?? []).Where(pair => pair.Key >= 0 && ClassificationFolderPath.IsActiveFacetKind(pair.Value))
             .ToDictionary(pair => pair.Key, pair => pair.Value);
         var hidden = (settings.HiddenFolders ?? []).OfType<HiddenClassificationFolder>()
-            .Where(entry => Enum.IsDefined(entry.Key.Kind) && entry.Key.Id is not null && !string.IsNullOrWhiteSpace(entry.Name))
+            .Where(entry => ClassificationFolderPath.IsActiveFacetKind(entry.Key.Kind) && entry.Key.Id is not null && !string.IsNullOrWhiteSpace(entry.Name))
             .DistinctBy(entry => entry.Key).ToArray();
         var covers = (settings.Covers ?? []).OfType<ClassificationFolderCover>()
             .Where(cover => cover.Path is { Length: > 0 } && !string.IsNullOrWhiteSpace(cover.WallpaperIdentity)
-                && cover.Path.All(key => Enum.IsDefined(key.Kind) && key.Id is not null)).ToArray();
+                && cover.Path.All(key => ClassificationFolderPath.IsActiveFacetKind(key.Kind) && key.Id is not null)).ToArray();
         return new(groupings, hidden, covers)
         {
             SortRules = GallerySortRule.Normalize(settings.SortRules),

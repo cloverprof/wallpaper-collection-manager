@@ -404,10 +404,10 @@ internal static class RandomPickDeckChecks
 
         var visualStyles = new Dictionary<string, VisualStyleEntry>(StringComparer.OrdinalIgnoreCase)
         {
-            ["workshop:101"] = new() { ColorTones = ["blue", "cyan"], Brightness = "dark", Complexity = "intricate", Moods = ["melancholic", "solitary"], StyleScales = ["grand-epic"], HasSemantic = true },
-            ["workshop:102"] = new() { ColorTones = ["cyan"], Brightness = "bright", Complexity = "minimal", Moods = ["healing"], StyleScales = ["anime-fresh"], HasSemantic = true },
-            ["workshop:103"] = new() { ColorTones = ["blue"], Brightness = "dark", Complexity = "intricate", Moods = ["melancholic", "epic-intense"], StyleScales = ["grand-epic", "scifi-mecha"], HasSemantic = true },
-            ["workshop:104"] = new() { ColorTones = ["red", "orange"], Brightness = "dark", Complexity = "moderate", Moods = ["mysterious"], StyleScales = ["character-closeup"], HasSemantic = true }
+            ["workshop:101"] = new() { ColorTones = ["blue"], Brightness = "dark", Complexity = "intricate", StyleScales = ["grand-epic"], HasSemantic = true },
+            ["workshop:102"] = new() { ColorTones = ["cyan"], Brightness = "bright", Complexity = "minimal", StyleScales = ["anime-fresh"], HasSemantic = true },
+            ["workshop:103"] = new() { ColorTones = ["blue"], Brightness = "dark", Complexity = "intricate", StyleScales = ["grand-epic"], HasSemantic = true },
+            ["workshop:104"] = new() { ColorTones = ["red"], Brightness = "dark", Complexity = "moderate", StyleScales = [], HasSemantic = true }
         };
 
         var sets = new List<(string Id, string Name, HashSet<string> MemberKeys)>
@@ -423,8 +423,8 @@ internal static class RandomPickDeckChecks
             "Pool catalog detects 4 visually indexed wallpapers");
         check(catalog.Works.First(w => w.Id == "waves").Count == 2 && catalog.Works.First(w => w.Id == "pgr").Count == 1,
             "Pool catalog computes accurate work counts");
-        check(catalog.Moods.First(m => m.Id == "melancholic").Count == 2,
-            "Pool catalog computes accurate melancholic mood count");
+        check(catalog.Styles.First(s => s.Id == VisualStyleTaxonomy.UnclassifiedId).Count == 1,
+            "Pool catalog maps empty StyleScales to unclassified count");
         check(catalog.Sets.First(s => s.Id == "set-a").Count == 2 && catalog.Sets.First(s => s.Id == "set-b").Count == 1,
             "Pool catalog computes accurate wallpaper set member counts");
 
@@ -448,11 +448,11 @@ internal static class RandomPickDeckChecks
         check(workOr.Count == 3 && !workOr.Contains(w4) && !workOr.Contains(w5),
             "Multi-work selection unions (OR) wallpapers from WuWa and PGR");
 
-        // Work + Mood AND (default cross-dimension intersection)
-        filter.SelectedMoods.Add("melancholic");
-        var workAndMood = filter.Evaluate(mainFiltered, library, index, visualStyles, setMap);
-        check(workAndMood.Count == 2 && workAndMood.Contains(w1) && workAndMood.Contains(w3),
-            "Cross-dimension AND combines (WuWa OR PGR) AND Melancholic cleanly");
+        // Work + Style AND (default cross-dimension intersection)
+        filter.SelectedStyles.Add("grand-epic");
+        var workAndStyle = filter.Evaluate(mainFiltered, library, index, visualStyles, setMap);
+        check(workAndStyle.Count == 2 && workAndStyle.Contains(w1) && workAndStyle.Contains(w3),
+            "Cross-dimension AND combines (WuWa OR PGR) AND grand-epic cleanly");
 
         // Tone + Brightness + Style combination
         filter.ClearSelections();
@@ -480,11 +480,19 @@ internal static class RandomPickDeckChecks
         check(unionAll.Count == 2 && unionAll.Contains(w2) && unionAll.Contains(w4),
             "UnionAllDimensions mode matches wallpapers hitting ANY selected dimension");
 
+        // Empty StyleScales matches unclassified style chip
+        filter.ClearSelections();
+        filter.UnionAllDimensions = false;
+        filter.SelectedStyles.Add(VisualStyleTaxonomy.UnclassifiedId);
+        var unclassifiedStyle = filter.Evaluate(mainFiltered, library, index, visualStyles, setMap);
+        check(unclassifiedStyle.Count == 1 && unclassifiedStyle.Contains(w4),
+            "Unclassified style filter matches scanned wallpapers with empty StyleScales");
+
         // Visual-unscanned catalog safety
         var emptyVisualCatalog = RandomPickDeckPoolFilter.BuildCatalog(library, index, visualStyles: null, wallpaperSets: null);
         check(!emptyVisualCatalog.HasVisualStyleData && emptyVisualCatalog.VisualStyleIndexedCount == 0
-              && emptyVisualCatalog.Moods.Count == VisualStyleTaxonomy.Moods.Length,
-            "Catalog without visual style index reports HasVisualStyleData=false while preserving full taxonomy");
+              && emptyVisualCatalog.Styles.Count == VisualStyleTaxonomy.StyleScales.Length,
+            "Catalog without visual style index reports HasVisualStyleData=false while preserving full style taxonomy");
     }
 
     private static void CheckPruneSlotsOutsidePool(Action<bool, string> check)

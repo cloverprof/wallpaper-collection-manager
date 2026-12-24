@@ -898,7 +898,6 @@ public sealed record DeckPoolCatalog(
     IReadOnlyList<DeckPoolFacetItem> Tones,
     IReadOnlyList<DeckPoolFacetItem> Brightness,
     IReadOnlyList<DeckPoolFacetItem> Complexity,
-    IReadOnlyList<DeckPoolFacetItem> Moods,
     IReadOnlyList<DeckPoolFacetItem> Styles,
     bool HasVisualStyleData,
     int VisualStyleIndexedCount);
@@ -920,19 +919,18 @@ internal sealed class RandomPickDeckPoolFilter
     public HashSet<string> SelectedTones { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> SelectedBrightness { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> SelectedComplexity { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public HashSet<string> SelectedMoods { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> SelectedStyles { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public int TotalSelectedCount =>
         SelectedWorks.Count + SelectedCharacters.Count + SelectedSets.Count + SelectedGroups.Count
         + SelectedTones.Count + SelectedBrightness.Count + SelectedComplexity.Count
-        + SelectedMoods.Count + SelectedStyles.Count;
+        + SelectedStyles.Count;
 
     public bool HasAnyCustomSelection => TotalSelectedCount > 0;
 
     public int VisualSelectedCount =>
         SelectedTones.Count + SelectedBrightness.Count + SelectedComplexity.Count
-        + SelectedMoods.Count + SelectedStyles.Count;
+        + SelectedStyles.Count;
 
     public int SetsAndGroupsSelectedCount => SelectedSets.Count + SelectedGroups.Count;
 
@@ -945,7 +943,6 @@ internal sealed class RandomPickDeckPoolFilter
         SelectedTones.Clear();
         SelectedBrightness.Clear();
         SelectedComplexity.Clear();
-        SelectedMoods.Clear();
         SelectedStyles.Clear();
     }
 
@@ -997,7 +994,6 @@ internal sealed class RandomPickDeckPoolFilter
         bool useTones = SelectedTones.Count > 0;
         bool useBright = SelectedBrightness.Count > 0;
         bool useComplex = SelectedComplexity.Count > 0;
-        bool useMoods = SelectedMoods.Count > 0;
         bool useStyles = SelectedStyles.Count > 0;
         bool unionAll = UnionAllDimensions;
 
@@ -1006,12 +1002,12 @@ internal sealed class RandomPickDeckPoolFilter
         {
             var wp = library[i];
             string? path = wp.ProjectJsonPath;
-            string? identity = (useSets || useTones || useBright || useComplex || useMoods || useStyles)
+            string? identity = (useSets || useTones || useBright || useComplex || useStyles)
                 ? ClassificationFolderCover.IdentityOf(wp)
                 : null;
 
             VisualStyleEntry? styleEntry = null;
-            if ((useTones || useBright || useComplex || useMoods || useStyles)
+            if ((useTones || useBright || useComplex || useStyles)
                 && visualStyles is not null && identity is not null)
             {
                 visualStyles.TryGetValue(identity, out styleEntry);
@@ -1021,7 +1017,7 @@ internal sealed class RandomPickDeckPoolFilter
                 wp, path, identity, styleEntry,
                 classificationIndex, allowedSetMembers,
                 useWorks, useChars, useSets, useGroups,
-                useTones, useBright, useComplex, useMoods, useStyles,
+                useTones, useBright, useComplex, useStyles,
                 unionAll);
 
             if (matched) result.Add(wp);
@@ -1038,7 +1034,7 @@ internal sealed class RandomPickDeckPoolFilter
         ClassificationIndex? classificationIndex,
         HashSet<string>? allowedSetMembers,
         bool useWorks, bool useChars, bool useSets, bool useGroups,
-        bool useTones, bool useBright, bool useComplex, bool useMoods, bool useStyles,
+        bool useTones, bool useBright, bool useComplex, bool useStyles,
         bool unionAll)
     {
         bool anyHit = false;
@@ -1104,7 +1100,7 @@ internal sealed class RandomPickDeckPoolFilter
 
         if (useTones)
         {
-            bool hit = styleEntry is not null && ContainsAny(styleEntry.ColorTones, SelectedTones);
+            bool hit = styleEntry is not null && ContainsOrFallback(styleEntry.ColorTones, SelectedTones, VisualStyleTaxonomy.UnclassifiedId);
             if (!unionAll && !hit) return false;
             if (hit) anyHit = true;
         }
@@ -1123,16 +1119,9 @@ internal sealed class RandomPickDeckPoolFilter
             if (hit) anyHit = true;
         }
 
-        if (useMoods)
-        {
-            bool hit = styleEntry is not null && ContainsAny(styleEntry.Moods, SelectedMoods);
-            if (!unionAll && !hit) return false;
-            if (hit) anyHit = true;
-        }
-
         if (useStyles)
         {
-            bool hit = styleEntry is not null && ContainsAny(styleEntry.StyleScales, SelectedStyles);
+            bool hit = styleEntry is not null && ContainsOrFallback(styleEntry.StyleScales, SelectedStyles, VisualStyleTaxonomy.UnclassifiedId);
             if (!unionAll && !hit) return false;
             if (hit) anyHit = true;
         }
@@ -1140,9 +1129,10 @@ internal sealed class RandomPickDeckPoolFilter
         return unionAll ? anyHit : true;
     }
 
-    private static bool ContainsAny(string[]? values, HashSet<string> selected)
+    private static bool ContainsOrFallback(string[]? values, HashSet<string> selected, string fallbackId)
     {
-        if (values is null || values.Length == 0) return false;
+        if (values is null || values.Length == 0)
+            return selected.Contains(fallbackId);
         for (int i = 0; i < values.Length; i++)
         {
             if (selected.Contains(values[i])) return true;
@@ -1166,7 +1156,6 @@ internal sealed class RandomPickDeckPoolFilter
         var toneCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var brightCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var complexCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var moodCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var styleCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         int visualMatched = 0;
@@ -1222,11 +1211,16 @@ internal sealed class RandomPickDeckPoolFilter
                 && visualStyles.TryGetValue(identity, out var entry))
             {
                 visualMatched++;
-                IncrementAll(toneCounts, entry.ColorTones);
+                if (entry.ColorTones.Length == 0)
+                    IncrementSingle(toneCounts, VisualStyleTaxonomy.UnclassifiedId);
+                else
+                    IncrementAll(toneCounts, entry.ColorTones);
                 IncrementSingle(brightCounts, entry.Brightness);
                 IncrementSingle(complexCounts, entry.Complexity);
-                IncrementAll(moodCounts, entry.Moods);
-                IncrementAll(styleCounts, entry.StyleScales);
+                if (entry.StyleScales.Length == 0)
+                    IncrementSingle(styleCounts, VisualStyleTaxonomy.UnclassifiedId);
+                else
+                    IncrementAll(styleCounts, entry.StyleScales);
             }
         }
 
@@ -1270,7 +1264,6 @@ internal sealed class RandomPickDeckPoolFilter
             Tones: BuildVisualItems(VisualStyleTaxonomy.ColorTones, toneCounts),
             Brightness: BuildVisualItems(VisualStyleTaxonomy.BrightnessLevels, brightCounts),
             Complexity: BuildVisualItems(VisualStyleTaxonomy.ComplexityLevels, complexCounts),
-            Moods: BuildVisualItems(VisualStyleTaxonomy.Moods, moodCounts),
             Styles: BuildVisualItems(VisualStyleTaxonomy.StyleScales, styleCounts),
             HasVisualStyleData: visualMatched > 0,
             VisualStyleIndexedCount: visualMatched);

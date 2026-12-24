@@ -69,6 +69,7 @@ public sealed partial class MainPage
     private bool _headerCollapseWired;
     private bool _ageRatingFlyoutOpen;
     private bool _toolbarOverflowFlyoutOpen;
+    private bool _classificationKindFlyoutOpen;
     private int _openHeaderFlyouts;
     private bool _headerReconcileQueued;
 
@@ -100,8 +101,6 @@ public sealed partial class MainPage
         AgeRatingFlyout.Closed += AgeRatingFlyout_Closed;
         ToolbarOverflowFlyout.Opened += ToolbarOverflowFlyout_Opened;
         ToolbarOverflowFlyout.Closed += ToolbarOverflowFlyout_Closed;
-        ClassificationKind.DropDownOpened += ClassificationKind_DropDownChanged;
-        ClassificationKind.DropDownClosed += ClassificationKind_DropDownChanged;
     }
 
     private void ReleaseHeaderCollapse()
@@ -123,6 +122,7 @@ public sealed partial class MainPage
         _openHeaderFlyouts = 0;
         _ageRatingFlyoutOpen = false;
         _toolbarOverflowFlyoutOpen = false;
+        _classificationKindFlyoutOpen = false;
         _headerReconcileQueued = false;
         ReleaseTextReadability();
         if (!_headerCollapseWired) return;
@@ -135,8 +135,6 @@ public sealed partial class MainPage
         AgeRatingFlyout.Closed -= AgeRatingFlyout_Closed;
         ToolbarOverflowFlyout.Opened -= ToolbarOverflowFlyout_Opened;
         ToolbarOverflowFlyout.Closed -= ToolbarOverflowFlyout_Closed;
-        ClassificationKind.DropDownOpened -= ClassificationKind_DropDownChanged;
-        ClassificationKind.DropDownClosed -= ClassificationKind_DropDownChanged;
     }
 
     private void AttachWallpaperScrollViewer(ScrollViewer? scrollViewer)
@@ -171,8 +169,13 @@ public sealed partial class MainPage
         ReconcileCollapsedChromeAfterInteraction();
     }
 
-    private void ClassificationKind_DropDownChanged(object? sender, object e) =>
+    private void ClassificationKindFlyout_Opened(object? sender, object e) => _classificationKindFlyoutOpen = true;
+
+    private void ClassificationKindFlyout_Closed(object? sender, object e)
+    {
+        _classificationKindFlyoutOpen = false;
         ReconcileCollapsedChromeAfterInteraction();
+    }
 
     /// <summary>
     /// Guards dynamically created flyouts anchored to header controls (e.g. the sort editor) so a
@@ -225,13 +228,13 @@ public sealed partial class MainPage
         (region & HeaderFocusRegion.CategoryBar) != 0 || _isListening || _ageRatingFlyoutOpen || _toolbarOverflowFlyoutOpen || _openHeaderFlyouts > 0;
 
     private bool KeepContextChromeVisibleWhileCollapsed(HeaderFocusRegion region) =>
-        (region & HeaderFocusRegion.Context) != 0 || ClassificationKind.IsDropDownOpen;
+        (region & HeaderFocusRegion.Context) != 0 || _classificationKindFlyoutOpen;
 
     private static bool KeepFilterChromeVisibleWhileCollapsed(HeaderFocusRegion region) =>
         (region & HeaderFocusRegion.Filter) != 0;
 
     private bool HasBlockingHeaderInteraction() =>
-        _isListening || _ageRatingFlyoutOpen || _toolbarOverflowFlyoutOpen || _openHeaderFlyouts > 0 || ClassificationKind.IsDropDownOpen
+        _isListening || _ageRatingFlyoutOpen || _toolbarOverflowFlyoutOpen || _openHeaderFlyouts > 0 || _classificationKindFlyoutOpen
         || _editingAppearance || _editingSceneryShortcut || _mainTourController?.IsActive == true;
 
     private void ReconcileCollapsedChromeAfterInteraction()

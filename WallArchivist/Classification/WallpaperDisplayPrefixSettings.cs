@@ -281,7 +281,7 @@ internal sealed record WallpaperDisplayPrefixSettings
     private static FacetKind[] NormalizeKinds(FacetKind[]? kinds, FacetKind[] fallback) =>
         kinds is null
             ? [.. fallback]
-            : kinds.Where(Enum.IsDefined).Distinct().ToArray();
+            : kinds.Where(ClassificationFolderPath.IsActiveFacetKind).Distinct().ToArray();
 
     private static string NormalizeSeparator(string? separator)
     {

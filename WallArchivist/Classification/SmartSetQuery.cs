@@ -38,7 +38,7 @@ internal sealed record SmartSetQuery(
     {
         var folders = (query.Folders ?? [])
             .OfType<SavedGalleryFolder>()
-            .TakeWhile(folder => Enum.IsDefined(folder.Key.Kind)
+            .TakeWhile(folder => ClassificationFolderPath.IsActiveFacetKind(folder.Key.Kind)
                 && (!string.IsNullOrWhiteSpace(folder.Key.Id)
                     || folder.Key.Kind is FacetKind.Work or FacetKind.Author or FacetKind.Type)
                 && !string.IsNullOrWhiteSpace(folder.Name))
@@ -46,7 +46,7 @@ internal sealed record SmartSetQuery(
             .ToArray();
 
         var groupings = (query.Groupings ?? [])
-            .Where(pair => pair.Key >= 0 && Enum.IsDefined(pair.Value))
+            .Where(pair => pair.Key >= 0 && ClassificationFolderPath.IsActiveFacetKind(pair.Value))
             .ToDictionary(pair => pair.Key, pair => pair.Value);
 
         var chips = new SearchChipState();

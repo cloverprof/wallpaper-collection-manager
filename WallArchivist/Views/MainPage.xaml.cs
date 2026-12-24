@@ -225,6 +225,7 @@ namespace WallArchivist.Views
                 UiFlyouts.Decorate(dataFlyout);
             UiFlyouts.Decorate(ToolbarOverflowFlyout);
             UiFlyouts.Decorate(CardViewFlyout);
+            UiFlyouts.Decorate(ClassificationKindFlyout);
 
             _wallpaperList.Loaded += (_, _) =>
             {
@@ -486,9 +487,9 @@ namespace WallArchivist.Views
             }
             else if (showEmpty && IsVisualVibeEmptyPromptNeeded())
             {
-                GalleryEmptyTitle.Text = UiText.Get("尚未扫描色调与氛围");
-                GalleryEmptyHint.Text = UiText.Get("离线分析主色调、明暗、繁简度、氛围与画风后，即可按视觉维度浏览与筛选。");
-                SetEmptyRecovery(UiText.Get("扫描色调与氛围…"), () => _ = OpenVisualVibeScanDialogAsync());
+                GalleryEmptyTitle.Text = UiText.Get("尚未扫描色调与画风");
+                GalleryEmptyHint.Text = UiText.Get("离线分析主色调、明暗、画面繁简与画风后，即可按视觉维度浏览与筛选。");
+                SetEmptyRecovery(UiText.Get("扫描色调与画风…"), () => _ = OpenVisualVibeScanDialogAsync());
             }
             else if (showEmpty && ViewModel.LibraryCount == 0 && !HasAnyActiveFilter())
             {
