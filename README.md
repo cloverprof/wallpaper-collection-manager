@@ -72,7 +72,7 @@
   - **明暗度（3）**：暗色、中性、明亮
   - **画面繁简（3）**：简洁、适中、丰富
   - **场面与画风（14 + 未分类）**：大场面、人物特写、双人与群像、厚涂插画、二次元插画、科幻机甲、古风、奇幻、写实摄影、极简、像素风、暗黑、城市街景、自然风景、**未分类**（启用严格余弦、修正分、差值与概率门槛）
-- **统一壁纸集（静态手动集 + 动态智能集）与高效维护**：原「保存的视图」已并入「壁纸集」，侧栏按 **置顶（`Ctrl+1..9`）→ 多级手动集 → 智能筛选排序集** 三段排布，置顶条采用清爽下划线样式。筛选/排序条末尾在有生效条件时自动出现 **保存为智能集**（修改当前智能集后可原位更新或另存），智能集右键支持 **复制为手动集** 冻结当前结果；壁纸集多选栏支持 **移到…**、**移出此集** 及批量 **复制为手动集**（选中智能集时显示）；旧版 `wallpaper-sets.json` 与 `saved-views.json` 在首次加载时自动无损迁移。同时支持滚动自动折叠吸顶顶栏、11 项指标最多三级组合排序、**智能层级显示前缀**（3 种模式、5 层防重复）、批量改名规则模板预设与记忆、**`7 + 更多` 单行自适应批量栏**（窗口变窄自动溢出收进「更多」；菜单内收口展开选中文件夹后的 **批量改名… / 壁纸配置… / 导出分享包…** 与唯一的 **清理主题缓存…** 入口，仅在选中自定义封面文件夹时按需显示 **恢复自动封面（N 个文件夹）**，并带 Toast 内联撤销）、**状态提示条右侧按需显示的轻量「撤销」按钮**（与 `Ctrl+Z` 共用 20 步撤销栈，覆盖标签、分组、R-18、暂时隐藏、文件夹封面设置/恢复及隐藏/恢复分类文件夹），以及 AI 未归类壁纸编号拼图导出与差异预览合并（详见 [AI 分类上手教程](docs/AI-Classification-Tutorial.md)）。
+- **统一壁纸集（静态手动集 + 动态智能集）与高效维护**：原「保存的视图」已并入「壁纸集」，侧栏按 **置顶（`Ctrl+1..9`）→ 多级手动集 → 智能筛选排序集** 三段排布，置顶条采用清爽下划线样式。筛选/排序条末尾在有生效条件时自动出现 **保存为智能集**（修改当前智能集后可原位更新或另存），智能集右键支持 **复制为手动集** 冻结当前结果；壁纸集多选栏支持 **移到…**、**移出此集** 及批量 **复制为手动集**（选中智能集时显示）；旧版 `wallpaper-sets.json` 与 `saved-views.json` 在首次加载时自动无损迁移。同时支持滚动自动折叠吸顶顶栏、11 项指标最多三级组合排序、**智能层级显示前缀**（3 种模式、5 层防重复）、批量改名规则模板预设与记忆、**`7 + 更多` 单行自适应批量栏**（窗口变窄自动溢出收进「更多」；菜单内收口展开选中文件夹后的 **批量改名… / 壁纸配置… / 导出分享包…** 与唯一的 **清理主题缓存…** 入口，仅在选中自定义封面文件夹时按需显示 **恢复自动封面（N 个文件夹）**，并带 Toast 内联撤销）、**状态提示条右侧按需显示的轻量「撤销」按钮**（与 `Ctrl+Z` 共用 20 步撤销栈，覆盖标签、分组、R-18、暂时隐藏、文件夹封面设置/恢复及隐藏/恢复分类文件夹），以及本地 AI 直读原图分类（兼备网页聊天拼图导出兜底）与差异预览合并（详见 [AI 分类上手教程](docs/AI-Classification-Tutorial.md)）。
 
 ![WallArchivist v1.0.0 主画廊：深色实时液态玻璃、1:1 完整封面与大号粗体文件夹标题、左侧栏 Wallpaper Engine 快捷入口](docs/media/v10-main-gallery.png)
 
@@ -244,7 +244,7 @@ dotnet publish WallArchivist/WallArchivist.csproj -c Release -r win-x64 --self-c
 
 如果你平时在用 Claude Code、Codex、Antigravity、Cursor 或 DeepSeek 等本地 AI Harness，可以直接把仓库里的两类专用文档（安装包/便携包中也已随 `WallArchivist.exe` 同级附带同名 `.md`）交给它：
 
-- **看图分类与补全 2025–2026 新角色/新作品**：配合导出的 20 格预览拼图，将 [docs/AI-Classification.md](docs/AI-Classification.md) 和 [docs/AI-Classification-Tutorial.md](docs/AI-Classification-Tutorial.md) 交给多模态 AI 生成 `version: 1` 增量补丁（若接入 DeepSeek API，请选用支持原生识图的 `deepseek-flash` / DeepSeek-V4.1-Flash，不要用纯文本 `deepseek-chat` 或 `deepseek-reasoner`）。
+- **看图分类与补全 2025–2026 新角色/新作品**：默认直接把 [docs/AI-Classification.md](docs/AI-Classification.md) 和 [docs/AI-Classification-Tutorial.md](docs/AI-Classification-Tutorial.md) 交给本地多模态 AI，按 `WorkshopId` 只读本机规则与 Steam 原封面 `preview.*`（无需手动导出）并输出 `version: 1` 的 `patch.json` 回软件预览合并；仅在无本地文件权限的网页聊天中才需导出批次或 20 格预览拼图（若接入 DeepSeek API，请选用支持原生识图的 `deepseek-flash` / DeepSeek-V4.1-Flash，不要用纯文本 `deepseek-chat` 或 `deepseek-reasoner`）。
 - **读懂架构、自己修 bug、加自定义功能**：直接把 [docs/AI-Developer-Guide.md](docs/AI-Developer-Guide.md) 交给本地 AI Harness，内含核心模块地图、本机数据目录安全规范、静态守卫红线与验证命令。
 
 ## 文档与参与贡献
