@@ -907,7 +907,8 @@ internal static class ThemeVisualAnalyzer
         int width,
         int height,
         NormalizedCropRect crop,
-        bool weightTextZones = false)
+        bool weightTextZones = false,
+        bool includeOklabL = false)
     {
         if (width <= 0 || height <= 0 || bgra.Length < width * height * 4)
             return RegionVisualStats.DarkCalm;
@@ -922,6 +923,7 @@ internal static class ThemeVisualAnalyzer
         double sumW = 0d;
         double sumWL = 0d;
         double sumWL2 = 0d;
+        double sumWOklabL = 0d;
 
         for (int y = y0; y < y1; y++)
         {
@@ -940,17 +942,36 @@ internal static class ThemeVisualAnalyzer
                     else if (relX > 0.72 && relY < 0.45) w = 1.4;
                 }
 
-                double luma = TextReadabilityMath.PerceptualLuma(bgra[idx + 2], bgra[idx + 1], bgra[idx]);
+                byte r = bgra[idx + 2], g = bgra[idx + 1], b = bgra[idx];
+                double luma = TextReadabilityMath.PerceptualLuma(r, g, b);
                 sumW += w;
                 sumWL += w * luma;
                 sumWL2 += w * luma * luma;
+                if (includeOklabL)
+                    sumWOklabL += w * OklchColorMath.RgbToOklch(r, g, b).L;
             }
         }
 
         if (sumW <= 0d) return RegionVisualStats.DarkCalm;
         double mean = Math.Clamp(sumWL / sumW, 0d, 1d);
         double variance = Math.Max(0d, sumWL2 / sumW - mean * mean);
-        return new RegionVisualStats(mean, Math.Clamp(Math.Sqrt(variance), 0d, 1d));
+        double meanOklabL = includeOklabL ? Math.Clamp(sumWOklabL / sumW, 0d, 1d) : -1d;
+        return new RegionVisualStats(mean, Math.Clamp(Math.Sqrt(variance), 0d, 1d), meanOklabL);
+    }
+
+    internal static NormalizedCropRect ComputeFolderChromeCropRect(NormalizedCropRect bannerCrop)
+    {
+        if (bannerCrop.Y1 < 0.96)
+        {
+            double bandH = Math.Max(0.06, bannerCrop.Height * 0.25);
+            return new NormalizedCropRect(
+                bannerCrop.X0,
+                bannerCrop.Y1,
+                bannerCrop.X1,
+                Math.Clamp(bannerCrop.Y1 + bandH, bannerCrop.Y1, 1d));
+        }
+
+        return bannerCrop.SubRect(0.0, 0.72, 1.0, 1.0);
     }
 
     internal static ArtworkReadabilityStats AnalyzeReadability(
@@ -972,12 +993,14 @@ internal static class ThemeVisualAnalyzer
         var titleCrop = bannerCrop.SubRect(0.0, 0.12, 0.56, 0.88);
         var captionCrop = bannerCrop.SubRect(0.70, 0.0, 1.0, 0.42);
         var railCrop = ComputeRailCropRect(artworkAspect, railX, railY, railZoom);
+        var folderChromeCrop = ComputeFolderChromeCropRect(bannerCrop);
 
         return new ArtworkReadabilityStats(
             BannerTitle: ComputeRegionStats(bgra, width, height, titleCrop),
             BannerCaption: ComputeRegionStats(bgra, width, height, captionCrop),
             BannerOverall: ComputeRegionStats(bgra, width, height, bannerCrop, weightTextZones: true),
-            Rail: ComputeRegionStats(bgra, width, height, railCrop));
+            Rail: ComputeRegionStats(bgra, width, height, railCrop),
+            FolderChrome: ComputeRegionStats(bgra, width, height, folderChromeCrop, includeOklabL: true));
     }
 
     /// <summary>
@@ -1009,10 +1032,12 @@ internal static class ThemeVisualAnalyzer
 
         var titleCrop = bannerCrop.SubRect(0.0, 0.12, 0.56, 0.88);
         var captionCrop = bannerCrop.SubRect(0.70, 0.0, 1.0, 0.42);
+        var folderChromeCrop = bannerCrop.SubRect(0.0, 0.72, 1.0, 1.0);
         return new ArtworkReadabilityStats(
             BannerTitle: ComputeRegionStats(bgra, width, height, titleCrop),
             BannerCaption: ComputeRegionStats(bgra, width, height, captionCrop),
             BannerOverall: ComputeRegionStats(bgra, width, height, bannerCrop, weightTextZones: true),
-            Rail: RegionVisualStats.DarkCalm);
+            Rail: RegionVisualStats.DarkCalm,
+            FolderChrome: ComputeRegionStats(bgra, width, height, folderChromeCrop, includeOklabL: true));
     }
 }

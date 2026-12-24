@@ -57,6 +57,52 @@ public sealed partial class MainPage
         return cached;
     }
 
+    private static LinearGradientBrush UpdateFolderWashTail(ref LinearGradientBrush? cached, Color bg, double scrimAlpha)
+    {
+        if (scrimAlpha <= 0.001)
+            return UpdateGlaze(ref cached, bg, false, (0, 112), (.32, 50), (.74, 9), (1, 0));
+
+        var bgRgb = new RgbColor(bg.R, bg.G, bg.B);
+        var stops = FolderChromeReadabilityMath.ComputeScrimStops(scrimAlpha);
+        ReadOnlySpan<byte> bgAlphas = [112, 64, 8, 0];
+        if (cached is null || cached.GradientStops.Count != stops.Length)
+        {
+            cached = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1) };
+            for (int i = 0; i < stops.Length; i++)
+            {
+                var c = FolderChromeReadabilityMath.CompositeWashColor(bgRgb, bgAlphas[i], stops[i].Alpha);
+                cached.GradientStops.Add(new GradientStop { Offset = stops[i].Offset, Color = Color.FromArgb(c.A, c.R, c.G, c.B) });
+            }
+            return cached;
+        }
+
+        var end = new Windows.Foundation.Point(0, 1);
+        if (cached.EndPoint != end) cached.EndPoint = end;
+        for (int i = 0; i < stops.Length; i++)
+        {
+            var c = FolderChromeReadabilityMath.CompositeWashColor(bgRgb, bgAlphas[i], stops[i].Alpha);
+            var stop = cached.GradientStops[i];
+            stop.Offset = stops[i].Offset;
+            stop.Color = Color.FromArgb(c.A, c.R, c.G, c.B);
+        }
+        return cached;
+    }
+
+    private void RefreshFolderChromeWash(ThemeService theme)
+    {
+        if (WashTail is null) return;
+        if (!theme.Translucent)
+        {
+            WashTail.Background = null;
+            return;
+        }
+
+        double scrimAlpha = ClassificationPanel?.Visibility == Visibility.Visible
+            ? theme.FolderChromeReadability.ScrimAlpha
+            : 0.0;
+        WashTail.Background = UpdateFolderWashTail(ref _washTailBrush, theme.CanvasColor, scrimAlpha);
+    }
+
     internal void ReleaseBackdropComposition()
     {
         if (_bannerVisual is not null)
@@ -138,7 +184,7 @@ public sealed partial class MainPage
         bool sidebarDocked = WallpaperConfigSidebarHost?.Visibility == Visibility.Visible;
         CaptionShade.Visibility = extended && theme.ShowScene && !_headerCollapse.IsCollapsed && !sidebarDocked
             ? Visibility.Visible : Visibility.Collapsed;
-        WashTail.Background = theme.Translucent ? UpdateGlaze(ref _washTailBrush, bg, false, (0, 112), (.32, 50), (.74, 9), (1, 0)) : null;
+        RefreshFolderChromeWash(theme);
         if (theme.Translucent)
             Horizon.Background = UpdateGlaze(ref _horizonBrush, bg, false, (0, 0), (.42, 61), (.68, 96), (1, 112));
         LayoutBanner();

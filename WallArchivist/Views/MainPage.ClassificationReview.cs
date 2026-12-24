@@ -72,6 +72,7 @@ public sealed partial class MainPage
         bool classificationOpen = !visible && _classificationOpenBeforeReview;
         ClassificationToggle.IsChecked = classificationOpen;
         ClassificationPanel.Visibility = classificationOpen ? Visibility.Visible : Visibility.Collapsed;
+        RefreshFolderChromeWash(ThemeService.Active);
         UpdateToolbarLayout();
     }
 

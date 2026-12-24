@@ -123,6 +123,9 @@ public sealed partial class MainPage
     {
         ClassificationToggle.IsChecked = open;
         ClassificationPanel.Visibility = open && !ViewModel.GeneralSceneryOnly ? Visibility.Visible : Visibility.Collapsed;
+        var themes = ThemeService.Active;
+        RefreshFolderChromeWash(themes);
+        ApplyFolderChromeReadability(themes);
         GoToClassificationFolder(0);
     }
 

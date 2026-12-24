@@ -31,6 +31,9 @@
                     <SolidColorBrush x:Key="ToolTipBackground" Color="#B31B2333" />
                     <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#26FFFFFF" />
                     <SolidColorBrush x:Key="HoverHairlineBrush" Color="#60FFFFFF" />
+                    <SolidColorBrush x:Key="ButtonForegroundDisabled" Color="#8CFFFFFF" />
+                    <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="#0FFFFFFF" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="#14FFFFFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="ContentDialogBackground" Color="#F7F7F8FB" />
@@ -47,6 +50,9 @@
                     <SolidColorBrush x:Key="ToolTipBackground" Color="#CCF7F8FB" />
                     <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#1A000000" />
                     <SolidColorBrush x:Key="HoverHairlineBrush" Color="#40000000" />
+                    <SolidColorBrush x:Key="ButtonForegroundDisabled" Color="#73000000" />
+                    <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="#0A000000" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="#14000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="ContentDialogBackground" Color="{ThemeResource SystemColorWindowColor}" />

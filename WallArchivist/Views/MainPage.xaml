@@ -732,8 +732,8 @@
                                             <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
                                         <StackPanel x:Name="RootLocation" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                            <TextBlock Text="{StaticResource Text_Folders}" FontWeight="SemiBold" FontSize="16" Foreground="{StaticResource TextPrimaryBrush}" />
-                                            <TextBlock x:Name="FolderTotal" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" FontSize="13" />
+                                            <TextBlock Text="{StaticResource Text_Folders}" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Bottom" Foreground="{StaticResource TextPrimaryBrush}" />
+                                            <TextBlock x:Name="FolderTotal" VerticalAlignment="Bottom" Margin="0,0,0,1" Foreground="{StaticResource TextSecondaryBrush}" FontSize="13" Typography.NumeralAlignment="Tabular" />
                                         </StackPanel>
                                         <Grid x:Name="FolderLocation" ColumnSpacing="4">
                                             <Grid.ColumnDefinitions>
@@ -758,7 +758,9 @@
                                             <HyperlinkButton x:Name="ClassificationJumpToWallpapers" Visibility="Collapsed"
                                                              Foreground="{StaticResource PrimaryBrush}" Padding="4,0"
                                                              Click="ClassificationJumpToWallpapers_Click"
-                                                             ToolTipService.ToolTip="{StaticResource Text_JumpToWallpapersShownAtThisLevel}" />
+                                                             ToolTipService.ToolTip="{StaticResource Text_JumpToWallpapersShownAtThisLevel}">
+                                                <TextBlock x:Name="ClassificationJumpLabel" FontWeight="Medium" />
+                                            </HyperlinkButton>
                                         </StackPanel>
                                         <Grid x:Name="ClassificationControls" Grid.Column="2" ColumnSpacing="4">
                                             <Grid.ColumnDefinitions>
@@ -766,11 +768,14 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <ComboBox x:Name="ClassificationKind" MinWidth="84" Height="34" CornerRadius="8" PlaceholderText="{StaticResource Text_GroupBy}"
+                                            <ComboBox x:Name="ClassificationKind" MinWidth="84" Height="36" CornerRadius="9"
+                                                      Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}"
+                                                      VerticalContentAlignment="Center" PlaceholderText="{StaticResource Text_GroupBy}"
                                                       SelectionChanged="ClassificationKind_SelectionChanged"
                                                       AutomationProperties.Name="{StaticResource Text_GroupSubfoldersBy}"
                                                       ToolTipService.ToolTip="{StaticResource Text_ChooseHowToGroupSubfolders}" />
-                                            <TextBox x:Name="ClassificationFolderSearch" BorderBrush="{StaticResource BorderBrush}" Grid.Column="1" Width="216" MinWidth="0" Height="34" CornerRadius="8"
+                                            <TextBox x:Name="ClassificationFolderSearch" BorderBrush="{StaticResource BorderBrush}" Background="{StaticResource SurfaceBrush}"
+                                                     Grid.Column="1" Width="216" MinWidth="0" Height="36" CornerRadius="9" VerticalContentAlignment="Center"
                                                      PlaceholderText="{StaticResource Text_SearchCurrentFolder}" TextChanged="ClassificationFolderSearch_TextChanged"
                                                      AutomationProperties.Name="{StaticResource Text_SearchCurrentFolder}" />
                                             <Button x:Name="ClassificationShowWallpapers" Grid.Column="2" Content="{StaticResource Text_AllWallpapers}"
