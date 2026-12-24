@@ -477,9 +477,21 @@ public sealed partial class MainPage
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             UpdateUI();
             bool rotationActive = ThemeService.Active.Current.CanRotate && ThemeService.Active.Animations;
-            ShowToastNotification(
-                UiText.Get("已恢复自动封面"),
-                BatchSelectionSummary.FormatResetCoverToast(reset, rotationActive));
+            string message = BatchSelectionSummary.FormatResetCoverToast(reset, rotationActive);
+            long? undoToken = ViewModel.UndoManager.PeekToken;
+            ShowClassificationNotice(message, undoToken: undoToken, showToast: false);
+            if (undoToken is { } token)
+            {
+                ShowToastNotification(UiText.Get("已恢复自动封面"), message, UiText.Get("撤销"), () =>
+                {
+                    if (ViewModel.UndoManager.MatchesTop(token))
+                        PerformUndo();
+                });
+            }
+            else
+            {
+                ShowToastNotification(UiText.Get("已恢复自动封面"), message);
+            }
         }
         catch (Exception ex) when (IsClassificationError(ex) || IsBatchError(ex))
         {

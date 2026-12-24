@@ -184,7 +184,9 @@
     "Text_CustomizeCardRatioLayoutAndBadges": "自定义封面画幅、信息排布、卡片尺寸与角标。",
     "Text_CopyAsManualSet": "复制为手动集",
     "Text_MoveTo": "移到…",
-    "Text_RemoveFromThisSet": "移出此集"
+    "Text_RemoveFromThisSet": "移出此集",
+    "Text_Undo": "撤销",
+    "Text_UndoCtrlZ": "撤销 (Ctrl+Z)"
   },
   "English": {
     "\n\n将跳过 {0:N0} 张本地壁纸。": "\n\nLocal wallpapers to skip: {0:N0}.",
@@ -4174,6 +4176,12 @@
     "移出此集": "Remove from set",
     "移到…": "Move to…",
     "选择本地分组，整理所选壁纸及文件夹内壁纸。": "Choose a local group for the selected wallpapers and folder contents.",
-    "选择要整理或加入播放列表的项目": "Select items to organize or add to a playlist"
+    "选择要整理或加入播放列表的项目": "Select items to organize or add to a playlist",
+    "恢复「{0}」的自动封面": "Restore auto cover for “{0}”",
+    "设为「{0}」的封面": "Set cover for “{0}”",
+    "恢复 {0:N0} 个文件夹的自动封面": "Restore auto covers for {0:N0} folders",
+    "恢复 {0:N0} 个隐藏分类": "Restore {0:N0} hidden categories",
+    "已撤销：{0}": "Undone: {0}",
+    "撤销 (Ctrl+Z)": "Undo (Ctrl+Z)"
   }
 }

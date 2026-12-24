@@ -770,8 +770,24 @@
                                                     ToolTipService.ToolTip="{StaticResource Text_BrowseAllWallpapersInThisCategoryAnd}" />
                                         </Grid>
                                     </Grid>
-                                    <TextBlock x:Name="ClassificationNoticeText" TextWrapping="Wrap" Visibility="Collapsed"
-                                               Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
+                                    <Grid x:Name="ClassificationNoticeRow" Visibility="Collapsed"
+                                          HorizontalAlignment="Left" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="ClassificationNoticeText" TextWrapping="Wrap" VerticalAlignment="Center"
+                                                   Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
+                                        <HyperlinkButton x:Name="ClassificationNoticeUndoButton" Grid.Column="1"
+                                                         Visibility="Collapsed" Padding="4,0" MinHeight="0" MinWidth="0"
+                                                         VerticalAlignment="Center" Click="ClassificationNoticeUndo_Click"
+                                                         Foreground="{StaticResource PrimaryBrush}"
+                                                         ToolTipService.ToolTip="{StaticResource Text_UndoCtrlZ}"
+                                                         AutomationProperties.Name="{StaticResource Text_UndoCtrlZ}">
+                                            <TextBlock x:Name="ClassificationNoticeUndoLabel" Text="{StaticResource Text_Undo}"
+                                                       FontWeight="Medium" />
+                                        </HyperlinkButton>
+                                    </Grid>
                                 </StackPanel>
                             </Border>
                             <Border x:Name="PendingReviewPanel" Visibility="Collapsed" Margin="16,0,16,8"

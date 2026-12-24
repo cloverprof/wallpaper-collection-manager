@@ -372,13 +372,20 @@ public sealed partial class MainPage
         if (ViewModel.IsLoading || _batchOperationRunning || _editingClassification) return;
         try
         {
-            if (!ViewModel.UndoManager.TryUndo(out string description)) return;
+            if (!ViewModel.UndoManager.TryUndo(out string description))
+            {
+                SyncClassificationNoticeUndoButton();
+                return;
+            }
             UiSoundService.Shared.Play(UiSoundCue.SoftBack);
             UpdateUI();
+            if (ClassificationPanel.Visibility == Visibility.Visible && WallpaperSetsHost.Visibility != Visibility.Visible)
+                ShowClassificationNotice(UiText.Format($"已撤销：{description}"), undoToken: null, showToast: false);
             ShowToastNotification(UiText.Get("已撤销"), description);
         }
         catch (Exception error) when (IsBatchError(error))
         {
+            SyncClassificationNoticeUndoButton();
             UiSoundService.Shared.Play(UiSoundCue.SoftBack);
             ShowToastNotification(UiText.Get("撤销失败"), error.Message);
         }
@@ -685,6 +692,7 @@ public sealed partial class MainPage
                 ? UiText.Format($"撤销：{desc}")
                 : UiText.Get("撤销上次修改");
         }
+        SyncClassificationNoticeUndoButton();
         ToolTipService.SetToolTip(LibraryHeading, LibraryHeading.Text);
         ToolTipService.SetToolTip(LibraryCaption, browsing && folders ? _folderSummary : LibraryCaption.Text);
         UpdateCompactHeaderContext();
@@ -1127,10 +1135,20 @@ public sealed partial class MainPage
                 ClassificationJumpToWallpapers.Resources.Remove("HyperlinkButtonForeground");
                 ClassificationJumpToWallpapers.Resources.Remove("HyperlinkButtonForegroundPointerOver");
                 ClassificationJumpToWallpapers.Resources.Remove("HyperlinkButtonForegroundPressed");
+                if (ClassificationNoticeUndoButton is not null)
+                {
+                    ClassificationNoticeUndoButton.Resources.Remove("HyperlinkButtonForeground");
+                    ClassificationNoticeUndoButton.Resources.Remove("HyperlinkButtonForegroundPointerOver");
+                    ClassificationNoticeUndoButton.Resources.Remove("HyperlinkButtonForegroundPressed");
+                }
                 _folderJumpResourcesInstalled = false;
             }
             FolderTotal.Foreground = ThemeService.Brush("TextSecondaryBrush");
             ClassificationJumpToWallpapers.Foreground = ThemeService.Brush("PrimaryBrush");
+            if (ClassificationNoticeText is not null)
+                ClassificationNoticeText.Foreground = ThemeService.Brush("TextSecondaryBrush");
+            if (ClassificationNoticeUndoButton is not null)
+                ClassificationNoticeUndoButton.Foreground = ThemeService.Brush("PrimaryBrush");
             _folderChromeShadow?.Clear();
             return;
         }
@@ -1150,11 +1168,21 @@ public sealed partial class MainPage
             ClassificationJumpToWallpapers.Resources["HyperlinkButtonForeground"] = _folderJumpBrush;
             ClassificationJumpToWallpapers.Resources["HyperlinkButtonForegroundPointerOver"] = _folderJumpHoverBrush;
             ClassificationJumpToWallpapers.Resources["HyperlinkButtonForegroundPressed"] = _folderJumpPressedBrush;
+            if (ClassificationNoticeUndoButton is not null)
+            {
+                ClassificationNoticeUndoButton.Resources["HyperlinkButtonForeground"] = _folderJumpBrush;
+                ClassificationNoticeUndoButton.Resources["HyperlinkButtonForegroundPointerOver"] = _folderJumpHoverBrush;
+                ClassificationNoticeUndoButton.Resources["HyperlinkButtonForegroundPressed"] = _folderJumpPressedBrush;
+            }
             _folderJumpResourcesInstalled = true;
         }
 
         FolderTotal.Foreground = _folderTotalBrush;
         ClassificationJumpToWallpapers.Foreground = _folderJumpBrush;
+        if (ClassificationNoticeText is not null)
+            ClassificationNoticeText.Foreground = _folderTotalBrush;
+        if (ClassificationNoticeUndoButton is not null)
+            ClassificationNoticeUndoButton.Foreground = _folderJumpBrush;
 
         if (!decision.ShadowDecision.UseShadow || ClassificationToolbar.XamlRoot is null)
         {
