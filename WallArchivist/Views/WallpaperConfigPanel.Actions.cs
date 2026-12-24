@@ -53,6 +53,20 @@ internal sealed partial class WallpaperConfigPanel
         if (localPresets.Count > 0)
         {
             _presetsMenu.Items.Add(new MenuFlyoutSeparator());
+            var renameSub = new MenuFlyoutSubItem
+            {
+                Text = UiText.Get("重命名本地预设"),
+                Icon = new FontIcon { Glyph = "\uE8AC" }
+            };
+            foreach (var local in localPresets)
+            {
+                var renameItem = new MenuFlyoutItem { Text = local.Name };
+                string oldName = local.Name;
+                renameItem.Click += async (_, _) => await SafeRunAsync(() => RenamePresetDialogAsync(oldName));
+                renameSub.Items.Add(renameItem);
+            }
+            _presetsMenu.Items.Add(renameSub);
+
             var deleteSub = new MenuFlyoutSubItem
             {
                 Text = UiText.Get("删除本地预设"),
@@ -97,6 +111,75 @@ internal sealed partial class WallpaperConfigPanel
             _store.SaveLocalPreset(capturedDoc.WallpaperFileKey, name, valuesSnapshot);
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             SetStatus(UiText.Format($"已保存预设“{name}”（免重启 WE）"));
+        }
+        catch (InvalidOperationException ex)
+        {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            SetStatus(ex.Message);
+        }
+    }
+
+    private async Task RenamePresetDialogAsync(string oldName)
+    {
+        var capturedDoc = _document;
+        if (capturedDoc is null || XamlRoot is null) return;
+
+        var nameBox = new TextBox
+        {
+            Text = oldName,
+            PlaceholderText = UiText.Get("预设名称…"),
+            MaxLength = PresetBarState.MaxNameLength,
+            MinWidth = 280
+        };
+        var errorText = new TextBlock
+        {
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 248, 113, 113)),
+            Visibility = Visibility.Collapsed
+        };
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(nameBox);
+        body.Children.Add(errorText);
+
+        var dialog = new ContentDialog
+        {
+            Title = UiText.Get("重命名壁纸预设"),
+            Content = body,
+            PrimaryButtonText = UiText.Get("重命名"),
+            CloseButtonText = UiText.Get("取消"),
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot
+        };
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            string trimmed = PresetBarState.NormalizeName(nameBox.Text);
+            if (trimmed.Length == 0)
+            {
+                args.Cancel = true;
+                errorText.Text = UiText.Get("请输入预设名称。");
+                errorText.Visibility = Visibility.Visible;
+            }
+        };
+        dialog.Opened += (_, _) =>
+        {
+            nameBox.Focus(FocusState.Programmatic);
+            nameBox.SelectAll();
+        };
+
+        if (await TryShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
+        if (_disposed || !ReferenceEquals(_document, capturedDoc)) return;
+
+        string newName = PresetBarState.NormalizeName(nameBox.Text);
+        if (string.Equals(newName, oldName, StringComparison.Ordinal)) return;
+
+        try
+        {
+            if (_store.RenameLocalPreset(capturedDoc.WallpaperFileKey, oldName, newName))
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Confirm);
+                SetStatus(UiText.Format($"已将预设“{oldName}”重命名为“{newName}”"));
+            }
         }
         catch (InvalidOperationException ex)
         {

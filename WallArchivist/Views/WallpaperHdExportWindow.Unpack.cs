@@ -282,7 +282,8 @@ internal sealed partial class WallpaperHdExportWindow
         {
             var picker = new FolderPicker
             {
-                SuggestedStartLocation = PickerLocationId.PicturesLibrary
+                SuggestedStartLocation = PickerLocationId.PicturesLibrary,
+                SettingsIdentifier = "WallArchivist.HdExport.Unpack"
             };
             picker.FileTypeFilter.Add("*");
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
@@ -327,6 +328,8 @@ internal sealed partial class WallpaperHdExportWindow
             if (_isClosed) return;
 
             _lastOutputFolder = folder.Path;
+            _exportPrefs = _exportPrefs with { LastUnpackDirectory = folder.Path };
+            PersistExportPreferences();
             UnpackProgressBar.Value = 100;
             OpenOutputFolderButton.Visibility = Visibility.Visible;
             UiSoundService.Shared.Play(UiSoundCue.Confirm);

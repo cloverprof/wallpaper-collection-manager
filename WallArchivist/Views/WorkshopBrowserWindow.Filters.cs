@@ -44,8 +44,6 @@ public sealed partial class WorkshopBrowserWindow
     private ComboBox? _dateWindowCombo;
     private DatePicker? _createdAfterPicker;
     private DatePicker? _createdBeforePicker;
-    private StackPanel? _presetsListHost;
-    private TextBox? _presetNameBox;
     private string? _primaryMonitorTag;
 
     private static readonly string[] QuickResolutionFacetTags =
@@ -80,6 +78,7 @@ public sealed partial class WorkshopBrowserWindow
         var host = FilterSectionsHost;
         host.Children.Clear();
 
+        host.Children.Add(BuildPresetBarSection());
         host.Children.Add(BuildRatingSection());
         host.Children.Add(BuildTypeSection());
         host.Children.Add(BuildResolutionSection());
@@ -87,8 +86,9 @@ public sealed partial class WorkshopBrowserWindow
         host.Children.Add(BuildTimeWindowSection());
         host.Children.Add(BuildTriStateTagsSection(UiText.Get("题材标签"), WorkshopFacetCatalog.Genres));
         host.Children.Add(BuildTriStateTagsSection(UiText.Get("特性标签"), WorkshopFacetCatalog.Traits));
-        host.Children.Add(BuildPresetsSection());
-        RefreshSavedPresetsList();
+        RestoreLastBrowseStateIfAny();
+        foreach (string tag in _tagButtons.Keys) UpdateTagButtonVisual(tag);
+        RefreshWorkshopPresetBar();
     }
 
     private void DetectPrimaryMonitorTag()
@@ -565,58 +565,6 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
-    private Border BuildPresetsSection()
-    {
-        var stack = new StackPanel { Spacing = 6 };
-        var row = new Grid { ColumnSpacing = 4 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        _presetNameBox = new TextBox { PlaceholderText = UiText.Get("预设名称…"), FontSize = 11.5, Height = 28 };
-        var saveBtn = new Button
-        {
-            Content = UiText.Get("保存"),
-            Height = 28,
-            Padding = new Thickness(9, 0, 9, 0),
-            CornerRadius = new CornerRadius(6),
-            FontSize = 11.5
-        };
-        saveBtn.Click += (_, _) => SaveCurrentPreset();
-        row.Children.Add(_presetNameBox);
-        Grid.SetColumn(saveBtn, 1);
-        row.Children.Add(saveBtn);
-        stack.Children.Add(row);
-
-        _presetsListHost = new StackPanel { Spacing = 4 };
-        stack.Children.Add(_presetsListHost);
-
-        return BuildFilterSection(UiText.Get("已保存预设"), stack);
-    }
-
-    private void SaveCurrentPreset()
-    {
-        string name = _presetNameBox?.Text?.Trim() ?? "";
-        if (name.Length == 0) return;
-
-        // Hard safety invariant: never persist R-18 (Mature) or any UserApiKey into saved presets.
-        var safeQuery = WorkshopFilterPresetsStore.SanitizeQueryForPersistence(BuildCurrentQuery(page: 1), allowRememberQuestionable: false);
-        if (_presetsStore is not null)
-        {
-            var created = _presetsStore.UpsertPreset(name, safeQuery);
-            SyncPresetsFromStore();
-            if (_presetNameBox is not null) _presetNameBox.Text = "";
-            RefreshSavedPresetsList();
-            _options.ShowToast?.Invoke(UiText.Get("已保存筛选预设"), created.Name);
-            return;
-        }
-
-        _savedPresets.Insert(0, new WorkshopBrowserPresetEntry(Guid.NewGuid().ToString("N")[..8], name, safeQuery));
-        if (_savedPresets.Count > 12) _savedPresets.RemoveRange(12, _savedPresets.Count - 12);
-        _options.SavePresets?.Invoke(_savedPresets);
-        if (_presetNameBox is not null) _presetNameBox.Text = "";
-        RefreshSavedPresetsList();
-    }
-
     private void SyncPresetsFromStore()
     {
         if (_presetsStore is null) return;
@@ -624,70 +572,6 @@ public sealed partial class WorkshopBrowserWindow
         _savedPresets = doc.Presets
             .Select(p => new WorkshopBrowserPresetEntry(p.Id, p.Name, p.Query.ToSearchQuery(doc.RememberQuestionable)))
             .ToList();
-    }
-
-    private void RefreshSavedPresetsList()
-    {
-        if (_presetsListHost is null) return;
-        _presetsListHost.Children.Clear();
-        if (_savedPresets.Count == 0)
-        {
-            _presetsListHost.Children.Add(new TextBlock
-            {
-                Text = UiText.Get("暂无已保存预设"),
-                FontSize = 11,
-                Foreground = _textSecondaryBrush
-            });
-            return;
-        }
-        foreach (var preset in _savedPresets)
-        {
-            var grid = new Grid { ColumnSpacing = 4 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var applyBtn = new Button
-            {
-                Content = preset.Name,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Height = 25,
-                Padding = new Thickness(7, 0, 7, 0),
-                CornerRadius = new CornerRadius(5),
-                FontSize = 11.5,
-                Background = _panelSubtleBrush,
-                BorderThickness = new Thickness(0)
-            };
-            applyBtn.Click += (_, _) =>
-            {
-                ApplyQueryStateToUi(preset.Query with { RatingFilter = preset.Query.RatingFilter & ~WallpaperRatingFilter.Mature }, preserveStricterRating: false);
-                _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
-            };
-            var delBtn = new Button
-            {
-                Content = "×",
-                Width = 24,
-                Height = 25,
-                Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(5),
-                FontSize = 12,
-                Background = _transparentBrush,
-                BorderThickness = new Thickness(0)
-            };
-            delBtn.Click += (_, _) =>
-            {
-                if (_presetsStore is not null)
-                    _presetsStore.DeletePreset(preset.Id);
-                _savedPresets.Remove(preset);
-                if (_presetsStore is null)
-                    _options.SavePresets?.Invoke(_savedPresets);
-                RefreshSavedPresetsList();
-            };
-            grid.Children.Add(applyBtn);
-            Grid.SetColumn(delBtn, 1);
-            grid.Children.Add(delBtn);
-            _presetsListHost.Children.Add(grid);
-        }
     }
 
     private WorkshopResolutionFilter? BuildResolutionFilter()

@@ -365,12 +365,14 @@ public sealed partial class BilibiliHarvestWindow : Window
                     _suppressFilterEvents = false;
                 }
                 CaptureCurrentFilterState();
+                PersistRememberedScanOptions();
                 PersistCheckpointNowIfIdle();
             };
             CoverOcrCheck.Click += (_, _) =>
             {
                 if (_suppressFilterEvents || _isClosed) return;
                 CaptureCurrentFilterState();
+                PersistRememberedScanOptions();
                 PersistCheckpointNowIfIdle();
             };
         }
@@ -378,6 +380,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         {
             _suppressFilterEvents = false;
         }
+        ApplyRememberedScanOptionsToUi();
         CaptureCurrentFilterState();
     }
 
@@ -554,6 +557,7 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         UpdateTitleBarCaptionColors();
         _tourChrome?.UpdateTheme(_textPrimaryBrush.Color, _tabAccentLineBrush);
+        ApplyBilibiliPresetBarTheme();
         UpdateModeVisuals();
         UpdateTabVisuals();
         if (_activeRestoredCheckpoint is not null)
@@ -745,6 +749,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         _suppressFilterEvents = false;
         args.Handled = true;
         CaptureCurrentFilterState();
+        PersistRememberedScanOptions();
         PersistCheckpointNowIfIdle();
     }
 
@@ -1056,15 +1061,20 @@ public sealed partial class BilibiliHarvestWindow : Window
         SourceChecklistHost.Children.Clear();
         _folderCheckBoxes.Clear();
 
+        bool hasRememberedSources = TryApplyRememberedSourcesToChecklist(out bool rememberedWatchLater, out var rememberedFolderIds);
         var wrap = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
         _watchLaterCheck = new CheckBox
         {
             Content = UiText.Get("稍后再看"),
-            IsChecked = true,
+            IsChecked = hasRememberedSources ? rememberedWatchLater : true,
             MinWidth = 0,
             FontSize = 12.5
         };
-        _watchLaterCheck.Click += (_, _) => UpdateSourceSummaryHeader();
+        _watchLaterCheck.Click += (_, _) =>
+        {
+            UpdateSourceSummaryHeader();
+            PersistRememberedScanOptions();
+        };
         wrap.Children.Add(_watchLaterCheck);
         SourceChecklistHost.Children.Add(wrap);
 
@@ -1086,12 +1096,16 @@ public sealed partial class BilibiliHarvestWindow : Window
             var cb = new CheckBox
             {
                 Content = $"{folder.Title} ({folder.MediaCount})",
-                IsChecked = looksWallpaper,
+                IsChecked = hasRememberedSources ? rememberedFolderIds.Contains(folder.MediaId) : looksWallpaper,
                 MinWidth = 0,
                 FontSize = 12,
                 Tag = folder
             };
-            cb.Click += (_, _) => UpdateSourceSummaryHeader();
+            cb.Click += (_, _) =>
+            {
+                UpdateSourceSummaryHeader();
+                PersistRememberedScanOptions();
+            };
             _folderCheckBoxes.Add(cb);
             currentRow.Children.Add(cb);
             col++;
@@ -1971,9 +1985,10 @@ public sealed partial class BilibiliHarvestWindow : Window
         CancelBackgroundCompilationQueue();
         CancelScan();
 
-        // Synchronously save checkpoint BEFORE _coordinator.Clear() so zero progress or edits are ever lost on close!
+        // Persist remembered scan sources/limit and checkpoint BEFORE _coordinator.Clear() so zero progress or edits are ever lost on close!
         try
         {
+            PersistRememberedScanOptions();
             if (_coordinator.Items.Count > 0 || _coordinator.PendingVideoQueue.Count > 0)
                 PersistCheckpointSync(isComplete: !wasScanning && _scanCompletedCleanly);
         }

@@ -60,6 +60,9 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private bool _isClosed;
     private bool _isBusy;
 
+    private readonly WallpaperHdExportPreferencesStore _exportPrefsStore = new();
+    private WallpaperHdExportPreferences _exportPrefs = new();
+    private bool _hasSavedExportPrefs;
     private BgraFrame? _previewBgra;
     private byte[]? _previewPngBytes;
     private string? _lastOutputFolder;
@@ -371,7 +374,19 @@ internal sealed partial class WallpaperHdExportWindow : Window
             _ => string.Empty
         };
 
-        if (kind is ExportWallpaperKind.Scene or ExportWallpaperKind.Web)
+        _exportPrefs = _exportPrefsStore.Load();
+        _hasSavedExportPrefs = File.Exists(_exportPrefsStore.FilePath);
+        _format = _exportPrefs.ImageFormat;
+        _unpackFilter = _exportPrefs.UnpackFilter;
+        ConvertTexCheckBox.IsChecked = _exportPrefs.ConvertTexToPng;
+        _lastOutputFolder = _exportPrefs.LastUnpackDirectory;
+
+        if (_hasSavedExportPrefs)
+        {
+            _preset = _exportPrefs.ResolutionPreset;
+            _introDelaySeconds = 3.0;
+        }
+        else if (kind is ExportWallpaperKind.Scene or ExportWallpaperKind.Web)
         {
             _preset = ExportResolutionPreset.Qhd1440p;
             _introDelaySeconds = 3.0;
@@ -384,8 +399,12 @@ internal sealed partial class WallpaperHdExportWindow : Window
         _suppressInputEvents = true;
         DelaySecondsBox.Text = _introDelaySeconds.ToString("0.#", CultureInfo.InvariantCulture);
         VideoTimestampBox.Text = "0";
-        CustomWidthBox.Text = _nativeWidth > 0 ? _nativeWidth.ToString(CultureInfo.InvariantCulture) : "2560";
-        CustomHeightBox.Text = _nativeHeight > 0 ? _nativeHeight.ToString(CultureInfo.InvariantCulture) : "1440";
+        CustomWidthBox.Text = _hasSavedExportPrefs
+            ? _exportPrefs.CustomWidth.ToString(CultureInfo.InvariantCulture)
+            : (_nativeWidth > 0 ? _nativeWidth.ToString(CultureInfo.InvariantCulture) : "2560");
+        CustomHeightBox.Text = _hasSavedExportPrefs
+            ? _exportPrefs.CustomHeight.ToString(CultureInfo.InvariantCulture)
+            : (_nativeHeight > 0 ? _nativeHeight.ToString(CultureInfo.InvariantCulture) : "1440");
         _suppressInputEvents = false;
 
         UpdateSourceResolutionBadge();
@@ -1081,7 +1100,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
             var picker = new FileSavePicker
             {
                 SuggestedStartLocation = PickerLocationId.PicturesLibrary,
-                SuggestedFileName = suggested
+                SuggestedFileName = suggested,
+                SettingsIdentifier = "WallArchivist.HdExport.Image"
             };
             if (_format == ExportImageFormat.Png)
                 picker.FileTypeChoices.Add("PNG", [".png"]);
@@ -1153,6 +1173,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
                     return;
             }
 
+            _exportPrefs = _exportPrefs with { LastExportDirectory = Path.GetDirectoryName(result.OutputPath) };
+            PersistExportPreferences();
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             string sizeStr = FormatFileSize(result.FileSizeBytes);
             ExportStatusText.Text = result.UsedWebpFallback
@@ -1363,9 +1385,27 @@ internal sealed partial class WallpaperHdExportWindow : Window
         _filmstripCts = null;
     }
 
+    private void PersistExportPreferences()
+    {
+        var (cw, ch) = ParseCustomDimensions();
+        var next = (_exportPrefs with
+        {
+            ImageFormat = _format,
+            ResolutionPreset = _preset,
+            CustomWidth = cw > 0 ? cw : _exportPrefs.CustomWidth,
+            CustomHeight = ch > 0 ? ch : _exportPrefs.CustomHeight,
+            ConvertTexToPng = ConvertTexCheckBox.IsChecked == true,
+            UnpackFilter = _unpackFilter,
+            LastUnpackDirectory = string.IsNullOrWhiteSpace(_lastOutputFolder) ? _exportPrefs.LastUnpackDirectory : _lastOutputFolder
+        }).Normalize();
+        _exportPrefs = next;
+        _exportPrefsStore.Save(next);
+    }
+
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        PersistExportPreferences();
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         Root.Loaded -= Root_Loaded;
         Root.SizeChanged -= Root_SizeChanged;

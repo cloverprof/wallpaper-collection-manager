@@ -101,6 +101,10 @@
     <Compile Include="..\..\WallArchivist\Services\NativeImageStreamGuard.cs" Link="NativeImageStreamGuard.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopDownloadQueue.cs" Link="WorkshopDownloadQueue.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopFilterPresets.cs" Link="WorkshopFilterPresets.cs" />
+    <Compile Include="..\..\WallArchivist\Services\PresetBarModel.cs" Link="PresetBarModel.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BilibiliCandidatePresets.cs" Link="BilibiliCandidatePresets.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperNamingPresets.cs" Link="WallpaperNamingPresets.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WallpaperHdExportPreferences.cs" Link="WallpaperHdExportPreferences.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopSubscriptions*.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

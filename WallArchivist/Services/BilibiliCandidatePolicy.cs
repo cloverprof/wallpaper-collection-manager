@@ -348,11 +348,18 @@ internal sealed record BilibiliCandidatePreferences(
     int DisplayLimit,
     bool AutoCleanupOnSelect = true,
     BilibiliCandidatePolicy? HighConfidence = null,
-    BilibiliCandidatePolicy? NeedsReview = null)
+    BilibiliCandidatePolicy? NeedsReview = null,
+    BilibiliCandidateUserPreset[]? CustomPresets = null,
+    string? ActivePresetId = null,
+    BilibiliRememberedScanOptions? LastScanOptions = null)
 {
     public const int CurrentVersion = 1;
     public const int DefaultDisplayLimit = 5;
     public static readonly int[] AllowedDisplayLimits = [3, 5, 8, 10];
+
+    [JsonIgnore]
+    public BilibiliCandidateUserPreset[] EffectiveCustomPresets =>
+        BilibiliCandidatePresetCatalog.NormalizeCustomPresets(CustomPresets);
 
     public static BilibiliCandidatePreferences Default => new(
         Version: CurrentVersion,
@@ -417,14 +424,28 @@ internal sealed record BilibiliCandidatePreferences(
         return best;
     }
 
-    public BilibiliCandidatePreferences Normalize() =>
-        new(
+    public BilibiliCandidatePreferences Normalize()
+    {
+        var custom = BilibiliCandidatePresetCatalog.NormalizeCustomPresets(CustomPresets);
+        string? activeId = string.IsNullOrWhiteSpace(ActivePresetId) ? null : ActivePresetId.Trim();
+        if (activeId is not null
+            && !BilibiliCandidatePresetCatalog.IsBuiltInId(activeId)
+            && !custom.Any(p => string.Equals(p.Id, activeId, StringComparison.OrdinalIgnoreCase)))
+        {
+            activeId = null;
+        }
+
+        return new(
             Version: CurrentVersion,
             LinkTabs: LinkTabs,
             DisplayLimit: NormalizeDisplayLimit(DisplayLimit),
             AutoCleanupOnSelect: AutoCleanupOnSelect,
             HighConfidence: EffectiveHighConfidence,
-            NeedsReview: EffectiveNeedsReview);
+            NeedsReview: EffectiveNeedsReview,
+            CustomPresets: custom.Length > 0 ? custom : null,
+            ActivePresetId: activeId,
+            LastScanOptions: LastScanOptions?.Normalize());
+    }
 }
 
 internal sealed class BilibiliCandidatePreferencesStore

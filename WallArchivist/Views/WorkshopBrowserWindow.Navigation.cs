@@ -130,6 +130,7 @@ public sealed partial class WorkshopBrowserWindow
     private void HideInstalledToggle_Click(object sender, RoutedEventArgs e)
     {
         _hideLocallyInstalled = HideInstalledToggle.IsChecked == true;
+        RefreshWorkshopPresetBar();
         RebuildVisibleItems();
     }
 
@@ -239,6 +240,7 @@ public sealed partial class WorkshopBrowserWindow
         RenderBreadcrumbTrail();
         RenderContextHeader(null);
         RenderActiveFilterChips();
+        RefreshWorkshopPresetBar();
         foreach (var (tag, chip) in _detailTagButtons) PaintTag(chip, tag);
         ResetCoverFailureTracking();
         ClearErrorEmptyState();

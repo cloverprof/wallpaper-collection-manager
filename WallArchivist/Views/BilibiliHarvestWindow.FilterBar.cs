@@ -16,6 +16,7 @@ public sealed partial class BilibiliHarvestWindow
     private readonly BilibiliCandidatePreferencesStore _preferenceStore = new();
     private readonly ConcurrentDictionary<string, bool> _qualifying = new(StringComparer.Ordinal);
     private readonly HashSet<string> _showExcluded = new(StringComparer.Ordinal);
+    private StackPanel _candidateBarHost = null!;
     private Grid _candidateBar = null!;
     private Button _sort = null!, _preference = null!, _filter = null!, _undo = null!;
     private TextBlock _qualifyingCount = null!;
@@ -48,11 +49,20 @@ public sealed partial class BilibiliHarvestWindow
 
     private void InitializeCandidateBar(Grid host)
     {
-        _coordinator.SetCandidatePreferences(_preferenceStore.Load());
+        EnsureCandidatePreferencesLoaded();
+        _candidateBarHost = new StackPanel
+        {
+            Spacing = 4,
+            Margin = new Thickness(0, 2, 0, 2),
+            Visibility = Visibility.Collapsed
+        };
+        var presetRow = CreateCandidatePresetBar();
+        _candidateBarHost.Children.Add(presetRow);
+
         _candidateBar = Columns(6, -1, -1, -1, 0, -1, -1, -1, -1);
         _candidateBar.Height = 36;
-        _candidateBar.Visibility = Visibility.Collapsed;
-        host.Children.Add(_candidateBar);
+        _candidateBarHost.Children.Add(_candidateBar);
+        host.Children.Add(_candidateBarHost);
 
         Button Add(int column, string label)
         {
@@ -119,8 +129,9 @@ public sealed partial class BilibiliHarvestWindow
         if (_candidateBar is null || _isClosed) return;
         bool visible = TabBarBorder.Visibility == Visibility.Visible &&
             _activeTab is BilibiliTabKey.HighConfidence or BilibiliTabKey.NeedsReview;
-        _candidateBar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        _candidateBarHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (!visible) return;
+        RefreshBilibiliPresetBar();
         var policy = CurrentPolicy;
         _sort.Content = SortLabels()[(int)policy.Sort] + "  ▾";
         _preference.Content = PreferenceLabels()[(int)policy.TypePreference] + "  ▾";
