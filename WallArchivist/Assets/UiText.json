@@ -4057,6 +4057,27 @@
     "用当前设置覆盖": "Overwrite with current",
     "预设名称": "Preset name",
     "确认删除预设「{0}」？": "Delete preset “{0}”?",
-    "保存预设失败：{0}": "Failed to save preset: {0}"
+    "保存预设失败：{0}": "Failed to save preset: {0}",
+    "已存在同名预设。": "A preset with this name already exists.",
+    "切换预设": "Switch preset",
+    "预设操作": "Preset actions",
+    "未保存": "Unsaved",
+    "保存为预设": "Save as preset",
+    "另存为新预设": "Save as new preset",
+    "重命名预设": "Rename preset",
+    "用当前覆盖": "Overwrite with current",
+    "删除预设“{0}”？": "Delete preset \"{0}\"?",
+    "内置预设无法修改，请使用另存为。": "Built-in presets are locked. Use Save As instead.",
+    "内置预设无法重命名。": "Built-in presets cannot be renamed.",
+    "已切换预设": "Switched preset",
+    "预设已保存": "Preset saved",
+    "保存预设失败": "Failed to save preset",
+    "已重命名预设": "Preset renamed",
+    "重命名预设失败": "Failed to rename preset",
+    "已删除预设": "Preset deleted",
+    "已更新预设": "Preset updated",
+    "重命名本地预设": "Rename local preset",
+    "重命名壁纸预设": "Rename wallpaper preset",
+    "已将预设“{0}”重命名为“{1}”": "Renamed preset \"{0}\" to \"{1}\""
   }
 }

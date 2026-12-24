@@ -395,6 +395,28 @@ internal sealed class WallpaperConfigStore
         }
     }
 
+    public bool RenameLocalPreset(string wallpaperFileKey, string oldName, string newName)
+    {
+        string trimmedNew = PresetBarState.NormalizeName(newName);
+        if (trimmedNew.Length == 0)
+            throw new InvalidOperationException(UiText.Get("请输入预设名称。"));
+
+        string key = WallpaperConfigSchema.NormalizeFileKey(wallpaperFileKey);
+        lock (_gate)
+        {
+            if (!_state.PresetsByWallpaper.TryGetValue(key, out var presets)) return false;
+            var existing = presets.FirstOrDefault(p => string.Equals(p.Name, oldName, StringComparison.OrdinalIgnoreCase));
+            if (existing is null) return false;
+            if (presets.Any(p => !ReferenceEquals(p, existing) && string.Equals(p.Name, trimmedNew, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException(UiText.Get("已存在同名预设。"));
+
+            existing.Name = trimmedNew;
+            existing.UpdatedAt = DateTimeOffset.UtcNow;
+            SaveStateLocked();
+            return true;
+        }
+    }
+
     public bool DeleteLocalPreset(string wallpaperFileKey, string presetName)
     {
         string key = WallpaperConfigSchema.NormalizeFileKey(wallpaperFileKey);

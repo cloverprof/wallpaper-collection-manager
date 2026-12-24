@@ -214,6 +214,7 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
                 }
                 else
                 {
+                    SaveLastBatchRule();
                     _viewModel.SaveWallpaperNames(_preview.Changes);
                     SavedCount = _preview.Changes.Count;
                 }
@@ -610,8 +611,9 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
         moreContent.Children.Add(_overwrite);
         _batchMoreExpander.Content = moreContent;
 
-        // Exactly 5 persistent controls in the left column.
+        // Compact PresetBar above the 5 persistent controls in the left column.
         var left = new StackPanel { Spacing = 12 };
+        left.Children.Add(InitializeNamingPresetBar());
         if (scopes.Count > 1) left.Children.Add(_scope);
         else left.Children.Add(Label(scopes[0].ToString(), 13));
         left.Children.Add(_mode);
@@ -723,6 +725,7 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
 
     private void RefreshBatchPreview()
     {
+        if (_initializingBatchUi) return;
         if (_scope.SelectedItem is not WallpaperNamingScope scope) return;
         var mode = (WallpaperNamingMode)_mode.SelectedIndex;
         bool restore = mode == WallpaperNamingMode.Restore;
@@ -767,6 +770,7 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
             rows.Add((previewPath, change.Before, change.After));
         }
         RenderPreviewRows(_samples, rows, count);
+        RefreshNamingPresetBar();
     }
 
     private static ComboBox Picker(string? header) => new()

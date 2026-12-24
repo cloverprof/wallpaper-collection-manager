@@ -94,6 +94,49 @@ internal sealed record WorkshopPersistedSearchQuery
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
+
+    public bool EqualsValue(WorkshopPersistedSearchQuery? other)
+    {
+        if (other is null) return false;
+        static bool SetEq(string[]? a, string[]? b)
+        {
+            var sa = NormalizeStrings(a);
+            var sb = NormalizeStrings(b);
+            return sa.Length == sb.Length && new HashSet<string>(sa, StringComparer.OrdinalIgnoreCase).SetEquals(sb);
+        }
+
+        return string.Equals((SearchText ?? "").Trim(), (other.SearchText ?? "").Trim(), StringComparison.OrdinalIgnoreCase)
+            && Sort == other.Sort
+            && TrendDays == other.TrendDays
+            && Mode == other.Mode
+            && AuthorSteamId == other.AuthorSteamId
+            && CollectionId == other.CollectionId
+            && HideLocallyInstalled == other.HideLocallyInstalled
+            && SetEq(ExcludedTerms, other.ExcludedTerms)
+            && SetEq(RequiredTags, other.RequiredTags)
+            && SetEq(ExcludedTags, other.ExcludedTags)
+            && SetEq(Categories, other.Categories)
+            && SetEq(WallpaperTypes, other.WallpaperTypes)
+            && FileSize == other.FileSize
+            && CreatedRange == other.CreatedRange
+            && UpdatedRange == other.UpdatedRange
+            && ResolutionEquals(Resolution, other.Resolution);
+    }
+
+    private static bool ResolutionEquals(WorkshopResolutionFilter? a, WorkshopResolutionFilter? b)
+    {
+        bool aEmpty = a is null || a.IsEmpty;
+        bool bEmpty = b is null || b.IsEmpty;
+        if (aEmpty && bEmpty) return true;
+        if (aEmpty || bEmpty) return false;
+        return a!.IncludeDynamic == b!.IncludeDynamic
+            && a.IncludeMultiMonitor == b.IncludeMultiMonitor
+            && a.IncludePortrait == b.IncludePortrait
+            && new HashSet<string>(NormalizeStrings(a.Tags), StringComparer.OrdinalIgnoreCase)
+                .SetEquals(NormalizeStrings(b.Tags))
+            && new HashSet<string>(NormalizeStrings(a.AspectRatios), StringComparer.OrdinalIgnoreCase)
+                .SetEquals(NormalizeStrings(b.AspectRatios));
+    }
 }
 
 internal sealed record WorkshopFilterPreset(
@@ -107,12 +150,50 @@ internal sealed record WorkshopSearchHistoryEntry(
     WorkshopBrowseMode Mode,
     DateTimeOffset UsedUtc);
 
+/// <summary>
+/// Auto-remembered Workshop browse controls persisted across window closes.
+/// By construction, this DTO contains NO <c>SearchText</c>, NO <c>RatingFilter</c> (R-18),
+/// and NO <c>UserApiKey</c> / <see cref="WorkshopApiKeyOptions"/>.
+/// </summary>
+internal sealed record WorkshopLastBrowseState(
+    WorkshopBrowseSort Sort = WorkshopBrowseSort.TrendingWeek,
+    string[]? RequiredTags = null,
+    string[]? ExcludedTags = null,
+    bool HideLocallyInstalled = false)
+{
+    public WorkshopLastBrowseState Normalize()
+    {
+        var req = (RequiredTags ?? [])
+            .Where(static t => !string.IsNullOrWhiteSpace(t))
+            .Select(static t => t.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(64)
+            .ToArray();
+        var reqSet = new HashSet<string>(req, StringComparer.OrdinalIgnoreCase);
+        var excl = (ExcludedTags ?? [])
+            .Where(static t => !string.IsNullOrWhiteSpace(t))
+            .Select(static t => t.Trim())
+            .Where(t => !reqSet.Contains(t))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(64)
+            .ToArray();
+
+        return new WorkshopLastBrowseState(
+            Sort: Enum.IsDefined(Sort) ? Sort : WorkshopBrowseSort.TrendingWeek,
+            RequiredTags: req,
+            ExcludedTags: excl,
+            HideLocallyInstalled: HideLocallyInstalled);
+    }
+}
+
 internal sealed record WorkshopFilterPresetsDocument
 {
     public const int CurrentSchemaVersion = 1;
 
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public bool RememberQuestionable { get; init; }
+    public string? ActivePresetId { get; init; }
+    public WorkshopLastBrowseState? LastBrowseState { get; init; }
     public WorkshopFilterPreset[] Presets { get; init; } = [];
     public WorkshopSearchHistoryEntry[] RecentSearches { get; init; } = [];
 }
@@ -252,23 +333,185 @@ internal sealed class WorkshopFilterPresetsStore
         return created;
     }
 
+    public WorkshopFilterPreset? OverwritePreset(
+        string idOrName,
+        WorkshopSearchQuery query,
+        bool? allowRememberQuestionable = null)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (string.IsNullOrWhiteSpace(idOrName)) return null;
+
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        WorkshopFilterPreset? updated = null;
+        lock (_gate)
+        {
+            // Fail closed: callers cannot override a disabled store-level RememberQuestionable setting.
+            bool rememberQ = _document.RememberQuestionable && (allowRememberQuestionable ?? true);
+            var persisted = WorkshopPersistedSearchQuery.FromSearchQuery(query, rememberQ);
+            var list = _document.Presets.ToList();
+            int idx = list.FindIndex(p =>
+                string.Equals(p.Id, idOrName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(p.Name, idOrName, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0) return null;
+
+            updated = list[idx] with { Query = persisted, UpdatedUtc = now };
+            list[idx] = updated;
+            _document = _document with { Presets = list.ToArray(), ActivePresetId = updated.Id };
+        }
+
+        Save();
+        return updated;
+    }
+
+    public WorkshopFilterPreset? RenamePreset(string idOrName, string rawNewName)
+    {
+        if (string.IsNullOrWhiteSpace(idOrName)) return null;
+        string trimmedName = PresetBarState.NormalizeName(rawNewName);
+        if (trimmedName.Length == 0)
+            throw new InvalidOperationException(UiText.Get("请输入预设名称。"));
+
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        WorkshopFilterPreset? updated = null;
+        lock (_gate)
+        {
+            var list = _document.Presets.ToList();
+            int idx = list.FindIndex(p =>
+                string.Equals(p.Id, idOrName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(p.Name, idOrName, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0) return null;
+
+            if (list.Where((_, i) => i != idx).Any(p => string.Equals(p.Name, trimmedName, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException(UiText.Get("已存在同名预设。"));
+
+            updated = list[idx] with { Name = trimmedName, UpdatedUtc = now };
+            list[idx] = updated;
+            _document = _document with { Presets = list.ToArray() };
+        }
+
+        Save();
+        return updated;
+    }
+
+    public void SaveLastBrowseState(
+        WorkshopBrowseSort sort,
+        IEnumerable<string>? requiredTags,
+        IEnumerable<string>? excludedTags,
+        bool hideLocallyInstalled,
+        string? activePresetId = null)
+    {
+        var state = new WorkshopLastBrowseState(
+            Sort: sort,
+            RequiredTags: requiredTags?.ToArray() ?? [],
+            ExcludedTags: excludedTags?.ToArray() ?? [],
+            HideLocallyInstalled: hideLocallyInstalled).Normalize();
+
+        lock (_gate)
+        {
+            _document = NormalizeDocument(_document with
+            {
+                LastBrowseState = state,
+                ActivePresetId = string.IsNullOrWhiteSpace(activePresetId) ? null : activePresetId.Trim()
+            });
+        }
+
+        Save();
+    }
+
     public bool DeletePreset(string nameOrId)
     {
         if (string.IsNullOrWhiteSpace(nameOrId)) return false;
         bool removed;
         lock (_gate)
         {
+            bool activeDeleted = _document.Presets.Any(p =>
+                (string.Equals(p.Id, nameOrId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(p.Name, nameOrId, StringComparison.OrdinalIgnoreCase))
+                && string.Equals(p.Id, _document.ActivePresetId, StringComparison.OrdinalIgnoreCase));
             var list = _document.Presets
                 .Where(p => !string.Equals(p.Id, nameOrId, StringComparison.OrdinalIgnoreCase)
                     && !string.Equals(p.Name, nameOrId, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
             removed = list.Length != _document.Presets.Length;
             if (removed)
-                _document = _document with { Presets = list };
+                _document = _document with { Presets = list, ActivePresetId = activeDeleted ? null : _document.ActivePresetId };
         }
 
         if (removed) Save();
         return removed;
+    }
+
+    private static ReadOnlySpan<byte> StripUtf8Bom(byte[] bytes) =>
+        bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+            ? bytes.AsSpan(3)
+            : bytes.AsSpan();
+
+    public static byte[] MergeJsonBytes(byte[] localBytes, byte[] importedBytes)
+    {
+        WorkshopFilterPresetsDocument? local;
+        WorkshopFilterPresetsDocument? imported;
+        try { local = JsonSerializer.Deserialize<WorkshopFilterPresetsDocument>(StripUtf8Bom(localBytes), JsonOptions); }
+        catch (JsonException) { local = null; }
+        try { imported = JsonSerializer.Deserialize<WorkshopFilterPresetsDocument>(StripUtf8Bom(importedBytes), JsonOptions); }
+        catch (JsonException) { imported = null; }
+
+        if (local is null || local.SchemaVersion != WorkshopFilterPresetsDocument.CurrentSchemaVersion)
+            return imported is { SchemaVersion: WorkshopFilterPresetsDocument.CurrentSchemaVersion }
+                ? Encoding.UTF8.GetBytes(JsonSerializer.Serialize(NormalizeDocument(imported with { RememberQuestionable = false }), JsonOptions))
+                : localBytes;
+        if (imported is null || imported.SchemaVersion != WorkshopFilterPresetsDocument.CurrentSchemaVersion)
+            return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(NormalizeDocument(local), JsonOptions));
+
+        // Fail closed on RememberQuestionable: never widen rating persistence from an imported backup.
+        bool allowQ = local.RememberQuestionable;
+        var normLocal = NormalizeDocument(local);
+        var normImp = NormalizeDocument(imported with { RememberQuestionable = allowQ });
+
+        var byId = new Dictionary<string, WorkshopFilterPreset>(StringComparer.OrdinalIgnoreCase);
+        var byName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in normLocal.Presets)
+        {
+            byId[p.Id] = p;
+            byName[p.Name] = p.Id;
+        }
+        foreach (var imp in normImp.Presets)
+        {
+            var sanitized = imp with
+            {
+                Query = imp.Query with { RatingFilter = SanitizeRatingForPersistence(imp.Query.RatingFilter, allowQ) }
+            };
+            if (byId.TryGetValue(sanitized.Id, out var exId))
+            {
+                if (sanitized.UpdatedUtc > exId.UpdatedUtc) byId[sanitized.Id] = sanitized;
+            }
+            else if (byName.TryGetValue(sanitized.Name, out string? exKey) && byId.TryGetValue(exKey, out var exName))
+            {
+                if (sanitized.UpdatedUtc > exName.UpdatedUtc) byId[exKey] = sanitized with { Id = exKey };
+            }
+            else
+            {
+                byId[sanitized.Id] = sanitized;
+                byName[sanitized.Name] = sanitized.Id;
+            }
+        }
+
+        var mergedHistory = normLocal.RecentSearches
+            .Concat(normImp.RecentSearches)
+            .GroupBy(static h => (Text: h.Text.ToLowerInvariant(), h.Mode))
+            .Select(static g => g.OrderByDescending(static h => h.UsedUtc).First())
+            .OrderByDescending(static h => h.UsedUtc)
+            .Take(MaxRecentSearches)
+            .ToArray();
+
+        var merged = NormalizeDocument(new WorkshopFilterPresetsDocument
+        {
+            SchemaVersion = WorkshopFilterPresetsDocument.CurrentSchemaVersion,
+            RememberQuestionable = allowQ,
+            ActivePresetId = normLocal.ActivePresetId,
+            LastBrowseState = normLocal.LastBrowseState ?? normImp.LastBrowseState,
+            Presets = byId.Values.OrderByDescending(static p => p.UpdatedUtc).Take(MaxPresets).ToArray(),
+            RecentSearches = mergedHistory
+        });
+        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, JsonOptions));
     }
 
     public void RecordRecentSearch(string? queryText, WorkshopBrowseMode mode = WorkshopBrowseMode.Items)
@@ -339,10 +582,16 @@ internal sealed class WorkshopFilterPresetsStore
             .Take(MaxRecentSearches)
             .ToArray();
 
+        string? activeId = string.IsNullOrWhiteSpace(doc.ActivePresetId) ? null : doc.ActivePresetId.Trim();
+        if (activeId is not null && !presets.Any(p => string.Equals(p.Id, activeId, StringComparison.OrdinalIgnoreCase)))
+            activeId = null;
+
         return new WorkshopFilterPresetsDocument
         {
             SchemaVersion = WorkshopFilterPresetsDocument.CurrentSchemaVersion,
             RememberQuestionable = rememberQ,
+            ActivePresetId = activeId,
+            LastBrowseState = doc.LastBrowseState?.Normalize(),
             Presets = presets,
             RecentSearches = history
         };

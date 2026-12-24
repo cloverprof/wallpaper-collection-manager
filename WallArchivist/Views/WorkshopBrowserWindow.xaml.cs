@@ -556,6 +556,7 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
         _tourChrome?.UpdateTheme(_textPrimaryBrush.Color, _accentBrush);
+        ApplyWorkshopPresetBarTheme();
         UpdateModeVisuals();
         UpdateRatingSafetyPill();
         UpdateDetailDrawerTheme();
@@ -926,6 +927,7 @@ public sealed partial class WorkshopBrowserWindow : Window
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        SaveLastBrowseStateOnClose();
         StopRateLimitCountdown();
         CancelDebouncedSearch();
         CancelActiveSearch();

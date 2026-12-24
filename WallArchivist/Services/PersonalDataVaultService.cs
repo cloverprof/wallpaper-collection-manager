@@ -142,6 +142,10 @@ public sealed class PersonalDataVaultService : IDisposable
         OnboardingState.FileName,                // onboarding.state.json
         InteractiveTourState.FileName,           // tour.state.json
         BilibiliHarvestHistoryStore.FileName,    // bilibili-harvest-history.json
+        BilibiliCandidatePreferencesStore.FileName, // bilibili-candidate-preferences.json
+        WorkshopFilterPresetsStore.FileName,     // workshop-filter-presets.json
+        WallpaperNamingPresetsStore.FileName,    // wallpaper-naming-presets.json
+        WallpaperHdExportPreferencesStore.FileName, // hd-export-preferences.json
         WallpaperUsageHistoryStore.FileName,     // random-deck-history.json
         "language.txt",
         SimilarIgnoreStore.FileName,             // similar.ignored.json
@@ -939,6 +943,10 @@ public sealed class PersonalDataVaultService : IDisposable
                 "session-state.json" => MergeSessionStateJson(localBytes, importedBytes),
                 "tour.state.json" => MergeTourStateJson(localBytes, importedBytes),
                 "bilibili-harvest-history.json" => MergeBilibiliHarvestHistoryJson(localBytes, importedBytes),
+                BilibiliCandidatePreferencesStore.FileName => BilibiliCandidatePresetCatalog.MergeJsonBytes(localBytes, importedBytes),
+                WorkshopFilterPresetsStore.FileName => WorkshopFilterPresetsStore.MergeJsonBytes(localBytes, importedBytes),
+                WallpaperNamingPresetsStore.FileName => WallpaperNamingPresetsStore.MergeJsonBytes(localBytes, importedBytes),
+                WallpaperHdExportPreferencesStore.FileName => WallpaperHdExportPreferencesStore.MergeJsonBytes(localBytes, importedBytes),
                 "random-deck-history.json" => MergeRandomDeckHistoryJson(localBytes, importedBytes),
                 "language.txt" => MergeLanguagePreferenceText(localBytes, importedBytes),
                 _ => localBytes.Length > 0 ? localBytes : importedBytes
