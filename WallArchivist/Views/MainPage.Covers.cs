@@ -46,7 +46,10 @@ public sealed partial class MainPage
         }
 
         if (tile.ContentTemplateRoot is WallpaperItem boundCard)
+        {
             boundCard.SetGalleryHasFolders(_galleryHasFolders);
+            boundCard.SetSelected(tile.IsSelected);
+        }
 
         string tip = entry.Name;
         if (entry.Folder is { } folder) tip += "\n" + folder.CountLabel;

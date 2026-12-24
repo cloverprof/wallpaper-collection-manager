@@ -105,7 +105,8 @@ internal sealed record AppearanceSettings
     public bool CompactHeader { get; init; }
     public bool FillPreviews { get; init; } = true;
     public CardAspectRatio CardAspectRatio { get; init; } = CardAspectRatio.Square;
-    public CardInfoLayout CardInfoLayout { get; init; } = CardInfoLayout.Overlay;
+    public CardInfoLayout CardInfoLayout { get; init; } = CardInfoLayout.Footer;
+    public bool CardLayoutUserSet { get; init; }
     public CardDensity CardDensity { get; init; } = CardDensity.Standard;
     public int CardTitleLines { get; init; } = 2;
     public bool CardShowTypeBadge { get; init; } = true;
@@ -161,7 +162,7 @@ internal sealed record AppearanceSettings
         Shade = Math.Clamp(Shade, 0, 80), Pattern = Math.Clamp(Pattern, 0, 3),
         Mode = Enum.IsDefined(Mode) ? Mode : ThemePreference.FollowSystem,
         CardAspectRatio = Enum.IsDefined(CardAspectRatio) ? CardAspectRatio : CardAspectRatio.Square,
-        CardInfoLayout = Enum.IsDefined(CardInfoLayout) ? CardInfoLayout : CardInfoLayout.Overlay,
+        CardInfoLayout = Enum.IsDefined(CardInfoLayout) ? CardInfoLayout : CardInfoLayout.Footer,
         CardDensity = Enum.IsDefined(CardDensity) ? CardDensity : CardDensity.Standard,
         CardTitleLines = CardLayoutSpec.ResolveTitleMaxLines(CardTitleLines),
         Texture = Math.Clamp(Texture, 0, 100), Accent = Hex(Accent), Background = Hex(Background), IntervalSeconds = Math.Clamp(IntervalSeconds, 5, 120),
@@ -223,6 +224,15 @@ internal sealed record AppearanceSettings
         return updated;
     }
 
+    /// <summary>
+    /// Migrates legacy appearance profiles whose card layout defaulted to Overlay without an explicit user choice.
+    /// Explicit choices (CardLayoutUserSet == true, or legacy Minimal which was never a default) are preserved.
+    /// </summary>
+    internal static AppearanceSettings MigrateLegacyCardLayout(AppearanceSettings prefs) =>
+        !prefs.CardLayoutUserSet && prefs.CardInfoLayout == CardInfoLayout.Overlay
+            ? prefs with { CardInfoLayout = CardInfoLayout.Footer }
+            : prefs;
+
     internal static AppearanceSettings Read(string directory)
     {
         string path = Path.Combine(directory, FileName);
@@ -233,8 +243,9 @@ internal sealed record AppearanceSettings
             if (stream.Length == 0 || stream.Length > MaxAppearanceBytes)
                 throw new InvalidDataException($"Appearance file size out of range: {stream.Length}");
             using var reader = new StreamReader(stream);
-            var prefs = JsonSerializer.Deserialize<AppearanceSettings>(reader.ReadToEnd(), ClassificationRules.JsonOptions)?.Normalize()
+            var raw = JsonSerializer.Deserialize<AppearanceSettings>(reader.ReadToEnd(), ClassificationRules.JsonOptions)
                 ?? throw new InvalidDataException("Appearance JSON deserialized to null.");
+            var prefs = MigrateLegacyCardLayout(raw.Normalize());
             if (prefs.ArtworkId is { } id && !File.Exists(ArtworkPath(directory, id)))
                 prefs = prefs with { ArtworkId = null, Scene = prefs.Personal ? SceneTheme.DefaultId : prefs.Scene };
             if (prefs.Icon is { } icon && !icon.Exists(directory)) prefs = prefs with { Icon = null };

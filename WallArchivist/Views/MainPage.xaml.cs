@@ -387,7 +387,8 @@ namespace WallArchivist.Views
             var entries = ViewModel.IsLoading ? [] : directory?.Entries
                 ?? wallpapers.Select(wallpaper => new WallpaperGalleryEntry(wallpaper,
                     DisplayTitle: ViewModel.FormatGalleryWallpaperTitle(wallpaper, prefixContext, prefixFilters, uniformTags, folderNames),
-                    SizeBadge: ViewModel.FormatWallpaperSizeBadge(wallpaper))).ToArray();
+                    DiskSizeLabel: ViewModel.FormatWallpaperDiskSizeLabel(wallpaper),
+                    SortBadge: ViewModel.FormatWallpaperSizeBadge(wallpaper))).ToArray();
             if (!ViewModel.IsLoading && ViewModel.HasUnmeasuredDiskSizes)
                 _ = RefreshSortDiskSizesAsync();
             UpdatePendingReviewControls(wallpapers.Count);
@@ -1157,6 +1158,16 @@ namespace WallArchivist.Views
             }
         }
 
+        private void SyncRealizedSelectionState()
+        {
+            if (WallpaperList.ItemsPanelRoot is not { } panel) return;
+            foreach (var child in panel.Children)
+            {
+                if (child is GridViewItem container && container.ContentTemplateRoot is WallpaperItem item)
+                    item.SetSelected(container.IsSelected);
+            }
+        }
+
         private void RefreshRealizedCards(bool clearImages = false)
         {
             _wallpaperSetsView?.RefreshThumbnails();
@@ -1408,6 +1419,7 @@ namespace WallArchivist.Views
                         // 退出多选模式
                         _wallpaperList.SelectedItems.Clear();
                         _wallpaperList.SelectionMode = ListViewSelectionMode.None;
+                        SyncRealizedSelectionState();
                         // 恢复单选点击识别
                         _wallpaperList.IsItemClickEnabled = true;
                         // 恢复拖拽功能
@@ -1472,6 +1484,7 @@ namespace WallArchivist.Views
                 _batchToolbarContainer.Children.Add(toolbar);
                 WallpaperList.SelectionChanged += (_, _) =>
                 {
+                    SyncRealizedSelectionState();
                     if (!_restoringBatchSelection) UpdateBatchToolbarState();
                 };
                 UpdateBatchToolbarLayout(Workspace.ActualWidth > 0 ? Workspace.ActualWidth : CategoryBar.ActualWidth);

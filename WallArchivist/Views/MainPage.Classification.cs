@@ -328,14 +328,17 @@ public sealed partial class MainPage
                 var byPath = scope.ToDictionary(wallpaper => wallpaper.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
                 var folderEntries = contents.Folders.Select(folder => new WallpaperGalleryEntry(
                     folder.CoverWallpaperKey is { } path ? byPath.GetValueOrDefault(path) : null, folder,
-                    SizeBadge: ViewModel.FormatFolderSortBadge(folder), Covers: covers?.For(folder.Key)));
+                    DiskSizeLabel: ViewModel.FormatFolderDiskSizeLabel(folder),
+                    SortBadge: ViewModel.FormatFolderSortBadge(folder),
+                    Covers: covers?.For(folder.Key)));
                 var (prefixContext, prefixFilters) = CurrentDisplayPrefixContext(hasDirectoryView: true);
                 var uniformTags = ViewModel.UniformClassificationTags(scope);
                 var folderNames = _folderPath.Folders.Select(folder => folder.Name).ToArray();
                 var wallpaperEntries = contents.DirectWallpapers(ViewModel.Wallpapers, includeUngrouped: !searching, IsInFolder)
                     .Select(entry => new WallpaperGalleryEntry(entry.Wallpaper, SingleCategories: entry.SingleCategories,
                         DisplayTitle: ViewModel.FormatGalleryWallpaperTitle(entry.Wallpaper, prefixContext, prefixFilters, uniformTags, folderNames),
-                        SizeBadge: ViewModel.FormatWallpaperSizeBadge(entry.Wallpaper)));
+                        DiskSizeLabel: ViewModel.FormatWallpaperDiskSizeLabel(entry.Wallpaper),
+                        SortBadge: ViewModel.FormatWallpaperSizeBadge(entry.Wallpaper)));
                 directory = new DirectoryView([.. folderEntries, .. wallpaperEntries], contents.Folders.Length);
             }
             else

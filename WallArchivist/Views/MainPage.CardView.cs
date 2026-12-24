@@ -65,16 +65,14 @@ internal sealed class CardCustomizationPanel
             aspectLabels,
             index => Commit(current => current with { CardAspectRatio = aspectValues[index] })));
 
-        // Info layout
-        var layoutValues = new[] { CardInfoLayout.Overlay, CardInfoLayout.Footer, CardInfoLayout.Minimal };
-        var layoutLabels = _compact
-            ? new[] { UiText.Get("悬浮"), UiText.Get("底栏"), UiText.Get("纯图") }
-            : new[] { UiText.Get("悬浮叠加"), UiText.Get("独立底栏"), UiText.Get("极简纯图") };
+        // Info layout: Caption ("题注") is the borderless default; Frosted Overlay ("磨砂叠加") uses a 20px blurred cover band.
+        var layoutValues = new[] { CardInfoLayout.Footer, CardInfoLayout.Overlay, CardInfoLayout.Minimal };
+        var layoutLabels = new[] { UiText.Get("题注"), UiText.Get("磨砂叠加"), UiText.Get("纯图") };
         Root.Children.Add(BuildSegmentedSection(
             UiText.Get("信息排布"),
             _layoutButtons,
             layoutLabels,
-            index => Commit(current => current with { CardInfoLayout = layoutValues[index] })));
+            index => Commit(current => current with { CardInfoLayout = layoutValues[index], CardLayoutUserSet = true })));
 
         // Density
         var densityValues = new[] { CardDensity.Compact, CardDensity.Standard, CardDensity.Large };
@@ -136,7 +134,7 @@ internal sealed class CardCustomizationPanel
 
         SetupBadgeCheck(_typeBadgeCheck, UiText.Get("类型"), isChecked => current => current with { CardShowTypeBadge = isChecked });
         SetupBadgeCheck(_sizeBadgeCheck, UiText.Get("大小"), isChecked => current => current with { CardShowSizeBadge = isChecked });
-        SetupBadgeCheck(_ratingBadgeCheck, "R18", isChecked => current => current with { CardShowRatingBadge = isChecked });
+        SetupBadgeCheck(_ratingBadgeCheck, UiText.Get("分级"), isChecked => current => current with { CardShowRatingBadge = isChecked });
 
         Grid.SetColumn(_typeBadgeCheck, 0);
         Grid.SetColumn(_sizeBadgeCheck, 1);
@@ -226,7 +224,7 @@ internal sealed class CardCustomizationPanel
             });
             SetActive(_layoutButtons, prefs.CardInfoLayout switch
             {
-                CardInfoLayout.Footer => 1,
+                CardInfoLayout.Overlay => 1,
                 CardInfoLayout.Minimal => 2,
                 _ => 0
             });
@@ -288,7 +286,8 @@ public sealed partial class MainPage
     {
         var themes = ThemeService.Active;
         var current = themes.Current;
-        if (CardStyleSignature.From(current) == CardStyleSignature.From(next))
+        if (CardStyleSignature.From(current) == CardStyleSignature.From(next)
+            && current.CardLayoutUserSet == next.CardLayoutUserSet)
             return;
 
         // Apply live first, then persist only the card fields onto disk so unsaved edits never leak.
@@ -301,6 +300,7 @@ public sealed partial class MainPage
             {
                 CardAspectRatio = next.CardAspectRatio,
                 CardInfoLayout = next.CardInfoLayout,
+                CardLayoutUserSet = next.CardLayoutUserSet,
                 CardDensity = next.CardDensity,
                 CardTitleLines = next.CardTitleLines,
                 FillPreviews = next.FillPreviews,

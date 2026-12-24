@@ -12,41 +12,81 @@ namespace WallArchivist.Views;
 
 public sealed partial class WallpaperItem
 {
-    // Shared immutable-style brushes reused across all 2,000+ virtualized cards (0 per-card allocations, 0 backdrop blur).
-    private static readonly LinearGradientBrush OverlayScrimBrush = CreateOverlayScrimBrush();
-    private static readonly LinearGradientBrush OverlayFolderScrimBrush = CreateOverlayFolderScrimBrush();
-    private static readonly SolidColorBrush OverlayTitleBrush = new(Color.FromArgb(248, 246, 249, 253));
-    private static readonly SolidColorBrush OverlayMetaBrush = new(Color.FromArgb(218, 210, 220, 236));
-    private static readonly SolidColorBrush OverlayFolderMetaBrush = new(Color.FromArgb(234, 224, 234, 248));
-    private static readonly SolidColorBrush OverlayFolderIconBrush = new(Color.FromArgb(242, 174, 212, 255));
+    // Shared immutable-style brushes reused across all 2,000+ virtualized cards (0 per-card allocations, 0 Acrylic/DropShadow).
+    private static readonly SolidColorBrush FrostedLightTintBrush = new(ToWinUiColor(CardLayoutSpec.FrostedLightTint));
+    private static readonly SolidColorBrush FrostedLightTitleBrush = new(ToWinUiColor(CardLayoutSpec.FrostedLightTitle));
+    private static readonly SolidColorBrush FrostedLightMetaBrush = new(ToWinUiColor(CardLayoutSpec.FrostedLightMeta));
+    private static readonly SolidColorBrush FrostedLightSolidBrush = new(ToWinUiColor(CardLayoutSpec.FrostedLightSolidFallback));
+
+    private static readonly SolidColorBrush FrostedDarkTintBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkTint));
+    private static readonly SolidColorBrush FrostedDarkTitleBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkTitle));
+    private static readonly SolidColorBrush FrostedDarkMetaBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkMeta));
+    private static readonly SolidColorBrush FrostedDarkSolidBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkSolidFallback));
+
+    private static readonly SolidColorBrush FrostedTopHighlightBrush = new(ToWinUiColor(CardLayoutSpec.FrostedTopHighlight));
+    private static readonly SolidColorBrush HoverBorderDarkBrush = new(ToWinUiColor(CardLayoutSpec.HoverBorderDark));
+    private static readonly SolidColorBrush HoverBorderLightBrush = new(ToWinUiColor(CardLayoutSpec.HoverBorderLight));
+
+    private static readonly SolidColorBrush FooterHoverDarkBrush = new(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush FooterHoverLightBrush = new(Color.FromArgb(0x0F, 0x00, 0x00, 0x00));
+    private static readonly SolidColorBrush AdaptiveDarkInkTitleBrush = new(ToWinUiColor(TextReadabilityMath.DarkInkHeading));
+    private static readonly SolidColorBrush AdaptiveDarkInkMetaBrush = new(ToWinUiColor(TextReadabilityMath.DarkInkCaption));
+    private static readonly SolidColorBrush AdaptiveLightInkTitleBrush = new(ToWinUiColor(TextReadabilityMath.LightInkHeading));
+    private static readonly SolidColorBrush AdaptiveLightInkMetaBrush = new(ToWinUiColor(TextReadabilityMath.LightInkCaption));
+
     private static readonly SolidColorBrush FolderPeekDarkBrush = new(Color.FromArgb(72, 255, 255, 255));
     private static readonly SolidColorBrush FolderPeekLightBrush = new(Color.FromArgb(42, 16, 24, 38));
-    private static readonly SolidColorBrush R18PillBackgroundBrush = new(Color.FromArgb(184, 10, 15, 24));
     private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
-    private static readonly Thickness FooterDividerThickness = new(0, 1, 0, 0);
-    private static readonly Thickness ZeroThickness = new(0);
-    private static readonly Thickness OverlayMetaPadding = new(9, 28, 9, 8);
-    private static readonly Thickness OverlayMetaCompactPadding = new(8, 24, 8, 7);
-    private static readonly Thickness OverlayFolderMetaCompactPadding = CreateOverlayFolderPadding(CardDensity.Compact, 8, CardAspectRatio.Square);
-    private static readonly Thickness OverlayFolderMetaPadding = CreateOverlayFolderPadding(CardDensity.Standard, 9, CardAspectRatio.Square);
-    private static readonly Thickness OverlayFolderMetaLargePadding = CreateOverlayFolderPadding(CardDensity.Large, 9, CardAspectRatio.Square);
-    private static readonly Thickness OverlayFolderMetaWideCompactPadding = CreateOverlayFolderPadding(CardDensity.Compact, 8, CardAspectRatio.Widescreen);
-    private static readonly Thickness OverlayFolderMetaWidePadding = CreateOverlayFolderPadding(CardDensity.Standard, 9, CardAspectRatio.Widescreen);
-    private static readonly Thickness OverlayFolderMetaWideLargePadding = CreateOverlayFolderPadding(CardDensity.Large, 9, CardAspectRatio.Widescreen);
-    private static readonly Thickness FooterMetaPadding = new(9, 6, 9, 7);
-    private static readonly Thickness FooterMetaCompactPadding = new(8, 5, 8, 6);
-    private static readonly Thickness FooterFolderMetaCompactPadding = CreateFooterFolderPadding(CardDensity.Compact, 8);
-    private static readonly Thickness FooterFolderMetaPadding = CreateFooterFolderPadding(CardDensity.Standard, 9);
-    private static readonly Thickness FooterFolderMetaLargePadding = CreateFooterFolderPadding(CardDensity.Large, 9);
 
-    private CardInfoLayout _currentInfoLayout = CardInfoLayout.Overlay;
+    private static readonly Thickness TopHighlightThickness = new(0, 1, 0, 0);
+    private static readonly Thickness OneThickness = new(1);
+    private static readonly Thickness SelectedBorderThickness = new(2);
+    private static readonly Thickness ZeroThickness = new(0);
+
+    private static readonly Thickness OverlaySingleCompactPadding = CreateSingleOverlayPadding(CardDensity.Compact, 8);
+    private static readonly Thickness OverlaySinglePadding = CreateSingleOverlayPadding(CardDensity.Standard, 9);
+    private static readonly Thickness OverlaySingleLargePadding = CreateSingleOverlayPadding(CardDensity.Large, 10);
+    private static readonly Thickness OverlayFolderCompactPadding = CreateOverlayFolderPadding(CardDensity.Compact, 8);
+    private static readonly Thickness OverlayFolderPadding = CreateOverlayFolderPadding(CardDensity.Standard, 9);
+    private static readonly Thickness OverlayFolderLargePadding = CreateOverlayFolderPadding(CardDensity.Large, 10);
+
+    private static readonly Thickness FooterSingleCompactPadding = CreateSingleFooterPadding(CardDensity.Compact, 6);
+    private static readonly Thickness FooterSinglePadding = CreateSingleFooterPadding(CardDensity.Standard, 7);
+    private static readonly Thickness FooterSingleLargePadding = CreateSingleFooterPadding(CardDensity.Large, 8);
+    private static readonly Thickness FooterFolderCompactPadding = CreateFooterFolderPadding(CardDensity.Compact, 6);
+    private static readonly Thickness FooterFolderPadding = CreateFooterFolderPadding(CardDensity.Standard, 7);
+    private static readonly Thickness FooterFolderLargePadding = CreateFooterFolderPadding(CardDensity.Large, 8);
+
+    private CardInfoLayout _currentInfoLayout = CardInfoLayout.Footer;
     private bool _galleryHasFolders;
+    private bool _showTypeBadge = true;
+    private bool _showSizeBadge = true;
     private bool _showRatingBadge = true;
     private bool _focused;
+    private bool _selected;
+    private bool _bandHooksWired;
+    private byte? _coverBottomLuma;
+    private string? _displayedBandPath;
+    private int _lumaGeneration;
+    private CancellationTokenSource? _lumaCts;
 
-    private static Thickness CreateOverlayFolderPadding(CardDensity density, double horizontal, CardAspectRatio aspect)
+    private static Color ToWinUiColor(ArgbColor c) => Color.FromArgb(c.A, c.R, c.G, c.B);
+
+    private static Thickness CreateSingleOverlayPadding(CardDensity density, double horizontal)
     {
-        var (top, bottom) = CardLayoutSpec.FolderOverlayPadding(density, aspect);
+        var (top, bottom) = CardLayoutSpec.SingleOverlayPadding(density);
+        return new Thickness(horizontal, top, horizontal, bottom);
+    }
+
+    private static Thickness CreateOverlayFolderPadding(CardDensity density, double horizontal)
+    {
+        var (top, bottom) = CardLayoutSpec.FolderOverlayPadding(density);
+        return new Thickness(horizontal, top, horizontal, bottom);
+    }
+
+    private static Thickness CreateSingleFooterPadding(CardDensity density, double horizontal)
+    {
+        var (top, bottom) = CardLayoutSpec.SingleFooterPadding(density);
         return new Thickness(horizontal, top, horizontal, bottom);
     }
 
@@ -56,34 +96,149 @@ public sealed partial class WallpaperItem
         return new Thickness(horizontal, top, horizontal, bottom);
     }
 
-    private static LinearGradientBrush CreateOverlayScrimBrush()
+    private void WireBandClipHooks()
     {
-        var brush = new LinearGradientBrush
-        {
-            StartPoint = new Point(0, 0),
-            EndPoint = new Point(0, 1)
-        };
-        // Balanced 4-stop curve anchors crisp first-line readability without creating a heavy black bottom block.
-        brush.GradientStops.Add(new GradientStop { Offset = 0.00, Color = Color.FromArgb(0, 7, 11, 18) });
-        brush.GradientStops.Add(new GradientStop { Offset = 0.30, Color = Color.FromArgb(120, 7, 11, 18) });
-        brush.GradientStops.Add(new GradientStop { Offset = 0.55, Color = Color.FromArgb(178, 7, 11, 18) });
-        brush.GradientStops.Add(new GradientStop { Offset = 1.00, Color = Color.FromArgb(208, 7, 11, 18) });
-        return brush;
+        if (_bandHooksWired) return;
+        _bandHooksWired = true;
+        Art.SizeChanged += BandLayout_SizeChanged;
+        MetaHost.SizeChanged += BandLayout_SizeChanged;
     }
 
-    private static LinearGradientBrush CreateOverlayFolderScrimBrush()
+    private void BandLayout_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateBandClip();
+
+    private void UpdateBandClip()
     {
-        var brush = new LinearGradientBrush
+        if (!CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout) || BandImage.Visibility != Visibility.Visible)
+            return;
+
+        double artW = Art.ActualWidth;
+        double artH = Art.ActualHeight;
+        if (artW <= 0 || artH <= 0) return;
+
+        double bandH = MetaHost.ActualHeight > 0 ? MetaHost.ActualHeight : MetaHost.MinHeight;
+        if (bandH <= 0) return;
+        bandH = Math.Min(artH, bandH);
+        double top = Math.Max(0, artH - bandH);
+        BandClip.Rect = new Rect(0, top, artW, bandH);
+    }
+
+    private void ClearFrostedBand()
+    {
+        _lumaGeneration++;
+        if (_lumaCts is { } cts)
         {
-            StartPoint = new Point(0, 0),
-            EndPoint = new Point(0, 1)
-        };
-        // Earlier 0.22 anchor guarantees strong contrast even on the top line of bold folder titles over bright art.
-        brush.GradientStops.Add(new GradientStop { Offset = 0.00, Color = Color.FromArgb(0, 7, 11, 18) });
-        brush.GradientStops.Add(new GradientStop { Offset = 0.22, Color = Color.FromArgb(144, 7, 11, 18) });
-        brush.GradientStops.Add(new GradientStop { Offset = 0.52, Color = Color.FromArgb(198, 7, 11, 18) });
-        brush.GradientStops.Add(new GradientStop { Offset = 1.00, Color = Color.FromArgb(224, 7, 11, 18) });
-        return brush;
+            _lumaCts = null;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
+        }
+        _displayedBandPath = null;
+        _coverBottomLuma = null;
+        BandImage.Source = null;
+        BandImage.Visibility = Visibility.Collapsed;
+        try
+        {
+            var bandVisual = ElementCompositionPreview.GetElementVisual(BandImage);
+            bandVisual.StopAnimation("Opacity");
+            bandVisual.Opacity = 0f;
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
+    }
+
+    private void UpdateCoverBandAndLuma(AppearanceSettings prefs, string? path, WallpaperGalleryEntry? boundEntry)
+    {
+        if (!CardLayoutSpec.UsesOverlayInfo(prefs.CardInfoLayout)
+            || string.IsNullOrWhiteSpace(path)
+            || _imageCache is null
+            || _imageCache.IsPaused)
+        {
+            ClearFrostedBand();
+            return;
+        }
+
+        bool samePath = string.Equals(_displayedBandPath, path, StringComparison.OrdinalIgnoreCase);
+        _displayedBandPath = path;
+
+        if (!prefs.LowMemory)
+        {
+            if (!samePath || BandImage.Source is null)
+            {
+                var band = _imageCache.GetFrostedBandThumbnail(path);
+                BandImage.Source = band;
+                BandImage.Visibility = band is not null ? Visibility.Visible : Visibility.Collapsed;
+                UpdateBandClip();
+            }
+        }
+        else
+        {
+            BandImage.Source = null;
+            BandImage.Visibility = Visibility.Collapsed;
+        }
+
+        var cachedLuma = _imageCache.TryGetBottomLuma(path);
+        if (cachedLuma is { } luma)
+        {
+            _coverBottomLuma = luma;
+            ApplyFrostedOverlayBrushes(prefs);
+            return;
+        }
+
+        if (!samePath)
+        {
+            _coverBottomLuma = null;
+            ApplyFrostedOverlayBrushes(prefs);
+        }
+
+        int gen = ++_lumaGeneration;
+        if (_lumaCts is { } oldCts)
+        {
+            _lumaCts = null;
+            try { oldCts.Cancel(); } catch (ObjectDisposedException) { }
+            try { oldCts.Dispose(); } catch (ObjectDisposedException) { }
+        }
+        var cts = new CancellationTokenSource();
+        _lumaCts = cts;
+        _ = SampleCoverBottomLumaAsync(path, gen, boundEntry, cts);
+    }
+
+    private async Task SampleCoverBottomLumaAsync(string path, int generation, WallpaperGalleryEntry? boundEntry, CancellationTokenSource cts)
+    {
+        try
+        {
+            if (_imageCache is null) return;
+            byte? sampled = await _imageCache.SampleBottomLumaAsync(path, cts.Token);
+            if (!CanMutateVisuals || sampled is not { } luma || generation != _lumaGeneration
+                || cts.IsCancellationRequested || !ReferenceEquals(Entry, boundEntry)
+                || !string.Equals(_displayedBandPath, path, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _coverBottomLuma = luma;
+            if (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
+                ApplyFrostedOverlayBrushes(ThemeService.Active.Current);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(_lumaCts, cts)) _lumaCts = null;
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void ApplyFrostedOverlayBrushes(AppearanceSettings prefs)
+    {
+        bool lightCover = _coverBottomLuma is { } luma && CardLayoutSpec.IsLightCoverBottom(luma);
+        bool useSolid = prefs.LowMemory || BandImage.Source is null;
+
+        MetaHost.Background = useSolid
+            ? (lightCover ? FrostedLightSolidBrush : FrostedDarkSolidBrush)
+            : (lightCover ? FrostedLightTintBrush : FrostedDarkTintBrush);
+        MetaHost.BorderBrush = FrostedTopHighlightBrush;
+        MetaHost.BorderThickness = TopHighlightThickness;
+
+        var titleBrush = lightCover ? FrostedLightTitleBrush : FrostedDarkTitleBrush;
+        var metaBrush = lightCover ? FrostedLightMetaBrush : FrostedDarkMetaBrush;
+        TitleText.Foreground = titleBrush;
+        MetaLeftText.Foreground = metaBrush;
+        MetaRightText.Foreground = metaBrush;
     }
 
     internal void SetGalleryHasFolders(bool hasFolders)
@@ -101,17 +256,71 @@ public sealed partial class WallpaperItem
         SyncHoverAndFocusVisuals();
     }
 
+    internal void SetSelected(bool selected)
+    {
+        if (_selected == selected) return;
+        _selected = selected;
+        SyncHoverAndFocusVisuals();
+    }
+
     private void SyncHoverAndFocusVisuals()
     {
+        var themes = ThemeService.Active;
+        bool isLightSurface = themes.IsLightAdaptiveSurface();
+        bool isOverlay = CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout);
         bool active = _hovered || _focused;
-        Tile.BorderBrush = ThemeService.Brush(active ? "PrimaryBrush" : "BorderBrush");
-        UpdateMetaHostOpacity(active, animate: IsLoaded && ThemeService.Active.Animations);
+        var neutralHoverBrush = isLightSurface ? HoverBorderLightBrush : HoverBorderDarkBrush;
+
+        if (isOverlay)
+        {
+            Tile.Background = ThemeService.Brush("SurfaceBrush");
+            if (_selected)
+            {
+                Tile.BorderBrush = ThemeService.Brush("PrimaryBrush");
+                Tile.BorderThickness = SelectedBorderThickness;
+            }
+            else
+            {
+                Tile.BorderBrush = active ? neutralHoverBrush : ThemeService.Brush("BorderBrush");
+                Tile.BorderThickness = OneThickness;
+            }
+            Art.BorderThickness = ZeroThickness;
+        }
+        else
+        {
+            // Footer ("题注"): cover Art owns the 1px hairline frame; hover fills the whole card subtly; 2px accent is reserved for selection.
+            Tile.Background = active
+                ? (isLightSurface ? FooterHoverLightBrush : FooterHoverDarkBrush)
+                : TransparentBrush;
+            if (_selected)
+            {
+                Tile.BorderBrush = ThemeService.Brush("PrimaryBrush");
+                Tile.BorderThickness = SelectedBorderThickness;
+            }
+            else
+            {
+                Tile.BorderBrush = TransparentBrush;
+                Tile.BorderThickness = ZeroThickness;
+            }
+            Art.BorderBrush = active ? neutralHoverBrush : ThemeService.Brush("BorderBrush");
+            Art.BorderThickness = OneThickness;
+        }
+
+        UpdateMetaHostOpacity(active, animate: IsLoaded && themes.Animations);
     }
 
     private void UpdateMetaHostOpacity(bool active, bool animate)
     {
-        float target = CardLayoutSpec.RevealsInfoOnlyOnHover(_currentInfoLayout) && !active ? 0f : 1f;
-        var visual = ElementCompositionPreview.GetElementVisual(MetaHost);
+        bool revealOnHover = CardLayoutSpec.RevealsInfoOnlyOnHover(_currentInfoLayout);
+        float target = revealOnHover && !active ? 0f : 1f;
+        SetVisualOpacity(MetaHost, target, active, animate);
+        if (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout) && BandImage.Visibility == Visibility.Visible)
+            SetVisualOpacity(BandImage, target, active, animate);
+    }
+
+    private static void SetVisualOpacity(UIElement element, float target, bool active, bool animate)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
         if (!animate)
         {
             visual.StopAnimation("Opacity");
@@ -130,26 +339,28 @@ public sealed partial class WallpaperItem
 
     private void ApplyCardLayoutAndBadges(AppearanceSettings prefs)
     {
+        WireBandClipHooks();
+        var themes = ThemeService.Active;
         var entry = Entry;
         bool isFolder = entry?.Folder is not null;
-        bool isCompact = prefs.CardDensity == CardDensity.Compact;
         bool isOverlay = CardLayoutSpec.UsesOverlayInfo(prefs.CardInfoLayout);
-        bool isLight = ThemeService.Active.Mode == ElementTheme.Light;
+        bool isLightSurface = themes.IsLightAdaptiveSurface();
+        bool themeLight = themes.Mode == ElementTheme.Light;
         int radius = CardLayoutSpec.ComputeTileRadius(prefs.Theme.Radius);
         int innerRadius = Math.Max(4, radius - 1);
 
         _currentInfoLayout = prefs.CardInfoLayout;
+        _showTypeBadge = prefs.CardShowTypeBadge;
+        _showSizeBadge = prefs.CardShowSizeBadge;
         _showRatingBadge = prefs.CardShowRatingBadge;
 
         Tile.CornerRadius = new CornerRadius(radius);
-        Art.CornerRadius = isOverlay
-            ? new CornerRadius(innerRadius)
-            : new CornerRadius(innerRadius, innerRadius, 0, 0);
+        Art.CornerRadius = new CornerRadius(innerRadius);
 
-        // Subtle borderless stacked-sheet lip marks folders even in Overlay/Minimal without cluttering artwork.
+        // Subtle stacked-sheet lip marks folders across all modes (FolderIcon has been removed).
         if (CardLayoutSpec.ShowsFolderTopPeek(isFolder, prefs.CardInfoLayout))
         {
-            FolderPeek.Background = isLight ? FolderPeekLightBrush : FolderPeekDarkBrush;
+            FolderPeek.Background = isLightSurface ? FolderPeekLightBrush : FolderPeekDarkBrush;
             FolderPeek.Visibility = Visibility.Visible;
         }
         else
@@ -160,8 +371,9 @@ public sealed partial class WallpaperItem
         var stretch = prefs.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
         PreviewImage.Stretch = stretch;
         StandbyImage.Stretch = stretch;
+        BandImage.Stretch = stretch;
 
-        // Title lines and crisp type scale (folders use a stronger, more scannable typographic hierarchy).
+        // Crisp typographic scale (folders stay Bold & larger for quick directory scanning).
         int maxLines = CardLayoutSpec.ResolveTitleMaxLines(prefs.CardTitleLines);
         double titleFont = isFolder
             ? CardLayoutSpec.FolderTitleFontSize(prefs.CardDensity)
@@ -169,57 +381,52 @@ public sealed partial class WallpaperItem
         double titleLineHeight = isFolder
             ? CardLayoutSpec.FolderTitleLineHeight(prefs.CardDensity)
             : CardLayoutSpec.TitleLineHeight(prefs.CardDensity);
-        double metaFont = CardLayoutSpec.MetaFontSize(prefs.CardDensity);
-        double folderMetaFont = CardLayoutSpec.FolderMetaFontSize(prefs.CardDensity);
+        double metaFont = isFolder
+            ? CardLayoutSpec.FolderMetaFontSize(prefs.CardDensity)
+            : CardLayoutSpec.MetaFontSize(prefs.CardDensity);
 
         TitleText.FontSize = titleFont;
         TitleText.FontWeight = isFolder ? FontWeights.Bold : FontWeights.SemiBold;
         TitleText.LineHeight = titleLineHeight;
         TitleText.MaxLines = maxLines;
         TitleText.TextWrapping = maxLines > 1 ? TextWrapping.Wrap : TextWrapping.NoWrap;
-        MetaStack.Spacing = isFolder ? CardLayoutSpec.FolderMetaSpacing(prefs.CardDensity) : 3.0;
-        MetaRow.MinHeight = isFolder ? CardLayoutSpec.FolderMetaRowMinHeight(prefs.CardDensity) : 16.0;
-        FolderCountText.FontSize = folderMetaFont;
-        FolderIcon.FontSize = folderMetaFont;
-        TypeBadgeText.FontSize = Math.Max(10.0, metaFont - 0.5);
-        SizeBadgeText.FontSize = Math.Max(10.0, metaFont - 0.5);
+        MetaStack.Spacing = isFolder ? CardLayoutSpec.FolderMetaSpacing(prefs.CardDensity) : CardLayoutSpec.SingleMetaSpacing(prefs.CardDensity);
+        MetaRow.MinHeight = isFolder ? CardLayoutSpec.FolderMetaRowMinHeight(prefs.CardDensity) : CardLayoutSpec.SingleMetaRowMinHeight(prefs.CardDensity);
+        MetaLeftText.FontSize = metaFont;
+        MetaLeftText.FontWeight = FontWeights.Normal;
+        MetaRightText.FontSize = metaFont;
+        MetaRightText.FontWeight = FontWeights.Normal;
 
-        // Reposition the single MetaHost between Overlay/Minimal (Row 0 bottom) and Footer (Row 1).
         if (isOverlay)
         {
             var pad = isFolder
-                ? ((prefs.CardDensity, prefs.CardAspectRatio) switch
+                ? (prefs.CardDensity switch
                 {
-                    (CardDensity.Compact, CardAspectRatio.Widescreen) => OverlayFolderMetaWideCompactPadding,
-                    (CardDensity.Standard, CardAspectRatio.Widescreen) => OverlayFolderMetaWidePadding,
-                    (CardDensity.Large, CardAspectRatio.Widescreen) => OverlayFolderMetaWideLargePadding,
-                    (CardDensity.Compact, _) => OverlayFolderMetaCompactPadding,
-                    (CardDensity.Large, _) => OverlayFolderMetaLargePadding,
-                    _ => OverlayFolderMetaPadding
+                    CardDensity.Compact => OverlayFolderCompactPadding,
+                    CardDensity.Large => OverlayFolderLargePadding,
+                    _ => OverlayFolderPadding
                 })
-                : (isCompact ? OverlayMetaCompactPadding : OverlayMetaPadding);
+                : (prefs.CardDensity switch
+                {
+                    CardDensity.Compact => OverlaySingleCompactPadding,
+                    CardDensity.Large => OverlaySingleLargePadding,
+                    _ => OverlaySinglePadding
+                });
             Grid.SetRow(MetaHost, 0);
             MetaHost.VerticalAlignment = VerticalAlignment.Bottom;
             MetaHost.Height = double.NaN;
-            // Fixed band height locks every card's scrim horizon onto one clean row datum.
-            MetaHost.MinHeight = CardLayoutSpec.OverlayMetaMinHeight(maxLines, prefs.CardDensity, isFolder, prefs.CardAspectRatio);
+            // Anchor MinHeight to 1 line so single-line cards hug ~51 DIP / ~61 DIP and 2-line titles grow cleanly.
+            MetaHost.MinHeight = CardLayoutSpec.OverlayMetaMinHeight(1, prefs.CardDensity, isFolder, prefs.CardAspectRatio);
             MetaHost.Padding = pad;
             MetaHost.CornerRadius = new CornerRadius(0, 0, innerRadius, innerRadius);
-            MetaHost.Background = isFolder ? OverlayFolderScrimBrush : OverlayScrimBrush;
-            MetaHost.BorderBrush = TransparentBrush;
-            MetaHost.BorderThickness = ZeroThickness;
-
-            TitleText.Foreground = OverlayTitleBrush;
-            FolderCountText.Foreground = isFolder ? OverlayFolderMetaBrush : OverlayMetaBrush;
-            FolderIcon.Foreground = OverlayFolderIconBrush;
-            TypeBadge.Background = TransparentBrush;
-            TypeBadgeText.Foreground = OverlayMetaBrush;
-            SizeBadge.Background = TransparentBrush;
-            SizeBadgeText.Foreground = OverlayMetaBrush;
             MetaStack.VerticalAlignment = VerticalAlignment.Bottom;
+
+            UpdateCoverBandAndLuma(prefs, Cover?.PreviewPath, entry);
+            ApplyFrostedOverlayBrushes(prefs);
         }
         else
         {
+            ClearFrostedBand();
             bool useFolderFooter = isFolder || _galleryHasFolders;
             double footerHeight = CardLayoutSpec.MetadataBarHeight(
                 prefs.CardInfoLayout, maxLines, prefs.CardDensity, hasFolders: useFolderFooter);
@@ -230,57 +437,76 @@ public sealed partial class WallpaperItem
             MetaHost.Padding = isFolder
                 ? (prefs.CardDensity switch
                 {
-                    CardDensity.Compact => FooterFolderMetaCompactPadding,
-                    CardDensity.Large => FooterFolderMetaLargePadding,
-                    _ => FooterFolderMetaPadding
+                    CardDensity.Compact => FooterFolderCompactPadding,
+                    CardDensity.Large => FooterFolderLargePadding,
+                    _ => FooterFolderPadding
                 })
-                : (isCompact ? FooterMetaCompactPadding : FooterMetaPadding);
-            MetaHost.CornerRadius = new CornerRadius(0, 0, innerRadius, innerRadius);
-            MetaHost.Background = ThemeService.Brush("SurfaceBrush");
-            MetaHost.BorderBrush = ThemeService.Brush("BorderBrush");
-            MetaHost.BorderThickness = FooterDividerThickness;
+                : (prefs.CardDensity switch
+                {
+                    CardDensity.Compact => FooterSingleCompactPadding,
+                    CardDensity.Large => FooterSingleLargePadding,
+                    _ => FooterSinglePadding
+                });
+            MetaHost.CornerRadius = new CornerRadius(0);
+            MetaHost.Background = TransparentBrush;
+            MetaHost.BorderBrush = TransparentBrush;
+            MetaHost.BorderThickness = ZeroThickness;
+            MetaStack.VerticalAlignment = VerticalAlignment.Top;
 
-            var secondaryBrush = ThemeService.Brush("TextSecondaryBrush");
-            TitleText.Foreground = ThemeService.Brush("WallpaperTitleBrush");
-            FolderCountText.Foreground = secondaryBrush;
-            FolderIcon.Foreground = ThemeService.Brush("PrimaryBrush");
-            TypeBadge.Background = TransparentBrush;
-            TypeBadgeText.Foreground = secondaryBrush;
-            SizeBadge.Background = TransparentBrush;
-            SizeBadgeText.Foreground = secondaryBrush;
-            MetaStack.VerticalAlignment = VerticalAlignment.Center;
+            // Match the sidebar rail's exact adaptive brightness ink so window glass speaks one visual language.
+            Brush titleBrush;
+            Brush metaBrush;
+            if (isLightSurface != themeLight)
+            {
+                titleBrush = isLightSurface ? AdaptiveDarkInkTitleBrush : AdaptiveLightInkTitleBrush;
+                metaBrush = isLightSurface ? AdaptiveDarkInkMetaBrush : AdaptiveLightInkMetaBrush;
+            }
+            else
+            {
+                titleBrush = ThemeService.Brush("WallpaperTitleBrush");
+                metaBrush = ThemeService.Brush("TextSecondaryBrush");
+            }
+            TitleText.Foreground = titleBrush;
+            MetaLeftText.Foreground = metaBrush;
+            MetaRightText.Foreground = metaBrush;
         }
 
-        // Neutral R18 micro-badge (top-left only when enabled & mature).
-        R18Badge.Background = R18PillBackgroundBrush;
-        R18Badge.BorderBrush = TransparentBrush;
-        R18Badge.BorderThickness = ZeroThickness;
-        UpdateRatingBadge(Cover);
-
-        // Quiet bottom-row metadata (zero collisions with baked-in "4K HDR" top-corner art).
-        string typeLabel = isFolder ? "" : CardLayoutSpec.FormatWallpaperTypeLabel(entry?.Wallpaper?.WallpaperType);
-        bool showType = CardLayoutSpec.IsBadgeVisible(prefs.CardShowTypeBadge, typeLabel);
-        TypeBadgeText.Text = typeLabel;
-        TypeBadge.Visibility = showType ? Visibility.Visible : Visibility.Collapsed;
-
-        bool showSize = CardLayoutSpec.IsBadgeVisible(prefs.CardShowSizeBadge, entry?.SizeBadge);
-        SizeBadgeText.Text = entry?.SizeBadge ?? "";
-        SizeBadge.Visibility = showSize ? Visibility.Visible : Visibility.Collapsed;
-
-        bool showFolderInfo = isFolder && !string.IsNullOrWhiteSpace(entry?.Folder?.CountLabel);
-        FolderIcon.Visibility = FolderCountText.Visibility = showFolderInfo ? Visibility.Visible : Visibility.Collapsed;
-
-        MetaRow.Visibility = showFolderInfo || showType || showSize ? Visibility.Visible : Visibility.Collapsed;
-
-        // Avoid sticking Minimal cards open or leaving stale hover borders after recycle.
-        bool active = _hovered || _focused;
-        Tile.BorderBrush = ThemeService.Brush(active ? "PrimaryBrush" : "BorderBrush");
-        UpdateMetaHostOpacity(active, animate: false);
+        UpdateMetadataRow(Cover);
+        SyncHoverAndFocusVisuals();
+        if (isOverlay) UpdateBandClip();
     }
 
-    private void UpdateRatingBadge(WallpaperInfo? info)
+    private void UpdateMetadataRow(WallpaperInfo? cover)
     {
-        bool show = _showRatingBadge && info?.EffectiveRating == WallpaperContentRating.Mature;
-        R18Badge.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        var entry = Entry;
+        if (entry?.Folder is { } folder)
+        {
+            string left = folder.ShortCountLabel;
+            string right = CardLayoutSpec.FormatFolderMetaRight(_showSizeBadge, entry.DiskSizeLabel, entry.SortBadge);
+            MetaLeftText.Text = left;
+            MetaRightText.Text = right;
+            MetaLeftText.Visibility = left.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            MetaRightText.Visibility = right.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            MetaRow.Visibility = left.Length > 0 || right.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
+
+        string typeLabel = CardLayoutSpec.FormatWallpaperTypeLabel(entry?.Wallpaper?.WallpaperType);
+        string singleLeft = CardLayoutSpec.FormatSingleMetaLeft(
+            _showTypeBadge,
+            typeLabel,
+            _showSizeBadge,
+            entry?.DiskSizeLabel,
+            _showRatingBadge,
+            cover?.EffectiveRating ?? WallpaperContentRating.Unknown);
+        string singleRight = CardLayoutSpec.FormatSingleMetaRight(_showSizeBadge, entry?.SortBadge);
+
+        MetaLeftText.Text = singleLeft;
+        MetaRightText.Text = singleRight;
+        MetaLeftText.Visibility = singleLeft.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        MetaRightText.Visibility = singleRight.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        MetaRow.Visibility = singleLeft.Length > 0 || singleRight.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    private void UpdateRatingBadge(WallpaperInfo? info) => UpdateMetadataRow(info);
 }

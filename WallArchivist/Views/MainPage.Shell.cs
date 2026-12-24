@@ -18,6 +18,8 @@ public sealed partial class MainPage
     private int _coverIndex;
     private string? _lastScene;
     private ElementTheme? _lastThemeMode;
+    private bool? _lastAdaptiveLightSurface;
+    private WindowFinish? _lastWindowFinish;
     private CardStyleSignature? _lastCardStyle;
     private bool _readabilityHooked;
     private bool _railLoadedHooked;
@@ -1012,6 +1014,7 @@ public sealed partial class MainPage
         } : null;
         (_railArt ??= new RailBackdrop(RailArt)).Show(prefs, art, themes.Draft ?? themes.Followed, showArt, themes.Translucent);
         ApplyTextReadability();
+        RefreshRealizedCards();
     }
 
     private void EnsureReadabilityHooked()
@@ -1299,7 +1302,9 @@ public sealed partial class MainPage
             else if (canAnchor && !itemSizeChanged)
                 _modeChangeAnchor = null;
         }
-        if (resized || _lastScene != prefs.Scene || _lastThemeMode != themes.Mode || cardStyleChanged) RefreshRealizedCards();
+        if (resized || _lastScene != prefs.Scene || _lastThemeMode != themes.Mode || cardStyleChanged
+            || _lastAdaptiveLightSurface != themes.IsLightAdaptiveSurface() || _lastWindowFinish != themes.Finish)
+            RefreshRealizedCards();
         if (restoreGalleryAnchor) WallpaperList.LayoutUpdated += RestoreGalleryPosition;
         InvalidateFilterStrip();
         RefreshPinnedSavedViews(force: true);
@@ -1322,6 +1327,8 @@ public sealed partial class MainPage
         }
         _lastScene = prefs.Scene;
         _lastThemeMode = themes.Mode;
+        _lastAdaptiveLightSurface = themes.IsLightAdaptiveSurface();
+        _lastWindowFinish = themes.Finish;
         _lastCardStyle = nextCardStyle;
         UpdateToolbarLayout();
         RefreshRailScrollFadeBrush();

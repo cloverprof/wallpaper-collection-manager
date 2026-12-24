@@ -32,16 +32,30 @@ public sealed partial class MainPage
         Sort
     }
 
-    // Collapsed sticky header surface/ink follows ThemeService.Mode (Light frosted + dark ink in Light Mode,
-    // Dark frosted + light ink in Dark Mode) so dark expanded banner art never forces a dark bar in Light Mode.
-    private static readonly Color SceneCollapsedSurfaceColor = Color.FromArgb(0xDC, 0x14, 0x18, 0x22);
+    // Collapsed sticky header surface/ink uses the exact same adaptive luminance signal as the sidebar rail
+    // (ThemeService.IsLightAdaptiveSurface) so bright frosted desktops never show a dark top bar next to dark rail text.
+    private static readonly Color SceneCollapsedDarkTopColor = Color.FromArgb(0xC0, 0x14, 0x18, 0x22);
+    private static readonly Color SceneCollapsedDarkBottomColor = Color.FromArgb(0x9C, 0x14, 0x18, 0x22);
     private static readonly Color SceneCollapsedHairlineColor = Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF);
-    private static readonly Color SceneCollapsedCaptionColor = Color.FromArgb(0xFF, 0xE6, 0xEC, 0xF5);
-    private static readonly Color SceneCollapsedLightSurfaceColor = Color.FromArgb(0xF0, 0xF4, 0xF6, 0xFA);
-    private static readonly Color SceneCollapsedLightHairlineColor = Color.FromArgb(0x22, 0x00, 0x00, 0x00);
+    private static readonly Color SceneCollapsedCaptionColor = Color.FromArgb(0xF0, 0xFF, 0xFF, 0xFF);
+    private static readonly Color SceneCollapsedLightSurfaceColor = Color.FromArgb(0xB8, 0xF4, 0xF6, 0xFA);
+    private static readonly Color SceneCollapsedLightHairlineColor = Color.FromArgb(0x1F, 0x00, 0x00, 0x00);
     private static readonly Color SceneCollapsedLightForegroundColor = Color.FromArgb(0xFF, 0x14, 0x18, 0x1F);
-    private static readonly Color SceneCollapsedLightCaptionColor = Color.FromArgb(0xF0, 0x2C, 0x35, 0x45);
+    private static readonly Color SceneCollapsedLightCaptionColor = Color.FromArgb(0xD9, 0x1F, 0x27, 0x33);
+    private static readonly LinearGradientBrush SceneCollapsedDarkGradientBrush = CreateSceneCollapsedDarkBrush();
     private const byte CompactAccentFillAlpha = 36; // ~14 %
+
+    private static LinearGradientBrush CreateSceneCollapsedDarkBrush()
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(0, 1)
+        };
+        brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = SceneCollapsedDarkTopColor });
+        brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = SceneCollapsedDarkBottomColor });
+        return brush;
+    }
 
     private readonly HeaderCollapseController _headerCollapse = new();
     private ScrollViewer? _attachedWallpaperScrollViewer;
@@ -309,18 +323,25 @@ public sealed partial class MainPage
     private void RefreshCollapsedChromeBrushes()
     {
         var themes = ThemeService.Active;
+        bool useLightBar = themes.IsLightAdaptiveSurface();
         if (themes.ShowScene)
         {
-            bool useLightBar = themes.Mode == ElementTheme.Light;
             _sceneSurfaceBrush ??= new SolidColorBrush();
             _sceneHairlineBrush ??= new SolidColorBrush();
             _sceneForegroundBrush ??= new SolidColorBrush();
             _sceneCaptionBrush ??= new SolidColorBrush();
-            _sceneSurfaceBrush.Color = useLightBar ? SceneCollapsedLightSurfaceColor : SceneCollapsedSurfaceColor;
+            if (useLightBar)
+            {
+                _sceneSurfaceBrush.Color = SceneCollapsedLightSurfaceColor;
+                _collapsedSurfaceBrush = _sceneSurfaceBrush;
+            }
+            else
+            {
+                _collapsedSurfaceBrush = SceneCollapsedDarkGradientBrush;
+            }
             _sceneHairlineBrush.Color = useLightBar ? SceneCollapsedLightHairlineColor : SceneCollapsedHairlineColor;
             _sceneForegroundBrush.Color = useLightBar ? SceneCollapsedLightForegroundColor : Microsoft.UI.Colors.White;
             _sceneCaptionBrush.Color = useLightBar ? SceneCollapsedLightCaptionColor : SceneCollapsedCaptionColor;
-            _collapsedSurfaceBrush = _sceneSurfaceBrush;
             _collapsedHairlineBrush = _sceneHairlineBrush;
             _collapsedForegroundBrush = _sceneForegroundBrush;
             _collapsedCaptionBrush = _sceneCaptionBrush;
@@ -328,7 +349,7 @@ public sealed partial class MainPage
         else
         {
             var canvas = themes.CanvasColor;
-            byte alpha = themes.Mode == ElementTheme.Light ? (byte)245 : (byte)235; // ~96 % / ~92 %
+            byte alpha = useLightBar ? (byte)245 : (byte)235; // ~96 % / ~92 %
             if (themes.Translucent)
             {
                 _translucentSurfaceBrush ??= new SolidColorBrush();
@@ -639,7 +660,7 @@ public sealed partial class MainPage
                 return;
 
             var title = mainWindow.AppWindow.TitleBar;
-            bool useLightSurface = themes.Mode == ElementTheme.Light;
+            bool useLightSurface = themes.IsLightAdaptiveSurface();
             var fg = themes.IsHighContrast
                 ? ThemeService.Brush("TextPrimaryBrush").Color
                 : useLightSurface ? SceneCollapsedLightForegroundColor : Microsoft.UI.Colors.White;

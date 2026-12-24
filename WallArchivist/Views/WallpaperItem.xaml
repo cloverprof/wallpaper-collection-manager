@@ -10,61 +10,54 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Uniform 4px top reserve aligns every card edge; folders reveal a quiet stacked-sheet lip. -->
+        <!-- Uniform 4px top reserve aligns every card edge; folders reveal a quiet stacked-sheet lip in all modes. -->
         <Border x:Name="FolderPeek" Grid.Row="0" Height="3" Margin="14,1,14,0"
                 CornerRadius="2,2,0,0" BorderThickness="0"
                 VerticalAlignment="Bottom" IsHitTestVisible="False" Visibility="Collapsed" />
 
-        <Grid x:Name="Tile" Grid.Row="1" CornerRadius="10" Background="{ThemeResource SurfaceBrush}"
-              BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1">
+        <Grid x:Name="Tile" Grid.Row="1" CornerRadius="10" Background="Transparent"
+              BorderBrush="{ThemeResource BorderBrush}" BorderThickness="0">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <Grid x:Name="Art" Grid.Row="0" Background="{ThemeResource BackgroundBrush}">
-                <SymbolIcon x:Name="PreviewPlaceholder" Symbol="Pictures" Opacity="0.50" Visibility="Collapsed"
+                <SymbolIcon x:Name="PreviewPlaceholder" Symbol="Pictures" Opacity="0.45" Visibility="Collapsed"
                             HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextSecondaryBrush}" />
                 <Image x:Name="PreviewImage" Stretch="UniformToFill" IsHitTestVisible="False" Canvas.ZIndex="0" />
                 <Image x:Name="StandbyImage" Stretch="UniformToFill" IsHitTestVisible="False" Canvas.ZIndex="1"
                        Visibility="Collapsed" />
-                <Border x:Name="R18Badge" CornerRadius="4" HorizontalAlignment="Left"
-                        VerticalAlignment="Top" Margin="7" Padding="5,1" BorderThickness="0"
-                        Visibility="Collapsed" IsHitTestVisible="False" Canvas.ZIndex="2">
-                    <TextBlock Text="R18" Foreground="#FFF7F8" FontSize="10" FontWeight="SemiBold"
-                               CharacterSpacing="30" />
-                </Border>
+                <!-- 20px-wide cover clone cropped to the exact bottom text band height for zero-cost frosted glass. -->
+                <Image x:Name="BandImage" Stretch="UniformToFill" IsHitTestVisible="False" Canvas.ZIndex="2"
+                       Visibility="Collapsed">
+                    <Image.Clip>
+                        <RectangleGeometry x:Name="BandClip" />
+                    </Image.Clip>
+                </Image>
             </Grid>
 
-            <!-- Single shared metadata host: overlays bottom of Art (Overlay/Minimal) or docks in Row 1 (Footer). -->
-            <Border x:Name="MetaHost" Grid.Row="0" VerticalAlignment="Bottom" Canvas.ZIndex="3"
+            <!-- Single shared metadata host: frosted glass overlay at Art bottom (Overlay/Minimal) or borderless caption in Row 1 (Footer). -->
+            <Border x:Name="MetaHost" Grid.Row="1" VerticalAlignment="Stretch" Canvas.ZIndex="3"
                     IsHitTestVisible="False">
-                <StackPanel x:Name="MetaStack" Spacing="3" VerticalAlignment="Bottom">
+                <StackPanel x:Name="MetaStack" Spacing="3" VerticalAlignment="Top">
                     <TextBlock x:Name="TitleText" FontSize="13" FontWeight="SemiBold"
                                TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                                LineHeight="17.5" LineStackingStrategy="BlockLineHeight"
                                Foreground="{ThemeResource WallpaperTitleBrush}" />
-                    <Grid x:Name="MetaRow" ColumnSpacing="6" MinHeight="16">
+                    <Grid x:Name="MetaRow" ColumnSpacing="8" MinHeight="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <FontIcon x:Name="FolderIcon" Glyph="&#xE8B7;" FontSize="11" Visibility="Collapsed"
-                                      VerticalAlignment="Center" Foreground="{ThemeResource PrimaryBrush}" />
-                            <TextBlock x:Name="FolderCountText" FontSize="11" TextWrapping="NoWrap"
-                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                       Visibility="Collapsed" Foreground="{ThemeResource TextSecondaryBrush}" />
-                            <Border x:Name="TypeBadge" VerticalAlignment="Center" Visibility="Collapsed">
-                                <TextBlock x:Name="TypeBadgeText" FontSize="10.5" FontWeight="Normal"
-                                           TextWrapping="NoWrap" />
-                            </Border>
-                        </StackPanel>
-                        <Border x:Name="SizeBadge" Grid.Column="1"
-                                HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed">
-                            <TextBlock x:Name="SizeBadgeText" FontSize="10.5" FontWeight="Normal"
-                                       TextWrapping="NoWrap" />
-                        </Border>
+                        <TextBlock x:Name="MetaLeftText" Grid.Column="0" FontSize="12" FontWeight="Normal"
+                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" Visibility="Collapsed"
+                                   Typography.NumeralAlignment="Tabular" />
+                        <TextBlock x:Name="MetaRightText" Grid.Column="1" FontSize="12" FontWeight="Normal"
+                                   TextWrapping="NoWrap" HorizontalAlignment="Right"
+                                   VerticalAlignment="Center" Visibility="Collapsed"
+                                   Typography.NumeralAlignment="Tabular" />
                     </Grid>
                 </StackPanel>
             </Border>

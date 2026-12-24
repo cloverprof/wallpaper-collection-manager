@@ -224,7 +224,7 @@ public sealed partial class MainPage
         {
             bool updated = await ViewModel.RefreshDiskSizesAsync();
             if (!CanTouchUi || !IsLoaded) return;
-            if (updated && ViewModel.SortsByDiskSize) UpdateUI();
+            if (updated && (ViewModel.SortsByDiskSize || ThemeService.Active.Current.CardShowSizeBadge)) UpdateUI();
         }
         finally
         {

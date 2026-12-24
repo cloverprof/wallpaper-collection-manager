@@ -22,6 +22,7 @@ public sealed record FacetOption(FacetKey Key, string Name, int Count, string? C
 {
     internal uint LatestSubscriptionTime { get; init; }
     internal long TotalBytes { get; init; }
+    internal int KnownSizeCount { get; init; }
     internal uint LatestCreationTime { get; init; }
     internal uint LatestUpdateTime { get; init; }
     internal ulong MaxSubscribers { get; init; }
@@ -29,6 +30,7 @@ public sealed record FacetOption(FacetKey Key, string Name, int Count, string? C
     internal double BestScore { get; init; }
     internal int ApprovedCount { get; init; }
     public string CountLabel => Services.UiText.Format($"{Count:N0} 张壁纸");
+    public string ShortCountLabel => Services.UiText.Format($"{Count:N0} 张");
     public override string ToString() => $"{Name}（{Count}）";
 }
 
@@ -492,7 +494,7 @@ public sealed class ClassificationIndex
         string normalizedQuery = TextKey.Normalize(query);
         var choices = new Dictionary<FacetKey,
             (string Name, int Count, string CoverWallpaperKey, int CoverPriority,
-             uint LatestSubscriptionTime, long TotalBytes,
+             uint LatestSubscriptionTime, long TotalBytes, int KnownSizeCount,
              uint LatestCreationTime, uint LatestUpdateTime,
              ulong MaxSubscribers, ulong MaxFavorites, double BestScore, int ApprovedCount)>();
         var selectedSet = selected.ToHashSet();
@@ -548,6 +550,7 @@ public sealed class ClassificationIndex
             {
                 LatestSubscriptionTime = pair.Value.LatestSubscriptionTime,
                 TotalBytes = pair.Value.TotalBytes,
+                KnownSizeCount = pair.Value.KnownSizeCount,
                 LatestCreationTime = pair.Value.LatestCreationTime,
                 LatestUpdateTime = pair.Value.LatestUpdateTime,
                 MaxSubscribers = pair.Value.MaxSubscribers,
@@ -562,13 +565,14 @@ public sealed class ClassificationIndex
             int priority = coverPriority?.Invoke(key, wallpaperKey) ?? 0;
             if (!choices.TryGetValue(key, out var previous))
                 choices[key] = (name, 1, wallpaperKey, priority,
-                    m.SubscriptionTime, m.DiskBytes, m.CreationTime, m.UpdateTime,
+                    m.SubscriptionTime, m.DiskBytes, m.DiskBytes > 0 ? 1 : 0, m.CreationTime, m.UpdateTime,
                     m.Subscribers, m.Favorites, m.Score, m.IsApproved ? 1 : 0);
             else
             {
                 previous.Count++;
                 previous.LatestSubscriptionTime = Math.Max(previous.LatestSubscriptionTime, m.SubscriptionTime);
                 previous.TotalBytes += m.DiskBytes;
+                if (m.DiskBytes > 0) previous.KnownSizeCount++;
                 previous.LatestCreationTime = Math.Max(previous.LatestCreationTime, m.CreationTime);
                 previous.LatestUpdateTime = Math.Max(previous.LatestUpdateTime, m.UpdateTime);
                 previous.MaxSubscribers = Math.Max(previous.MaxSubscribers, m.Subscribers);
