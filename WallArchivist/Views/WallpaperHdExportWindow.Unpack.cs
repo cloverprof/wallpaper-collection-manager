@@ -129,13 +129,12 @@ internal sealed partial class WallpaperHdExportWindow
         var selection = ThemeService.Brush("SelectionBrush");
         var primary = ThemeService.Brush("PrimaryBrush");
         var textPrimary = ThemeService.Brush("TextPrimaryBrush");
-        var border = _cardBorderBrush ?? ThemeService.Brush("BorderBrush");
 
         void StylePill(ToggleButton btn, bool active)
         {
             btn.IsChecked = active;
             btn.Background = active ? selection : _transparentBrush;
-            btn.BorderBrush = active ? primary : border;
+            btn.BorderBrush = active ? primary : _transparentBrush;
             btn.Foreground = active ? primary : textPrimary;
         }
 
@@ -359,12 +358,14 @@ internal sealed partial class WallpaperHdExportWindow
         {
             Process.Start(new ProcessStartInfo
             {
-                FileName = "explorer.exe",
-                Arguments = $"\"{_lastOutputFolder}\"",
+                FileName = _lastOutputFolder,
                 UseShellExecute = true
             });
         }
-        catch (Exception) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Debug.WriteLine($"OpenOutputFolderButton_Click skipped: {ex.Message}");
+        }
     }
 
     private void CancelThumbnailLoads()

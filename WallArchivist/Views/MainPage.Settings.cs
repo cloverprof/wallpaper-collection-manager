@@ -28,6 +28,9 @@ public sealed partial class MainPage
         bool light = themes.Mode == ElementTheme.Light;
         var secondaryBrush = BuildSettingsSecondaryBrush(themes, light);
         var separatorBrush = BuildSettingsSeparatorBrush(themes, light);
+        var segmentTrackBrush = BuildSettingsSegmentTrackBrush(themes, light);
+        var segmentBorderBrush = BuildSettingsSegmentBorderBrush(themes, light);
+        var transparentBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
         var flyout = UiFlyouts.Decorate(new Flyout
         {
@@ -53,9 +56,12 @@ public sealed partial class MainPage
             [UiText.Get("深色"), UiText.Get("浅色"), UiText.Get("跟随系统")],
             colorIndex,
             secondaryBrush,
+            segmentTrackBrush,
+            segmentBorderBrush,
+            transparentBrush,
             index =>
             {
-                SetQuickSegmentActive(colorButtons, index);
+                SetQuickSegmentActive(colorButtons, index, transparentBrush);
                 try
                 {
                     var active = ThemeService.Active;
@@ -66,6 +72,8 @@ public sealed partial class MainPage
                     root.RequestedTheme = active.Mode;
                     secondaryBrush.Color = ComputeSettingsSecondaryColor(active, isLightNow);
                     separatorBrush.Color = ComputeSettingsSeparatorColor(active, isLightNow);
+                    segmentTrackBrush.Color = ComputeSettingsSegmentTrackColor(active, isLightNow);
+                    segmentBorderBrush.Color = ComputeSettingsSegmentBorderColor(active, isLightNow);
                     UiFlyouts.RefreshTheme(flyout);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
@@ -83,10 +91,13 @@ public sealed partial class MainPage
             ["中文", "English"],
             langIndex,
             secondaryBrush,
+            segmentTrackBrush,
+            segmentBorderBrush,
+            transparentBrush,
             index =>
             {
                 bool targetEnglish = index == 1;
-                SetQuickSegmentActive(langButtons, targetEnglish ? 1 : 0);
+                SetQuickSegmentActive(langButtons, targetEnglish ? 1 : 0, transparentBrush);
                 if (targetEnglish == UiText.IsEnglish) return;
                 flyout.Hide();
                 try
@@ -95,7 +106,7 @@ public sealed partial class MainPage
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or COMException)
                 {
-                    SetQuickSegmentActive(langButtons, UiText.IsEnglish ? 1 : 0);
+                    SetQuickSegmentActive(langButtons, UiText.IsEnglish ? 1 : 0, transparentBrush);
                     ShowToastNotification(UiText.Get("切换语言失败"), error.Message);
                 }
             });
@@ -118,9 +129,12 @@ public sealed partial class MainPage
             [UiText.Get("托盘"), UiText.Get("退出")],
             closeIndex,
             secondaryBrush,
+            segmentTrackBrush,
+            segmentBorderBrush,
+            transparentBrush,
             index =>
             {
-                SetQuickSegmentActive(closeButtons, index);
+                SetQuickSegmentActive(closeButtons, index, transparentBrush);
                 try
                 {
                     App.Current.SaveCloseBehavior(closeValues[index]);
@@ -270,6 +284,12 @@ public sealed partial class MainPage
     private static SolidColorBrush BuildSettingsSeparatorBrush(ThemeService themes, bool light) =>
         new(ComputeSettingsSeparatorColor(themes, light));
 
+    private static SolidColorBrush BuildSettingsSegmentTrackBrush(ThemeService themes, bool light) =>
+        new(ComputeSettingsSegmentTrackColor(themes, light));
+
+    private static SolidColorBrush BuildSettingsSegmentBorderBrush(ThemeService themes, bool light) =>
+        new(ComputeSettingsSegmentBorderColor(themes, light));
+
     private static Color ComputeSettingsSecondaryColor(ThemeService themes, bool light)
     {
         if (themes.IsHighContrast)
@@ -286,12 +306,33 @@ public sealed partial class MainPage
             : Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF);
     }
 
+    private static Color ComputeSettingsSegmentTrackColor(ThemeService themes, bool light)
+    {
+        if (themes.IsHighContrast)
+            return ThemeService.Brush("SurfaceBrush").Color;
+        return light
+            ? Color.FromArgb(0x14, 0x0F, 0x17, 0x2A)
+            : Color.FromArgb(0x36, 0x08, 0x0D, 0x16);
+    }
+
+    private static Color ComputeSettingsSegmentBorderColor(ThemeService themes, bool light)
+    {
+        if (themes.IsHighContrast)
+            return ThemeService.Brush("TextPrimaryBrush").Color;
+        return light
+            ? Color.FromArgb(0x20, 0x0F, 0x17, 0x2A)
+            : Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF);
+    }
+
     private static StackPanel BuildQuickSettingsSegmented(
         string title,
         ToggleButton[] buttons,
         string[] labels,
         int activeIndex,
         Brush secondaryBrush,
+        Brush segmentTrackBrush,
+        Brush segmentBorderBrush,
+        Brush transparentBrush,
         Action<int> onSelected)
     {
         var section = new StackPanel { Spacing = 4 };
@@ -302,22 +343,27 @@ public sealed partial class MainPage
             Foreground = secondaryBrush
         });
 
-        var row = new Grid { ColumnSpacing = 5 };
+        var row = new Grid { ColumnSpacing = 2 };
         for (int i = 0; i < buttons.Length; i++)
         {
             row.ColumnDefinitions.Add(new ColumnDefinition());
             int index = i;
+            bool active = i == activeIndex;
             var btn = new ToggleButton
             {
                 Content = labels[i],
                 FontSize = 12,
                 MinWidth = 0,
-                MinHeight = 30,
-                Padding = new Thickness(6, 3, 6, 3),
+                MinHeight = 28,
+                Height = 28,
+                Padding = new Thickness(6, 0, 6, 0),
                 CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1),
+                Background = active ? ThemeService.Brush("SelectionBrush") : transparentBrush,
+                BorderBrush = active ? ThemeService.Brush("PrimaryBrush") : transparentBrush,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
-                IsChecked = i == activeIndex
+                IsChecked = active
             };
             AutomationProperties.SetName(btn, $"{title} · {labels[i]}");
             btn.Click += (_, _) =>
@@ -330,16 +376,29 @@ public sealed partial class MainPage
             buttons[i] = btn;
         }
 
-        section.Children.Add(row);
+        section.Children.Add(new Border
+        {
+            Background = segmentTrackBrush,
+            BorderBrush = segmentBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(2),
+            Child = row
+        });
         return section;
     }
 
-    private static void SetQuickSegmentActive(ToggleButton[] buttons, int activeIndex)
+    private static void SetQuickSegmentActive(ToggleButton[] buttons, int activeIndex, Brush transparentBrush)
     {
+        var selection = ThemeService.Brush("SelectionBrush");
+        var primary = ThemeService.Brush("PrimaryBrush");
         for (int i = 0; i < buttons.Length; i++)
         {
-            if (buttons[i] is not null)
-                buttons[i].IsChecked = i == activeIndex;
+            if (buttons[i] is not { } btn) continue;
+            bool active = i == activeIndex;
+            btn.IsChecked = active;
+            btn.Background = active ? selection : transparentBrush;
+            btn.BorderBrush = active ? primary : transparentBrush;
         }
     }
 

@@ -234,6 +234,29 @@ public sealed partial class SimilarWallpapersWindow
 
         var infoStack = new StackPanel { Spacing = 8, Padding = new Thickness(12, 10, 12, 12) };
         infoStack.Children.Add(titleRow);
+        if (metrics.IsHighestResolution || metrics.IsLargestSize)
+        {
+            var advParts = new List<string>(2);
+            if (metrics.IsHighestResolution) advParts.Add(UiText.Get("更高分辨率"));
+            if (metrics.IsLargestSize) advParts.Add(UiText.Get("更大体积"));
+            var advRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+            advRow.Children.Add(new FontIcon
+            {
+                Glyph = "\uE73E",
+                FontSize = 11,
+                Foreground = _goodBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            advRow.Children.Add(new TextBlock
+            {
+                Text = string.Join(" · ", advParts),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _goodBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            infoStack.Children.Add(advRow);
+        }
         infoStack.Children.Add(specsPanel);
         if (refElement is not null) infoStack.Children.Add(refElement);
         infoStack.Children.Add(keepOnlyButton);

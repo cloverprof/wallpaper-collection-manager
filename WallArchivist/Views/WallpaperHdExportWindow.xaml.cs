@@ -257,7 +257,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
         Border[] cards =
         [
-            TopStripCard, ControlsCard, PreviewStageCard, ExportActionBar,
+            ControlsCard, PreviewStageCard, ExportActionBar,
             UnpackToolbarCard, UnpackListCard, UnpackActionBar
         ];
         foreach (var card in cards)
@@ -266,8 +266,15 @@ internal sealed partial class WallpaperHdExportWindow : Window
             card.BorderBrush = _cardBorderBrush;
         }
 
-        TabSegmentTrack.Background = _subtleBrush;
-        TabSegmentTrack.BorderBrush = _cardBorderBrush;
+        Border[] segTracks =
+        [
+            TabSegmentTrack, ResSegmentTrack, FormatSegmentTrack, DelaySegmentTrack, UnpackFilterPanel
+        ];
+        foreach (var track in segTracks)
+        {
+            track.Background = _subtleBrush;
+            track.BorderBrush = _cardBorderBrush;
+        }
         TypeBadgeBorder.Background = ThemeService.Brush("SelectionBrush");
         TypeBadgeBorder.BorderBrush = _cardBorderBrush;
         SourceResBadgeBorder.Background = _subtleBrush;
@@ -459,22 +466,23 @@ internal sealed partial class WallpaperHdExportWindow : Window
         var primary = ThemeService.Brush("PrimaryBrush");
         var textPrimary = ThemeService.Brush("TextPrimaryBrush");
         var textSecondary = ThemeService.Brush("TextSecondaryBrush");
-        var border = _cardBorderBrush ?? ThemeService.Brush("BorderBrush");
 
         void StylePill(ToggleButton btn, bool active)
         {
             btn.IsChecked = active;
             btn.Background = active ? selection : _transparentBrush;
-            btn.BorderBrush = active ? primary : border;
+            btn.BorderBrush = active ? primary : _transparentBrush;
             btn.Foreground = active ? primary : textPrimary;
         }
 
         ExportTabButton.IsChecked = !_isUnpackTab;
         ExportTabButton.Background = !_isUnpackTab ? selection : _transparentBrush;
+        ExportTabButton.BorderBrush = !_isUnpackTab ? primary : _transparentBrush;
         ExportTabButton.Foreground = !_isUnpackTab ? primary : textSecondary;
 
         UnpackTabButton.IsChecked = _isUnpackTab;
         UnpackTabButton.Background = _isUnpackTab ? selection : _transparentBrush;
+        UnpackTabButton.BorderBrush = _isUnpackTab ? primary : _transparentBrush;
         UnpackTabButton.Foreground = _isUnpackTab ? primary : textSecondary;
 
         StylePill(ResOriginalButton, _preset == ExportResolutionPreset.Original);

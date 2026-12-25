@@ -193,6 +193,7 @@ public sealed partial class RandomPickDeckWindow : Window
             var rects = TourChromeHelper.ComputePassthroughRects(
                 Root,
                 Root.XamlRoot.RasterizationScale,
+                ModeSwitchCard,
                 _tourChrome.Root);
             nonClient.SetRegionRects(NonClientRegionKind.Passthrough, rects);
         }
@@ -435,7 +436,12 @@ public sealed partial class RandomPickDeckWindow : Window
         TopStripCard.BorderBrush = rim;
         ModeSwitchCard.Background = _cardSubtleBrush;
         ModeSwitchCard.BorderBrush = _cardBorderBrush;
+        BatchSegmentTrack.Background = _cardSubtleBrush;
+        BatchSegmentTrack.BorderBrush = _cardBorderBrush;
+        ScopeBadge.Background = _cardSubtleBrush;
         ScopeBadge.BorderBrush = _cardBorderBrush;
+        PkProgressBadge.Background = _cardSubtleBrush;
+        PkProgressBadge.BorderBrush = _cardBorderBrush;
         PoolDrawerHost.Background = _cardBrush;
         PoolDrawerHost.BorderBrush = rim;
         PkVsBadge.Background = _cardBrush;
@@ -519,8 +525,10 @@ public sealed partial class RandomPickDeckWindow : Window
         var borderBrush = _cardBorderBrush;
 
         DeckModeButton.Background = !_isPkMode ? selectionBrush : transparent;
+        DeckModeButton.BorderBrush = !_isPkMode ? primaryBrush : transparent;
         DeckModeButton.Foreground = !_isPkMode ? primaryBrush : _textSecondaryBrush;
         PkModeButton.Background = _isPkMode ? selectionBrush : transparent;
+        PkModeButton.BorderBrush = _isPkMode ? primaryBrush : transparent;
         PkModeButton.Foreground = _isPkMode ? primaryBrush : _textSecondaryBrush;
 
         UnplayedFirstToggle.IsChecked = _unplayedFirst;
@@ -533,7 +541,7 @@ public sealed partial class RandomPickDeckWindow : Window
             bool active = btn.Tag is string s && int.TryParse(s, out int val) && val == _batchSize;
             btn.IsChecked = active;
             btn.Background = active ? selectionBrush : transparent;
-            btn.BorderBrush = active ? primaryBrush : borderBrush;
+            btn.BorderBrush = active ? primaryBrush : transparent;
             btn.Foreground = active ? primaryBrush : _textPrimaryBrush;
         }
         bool isCustom = !RandomPickDeckService.SupportedBatchSizes.Contains(_batchSize);

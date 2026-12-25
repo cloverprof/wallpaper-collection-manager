@@ -1505,20 +1505,11 @@ namespace WallArchivist.Views
             _batchOperationRunning = true;
             try
             {
-                // 打开播放列表编辑器对话框
+                // 打开统一双页签播放列表编辑器对话框（WA 定时播单 + WE 原生播单）
                 var dialog = new PlaylistEditorDialog { XamlRoot = XamlRoot };
+                dialog.ConfigureEnginePlaylists(new WallpaperEnginePlaylists(WallpaperEngineExecutable()), ViewModel.WallpaperSetLibrary);
                 FitBatchDialog(dialog);
-
-                // 显示对话框
-                if (await TryShowContentDialogAsync(dialog) is null) return;
-                if (dialog.OpenEnginePlaylists && XamlRoot is not null)
-                {
-                    var store = new WallpaperEnginePlaylists(WallpaperEngineExecutable());
-                    var engineEditor = new EnginePlaylistEditorDialog(store, ViewModel.WallpaperSetLibrary) { XamlRoot = XamlRoot };
-                    FitBatchDialog(engineEditor);
-                    engineEditor.FitEntries(XamlRoot.Size.Height);
-                    await TryShowContentDialogAsync(engineEditor);
-                }
+                await TryShowContentDialogAsync(dialog);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {

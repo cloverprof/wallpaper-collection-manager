@@ -34,9 +34,13 @@
                 <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
             </Style>
             <Style x:Key="TargetToggle" TargetType="ToggleButton">
-                <Setter Property="Padding" Value="14,7" />
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="MinWidth" Value="132" />
+                <Setter Property="Height" Value="30" />
+                <Setter Property="Padding" Value="12,0" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="MinWidth" Value="124" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="Background" Value="Transparent" />
             </Style>
         </Grid.Resources>
         <Grid.RowDefinitions>
@@ -70,9 +74,9 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Border x:Name="TargetSwitchCard" Padding="3" CornerRadius="11" Background="{StaticResource SurfaceBrush}"
+            <Border x:Name="TargetSwitchCard" Padding="2" CornerRadius="8"
                     BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
-                <StackPanel Orientation="Horizontal" Spacing="3">
+                <StackPanel Orientation="Horizontal" Spacing="2">
                     <ToggleButton x:Name="RailTarget" Style="{StaticResource TargetToggle}">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE89F;" FontSize="14" />
@@ -256,8 +260,8 @@
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
                         <TextBlock x:Name="PreviewTitle" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
                         <TextBlock x:Name="PreviewHint" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" />
-                        <Border x:Name="AutoChip" HorizontalAlignment="Left" CornerRadius="9" Padding="9,3"
-                                Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                        <Border x:Name="AutoChip" HorizontalAlignment="Left" CornerRadius="6" Padding="8,3"
+                                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon x:Name="AutoChipGlyph" Glyph="&#xE945;" FontSize="11.5" Foreground="{StaticResource PrimaryBrush}" />
                                 <TextBlock x:Name="AutoChipText" FontSize="11.5" Foreground="{StaticResource TextPrimaryBrush}" />

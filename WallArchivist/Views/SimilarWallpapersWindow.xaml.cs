@@ -173,8 +173,6 @@ public sealed partial class SimilarWallpapersWindow : Window
     private void ApplyLocalizedText()
     {
         WindowTitleText.Text = UiText.Get("相似壁纸对比");
-        PrevGroupLabel.Text = UiText.Get("上一组");
-        NextGroupLabel.Text = UiText.Get("下一组");
         SkipIgnoreLabel.Text = UiText.Get("并非相似");
         ResetIgnoredLabel.Text = UiText.Get("重置忽略");
         EmptyResetIgnoredButton.Content = UiText.Get("重置忽略");
@@ -189,8 +187,8 @@ public sealed partial class SimilarWallpapersWindow : Window
         ToolTipService.SetToolTip(ResetIgnoredButton, UiText.Get("清空所有已忽略的“并非相似”配对记录"));
         ToolTipService.SetToolTip(ShortcutsHelpButton, UiText.Get("查看键盘快捷键"));
 
-        AutomationProperties.SetName(PrevGroupButton, PrevGroupLabel.Text);
-        AutomationProperties.SetName(NextGroupButton, NextGroupLabel.Text);
+        AutomationProperties.SetName(PrevGroupButton, UiText.Get("上一组"));
+        AutomationProperties.SetName(NextGroupButton, UiText.Get("下一组"));
         AutomationProperties.SetName(SkipIgnoreButton, SkipIgnoreLabel.Text);
         AutomationProperties.SetName(GroupPickerCombo, UiText.Get("选择相似壁纸分组"));
     }
@@ -216,10 +214,11 @@ public sealed partial class SimilarWallpapersWindow : Window
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
         bool light = palette.IsLight;
 
-        WindowMaterialHelper.SetBrushColor(_panelBrush, ClampAlpha(palette.Panel, 134, 218));
-        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, ClampAlpha(palette.PanelSubtle, 24, 96));
-        WindowMaterialHelper.SetBrushColor(_cardBrush, ClampAlpha(palette.Card, 150, 214));
-        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, ClampAlpha(palette.CardHover, 166, 228));
+        bool darkLiveGlass = palette.IsTranslucent && !light && signature.Material.LiveGlassAttached;
+        WindowMaterialHelper.SetBrushColor(_panelBrush, darkLiveGlass ? palette.Panel : ClampAlpha(palette.Panel, 134, 218));
+        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, darkLiveGlass ? palette.PanelSubtle : ClampAlpha(palette.PanelSubtle, 24, 96));
+        WindowMaterialHelper.SetBrushColor(_cardBrush, darkLiveGlass ? palette.Card : ClampAlpha(palette.Card, 150, 214));
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, darkLiveGlass ? palette.CardHover : ClampAlpha(palette.CardHover, 166, 228));
         WindowMaterialHelper.SetBrushColor(_cardHoverBorderBrush, light ? CardLayoutSpec.HoverBorderLight : CardLayoutSpec.HoverBorderDark);
         WindowMaterialHelper.SetBrushColor(_coverWellBrush, palette.IsTranslucent
             ? (light ? Color.FromArgb(72, 226, 232, 240) : Color.FromArgb(52, 255, 255, 255))
@@ -230,7 +229,7 @@ public sealed partial class SimilarWallpapersWindow : Window
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
         WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
         WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
-        WindowMaterialHelper.SetBrushColor(_pillBgBrush, ClampAlpha(palette.PillBackground, 120, 214));
+        WindowMaterialHelper.SetBrushColor(_pillBgBrush, darkLiveGlass ? palette.PillBackground : ClampAlpha(palette.PillBackground, 120, 214));
         WindowMaterialHelper.SetBrushColor(_pillBorderBrush, palette.PillBorder);
         WindowMaterialHelper.SetBrushColor(_accentBrush, signature.PrimaryColor);
         double accentLuma = (0.2126 * signature.PrimaryColor.R + 0.7152 * signature.PrimaryColor.G + 0.0722 * signature.PrimaryColor.B) / 255.0;
@@ -255,9 +254,9 @@ public sealed partial class SimilarWallpapersWindow : Window
 
         var chromeRim = WindowMaterialHelper.UpdateGlassRimBrush(
             ref _glassRimBrush, palette.IsTranslucent, light, _borderHairlineBrush);
-        NavBarCard.BorderBrush = chromeRim;
+        NavGroupStrip.BorderBrush = _borderHairlineBrush;
         EmptyStateCard.BorderBrush = chromeRim;
-        StatusFooterBorder.BorderBrush = chromeRim;
+        StatusFooterBorder.BorderBrush = _borderHairlineBrush;
         TitleBarScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _topScrimBrush, palette);
 
         if (!_themeBindingsInitialized)
@@ -269,19 +268,15 @@ public sealed partial class SimilarWallpapersWindow : Window
             ProgressPill.Background = _pillBgBrush;
             ProgressPill.BorderBrush = _borderHairlineBrush;
             ProgressPillText.Foreground = _textPrimaryBrush;
-            ShortcutsHelpButton.Background = _panelSubtleBrush;
-            ShortcutsHelpButton.BorderBrush = _borderHairlineBrush;
+            ShortcutsHelpButton.Background = _transparentBrush;
+            ShortcutsHelpButton.BorderBrush = _transparentBrush;
             ShortcutsIcon.Foreground = _textPrimaryBrush;
 
-            NavBarCard.Background = _panelBrush;
-            PrevGroupButton.Background = _panelSubtleBrush;
-            PrevGroupButton.BorderBrush = _borderHairlineBrush;
-            NextGroupButton.Background = _panelSubtleBrush;
-            NextGroupButton.BorderBrush = _borderHairlineBrush;
-            SkipIgnoreButton.Background = _panelSubtleBrush;
-            SkipIgnoreButton.BorderBrush = _borderHairlineBrush;
-            ResetIgnoredButton.Background = _panelSubtleBrush;
-            ResetIgnoredButton.BorderBrush = _borderHairlineBrush;
+            NavGroupStrip.Background = _panelSubtleBrush;
+            PrevGroupButton.Foreground = _textPrimaryBrush;
+            NextGroupButton.Foreground = _textPrimaryBrush;
+            SkipIgnoreButton.Foreground = _textPrimaryBrush;
+            ResetIgnoredButton.Foreground = _textPrimaryBrush;
             ScanSummaryText.Foreground = _textSecondaryBrush;
             GroupDiffSummaryText.Foreground = _accentBrush;
 
@@ -292,7 +287,7 @@ public sealed partial class SimilarWallpapersWindow : Window
             EmptyResetIgnoredButton.Background = _panelSubtleBrush;
             EmptyResetIgnoredButton.BorderBrush = _borderHairlineBrush;
 
-            StatusFooterBorder.Background = _panelBrush;
+            StatusFooterBorder.Background = _transparentBrush;
             BusyRing.Foreground = _accentBrush;
             StatusTextBlock.Foreground = _textSecondaryBrush;
             FooterHintText.Foreground = _textSecondaryBrush;
