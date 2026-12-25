@@ -215,22 +215,22 @@ internal static class WallpaperConfigChecks
         var prefs = store.GetPreferences();
         check(Math.Abs(prefs.Opacity - 1.0) < 1e-6 && !prefs.AutoCollapse,
             "WallpaperConfigWindowPreferences defaults to Opacity=1.0 and AutoCollapse=false");
-        prefs.Opacity = .78;
+        prefs.Opacity = .40;
         store.SavePreferences(prefs);
         var legacy = new WallpaperConfigStore(profileDir.FullName).GetPreferences();
-        check(legacy.SurfaceOpacity == .97 && legacy.AlwaysOnTop == prefs.AlwaysOnTop,
-            "Studio legacy window alpha migrates to a readable surface without changing pin state");
+        check(legacy.SurfaceOpacity == .78 && legacy.AlwaysOnTop == prefs.AlwaysOnTop,
+            "Studio legacy window alpha (<55%) migrates to a readable glass surface without changing pin state");
         foreach (double value in new[] { double.NaN, double.NegativeInfinity, double.PositiveInfinity, -1, 5 })
         {
             prefs.Opacity = value;
             store.SavePreferences(prefs);
-            check(store.GetPreferences().SurfaceOpacity is >= .94 and <= 1,
+            check(store.GetPreferences().SurfaceOpacity is >= .55 and <= 1,
                 "Studio never forwards non-finite or unsafe surface alpha");
         }
-        prefs.Opacity = .95;
+        prefs.Opacity = .72;
         store.SavePreferences(prefs);
-        check(new WallpaperConfigStore(profileDir.FullName).GetPreferences().SurfaceOpacity == .95,
-            "Studio retains explicitly selected surface tint");
+        check(new WallpaperConfigStore(profileDir.FullName).GetPreferences().SurfaceOpacity == .72,
+            "Studio retains explicitly selected 55%-100% glass surface tint");
         prefs.Opacity = 0.1; // Should clamp to 0.25
         prefs.DisplayMode = WallpaperConfigDisplayMode.Sidebar;
         store.SavePreferences(prefs);

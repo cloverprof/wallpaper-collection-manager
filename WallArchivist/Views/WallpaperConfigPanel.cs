@@ -203,8 +203,8 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             PeekChanged?.Invoke(_peekButton.IsChecked == true ? _headerBar : null);
         };
         headerActions.Children.Add(_peekButton);
-        _surfaceBar = new StudioScrubberBar(UiText.Get("面板不透明度"), 94, 100, 1, 100, x => $"{x:0}%");
-        ToolTipService.SetToolTip(_surfaceBar, UiText.Get("为保证滑块可读，浮窗底板不透明度范围为 94% 到 100%。"));
+        _surfaceBar = new StudioScrubberBar(UiText.Get("面板不透明度"), 55, 100, 1, 78, x => $"{x:0}%");
+        ToolTipService.SetToolTip(_surfaceBar, UiText.Get("调节浮窗玻璃底板不透明度（55%–100%），在通透液态玻璃与清晰可读间自由平衡。"));
         _surfaceBar.Edited += (value, _) =>
         {
             SyncHostSurfaceBackground();
@@ -285,7 +285,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         Children.Add(_headerBar);
 
         // 2. Quick bar + filter box
-        var quickArea = new StackPanel { Padding = new Thickness(12, 0, 12, 8), Spacing = 6 };
+        var quickArea = new StackPanel { Padding = new Thickness(12, 0, 12, 6), Spacing = 5 };
         var controlsRow = new Grid { ColumnSpacing = 5 };
         controlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         controlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -299,8 +299,10 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _monitorCombo.SelectionChanged += MonitorCombo_SelectionChanged;
         controlsRow.Children.Add(_monitorCombo);
 
-        var playbackRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var playbackRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
         _applyNowButton = MakeCompactButton("\uE768", UiText.Get("将此壁纸应用到所选屏幕"));
+        _applyNowButton.Background = _studioPresetBgBrush;
+        _applyNowButton.BorderBrush = _studioCardBorderBrush;
         _applyNowButton.Click += async (_, _) => await SafeRunAsync(() => ApplyWallpaperToTargetMonitorAsync(forceSwitch: true));
         playbackRow.Children.Add(_applyNowButton);
 
@@ -308,7 +310,8 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _pauseButton = new ToggleButton
         {
             Width = 30, Height = 30, Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(6), Content = _pauseIcon
+            CornerRadius = new CornerRadius(6), Content = _pauseIcon,
+            Background = _studioPresetBgBrush, BorderBrush = _studioCardBorderBrush
         };
         ToolTipService.SetToolTip(_pauseButton, UiText.Get("暂停 / 继续壁纸播放"));
         _pauseButton.Click += async (_, _) => await SafeRunAsync(async () =>
@@ -324,7 +327,8 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _muteButton = new ToggleButton
         {
             Width = 30, Height = 30, Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(6), Content = _muteIcon
+            CornerRadius = new CornerRadius(6), Content = _muteIcon,
+            Background = _studioPresetBgBrush, BorderBrush = _studioCardBorderBrush
         };
         ToolTipService.SetToolTip(_muteButton, UiText.Get("静音 / 取消静音"));
         _muteButton.Click += async (_, _) => await SafeRunAsync(async () =>
@@ -340,6 +344,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         {
             Width = 30, Height = 30, Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
+            Background = _studioPresetBgBrush, BorderBrush = _studioCardBorderBrush,
             Content = new FontIcon { Glyph = "\uE895", FontSize = 13 },
             IsChecked = true
         };

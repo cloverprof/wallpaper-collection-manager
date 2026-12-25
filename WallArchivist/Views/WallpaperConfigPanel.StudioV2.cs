@@ -120,6 +120,7 @@ internal sealed partial class WallpaperConfigPanel
     private TextBlock? _fxStatusBadgeText;
     private Button? _fxResetAllBtn;
     private readonly Dictionary<string, Button> _fxPresetButtons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Border> _fxPresetDots = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Action<WallpaperFxProfile>> _fxRefreshers = [];
     private TextBlock? _fxToneHeaderText;
     private TextBlock? _fxFilmHeaderText;
@@ -142,6 +143,13 @@ internal sealed partial class WallpaperConfigPanel
     private readonly SolidColorBrush _studioMutedFgBrush = new();
     private readonly SolidColorBrush _studioAccentTintBrush = new();
     private readonly SolidColorBrush _studioAccentBorderBrush = new();
+    private readonly SolidColorBrush _studioSegmentTrackBgBrush = new();
+    private readonly SolidColorBrush _studioSegmentBorderBrush = new();
+    private readonly SolidColorBrush _studioSegmentActiveBgBrush = new();
+    private readonly SolidColorBrush _studioPresetBgBrush = new();
+    private readonly SolidColorBrush _studioGhostHoverBrush = new();
+    private readonly SolidColorBrush _studioGhostPressedBrush = new();
+    private readonly SolidColorBrush _studioHairlineBrush = new();
 
     private void ApplyStudioV2ThemeBrushes()
     {
@@ -157,18 +165,29 @@ internal sealed partial class WallpaperConfigPanel
         AlertInfoBrush.Color = Color.FromArgb(light ? (byte)34 : (byte)42, accent.R, accent.G, accent.B);
         _thumbImage.Stretch = Stretch.Uniform;
 
-        FooterBorderBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(40, 255, 255, 255);
-        DividerBrush.Color = light ? Color.FromArgb(40, 15, 23, 42) : Color.FromArgb(45, 255, 255, 255);
+        FooterBorderBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(34, 255, 255, 255);
+        DividerBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(36, 255, 255, 255);
         SwatchBorderBrush.Color = light ? Color.FromArgb(90, 15, 23, 42) : Color.FromArgb(120, 255, 255, 255);
 
-        _studioCardBgBrush.Color = light ? Color.FromArgb(115, 241, 245, 249) : Color.FromArgb(15, 255, 255, 255);
-        _studioCardBorderBrush.Color = light ? Color.FromArgb(42, 15, 23, 42) : Color.FromArgb(21, 255, 255, 255);
-        _studioChipBgBrush.Color = light ? Color.FromArgb(95, 226, 232, 240) : Color.FromArgb(21, 255, 255, 255);
-        _studioTagBgBrush.Color = light ? Color.FromArgb(140, 226, 232, 240) : Color.FromArgb(46, 255, 255, 255);
+        _studioCardBgBrush.Color = light ? Color.FromArgb(115, 241, 245, 249) : Color.FromArgb(14, 255, 255, 255);
+        _studioCardBorderBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(26, 255, 255, 255);
+        _studioChipBgBrush.Color = light ? Color.FromArgb(95, 226, 232, 240) : Color.FromArgb(20, 255, 255, 255);
+        _studioTagBgBrush.Color = light ? Color.FromArgb(140, 226, 232, 240) : Color.FromArgb(42, 255, 255, 255);
         _studioMutedFgBrush.Color = light ? Color.FromArgb(255, 71, 85, 105) : Color.FromArgb(255, 198, 208, 222);
         _studioAccentTintBrush.Color = Color.FromArgb(light ? (byte)34 : (byte)48, accent.R, accent.G, accent.B);
         _studioAccentBorderBrush.Color = Color.FromArgb(light ? (byte)130 : (byte)145, accent.R, accent.G, accent.B);
 
+        _studioSegmentTrackBgBrush.Color = light ? Color.FromArgb(24, 15, 23, 42) : Color.FromArgb(56, 8, 13, 22);
+        _studioSegmentBorderBrush.Color = light ? Color.FromArgb(32, 15, 23, 42) : Color.FromArgb(34, 255, 255, 255);
+        _studioSegmentActiveBgBrush.Color = light
+            ? Color.FromArgb(42, accent.R, accent.G, accent.B)
+            : Color.FromArgb(54, accent.R, accent.G, accent.B);
+        _studioPresetBgBrush.Color = light ? Color.FromArgb(128, 255, 255, 255) : Color.FromArgb(16, 255, 255, 255);
+        _studioGhostHoverBrush.Color = light ? Color.FromArgb(16, 15, 23, 42) : Color.FromArgb(20, 255, 255, 255);
+        _studioGhostPressedBrush.Color = light ? Color.FromArgb(26, 15, 23, 42) : Color.FromArgb(30, 255, 255, 255);
+        _studioHairlineBrush.Color = light ? Color.FromArgb(30, 15, 23, 42) : Color.FromArgb(28, 255, 255, 255);
+
+        SyncWorkspaceTabTheme();
         _framingCanvas?.ApplyThemeBrushes();
         _tourChrome?.UpdateTheme(ThemeService.Brush("TextPrimaryBrush").Color, ThemeService.Brush("PrimaryBrush"));
     }
@@ -211,6 +230,7 @@ internal sealed partial class WallpaperConfigPanel
         _fxStatusBadgeText = null;
         _fxResetAllBtn = null;
         _fxPresetButtons.Clear();
+        _fxPresetDots.Clear();
         _fxRefreshers.Clear();
         _fxToneHeaderText = null;
         _fxFilmHeaderText = null;
@@ -507,9 +527,12 @@ internal sealed partial class WallpaperConfigPanel
         var btn = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            MinHeight = 32,
-            Padding = new Thickness(4, 3, 4, 3),
+            MinHeight = 30,
+            Padding = new Thickness(5, 3, 5, 3),
             CornerRadius = new CornerRadius(6),
+            Background = _studioPresetBgBrush,
+            BorderBrush = _studioCardBorderBrush,
+            BorderThickness = new Thickness(1),
             Content = row
         };
         btn.Click += async (_, _) => await SafeRunAsync(() => RunSmartFitAsync(mode));
@@ -524,6 +547,9 @@ internal sealed partial class WallpaperConfigPanel
             Height = 24,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(5),
+            Background = TransparentBrush,
+            BorderBrush = _studioCardBorderBrush,
+            BorderThickness = new Thickness(1),
             Content = new FontIcon { Glyph = glyph, FontSize = 10 }
         };
         ToolTipService.SetToolTip(btn, tooltip);
@@ -547,6 +573,9 @@ internal sealed partial class WallpaperConfigPanel
             Height = 24,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(5),
+            Background = TransparentBrush,
+            BorderBrush = _studioCardBorderBrush,
+            BorderThickness = new Thickness(1),
             Content = new FontIcon { Glyph = "\uE81D", FontSize = 10 }
         };
         ToolTipService.SetToolTip(btn, UiText.Get("居中并填充屏幕"));
@@ -846,36 +875,18 @@ internal sealed partial class WallpaperConfigPanel
         var moodTop = new Grid { ColumnSpacing = 6 };
         moodTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         moodTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        moodTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var moodResetBtn = new Button
-        {
-            Width = 20,
-            Height = 20,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(4),
-            Background = TransparentBrush,
-            BorderThickness = new Thickness(0),
-            Content = new FontIcon { Glyph = "\uE7A7", FontSize = 10 }
-        };
-        ToolTipService.SetToolTip(moodResetBtn, UiText.Get("重置暗部氛围为 0%"));
-        moodResetBtn.Click += (_, _) =>
-        {
-            _shadowMoodSlider?.Reset();
-        };
-        SetColumn(moodResetBtn, 1);
-        moodTop.Children.Add(moodResetBtn);
+        moodTop.Children.Add(new TextBlock { Text = UiText.Get("光影"), FontSize = 16, FontWeight = FontWeights.SemiBold });
 
         _shadowMoodValueText = new TextBlock
         {
             Text = UiText.Get("均衡"),
             FontSize = 12,
-            Opacity = 0.88,
+            Foreground = _studioMutedFgBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
-        SetColumn(_shadowMoodValueText, 2);
+        SetColumn(_shadowMoodValueText, 1);
         moodTop.Children.Add(_shadowMoodValueText);
-        moodTop.Children.Add(new TextBlock { Text = UiText.Get("光影"), FontSize = 16, FontWeight = FontWeights.SemiBold });
         moodStack.Children.Add(moodTop);
 
         _shadowMoodSlider = MakeScrubber(UiText.Get("暗部氛围"), -100, 100, 2, 0,
@@ -1731,6 +1742,7 @@ internal sealed partial class WallpaperConfigPanel
         presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         _fxPresetButtons.Clear();
+        _fxPresetDots.Clear();
         int presetCount = WallpaperFxPresets.All.Count;
         int rowCount = (presetCount + 1) / 2;
         for (int r = 0; r < rowCount; r++)
@@ -1739,12 +1751,13 @@ internal sealed partial class WallpaperConfigPanel
         for (int i = 0; i < presetCount; i++)
         {
             var preset = WallpaperFxPresets.All[i];
-            var pill = new Grid { ColumnSpacing = 6 };
-            pill.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            pill.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            pill.Children.Add(new Border
+            var card = new Grid { ColumnSpacing = 8 };
+            card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            card.Children.Add(new Border
             {
-                Width = 27, Height = 24, CornerRadius = new CornerRadius(4),
+                Width = 4, Height = 24, CornerRadius = new CornerRadius(2),
                 Background = MoodSwatch(preset.AccentHex),
                 VerticalAlignment = VerticalAlignment.Center
             });
@@ -1755,19 +1768,32 @@ internal sealed partial class WallpaperConfigPanel
                 VerticalAlignment = VerticalAlignment.Center
             };
             SetColumn(label, 1);
-            pill.Children.Add(label);
+            card.Children.Add(label);
+
+            var activeDot = new Border
+            {
+                Width = 6,
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Background = ThemeService.Brush("PrimaryBrush"),
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 2, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            SetColumn(activeDot, 2);
+            card.Children.Add(activeDot);
 
             var btn = new Button
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                MinHeight = 40,
-                Padding = new Thickness(7, 5, 7, 5),
-                CornerRadius = new CornerRadius(6),
+                MinHeight = 36,
+                Padding = new Thickness(8, 6, 8, 6),
+                CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1),
-                Background = _studioChipBgBrush,
+                Background = _studioPresetBgBrush,
                 BorderBrush = _studioCardBorderBrush,
-                Content = pill
+                Content = card
             };
             ToolTipService.SetToolTip(btn, preset.GetDescription());
             var captured = preset;
@@ -1777,6 +1803,7 @@ internal sealed partial class WallpaperConfigPanel
             SetColumn(btn, i % 2);
             presetGrid.Children.Add(btn);
             _fxPresetButtons[preset.Id] = btn;
+            _fxPresetDots[preset.Id] = activeDot;
         }
         presetSection.Children.Add(presetGrid);
         stack.Children.Add(presetSection);
@@ -2011,7 +2038,7 @@ internal sealed partial class WallpaperConfigPanel
         var headerText = new TextBlock
         {
             Text = title,
-            FontSize = 14, TextWrapping = TextWrapping.Wrap,
+            FontSize = 13.5, TextWrapping = TextWrapping.Wrap,
             FontWeight = FontWeights.SemiBold
         };
         var exp = new Expander
@@ -2020,12 +2047,25 @@ internal sealed partial class WallpaperConfigPanel
             IsExpanded = isExpanded,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(8, 6, 8, 8),
+            Padding = new Thickness(2, 8, 2, 4),
             CornerRadius = new CornerRadius(6),
             Background = TransparentBrush,
-            BorderBrush = _studioCardBorderBrush,
+            BorderBrush = TransparentBrush,
+            BorderThickness = new Thickness(0),
             Content = content
         };
+        exp.Resources["ExpanderHeaderBackground"] = TransparentBrush;
+        exp.Resources["ExpanderHeaderBackgroundPointerOver"] = _studioGhostHoverBrush;
+        exp.Resources["ExpanderHeaderBackgroundPressed"] = _studioGhostPressedBrush;
+        exp.Resources["ExpanderHeaderBorderBrush"] = _studioHairlineBrush;
+        exp.Resources["ExpanderHeaderBorderBrushPointerOver"] = _studioHairlineBrush;
+        exp.Resources["ExpanderHeaderBorderBrushPressed"] = _studioHairlineBrush;
+        exp.Resources["ExpanderHeaderBorderThickness"] = new Thickness(0, 0, 0, 1);
+        exp.Resources["ExpanderContentBackground"] = TransparentBrush;
+        exp.Resources["ExpanderContentBorderBrush"] = TransparentBrush;
+        exp.Resources["ExpanderContentBorderThickness"] = new Thickness(0);
+        exp.Resources["ExpanderMinHeight"] = 34.0;
+        exp.Resources["ExpanderHeaderPadding"] = new Thickness(4, 4, 4, 4);
         return (exp, headerText);
     }
 
@@ -2050,35 +2090,16 @@ internal sealed partial class WallpaperConfigPanel
         Action<WallpaperFxProfile, double> setter,
         Func<double, string> formatter, StudioRamp ramp = StudioRamp.Fill)
     {
-        var resetBtn = new Button
-        {
-            Width = 22,
-            Height = 22,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(4),
-            Background = TransparentBrush,
-            BorderThickness = new Thickness(0),
-            Visibility = Visibility.Collapsed,
-            Content = new FontIcon { Glyph = "\uE7A7", FontSize = 10.5 }
-        };
-        ToolTipService.SetToolTip(resetBtn, UiText.Get("恢复此项默认值"));
         var slider = MakeScrubber(label, min, max, step, defaultValue, formatter, ramp, hint, fx: true);
-        void Refresh(double value)
-        {
-            slider.Value = value;
-            resetBtn.Visibility = Math.Abs(slider.Value - defaultValue) > .01 ? Visibility.Visible : Visibility.Collapsed;
-        }
         slider.Edited += (x, reset) =>
         {
             if (_suppressFxEvents) return;
             double value = Math.Round(x, 2);
             setter(_fxProfile, value);
-            Refresh(value);
             OnFxProfileEdited(immediate: reset, autoEnable: !reset);
         };
-        resetBtn.Click += (_, _) => slider.Reset();
-        _fxRefreshers.Add(profile => Refresh(getter(profile)));
-        return WithReset(slider, resetBtn);
+        _fxRefreshers.Add(profile => slider.Value = getter(profile));
+        return slider;
     }
 
     private FrameworkElement CreateFxBoolControl(
@@ -2145,7 +2166,7 @@ internal sealed partial class WallpaperConfigPanel
             FontWeight = FontWeights.SemiBold
         });
 
-        var grid = new Grid { ColumnSpacing = 4 };
+        var grid = new Grid { ColumnSpacing = 2 };
         for (int i = 0; i < 3; i++)
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -2162,8 +2183,9 @@ internal sealed partial class WallpaperConfigPanel
             foreach (var (mode, btn) in buttons)
             {
                 bool selected = mode == active;
-                btn.Background = selected ? _studioAccentTintBrush : _studioChipBgBrush;
-                btn.BorderBrush = selected ? _studioAccentBorderBrush : _studioCardBorderBrush;
+                btn.Background = selected ? _studioSegmentActiveBgBrush : TransparentBrush;
+                btn.BorderBrush = selected ? _studioAccentBorderBrush : TransparentBrush;
+                btn.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
             }
         }
 
@@ -2174,7 +2196,7 @@ internal sealed partial class WallpaperConfigPanel
             {
                 Content = optText,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Height = 28,
+                Height = 26,
                 Padding = new Thickness(6, 0, 6, 0),
                 VerticalContentAlignment = VerticalAlignment.Center,
                 FontSize = 12,
@@ -2193,7 +2215,15 @@ internal sealed partial class WallpaperConfigPanel
             buttons.Add((mode, btn));
         }
 
-        root.Children.Add(grid);
+        root.Children.Add(new Border
+        {
+            Background = _studioSegmentTrackBgBrush,
+            BorderBrush = _studioSegmentBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(2),
+            Child = grid
+        });
         _fxRefreshers.Add(p => SyncStyles(p.ScanlineOrientation));
         SyncStyles(_fxProfile.ScanlineOrientation);
         return root;
@@ -2690,8 +2720,10 @@ internal sealed partial class WallpaperConfigPanel
             bool match = _fxProfile.IsActive
                 && BuiltInPresetProfiles.TryGetValue(preset.Id, out var presetProfile)
                 && _fxProfile.Equals(presetProfile);
-            btn.Background = match ? _studioAccentTintBrush : _studioChipBgBrush;
+            btn.Background = match ? _studioAccentTintBrush : _studioPresetBgBrush;
             btn.BorderBrush = match ? _studioAccentBorderBrush : _studioCardBorderBrush;
+            if (_fxPresetDots.TryGetValue(preset.Id, out var dot))
+                dot.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 

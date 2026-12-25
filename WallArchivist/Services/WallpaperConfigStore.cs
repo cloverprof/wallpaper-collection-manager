@@ -25,7 +25,7 @@ internal sealed class WallpaperConfigWindowPreferences
     public double Opacity { get; set; } = 1.0;
     // Keep legacy alpha round-trippable for imported backups. Only use it as a surface tint.
     [System.Text.Json.Serialization.JsonIgnore]
-    public double SurfaceOpacity => Opacity is >= .94 and <= 1 ? Opacity : .97;
+    public double SurfaceOpacity => Opacity is >= .55 and <= 1 ? Opacity : .78;
     public bool AutoCollapse { get; set; } = false;
     public bool AlwaysOnTop { get; set; } = true;
     public bool FollowSelection { get; set; } = true;

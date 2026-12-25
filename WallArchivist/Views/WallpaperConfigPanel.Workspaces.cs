@@ -28,28 +28,62 @@ internal sealed partial class WallpaperConfigPanel
 
     private void PaintSurface()
     {
-        bool light = ThemeService.Active.Mode == ElementTheme.Light;
-        byte alpha = (byte)Math.Round(255 * _surfaceBar.Value / 100);
-        _surface.Color = light ? Color.FromArgb(alpha, 243, 245, 249) : Color.FromArgb(alpha, 23, 27, 35);
+        var theme = ThemeService.Active;
+        var hostWin = _hostWindowProvider?.Invoke();
+        var sig = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, hostWin);
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(sig);
+
+        if (!palette.IsTranslucent || theme.IsHighContrast)
+        {
+            _surface.Color = WindowMaterialHelper.ToWinUiColor(palette.Panel);
+            Background = _surface;
+            return;
+        }
+
+        double sliderPct = Math.Clamp(_surfaceBar.Value, 55, 100);
+        double sliderT = (sliderPct - 55.0) / 45.0;
+
+        if (palette.IsLight)
+        {
+            // Light frosted glass: keep clean white-mist readability across 55%..100%
+            byte alpha = (byte)Math.Clamp((int)Math.Round(168 + 87 * sliderT), 168, 255);
+            _surface.Color = Color.FromArgb(alpha, 246, 248, 252);
+        }
+        else if (sig.Material.LiveGlassAttached)
+        {
+            // Dark live liquid glass: harmonize with SecondaryGlassSurfacePalette's deep obsidian tint
+            // while honoring _surfaceBar (55%..100%) so controls and sliders stay razor-sharp over bright wallpapers.
+            byte alpha = (byte)Math.Clamp((int)Math.Round(132 + 123 * sliderT), 132, 255);
+            _surface.Color = Color.FromArgb(alpha, 10, 14, 22);
+        }
+        else
+        {
+            // Dark Acrylic / Blur / Mica translucent fallback
+            byte alpha = (byte)Math.Clamp((int)Math.Round(255 * sliderPct / 100.0), 140, 255);
+            _surface.Color = Color.FromArgb(alpha, 18, 23, 33);
+        }
         Background = _surface;
     }
 
-    private Grid BuildWorkspaceTabs()
+    private Border BuildWorkspaceTabs()
     {
-        var strip = new Grid
-        {
-            Background = _studioChipBgBrush, CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(3), ColumnSpacing = 2, Margin = new Thickness(0, 4, 0, 0)
-        };
+        var strip = new Grid { ColumnSpacing = 2 };
         void Tab(Workspace page, string name)
         {
             strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var button = new ToggleButton
             {
-                Content = name, FontSize = 13, FontWeight = FontWeights.SemiBold,
-                CornerRadius = new CornerRadius(6), Padding = new Thickness(1, 4, 1, 4),
-                HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 32,
-                Background = TransparentBrush, BorderBrush = TransparentBrush
+                Content = name,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(2, 0, 2, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                MinHeight = 28,
+                Height = 28,
+                BorderThickness = new Thickness(1),
+                Background = TransparentBrush,
+                BorderBrush = TransparentBrush
             };
             button.Click += (_, _) => SelectWorkspace(page);
             SetColumn(button, _tabs.Count);
@@ -60,7 +94,31 @@ internal sealed partial class WallpaperConfigPanel
         Tab(Workspace.Color, UiText.Get("调色"));
         Tab(Workspace.Fx, UiText.Get("氛围"));
         Tab(Workspace.Props, UiText.Get("属性"));
-        return strip;
+
+        return new Border
+        {
+            Background = _studioSegmentTrackBgBrush,
+            BorderBrush = _studioSegmentBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(2),
+            Margin = new Thickness(0, 2, 0, 0),
+            Child = strip
+        };
+    }
+
+    private void SyncWorkspaceTabTheme()
+    {
+        var activeFg = ThemeService.Brush("TextPrimaryBrush");
+        foreach (var (key, button) in _tabs)
+        {
+            bool active = key == _workspace;
+            button.IsChecked = active;
+            button.Background = active ? _studioSegmentActiveBgBrush : TransparentBrush;
+            button.BorderBrush = active ? _studioAccentBorderBrush : TransparentBrush;
+            button.Foreground = active ? activeFg : _studioMutedFgBrush;
+            button.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+        }
     }
 
     private void AddPage(Workspace page, FrameworkElement element)
@@ -74,12 +132,7 @@ internal sealed partial class WallpaperConfigPanel
         _workspace = page;
         if (page != Workspace.Props && _filterBox.Text.Length > 0) _filterBox.Text = "";
         _filterBox.Visibility = page == Workspace.Props ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var (key, button) in _tabs)
-        {
-            button.IsChecked = key == page;
-            button.Background = key == page ? _studioAccentTintBrush : TransparentBrush;
-            button.BorderBrush = key == page ? _studioAccentBorderBrush : TransparentBrush;
-        }
+        SyncWorkspaceTabTheme();
         ShowWorkspacePages();
         _studioScroll.ChangeView(null, 0, null, true);
     }
@@ -147,18 +200,6 @@ internal sealed partial class WallpaperConfigPanel
         _dragBar?.Cancel();
         _peekButton.IsChecked = false;
         PeekChanged?.Invoke(null);
-    }
-
-    private static Grid WithReset(StudioScrubberBar bar, Button reset)
-    {
-        // Reserve the reset column so the track cannot shift under the pointer.
-        var grid = new Grid { ColumnSpacing = 4 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
-        grid.Children.Add(bar);
-        SetColumn(reset, 1);
-        grid.Children.Add(reset);
-        return grid;
     }
 
     private static Brush MoodSwatch(string hex)
