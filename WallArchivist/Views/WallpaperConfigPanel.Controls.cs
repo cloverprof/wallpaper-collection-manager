@@ -187,7 +187,6 @@ internal sealed partial class WallpaperConfigPanel
 
     private PropertyBinding CreateSliderControl(WallpaperPropertyDefinition def, JsonNode? initial)
     {
-        var resetBtn = CreateInlineResetButton(def);
         double safeDefMin = double.IsFinite(def.Min) ? def.Min : 0.0;
         double safeDefMax = double.IsFinite(def.Max) ? def.Max : 100.0;
         double startVal = ReadDouble(initial, ReadDouble(def.DefaultValue, safeDefMin));
@@ -208,8 +207,8 @@ internal sealed partial class WallpaperConfigPanel
         double reset = ReadDouble(def.DefaultValue, safeDefMin);
         var slider = MakeScrubber(def.Label, min, max, step, reset,
             x => FormatNumber(x, def) + (def.ValueSuffix ?? ""), ramp);
+        slider.AllowOutOfRangeInput = def.Editable;
         slider.Value = startVal;
-        var root = WithReset(slider, resetBtn);
         slider.Edited += (x, immediate) =>
         {
             if (_suppressEvents) return;
@@ -217,21 +216,22 @@ internal sealed partial class WallpaperConfigPanel
             if (!double.IsFinite(v)) return;
             OnPropertyEdited(def, CreateNumericNode(v, def), immediate);
         };
+        slider.ResetRequested += _ =>
+        {
+            var defaultVal = def.DefaultValue?.DeepClone();
+            _values[def.Key] = defaultVal;
+            _suppressEvents = true;
+            try
+            {
+                if (_bindingByKey.TryGetValue(def.Key, out var b)) b.RefreshControl(defaultVal);
+            }
+            finally { _suppressEvents = false; }
+            OnPropertyEdited(def, defaultVal, immediate: true);
+        };
 
         if (def.Editable)
         {
-            var edit = new Button
-            {
-                Width = 24, Height = 28, Padding = new Thickness(0),
-                Background = TransparentBrush, BorderThickness = new Thickness(0),
-                Content = new FontIcon { Glyph = "\uE70F", FontSize = 12 }
-            };
-            ToolTipService.SetToolTip(edit, UiText.Get("输入精确数值 (F2)"));
-            root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            SetColumn(edit, 2);
-            root.Children.Add(edit);
-
-            // Create an editor only on demand. No TextBox.Text writes on the pointer path.
+            // Keep F2 keyboard shortcut modal input alongside click-to-type inline editing.
             void OpenEditor()
             {
                 var input = new TextBox
@@ -252,7 +252,7 @@ internal sealed partial class WallpaperConfigPanel
                 flyout.Closed += (_, _) =>
                 {
                     if (cancel || _disposed || _hidden || !_bindingByKey.TryGetValue(def.Key, out var binding)
-                        || binding.Container != root
+                        || binding.Container != slider
                         || !double.TryParse(input.Text.Trim().TrimEnd('%'), NumberStyles.Float,
                             CultureInfo.InvariantCulture, out double value) || !double.IsFinite(value)) return;
                     value = RoundToPrecision(value, def);
@@ -262,10 +262,9 @@ internal sealed partial class WallpaperConfigPanel
                     slider.Value = value;
                     OnPropertyEdited(def, CreateNumericNode(value, def), immediate: true);
                 };
-                flyout.ShowAt(edit);
+                flyout.ShowAt(slider);
             }
 
-            edit.Click += (_, _) => OpenEditor();
             slider.KeyDown += (_, e) =>
             {
                 if (e.Key == Windows.System.VirtualKey.F2) { OpenEditor(); e.Handled = true; }
@@ -279,11 +278,9 @@ internal sealed partial class WallpaperConfigPanel
             if (v < slider.Minimum) slider.Minimum = v;
             if (v > slider.Maximum) slider.Maximum = v;
             slider.Value = v;
-            UpdateResetButtonVisibility(resetBtn, def, node);
         }
 
-        UpdateResetButtonVisibility(resetBtn, def, initial);
-        return new PropertyBinding(def, root, Refresh, resetBtn);
+        return new PropertyBinding(def, slider, Refresh, null);
     }
 
     // Lazy-creates ColorPicker only when flyout opens (saves >60% visual-tree RAM on color-heavy wallpapers).
