@@ -76,21 +76,33 @@ namespace WallArchivist.Services
             return null;
         }
 
-        public static string? ResolveLibraryRootFromUserFolder(string? selectedFolder)
+        internal static string? NormalizeLibraryRootPath(string? rawPath)
         {
-            if (string.IsNullOrWhiteSpace(selectedFolder)) return null;
-            string fullPath;
+            if (string.IsNullOrWhiteSpace(rawPath)) return null;
             try
             {
-                fullPath = Path.GetFullPath(selectedFolder.Trim())
-                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string full = Path.GetFullPath(rawPath.Trim());
+                string? root = Path.GetPathRoot(full);
+                if (!string.IsNullOrEmpty(root)
+                    && string.Equals(
+                        full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    return root;
+                }
+                return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {
                 return null;
             }
+        }
 
-            if (!Directory.Exists(fullPath))
+        public static string? ResolveLibraryRootFromUserFolder(string? selectedFolder)
+        {
+            string? fullPath = NormalizeLibraryRootPath(selectedFolder);
+            if (string.IsNullOrEmpty(fullPath) || !Directory.Exists(fullPath))
                 return null;
 
             static bool IsLibraryRoot(string candidate) =>
@@ -109,10 +121,10 @@ namespace WallArchivist.Services
                 if (string.Equals(dir.Name, "steamapps", StringComparison.OrdinalIgnoreCase))
                 {
                     if (dir.Parent is { } root && Directory.Exists(root.FullName))
-                        return root.FullName.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        return NormalizeLibraryRootPath(root.FullName);
                 }
                 if (IsLibraryRoot(dir.FullName))
-                    return dir.FullName.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    return NormalizeLibraryRootPath(dir.FullName);
             }
 
             return null;
@@ -125,23 +137,32 @@ namespace WallArchivist.Services
             string file = Path.Combine(dir, CustomSteamPathsFileName);
             if (!File.Exists(file)) return result;
 
+            string[]? parsed;
             try
             {
                 using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                var parsed = JsonSerializer.Deserialize<string[]>(fs);
-                if (parsed is null) return result;
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (string raw in parsed)
-                {
-                    if (string.IsNullOrWhiteSpace(raw)) continue;
-                    string norm = Path.GetFullPath(raw.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    if (Directory.Exists(norm) && seen.Add(norm))
-                        result.Add(norm);
-                }
+                parsed = JsonSerializer.Deserialize<string[]>(fs);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
             {
                 Console.WriteLine($"Error loading custom Steam paths: {ex.Message}");
+                return result;
+            }
+
+            if (parsed is null) return result;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string raw in parsed)
+            {
+                try
+                {
+                    string? norm = NormalizeLibraryRootPath(raw);
+                    if (!string.IsNullOrEmpty(norm) && Directory.Exists(norm) && seen.Add(norm))
+                        result.Add(norm);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    Console.WriteLine($"Skipping invalid custom Steam path entry: {ex.Message}");
+                }
             }
 
             return result;
@@ -187,17 +208,9 @@ namespace WallArchivist.Services
 
             void TryAddLibrary(string? rawPath)
             {
-                if (string.IsNullOrWhiteSpace(rawPath)) return;
-                try
-                {
-                    string normalized = Path.GetFullPath(rawPath.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    if (Directory.Exists(normalized) && seen.Add(normalized))
-                        libraryPaths.Add(normalized);
-                }
-                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-                {
-                    Console.WriteLine($"Ignoring invalid Steam library path: {ex.Message}");
-                }
+                string? normalized = NormalizeLibraryRootPath(rawPath);
+                if (!string.IsNullOrEmpty(normalized) && Directory.Exists(normalized) && seen.Add(normalized))
+                    libraryPaths.Add(normalized);
             }
 
             void ReadLibraryFoldersVdf(string steamRoot)

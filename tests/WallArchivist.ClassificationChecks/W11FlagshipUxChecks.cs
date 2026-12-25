@@ -81,6 +81,20 @@ internal static class W11FlagshipUxChecks
                 && loaded.Count == 1
                 && string.Equals(loaded[0], steamRoot, StringComparison.OrdinalIgnoreCase),
                 "W15.1 OOBE-1: TryAddCustomLibraryPath persists normalized root atomically and reloads cleanly");
+
+            // W16.1 P1: Drive root normalization MUST preserve trailing backslash ("D:\", never drive-relative "D:")
+            check(string.Equals(SteamLibraryService.NormalizeLibraryRootPath(@"D:\"), @"D:\", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(SteamLibraryService.NormalizeLibraryRootPath(@"D:\\"), @"D:\", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(SteamLibraryService.NormalizeLibraryRootPath(@"D:\Steam\"), @"D:\Steam", StringComparison.OrdinalIgnoreCase),
+                "W16.1 P1: NormalizeLibraryRootPath preserves drive root trailing backslash while trimming subdirs");
+
+            // W16.1 P2: Malformed entry in custom-steam-paths.json must not discard remaining valid entries
+            File.WriteAllText(
+                Path.Combine(profileDir, SteamLibraryService.CustomSteamPathsFileName),
+                System.Text.Json.JsonSerializer.Serialize(new[] { "bad\0path", steamRoot }));
+            var resilient = SteamLibraryService.LoadCustomLibraryPaths(profileDir);
+            check(resilient.Count == 1 && string.Equals(resilient[0], steamRoot, StringComparison.OrdinalIgnoreCase),
+                "W16.1 P2: LoadCustomLibraryPaths skips invalid entries without dropping valid paths");
         }
         finally
         {
@@ -276,9 +290,10 @@ internal static class W11FlagshipUxChecks
 
         string mainPageCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.xaml.cs"));
         check(mainPageCs.Contains("PickCustomSteamFolderAsync", StringComparison.Ordinal)
+            && mainPageCs.Contains("_pickingSteamFolder", StringComparison.Ordinal)
             && mainPageCs.Contains("!ViewModel.HasDetectedSteamLibrary", StringComparison.Ordinal)
             && mainXaml.Contains("EmptyText\" Grid.Row=\"4\" Visibility=\"Collapsed\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\"\r\n                                    CornerRadius=\"12\" Padding=\"28,22\" MaxWidth=\"440\"\r\n                                    Background=\"{StaticResource GlassInputBgBrush}\"", StringComparison.Ordinal),
-            "W15.1 OOBE-1/3: MainPage distinguishes missing Steam with FolderPicker and styles EmptyText with GlassInputBgBrush");
+            "W15.1/W16.1 OOBE-1/3: MainPage distinguishes missing Steam with re-entrancy-guarded FolderPicker and GlassInputBgBrush");
 
         string biliXaml = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml"));
         string biliAuth = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.AuthAndScan.cs"));

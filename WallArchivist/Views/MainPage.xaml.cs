@@ -625,9 +625,12 @@ namespace WallArchivist.Views
             }
         }
 
+        private bool _pickingSteamFolder;
+
         private async Task PickCustomSteamFolderAsync()
         {
-            if (!CanTouchUi || ViewModel.IsLoading) return;
+            if (!CanTouchUi || ViewModel.IsLoading || _pickingSteamFolder) return;
+            _pickingSteamFolder = true;
             try
             {
                 var picker = new Windows.Storage.Pickers.FolderPicker();
@@ -652,6 +655,10 @@ namespace WallArchivist.Views
             {
                 if (CanTouchUi)
                     ShowToastNotification(UiText.Get("未检测到 Steam 或 Wallpaper Engine"), ex.Message);
+            }
+            finally
+            {
+                _pickingSteamFolder = false;
             }
         }
 
