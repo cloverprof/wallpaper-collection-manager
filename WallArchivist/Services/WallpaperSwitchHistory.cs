@@ -20,6 +20,8 @@ public sealed class WallpaperSwitchHistory
     private readonly LinkedList<WallpaperSwitchEntry> _backStack = new();
     private WallpaperSwitchEntry? _current;
     private string? _pendingReplayPath;
+    private WallpaperSwitchEntry? _pendingReplayEntry;
+    private WallpaperSwitchEntry? _pendingReplayPreviousCurrent;
 
     public int BackCount
     {
@@ -60,10 +62,14 @@ public sealed class WallpaperSwitchHistory
                 && string.Equals(_pendingReplayPath, path, StringComparison.OrdinalIgnoreCase))
             {
                 _pendingReplayPath = null;
+                _pendingReplayEntry = null;
+                _pendingReplayPreviousCurrent = null;
                 _current = new WallpaperSwitchEntry(path, monitorIndex, name);
                 return;
             }
             _pendingReplayPath = null;
+            _pendingReplayEntry = null;
+            _pendingReplayPreviousCurrent = null;
 
             if (_current is { } prev)
             {
@@ -120,6 +126,8 @@ public sealed class WallpaperSwitchHistory
                     continue;
                 }
 
+                _pendingReplayPreviousCurrent = _current;
+                _pendingReplayEntry = candidate;
                 _pendingReplayPath = candidate.ProjectJsonPath;
                 _current = candidate;
                 target = candidate;
@@ -131,6 +139,35 @@ public sealed class WallpaperSwitchHistory
         }
     }
 
+    public void CancelPendingReplay(string? projectJsonPath = null, bool restoreEntry = true)
+    {
+        lock (_gate)
+        {
+            if (_pendingReplayPath is null) return;
+            if (!string.IsNullOrWhiteSpace(projectJsonPath)
+                && !string.Equals(_pendingReplayPath, projectJsonPath.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (restoreEntry && _pendingReplayEntry is { } failedTarget)
+            {
+                if (_backStack.Last is null
+                    || !string.Equals(_backStack.Last.Value.ProjectJsonPath, failedTarget.ProjectJsonPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    _backStack.AddLast(failedTarget);
+                    while (_backStack.Count > MaxDepth)
+                        _backStack.RemoveFirst();
+                }
+                _current = _pendingReplayPreviousCurrent;
+            }
+
+            _pendingReplayPath = null;
+            _pendingReplayEntry = null;
+            _pendingReplayPreviousCurrent = null;
+        }
+    }
+
     public void Clear()
     {
         lock (_gate)
@@ -138,6 +175,8 @@ public sealed class WallpaperSwitchHistory
             _backStack.Clear();
             _current = null;
             _pendingReplayPath = null;
+            _pendingReplayEntry = null;
+            _pendingReplayPreviousCurrent = null;
         }
     }
 

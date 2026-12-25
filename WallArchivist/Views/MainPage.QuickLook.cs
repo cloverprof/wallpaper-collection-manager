@@ -46,6 +46,8 @@ public sealed partial class MainPage
     private Grid? _quickLookLayoutGrid;
     private Border? _quickLookInfoPane;
     private bool _quickLookThemeSubscribed;
+    private bool _quickLookSizeSubscribed;
+    private bool? _quickLookLayoutStacked;
     private CancellationTokenSource? _quickLookDecodeCts;
     private int _quickLookGeneration;
     private WallpaperInfo? _quickLookWallpaper;
@@ -215,6 +217,12 @@ public sealed partial class MainPage
             _quickLookThemeSubscribed = false;
             ThemeService.Active.ThemeChanged -= OnQuickLookThemeChanged;
         }
+        if (_quickLookSizeSubscribed)
+        {
+            _quickLookSizeSubscribed = false;
+            MainGrid.SizeChanged -= OnQuickLookHostSizeChanged;
+        }
+        _quickLookLayoutStacked = null;
         _quickLookWallpaper = null;
         if (_quickLookImage is not null)
             _quickLookImage.Source = null;
@@ -537,33 +545,12 @@ public sealed partial class MainPage
             Child = infoInner
         };
 
-        bool stacked = ActualWidth > 0 && ActualWidth < 760;
         _quickLookLayoutGrid = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
-        if (stacked)
-        {
-            _quickLookLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            _quickLookLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(240) });
-            Grid.SetRow(mediaStage, 0);
-            Grid.SetRow(_quickLookInfoPane, 1);
-        }
-        else
-        {
-            _quickLookLayoutGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            _quickLookLayoutGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) });
-            Grid.SetColumn(mediaStage, 0);
-            Grid.SetColumn(_quickLookInfoPane, 1);
-        }
         _quickLookLayoutGrid.Children.Add(mediaStage);
         _quickLookLayoutGrid.Children.Add(_quickLookInfoPane);
 
-        double maxW = Math.Clamp((ActualWidth > 0 ? ActualWidth : 1200) - 72, 420, 1180);
-        double maxH = Math.Clamp((ActualHeight > 0 ? ActualHeight : 760) - 64, 340, 820);
         _quickLookCard = new Border
         {
-            MaxWidth = maxW,
-            MaxHeight = maxH,
-            Width = maxW,
-            Height = maxH,
             CornerRadius = new CornerRadius(12),
             BorderThickness = new Thickness(1),
             Background = cardBg,
@@ -574,6 +561,8 @@ public sealed partial class MainPage
             Child = _quickLookLayoutGrid
         };
         _quickLookCard.Tapped += (_, args) => args.Handled = true;
+        UpdateQuickLookLayoutForSize(MainGrid.ActualWidth > 0 ? MainGrid.ActualWidth : ActualWidth,
+            MainGrid.ActualHeight > 0 ? MainGrid.ActualHeight : ActualHeight);
 
         _quickLookOverlay = new Grid
         {
@@ -588,6 +577,65 @@ public sealed partial class MainPage
         {
             _quickLookThemeSubscribed = true;
             ThemeService.Active.ThemeChanged += OnQuickLookThemeChanged;
+        }
+        if (!_quickLookSizeSubscribed)
+        {
+            _quickLookSizeSubscribed = true;
+            MainGrid.SizeChanged += OnQuickLookHostSizeChanged;
+        }
+    }
+
+    private void OnQuickLookHostSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (CanTouchUi && IsQuickLookOpen)
+            UpdateQuickLookLayoutForSize(e.NewSize.Width, e.NewSize.Height);
+    }
+
+    private void UpdateQuickLookLayoutForSize(double width, double height)
+    {
+        if (_quickLookCard is null || _quickLookLayoutGrid is null || _quickLookMediaStage is null || _quickLookInfoPane is null)
+            return;
+
+        double effectiveW = width > 0 ? width : (ActualWidth > 0 ? ActualWidth : 1200);
+        double effectiveH = height > 0 ? height : (ActualHeight > 0 ? ActualHeight : 760);
+        double padX = effectiveW < 640 ? 24 : 72;
+        double padY = effectiveH < 560 ? 24 : 64;
+        double minW = Math.Min(320, Math.Max(240, effectiveW - 16));
+        double minH = Math.Min(300, Math.Max(240, effectiveH - 16));
+        double maxW = Math.Clamp(effectiveW - padX, minW, 1180);
+        double maxH = Math.Clamp(effectiveH - padY, minH, 820);
+
+        _quickLookCard.MaxWidth = maxW;
+        _quickLookCard.Width = maxW;
+        _quickLookCard.MaxHeight = maxH;
+        _quickLookCard.Height = maxH;
+
+        bool stacked = effectiveW < 760;
+        if (_quickLookLayoutStacked == stacked) return;
+        _quickLookLayoutStacked = stacked;
+
+        _quickLookLayoutGrid.RowDefinitions.Clear();
+        _quickLookLayoutGrid.ColumnDefinitions.Clear();
+        Grid.SetRow(_quickLookMediaStage, 0);
+        Grid.SetColumn(_quickLookMediaStage, 0);
+        Grid.SetRow(_quickLookInfoPane, 0);
+        Grid.SetColumn(_quickLookInfoPane, 0);
+
+        if (stacked)
+        {
+            double infoH = Math.Clamp(maxH * 0.38, 180, 240);
+            _quickLookLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            _quickLookLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(infoH) });
+            Grid.SetRow(_quickLookMediaStage, 0);
+            Grid.SetRow(_quickLookInfoPane, 1);
+        }
+        else
+        {
+            double infoW = effectiveW < 920 ? 248 : 280;
+            _quickLookLayoutGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _quickLookLayoutGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(infoW) });
+            Grid.SetColumn(_quickLookMediaStage, 0);
+            Grid.SetColumn(_quickLookInfoPane, 1);
         }
     }
 
@@ -829,8 +877,8 @@ public sealed partial class MainPage
     {
         if (_quickLookWallpaper is not { } wp) return;
         UiSoundService.Shared.Play(UiSoundCue.Confirm);
-        ApplyGalleryWallpaper(wp, WallpaperList);
-        ShowToastNotification(UiText.Get("已应用壁纸"), wp.DisplayName);
+        if (TryApplyGalleryWallpaperImmediately(wp, _quickLookCard ?? (FrameworkElement)WallpaperList))
+            ShowToastNotification(UiText.Get("已应用壁纸"), wp.DisplayName);
     }
 
     private void TriggerQuickLookConfig()

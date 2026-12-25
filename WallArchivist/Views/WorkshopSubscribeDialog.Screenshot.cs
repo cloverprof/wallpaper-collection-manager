@@ -1065,7 +1065,7 @@ internal sealed partial class WorkshopSubscribeDialog
                 if (imageFiles.Length > 0)
                     await LoadImageFilesAsync(imageFiles);
                 else
-                    ShowStatus(UiText.Get("未检测到支持的图片文件（PNG / JPG / WebP / BMP）。"));
+                    ShowStatus(UiText.Get("未检测到支持的图片文件（PNG / JPG / WebP / BMP / GIF）。"));
             }
             catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException)

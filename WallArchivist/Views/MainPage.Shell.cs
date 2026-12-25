@@ -718,12 +718,16 @@ public sealed partial class MainPage
         return matched is not null && matched.EffectiveArchiveRating == ArchiveRating.Safe;
     }
 
+    private bool _isSteppingBackWallpaper;
+
     internal bool CanStepBackWallpaper =>
         _switchHistory.PeekPrevious(IsSwitchHistoryPathAllowed) is not null;
 
-    internal void StepBackPreviousWallpaper()
+    internal void StepBackPreviousWallpaper() => _ = StepBackPreviousWallpaperAsync();
+
+    private async Task StepBackPreviousWallpaperAsync()
     {
-        if (ViewModel.IsLoading) return;
+        if (ViewModel.IsLoading || _isSteppingBackWallpaper) return;
         if (!_switchHistory.TryPopPrevious(IsSwitchHistoryPathAllowed, out var target, out bool skippedDisallowed))
         {
             ShowToastNotification(
@@ -734,9 +738,40 @@ public sealed partial class MainPage
             return;
         }
 
-        UiSoundService.Shared.Play(UiSoundCue.SoftBack);
-        _switchHistoryService?.SwitchWallpaper(target.ProjectJsonPath, target.MonitorIndex);
-        ShowToastNotification(UiText.Get("已切回上一张壁纸"), target.DisplayName);
+        if (_switchHistoryService is null)
+        {
+            _switchHistory.CancelPendingReplay(target.ProjectJsonPath, restoreEntry: true);
+            ShowToastNotification(UiText.Get("回到上一张壁纸"), UiText.Get("切换上一张壁纸失败，请确认 Wallpaper Engine 可用。"));
+            return;
+        }
+
+        _isSteppingBackWallpaper = true;
+        try
+        {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            bool switched = await _switchHistoryService.SwitchWallpaperAsync(target.ProjectJsonPath, target.MonitorIndex);
+            if (!switched)
+            {
+                _switchHistory.CancelPendingReplay(target.ProjectJsonPath, restoreEntry: true);
+                if (CanTouchUi)
+                    ShowToastNotification(UiText.Get("回到上一张壁纸"), UiText.Get("切换上一张壁纸失败，请确认 Wallpaper Engine 可用。"));
+                return;
+            }
+
+            if (CanTouchUi)
+                ShowToastNotification(UiText.Get("已切回上一张壁纸"), target.DisplayName);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _switchHistory.CancelPendingReplay(target.ProjectJsonPath, restoreEntry: true);
+            System.Diagnostics.Debug.WriteLine($"StepBackPreviousWallpaper failed: {ex.Message}");
+            if (CanTouchUi)
+                ShowToastNotification(UiText.Get("回到上一张壁纸"), UiText.Get("切换上一张壁纸失败，请确认 Wallpaper Engine 可用。"));
+        }
+        finally
+        {
+            _isSteppingBackWallpaper = false;
+        }
     }
 
     private void ShowRandomSwitchedToast(string pickedName)

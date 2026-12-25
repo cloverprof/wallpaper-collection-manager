@@ -615,12 +615,20 @@ namespace WallArchivist.Views
             }
         }
 
-        private void ApplyGalleryWallpaper(WallpaperInfo wallpaper, FrameworkElement anchor)
+        private void ApplyGalleryWallpaper(WallpaperInfo wallpaper, FrameworkElement anchor) =>
+            _ = TryApplyGalleryWallpaperImmediately(wallpaper, anchor);
+
+        private bool TryApplyGalleryWallpaperImmediately(WallpaperInfo wallpaper, FrameworkElement anchor)
         {
             ViewModel.SelectedWallpaper = wallpaper;
             ViewModel.LoadMonitors();
-            if (ViewModel.Monitors.Count > 1) ShowMonitorSelectionMenu(anchor);
-            else ViewModel.SwitchWallpaper();
+            if (ViewModel.Monitors.Count > 1)
+            {
+                ShowMonitorSelectionMenu(anchor);
+                return false;
+            }
+            ViewModel.SwitchWallpaper();
+            return true;
         }
 
         // Helper: 在元素树中查找第一个 ScrollViewer（用于 GridView 的内部滚动器）

@@ -55,6 +55,25 @@ internal static class W11FlagshipUxChecks
         bool poppedNone = history.TryPopPrevious(_ => false, out _, out bool skippedAll);
         check(!poppedNone && skippedAll && history.BackCount == 0,
             "W11 F2: TryPopPrevious reports skippedDisallowed=true when all remaining history is blocked");
+
+        // W12.1 P1-3: Failed replay clears _pendingReplayPath & restores entry so next switch is not dropped
+        var replayHist = new WallpaperSwitchHistory();
+        replayHist.SeedCurrentIfEmpty(@"D:\ws\a\project.json", 0, "A");
+        replayHist.RecordSwitch(@"D:\ws\b\project.json", 0, "B");
+        check(replayHist.TryPopPrevious(_ => true, out var failedTarget, out _)
+            && failedTarget.DisplayName == "A"
+            && replayHist.BackCount == 0,
+            "W12.1 P1-3: TryPopPrevious arms replay target A");
+        replayHist.CancelPendingReplay(failedTarget.ProjectJsonPath, restoreEntry: true);
+        check(replayHist.BackCount == 1
+            && replayHist.Current?.DisplayName == "B"
+            && replayHist.PeekPrevious(_ => true)?.DisplayName == "A",
+            "W12.1 P1-3: CancelPendingReplay restores back stack and current desktop entry");
+        // Subsequent legitimate switch to A must push B onto back stack (pending replay was cleared)
+        replayHist.RecordSwitch(@"D:\ws\a\project.json", 0, "A");
+        check(replayHist.Current?.DisplayName == "A"
+            && replayHist.PeekPrevious(_ => true)?.DisplayName == "B",
+            "W12.1 P1-3: Legitimate switch to A after cancelled replay records B in history");
     }
 
     private static void CheckW11SourceGuards(Action<bool, string> check)
@@ -87,6 +106,23 @@ internal static class W11FlagshipUxChecks
         check(!quickLook.Contains("catch { }", StringComparison.Ordinal)
             && quickLook.Contains("HealthTypeLabel(wallpaper.WallpaperType)", StringComparison.Ordinal),
             "W11.2 P2: QuickLook avoids bare catch and localizes WallpaperType");
+        check(quickLook.Contains("MainGrid.SizeChanged += OnQuickLookHostSizeChanged;", StringComparison.Ordinal)
+            && quickLook.Contains("MainGrid.SizeChanged -= OnQuickLookHostSizeChanged;", StringComparison.Ordinal)
+            && quickLook.Contains("if (TryApplyGalleryWallpaperImmediately(wp,", StringComparison.Ordinal),
+            "W12.1 P1-1/P1-2: QuickLook resizes responsively on SizeChanged and avoids premature multi-monitor toast");
+
+        string shellSrc = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Shell.cs"));
+        check(shellSrc.Contains("await _switchHistoryService.SwitchWallpaperAsync(", StringComparison.Ordinal)
+            && shellSrc.Contains("_switchHistory.CancelPendingReplay(", StringComparison.Ordinal),
+            "W12.1 P1-3: StepBackPreviousWallpaper awaits SwitchWallpaperAsync and cancels pending replay on failure");
+
+        string appxManifest = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Package.appxmanifest"));
+        check(appxManifest.Contains("Version=\"1.2.0.0\"", StringComparison.Ordinal),
+            "W12.1 P2: Package.appxmanifest Version aligned to 1.2.0.0");
+
+        string biliCoord = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "BilibiliHarvestCoordinator.cs"));
+        check(!biliCoord.Contains("catch { }", StringComparison.Ordinal),
+            "W12.1 P2: BilibiliHarvestCoordinator has zero bare catch blocks");
 
         string screenshotSvc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "ScreenshotOcrService.cs"));
         check(screenshotSvc.Contains("MaxBatchImageFiles = 16", StringComparison.Ordinal)

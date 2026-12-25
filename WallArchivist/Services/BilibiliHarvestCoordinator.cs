@@ -511,7 +511,10 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
                     return map.TargetMethods[i].DeclaringType != typeof(IWorkshopSearchGateway);
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"HasCustomBatchSearchGateway probe skipped: {ex.Message}");
+        }
         return false;
     }
 
