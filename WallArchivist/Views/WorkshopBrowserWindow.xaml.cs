@@ -478,7 +478,7 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         var chromeRim = WindowMaterialHelper.UpdateGlassRimBrush(
             ref _glassRimBrush, palette.IsTranslucent, light, _borderHairlineBrush);
-        UpdateOptics(palette);
+        UpdateOptics(palette, darkLiveGlass);
         ModeSwitchContainer.BorderBrush = chromeRim;
         EmptyStatePanel.BorderBrush = ContextSeal.BorderBrush = chromeRim;
         FilterRailCard.BorderBrush = chromeRim;

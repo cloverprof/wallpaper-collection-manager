@@ -1319,22 +1319,12 @@ public sealed partial class MainPage
     private static void OpenExportDestination(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
-        try
+        if (Directory.Exists(path))
         {
-            if (Directory.Exists(path))
-            {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"")
-                {
-                    UseShellExecute = true
-                });
-                return;
-            }
-            WallpaperItem.OpenWallpaperLocation(path);
+            ShellOpenHelper.TryOpenFolderOrSelectFile(path, out _);
+            return;
         }
-        catch (Exception ex) when (IsClassificationError(ex) || ex is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            System.Diagnostics.Debug.WriteLine($"OpenExportDestination failed ({path}): {ex.Message}");
-        }
+        WallpaperItem.OpenWallpaperLocation(path);
     }
 
     private async void ClassificationExport_Click(object sender, RoutedEventArgs e)

@@ -44,13 +44,13 @@ public sealed partial class WorkshopBrowserWindow
     private static ArgbColor Surface(ArgbColor color, byte floor, byte ceiling, bool respectTransparentDark = false) =>
         respectTransparentDark ? color : color with { A = Math.Clamp(color.A, floor, ceiling) };
 
-    private void UpdateOptics(SecondaryGlassSurfacePalette palette)
+    private void UpdateOptics(SecondaryGlassSurfacePalette palette, bool darkLiveGlass)
     {
         _isLightPalette = palette.IsLight;
-        bool darkPureGlass = !palette.IsLight && palette.IsTranslucent && palette.Panel.A == 0;
-        WindowMaterialHelper.SetBrushColor(_raisedBrush, Surface(palette.Panel, 162, 224, darkPureGlass));
+        bool smoothDarkGlass = darkLiveGlass && !palette.IsLight && palette.IsTranslucent;
+        WindowMaterialHelper.SetBrushColor(_raisedBrush, Surface(palette.Panel, 162, 224, smoothDarkGlass));
         WindowMaterialHelper.SetBrushColor(_veilBrush, palette.BadgeOverlay with { A = 110 });
-        WindowMaterialHelper.SetBrushColor(_captionPlate, darkPureGlass ? palette.PillBackground : palette.PillBackground with { A = 210 });
+        WindowMaterialHelper.SetBrushColor(_captionPlate, smoothDarkGlass ? palette.PillBackground : palette.PillBackground with { A = 210 });
         var primaryActionFg = ThemeService.Brush("PrimaryActionForegroundBrush")?.Color;
         var badgeFg = primaryActionFg is { } c
             ? new ArgbColor(c.A, c.R, c.G, c.B)

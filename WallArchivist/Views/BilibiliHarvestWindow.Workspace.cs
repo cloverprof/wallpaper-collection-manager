@@ -147,19 +147,8 @@ public sealed partial class BilibiliHarvestWindow
         };
         ToolTipService.SetToolTip(_wsDupAlertActionBtn, UiText.Get("取消本视频的订阅并标为只移出，避免重复下载。"));
         _wsDupAlertActionBtn.Click += (_, _) => OnDuplicateAlertSetCleanupOnlyClicked();
-        _wsDupAlertJumpBtn = new Button
-        {
-            Content = UiText.Get("跳到同款视频"),
-            Height = 30,
-            Padding = new Thickness(12, 0, 12, 0),
-            CornerRadius = new CornerRadius(6),
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Background = _transparentBrush,
-            BorderBrush = _borderHairlineBrush,
-            BorderThickness = new Thickness(1)
-        };
+        _wsDupAlertJumpBtn = CreateGlassGhostButton(UiText.Get("跳到同款视频"), padH: 12);
+        _wsDupAlertJumpBtn.FontSize = 12;
         ToolTipService.SetToolTip(_wsDupAlertJumpBtn, UiText.Get("切换到另一条同款壁纸视频查看其当前选择。"));
         _wsDupAlertJumpBtn.Click += (_, _) => OnDuplicateAlertJumpToPeerClicked();
         var dupGrid = new Grid { ColumnSpacing = 8 };
@@ -202,17 +191,7 @@ public sealed partial class BilibiliHarvestWindow
         };
         _wsCleanupCheck.Click += (_, _) => OnWorkspaceCleanupToggled();
 
-        _wsSkipButton = new Button
-        {
-            Content = UiText.Get("跳过并保留视频"),
-            Height = 30,
-            Padding = new Thickness(12, 0, 12, 0),
-            CornerRadius = new CornerRadius(6),
-            FontSize = 12.5,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Background = _transparentBrush,
-            BorderThickness = new Thickness(0)
-        };
+        _wsSkipButton = CreateGlassGhostButton(UiText.Get("跳过并保留视频"), padH: 12);
         ToolTipService.SetToolTip(_wsSkipButton, UiText.Get("取消订阅并保留在当前视频列表，不会移出或自动跳下一条。"));
         _wsSkipButton.Click += (_, _) => OnWorkspaceSkipClicked();
 
@@ -222,17 +201,10 @@ public sealed partial class BilibiliHarvestWindow
             if (CurrentItem is { } cur) PopulateWorkspaceMoreMenu(cur, moreMenu);
         };
         moreMenu.Closed += (_, _) => moreMenu.Items.Clear();
-        _wsMoreButton = new Button
-        {
-            Content = new FontIcon { Glyph = "\uE712", FontSize = 14 },
-            Width = 30,
-            Height = 30,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(6),
-            Background = _transparentBrush,
-            BorderThickness = new Thickness(0),
-            Flyout = moreMenu
-        };
+        _wsMoreButton = CreateGlassGhostButton(padH: 0);
+        _wsMoreButton.Content = new FontIcon { Glyph = "\uE712", FontSize = 14 };
+        _wsMoreButton.Width = 30;
+        _wsMoreButton.Flyout = moreMenu;
         ToolTipService.SetToolTip(_wsMoreButton, UiText.Get("更多操作"));
         AutomationProperties.SetName(_wsMoreButton, UiText.Get("更多操作"));
 
@@ -254,12 +226,15 @@ public sealed partial class BilibiliHarvestWindow
         WorkspaceSearchHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _wsSearchBox = new TextBox
         {
-            Height = 34,
             FontSize = 13,
-            CornerRadius = new CornerRadius(6),
-            PlaceholderText = UiText.Get("输入壁纸名称或工坊ID"),
-            VerticalContentAlignment = VerticalAlignment.Center
+            Padding = new Thickness(10, 4, 8, 4),
+            PlaceholderText = UiText.Get("输入壁纸名称或工坊ID")
         };
+        if (Application.Current.Resources.TryGetValue("GlassEmbeddedTextBoxStyle", out object? tbStyleObj) && tbStyleObj is Style tbStyle)
+            _wsSearchBox.Style = tbStyle;
+        var wsSearchFrame = new Border { Child = _wsSearchBox };
+        if (Application.Current.Resources.TryGetValue("GlassAttachedInputStyle", out object? attStyleObj) && attStyleObj is Style attStyle)
+            wsSearchFrame.Style = attStyle;
         _wsSearchBtn = new Button
         {
             Content = UiText.Get("查找更多"),
@@ -279,7 +254,7 @@ public sealed partial class BilibiliHarvestWindow
             }
         };
         Grid.SetColumn(_wsSearchBtn, 1);
-        WorkspaceSearchHost.Children.Add(_wsSearchBox);
+        WorkspaceSearchHost.Children.Add(wsSearchFrame);
         WorkspaceSearchHost.Children.Add(_wsSearchBtn);
     }
 

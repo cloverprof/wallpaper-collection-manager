@@ -170,7 +170,24 @@ internal sealed partial class UsageStatsWindow
         orphanCard.PointerPressed += (_, _) => SelectHealthSection(3);
 
         Border[] kpiCards = [sizeCard, corruptCard, previewCard, orphanCard];
-        foreach (var card in kpiCards) kpiGrid.Children.Add(card);
+        for (int i = 0; i < kpiCards.Length; i++)
+        {
+            int targetSection = i;
+            var card = kpiCards[i];
+            card.IsTabStop = true;
+            card.UseSystemFocusVisuals = true;
+            card.PointerEntered += (_, _) => card.BorderBrush = _borderStrongBrush;
+            card.PointerExited += (_, _) => card.BorderBrush = _borderBrush;
+            card.KeyDown += (_, ke) =>
+            {
+                if (ke.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space)
+                {
+                    ke.Handled = true;
+                    SelectHealthSection(targetSection);
+                }
+            };
+            kpiGrid.Children.Add(card);
+        }
         _kpiGrid = kpiGrid;
         _kpiCards = kpiCards;
         _kpiTwoByTwo = null;
@@ -201,6 +218,7 @@ internal sealed partial class UsageStatsWindow
                 Height = 28,
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(10, 0, 10, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
                 FontSize = 12,
                 FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
                 BorderThickness = new Thickness(1),
@@ -245,6 +263,7 @@ internal sealed partial class UsageStatsWindow
             Height = 30,
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 0, 10, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
             Background = _transparentBrush,
             BorderBrush = _borderBrush,
             BorderThickness = new Thickness(1),
@@ -476,6 +495,7 @@ internal sealed partial class UsageStatsWindow
                 Height = 28,
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(10, 0, 10, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
                 FontSize = 12,
                 Background = _cardSubtleBrush,
                 BorderBrush = _borderBrush,
@@ -513,22 +533,7 @@ internal sealed partial class UsageStatsWindow
 
     internal static void OpenHealthTargetLocation(string target)
     {
-        try
-        {
-            if (File.Exists(target))
-            {
-                WallpaperItem.OpenWallpaperLocation(target);
-            }
-            else if (Directory.Exists(target))
-            {
-                // Always launch through the user's default Shell file manager.
-                Process.Start(new ProcessStartInfo { FileName = target, UseShellExecute = true });
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            Debug.WriteLine($"OpenHealthTargetLocation skipped: {ex.Message}");
-        }
+        ShellOpenHelper.TryOpenFolderOrSelectFile(target, out _);
     }
 
     internal static string HealthTypeLabel(string type) => type.Trim().ToLowerInvariant() switch

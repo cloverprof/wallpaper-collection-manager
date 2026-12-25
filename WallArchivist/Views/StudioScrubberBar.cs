@@ -570,7 +570,8 @@ internal sealed class StudioScrubberBar : UserControl
             };
             _inlineEditor.LostFocus += (_, _) =>
             {
-                if (_editingValue) CloseInlineEdit(commit: true);
+                // Cancel (instead of committing a partial value) when focus was lost due to window deactivation / Alt-Tab.
+                if (_editingValue) CloseInlineEdit(commit: GetActiveWindow() != 0);
             };
             _readoutContainer.Children.Add(_inlineEditor);
         }
@@ -728,4 +729,7 @@ internal sealed class StudioScrubberBar : UserControl
             brush.GradientStops.Add(new GradientStop { Color = Rgb(colors[i]), Offset = i / (colors.Length - 1d) });
         return brush;
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint GetActiveWindow();
 }

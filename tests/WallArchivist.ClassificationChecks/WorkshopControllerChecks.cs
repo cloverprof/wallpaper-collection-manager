@@ -61,10 +61,23 @@ internal static class WorkshopControllerChecks
             && wsQueue.Contains("当前下载队列没有失败项。", StringComparison.Ordinal),
             "Wave W4.0: WorkshopBrowserWindow gates SelectAll with CanPreview, uses Unknown rating on direct stubs, and sets disabled tooltips");
 
-        check(wsVis.Contains("darkPureGlass", StringComparison.Ordinal)
+        check(wsVis.Contains("smoothDarkGlass", StringComparison.Ordinal)
+            && !wsVis.Contains("palette.Panel.A == 0", StringComparison.Ordinal)
             && !mpConfig.Contains("Color.FromArgb(224, 18, 22, 31)", StringComparison.Ordinal)
             && mpConfig.Contains("ComputeSurfacePalette", StringComparison.Ordinal),
-            "Wave W4.0: WorkshopBrowserWindow.Visuals and MainPage.WallpaperConfig respect dark surface=0 liquid glass without opaque floors");
+            "Wave W4.0/W5.1: WorkshopBrowserWindow.Visuals and MainPage.WallpaperConfig smoothly scale dark liveGlass without 0->162 opacity cliffs");
+
+        // Wave W5.1: Zero explorer.exe hardcodes across WallArchivist/, and BilibiliHarvestWindow adopts GlassControls.xaml
+        bool anyExplorerHardcode = Directory.EnumerateFiles(Path.Combine(dir.FullName, "WallArchivist"), "*.cs", SearchOption.AllDirectories)
+            .Where(p => !p.Contains("\\obj\\", StringComparison.OrdinalIgnoreCase) && !p.Contains("\\bin\\", StringComparison.OrdinalIgnoreCase))
+            .Any(p => File.ReadAllText(p).Contains("\"explorer.exe\"", StringComparison.OrdinalIgnoreCase));
+        string biliFilter = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.FilterBar.cs"));
+        string biliWs = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Workspace.cs"));
+        check(!anyExplorerHardcode
+            && biliFilter.Contains("GlassGhostButtonStyle", StringComparison.Ordinal)
+            && biliFilter.Contains("GlassSegmentedTrackStyle", StringComparison.Ordinal)
+            && biliWs.Contains("GlassAttachedInputStyle", StringComparison.Ordinal),
+            "Wave W5.1: Zero explorer.exe hardcodes remain in WallArchivist/ and BilibiliHarvestWindow adopts GlassControls.xaml");
 
         check(shotSrc.Contains("MaxSourceCoverBitmaps = 24", StringComparison.Ordinal)
             && shotSrc.Contains("CacheSourceCoverBitmap(", StringComparison.Ordinal)

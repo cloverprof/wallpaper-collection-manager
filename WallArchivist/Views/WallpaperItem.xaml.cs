@@ -956,19 +956,8 @@ public sealed partial class WallpaperItem : UserControl
     internal static void OpenWallpaperLocation(string? projectPath)
     {
         if (string.IsNullOrWhiteSpace(projectPath)) return;
-        try
-        {
-            string? target = File.Exists(projectPath) ? projectPath : Path.GetDirectoryName(projectPath);
-            if (string.IsNullOrWhiteSpace(target)) return;
-            var startInfo = File.Exists(target)
-                ? new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{target}\"") { UseShellExecute = true }
-                : new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{target}\"") { UseShellExecute = true };
-            System.Diagnostics.Process.Start(startInfo);
-        }
-        catch (Exception error) when (error is IOException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
-        {
-            ShowToast(UiText.Get("无法打开本地文件夹"), error.Message);
-        }
+        if (!ShellOpenHelper.TryOpenFolderOrSelectFile(projectPath, out string? error) && !string.IsNullOrWhiteSpace(error))
+            ShowToast(UiText.Get("无法打开本地文件夹"), error);
     }
 
     private static void ShowToast(string title, string message)

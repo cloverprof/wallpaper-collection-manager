@@ -45,16 +45,9 @@ public sealed partial class BilibiliHarvestWindow
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _drawerTitle = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
-        var closeBtn = new Button
-        {
-            Content = new FontIcon { Glyph = "\uE711", FontSize = 11.5 },
-            Width = 28,
-            Height = 28,
-            Padding = new Thickness(0),
-            Background = _transparentBrush,
-            BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(6)
-        };
+        var closeBtn = CreateGlassGhostButton(height: 28, padH: 0);
+        closeBtn.Content = new FontIcon { Glyph = "\uE711", FontSize = 11.5 };
+        closeBtn.Width = 28;
         closeBtn.Click += (_, _) => CloseSpaceDrawer();
         Grid.SetColumn(closeBtn, 1);
         header.Children.Add(_drawerTitle);
@@ -90,15 +83,8 @@ public sealed partial class BilibiliHarvestWindow
         _drawerUndoBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _drawerUndoText = new TextBlock { Text = UiText.Get("已取消选择"), FontSize = 12.5, Foreground = _textSecondaryBrush, VerticalAlignment = VerticalAlignment.Center };
         _drawerUndoBar.Children.Add(_drawerUndoText);
-        var undoBtn = new Button
-        {
-            Content = UiText.Get("撤销"),
-            Height = 30,
-            Padding = new Thickness(12, 0, 12, 0),
-            CornerRadius = new CornerRadius(6),
-            FontSize = 12,
-            VerticalContentAlignment = VerticalAlignment.Center
-        };
+        var undoBtn = CreateGlassGhostButton(UiText.Get("撤销"), padH: 12);
+        undoBtn.FontSize = 12;
         undoBtn.Click += (_, _) =>
         {
             long opId = _drawerLastUndoOperationId;
@@ -129,15 +115,7 @@ public sealed partial class BilibiliHarvestWindow
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
-        _drawerCancelBtn = new Button
-        {
-            Content = UiText.Get("返回检查"),
-            Height = 30,
-            Padding = new Thickness(12, 0, 12, 0),
-            CornerRadius = new CornerRadius(6),
-            FontSize = 12.5,
-            VerticalContentAlignment = VerticalAlignment.Center
-        };
+        _drawerCancelBtn = CreateGlassGhostButton(UiText.Get("返回检查"), padH: 12);
         _drawerCancelBtn.Click += (_, _) => CloseSpaceDrawer();
         _drawerExecuteBtn = new Button
         {
