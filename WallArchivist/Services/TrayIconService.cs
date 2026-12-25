@@ -116,7 +116,10 @@ namespace WallArchivist.Services
             AppendMenu(hMenu, MF_STRING, idOpenWindow, UiText.Get("打开主窗口"));
             AppendMenu(hMenu, MF_STRING | (dockEnabled ? MF_CHECKED : 0), idToggleDock, UiText.Get("切换贴边停靠"));
             AppendMenu(hMenu, MF_SEPARATOR, 0, null);
+            bool canStepBack = App.Current.CanStepBackWallpaperFromTray();
+            const uint idPrevWallpaper = 1007;
             AppendMenu(hMenu, MF_STRING, idRandomWallpaper, UiText.Get("随机换一张壁纸"));
+            AppendMenu(hMenu, MF_STRING | (canStepBack ? 0u : 0x00000001u), idPrevWallpaper, UiText.Get("回到上一张壁纸"));
             AppendMenu(hMenu, MF_STRING, idToggleFx, fxPaused ? UiText.Get("恢复桌面滤镜") : UiText.Get("暂停桌面滤镜"));
             AppendMenu(hMenu, MF_SEPARATOR, 0, null);
             AppendMenu(hMenu, MF_STRING | (autoStartEnabled ? MF_CHECKED : 0), idAutoStart, UiText.Get("开机自动启动"));
@@ -142,6 +145,10 @@ namespace WallArchivist.Services
             else if (result == idRandomWallpaper)
             {
                 _window?.DispatcherQueue.TryEnqueue(App.Current.PickRandomWallpaperFromTray);
+            }
+            else if (result == idPrevWallpaper)
+            {
+                _window?.DispatcherQueue.TryEnqueue(App.Current.StepBackWallpaperFromTray);
             }
             else if (result == idToggleFx)
             {

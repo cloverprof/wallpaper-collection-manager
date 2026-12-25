@@ -85,6 +85,9 @@ namespace WallArchivist.Views
             InitializeWallpaperConfigHooks();
             InitializeUiSoundHooks();
             InitializeRandomDeckHooks();
+            InitializeQuickLookHooks();
+            InitializeSwitchHistoryHooks();
+            InitializeMainImageDropAndPaste();
             InitializeRailHints();
             InitializeSessionPersistence();
             UpdateClassificationNavigation();
@@ -124,6 +127,9 @@ namespace WallArchivist.Views
             ReleaseWallpaperConfigHooks();
             ReleaseUiSoundHooks();
             ReleaseRandomDeckHooks();
+            ReleaseQuickLookHooks();
+            ReleaseSwitchHistoryHooks();
+            ReleaseMainImageDropAndPaste();
             ReleaseRailHints();
             ReleaseTextReadability();
             ReleaseTagOrganizer();

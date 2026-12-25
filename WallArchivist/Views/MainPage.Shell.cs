@@ -127,7 +127,10 @@ public sealed partial class MainPage
     private readonly KeyboardAccelerator _backShortcut = new() { Key = VirtualKey.Left, Modifiers = VirtualKeyModifiers.Menu };
     private readonly KeyboardAccelerator _forwardShortcut = new() { Key = VirtualKey.Right, Modifiers = VirtualKeyModifiers.Menu };
     private readonly KeyboardAccelerator _randomShortcut = new() { Key = VirtualKey.R, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
+    private readonly KeyboardAccelerator _prevWallpaperShortcut = new() { Key = VirtualKey.B, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
     private readonly KeyboardAccelerator _publicModeShortcut = new() { Key = VirtualKey.G, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift };
+    private readonly WallpaperSwitchHistory _switchHistory = new();
+    private IWallpaperService? _switchHistoryService;
     private readonly KeyboardAccelerator _escapeShortcut = new() { Key = VirtualKey.Escape };
     private readonly KeyboardAccelerator _undoShortcut = new() { Key = VirtualKey.Z, Modifiers = VirtualKeyModifiers.Control };
     private readonly KeyboardAccelerator _helpShortcut = new() { Key = VirtualKey.F1 };
@@ -259,6 +262,12 @@ public sealed partial class MainPage
             OpenRandomPickDeck();
             args.Handled = true;
         };
+        _prevWallpaperShortcut.Invoked += (_, args) =>
+        {
+            if (!NoModalPopup() || ViewModel.IsLoading) return;
+            args.Handled = true;
+            StepBackPreviousWallpaper();
+        };
         _publicModeShortcut.Invoked += (_, args) =>
         {
             // Boss key (Ctrl+Shift+G) MUST work unconditionally in search box, WallpaperSets, and open flyouts/dialogs;
@@ -269,6 +278,11 @@ public sealed partial class MainPage
         };
         _escapeShortcut.Invoked += (_, args) =>
         {
+            if (CloseQuickLookIfOpen())
+            {
+                args.Handled = true;
+                return;
+            }
             if (!NoModalPopup()) return;
             if (_mainTourController?.IsActive == true)
             {
@@ -367,6 +381,7 @@ public sealed partial class MainPage
         MainGrid.KeyboardAccelerators.Add(_backShortcut);
         MainGrid.KeyboardAccelerators.Add(_forwardShortcut);
         MainGrid.KeyboardAccelerators.Add(_randomShortcut);
+        MainGrid.KeyboardAccelerators.Add(_prevWallpaperShortcut);
         MainGrid.KeyboardAccelerators.Add(_publicModeShortcut);
         MainGrid.KeyboardAccelerators.Add(_escapeShortcut);
         MainGrid.KeyboardAccelerators.Add(_undoShortcut);
@@ -522,6 +537,18 @@ public sealed partial class MainPage
         randomOne.Click += (_, _) => PickRandomFromCurrentScope();
         menu.Items.Add(randomOne);
 
+        var prevEntry = _switchHistory.PeekPrevious(IsSwitchHistoryPathAllowed);
+        var prevItem = new MenuFlyoutItem
+        {
+            Text = prevEntry is { } pe
+                ? $"{UiText.Format($"回到上一张：{pe.DisplayName}")} (Ctrl+Shift+B)"
+                : $"{UiText.Get("回到上一张壁纸")} (Ctrl+Shift+B)",
+            Icon = new FontIcon { Glyph = "\uE72B" },
+            IsEnabled = prevEntry is not null
+        };
+        prevItem.Click += (_, _) => StepBackPreviousWallpaper();
+        menu.Items.Add(prevItem);
+
         var openDeck = new MenuFlyoutItem
         {
             Text = UiText.Get("随机抽选：抽一批挑选… (Ctrl+Shift+R)"),
@@ -635,6 +662,91 @@ public sealed partial class MainPage
     private WallpaperInfo[] CurrentFilteredPlaybackScope() =>
         (_showingPendingReviews ? ViewModel.VisiblePendingReviews() : ViewModel.Wallpapers).ToArray();
 
+    private void InitializeSwitchHistoryHooks()
+    {
+        _switchHistoryService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
+        if (_switchHistoryService is not null)
+        {
+            _switchHistoryService.WallpaperSwitchedOnMonitor += OnWallpaperSwitchedForHistory;
+            SeedInitialWallpaperForSwitchHistory();
+        }
+    }
+
+    private void ReleaseSwitchHistoryHooks()
+    {
+        if (_switchHistoryService is not null)
+        {
+            _switchHistoryService.WallpaperSwitchedOnMonitor -= OnWallpaperSwitchedForHistory;
+            _switchHistoryService = null;
+        }
+    }
+
+    private void SeedInitialWallpaperForSwitchHistory()
+    {
+        try
+        {
+            string? configPath = _switchHistoryService?.GetWallpaperEngineConfigPath();
+            string? activeFile = WallpaperConfigStore.ReadActiveWallpaperFile(configPath, 0);
+            if (string.IsNullOrWhiteSpace(activeFile)) return;
+            var matched = FindWallpaperByEngineFile(activeFile);
+            if (matched?.ProjectJsonPath is { Length: > 0 } projPath && System.IO.File.Exists(projPath))
+                _switchHistory.SeedCurrentIfEmpty(projPath, -1, matched.DisplayName);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"SeedInitialWallpaperForSwitchHistory skipped: {ex.Message}");
+        }
+    }
+
+    private void OnWallpaperSwitchedForHistory(string projectJsonPath, int monitorIndex)
+    {
+        if (string.IsNullOrWhiteSpace(projectJsonPath)) return;
+        string displayName = ViewModel.AllWallpapersSnapshot
+            .FirstOrDefault(w => string.Equals(w.ProjectJsonPath, projectJsonPath, StringComparison.OrdinalIgnoreCase))
+            ?.DisplayName ?? "";
+        _switchHistory.RecordSwitch(projectJsonPath, monitorIndex, displayName);
+    }
+
+    private bool IsSwitchHistoryPathAllowed(string projectJsonPath)
+    {
+        if (string.IsNullOrWhiteSpace(projectJsonPath) || !System.IO.File.Exists(projectJsonPath))
+            return false;
+        bool publicSafeOnly = ViewModel.GeneralSceneryOnly || ViewModel.AgeRatings == WallpaperRatingFilter.Everyone;
+        if (!publicSafeOnly) return true;
+        var matched = ViewModel.AllWallpapersSnapshot
+            .FirstOrDefault(w => string.Equals(w.ProjectJsonPath, projectJsonPath, StringComparison.OrdinalIgnoreCase));
+        return matched is not null && matched.EffectiveArchiveRating == ArchiveRating.Safe;
+    }
+
+    internal bool CanStepBackWallpaper =>
+        _switchHistory.PeekPrevious(IsSwitchHistoryPathAllowed) is not null;
+
+    internal void StepBackPreviousWallpaper()
+    {
+        if (ViewModel.IsLoading) return;
+        if (!_switchHistory.TryPopPrevious(IsSwitchHistoryPathAllowed, out var target, out bool skippedDisallowed))
+        {
+            ShowToastNotification(
+                UiText.Get("回到上一张壁纸"),
+                skippedDisallowed
+                    ? UiText.Get("公共场合模式下已跳过非全年龄历史记录")
+                    : UiText.Get("没有可回退的上一张壁纸"));
+            return;
+        }
+
+        UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+        _switchHistoryService?.SwitchWallpaper(target.ProjectJsonPath, target.MonitorIndex);
+        ShowToastNotification(UiText.Get("已切回上一张壁纸"), target.DisplayName);
+    }
+
+    private void ShowRandomSwitchedToast(string pickedName)
+    {
+        if (CanStepBackWallpaper)
+            ShowToastNotification(UiText.Get("已随机切换壁纸"), pickedName, UiText.Get("回到上一张"), StepBackPreviousWallpaper);
+        else
+            ShowToastNotification(UiText.Get("已随机切换壁纸"), pickedName);
+    }
+
     private void PickRandomFromWallpaperSet(WallpaperInfo[] scope, string setName)
     {
         if (ViewModel.IsLoading) return;
@@ -644,7 +756,7 @@ public sealed partial class MainPage
             ShowToastNotification(setName, UiText.Get("当前壁纸集没有可切换的壁纸。"));
             return;
         }
-        ShowToastNotification(UiText.Get("已随机切换壁纸"), picked.DisplayName);
+        ShowRandomSwitchedToast(picked.DisplayName);
     }
 
     private void StartTemporarySlideshowFromWallpaperSet(string setName, WallpaperInfo[] scope, int intervalSeconds, string playOrder)
@@ -673,7 +785,7 @@ public sealed partial class MainPage
             ShowToastNotification(UiText.Get("随机换壁纸"), UiText.Get("当前筛选范围内没有可切换的壁纸。"));
             return;
         }
-        ShowToastNotification(UiText.Get("已随机切换壁纸"), picked.DisplayName);
+        ShowRandomSwitchedToast(picked.DisplayName);
     }
 
     private void PickRandomFromCurrentScope(int monitorIndex = -1)
@@ -686,7 +798,7 @@ public sealed partial class MainPage
             ShowToastNotification(UiText.Get("随机换壁纸"), UiText.Get("当前筛选范围内没有可切换的壁纸。"));
             return;
         }
-        ShowToastNotification(UiText.Get("已随机切换壁纸"), picked.DisplayName);
+        ShowRandomSwitchedToast(picked.DisplayName);
     }
 
     private void StartTemporarySlideshowFromCurrentScope(int intervalSeconds, string playOrder)

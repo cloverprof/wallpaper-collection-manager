@@ -1,12 +1,183 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using WallArchivist.Services;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+using Windows.UI;
 
 namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
+    private static readonly HashSet<string> DropImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"
+    };
+
     private WorkshopBrowserWindow? _workshopBrowserWindow;
+    private Grid? _imageDropOverlay;
+
+    private void InitializeMainImageDropAndPaste()
+    {
+        MainGrid.DragOver += MainGrid_ImageDragOver;
+        MainGrid.DragLeave += MainGrid_ImageDragLeave;
+        MainGrid.Drop += MainGrid_ImageDrop;
+    }
+
+    private void ReleaseMainImageDropAndPaste()
+    {
+        MainGrid.DragOver -= MainGrid_ImageDragOver;
+        MainGrid.DragLeave -= MainGrid_ImageDragLeave;
+        MainGrid.Drop -= MainGrid_ImageDrop;
+        HideImageDropOverlay();
+    }
+
+    private void ShowImageDropOverlay()
+    {
+        if (_imageDropOverlay is null)
+        {
+            bool light = ThemeService.Active.Mode == ElementTheme.Light;
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(28, 20, 28, 20),
+                BorderThickness = new Thickness(1.5),
+                BorderBrush = ThemeService.Brush("PrimaryBrush"),
+                Background = new SolidColorBrush(light ? Color.FromArgb(0xEC, 0xFA, 0xFC, 0xFF) : Color.FromArgb(0xE6, 0x0E, 0x14, 0x20)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new StackPanel
+                {
+                    Spacing = 8,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Children =
+                    {
+                        new FontIcon { Glyph = "\uEB9F", FontSize = 32, Foreground = ThemeService.Brush("PrimaryBrush"), HorizontalAlignment = HorizontalAlignment.Center },
+                        new TextBlock
+                        {
+                            Text = UiText.Get("松开以从截图查找创意工坊壁纸"),
+                            FontSize = 14,
+                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                            Foreground = ThemeService.Brush("TextPrimaryBrush")
+                        }
+                    }
+                }
+            };
+            _imageDropOverlay = new Grid
+            {
+                Background = new SolidColorBrush(light ? Color.FromArgb(0x66, 0xEE, 0xF2, 0xF8) : Color.FromArgb(0x88, 0x07, 0x0B, 0x12)),
+                IsHitTestVisible = false,
+                Children = { card }
+            };
+            Canvas.SetZIndex(_imageDropOverlay, 940);
+            MainGrid.Children.Add(_imageDropOverlay);
+        }
+        _imageDropOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void HideImageDropOverlay()
+    {
+        if (_imageDropOverlay is not null)
+        {
+            MainGrid.Children.Remove(_imageDropOverlay);
+            _imageDropOverlay = null;
+        }
+    }
+
+    private void MainGrid_ImageDragOver(object sender, DragEventArgs e)
+    {
+        if (_isDraggingGallery || !CanTouchUi || !NoModalPopup() || ViewModel.IsLoading || IsQuickLookOpen)
+            return;
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+            return;
+
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = UiText.Get("松开以从截图查找创意工坊壁纸");
+        e.DragUIOverride.IsCaptionVisible = true;
+        e.DragUIOverride.IsGlyphVisible = true;
+        ShowImageDropOverlay();
+    }
+
+    private void MainGrid_ImageDragLeave(object sender, DragEventArgs e) => HideImageDropOverlay();
+
+    private async void MainGrid_ImageDrop(object sender, DragEventArgs e)
+    {
+        HideImageDropOverlay();
+        if (_isDraggingGallery || !CanTouchUi || !NoModalPopup() || ViewModel.IsLoading || IsQuickLookOpen)
+            return;
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+            return;
+
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            if (!CanTouchUi) return;
+            var imageFiles = items.OfType<StorageFile>()
+                .Where(f => DropImageExtensions.Contains(Path.GetExtension(f.Name)))
+                .ToArray();
+            if (imageFiles.Length == 0)
+            {
+                ShowToastNotification(UiText.Get("从截图找壁纸"), UiText.Get("仅支持拖入图片文件以截图找壁纸"));
+                return;
+            }
+            await OpenLegacyWorkshopSubscribeDialogAsync(startInScreenshotMode: true, initialImageFiles: imageFiles);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (CanTouchUi)
+                ShowToastNotification(UiText.Get("读取图片失败"), ex.Message);
+        }
+    }
+
+    private void TryHandleMainClipboardImagePaste(KeyRoutedEventArgs e)
+    {
+        if (!NoModalPopup() || ViewModel.IsLoading || _mainTourController?.IsActive == true || IsQuickLookOpen)
+            return;
+        if (XamlRoot is { } root && FocusManager.GetFocusedElement(root) is DependencyObject focused
+            && IsTextInputControl(focused))
+        {
+            return;
+        }
+
+        try
+        {
+            var data = Clipboard.GetContent();
+            if (data.Contains(StandardDataFormats.Bitmap))
+            {
+                e.Handled = true;
+                _ = OpenLegacyWorkshopSubscribeDialogAsync(startInScreenshotMode: true, autoPasteClipboard: true);
+                return;
+            }
+            if (data.Contains(StandardDataFormats.StorageItems))
+            {
+                _ = TryPasteClipboardImageFilesAsync(data);
+            }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine($"MainGrid clipboard probe skipped: {ex.Message}");
+        }
+    }
+
+    private async Task TryPasteClipboardImageFilesAsync(DataPackageView data)
+    {
+        try
+        {
+            var items = await data.GetStorageItemsAsync();
+            if (!CanTouchUi || !NoModalPopup() || ViewModel.IsLoading) return;
+            var imageFiles = items.OfType<StorageFile>()
+                .Where(f => DropImageExtensions.Contains(Path.GetExtension(f.Name)))
+                .ToArray();
+            if (imageFiles.Length == 0) return;
+            await OpenLegacyWorkshopSubscribeDialogAsync(startInScreenshotMode: true, initialImageFiles: imageFiles);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"MainGrid clipboard image files skipped: {ex.Message}");
+        }
+    }
 
     internal void ShutdownWorkshopBrowserWindow()
     {
@@ -174,7 +345,9 @@ public sealed partial class MainPage
     private async Task OpenLegacyWorkshopSubscribeDialogAsync(
         bool startInScreenshotMode,
         XamlRoot? hostXamlRoot = null,
-        Window? hostWindow = null)
+        Window? hostWindow = null,
+        bool autoPasteClipboard = false,
+        IReadOnlyList<StorageFile>? initialImageFiles = null)
     {
         XamlRoot? targetRoot = hostXamlRoot ?? XamlRoot;
         if (_editingClassification || _batchOperationRunning || ViewModel.IsLoading || targetRoot is not { } root) return;
@@ -191,7 +364,8 @@ public sealed partial class MainPage
                 dialog = new WorkshopSubscribeDialog(ViewModel, wallpaperService, root, () =>
                 {
                     DispatcherQueue.TryEnqueue(() => UpdateUI());
-                }, startInScreenshotMode: startInScreenshotMode, ownerWindow: targetWindow);
+                }, startInScreenshotMode: startInScreenshotMode, ownerWindow: targetWindow,
+                   autoPasteOnOpen: autoPasteClipboard, initialImageFiles: initialImageFiles);
                 await dialog.ShowAsync();
                 openShareImport = dialog.RequestedSharePackImport;
                 if (dialog.HasUnrefreshedDownloads && !ViewModel.IsLoading)

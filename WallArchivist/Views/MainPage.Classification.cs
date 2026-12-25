@@ -618,6 +618,14 @@ public sealed partial class MainPage
                     menu.Items.Insert(++insertAt, clearCacheItem);
 
                 menu.Items.Insert(insertAt + 1, CreateHdExportMenuItem(wallpaper));
+
+                var quickLookItem = new MenuFlyoutItem
+                {
+                    Text = $"{UiText.Get("快速预览")} (Space)",
+                    Icon = new FontIcon { Glyph = "\uE890" }
+                };
+                quickLookItem.Click += (_, _) => OpenQuickLook(wallpaper);
+                menu.Items.Insert(0, quickLookItem);
             }
             if (CurrentGalleryPinScope() is { } wallPinScope && PinnedItemsStore.WallpaperItemKey(wallpaper) is { } wallPinKey)
             {

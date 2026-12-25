@@ -145,6 +145,16 @@ namespace WallArchivist
             _ = PickRandomWallpaperHeadlessAsync(vm);
         }
 
+        internal bool CanStepBackWallpaperFromTray() =>
+            !_cleanedUp && window?.Content is Frame { Content: MainPage page } && page.CanStepBackWallpaper;
+
+        internal void StepBackWallpaperFromTray()
+        {
+            if (_cleanedUp) return;
+            if (window?.Content is Frame { Content: MainPage page })
+                page.StepBackPreviousWallpaper();
+        }
+
         private async Task PickRandomWallpaperHeadlessAsync(MainViewModel vm)
         {
             try

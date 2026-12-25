@@ -12,6 +12,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 using WallArchivist.ViewModels;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System;
 using WinRT.Interop;
@@ -60,6 +61,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private readonly string? _engineExecutable;
     private readonly Action _onLibraryUpdated;
     private readonly Window _ownerWindow;
+    private readonly bool _autoPasteOnOpen;
+    private readonly IReadOnlyList<StorageFile>? _initialImageFiles;
 
     private readonly Button _searchTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
     private readonly Button _linksTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
@@ -205,13 +208,17 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         XamlRoot root,
         Action onLibraryUpdated,
         bool startInScreenshotMode = false,
-        Window? ownerWindow = null)
+        Window? ownerWindow = null,
+        bool autoPasteOnOpen = false,
+        IReadOnlyList<StorageFile>? initialImageFiles = null)
     {
         _viewModel = viewModel;
         _wallpaperService = wallpaperService;
         _engineExecutable = wallpaperService?.GetWallpaperEnginePath();
         _onLibraryUpdated = onLibraryUpdated;
         _ownerWindow = ownerWindow ?? App.Current.MainWindow;
+        _autoPasteOnOpen = autoPasteOnOpen;
+        _initialImageFiles = initialImageFiles;
         _ratingFilter = WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Questionable | WallpaperRatingFilter.Unknown;
 
         Title = null;
@@ -686,8 +693,26 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                 ThemeService.Active.ThemeChanged += OnTourThemeChanged;
             }
             _tourChrome?.ScheduleFirstVisitHintIfUnseen();
+            if (_isScreenshotMode && (_autoPasteOnOpen || _initialImageFiles is { Count: > 0 }))
+                _ = RunInitialScreenshotInputAsync();
         };
         Closed += (_, _) => CleanupOnClose();
+    }
+
+    private async Task RunInitialScreenshotInputAsync()
+    {
+        try
+        {
+            if (_dialogClosed) return;
+            if (_initialImageFiles is { Count: > 0 } files)
+                await LoadImageFilesAsync(files);
+            else if (_autoPasteOnOpen)
+                await PasteScreenshotFromClipboardAsync(invokedFromShortcut: true);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Initial screenshot input failed: {ex.Message}");
+        }
     }
 
     private void OnTourThemeChanged(object? sender, EventArgs e)

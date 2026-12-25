@@ -1,0 +1,734 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Input;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+using Windows.System;
+using Windows.UI;
+using Windows.UI.Core;
+
+namespace WallArchivist.Views;
+
+public sealed partial class MainPage
+{
+    private WeakReference<WallpaperGalleryEntry>? _hoveredGalleryEntry;
+    private Grid? _quickLookOverlay;
+    private Border? _quickLookCard;
+    private Image? _quickLookImage;
+    private ProgressRing? _quickLookSpinner;
+    private TextBlock? _quickLookCounterText;
+    private TextBlock? _quickLookTitleText;
+    private TextBlock? _quickLookRatingText;
+    private StackPanel? _quickLookMetaStack;
+    private Button? _quickLookPrevBtn;
+    private Button? _quickLookNextBtn;
+    private Button? _quickLookFavBtn;
+    private FontIcon? _quickLookFavIcon;
+    private Grid? _quickLookLayoutGrid;
+    private Border? _quickLookInfoPane;
+    private CancellationTokenSource? _quickLookDecodeCts;
+    private int _quickLookGeneration;
+    private WallpaperInfo? _quickLookWallpaper;
+
+    internal bool IsQuickLookOpen => _quickLookOverlay is not null;
+
+    internal void TrackHoveredGalleryEntry(WallpaperGalleryEntry? entry, bool entered)
+    {
+        if (entered && entry is not null)
+        {
+            _hoveredGalleryEntry = new WeakReference<WallpaperGalleryEntry>(entry);
+        }
+        else if (!entered && entry is not null
+            && _hoveredGalleryEntry is not null
+            && _hoveredGalleryEntry.TryGetTarget(out var current)
+            && ReferenceEquals(current, entry))
+        {
+            _hoveredGalleryEntry = null;
+        }
+    }
+
+    private void InitializeQuickLookHooks()
+    {
+        MainGrid.PreviewKeyDown += MainGrid_QuickLookAndPastePreviewKeyDown;
+    }
+
+    private void ReleaseQuickLookHooks()
+    {
+        MainGrid.PreviewKeyDown -= MainGrid_QuickLookAndPastePreviewKeyDown;
+        CloseQuickLookImmediate();
+    }
+
+    private void MainGrid_QuickLookAndPastePreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (!CanTouchUi) return;
+
+        if (IsQuickLookOpen)
+        {
+            HandleQuickLookPreviewKeyDown(e);
+            return;
+        }
+
+        bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+        bool alt = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down);
+        bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+
+        // F3: Global Ctrl+V image paste -> Screenshot Workshop Search
+        if (ctrl && !alt && !shift && e.Key == VirtualKey.V)
+        {
+            TryHandleMainClipboardImagePaste(e);
+            return;
+        }
+
+        // F1: Space -> Quick Look lightbox on hovered / focused / selected wallpaper
+        if (e.Key != VirtualKey.Space || ctrl || alt || shift) return;
+        if (!CanTriggerQuickLookFromSpace()) return;
+
+        var target = ResolveQuickLookTargetWallpaper();
+        if (target is null) return;
+
+        e.Handled = true;
+        OpenQuickLook(target);
+    }
+
+    private bool CanTriggerQuickLookFromSpace()
+    {
+        if (!NoModalPopup()
+            || _mainTourController?.IsActive == true
+            || WallpaperSetsToggle.IsChecked == true
+            || ViewModel.IsLoading
+            || _isBatchMode
+            || _tagOrganizer.IsActive)
+        {
+            return false;
+        }
+
+        if (XamlRoot is { } root && FocusManager.GetFocusedElement(root) is DependencyObject focused)
+        {
+            if (IsInteractiveInputOrControl(focused))
+                return false;
+        }
+        return true;
+    }
+
+    private bool IsInteractiveInputOrControl(DependencyObject element) =>
+        element is TextBox or AutoSuggestBox or PasswordBox or RichEditBox or ButtonBase or ComboBox or ToggleSwitch or Slider
+        || FindParentOfType<TextBox>(element) is not null
+        || FindParentOfType<AutoSuggestBox>(element) is not null
+        || FindParentOfType<ComboBox>(element) is not null
+        || FindParentOfType<ButtonBase>(element) is not null;
+
+    private bool IsTextInputControl(DependencyObject element) =>
+        element is TextBox or AutoSuggestBox or PasswordBox or RichEditBox
+        || FindParentOfType<TextBox>(element) is not null
+        || FindParentOfType<AutoSuggestBox>(element) is not null;
+
+    private WallpaperInfo? ResolveQuickLookTargetWallpaper()
+    {
+        // Priority 1: hovered gallery card
+        if (_hoveredGalleryEntry is not null && _hoveredGalleryEntry.TryGetTarget(out var hovered))
+        {
+            if (hovered.Folder is not null) return null;
+            if (hovered.Wallpaper is { } hoveredWp) return hoveredWp;
+        }
+
+        // Priority 2: keyboard-focused GridViewItem
+        if (XamlRoot is { } root
+            && FocusManager.GetFocusedElement(root) is DependencyObject focused
+            && FindParentOfType<GridViewItem>(focused) is { Content: WallpaperGalleryEntry focusedEntry })
+        {
+            if (focusedEntry.Folder is not null) return null;
+            if (focusedEntry.Wallpaper is { } focusedWp) return focusedWp;
+        }
+
+        // Priority 3: currently selected wallpaper if still visible in current WallpaperList
+        if (ViewModel.SelectedWallpaper is { } selected
+            && WallpaperList.Items.OfType<WallpaperGalleryEntry>().Any(e => e.Folder is null && ReferenceEquals(e.Wallpaper, selected)))
+        {
+            return selected;
+        }
+
+        return null;
+    }
+
+    private List<WallpaperGalleryEntry> CurrentQuickLookEntries() =>
+        WallpaperList.Items
+            .OfType<WallpaperGalleryEntry>()
+            .Where(static e => e.Folder is null && e.Wallpaper is not null)
+            .ToList();
+
+    internal void OpenQuickLook(WallpaperInfo wallpaper)
+    {
+        if (!CanTouchUi || wallpaper is null || !NoModalPopup()) return;
+        DismissActiveTour();
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        EnsureQuickLookOverlayCreated();
+        BindQuickLookWallpaper(wallpaper);
+        _quickLookOverlay!.Focus(FocusState.Programmatic);
+    }
+
+    internal bool CloseQuickLookIfOpen()
+    {
+        if (!IsQuickLookOpen) return false;
+        CloseQuickLookImmediate();
+        if (CanTouchUi) WallpaperList.Focus(FocusState.Programmatic);
+        return true;
+    }
+
+    internal void CloseQuickLookIfDisallowedByPublicMode()
+    {
+        if (!IsQuickLookOpen || _quickLookWallpaper is not { } wp) return;
+        if (wp.EffectiveArchiveRating != ArchiveRating.Safe)
+            CloseQuickLookImmediate();
+    }
+
+    internal void CloseQuickLookImmediate()
+    {
+        CancelQuickLookDecode();
+        _quickLookWallpaper = null;
+        if (_quickLookImage is not null)
+            _quickLookImage.Source = null;
+        if (_quickLookOverlay is not null)
+        {
+            MainGrid.Children.Remove(_quickLookOverlay);
+            _quickLookOverlay = null;
+        }
+        _quickLookCard = null;
+        _quickLookImage = null;
+        _quickLookSpinner = null;
+        _quickLookCounterText = null;
+        _quickLookTitleText = null;
+        _quickLookRatingText = null;
+        _quickLookMetaStack = null;
+        _quickLookPrevBtn = null;
+        _quickLookNextBtn = null;
+        _quickLookFavBtn = null;
+        _quickLookFavIcon = null;
+        _quickLookLayoutGrid = null;
+        _quickLookInfoPane = null;
+    }
+
+    private void CancelQuickLookDecode()
+    {
+        _quickLookGeneration++;
+        if (_quickLookDecodeCts is { } cts)
+        {
+            _quickLookDecodeCts = null;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void EnsureQuickLookOverlayCreated()
+    {
+        if (_quickLookOverlay is not null) return;
+
+        bool light = ThemeService.Active.Mode == ElementTheme.Light;
+        bool hc = ThemeService.Active.IsHighContrast;
+        var ghostStyle = Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out object? gObj) ? gObj as Style : null;
+        var accentStyle = Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? aObj) ? aObj as Style : null;
+
+        var backdropBg = hc
+            ? ThemeService.Brush("BackgroundBrush")
+            : new SolidColorBrush(light ? Color.FromArgb(0x96, 0xEE, 0xF2, 0xF8) : Color.FromArgb(0xC2, 0x07, 0x0B, 0x12));
+        var cardBg = hc
+            ? ThemeService.Brush("BackgroundBrush")
+            : new SolidColorBrush(light ? Color.FromArgb(0xEC, 0xFA, 0xFC, 0xFF) : Color.FromArgb(0xE8, 0x0E, 0x14, 0x20));
+        var borderBrush = hc
+            ? ThemeService.Brush("TextPrimaryBrush")
+            : new SolidColorBrush(light ? Color.FromArgb(0x28, 0x0F, 0x17, 0x2A) : Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
+        var primaryText = ThemeService.Brush("TextPrimaryBrush");
+        var secondaryText = ThemeService.Brush("TextSecondaryBrush");
+
+        _quickLookImage = new Image
+        {
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _quickLookSpinner = new ProgressRing
+        {
+            Width = 30,
+            Height = 30,
+            IsActive = false,
+            Visibility = Visibility.Collapsed,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        _quickLookPrevBtn = new Button
+        {
+            Width = 36,
+            Height = 48,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0),
+            Content = new FontIcon { Glyph = "\uE76B", FontSize = 15 }
+        };
+        if (ghostStyle is not null) _quickLookPrevBtn.Style = ghostStyle;
+        _quickLookPrevBtn.Click += (_, _) => StepQuickLook(-1);
+        AutomationProperties.SetName(_quickLookPrevBtn, UiText.Get("上一张"));
+
+        _quickLookNextBtn = new Button
+        {
+            Width = 36,
+            Height = 48,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0),
+            Content = new FontIcon { Glyph = "\uE76C", FontSize = 15 }
+        };
+        if (ghostStyle is not null) _quickLookNextBtn.Style = ghostStyle;
+        _quickLookNextBtn.Click += (_, _) => StepQuickLook(1);
+        AutomationProperties.SetName(_quickLookNextBtn, UiText.Get("下一张"));
+
+        var mediaStage = new Grid
+        {
+            Background = new SolidColorBrush(light ? Color.FromArgb(0x16, 0x0F, 0x17, 0x2A) : Color.FromArgb(0x52, 0x05, 0x08, 0x0F)),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8),
+            Children = { _quickLookImage, _quickLookSpinner, _quickLookPrevBtn, _quickLookNextBtn }
+        };
+        mediaStage.PointerWheelChanged += (_, args) =>
+        {
+            int delta = args.GetCurrentPoint(mediaStage).Properties.MouseWheelDelta;
+            if (delta != 0)
+            {
+                args.Handled = true;
+                StepQuickLook(delta > 0 ? -1 : 1);
+            }
+        };
+
+        // Right / bottom info pane
+        _quickLookCounterText = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = secondaryText,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Typography.SetNumeralAlignment(_quickLookCounterText, FontNumeralAlignment.Tabular);
+
+        var closeBtn = new Button
+        {
+            Width = 30,
+            Height = 30,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }
+        };
+        if (ghostStyle is not null) closeBtn.Style = ghostStyle;
+        closeBtn.Click += (_, _) => CloseQuickLookIfOpen();
+        ToolTipService.SetToolTip(closeBtn, UiText.Get("关闭") + " (Esc / Space)");
+        AutomationProperties.SetName(closeBtn, UiText.Get("关闭"));
+
+        var topRow = new Grid();
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topRow.Children.Add(_quickLookCounterText);
+        Grid.SetColumn(closeBtn, 1);
+        topRow.Children.Add(closeBtn);
+
+        _quickLookTitleText = new TextBlock
+        {
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = primaryText,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+            MaxLines = 3,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+
+        _quickLookRatingText = new TextBlock
+        {
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeService.Brush("PrimaryBrush")
+        };
+
+        _quickLookMetaStack = new StackPanel { Spacing = 6 };
+
+        var applyBtn = new Button
+        {
+            Height = 34,
+            CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE73E", FontSize = 13 },
+                    new TextBlock { Text = UiText.Get("设为壁纸") + " (Enter)", VerticalAlignment = VerticalAlignment.Center }
+                }
+            }
+        };
+        if (accentStyle is not null) applyBtn.Style = accentStyle;
+        applyBtn.Click += (_, _) => ApplyQuickLookWallpaper();
+
+        Button MakeMiniAction(string glyph, string tip, RoutedEventHandler onClick, out FontIcon iconOut)
+        {
+            iconOut = new FontIcon { Glyph = glyph, FontSize = 14 };
+            var btn = new Button
+            {
+                Height = 32,
+                Padding = new Thickness(8, 0, 8, 0),
+                CornerRadius = new CornerRadius(6),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Content = iconOut
+            };
+            if (ghostStyle is not null) btn.Style = ghostStyle;
+            btn.BorderBrush = borderBrush;
+            ToolTipService.SetToolTip(btn, tip);
+            AutomationProperties.SetName(btn, tip);
+            btn.Click += onClick;
+            return btn;
+        }
+
+        var configBtn = MakeMiniAction("\uE790", UiText.Get("壁纸配置") + " (C)", (_, _) => TriggerQuickLookConfig(), out _);
+        var exportBtn = MakeMiniAction("\uE896", UiText.Get("导出图像 / 解包素材…") + " (E)", (_, _) => TriggerQuickLookExport(), out _);
+        var tagBtn = MakeMiniAction("\uE8EC", UiText.Get("编辑标签") + " (T)", (_, _) => TriggerQuickLookTagEditor(), out _);
+        _quickLookFavBtn = MakeMiniAction("\uE734", UiText.Get("收藏") + " (F)", (_, _) => ToggleQuickLookFavorite(), out _quickLookFavIcon);
+
+        var miniGrid = new Grid { ColumnSpacing = 6 };
+        for (int i = 0; i < 4; i++)
+            miniGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(configBtn, 0);
+        Grid.SetColumn(exportBtn, 1);
+        Grid.SetColumn(tagBtn, 2);
+        Grid.SetColumn(_quickLookFavBtn, 3);
+        miniGrid.Children.Add(configBtn);
+        miniGrid.Children.Add(exportBtn);
+        miniGrid.Children.Add(tagBtn);
+        miniGrid.Children.Add(_quickLookFavBtn);
+
+        var actionStack = new StackPanel { Spacing = 8, Children = { applyBtn, miniGrid } };
+
+        var infoInner = new Grid { RowSpacing = 10 };
+        infoInner.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        infoInner.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        infoInner.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        infoInner.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        infoInner.Children.Add(topRow);
+        var titleBlock = new StackPanel { Spacing = 4, Children = { _quickLookTitleText, _quickLookRatingText } };
+        Grid.SetRow(titleBlock, 1);
+        infoInner.Children.Add(titleBlock);
+
+        var metaScroll = new ScrollViewer
+        {
+            Content = _quickLookMetaStack,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        Grid.SetRow(metaScroll, 2);
+        infoInner.Children.Add(metaScroll);
+
+        Grid.SetRow(actionStack, 3);
+        infoInner.Children.Add(actionStack);
+
+        _quickLookInfoPane = new Border
+        {
+            Padding = new Thickness(14, 12, 14, 12),
+            Child = infoInner
+        };
+
+        bool stacked = ActualWidth > 0 && ActualWidth < 760;
+        _quickLookLayoutGrid = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
+        if (stacked)
+        {
+            _quickLookLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            _quickLookLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(240) });
+            Grid.SetRow(mediaStage, 0);
+            Grid.SetRow(_quickLookInfoPane, 1);
+        }
+        else
+        {
+            _quickLookLayoutGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _quickLookLayoutGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) });
+            Grid.SetColumn(mediaStage, 0);
+            Grid.SetColumn(_quickLookInfoPane, 1);
+        }
+        _quickLookLayoutGrid.Children.Add(mediaStage);
+        _quickLookLayoutGrid.Children.Add(_quickLookInfoPane);
+
+        double maxW = Math.Clamp((ActualWidth > 0 ? ActualWidth : 1200) - 72, 420, 1180);
+        double maxH = Math.Clamp((ActualHeight > 0 ? ActualHeight : 760) - 64, 340, 820);
+        _quickLookCard = new Border
+        {
+            MaxWidth = maxW,
+            MaxHeight = maxH,
+            Width = maxW,
+            Height = maxH,
+            CornerRadius = new CornerRadius(12),
+            BorderThickness = new Thickness(1),
+            Background = cardBg,
+            BorderBrush = borderBrush,
+            Padding = new Thickness(10),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _quickLookLayoutGrid
+        };
+        _quickLookCard.Tapped += (_, args) => args.Handled = true;
+
+        _quickLookOverlay = new Grid
+        {
+            Background = backdropBg,
+            IsTabStop = true,
+            Children = { _quickLookCard }
+        };
+        _quickLookOverlay.Tapped += (_, _) => CloseQuickLookIfOpen();
+        Canvas.SetZIndex(_quickLookOverlay, 950);
+        MainGrid.Children.Add(_quickLookOverlay);
+    }
+
+    private void BindQuickLookWallpaper(WallpaperInfo wallpaper)
+    {
+        _quickLookWallpaper = wallpaper;
+        var entries = CurrentQuickLookEntries();
+        int idx = entries.FindIndex(e => ReferenceEquals(e.Wallpaper, wallpaper) || Equals(e.Wallpaper, wallpaper));
+
+        if (_quickLookCounterText is not null)
+            _quickLookCounterText.Text = idx >= 0 && entries.Count > 0 ? $"{idx + 1} / {entries.Count}" : "";
+        if (_quickLookPrevBtn is not null)
+            _quickLookPrevBtn.IsEnabled = entries.Count > 1;
+        if (_quickLookNextBtn is not null)
+            _quickLookNextBtn.IsEnabled = entries.Count > 1;
+
+        if (_quickLookTitleText is not null)
+            _quickLookTitleText.Text = wallpaper.DisplayName;
+        if (_quickLookRatingText is not null)
+            _quickLookRatingText.Text = WallpaperContentRatings.DisplayName(wallpaper.EffectiveArchiveRating);
+        UpdateQuickLookFavoriteIcon(wallpaper);
+
+        if (_quickLookMetaStack is not null)
+        {
+            _quickLookMetaStack.Children.Clear();
+            var secondary = ThemeService.Brush("TextSecondaryBrush");
+            var primary = ThemeService.Brush("TextPrimaryBrush");
+            void AddMeta(string label, string? value)
+            {
+                if (string.IsNullOrWhiteSpace(value)) return;
+                var row = new Grid { ColumnSpacing = 8 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.Children.Add(new TextBlock { Text = UiText.Get(label), FontSize = 12, Foreground = secondary });
+                var valText = new TextBlock { Text = value, FontSize = 12, Foreground = primary, TextWrapping = TextWrapping.Wrap };
+                Grid.SetColumn(valText, 1);
+                row.Children.Add(valText);
+                _quickLookMetaStack.Children.Add(row);
+            }
+
+            AddMeta("类型", string.IsNullOrWhiteSpace(wallpaper.WallpaperType) ? null : wallpaper.WallpaperType);
+            if (!string.IsNullOrWhiteSpace(wallpaper.ProjectJsonPath))
+            {
+                var aspect = WallpaperAspectClassifier.Shared.Classify(wallpaper);
+                if (aspect.Width > 0 && aspect.Height > 0)
+                    AddMeta("分辨率", $"{aspect.Width} × {aspect.Height}");
+            }
+            AddMeta("体积", ViewModel.FormatWallpaperSizeBadge(wallpaper));
+            AddMeta("作者", wallpaper.ProjectAuthor);
+
+            if (ViewModel.CurrentClassificationIndex is { } idxRules && !string.IsNullOrWhiteSpace(wallpaper.ProjectJsonPath))
+            {
+                var tags = idxRules.GetTags(wallpaper.ProjectJsonPath).ToArray();
+                string JoinKind(FacetKind kind) => string.Join(" · ", tags.Where(t => t.Key.Kind == kind).Select(t => t.Name).Distinct());
+                AddMeta("作品", JoinKind(FacetKind.Work));
+                AddMeta("角色", JoinKind(FacetKind.Character));
+                AddMeta("景色", JoinKind(FacetKind.Scenery));
+            }
+        }
+
+        _ = LoadQuickLookImageAsync(wallpaper);
+    }
+
+    private void UpdateQuickLookFavoriteIcon(WallpaperInfo wallpaper)
+    {
+        if (_quickLookFavIcon is null) return;
+        _quickLookFavIcon.Glyph = wallpaper.IsFavorite ? "\uE735" : "\uE734";
+        _quickLookFavIcon.Foreground = wallpaper.IsFavorite
+            ? ThemeService.Brush("PrimaryBrush")
+            : ThemeService.Brush("TextPrimaryBrush");
+    }
+
+    private async Task LoadQuickLookImageAsync(WallpaperInfo wallpaper)
+    {
+        CancelQuickLookDecode();
+        if (_quickLookImage is null) return;
+        _quickLookImage.Source = null;
+
+        string? path = wallpaper.PreviewPath;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+
+        int gen = ++_quickLookGeneration;
+        var cts = new CancellationTokenSource();
+        _quickLookDecodeCts = cts;
+        var token = cts.Token;
+
+        if (_quickLookSpinner is not null)
+        {
+            _quickLookSpinner.IsActive = true;
+            _quickLookSpinner.Visibility = Visibility.Visible;
+        }
+
+        try
+        {
+            bool isGif = path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
+            bool lowMemory = ThemeService.Active.Current.LowMemory;
+            using var stream = await ThemeArtwork.OpenNativeReadStreamAsync(path, token);
+            if (token.IsCancellationRequested || gen != _quickLookGeneration || _quickLookImage is null || !CanTouchUi)
+                return;
+
+            var bmp = new BitmapImage
+            {
+                DecodePixelType = DecodePixelType.Physical,
+                AutoPlay = isGif && !lowMemory
+            };
+            if (!isGif)
+                bmp.DecodePixelWidth = lowMemory ? 960 : 1440;
+
+            await bmp.SetSourceAsync(stream).AsTask(token);
+            if (token.IsCancellationRequested || gen != _quickLookGeneration || _quickLookImage is null || !CanTouchUi)
+                return;
+            _quickLookImage.Source = bmp;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or InvalidOperationException)
+        {
+            System.Diagnostics.Debug.WriteLine($"QuickLook image decode failed: {ex.Message}");
+        }
+        finally
+        {
+            if (gen == _quickLookGeneration && _quickLookSpinner is not null)
+            {
+                _quickLookSpinner.IsActive = false;
+                _quickLookSpinner.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private void StepQuickLook(int delta)
+    {
+        if (_quickLookWallpaper is not { } current) return;
+        var entries = CurrentQuickLookEntries();
+        if (entries.Count <= 1) return;
+
+        int idx = entries.FindIndex(e => ReferenceEquals(e.Wallpaper, current) || Equals(e.Wallpaper, current));
+        int nextIdx = idx < 0 ? 0 : (idx + delta + entries.Count) % entries.Count;
+        var nextEntry = entries[nextIdx];
+        if (nextEntry.Wallpaper is not { } nextWp) return;
+
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        ViewModel.SelectedWallpaper = nextWp;
+        try { WallpaperList.ScrollIntoView(nextEntry); } catch { }
+        BindQuickLookWallpaper(nextWp);
+    }
+
+    private void HandleQuickLookPreviewKeyDown(KeyRoutedEventArgs e)
+    {
+        bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+        bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+        // Always let Boss Key (Ctrl+Shift+G) pass through!
+        if (ctrl && shift && e.Key == VirtualKey.G) return;
+
+        switch (e.Key)
+        {
+            case VirtualKey.Escape:
+            case VirtualKey.Space:
+                e.Handled = true;
+                CloseQuickLookIfOpen();
+                break;
+            case VirtualKey.Left:
+                e.Handled = true;
+                StepQuickLook(-1);
+                break;
+            case VirtualKey.Right:
+                e.Handled = true;
+                StepQuickLook(1);
+                break;
+            case VirtualKey.Enter:
+                e.Handled = true;
+                ApplyQuickLookWallpaper();
+                break;
+            case VirtualKey.C when !ctrl:
+                e.Handled = true;
+                TriggerQuickLookConfig();
+                break;
+            case VirtualKey.E when !ctrl:
+                e.Handled = true;
+                TriggerQuickLookExport();
+                break;
+            case VirtualKey.T when !ctrl:
+                e.Handled = true;
+                TriggerQuickLookTagEditor();
+                break;
+            case VirtualKey.F when !ctrl:
+                e.Handled = true;
+                ToggleQuickLookFavorite();
+                break;
+        }
+    }
+
+    private void ApplyQuickLookWallpaper()
+    {
+        if (_quickLookWallpaper is not { } wp) return;
+        UiSoundService.Shared.Play(UiSoundCue.Confirm);
+        ApplyGalleryWallpaper(wp, WallpaperList);
+        ShowToastNotification(UiText.Get("已应用壁纸"), wp.DisplayName);
+    }
+
+    private void TriggerQuickLookConfig()
+    {
+        if (_quickLookWallpaper is not { } wp) return;
+        CloseQuickLookImmediate();
+        _ = OpenWallpaperConfigAsync(wp);
+    }
+
+    private void TriggerQuickLookExport()
+    {
+        if (_quickLookWallpaper is not { } wp) return;
+        CloseQuickLookImmediate();
+        OpenHdExportWindow(wp);
+    }
+
+    private async void TriggerQuickLookTagEditor()
+    {
+        if (_quickLookWallpaper is not { } wp || XamlRoot is not { } root) return;
+        CloseQuickLookImmediate();
+        try
+        {
+            await TryRunContentDialogScopeAsync(() => new ClassificationTagEditor(ViewModel, wp, root).ShowAsync());
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"QuickLook tag editor failed: {ex.Message}");
+        }
+    }
+
+    private void ToggleQuickLookFavorite()
+    {
+        if (_quickLookWallpaper is not { } wp) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        ViewModel.ToggleFavorite(wp);
+        UpdateQuickLookFavoriteIcon(wp);
+        UpdateUI();
+    }
+}

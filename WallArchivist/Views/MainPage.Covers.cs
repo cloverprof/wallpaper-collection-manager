@@ -225,6 +225,7 @@ public sealed partial class MainPage
     {
         if (sender is GridViewItem { Content: WallpaperGalleryEntry entry, ContentTemplateRoot: WallpaperItem card })
         {
+            TrackHoveredGalleryEntry(entry, entered: true);
             card.SetHovered(true);
             if (_tagOrganizer.IsActive)
                 card.SetOrganizerDisplay(BuildOrganizerCardDisplay(entry, isBrushHovered: IsOrganizerBrushHoverEligible(entry)));
@@ -235,6 +236,7 @@ public sealed partial class MainPage
     {
         if (sender is GridViewItem { Content: WallpaperGalleryEntry entry, ContentTemplateRoot: WallpaperItem card })
         {
+            TrackHoveredGalleryEntry(entry, entered: false);
             card.SetHovered(false);
             if (_tagOrganizer.IsActive)
                 card.SetOrganizerDisplay(BuildOrganizerCardDisplay(entry, isBrushHovered: false));

@@ -124,6 +124,7 @@ public sealed partial class MainPage
             if (ViewModel.AgeRatings != WallpaperRatingFilter.Everyone)
                 _ratingsBeforePublicMode = ViewModel.AgeRatings;
             ViewModel.AgeRatings = WallpaperRatingFilter.Everyone;
+            CloseQuickLookIfDisallowedByPublicMode();
         }
         else
         {
@@ -161,6 +162,7 @@ public sealed partial class MainPage
         if (enabled)
         {
             _searchBeforeSceneryMode = _searchChips.EffectiveQuery;
+            CloseQuickLookIfDisallowedByPublicMode();
             SetBatchMode(false);
             if (_tagOrganizer.IsActive) ExitTagOrganizer(refreshIfPending: true);
             if (WallpaperSetsToggle.IsChecked == true) SetWallpaperSetsOpen(false);
