@@ -280,7 +280,7 @@ internal sealed class WallpaperConfigWindow : Window
     public void SetOpacity(double opacity)
     {
         if (!double.IsFinite(opacity)) return;
-        _opacity = Math.Clamp(opacity, .94, 1.0);
+        _opacity = Math.Clamp(opacity, .55, 1.0);
         // Debounce disk write while dragging opacity slider so transparency stays 60fps
         if (_opacitySaveTimer is null)
         {
