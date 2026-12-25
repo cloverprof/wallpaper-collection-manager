@@ -29,11 +29,13 @@ internal static class BilibiliV3UiChecks
         var d4 = BilibiliComparisonLayout.ComputeV3WheelTransform(5.0, 9, 60.0);
 
         check(d1.TranslateX < 0 && d2.TranslateX < d1.TranslateX && d3.TranslateX < d2.TranslateX
-            && Math.Abs(d3.TranslateX - (-22.0)) < 0.01
+            && Math.Abs(d3.TranslateX - (-18.0)) < 0.01
             && d1.Scale < 1.0 && d2.Scale < d1.Scale && d3.Scale < d2.Scale
+            && Math.Abs(d3.Scale - 0.92) < 0.01
             && d1.Opacity < 1.0 && d2.Opacity < d1.Opacity && d3.Opacity < d2.Opacity
+            && Math.Abs(d3.Opacity - 0.72) < 0.01
             && d4.Opacity == 0.0,
-            "V3 wheel curve arcs smoothly to dx=-22 at ±3 and fades buffer slot ±4 to opacity 0");
+            "V3 wheel curve arcs smoothly to dx=-18, scale=0.92, opacity=0.72 at ±3 and fades buffer slot ±4 to opacity 0");
 
         var neg1 = BilibiliComparisonLayout.ComputeV3WheelTransform(5.0, 4, 60.0);
         check(Math.Abs(neg1.TranslateX - d1.TranslateX) < 0.001
@@ -62,13 +64,13 @@ internal static class BilibiliV3UiChecks
             && m3840.RailWidth == 480 && m3840.WorkspaceWidth > 3300,
             "V3 layout scales rail within [320,480] and fills 100% of remaining width with zero 1552/1680 cap");
 
-        var g6Large = BilibiliComparisonLayout.ComputeV3GridPlan(1184, 6);
-        var g10Auto = BilibiliComparisonLayout.ComputeV3GridPlan(1184, 10);
-        var g10ForceLarge = BilibiliComparisonLayout.ComputeV3GridPlan(1184, 10, userPrefersCompact: false);
-        check(!g6Large.IsCompact && g6Large.Columns == 4 && g6Large.Rows == 2
-            && g10Auto.IsCompact && g10Auto.Columns >= 6 && g10Auto.Rows <= 2
-            && !g10ForceLarge.IsCompact && g10ForceLarge.RequiresVerticalScroll,
-            "V3 grid fits 6 large cards in 2 rows, auto-compacts 10 cards, and honors explicit large mode");
+        var g6Large = BilibiliComparisonLayout.ComputeV3GridPlan(1136, 6);
+        var g10Default = BilibiliComparisonLayout.ComputeV3GridPlan(1136, 10);
+        var g10ManualCompact = BilibiliComparisonLayout.ComputeV3GridPlan(1136, 10, userPrefersCompact: true);
+        check(!g6Large.IsCompact && g6Large.Columns == 3 && g6Large.Rows == 2
+            && !g10Default.IsCompact && g10Default.Columns == 3 && g10Default.RequiresVerticalScroll
+            && g10ManualCompact.IsCompact && g10ManualCompact.Columns == 5 && g10ManualCompact.Rows == 2,
+            "V3 grid stays Large 1:1 by default (never auto-compacts 10 cards) and honors manual Compact toggle");
     }
 
     private static void RunStaticRedlineAndArchitectureChecks(Action<bool, string> check)
@@ -153,7 +155,8 @@ internal static class BilibiliV3UiChecks
             && drawerSrc.Contains("RemovePendingSubscriptionAcrossSources", StringComparison.Ordinal)
             && drawerSrc.Contains("_drawerLastUndoOperationId", StringComparison.Ordinal)
             && drawerSrc.Contains("CloseInspector();", StringComparison.Ordinal)
-            && inspSrc.Contains("WorkspaceContentGrid.Visibility = Visibility.Collapsed", StringComparison.Ordinal)
+            && inspSrc.Contains("LeftRailBorder.Visibility = Visibility.Collapsed", StringComparison.Ordinal)
+            && inspSrc.Contains("WorkspaceBorder.Visibility = Visibility.Collapsed", StringComparison.Ordinal)
             && compUiSrc.Contains("var liveEntry = entry;", StringComparison.Ordinal)
             && compUiSrc.Contains("flyout.Closed += (_, _) =>", StringComparison.Ordinal)
             && execSrc.Contains("订阅成功后移出视频", StringComparison.Ordinal)

@@ -352,13 +352,23 @@ public sealed partial class BilibiliHarvestWindow
         var (isTextInput, isInteractiveChild) = InspectKeyOrigin(e.OriginalSource, Root);
         bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
             .HasFlag(CoreVirtualKeyStates.Down);
+        bool altDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
+            .HasFlag(CoreVirtualKeyStates.Down);
 
-        if (ctrlDown && e.Key == VirtualKey.Z && !isTextInput && !_isSpaceDrawerOpen)
+        // Esc inside a text input blurs focus back to the wheel so single-key shortcuts work immediately.
+        if (e.Key == VirtualKey.Escape && isTextInput)
+        {
+            WheelRoot.Focus(FocusState.Programmatic);
+            e.Handled = true;
+            return;
+        }
+
+        if (ctrlDown && e.Key == VirtualKey.Z && !isTextInput && !_isSpaceDrawerOpen && !_sourcePanelExpanded)
         {
             if (ExecuteUndo()) e.Handled = true;
             return;
         }
-        if (ctrlDown && e.Key == VirtualKey.F && _activeTab != BilibiliTabKey.History)
+        if (ctrlDown && e.Key == VirtualKey.F && _activeTab != BilibiliTabKey.History && !_isInspectorOpen)
         {
             RailSearchBox.Focus(FocusState.Programmatic);
             RailSearchBox.SelectAll();
@@ -380,6 +390,13 @@ public sealed partial class BilibiliHarvestWindow
                 e.Handled = true;
                 return;
             }
+            if (_sourcePanelExpanded)
+            {
+                _sourcePanelExpanded = false;
+                UpdateSourcePanelVisibility();
+                e.Handled = true;
+                return;
+            }
             if (IsFocusInsideCandidateGrid(e.OriginalSource))
             {
                 WheelRoot.Focus(FocusState.Keyboard);
@@ -388,7 +405,8 @@ public sealed partial class BilibiliHarvestWindow
             }
         }
 
-        if (isTextInput || _isSpaceDrawerOpen) return;
+        if (isTextInput || _isSpaceDrawerOpen || _sourcePanelExpanded || ctrlDown || altDown)
+            return;
 
         if (e.Key == VirtualKey.Space)
         {
@@ -401,31 +419,54 @@ public sealed partial class BilibiliHarvestWindow
             return;
         }
 
+        // Single-key quick selection: 1-9 select/toggle corresponding candidate, 0 clears selection.
+        int digit = TryMapDigitKey(e.Key);
+        if (digit >= 0)
+        {
+            if (HandleQuickDigitShortcut(digit))
+                e.Handled = true;
+            return;
+        }
+
+        if (e.Key == VirtualKey.X)
+        {
+            if (HandleQuickToggleCleanupShortcut())
+                e.Handled = true;
+            return;
+        }
+
+        if (e.Key == VirtualKey.Enter && !isInteractiveChild)
+        {
+            if (HandleQuickConfirmShortcut())
+                e.Handled = true;
+            return;
+        }
+
         if (IsFocusInsideCandidateGrid(e.OriginalSource) && e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down)
             return;
 
         switch (e.Key)
         {
             case VirtualKey.Up:
-                MoveWheelTargetBy(-1);
+                MoveWheelTargetBy(-1, debounceWorkspace: true);
                 e.Handled = true;
                 break;
             case VirtualKey.Down:
-                MoveWheelTargetBy(1);
+                MoveWheelTargetBy(1, debounceWorkspace: true);
                 e.Handled = true;
                 break;
             case VirtualKey.Home:
-                if (_currentBucketItems.Length > 0) { SelectWheelIndex(0, animate: true); e.Handled = true; }
+                if (_currentBucketItems.Length > 0) { SelectWheelIndex(0, animate: true, debounceWorkspace: true); e.Handled = true; }
                 break;
             case VirtualKey.End:
-                if (_currentBucketItems.Length > 0) { SelectWheelIndex(_currentBucketItems.Length - 1, animate: true); e.Handled = true; }
+                if (_currentBucketItems.Length > 0) { SelectWheelIndex(_currentBucketItems.Length - 1, animate: true, debounceWorkspace: true); e.Handled = true; }
                 break;
             case VirtualKey.PageUp:
-                MoveWheelTargetBy(-5);
+                MoveWheelTargetBy(-5, debounceWorkspace: true);
                 e.Handled = true;
                 break;
             case VirtualKey.PageDown:
-                MoveWheelTargetBy(5);
+                MoveWheelTargetBy(5, debounceWorkspace: true);
                 e.Handled = true;
                 break;
             case VirtualKey.N:
@@ -433,6 +474,105 @@ public sealed partial class BilibiliHarvestWindow
                 e.Handled = true;
                 break;
         }
+    }
+
+    private static int TryMapDigitKey(VirtualKey key) => key switch
+    {
+        VirtualKey.Number0 or VirtualKey.NumberPad0 => 0,
+        VirtualKey.Number1 or VirtualKey.NumberPad1 => 1,
+        VirtualKey.Number2 or VirtualKey.NumberPad2 => 2,
+        VirtualKey.Number3 or VirtualKey.NumberPad3 => 3,
+        VirtualKey.Number4 or VirtualKey.NumberPad4 => 4,
+        VirtualKey.Number5 or VirtualKey.NumberPad5 => 5,
+        VirtualKey.Number6 or VirtualKey.NumberPad6 => 6,
+        VirtualKey.Number7 or VirtualKey.NumberPad7 => 7,
+        VirtualKey.Number8 or VirtualKey.NumberPad8 => 8,
+        VirtualKey.Number9 or VirtualKey.NumberPad9 => 9,
+        _ => -1
+    };
+
+    private bool HandleQuickDigitShortcut(int digit)
+    {
+        if (_isScanning || _isExecuting || _activeTab == BilibiliTabKey.History || CurrentItem is not { } item)
+            return false;
+
+        bool isComp = item.Bucket == BilibiliHarvestBucket.SuspectedCompilation
+            || (item.CompilationEntries is { Count: > 0 });
+
+        if (digit == 0)
+        {
+            if (isComp)
+            {
+                DeselectAllCompilationEntries(item);
+                return true;
+            }
+            if (item.SelectedWorkshopIds.Count == 0)
+                return false;
+            var toClear = item.SelectedWorkshopIds.ToArray();
+            bool any = false;
+            foreach (ulong wsId in toClear)
+                any |= _coordinator.DeselectCandidate(item.Key, wsId).Succeeded;
+            if (any)
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                AfterItemMutated(item);
+            }
+            return any;
+        }
+
+        int idx = digit - 1;
+        if (isComp)
+        {
+            var entries = _coordinator.EnsureCompilationEntries(item);
+            if (idx < 0 || idx >= entries.Length) return false;
+            var entry = entries[idx];
+            var active = entry.SelectedWorkshopId is { } selId
+                ? entry.Candidates.FirstOrDefault(c => c.Item.Id == selId)
+                : entry.Candidates.FirstOrDefault();
+            if (active is null) return false;
+            ulong? nextId = entry.SelectedWorkshopId is > 0 ? null : active.Item.Id;
+            var res = _coordinator.SelectCompilationVersion(item.Key, entry.EntryId, nextId);
+            if (!res.Succeeded) return false;
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            AfterItemMutated(item);
+            return true;
+        }
+
+        if (idx < 0 || idx >= _activeCards.Count)
+            return false;
+        var card = _activeCards[idx];
+        if (card.Presentation is not { } pres || pres.Decision.IsHardBlocked)
+            return false;
+        HandleCardActionClick(item, pres);
+        return true;
+    }
+
+    private bool HandleQuickToggleCleanupShortcut()
+    {
+        if (_isScanning || _isExecuting || _activeTab == BilibiliTabKey.History || CurrentItem is not { } item)
+            return false;
+        if (!item.CanCleanOnBilibili || item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper || item.CleanedInSession)
+            return false;
+        var res = _coordinator.SetCleanupChecked(item.Key, !item.ShouldCleanup);
+        if (!res.Succeeded) return false;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        AfterItemMutated(item);
+        return true;
+    }
+
+    private bool HandleQuickConfirmShortcut()
+    {
+        if (_isScanning || _isExecuting || _activeTab == BilibiliTabKey.History || CurrentItem is not { } item)
+            return false;
+        if (_activeCards.Count == 0) return false;
+        int idx = _focusedCandidateIndex >= 0 && _focusedCandidateIndex < _activeCards.Count
+            ? _focusedCandidateIndex
+            : 0;
+        var card = _activeCards[idx];
+        if (card.Presentation is not { } pres || pres.Decision.IsHardBlocked)
+            return false;
+        HandleCardActionClick(item, pres);
+        return true;
     }
 
     private bool IsFocusInsideCandidateGrid(object? originalSource)
@@ -454,7 +594,7 @@ public sealed partial class BilibiliHarvestWindow
         {
             if (cur is TextBox or ComboBox or PasswordBox or AutoSuggestBox or NumberBox)
                 return (true, true);
-            if (cur is ButtonBase)
+            if (cur is ButtonBase or ToggleSwitch or Slider)
                 interactive = true;
             cur = VisualTreeHelper.GetParent(cur);
         }

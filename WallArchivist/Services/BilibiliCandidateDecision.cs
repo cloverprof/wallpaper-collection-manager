@@ -110,7 +110,7 @@ internal static class BilibiliCandidateDecision
         if (bucketBlocked)
         {
             string blockedLabel = item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly
-                ? UiText.Get("非工坊不可订阅")
+                ? UiText.Get("仅网盘链接，无法订阅")
                 : UiText.Get("已忽略");
             return new CandidateDecision(ws.Id, CandidateActionKind.BlockedHard, soft.ToArray(), hard.ToArray(), blockedLabel);
         }
@@ -158,13 +158,13 @@ internal static class BilibiliCandidateDecision
         int categories = (cover ? 1 : 0) + (size ? 1 : 0) + (type ? 1 : 0) + (res ? 1 : 0) + (subs ? 1 : 0);
         if (categories == 1)
         {
-            if (cover) return UiText.Get("已手选 · 忽略封面限制");
-            if (size) return UiText.Get("已手选 · 忽略体积限制");
-            if (type) return UiText.Get("已手选 · 忽略类型限制");
-            if (res) return UiText.Get("已手选 · 忽略分辨率限制");
-            if (subs) return UiText.Get("已手选 · 忽略订阅数限制");
+            if (cover) return UiText.Get("已手动选择（低于相似度）");
+            if (size) return UiText.Get("已手动选择（超出体积限制）");
+            if (type) return UiText.Get("已手动选择（非筛选类型）");
+            if (res) return UiText.Get("已手动选择（低于分辨率）");
+            if (subs) return UiText.Get("已手动选择（低于订阅数）");
         }
-        return UiText.Get("已手选 · 忽略筛选限制");
+        return UiText.Get("已手动选择（忽略筛选）");
     }
 
     /// <summary>

@@ -11,12 +11,14 @@ namespace WallArchivist.Views;
 public sealed partial class BilibiliHarvestWindow
 {
     private readonly List<ImageSlot> _activeCompilationSlots = [];
+    private readonly List<(Border Frame, CompilationEntry Entry, ulong? WorkshopId, bool IsSelected)> _activeCompilationCards = [];
 
     private void ReleaseCompilationSlots()
     {
         foreach (var slot in _activeCompilationSlots)
-            slot.ClearAll();
+            ReleaseImageSlot(slot);
         _activeCompilationSlots.Clear();
+        _activeCompilationCards.Clear();
     }
 
     private void RenderCompilationWorkspace(BilibiliHarvestItem item, WorkbenchWorkspaceSnapshot snap)
@@ -52,38 +54,44 @@ public sealed partial class BilibiliHarvestWindow
         WorkspaceSearchHost.Visibility = Visibility.Collapsed;
 
         double availW = ResolveCandidateViewportWidth();
-        // Prioritize 4x2 grid for 8-item compilations on 1280+ DIP windows!
-        int preferredCols = availW >= 820 ? 4 : BilibiliComparisonLayout.ComputeV3ColumnCount(availW, 200, 10);
-        int cols = Math.Clamp(preferredCols, 1, Math.Max(1, Math.Min(entries.Length, 4)));
-        if (entries.Length > 8 && availW >= 1400) cols = Math.Min(5, BilibiliComparisonLayout.ComputeV3ColumnCount(availW, 240, 12));
+        var gridPlan = BilibiliComparisonLayout.ComputeV3GridPlan(availW, Math.Max(1, entries.Length), _userPrefersCompact);
+        _lastGridPlan = gridPlan;
+        _currentGridIsCompact = gridPlan.IsCompact;
+        _currentGridColumns = Math.Max(1, gridPlan.Columns);
+        UpdateDensityToggleVisuals();
+
+        int cols = Math.Max(1, gridPlan.Columns);
         int rows = (int)Math.Ceiling(entries.Length / (double)cols);
-        const double gap = 10;
-        double cardW = Math.Max(168, Math.Floor((availW - (cols - 1) * gap) / cols));
-        double previewH = Math.Min(Math.Round((cardW - 16) * 0.5625), 132);
+        double gap = gridPlan.Gap;
+        double squareSide = gridPlan.SquareSide > 0
+            ? gridPlan.SquareSide
+            : Math.Max(140, gridPlan.CardWidth - (gridPlan.IsCompact ? 16 : 20));
 
         var grid = new Grid { ColumnSpacing = gap, RowSpacing = gap };
         for (int c = 0; c < cols; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         for (int r = 0; r < rows; r++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         double scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
-        var wsTarget = BilibiliComparisonLayout.ResolveWorkshopListDecodeTarget(cardW, scale);
+        var wsTarget = BilibiliComparisonLayout.ResolveWorkshopListDecodeTarget(squareSide, scale);
 
         for (int i = 0; i < entries.Length; i++)
         {
             var entry = entries[i];
-            var cardEl = BuildCompilationEntryCard(item, entry, previewH, wsTarget);
+            var cardEl = BuildCompilationEntryCard(item, entry, squareSide, gridPlan.IsCompact, wsTarget);
             Grid.SetRow(cardEl, i / cols);
             Grid.SetColumn(cardEl, i % cols);
             grid.Children.Add(cardEl);
         }
 
         CandidateGridHost.Children.Add(grid);
+        UpdateFailedImageRetryButton();
     }
 
     private Border BuildCompilationEntryCard(
         BilibiliHarvestItem item,
         CompilationEntry entry,
-        double previewHeight,
+        double squareSideDip,
+        bool compact,
         DecodeTarget decodeTarget)
     {
         var active = entry.SelectedWorkshopId is { } selId
@@ -92,14 +100,17 @@ public sealed partial class BilibiliHarvestWindow
         bool isSelected = entry.SelectedWorkshopId is > 0;
         bool isPulsing = _pulseWorkshopId != 0 && entry.SelectedWorkshopId == _pulseWorkshopId;
 
-        var cover = CreateImageSlot(cornerRadius: 8);
+        double squareSide = Math.Max(120, Math.Floor(squareSideDip));
+        var cover = CreateImageSlot(cornerRadius: 8, showErrorOverlay: active is not null, preferredStretch: Stretch.UniformToFill);
         _activeCompilationSlots.Add(cover);
-        cover.Frame.Height = previewHeight;
-        cover.Image.Stretch = Stretch.Uniform;
+        cover.Frame.Width = squareSide;
+        cover.Frame.Height = squareSide;
+        cover.Frame.HorizontalAlignment = HorizontalAlignment.Center;
         if (active is not null)
         {
             var ws = active.Item;
-            string url = WorkshopSubscriptions.BuildCardPreviewUrl(ws.PreviewUrl, 512);
+            int requestSide = Math.Clamp(decodeTarget.PixelWidth, 256, 1024);
+            string url = WorkshopSubscriptions.BuildCardPreviewUrl(ws.PreviewUrl, requestSide);
             _coordinator.TryGetCardPreview(ws.Id, out var bytes);
             if (bytes is null) _coordinator.TryGetCachedPreviewBytes(ws.Id, out bytes);
             BindImageSlot(cover, false, ws.Id.ToString(), ws.UpdatedUnix, string.IsNullOrEmpty(url) ? ws.PreviewUrl : url, bytes, decodeTarget, cacheWorkshopId: ws.Id, priorityOverride: ImageFetchPriority.P1, originalFallbackUrl: ws.PreviewUrl);
@@ -107,14 +118,41 @@ public sealed partial class BilibiliHarvestWindow
         else
         {
             cover.ClearAll();
+            // Do not leave an eternal skeleton when no candidate exists for this compilation slot.
+            cover.Skeleton.Visibility = Visibility.Collapsed;
+            var emptyBadge = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Spacing = 6,
+                Padding = new Thickness(12)
+            };
+            emptyBadge.Children.Add(new FontIcon { Glyph = "\uE721", FontSize = 22, Foreground = _textSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center });
+            emptyBadge.Children.Add(new TextBlock
+            {
+                Text = entry.LookupState == AlternativeLookupState.LookingUp
+                    ? UiText.Get("正在查找…")
+                    : UiText.Get("没找到对应的工坊作品"),
+                FontSize = 12,
+                Foreground = _textSecondaryBrush,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center
+            });
+            cover.Frame.Background = _panelSubtleBrush;
+            if (cover.Frame.Child is Grid g)
+                g.Children.Add(emptyBadge);
         }
 
         var title = new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(active?.Item.Title) ? entry.RawTitle : active!.Item.Title,
-            FontSize = 14,
+            FontSize = compact ? 13 : 15,
+            LineHeight = compact ? 18 : 20,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
         if (active is not null)
@@ -125,9 +163,10 @@ public sealed partial class BilibiliHarvestWindow
         {
             var ws = active.Item;
             string type = LocalizeWallpaperType(BilibiliCandidateRanker.NormalizeWallpaperType(ws.WallpaperType, ws.Tags));
+            string res = NormalizeResolution(ws.Resolution);
             string sz = ws.FileSizeBytes > 0 ? FormatFileSize(ws.FileSizeBytes) : "—";
             string subs = FormatCompactCount(ws.Subscriptions, ws.HasSubscriptionCount);
-            metaStr = $"{type} · {sz} · {subs}";
+            metaStr = res != "—" ? $"{type} · {res} · {sz} · {subs}" : $"{type} · {sz} · {subs}";
         }
         else
         {
@@ -140,26 +179,36 @@ public sealed partial class BilibiliHarvestWindow
         var meta = new TextBlock
         {
             Text = metaStr,
-            FontSize = 12,
+            FontSize = compact ? 12 : 12.5,
             Foreground = _textSecondaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
 
         int altCount = entry.Candidates.Count;
+        int activeIdx = -1;
+        if (active is not null)
+        {
+            for (int cIdx = 0; cIdx < entry.Candidates.Count; cIdx++)
+            {
+                if (entry.Candidates[cIdx].Item.Id == active.Item.Id) { activeIdx = cIdx; break; }
+            }
+        }
         string altLabel = entry.LookupState == AlternativeLookupState.LookingUp
             ? UiText.Get("正在查找…")
             : entry.LookupState == AlternativeLookupState.NotLookedUp && altCount <= 1
                 ? UiText.Get("找其他版本")
-                : altCount > 1
-                    ? UiText.Format($"其他版本 {altCount}") + " ▾"
-                    : UiText.Get("没找到其他版本");
+                : altCount > 1 && activeIdx >= 0
+                    ? UiText.Format($"版本 {activeIdx + 1}/{altCount}") + " ▾"
+                    : altCount > 1
+                        ? UiText.Format($"其他版本 {altCount}") + " ▾"
+                        : UiText.Get("没找到其他版本");
         var altBtn = new Button
         {
             Content = altLabel,
-            Height = 28,
-            Padding = new Thickness(7, 0, 7, 0),
+            Height = compact ? 30 : 34,
+            Padding = new Thickness(8, 0, 8, 0),
             CornerRadius = new CornerRadius(6),
-            FontSize = 11.5,
+            FontSize = compact ? 11.5 : 12,
             IsEnabled = entry.LookupState != AlternativeLookupState.LookingUp && !_isScanning && !_isExecuting
         };
         altBtn.Click += (_, _) => OpenCompilationVersionFlyout(altBtn, item, entry);
@@ -167,10 +216,10 @@ public sealed partial class BilibiliHarvestWindow
         var pickBtn = new Button
         {
             Content = isSelected ? UiText.Get("✓ 已选") : UiText.Get("选择"),
-            Height = 28,
-            Padding = new Thickness(10, 0, 10, 0),
+            Height = compact ? 30 : 34,
+            Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(6),
-            FontSize = 11.5,
+            FontSize = compact ? 12 : 12.5,
             Style = (Style)Application.Current.Resources[isSelected ? "AccentButtonStyle" : "DefaultButtonStyle"],
             IsEnabled = active is not null && !_isScanning && !_isExecuting
         };
@@ -205,15 +254,18 @@ public sealed partial class BilibiliHarvestWindow
         stack.Children.Add(meta);
         stack.Children.Add(bottomRow);
 
-        return new Border
+        // Fixed 2 DIP border matches normal CandidateCardView with zero layout shift.
+        var cardBorder = new Border
         {
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(8),
+            CornerRadius = new CornerRadius(compact ? 8 : 10),
+            Padding = new Thickness(compact ? 6 : 8),
             Background = isSelected || isPulsing ? _selectedTintBrush : _cardBrush,
             BorderBrush = isSelected || isPulsing ? _tabAccentLineBrush : _borderHairlineBrush,
-            BorderThickness = new Thickness(isPulsing ? 2.5 : (isSelected ? 1.5 : 1)),
+            BorderThickness = new Thickness(2),
             Child = stack
         };
+        _activeCompilationCards.Add((cardBorder, entry, active?.Item.Id, isSelected));
+        return cardBorder;
     }
 
     private void OpenCompilationVersionFlyout(FrameworkElement target, BilibiliHarvestItem item, CompilationEntry entry)

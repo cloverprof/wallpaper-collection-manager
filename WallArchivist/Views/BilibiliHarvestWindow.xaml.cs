@@ -292,6 +292,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         if (sizeChanged)
         {
             UpdateSourceHeaderMetrics(next);
+            UpdateSourceOverlayBounds();
             ArrangeCandidateGrid(force: false);
             UpdateSpaceDrawerBounds();
             if (_isInspectorOpen) UpdateInspectorLayout();
@@ -395,11 +396,13 @@ public sealed partial class BilibiliHarvestWindow : Window
             || _activeRestoredCheckpoint is not null
             || _cachedHistoryCount > 0
             || _activeTab == BilibiliTabKey.History;
-        var railVis = show ? Visibility.Visible : Visibility.Collapsed;
+        var railVis = show && !_isInspectorOpen ? Visibility.Visible : Visibility.Collapsed;
+        var wsVis = show && !_isInspectorOpen ? Visibility.Visible : Visibility.Collapsed;
+        var footerVis = show ? Visibility.Visible : Visibility.Collapsed;
         var emptyVis = show ? Visibility.Collapsed : Visibility.Visible;
         if (LeftRailBorder.Visibility != railVis) LeftRailBorder.Visibility = railVis;
-        if (WorkspaceBorder.Visibility != railVis) WorkspaceBorder.Visibility = railVis;
-        if (FooterCard.Visibility != railVis) FooterCard.Visibility = railVis;
+        if (WorkspaceBorder.Visibility != wsVis) WorkspaceBorder.Visibility = wsVis;
+        if (FooterCard.Visibility != footerVis) FooterCard.Visibility = footerVis;
         if (EmptyStatePanel.Visibility != emptyVis) EmptyStatePanel.Visibility = emptyVis;
         if (!show)
         {
@@ -479,6 +482,8 @@ public sealed partial class BilibiliHarvestWindow : Window
         DisposeInspector();
         ReleaseActiveCards();
         ReleaseCompilationSlots();
+        foreach (var card in _cardPool)
+            ReleaseImageSlot(card.Cover);
         _cardPool.Clear();
         DisposeImagePipeline();
         DisposeVoteHydration();

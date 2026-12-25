@@ -90,7 +90,9 @@ public sealed partial class BilibiliHarvestWindow
 
     private void UpdateSpaceDrawerBounds()
     {
-        double w = Math.Clamp(Math.Min(760, _currentMetrics.WorkspaceWidth + _currentMetrics.RailWidth), 360, 760);
+        double availW = _currentMetrics.AvailableWidth > 0 ? _currentMetrics.AvailableWidth - 32 : 680;
+        double w = Math.Clamp(Math.Min(680, availW), 360, 680);
+        if (availW >= 520) w = Math.Clamp(w, 520, 680);
         double maxH = Math.Clamp(_currentMetrics.BodyHeight * 0.65, 220, 560);
         SpaceDrawerPanel.Width = w;
         SpaceDrawerPanel.MaxHeight = maxH;
@@ -106,12 +108,18 @@ public sealed partial class BilibiliHarvestWindow
     private void OpenSpaceDrawer()
     {
         CloseInspector();
+        if (_sourcePanelExpanded)
+        {
+            _sourcePanelExpanded = false;
+            UpdateSourcePanelVisibility();
+        }
         _isSpaceDrawerOpen = true;
         _drawerLastUndoOperationId = 0;
         _drawerUndoBar.Visibility = Visibility.Collapsed;
         SpaceDrawerHost.Visibility = Visibility.Visible;
         UpdateSpaceDrawerBounds();
         RefreshSpaceDrawerItems();
+        UpdateOverlayBodyVisibility();
         UpdateExecutionBar();
     }
 
@@ -122,6 +130,7 @@ public sealed partial class BilibiliHarvestWindow
         _drawerLastUndoOperationId = 0;
         SpaceDrawerHost.Visibility = Visibility.Collapsed;
         ClearDrawerThumbs();
+        UpdateOverlayBodyVisibility();
         UpdateExecutionBar();
     }
 
@@ -129,7 +138,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void ClearDrawerThumbs()
     {
-        foreach (var t in _drawerThumbs) t.ClearAll();
+        foreach (var t in _drawerThumbs) ReleaseImageSlot(t);
         _drawerThumbs.Clear();
     }
 
@@ -157,20 +166,20 @@ public sealed partial class BilibiliHarvestWindow
             return;
         }
 
-        var thumbTarget = new DecodeTarget(96, 60, PreviewPurpose.WorkshopList);
+        var thumbTarget = new DecodeTarget(128, 128, PreviewPurpose.WorkshopList);
         foreach (var entry in sp.ItemsLargestFirst)
         {
-            var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(6, 5, 6, 5) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+            var row = new Grid { ColumnSpacing = 10, MinHeight = 76, Padding = new Thickness(8, 8, 8, 8) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(60) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var slot = CreateImageSlot(cornerRadius: 5, showErrorOverlay: false);
-            slot.Frame.Width = 64;
-            slot.Frame.Height = 40;
-            slot.Image.Stretch = Stretch.UniformToFill;
+            var slot = CreateImageSlot(cornerRadius: 6, showErrorOverlay: false, preferredStretch: Stretch.UniformToFill);
+            slot.Frame.Width = 60;
+            slot.Frame.Height = 60;
+            slot.Frame.VerticalAlignment = VerticalAlignment.Center;
             _coordinator.TryGetCachedPreviewBytes(entry.WorkshopId, out var bytes);
             string url = WorkshopSubscriptions.BuildCardPreviewUrl(entry.PreviewUrl, 256);
             BindImageSlot(slot, false, entry.WorkshopId.ToString(), (ulong)Math.Max(0, entry.UpdatedUnix), string.IsNullOrEmpty(url) ? entry.PreviewUrl : url, bytes, thumbTarget, cacheWorkshopId: entry.WorkshopId, priorityOverride: ImageFetchPriority.P2, originalFallbackUrl: entry.PreviewUrl);

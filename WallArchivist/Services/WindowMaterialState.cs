@@ -110,12 +110,10 @@ internal readonly record struct WindowMaterialSignature(
             }
             else
             {
-                // Keep a readable dark glaze floor even when the user sets MainWindow Surface=0,
-                // scaling higher when sampled wallpaper behind the app is bright.
-                int darkFloor = BackdropLuma is { } dl && double.IsFinite(dl)
-                    ? LerpInt(96, 138, (Math.Clamp(dl, 0d, 1d) - 0.30) / 0.40)
-                    : 112;
-                opacity = LerpInt(darkFloor, 240, curved);
+                // Dark live liquid glass strictly honors the user's Surface slider (Surface=0 -> 0 alpha,
+                // matching MainPage.Materials.cs without forcing a dark opacity floor).
+                opacity = LerpInt(0, 240, curved);
+                return new ArgbColor((byte)Math.Clamp(opacity, 0, 255), 0, 0, 0);
             }
         }
         else
@@ -220,11 +218,40 @@ internal readonly record struct SecondaryGlassSurfacePalette(
                 PillBorder: new ArgbColor(100, 20, 30, 50));
         }
 
-        // Dynamic readability boost: keep text crisp over bright desktop/wallpaper scenes
-        // even when MainWindow Surface=0, while preserving genuine glass translucency.
+        if (mat.LiveGlassAttached)
+        {
+            // Dark live liquid glass: 100% honors user's Surface slider on pure black base.
+            // At Surface = 0, Panel/Card/SpecStrip/PillBackground/PanelSubtle base alpha all drop to 0
+            // so the desktop liquid glass shines through cleanly while text, rims, and local hover remain crisp.
+            byte livePanelA = LerpByte(0, 200, s);
+            byte liveCardA = LerpByte(0, 192, s);
+            byte liveHoverA = LerpByte(28, 220, s);
+            byte liveStripA = LerpByte(0, 196, s);
+            byte livePillA = LerpByte(0, 212, s);
+            byte liveSubtleA = LerpByte(0, 64, s);
+            return new SecondaryGlassSurfacePalette(
+                IsTranslucent: true,
+                IsLight: false,
+                Panel: new ArgbColor(livePanelA, 0, 0, 0),
+                PanelSubtle: new ArgbColor(liveSubtleA, 255, 255, 255),
+                Card: new ArgbColor(liveCardA, 0, 0, 0),
+                CardHover: new ArgbColor(liveHoverA, 255, 255, 255),
+                SpecStrip: new ArgbColor(liveStripA, 0, 0, 0),
+                CoverFallback: new ArgbColor(LerpByte(36, 184, s), 0, 0, 0),
+                BadgeOverlay: new ArgbColor(186, 0, 0, 0),
+                TextPrimary: new ArgbColor(255, 245, 247, 251),
+                TextSecondary: new ArgbColor(242, 218, 227, 240),
+                BorderHairline: new ArgbColor(62, 255, 255, 255),
+                TabActiveBackground: new ArgbColor(54, 255, 255, 255),
+                PillBackground: new ArgbColor(livePillA, 0, 0, 0),
+                PillBorder: new ArgbColor(108, 255, 255, 255));
+        }
+
+        // Non-live dark translucent fallback (Acrylic / Blur / Glass waiting on frame 1):
+        // keep smooth translucency scaling without dark live-glass interference.
         int darkBoost = mat.BackdropLuma is { } dl && double.IsFinite(dl)
             ? (int)Math.Round(Math.Clamp((dl - 0.45) / 0.40, 0d, 1d) * 26d)
-            : (mat.LiveGlassAttached ? 8 : 0);
+            : 0;
         byte darkPanelA = (byte)Math.Min(216, LerpByte(148, 190, t) + darkBoost);
         byte darkCardA = (byte)Math.Min(208, LerpByte(150, 188, t) + darkBoost);
         byte darkHoverA = (byte)Math.Min(226, darkCardA + 28);

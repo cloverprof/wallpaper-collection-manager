@@ -19,6 +19,7 @@ public sealed partial class BilibiliHarvestWindow
         public required Image Image { get; init; }
         public required Border Frame { get; init; }
         public required Border Skeleton { get; init; }
+        public Stretch PreferredStretch { get; set; } = Stretch.UniformToFill;
         public Button? ErrorOverlay { get; set; }
         public bool ShowErrorOverlay { get; init; } = true;
         public RoutedEventHandler? RetryHandler { get; set; }
@@ -32,9 +33,13 @@ public sealed partial class BilibiliHarvestWindow
         public string? BoundLogicalKey { get; set; }
         public string? BoundCacheKey { get; set; }
         public int DisplayedQualityTier { get; set; } = -1;
+        public int SourcePixelWidth { get; set; }
+        public int SourcePixelHeight { get; set; }
+        public bool IsLoading { get; set; }
         public bool IsFailed { get; set; }
         public Action? RetryAction { get; set; }
         public Action<ImageAssetReadyEvent>? UpgradeAction { get; set; }
+        public Action<ImageSlot>? StateChanged { get; set; }
 
         public void CancelPending()
         {
@@ -60,6 +65,9 @@ public sealed partial class BilibiliHarvestWindow
             BoundLogicalKey = null;
             BoundCacheKey = null;
             DisplayedQualityTier = -1;
+            SourcePixelWidth = 0;
+            SourcePixelHeight = 0;
+            IsLoading = false;
             IsFailed = false;
             UpgradeAction = null;
             CancelPending();
@@ -77,7 +85,10 @@ public sealed partial class BilibiliHarvestWindow
     private readonly List<Action> _deferredDecodes = [];
     private readonly HashSet<ImageSlot> _trackedImageSlots = [];
 
-    private ImageSlot CreateImageSlot(double cornerRadius = 8, bool showErrorOverlay = true)
+    private ImageSlot CreateImageSlot(
+        double cornerRadius = 8,
+        bool showErrorOverlay = true,
+        Stretch preferredStretch = Stretch.UniformToFill)
     {
         var skeleton = new Border
         {
@@ -88,9 +99,9 @@ public sealed partial class BilibiliHarvestWindow
         };
         var img = new Image
         {
-            Stretch = Stretch.Uniform,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
+            Stretch = preferredStretch,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
         };
         Button? errorBtn = showErrorOverlay
             ? new Button
@@ -134,11 +145,19 @@ public sealed partial class BilibiliHarvestWindow
             Image = img,
             Frame = frame,
             Skeleton = skeleton,
+            PreferredStretch = preferredStretch,
             ErrorOverlay = errorBtn,
             ShowErrorOverlay = showErrorOverlay
         };
         _trackedImageSlots.Add(slot);
         return slot;
+    }
+
+    private void ReleaseImageSlot(ImageSlot slot)
+    {
+        slot.StateChanged = null;
+        slot.ClearAll();
+        _trackedImageSlots.Remove(slot);
     }
 
     private static bool IsEventFromRetryButton(object? originalSource)
@@ -249,18 +268,22 @@ public sealed partial class BilibiliHarvestWindow
         };
 
         // 2. Exact decoded cache hit at target quality tier -> commit synchronously (ZERO skeleton flash!).
-        if (!forceNetworkRefresh && _decodedCache.TryGetExact(cacheKey, out var exactBmp) && exactBmp is not null)
+        if (!forceNetworkRefresh && _decodedCache.TryGetExact(cacheKey, out var exactBmp, out int exactSrcW, out int exactSrcH) && exactBmp is not null)
         {
             slot.CancelPending();
             slot.Generation++;
             slot.BoundLogicalKey = logicalKey;
             slot.BoundCacheKey = cacheKey;
             slot.DisplayedQualityTier = targetTier;
+            slot.SourcePixelWidth = exactSrcW;
+            slot.SourcePixelHeight = exactSrcH;
+            slot.IsLoading = false;
             slot.IsFailed = false;
-            slot.Image.Stretch = Stretch.Uniform;
+            slot.Image.Stretch = slot.PreferredStretch;
             slot.Image.Source = exactBmp;
             slot.Skeleton.Visibility = Visibility.Collapsed;
             if (slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Collapsed;
+            slot.StateChanged?.Invoke(slot);
             UpdateFailedImageRetryButton();
             return;
         }
@@ -269,16 +292,20 @@ public sealed partial class BilibiliHarvestWindow
         bool isSameArtworkUpgrade = slot.BoundLogicalKey == logicalKey && slot.Image.Source is not null;
         if (!isSameArtworkUpgrade)
         {
-            if (_decodedCache.TryGetAnyForLogical(logicalKey, out var fallbackBmp, out int _) && fallbackBmp is not null)
+            if (_decodedCache.TryGetAnyForLogical(logicalKey, out var fallbackBmp, out int _, out int fbW, out int fbH) && fallbackBmp is not null)
             {
-                slot.Image.Stretch = Stretch.Uniform;
+                slot.Image.Stretch = slot.PreferredStretch;
                 slot.Image.Source = fallbackBmp;
+                slot.SourcePixelWidth = fbW;
+                slot.SourcePixelHeight = fbH;
                 slot.Skeleton.Visibility = Visibility.Collapsed;
             }
             else
             {
                 slot.Image.Source = null;
                 slot.DisplayedQualityTier = -1;
+                slot.SourcePixelWidth = 0;
+                slot.SourcePixelHeight = 0;
                 slot.Skeleton.Visibility = Visibility.Visible;
             }
         }
@@ -289,7 +316,14 @@ public sealed partial class BilibiliHarvestWindow
         slot.BoundCacheKey = cacheKey;
 
         if (cacheOnly && cachedBytes is not { Length: > 0 })
+        {
+            slot.IsLoading = false;
+            slot.StateChanged?.Invoke(slot);
             return;
+        }
+
+        slot.IsLoading = true;
+        slot.StateChanged?.Invoke(slot);
 
         var cts = externalCt.CanBeCanceled
             ? CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token, externalCt)
@@ -378,12 +412,15 @@ public sealed partial class BilibiliHarvestWindow
                 var previewDecoded = await DecodeSingleFlightAsync(previewCacheKey, tempPreviewBytes, target, ct);
                 if (previewDecoded is { } ppx && Current() && slot.DisplayedQualityTier < 0)
                 {
-                    var previewBmp = CreateBitmapOnUiThread(previewCacheKey, logicalKey, ppx.Pixels, ppx.Width, ppx.Height);
-                    slot.Image.Stretch = Stretch.Uniform;
+                    var previewBmp = CreateBitmapOnUiThread(previewCacheKey, logicalKey, ppx.Pixels, ppx.Width, ppx.Height, ppx.SourceWidth, ppx.SourceHeight);
+                    slot.Image.Stretch = slot.PreferredStretch;
                     slot.Image.Source = previewBmp;
                     slot.DisplayedQualityTier = 0;
+                    slot.SourcePixelWidth = ppx.SourceWidth;
+                    slot.SourcePixelHeight = ppx.SourceHeight;
                     slot.Skeleton.Visibility = Visibility.Collapsed;
                     if (slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Collapsed;
+                    slot.StateChanged?.Invoke(slot);
                 }
             }
 
@@ -393,8 +430,8 @@ public sealed partial class BilibiliHarvestWindow
                 var decoded = await DecodeSingleFlightAsync(cacheKey, exactBytes, target, ct);
                 if (decoded is { } px && Current())
                 {
-                    var bmp = CreateBitmapOnUiThread(cacheKey, logicalKey, px.Pixels, px.Width, px.Height);
-                    CommitSlotBitmap(slot, bmp, targetTier);
+                    var bmp = CreateBitmapOnUiThread(cacheKey, logicalKey, px.Pixels, px.Width, px.Height, px.SourceWidth, px.SourceHeight);
+                    CommitSlotBitmap(slot, bmp, targetTier, px.SourceWidth, px.SourceHeight);
                     return;
                 }
                 // Cached bytes failed decode -> treat as corrupt, invalidate disk cache and re-fetch from network!
@@ -402,12 +439,15 @@ public sealed partial class BilibiliHarvestWindow
                     _steamDiskCache?.Invalidate(corruptId, updatedUnix, target.PixelWidth <= 256 ? 256 : 512);
             }
 
-            if (!Current() || cacheOnly) return;
+            if (!Current() || cacheOnly)
+            {
+                if (Current()) { slot.IsLoading = false; slot.StateChanged?.Invoke(slot); }
+                return;
+            }
 
             if (string.IsNullOrWhiteSpace(url))
             {
-                if (slot.Image.Source is null && Current())
-                    MarkSlotFailed(slot);
+                if (Current()) MarkSlotFailed(slot);
                 return;
             }
 
@@ -447,8 +487,7 @@ public sealed partial class BilibiliHarvestWindow
 
             if (fetched is not { Length: > 0 })
             {
-                if (slot.Image.Source is null)
-                    MarkSlotFailed(slot);
+                MarkSlotFailed(slot);
                 return;
             }
 
@@ -482,8 +521,7 @@ public sealed partial class BilibiliHarvestWindow
 
             if (decodedFresh is not { } validPx)
             {
-                if (slot.Image.Source is null)
-                    MarkSlotFailed(slot);
+                MarkSlotFailed(slot);
                 return;
             }
 
@@ -509,8 +547,8 @@ public sealed partial class BilibiliHarvestWindow
                 }
             }
 
-            var finalBmp = CreateBitmapOnUiThread(cacheKey, logicalKey, validPx.Pixels, validPx.Width, validPx.Height);
-            CommitSlotBitmap(slot, finalBmp, targetTier);
+            var finalBmp = CreateBitmapOnUiThread(cacheKey, logicalKey, validPx.Pixels, validPx.Width, validPx.Height, validPx.SourceWidth, validPx.SourceHeight);
+            CommitSlotBitmap(slot, finalBmp, targetTier, validPx.SourceWidth, validPx.SourceHeight);
 
             // Step G: Broadcast cross-view AssetReady so any failed/lower-res outer card or drawer updates immediately!
             BilibiliImagePipeline.Shared.PublishAssetReady(new ImageAssetReadyEvent(
@@ -519,13 +557,13 @@ public sealed partial class BilibiliHarvestWindow
                 UpdatedUnix: updatedUnix,
                 QualityTier: targetTier,
                 VerifiedBytes: fetched,
-                PixelWidth: validPx.Width,
-                PixelHeight: validPx.Height));
+                PixelWidth: validPx.SourceWidth,
+                PixelHeight: validPx.SourceHeight));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (Current() && slot.Image.Source is null)
+            if (Current())
                 MarkSlotFailed(slot);
             System.Diagnostics.Debug.WriteLine($"V3 image slot skipped: {ex.GetType().Name}");
         }
@@ -539,26 +577,38 @@ public sealed partial class BilibiliHarvestWindow
         }
     }
 
-    private void CommitSlotBitmap(ImageSlot slot, Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap bmp, int qualityTier)
+    private void CommitSlotBitmap(
+        ImageSlot slot,
+        Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap bmp,
+        int qualityTier,
+        int sourceWidth,
+        int sourceHeight)
     {
         // Never downgrade a higher-quality image with a late lower-quality frame.
         if (slot.Image.Source is not null && slot.DisplayedQualityTier > qualityTier)
             return;
-        slot.Image.Stretch = Stretch.Uniform;
+        slot.Image.Stretch = slot.PreferredStretch;
         slot.Image.Source = bmp;
         slot.DisplayedQualityTier = qualityTier;
+        slot.SourcePixelWidth = sourceWidth;
+        slot.SourcePixelHeight = sourceHeight;
+        slot.IsLoading = false;
         slot.IsFailed = false;
         slot.Skeleton.Visibility = Visibility.Collapsed;
         if (slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Collapsed;
+        slot.StateChanged?.Invoke(slot);
         UpdateFailedImageRetryButton();
     }
 
     private void MarkSlotFailed(ImageSlot slot)
     {
+        slot.IsLoading = false;
         slot.IsFailed = true;
-        slot.Skeleton.Visibility = Visibility.Visible;
+        if (slot.Image.Source is null)
+            slot.Skeleton.Visibility = Visibility.Visible;
         if (slot.ShowErrorOverlay && slot.ErrorOverlay is not null)
             slot.ErrorOverlay.Visibility = Visibility.Visible;
+        slot.StateChanged?.Invoke(slot);
         UpdateFailedImageRetryButton();
     }
 
@@ -592,6 +642,12 @@ public sealed partial class BilibiliHarvestWindow
             if (wheel is not null && wheel.Cover.IsFailed) failed++;
         foreach (var drawer in _drawerThumbs)
             if (drawer.IsFailed) failed++;
+        if (_isInspectorOpen)
+        {
+            if (_inspSrcSlot is { IsFailed: true }) failed++;
+            if (_inspRefSlot is { IsFailed: true }) failed++;
+            if (_inspCurSlot is { IsFailed: true }) failed++;
+        }
         return failed;
     }
 
@@ -609,6 +665,12 @@ public sealed partial class BilibiliHarvestWindow
             if (wheel is not null && wheel.Cover.IsFailed) toRetry.Add(wheel.Cover);
         foreach (var drawer in _drawerThumbs)
             if (drawer.IsFailed) toRetry.Add(drawer);
+        if (_isInspectorOpen)
+        {
+            if (_inspSrcSlot is { IsFailed: true }) toRetry.Add(_inspSrcSlot);
+            if (_inspRefSlot is { IsFailed: true }) toRetry.Add(_inspRefSlot);
+            if (_inspCurSlot is { IsFailed: true }) toRetry.Add(_inspCurSlot);
+        }
 
         foreach (var slot in toRetry)
             slot.RetryAction?.Invoke();
@@ -692,7 +754,7 @@ public sealed partial class BilibiliHarvestWindow
                 {
                     if (_isClosed) return;
                     if (!_decodedCache.TryGetExact(cacheKey, out _))
-                        _ = CreateBitmapOnUiThread(cacheKey, logicalKey, px.Pixels, px.Width, px.Height);
+                        _ = CreateBitmapOnUiThread(cacheKey, logicalKey, px.Pixels, px.Width, px.Height, px.SourceWidth, px.SourceHeight);
                 });
         }
         catch (OperationCanceledException) { }

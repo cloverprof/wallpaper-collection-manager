@@ -58,22 +58,25 @@ public sealed partial class BilibiliHarvestWindow
 
     private CandidateCardView CreateCandidateCardView()
     {
-        var cover = CreateImageSlot(cornerRadius: 8);
-        cover.Image.Stretch = Stretch.Uniform;
+        var cover = CreateImageSlot(cornerRadius: 8, preferredStretch: Stretch.UniformToFill);
 
         var coverHost = new Border
         {
             CornerRadius = new CornerRadius(8),
             Background = _transparentBrush,
+            HorizontalAlignment = HorizontalAlignment.Center,
             Child = cover.Frame
         };
 
         var titleText = new TextBlock
         {
             FontSize = 15,
+            LineHeight = 20,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
-            TextWrapping = TextWrapping.NoWrap,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
         var titleLink = new HyperlinkButton
@@ -86,15 +89,15 @@ public sealed partial class BilibiliHarvestWindow
 
         var metaText = new TextBlock
         {
-            FontSize = 13,
+            FontSize = 12.5,
             Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
 
-        var coverMetric = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.NoWrap };
-        var subsMetric = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.NoWrap, HorizontalAlignment = HorizontalAlignment.Center };
-        var sizeMetric = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.NoWrap, HorizontalAlignment = HorizontalAlignment.Right };
+        var coverMetric = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.NoWrap };
+        var subsMetric = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.NoWrap, HorizontalAlignment = HorizontalAlignment.Center };
+        var sizeMetric = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.NoWrap, HorizontalAlignment = HorizontalAlignment.Right };
         Typography.SetNumeralAlignment(coverMetric, FontNumeralAlignment.Tabular);
         Typography.SetNumeralAlignment(subsMetric, FontNumeralAlignment.Tabular);
         Typography.SetNumeralAlignment(sizeMetric, FontNumeralAlignment.Tabular);
@@ -121,7 +124,7 @@ public sealed partial class BilibiliHarvestWindow
 
         var actionBtn = new Button
         {
-            Height = 34,
+            Height = 36,
             CornerRadius = new CornerRadius(6),
             FontSize = 13,
             HorizontalAlignment = HorizontalAlignment.Stretch
@@ -134,7 +137,7 @@ public sealed partial class BilibiliHarvestWindow
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed
         };
-        var actionHost = new Grid { MinHeight = 34 };
+        var actionHost = new Grid { MinHeight = 36 };
         actionHost.Children.Add(hardStatus);
         actionHost.Children.Add(actionBtn);
 
@@ -146,11 +149,12 @@ public sealed partial class BilibiliHarvestWindow
         stack.Children.Add(filterHint);
         stack.Children.Add(actionHost);
 
+        // Fixed 2 DIP border prevents any layout jump on hover/select/pulse (Astra Section 4.3).
         var frame = new Border
         {
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(10),
             Padding = new Thickness(8),
-            BorderThickness = new Thickness(1.5),
+            BorderThickness = new Thickness(2),
             Background = _cardBrush,
             BorderBrush = _borderHairlineBrush,
             IsTabStop = true,
@@ -217,7 +221,7 @@ public sealed partial class BilibiliHarvestWindow
         GroupMetricHighlights highlights,
         int minVisualPercent,
         bool compact,
-        double cardWidthDip,
+        double squareSideDip,
         DecodeTarget decodeTarget,
         int displayIndex)
     {
@@ -227,12 +231,18 @@ public sealed partial class BilibiliHarvestWindow
         card.Presentation = pres;
         card.DisplayIndex = displayIndex;
 
-        double previewWidth = Math.Max(140, cardWidthDip - 16);
-        double previewHeight = Math.Min(Math.Round(previewWidth * 0.5625), compact ? 136 : 204);
-        card.CoverHost.Height = previewHeight;
+        // Strictly 1:1 square vertical Workshop cover filled edge-to-edge (UniformToFill, zero sidebars).
+        double squareSide = Math.Max(120, Math.Floor(squareSideDip));
+        card.Frame.CornerRadius = new CornerRadius(compact ? 8 : 10);
+        card.Frame.Padding = new Thickness(compact ? 6 : 8);
+        card.CoverHost.Width = squareSide;
+        card.CoverHost.Height = squareSide;
+        card.Cover.PreferredStretch = Stretch.UniformToFill;
+        card.Cover.Image.Stretch = Stretch.UniformToFill;
         card.Cover.Skeleton.Background = _skeletonBrush;
 
-        string url = WorkshopSubscriptions.BuildCardPreviewUrl(ws.PreviewUrl, 512);
+        int requestSide = Math.Clamp(decodeTarget.PixelWidth, 256, 1024);
+        string url = WorkshopSubscriptions.BuildCardPreviewUrl(ws.PreviewUrl, requestSide);
         _coordinator.TryGetCardPreview(ws.Id, out var bytes);
         if (bytes is null) _coordinator.TryGetCachedPreviewBytes(ws.Id, out bytes);
         BindImageSlot(
@@ -249,6 +259,7 @@ public sealed partial class BilibiliHarvestWindow
 
         card.TitleText.Text = string.IsNullOrWhiteSpace(ws.Title) ? $"#{ws.Id}" : ws.Title;
         card.TitleText.FontSize = compact ? 13 : 15;
+        card.TitleText.LineHeight = compact ? 18 : 20;
         card.TitleText.Foreground = _textPrimaryBrush;
         BindExternalOpenButton(card.TitleLink, $"https://steamcommunity.com/sharedfiles/filedetails/?id={ws.Id}");
 
@@ -260,10 +271,15 @@ public sealed partial class BilibiliHarvestWindow
         var origin = item.GetCandidateMatchOrigin(ranked);
         var coverMetric = BilibiliCandidateDecision.FormatCoverMetric(ranked, minVisualPercent, origin);
         string coverShort = coverMetric.BarState is CoverBarState.DirectId
-            ? UiText.Get("工坊 ID")
+            ? UiText.Get("工坊直链")
             : coverMetric.BarState is CoverBarState.Unverified
                 ? UiText.Get("还没比较封面")
                 : $"{UiText.Get("封面")} {coverMetric.ValueNumber}{coverMetric.ValueUnit}";
+
+        card.MetaText.FontSize = compact ? 12 : 12.5;
+        card.CoverMetric.FontSize = compact ? 12 : 13;
+        card.SubsMetric.FontSize = compact ? 12 : 13;
+        card.SizeMetric.FontSize = compact ? 12 : 13;
 
         if (compact)
         {
@@ -286,20 +302,26 @@ public sealed partial class BilibiliHarvestWindow
             card.MetaText.Foreground = _textSecondaryBrush;
             card.MetricRow.Visibility = Visibility.Visible;
 
-            bool bestVis = coverMetric.BarState == CoverBarState.Eligible && highlights.IsBestVisual(ws.Id);
+            bool isTrustedDirect = coverMetric.BarState == CoverBarState.DirectId;
+            bool bestVis = isTrustedDirect || (coverMetric.BarState == CoverBarState.Eligible && highlights.IsBestVisual(ws.Id));
             card.CoverMetric.Text = coverShort;
+            card.CoverMetric.FontWeight = bestVis ? FontWeights.SemiBold : FontWeights.Normal;
             card.CoverMetric.Foreground = coverMetric.BarState == CoverBarState.BelowThreshold
                 ? _dotPendingBrush
-                : (bestVis ? _tabAccentLineBrush : _textPrimaryBrush);
+                : (bestVis ? _metricSimBrush : _textPrimaryBrush);
             ToolTipService.SetToolTip(card.CoverMetric, coverMetric.Tooltip);
 
             bool bestSubs = subsStr != "—" && highlights.IsBestSubscriptions(ws.Id);
             card.SubsMetric.Text = subsStr == "—" ? "—" : $"{subsStr} {UiText.Get("订阅")}";
-            card.SubsMetric.Foreground = bestSubs ? _tabAccentLineBrush : _textSecondaryBrush;
+            card.SubsMetric.FontWeight = bestSubs ? FontWeights.SemiBold : FontWeights.Normal;
+            card.SubsMetric.Foreground = bestSubs ? _metricSubsBrush : _textSecondaryBrush;
+            ToolTipService.SetToolTip(card.SubsMetric, bestSubs ? UiText.Get("本组订阅最多") : null);
 
             bool bestSize = sizeStr != "—" && highlights.IsBestSize(ws.Id);
             card.SizeMetric.Text = sizeStr;
-            card.SizeMetric.Foreground = bestSize ? _tabAccentLineBrush : _textSecondaryBrush;
+            card.SizeMetric.FontWeight = bestSize ? FontWeights.SemiBold : FontWeights.Normal;
+            card.SizeMetric.Foreground = bestSize ? _metricSizeBrush : _textSecondaryBrush;
+            ToolTipService.SetToolTip(card.SizeMetric, highlights.GetSizeTooltip(ws.Id, ws.FileSizeBytes > 0 ? (ulong)ws.FileSizeBytes : 0));
             ToolTipService.SetToolTip(card.Frame, null);
 
             if (ws.OwnerSteamId != 0 && string.IsNullOrWhiteSpace(ws.CreatorName))
@@ -340,7 +362,7 @@ public sealed partial class BilibiliHarvestWindow
             card.HardStatus.Visibility = Visibility.Collapsed;
             card.ActionButton.Visibility = Visibility.Visible;
             card.ActionButton.IsEnabled = !_isScanning && !_isExecuting;
-            card.ActionButton.Height = compact ? 30 : 34;
+            card.ActionButton.Height = compact ? 32 : 36;
             var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
             var defaultStyle = (Style)Application.Current.Resources["DefaultButtonStyle"];
             if (selected)
@@ -400,23 +422,21 @@ public sealed partial class BilibiliHarvestWindow
 
     private void UpdateCardSurface(CandidateCardView card)
     {
+        // Keep BorderThickness fixed at 2 DIP to avoid any content shift on hover/select/pulse.
         if (card.IsSelected || card.IsPulsing)
         {
             card.Frame.Background = _selectedTintBrush;
             card.Frame.BorderBrush = _tabAccentLineBrush;
-            card.Frame.BorderThickness = new Thickness(card.IsPulsing ? 2.5 : 1.5);
         }
         else if (card.IsHovered)
         {
             card.Frame.Background = _cardHoverBrush;
             card.Frame.BorderBrush = _borderHairlineBrush;
-            card.Frame.BorderThickness = new Thickness(1);
         }
         else
         {
             card.Frame.Background = _cardBrush;
             card.Frame.BorderBrush = _borderHairlineBrush;
-            card.Frame.BorderThickness = new Thickness(1);
         }
     }
 

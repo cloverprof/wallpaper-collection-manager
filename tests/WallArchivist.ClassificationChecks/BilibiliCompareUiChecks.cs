@@ -319,12 +319,12 @@ internal static class BilibiliCompareUiChecks
             && compUiSrc.Contains("UiText.Get(\"没找到其他版本\")", StringComparison.Ordinal),
             "V3 Compilation.cs renders 4x2-first entry grid with on-demand alternative lookup and version-switcher popover");
 
-        // 3. V3 wheel pooled slots + render callback unsubscribe on settle
+        // 3. V3 wheel pooled slots + bounded gentle-arc transforms + render callback unsubscribe on settle
         string wheelSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Wheel.cs"));
         check(wheelSrc.Contains("V3WheelPoolSlotCount", StringComparison.Ordinal)
-            && wheelSrc.Contains("ComputeV3WheelTransform", StringComparison.Ordinal)
+            && wheelSrc.Contains("ComputeV3BoundedWheelTransform", StringComparison.Ordinal)
             && wheelSrc.Contains("CompositionTarget.Rendering -= OnWheelCompositionTick;", StringComparison.Ordinal),
-            "V3 Wheel.cs uses fixed 9-slot pool with gentle-arc transforms and detaches render callback on settle");
+            "V3 Wheel.cs uses pooled slots with bounded gentle-arc transforms and detaches render callback on settle");
 
         // 4. V3 AuthAndScan & Restore auto-start compilation queue and clean teardown
         string authSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.AuthAndScan.cs"));

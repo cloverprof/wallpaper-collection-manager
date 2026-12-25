@@ -7,13 +7,22 @@ namespace WallArchivist.Views;
 
 public sealed partial class BilibiliHarvestWindow
 {
-    private sealed class DecodedBitmapEntry(string key, WriteableBitmap bitmap, long byteSize, string logicalIdentity, int maxDim)
+    private sealed class DecodedBitmapEntry(
+        string key,
+        WriteableBitmap bitmap,
+        long byteSize,
+        string logicalIdentity,
+        int maxDim,
+        int sourceWidth,
+        int sourceHeight)
     {
         public string Key { get; } = key;
         public WriteableBitmap Bitmap { get; } = bitmap;
         public long ByteSize { get; } = byteSize;
         public string LogicalIdentity { get; } = logicalIdentity;
         public int MaxDim { get; } = maxDim;
+        public int SourceWidth { get; } = sourceWidth;
+        public int SourceHeight { get; } = sourceHeight;
     }
 
     /// <summary>
@@ -41,23 +50,30 @@ public sealed partial class BilibiliHarvestWindow
             EvictIfNeeded();
         }
 
-        public bool TryGetExact(string cacheKey, out WriteableBitmap? bitmap)
+        public bool TryGetExact(string cacheKey, out WriteableBitmap? bitmap, out int sourceWidth, out int sourceHeight)
         {
             if (_map.TryGetValue(cacheKey, out var node))
             {
                 Promote(node);
                 bitmap = node.Value.Bitmap;
+                sourceWidth = node.Value.SourceWidth;
+                sourceHeight = node.Value.SourceHeight;
                 return true;
             }
             bitmap = null;
+            sourceWidth = 0;
+            sourceHeight = 0;
             return false;
         }
+
+        public bool TryGetExact(string cacheKey, out WriteableBitmap? bitmap) =>
+            TryGetExact(cacheKey, out bitmap, out _, out _);
 
         /// <summary>
         /// Returns the highest-resolution cached bitmap for the same logical artwork so
         /// upgrading resolution never drops back to a skeleton or placeholder.
         /// </summary>
-        public bool TryGetAnyForLogical(string logicalIdentity, out WriteableBitmap? bitmap, out int maxDim)
+        public bool TryGetAnyForLogical(string logicalIdentity, out WriteableBitmap? bitmap, out int maxDim, out int sourceWidth, out int sourceHeight)
         {
             DecodedBitmapEntry? best = null;
             for (var node = _lru.First; node is not null; node = node.Next)
@@ -71,27 +87,31 @@ public sealed partial class BilibiliHarvestWindow
             {
                 bitmap = best.Bitmap;
                 maxDim = best.MaxDim;
+                sourceWidth = best.SourceWidth;
+                sourceHeight = best.SourceHeight;
                 return true;
             }
             bitmap = null;
             maxDim = 0;
+            sourceWidth = 0;
+            sourceHeight = 0;
             return false;
         }
 
-        public void Put(string cacheKey, string logicalIdentity, WriteableBitmap bitmap, int width, int height)
+        public void Put(string cacheKey, string logicalIdentity, WriteableBitmap bitmap, int width, int height, int sourceWidth, int sourceHeight)
         {
             long bytes = Math.Max(1L, (long)width * height * 4L);
             int maxDim = Math.Max(width, height);
             if (_map.TryGetValue(cacheKey, out var existing))
             {
                 _totalBytes -= existing.Value.ByteSize;
-                existing.Value = new DecodedBitmapEntry(cacheKey, bitmap, bytes, logicalIdentity, maxDim);
+                existing.Value = new DecodedBitmapEntry(cacheKey, bitmap, bytes, logicalIdentity, maxDim, sourceWidth, sourceHeight);
                 _totalBytes += bytes;
                 Promote(existing);
             }
             else
             {
-                var entry = new DecodedBitmapEntry(cacheKey, bitmap, bytes, logicalIdentity, maxDim);
+                var entry = new DecodedBitmapEntry(cacheKey, bitmap, bytes, logicalIdentity, maxDim, sourceWidth, sourceHeight);
                 var node = new LinkedListNode<DecodedBitmapEntry>(entry);
                 _lru.AddFirst(node);
                 _map[cacheKey] = node;
@@ -130,7 +150,7 @@ public sealed partial class BilibiliHarvestWindow
     private sealed class SingleFlightDecodeEntry
     {
         public required CancellationTokenSource Cts { get; init; }
-        public required Task<(byte[] Pixels, int Width, int Height)?> Task { get; init; }
+        public required Task<(byte[] Pixels, int Width, int Height, int SourceWidth, int SourceHeight)?> Task { get; init; }
         public int Waiters;
     }
 
@@ -200,7 +220,7 @@ public sealed partial class BilibiliHarvestWindow
         return 1;
     }
 
-    private async Task<(byte[] Pixels, int Width, int Height)?> DecodeSingleFlightAsync(
+    private async Task<(byte[] Pixels, int Width, int Height, int SourceWidth, int SourceHeight)?> DecodeSingleFlightAsync(
         string cacheKey,
         byte[] imageBytes,
         DecodeTarget target,
@@ -266,7 +286,7 @@ public sealed partial class BilibiliHarvestWindow
         }
     }
 
-    private async Task<(byte[] Pixels, int Width, int Height)?> RunDecodedWorkerAsync(
+    private async Task<(byte[] Pixels, int Width, int Height, int SourceWidth, int SourceHeight)?> RunDecodedWorkerAsync(
         byte[] imageBytes,
         DecodeTarget target,
         CancellationToken ct)
@@ -309,17 +329,24 @@ public sealed partial class BilibiliHarvestWindow
         }
     }
 
-    private WriteableBitmap CreateBitmapOnUiThread(string cacheKey, string logicalKey, byte[] pixels, int width, int height)
+    private WriteableBitmap CreateBitmapOnUiThread(
+        string cacheKey,
+        string logicalKey,
+        byte[] pixels,
+        int width,
+        int height,
+        int sourceWidth,
+        int sourceHeight)
     {
         var bmp = new WriteableBitmap(width, height);
         using (var stream = bmp.PixelBuffer.AsStream())
             stream.Write(pixels, 0, pixels.Length);
         bmp.Invalidate();
-        _decodedCache.Put(cacheKey, logicalKey, bmp, width, height);
+        _decodedCache.Put(cacheKey, logicalKey, bmp, width, height, sourceWidth, sourceHeight);
         return bmp;
     }
 
-    private static async Task<(byte[] BgraPixels, int Width, int Height)?> DecodeSingleFrameAsync(
+    private static async Task<(byte[] BgraPixels, int Width, int Height, int SourceWidth, int SourceHeight)?> DecodeSingleFrameAsync(
         byte[] imageBytes,
         DecodeTarget target,
         CancellationToken ct)
@@ -373,7 +400,7 @@ public sealed partial class BilibiliHarvestWindow
 
         byte[] bgra = pixelData.DetachPixelData();
         return bgra.Length == scaledW * scaledH * 4
-            ? (bgra, (int)scaledW, (int)scaledH)
+            ? (bgra, (int)scaledW, (int)scaledH, (int)chosen.PixelWidth, (int)chosen.PixelHeight)
             : null;
     }
 

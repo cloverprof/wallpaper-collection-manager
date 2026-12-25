@@ -401,32 +401,36 @@ internal static class BilibiliV3CoreChecks
         var m1600 = BilibiliComparisonLayout.ComputeV3WindowMetrics(1600, 900);
         var m1920 = BilibiliComparisonLayout.ComputeV3WindowMetrics(1920, 1080);
         var m2000 = BilibiliComparisonLayout.ComputeV3WindowMetrics(2000, 1085);
-        var m3840 = BilibiliComparisonLayout.ComputeV3WindowMetrics(3840, 2160);
+        var m2560 = BilibiliComparisonLayout.ComputeV3WindowMetrics(2560, 1440);
 
-        check(m1280.RailWidth == 320 && m1280.WorkspaceWidth == 912 && m1280.LargeColumns == 3 && m1280.CompactColumns == 5
-            && Math.Abs(m1600.RailWidth - 368) < 0.01 && Math.Abs(m1600.WorkspaceWidth - 1184) < 0.01 && m1600.LargeColumns == 4 && m1600.CompactColumns == 6
-            && Math.Abs(m1920.RailWidth - 441.6) < 0.01 && m1920.LargeColumns == 5 && m1920.CompactColumns == 7
-            && Math.Abs(m2000.RailWidth - 460) < 0.01 && m2000.LargeColumns == 5 && m2000.CompactColumns == 8
-            && m3840.RailWidth == 480 && m3840.WorkspaceWidth == 3312 && m3840.LargeColumns >= 11,
-            "V3 window metrics match Astra Section 01.2 across 1280/1600/1920/2000/3840 with no 1552/1680 cap");
+        check(m1280.RailWidth == 320 && m1280.LargeColumns == 3 && m1280.CompactColumns == 4
+            && m1600.RailWidth == 368 && m1600.LargeColumns == 3 && m1600.CompactColumns == 5
+            && m1920.RailWidth == 442 && m1920.LargeColumns == 3 && m1920.CompactColumns == 6
+            && m2000.RailWidth == 460 && m2000.LargeColumns == 4 && m2000.CompactColumns == 6
+            && m2560.RailWidth == 480 && m2560.LargeColumns == 4 && m2560.CompactColumns == 7,
+            "V3 window metrics match Astra Section 4.2 1:1 card column breakpoints across 1280/1600/1920/2000/2560");
 
-        var g8At1280 = BilibiliComparisonLayout.ComputeV3GridPlan(912, 8);
-        var g10At1600 = BilibiliComparisonLayout.ComputeV3GridPlan(1184, 10);
-        var g10At1920 = BilibiliComparisonLayout.ComputeV3GridPlan(1430, 10);
-        var gExplicitLarge = BilibiliComparisonLayout.ComputeV3GridPlan(912, 8, userPrefersCompact: false);
-        check(g8At1280.IsCompact && g8At1280.Columns == 5 && g8At1280.Rows == 2
-            && g10At1600.IsCompact && g10At1600.Columns == 6 && g10At1600.Rows == 2
-            && !g10At1920.IsCompact && g10At1920.Columns == 5 && g10At1920.Rows == 2
-            && !gExplicitLarge.IsCompact && gExplicitLarge.RequiresVerticalScroll,
-            "V3 grid plan matches Astra Section 03.5 auto-compact and explicit Large scroll rules");
+        var g10At1280 = BilibiliComparisonLayout.ComputeV3GridPlan(864, 10);
+        var g10At1600 = BilibiliComparisonLayout.ComputeV3GridPlan(1136, 10);
+        var g10At1920 = BilibiliComparisonLayout.ComputeV3GridPlan(1382, 10);
+        var g10At2000 = BilibiliComparisonLayout.ComputeV3GridPlan(1444, 10);
+        var g10At2560 = BilibiliComparisonLayout.ComputeV3GridPlan(1984, 10);
+        var gManualCompact = BilibiliComparisonLayout.ComputeV3GridPlan(1444, 10, userPrefersCompact: true);
+        check(!g10At1280.IsCompact && g10At1280.Columns == 3 && g10At1280.SquareSide == 257
+            && !g10At1600.IsCompact && g10At1600.Columns == 3 && g10At1600.SquareSide == 348
+            && !g10At1920.IsCompact && g10At1920.Columns == 3 && g10At1920.SquareSide == 430
+            && !g10At2000.IsCompact && g10At2000.Columns == 4 && g10At2000.SquareSide == 329
+            && !g10At2560.IsCompact && g10At2560.Columns == 4 && g10At2560.SquareSide == 464
+            && gManualCompact.IsCompact && gManualCompact.Columns == 6 && gManualCompact.SquareSide == 214,
+            "V3 grid defaults to Large 1:1 vertical cards without auto-compact and matches Astra exact square sides");
 
         var w0 = BilibiliComparisonLayout.ComputeV3WheelTransform(3.0, 3, 80.0);
         var w3 = BilibiliComparisonLayout.ComputeV3WheelTransform(3.0, 6, 80.0);
         var w4 = BilibiliComparisonLayout.ComputeV3WheelTransform(3.0, 7, 80.0);
         check(Math.Abs(w0.TranslateX) < 1e-6 && Math.Abs(w0.Scale - 1.0) < 1e-6 && Math.Abs(w0.Opacity - 1.0) < 1e-6
-            && Math.Abs(w3.TranslateX + 22.0) < 1e-6 && Math.Abs(w3.Scale - 0.895) < 1e-3 && Math.Abs(w3.Opacity - 0.57) < 1e-3
+            && Math.Abs(w3.TranslateX + 18.0) < 1e-6 && Math.Abs(w3.Scale - 0.92) < 1e-3 && Math.Abs(w3.Opacity - 0.72) < 1e-3
             && Math.Abs(w4.Opacity) < 1e-6,
-            "V3 wheel transform matches Astra Section 02.2 arc curve and buffer fade-out");
+            "V3 wheel transform matches Astra Section 5 arc curve (18 DIP inset, 0.92 min scale, 0.72 min opacity)");
     }
 
     private static void RunUnifiedTrackBContractAndUndoChecks(Action<bool, string> check)

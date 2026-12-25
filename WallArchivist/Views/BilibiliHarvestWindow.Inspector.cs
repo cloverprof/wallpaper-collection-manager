@@ -20,10 +20,12 @@ public sealed partial class BilibiliHarvestWindow
     private RankedCandidateResult[] _inspectorCandidates = [];
     private int _inspectorActiveIdx;
     private int _inspectorSelectedRefIdx = -1;
+    private bool _inspectorNarrowShowSelectedRef;
     private CancellationTokenSource? _inspectorCts;
     private double _inspectorZoom = 1.0;
 
     private TextBlock _inspHeaderText = null!;
+    private Button _inspRefToggleBtn = null!;
     private Button _inspFitBtn = null!;
     private Button _inspCloseBtn = null!;
     private Grid _inspPanes = null!;
@@ -33,13 +35,16 @@ public sealed partial class BilibiliHarvestWindow
     private ImageSlot _inspSrcSlot = null!;
     private ImageSlot _inspRefSlot = null!;
     private ImageSlot _inspCurSlot = null!;
+    private TextBlock _inspSrcDimText = null!;
+    private TextBlock _inspRefDimText = null!;
+    private TextBlock _inspCurDimText = null!;
     private TextBlock _inspSrcCaption = null!;
     private TextBlock _inspRefCaption = null!;
     private TextBlock _inspCurCaption = null!;
     private Button _inspPickBtn = null!;
     private StackPanel _inspStrip = null!;
     private readonly List<ImageSlot> _inspThumbSlots = [];
-    private StackPanel _inspRefPane = null!;
+    private Grid _inspRefPane = null!;
 
     private void InitializeInspector()
     {
@@ -53,6 +58,7 @@ public sealed partial class BilibiliHarvestWindow
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _inspHeaderText = new TextBlock
         {
             FontSize = 15,
@@ -62,27 +68,46 @@ public sealed partial class BilibiliHarvestWindow
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
+        _inspRefToggleBtn = new Button
+        {
+            Height = 30,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+            Visibility = Visibility.Collapsed
+        };
+        _inspRefToggleBtn.Click += (_, _) =>
+        {
+            _inspectorNarrowShowSelectedRef = !_inspectorNarrowShowSelectedRef;
+            RenderInspectorContent(resetZoom: false);
+        };
         _inspFitBtn = new Button { Content = UiText.Get("恢复原图比例"), Height = 30, CornerRadius = new CornerRadius(6) };
         _inspFitBtn.Click += (_, _) => SetInspectorZoom(1.0);
         _inspCloseBtn = new Button { Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }, Width = 30, Height = 30, Padding = new Thickness(0), CornerRadius = new CornerRadius(6) };
         _inspCloseBtn.Click += (_, _) => CloseInspector();
-        Grid.SetColumn(_inspFitBtn, 1);
-        Grid.SetColumn(_inspCloseBtn, 2);
+        Grid.SetColumn(_inspRefToggleBtn, 1);
+        Grid.SetColumn(_inspFitBtn, 2);
+        Grid.SetColumn(_inspCloseBtn, 3);
         header.Children.Add(_inspHeaderText);
+        header.Children.Add(_inspRefToggleBtn);
         header.Children.Add(_inspFitBtn);
         header.Children.Add(_inspCloseBtn);
         Grid.SetRow(header, 0);
         root.Children.Add(header);
 
-        _inspPanes = new Grid { ColumnSpacing = 14 };
+        _inspPanes = new Grid { ColumnSpacing = 20 };
         _inspPanes.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _inspPanes.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
         _inspPanes.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        (StackPanel Pane, ScrollViewer Scroll, ImageSlot Slot, TextBlock Caption) MakePane(string label, int col)
+        (Grid Pane, ScrollViewer Scroll, ImageSlot Slot, TextBlock DimText, TextBlock Caption) MakePane(string label, int col)
         {
-            var slot = CreateImageSlot(cornerRadius: 8);
-            slot.Image.Stretch = Stretch.Uniform;
+            // Compare panes NEVER crop source artwork -> Stretch.Uniform.
+            var slot = CreateImageSlot(cornerRadius: 8, showErrorOverlay: true, preferredStretch: Stretch.Uniform);
+            slot.Image.HorizontalAlignment = HorizontalAlignment.Center;
+            slot.Image.VerticalAlignment = VerticalAlignment.Center;
+            slot.Frame.HorizontalAlignment = HorizontalAlignment.Stretch;
+            slot.Frame.VerticalAlignment = VerticalAlignment.Stretch;
             var scroll = new ScrollViewer
             {
                 Content = slot.Frame,
@@ -90,23 +115,71 @@ public sealed partial class BilibiliHarvestWindow
                 MinZoomFactor = 1f,
                 MaxZoomFactor = 4f,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Hidden
+                VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch
             };
             scroll.PointerWheelChanged += OnInspectorWheel;
-            var cap = new TextBlock { FontSize = 12.5, Foreground = _textSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis };
-            var head = new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = _textSecondaryBrush };
-            var pane = new StackPanel { Spacing = 6 };
-            pane.Children.Add(head);
-            pane.Children.Add(new Border { Child = scroll, CornerRadius = new CornerRadius(8), Background = _cardBrush });
+
+            var titleRow = new Grid { ColumnSpacing = 8 };
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var head = new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
+            var dim = new TextBlock
+            {
+                FontSize = 12,
+                Foreground = _textSecondaryBrush,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.NoWrap,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            Grid.SetColumn(dim, 1);
+            titleRow.Children.Add(head);
+            titleRow.Children.Add(dim);
+
+            var imgHost = new Border
+            {
+                Child = scroll,
+                CornerRadius = new CornerRadius(8),
+                Background = _cardBrush,
+                BorderBrush = _borderHairlineBrush,
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch
+            };
+            var cap = new TextBlock
+            {
+                FontSize = 12.5,
+                Foreground = _textSecondaryBrush,
+                TextWrapping = TextWrapping.NoWrap,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+
+            // Use Star row so image viewport automatically fills remaining height without hardcoded -200 subtraction!
+            var pane = new Grid { RowSpacing = 6 };
+            pane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            pane.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            pane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(titleRow, 0);
+            Grid.SetRow(imgHost, 1);
+            Grid.SetRow(cap, 2);
+            pane.Children.Add(titleRow);
+            pane.Children.Add(imgHost);
             pane.Children.Add(cap);
             Grid.SetColumn(pane, col);
             _inspPanes.Children.Add(pane);
-            return (pane, scroll, slot, cap);
+            return (pane, scroll, slot, dim, cap);
         }
 
-        (_, _inspSrcScroll, _inspSrcSlot, _inspSrcCaption) = MakePane(UiText.Get("B站原封面"), 0);
-        (_inspRefPane, _inspRefScroll, _inspRefSlot, _inspRefCaption) = MakePane(UiText.Get("当前选择"), 1);
-        (_, _inspCurScroll, _inspCurSlot, _inspCurCaption) = MakePane(UiText.Get("对比封面"), 2);
+        (_, _inspSrcScroll, _inspSrcSlot, _inspSrcDimText, _inspSrcCaption) = MakePane(UiText.Get("B站原封面"), 0);
+        (_inspRefPane, _inspRefScroll, _inspRefSlot, _inspRefDimText, _inspRefCaption) = MakePane(UiText.Get("当前选择"), 1);
+        (_, _inspCurScroll, _inspCurSlot, _inspCurDimText, _inspCurCaption) = MakePane(UiText.Get("对比封面"), 2);
+
+        _inspSrcSlot.StateChanged = slot => UpdateInspectorDimensionText(slot, _inspSrcDimText, isSourceBili: true);
+        _inspRefSlot.StateChanged = slot => UpdateInspectorDimensionText(slot, _inspRefDimText, isSourceBili: false);
+        _inspCurSlot.StateChanged = slot => UpdateInspectorDimensionText(slot, _inspCurDimText, isSourceBili: false);
+
         Grid.SetRow(_inspPanes, 1);
         root.Children.Add(_inspPanes);
 
@@ -115,7 +188,7 @@ public sealed partial class BilibiliHarvestWindow
         actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         actionRow.Children.Add(new TextBlock
         {
-            Text = UiText.Get("按空格返回"),
+            Text = UiText.Get("按空格或 Esc 返回 · ←/→ 切换候选 · Enter 确认选择"),
             FontSize = 12,
             Foreground = _textSecondaryBrush,
             VerticalAlignment = VerticalAlignment.Center
@@ -149,10 +222,38 @@ public sealed partial class BilibiliHarvestWindow
         InspectorOverlay.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
     }
 
+    private void UpdateInspectorDimensionText(ImageSlot slot, TextBlock dimText, bool isSourceBili)
+    {
+        if (_isClosed) return;
+        if (slot.IsFailed && slot.DisplayedQualityTier < 3)
+        {
+            dimText.Text = UiText.Get("原图暂时无法加载 · 重试");
+            dimText.Foreground = _dotConflictBrush;
+            return;
+        }
+        if (slot.IsLoading && slot.DisplayedQualityTier < 3)
+        {
+            dimText.Text = slot.SourcePixelWidth > 0 && slot.SourcePixelHeight > 0
+                ? $"{UiText.Get("正在加载原图")} ({slot.SourcePixelWidth}×{slot.SourcePixelHeight})"
+                : UiText.Get("正在加载原图");
+            dimText.Foreground = _textSecondaryBrush;
+            return;
+        }
+        if (slot.SourcePixelWidth > 0 && slot.SourcePixelHeight > 0)
+        {
+            dimText.Text = isSourceBili
+                ? UiText.Format($"原图 {slot.SourcePixelWidth}×{slot.SourcePixelHeight}")
+                : $"{slot.SourcePixelWidth}×{slot.SourcePixelHeight}";
+            dimText.Foreground = _metricSimBrush;
+            return;
+        }
+        dimText.Text = "";
+        dimText.Foreground = _textSecondaryBrush;
+    }
+
     private void OpenInspectorForCurrent(BilibiliHarvestItem item, int explicitIndex = -1)
     {
         if (_isClosed || item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper) return;
-        // Verify _currentWorkspacePlan belongs to this exact item so Inspector never displays stale candidates!
         var plan = _currentWorkspacePlan is { } cached && string.Equals(_currentWorkspacePlanItemKey, item.Key, StringComparison.Ordinal)
             ? cached
             : BilibiliComparisonPlan.Build(item, _coordinator.EvaluateItem(item));
@@ -165,6 +266,7 @@ public sealed partial class BilibiliHarvestWindow
         _inspectorSelectedRefIdx = item.SelectedWorkshopIds.Count > 0
             ? Array.FindIndex(_inspectorCandidates, c => c.Item.Id == item.SelectedWorkshopIds[0])
             : -1;
+        _inspectorNarrowShowSelectedRef = false;
         ShowInspectorOverlay();
     }
 
@@ -178,22 +280,32 @@ public sealed partial class BilibiliHarvestWindow
         _inspectorSelectedRefIdx = entry.SelectedWorkshopId is { } sid
             ? Array.FindIndex(_inspectorCandidates, c => c.Item.Id == sid)
             : -1;
+        _inspectorNarrowShowSelectedRef = false;
         ShowInspectorOverlay();
     }
 
     private void ShowInspectorOverlay()
     {
         if (_inspectorItem is null) return;
+        CloseSpaceDrawer();
+        if (_sourcePanelExpanded)
+        {
+            _sourcePanelExpanded = false;
+            UpdateSourcePanelVisibility();
+        }
         _inspectorCts?.Cancel();
         _inspectorCts?.Dispose();
         _inspectorCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
 
         _isInspectorOpen = true;
-        WorkspaceContentGrid.Visibility = Visibility.Collapsed;
+        // Full-width HD comparison: hide LeftRail + WorkspaceBorder so Inspector fills 100% of BodyGrid width!
+        LeftRailBorder.Visibility = Visibility.Collapsed;
+        WorkspaceBorder.Visibility = Visibility.Collapsed;
         InspectorOverlay.Visibility = Visibility.Visible;
-        UpdateInspectorLayout();
-        RenderInspectorContent();
+        _inspectorZoom = 1.0;
+        RenderInspectorContent(resetZoom: true);
         BuildInspectorStrip();
+        UpdateInspectorLayout();
 
         if (ThemeService.Active.Animations)
         {
@@ -224,47 +336,62 @@ public sealed partial class BilibiliHarvestWindow
         if (!_isInspectorOpen) return;
         _isInspectorOpen = false;
         InspectorOverlay.Visibility = Visibility.Collapsed;
-        WorkspaceContentGrid.Visibility = Visibility.Visible;
+        UpdateProgressiveChromeVisibility();
         _inspectorCts?.Cancel();
         _inspectorCts?.Dispose();
         _inspectorCts = null;
         _inspSrcSlot.ClearAll();
         _inspRefSlot.ClearAll();
         _inspCurSlot.ClearAll();
-        foreach (var t in _inspThumbSlots) t.ClearAll();
+        foreach (var t in _inspThumbSlots) ReleaseImageSlot(t);
         _inspThumbSlots.Clear();
         _inspStrip.Children.Clear();
     }
 
     private void UpdateInspectorLayout()
     {
-        double h = Math.Max(180, WorkspaceBorder.ActualHeight - 200);
-        if (h < 180) h = 400;
+        if (!_isInspectorOpen) return;
+        double bodyW = BodyGrid.ActualWidth > 0 ? BodyGrid.ActualWidth : Math.Max(600, _currentMetrics.AvailableWidth - 32);
+        double bodyH = BodyGrid.ActualHeight > 0 ? BodyGrid.ActualHeight : Math.Max(420, _currentMetrics.BodyHeight - 20);
+        double stripReserve = _inspectorCandidates.Length > 1 ? 88.0 : 0.0;
+        double paneH = Math.Max(200.0, bodyH - 156.0 - stripReserve);
         bool threePane = _inspRefPane.Visibility == Visibility.Visible;
-        double totalW = Math.Max(360, WorkspaceBorder.ActualWidth - 36);
+        double innerW = Math.Max(360.0, bodyW - 48.0);
         int panes = threePane ? 3 : 2;
-        double paneW = Math.Max(160, Math.Floor((totalW - (panes - 1) * 14) / panes));
+        double paneW = Math.Max(180.0, Math.Floor((innerW - (panes - 1) * 20.0) / panes));
 
-        _inspSrcScroll.Height = h;
-        _inspRefScroll.Height = h;
-        _inspCurScroll.Height = h;
         _inspSrcSlot.Frame.Width = paneW;
-        _inspSrcSlot.Frame.Height = h;
+        _inspSrcSlot.Frame.Height = paneH;
         _inspRefSlot.Frame.Width = paneW;
-        _inspRefSlot.Frame.Height = h;
+        _inspRefSlot.Frame.Height = paneH;
         _inspCurSlot.Frame.Width = paneW;
-        _inspCurSlot.Frame.Height = h;
+        _inspCurSlot.Frame.Height = paneH;
     }
 
-    private void RenderInspectorContent()
+    private void RenderInspectorContent(bool resetZoom = false)
     {
         if (_inspectorItem is not { } item || _inspectorCts is not { } cts) return;
-        bool threePane = _inspectorSelectedRefIdx >= 0
-            && _inspectorSelectedRefIdx != _inspectorActiveIdx
-            && _currentMetrics.WorkspaceWidth >= 1000;
+        double bodyW = BodyGrid.ActualWidth > 0 ? BodyGrid.ActualWidth : Math.Max(600, _currentMetrics.AvailableWidth - 32);
+        bool hasDistinctSelectedRef = _inspectorSelectedRefIdx >= 0 && _inspectorSelectedRefIdx != _inspectorActiveIdx;
+        bool threePane = hasDistinctSelectedRef && bodyW >= 1440.0;
+
         _inspPanes.ColumnDefinitions[1].Width = threePane ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        _inspPanes.ColumnSpacing = threePane ? 14 : 7;
+        _inspPanes.ColumnSpacing = 20;
         _inspRefPane.Visibility = threePane ? Visibility.Visible : Visibility.Collapsed;
+
+        // Narrow window with a distinct selected version -> offer clean reference toggle button!
+        bool showNarrowToggle = hasDistinctSelectedRef && !threePane;
+        _inspRefToggleBtn.Visibility = showNarrowToggle ? Visibility.Visible : Visibility.Collapsed;
+        if (showNarrowToggle)
+        {
+            _inspRefToggleBtn.Content = _inspectorNarrowShowSelectedRef
+                ? UiText.Get("切回当前候选")
+                : UiText.Get("查看已选版本");
+        }
+        else
+        {
+            _inspectorNarrowShowSelectedRef = false;
+        }
         UpdateInspectorLayout();
 
         _inspHeaderText.Text = _inspectorCompilationEntry is { } ce
@@ -274,6 +401,7 @@ public sealed partial class BilibiliHarvestWindow
         var target = BilibiliComparisonLayout.ResolveInspectorDecodeTarget(isThreePane: threePane);
         _coordinator.TryGetExactDisplayCoverBytes(item.Video.CoverUrl, 4096, out var srcBytes);
         BindImageSlot(_inspSrcSlot, true, item.Video.CoverUrl ?? item.Key, 0, item.Video.CoverUrl, srcBytes, target, externalCt: cts.Token, priorityOverride: ImageFetchPriority.P0);
+        UpdateInspectorDimensionText(_inspSrcSlot, _inspSrcDimText, isSourceBili: true);
         _inspSrcCaption.Text = $"{item.Video.OwnerName} · {item.Video.SourceName}";
 
         if (threePane && _inspectorSelectedRefIdx >= 0 && _inspectorSelectedRefIdx < _inspectorCandidates.Length)
@@ -282,32 +410,42 @@ public sealed partial class BilibiliHarvestWindow
             var rws = refCand.Item;
             _coordinator.TryGetCachedPreviewBytes(rws.Id, out var refBytes);
             BindImageSlot(_inspRefSlot, false, rws.Id.ToString(), rws.UpdatedUnix, rws.PreviewUrl, refBytes, target, cacheWorkshopId: rws.Id, externalCt: cts.Token, priorityOverride: ImageFetchPriority.P0, originalFallbackUrl: rws.PreviewUrl);
+            UpdateInspectorDimensionText(_inspRefSlot, _inspRefDimText, isSourceBili: false);
             _inspRefCaption.Text = $"{rws.Title} · {FormatFileSize(rws.FileSizeBytes)}";
         }
         else
         {
             _inspRefSlot.ClearAll();
+            _inspRefDimText.Text = "";
         }
 
-        if (_inspectorCandidates.Length > 0 && _inspectorActiveIdx >= 0 && _inspectorActiveIdx < _inspectorCandidates.Length)
+        int displayIdx = showNarrowToggle && _inspectorNarrowShowSelectedRef ? _inspectorSelectedRefIdx : _inspectorActiveIdx;
+        if (_inspectorCandidates.Length > 0 && displayIdx >= 0 && displayIdx < _inspectorCandidates.Length)
         {
-            var cur = _inspectorCandidates[_inspectorActiveIdx];
+            var cur = _inspectorCandidates[displayIdx];
             var ws = cur.Item;
             _coordinator.TryGetCachedPreviewBytes(ws.Id, out var curBytes);
             BindImageSlot(_inspCurSlot, false, ws.Id.ToString(), ws.UpdatedUnix, ws.PreviewUrl, curBytes, target, cacheWorkshopId: ws.Id, externalCt: cts.Token, priorityOverride: ImageFetchPriority.P0, originalFallbackUrl: ws.PreviewUrl);
+            UpdateInspectorDimensionText(_inspCurSlot, _inspCurDimText, isSourceBili: false);
+
             string type = LocalizeWallpaperType(BilibiliCandidateRanker.NormalizeWallpaperType(ws.WallpaperType, ws.Tags));
             string res = NormalizeResolution(ws.Resolution);
             string sz = ws.FileSizeBytes > 0 ? FormatFileSize(ws.FileSizeBytes) : "—";
-            string vis = cur.VisualScore is { } vs ? $" · {UiText.Get("封面相似度")} {Math.Round(vs * 100)}%" : "";
+            int minVisual = Preferences.GetPolicyForBucket(item.Bucket).MinVisualPercent;
+            string vis = cur.VisualScore is { } vs
+                ? $" · {UiText.Get("封面相似度")} {BilibiliCandidateRanker.FormatVisualPercentForGate(vs, minVisual)}"
+                : "";
             _inspCurCaption.Text = $"{ws.Title} · {type} · {res} · {sz}{vis}";
 
+            var pickCand = _inspectorCandidates[_inspectorActiveIdx];
+            var pws = pickCand.Item;
             bool alreadySelected = _inspectorCompilationEntry is { } cEnt
-                ? cEnt.SelectedWorkshopId == ws.Id
-                : IsCandidateSelected(item, ws.Id);
+                ? cEnt.SelectedWorkshopId == pws.Id
+                : IsCandidateSelected(item, pws.Id);
             if (_inspectorCompilationEntry is not null)
             {
-                bool compBlocked = cur.HasTitleConflict || item.AlreadyOwnedWorkshopIds.Contains(ws.Id)
-                    || ws.IsInstalledOnSteam || ws.IsSubscribedOnSteam;
+                bool compBlocked = pickCand.HasTitleConflict || item.AlreadyOwnedWorkshopIds.Contains(pws.Id)
+                    || pws.IsInstalledOnSteam || pws.IsSubscribedOnSteam;
                 _inspPickBtn.Content = alreadySelected
                     ? UiText.Get("✓ 已选")
                     : compBlocked ? UiText.Get("不可订阅") : UiText.Get("选择");
@@ -316,8 +454,8 @@ public sealed partial class BilibiliHarvestWindow
             else
             {
                 var eval = _coordinator.EvaluateItem(item);
-                var excluded = eval.Excluded.FirstOrDefault(e => e.Candidate.Item.Id == ws.Id);
-                var decision = BilibiliCandidateDecision.Evaluate(item, cur, excluded);
+                var excluded = eval.Excluded.FirstOrDefault(e => e.Candidate.Item.Id == pws.Id);
+                var decision = BilibiliCandidateDecision.Evaluate(item, pickCand, excluded);
                 _inspPickBtn.Content = alreadySelected
                     ? UiText.Get("✓ 已选")
                     : decision.IsHardBlocked
@@ -331,38 +469,42 @@ public sealed partial class BilibiliHarvestWindow
         else
         {
             _inspCurSlot.ClearAll();
+            _inspCurDimText.Text = "";
             _inspCurCaption.Text = UiText.Get("没找到对应的工坊作品");
             _inspPickBtn.IsEnabled = false;
         }
 
-        SetInspectorZoom(1.0);
+        if (resetZoom)
+            SetInspectorZoom(1.0);
+        else
+            SetInspectorZoom(_inspectorZoom);
     }
 
     private void BuildInspectorStrip()
     {
-        foreach (var t in _inspThumbSlots) t.ClearAll();
+        foreach (var t in _inspThumbSlots) ReleaseImageSlot(t);
         _inspThumbSlots.Clear();
         _inspStrip.Children.Clear();
         if (_inspectorCandidates.Length <= 1 || _inspectorCts is not { } cts) return;
 
-        var thumbTarget = new DecodeTarget(128, 80, PreviewPurpose.WorkshopList);
+        // 72x72 1:1 square filmstrip thumbnails (Astra Section 5).
+        var thumbTarget = new DecodeTarget(144, 144, PreviewPurpose.WorkshopList);
         for (int i = 0; i < _inspectorCandidates.Length; i++)
         {
             int idx = i;
             var ws = _inspectorCandidates[i].Item;
-            var slot = CreateImageSlot(cornerRadius: 6, showErrorOverlay: false);
-            slot.Frame.Width = 76;
-            slot.Frame.Height = 48;
-            slot.Image.Stretch = Stretch.UniformToFill;
+            var slot = CreateImageSlot(cornerRadius: 6, showErrorOverlay: false, preferredStretch: Stretch.UniformToFill);
+            slot.Frame.Width = 72;
+            slot.Frame.Height = 72;
             _coordinator.TryGetCachedPreviewBytes(ws.Id, out var bytes);
             string url = WorkshopSubscriptions.BuildCardPreviewUrl(ws.PreviewUrl, 256);
-            BindImageSlot(slot, false, ws.Id.ToString(), ws.UpdatedUnix, string.IsNullOrEmpty(url) ? ws.PreviewUrl : url, bytes, thumbTarget, cacheWorkshopId: ws.Id, externalCt: cts.Token);
+            BindImageSlot(slot, false, ws.Id.ToString(), ws.UpdatedUnix, string.IsNullOrEmpty(url) ? ws.PreviewUrl : url, bytes, thumbTarget, cacheWorkshopId: ws.Id, externalCt: cts.Token, priorityOverride: ImageFetchPriority.P1, originalFallbackUrl: ws.PreviewUrl);
             _inspThumbSlots.Add(slot);
 
             var border = new Border
             {
                 CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(idx == _inspectorActiveIdx ? 2 : 1),
+                BorderThickness = new Thickness(2),
                 BorderBrush = idx == _inspectorActiveIdx ? _tabAccentLineBrush : _borderHairlineBrush,
                 Child = slot.Frame
             };
@@ -370,7 +512,8 @@ public sealed partial class BilibiliHarvestWindow
             {
                 e.Handled = true;
                 _inspectorActiveIdx = idx;
-                RenderInspectorContent();
+                _inspectorNarrowShowSelectedRef = false;
+                RenderInspectorContent(resetZoom: false);
                 HighlightInspectorStrip();
             };
             _inspStrip.Children.Add(border);
@@ -384,7 +527,6 @@ public sealed partial class BilibiliHarvestWindow
             if (_inspStrip.Children[i] is Border b)
             {
                 bool active = i == _inspectorActiveIdx;
-                b.BorderThickness = new Thickness(active ? 2 : 1);
                 b.BorderBrush = active ? _tabAccentLineBrush : _borderHairlineBrush;
             }
         }
@@ -411,6 +553,17 @@ public sealed partial class BilibiliHarvestWindow
 
     private void HandleInspectorKeyDown(KeyRoutedEventArgs e)
     {
+        int digit = TryMapDigitKey(e.Key);
+        if (digit is >= 1 and <= 9 && digit <= _inspectorCandidates.Length)
+        {
+            _inspectorActiveIdx = digit - 1;
+            _inspectorNarrowShowSelectedRef = false;
+            RenderInspectorContent(resetZoom: false);
+            HighlightInspectorStrip();
+            e.Handled = true;
+            return;
+        }
+
         switch (e.Key)
         {
             case VirtualKey.Space:
@@ -422,7 +575,8 @@ public sealed partial class BilibiliHarvestWindow
                 if (_inspectorCandidates.Length > 1)
                 {
                     _inspectorActiveIdx = (_inspectorActiveIdx + _inspectorCandidates.Length - 1) % _inspectorCandidates.Length;
-                    RenderInspectorContent();
+                    _inspectorNarrowShowSelectedRef = false;
+                    RenderInspectorContent(resetZoom: false);
                     HighlightInspectorStrip();
                     e.Handled = true;
                 }
@@ -431,12 +585,14 @@ public sealed partial class BilibiliHarvestWindow
                 if (_inspectorCandidates.Length > 1)
                 {
                     _inspectorActiveIdx = (_inspectorActiveIdx + 1) % _inspectorCandidates.Length;
-                    RenderInspectorContent();
+                    _inspectorNarrowShowSelectedRef = false;
+                    RenderInspectorContent(resetZoom: false);
                     HighlightInspectorStrip();
                     e.Handled = true;
                 }
                 break;
             case VirtualKey.Number0:
+            case VirtualKey.NumberPad0:
                 SetInspectorZoom(1.0);
                 e.Handled = true;
                 break;
@@ -476,10 +632,10 @@ public sealed partial class BilibiliHarvestWindow
     private void DisposeInspector()
     {
         CloseInspector();
-        _inspSrcSlot?.ClearAll();
-        _inspRefSlot?.ClearAll();
-        _inspCurSlot?.ClearAll();
-        foreach (var t in _inspThumbSlots) t.ClearAll();
+        if (_inspSrcSlot is not null) ReleaseImageSlot(_inspSrcSlot);
+        if (_inspRefSlot is not null) ReleaseImageSlot(_inspRefSlot);
+        if (_inspCurSlot is not null) ReleaseImageSlot(_inspCurSlot);
+        foreach (var t in _inspThumbSlots) ReleaseImageSlot(t);
         _inspThumbSlots.Clear();
         _inspStrip?.Children.Clear();
     }

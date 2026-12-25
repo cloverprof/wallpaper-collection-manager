@@ -640,6 +640,7 @@ WallArchivist.ClassificationChecks.PreReleaseVaultShareChecks.Run(Check);
 WallArchivist.ClassificationChecks.ScopedPinChecks.Run(Check);
 WallArchivist.ClassificationChecks.BilibiliV3CoreChecks.Run(Check);
 WallArchivist.ClassificationChecks.BilibiliWave1OverhaulChecks.Run(Check);
+WallArchivist.ClassificationChecks.BilibiliWave2OverhaulChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");
@@ -658,6 +659,15 @@ static void CheckGuideExamples()
         foreach (System.Text.RegularExpressions.Match block in blocks)
         {
             var example = block.Groups[1].Value;
+            using var doc = System.Text.Json.JsonDocument.Parse(example);
+            if (doc.RootElement.TryGetProperty("analyzedItems", out var analyzedItems)
+                && doc.RootElement.TryGetProperty("version", out var verEl)
+                && verEl.GetInt32() == BilibiliHarvestCheckpointStore.CurrentVersion)
+            {
+                Check(analyzedItems.ValueKind == System.Text.Json.JsonValueKind.Array && analyzedItems.GetArrayLength() >= 2,
+                    $"Guide checkpoint protocol JSON parses cleanly: {file}");
+                continue;
+            }
             var expected = ClassificationRules.Parse(example);
             var personal = new ClassificationRules(1, [], [], []);
             var (merged, summary) = CommunityClassification.MergePatchIntoPersonal(personal, null, example);

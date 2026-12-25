@@ -24,6 +24,8 @@ public sealed partial class BilibiliHarvestWindow
     private readonly SolidColorBrush _selectedTintBrush = new(Color.FromArgb(0x1F, 96, 165, 250));
     private readonly SolidColorBrush _selectionFrameBgBrush = new(Color.FromArgb(0x28, 96, 165, 250));
     private readonly SolidColorBrush _drawerBrush = new(Color.FromArgb(228, 20, 26, 36));
+    private readonly SolidColorBrush _sourceOverlayBrush = new(Color.FromArgb(228, 20, 26, 36));
+    private readonly SolidColorBrush _backdropDimBrush = new(Colors.Transparent);
     private readonly SolidColorBrush _inspectorBgBrush = new(Color.FromArgb(236, 14, 19, 28));
     private readonly SolidColorBrush _textPrimaryBrush = new(Color.FromArgb(255, 245, 247, 251));
     private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(238, 214, 223, 236));
@@ -33,6 +35,9 @@ public sealed partial class BilibiliHarvestWindow
     private readonly SolidColorBrush _dotExactBrush = new(Color.FromArgb(255, 101, 215, 164));
     private readonly SolidColorBrush _dotPendingBrush = new(Color.FromArgb(255, 255, 198, 107));
     private readonly SolidColorBrush _dotConflictBrush = new(Color.FromArgb(255, 255, 137, 137));
+    private readonly SolidColorBrush _metricSimBrush = new(Color.FromArgb(255, 101, 215, 164));
+    private readonly SolidColorBrush _metricSubsBrush = new(Color.FromArgb(255, 141, 186, 255));
+    private readonly SolidColorBrush _metricSizeBrush = new(Color.FromArgb(255, 196, 172, 255));
     private readonly SolidColorBrush _segSceneBrush = new(Color.FromArgb(255, 96, 165, 250));
     private readonly SolidColorBrush _segVideoBrush = new(Color.FromArgb(255, 136, 189, 255));
     private readonly SolidColorBrush _segWebBrush = new(Color.FromArgb(255, 178, 214, 255));
@@ -85,21 +90,58 @@ public sealed partial class BilibiliHarvestWindow
         WindowMaterialHelper.SetBrushColor(_tabActiveBgBrush, palette.TabActiveBackground);
         WindowMaterialHelper.SetBrushColor(_tabAccentLineBrush, accent);
 
-        byte railAlpha = highContrast ? (byte)255 : (palette.IsTranslucent ? (byte)(light ? 132 : 96) : (byte)255);
-        byte wsAlpha = highContrast ? (byte)255 : (palette.IsTranslucent ? (byte)(light ? 112 : 78) : (byte)255);
+        bool darkLiveGlass = palette.IsTranslucent && !light && !highContrast && signature.Material.LiveGlassAttached;
+        byte railAlpha = highContrast || !palette.IsTranslucent
+            ? (byte)255
+            : light
+                ? (byte)132
+                : darkLiveGlass
+                    ? (byte)Math.Round(palette.Panel.A * 0.85)
+                    : (byte)96;
+        byte wsAlpha = highContrast || !palette.IsTranslucent
+            ? (byte)255
+            : light
+                ? (byte)112
+                : darkLiveGlass
+                    ? (byte)Math.Round(palette.Card.A * 0.80)
+                    : (byte)78;
         WindowMaterialHelper.SetBrushColor(_railBrush, Color.FromArgb(railAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
         WindowMaterialHelper.SetBrushColor(_workspaceBrush, Color.FromArgb(wsAlpha, palette.Card.R, palette.Card.G, palette.Card.B));
         WindowMaterialHelper.SetBrushColor(_skeletonBrush, light ? Color.FromArgb(30, 15, 23, 42) : Color.FromArgb(34, 255, 255, 255));
         WindowMaterialHelper.SetBrushColor(_selectedTintBrush, Color.FromArgb(light ? (byte)0x1E : (byte)0x20, accent.R, accent.G, accent.B));
         WindowMaterialHelper.SetBrushColor(_selectionFrameBgBrush, Color.FromArgb(highContrast ? (byte)0x42 : (light ? (byte)0x24 : (byte)0x2A), accent.R, accent.G, accent.B));
 
-        byte overlayAlpha = highContrast ? (byte)255 : (palette.IsTranslucent ? (byte)252 : (byte)255);
+        // Dark live-glass strictly respects Surface=0 (alpha=0) for Drawer/SourceOverlay/Inspector too;
+        // overlays hide BodyGrid underneath so zero opaque black slabs are ever needed!
+        // Light mode retains crisp white-frost alphas for text contrast.
+        byte overlayAlpha = highContrast || !palette.IsTranslucent
+            ? (byte)255
+            : light
+                ? (byte)Math.Max((int)palette.Panel.A, 224)
+                : darkLiveGlass
+                    ? palette.Panel.A
+                    : (byte)Math.Max((int)palette.Panel.A, 212);
+        byte inspectorAlpha = highContrast || !palette.IsTranslucent
+            ? (byte)255
+            : light
+                ? (byte)Math.Max((int)palette.Panel.A, 220)
+                : darkLiveGlass
+                    ? palette.Panel.A
+                    : (byte)Math.Max((int)palette.Panel.A, 208);
         WindowMaterialHelper.SetBrushColor(_drawerBrush, Color.FromArgb(overlayAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
-        WindowMaterialHelper.SetBrushColor(_inspectorBgBrush, Color.FromArgb(255, palette.Panel.R, palette.Panel.G, palette.Panel.B));
+        WindowMaterialHelper.SetBrushColor(_sourceOverlayBrush, Color.FromArgb(overlayAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
+        WindowMaterialHelper.SetBrushColor(_inspectorBgBrush, Color.FromArgb(inspectorAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
+        WindowMaterialHelper.SetBrushColor(_backdropDimBrush,
+            darkLiveGlass
+                ? Color.FromArgb((byte)Math.Round(palette.Panel.A * 0.35), 0, 0, 0)
+                : (light ? Color.FromArgb(44, 15, 23, 42) : Color.FromArgb(88, 0, 0, 0)));
 
         WindowMaterialHelper.SetBrushColor(_dotExactBrush, light ? Color.FromArgb(255, 9, 105, 61) : Color.FromArgb(255, 101, 215, 164));
         WindowMaterialHelper.SetBrushColor(_dotPendingBrush, light ? Color.FromArgb(255, 139, 72, 0) : Color.FromArgb(255, 255, 198, 107));
         WindowMaterialHelper.SetBrushColor(_dotConflictBrush, light ? Color.FromArgb(255, 170, 31, 31) : Color.FromArgb(255, 255, 137, 137));
+        WindowMaterialHelper.SetBrushColor(_metricSimBrush, light ? Color.FromArgb(255, 9, 105, 61) : Color.FromArgb(255, 101, 215, 164));
+        WindowMaterialHelper.SetBrushColor(_metricSubsBrush, light ? Color.FromArgb(255, 21, 85, 160) : Color.FromArgb(255, 141, 186, 255));
+        WindowMaterialHelper.SetBrushColor(_metricSizeBrush, light ? Color.FromArgb(255, 104, 64, 168) : Color.FromArgb(255, 196, 172, 255));
 
         // 3 DIP type-share segments derived from active accent luminance steps.
         WindowMaterialHelper.SetBrushColor(_segSceneBrush, Color.FromArgb(255, accent.R, accent.G, accent.B));
@@ -114,6 +156,7 @@ public sealed partial class BilibiliHarvestWindow
         TopPanelCard.BorderBrush = chromeBorder;
         LeftRailBorder.BorderBrush = chromeBorder;
         WorkspaceBorder.BorderBrush = chromeBorder;
+        InspectorOverlay.BorderBrush = chromeBorder;
         FooterCard.BorderBrush = chromeBorder;
         SpaceDrawerPanel.BorderBrush = chromeBorder;
 
@@ -122,10 +165,13 @@ public sealed partial class BilibiliHarvestWindow
             _themeBindingsInitialized = true;
             WindowTitleText.Foreground = _textPrimaryBrush;
             SourceDrawerTitleText.Foreground = _textPrimaryBrush;
-            TopPanelCard.Background = _panelBrush;
+            TopPanelCard.Background = _sourceOverlayBrush;
+            SourceDrawerBackdrop.Background = _backdropDimBrush;
+            SourceFooterBar.BorderBrush = _borderHairlineBrush;
             LeftRailBorder.Background = _railBrush;
             WorkspaceBorder.Background = _workspaceBrush;
             FooterCard.Background = _panelBrush;
+            SpaceDrawerBackdrop.Background = _backdropDimBrush;
             SpaceDrawerPanel.Background = _drawerBrush;
             InspectorOverlay.Background = _inspectorBgBrush;
             RestoreStatusText.Foreground = _textSecondaryBrush;
@@ -183,8 +229,31 @@ public sealed partial class BilibiliHarvestWindow
         UpdateBucketVisuals();
         RefreshWheelTheme();
         RefreshToolbarVisuals();
+        UpdateOverlayBodyVisibility();
         if (_activeRestoredCheckpoint is not null)
             UpdateRestoreBannerVisuals(_activeRestoredCheckpoint);
+    }
+
+    private bool IsDarkLowSurfaceLiveGlass()
+    {
+        if (_lastThemeSignature is not { } sig) return false;
+        return !sig.Material.IsLight
+            && sig.Material.Translucent
+            && sig.Material.Finish != WindowFinish.Solid
+            && sig.Material.LiveGlassAttached
+            && sig.Material.Surface < 25;
+    }
+
+    /// <summary>
+    /// Coordinates BodyGrid visibility when overlays are open in dark low-surface liquid glass so
+    /// floating overlays never bleed into underlying content without forcing opaque black slabs.
+    /// </summary>
+    private void UpdateOverlayBodyVisibility()
+    {
+        if (_isClosed) return;
+        bool hideBodyForOverlay = IsDarkLowSurfaceLiveGlass() && (_sourcePanelExpanded || _isSpaceDrawerOpen);
+        BodyGrid.Opacity = hideBodyForOverlay ? 0.0 : 1.0;
+        BodyGrid.IsHitTestVisible = !hideBodyForOverlay;
     }
 
     private void ApplyTopBarButtonContrast(bool light, bool highContrast)

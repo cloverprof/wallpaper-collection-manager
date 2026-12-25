@@ -41,7 +41,7 @@ public sealed partial class BilibiliHarvestWindow
         bool isComp = item.Bucket == BilibiliHarvestBucket.SuspectedCompilation
             || (item.CompilationEntries is { Count: > 0 });
         int count = isComp ? (item.CompilationEntries?.Count ?? item.Candidates.Count) : item.Candidates.Count;
-        var plan = BilibiliComparisonLayout.ComputeV3GridPlan(width, count, isComp ? false : _userPrefersCompact);
+        var plan = BilibiliComparisonLayout.ComputeV3GridPlan(width, count, _userPrefersCompact);
         if (!force && plan == _lastGridPlan) return;
         _lastGridPlan = plan;
         _currentGridIsCompact = plan.IsCompact;
@@ -111,6 +111,28 @@ public sealed partial class BilibiliHarvestWindow
             : plan.PrimaryItems;
         int visibleCount = visibleList.Length;
 
+        int minVisual = Preferences.GetPolicyForBucket(item.Bucket).MinVisualPercent;
+        if (plan.EligibleCount == 0 && visibleCount > 0 && minVisual > 0)
+        {
+            float? bestVisual = plan.Items
+                .Select(p => p.Candidate.VisualScore)
+                .Where(v => v.HasValue)
+                .OrderByDescending(v => v!.Value)
+                .FirstOrDefault();
+            if (bestVisual.HasValue)
+            {
+                string pctStr = BilibiliCandidateRanker.FormatVisualPercentForGate(bestVisual.Value, minVisual);
+                outer.Children.Add(new TextBlock
+                {
+                    Text = UiText.Format($"最高封面相似度 {pctStr}，当前筛选要求 {minVisual}%。"),
+                    FontSize = 12.5,
+                    Foreground = _dotPendingBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(2, 0, 2, 2)
+                });
+            }
+        }
+
         double availWidth = ResolveCandidateViewportWidth();
         var gridPlan = BilibiliComparisonLayout.ComputeV3GridPlan(availWidth, Math.Max(1, visibleCount), _userPrefersCompact);
         _lastGridPlan = gridPlan;
@@ -129,16 +151,15 @@ public sealed partial class BilibiliHarvestWindow
         for (int r = 0; r < gridPlan.Rows; r++)
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        int minVisual = Preferences.GetPolicyForBucket(item.Bucket).MinVisualPercent;
         double scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
-        var wsTarget = BilibiliComparisonLayout.ResolveWorkshopListDecodeTarget(
-            Math.Max(172, gridPlan.CardWidth), scale);
+        double squareSide = gridPlan.SquareSide > 0 ? gridPlan.SquareSide : Math.Max(160, gridPlan.CardWidth - (gridPlan.IsCompact ? 16 : 20));
+        var wsTarget = BilibiliComparisonLayout.ResolveWorkshopListDecodeTarget(squareSide, scale);
 
         for (int i = 0; i < visibleCount; i++)
         {
             var pres = visibleList[i];
             var card = RentCardView();
-            BindCandidateCard(card, item, pres, plan.Highlights, minVisual, gridPlan.IsCompact, gridPlan.CardWidth, wsTarget, pres.DisplayRank);
+            BindCandidateCard(card, item, pres, plan.Highlights, minVisual, gridPlan.IsCompact, squareSide, wsTarget, pres.DisplayRank);
             Grid.SetRow(card.Frame, i / gridPlan.Columns);
             Grid.SetColumn(card.Frame, i % gridPlan.Columns);
             grid.Children.Add(card.Frame);
@@ -225,6 +246,15 @@ public sealed partial class BilibiliHarvestWindow
                 ApplyCardPulseVisual(card, true);
             }
         }
+        foreach (var comp in _activeCompilationCards)
+        {
+            if (comp.WorkshopId == workshopId)
+            {
+                comp.Frame.StartBringIntoView();
+                comp.Frame.Background = _selectedTintBrush;
+                comp.Frame.BorderBrush = _tabAccentLineBrush;
+            }
+        }
         if (_pulseTimer is null)
         {
             _pulseTimer = DispatcherQueue.CreateTimer();
@@ -242,6 +272,11 @@ public sealed partial class BilibiliHarvestWindow
         _pulseWorkshopId = 0;
         foreach (var card in _activeCards)
             ApplyCardPulseVisual(card, false);
+        foreach (var comp in _activeCompilationCards)
+        {
+            comp.Frame.Background = comp.IsSelected ? _selectedTintBrush : _cardBrush;
+            comp.Frame.BorderBrush = comp.IsSelected ? _tabAccentLineBrush : _borderHairlineBrush;
+        }
     }
 
     private void DisposePulseTimer()

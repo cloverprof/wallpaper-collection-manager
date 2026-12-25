@@ -125,58 +125,61 @@ internal static class WindowMaterialStateChecks
             && multiRemove.Kind == RowListSyncKind.ReplaceAll,
             "Tab switches, reorders, and multi-item removals fall back cleanly to ReplaceAll");
 
-        // 7. Live wall_glass.dll root glaze enforces readability floors and participates in signature equality.
+        // 7. Live wall_glass.dll dark mode strictly honors Surface=0 (alpha=0, matching MainPage.Materials.cs),
+        // while Light mode retains white-frost readability floors.
         var sigLiveDark = sigGlassDark with { LiveGlassAttached = true };
         check(sigLiveDark != sigGlassDark,
             "Flipping LiveGlassAttached invalidates WindowMaterialSignature so Sync swaps FrostedBackdrop <-> GlassUnderlay");
 
         var sigLiveDarkZero = sigLiveDark with { Surface = 0, Frost = 31, Tint = 0 };
         var liveDarkZeroBg = sigLiveDarkZero.ComputeRootBackgroundColor(WindowFinish.Glass);
-        check(liveDarkZeroBg.A == 112 && liveDarkZeroBg.R == darkCanvas.R && liveDarkZeroBg.G == darkCanvas.G && liveDarkZeroBg.B == darkCanvas.B,
-            "Live wall_glass.dll dark root glaze enforces readable 112 alpha floor even at Surface=0");
+        check(liveDarkZeroBg.A == 0 && liveDarkZeroBg.R == 0 && liveDarkZeroBg.G == 0 && liveDarkZeroBg.B == 0,
+            "Live wall_glass.dll dark root glaze respects Surface=0 with zero opacity floor (pure transparent black base)");
 
         var liveDarkBg = sigLiveDark.ComputeRootBackgroundColor(WindowFinish.Glass);
         check(liveDarkBg.A > liveDarkZeroBg.A && liveDarkBg.A < 240,
-            "Live wall_glass.dll dark root glaze scales monotonically above Surface=0 floor");
+            "Live wall_glass.dll dark root glaze scales monotonically from 0 as Surface increases");
 
         var liveDarkBright = sigLiveDarkZero with { BackdropLuma = 0.85 };
         var liveDarkCalm = sigLiveDarkZero with { BackdropLuma = 0.15 };
-        check(liveDarkBright.ComputeRootBackgroundColor(WindowFinish.Glass).A == 138
-            && liveDarkCalm.ComputeRootBackgroundColor(WindowFinish.Glass).A == 96
-            && liveDarkBright.ComputeRootBackgroundColor(WindowFinish.Glass).A > liveDarkZeroBg.A,
-            "Live wall_glass.dll dark root glaze adapts up over bright wallpapers and relaxes over dark ones");
+        check(liveDarkBright.ComputeRootBackgroundColor(WindowFinish.Glass).A == 0
+            && liveDarkCalm.ComputeRootBackgroundColor(WindowFinish.Glass).A == 0,
+            "Live wall_glass.dll dark root glaze never re-introduces a dark floor at Surface=0 regardless of BackdropLuma");
 
         var liveLightLow = new WindowMaterialSignature(
             IsLight: true, Finish: WindowFinish.Glass, Translucent: true,
             CanvasColor: lightCanvas, Surface: 0, Frost: 31, Tint: 45, LiveGlassAttached: true);
         check(liveLightLow.ComputeRootBackgroundColor(WindowFinish.Glass).A == 148,
-            "Live wall_glass.dll light root glaze enforces readable 148 alpha floor at Surface=0");
+            "Live wall_glass.dll light root glaze preserves readable 148 white-frost floor at Surface=0");
 
         var liveLightDarkDesktop = liveLightLow with { BackdropLuma = 0.15 };
         check(liveLightDarkDesktop.ComputeRootBackgroundColor(WindowFinish.Glass).A == 168,
-            "Live wall_glass.dll light root glaze boosts alpha over dark backdrops");
+            "Live wall_glass.dll light root glaze boosts white-frost alpha over dark backdrops");
 
         check((sigLiveDark with { Refraction = 25 }) != sigLiveDark
             && (sigLiveDark with { Saturation = 25 }) != sigLiveDark
             && (sigLiveDark with { BackdropLuma = 0.8 }) != sigLiveDark,
             "Refraction, Saturation, and BackdropLuma invalidate WindowMaterialSignature cleanly");
 
-        // 8. SecondaryGlassSurfacePalette enforces readable opacity floors even at Surface=0, Frost=0.
+        // 8. SecondaryGlassSurfacePalette: dark LiveGlassAttached honors Surface=0 (0 alpha on pure black),
+        // while Light mode and non-live dark fallback preserve crisp readability.
         var darkSec = new SecondaryThemeSignature(sigLiveDark, accentA, surface, side, textPrimary, textSecondary, border, selection);
         var darkPalette = SecondaryGlassSurfacePalette.Compute(darkSec);
         check(darkPalette.IsTranslucent && !darkPalette.IsLight,
-            "Dark glass signature produces translucent dark SecondaryGlassSurfacePalette");
-        check(darkPalette.Panel.A is >= 148 and <= 216 && darkPalette.Card.A is >= 150 and <= 208 && darkPalette.SpecStrip.A is >= 146 and <= 210,
-            $"Dark glass Panel/Card/SpecStrip stay translucent within floored bounds (got {darkPalette.Panel.A}/{darkPalette.Card.A}/{darkPalette.SpecStrip.A})");
+            "Dark live-glass signature produces translucent dark SecondaryGlassSurfacePalette");
+        check(darkPalette.Panel.A is > 0 and <= 200 && darkPalette.Card.A is > 0 and <= 192 && darkPalette.SpecStrip.A is > 0 and <= 196,
+            $"Dark live-glass Panel/Card/SpecStrip scale smoothly with Surface (got {darkPalette.Panel.A}/{darkPalette.Card.A}/{darkPalette.SpecStrip.A})");
         check(darkPalette.BorderHairline.A >= 56 && darkPalette.TextPrimary.A == 255 && darkPalette.TextSecondary.A >= 240,
-            "Dark glass palette keeps crisp hairline rim and high-legibility text alphas");
+            "Dark live-glass palette keeps crisp hairline rim and high-legibility text alphas");
 
         var darkZeroPalette = SecondaryGlassSurfacePalette.Compute(darkSec with { Material = sigLiveDarkZero });
         var darkBrightPalette = SecondaryGlassSurfacePalette.Compute(darkSec with { Material = liveDarkBright });
-        check(darkZeroPalette.Panel.A >= 148 && darkZeroPalette.Card.A >= 150 && darkZeroPalette.SpecStrip.A >= 146 && darkZeroPalette.PillBackground.A >= 130,
-            $"Dark glass palette keeps readable Panel/Card/SpecStrip/Pill floors even at Surface=0, Tint=0 (got {darkZeroPalette.Panel.A}/{darkZeroPalette.Card.A}/{darkZeroPalette.SpecStrip.A})");
-        check(darkBrightPalette.Panel.A > darkZeroPalette.Panel.A && darkBrightPalette.Card.A > darkZeroPalette.Card.A,
-            "Dark glass palette boosts surface alpha automatically when BackdropLuma is bright");
+        check(darkZeroPalette.Panel.A == 0 && darkZeroPalette.Card.A == 0 && darkZeroPalette.SpecStrip.A == 0
+            && darkZeroPalette.PillBackground.A == 0 && darkZeroPalette.PanelSubtle.A == 0
+            && darkZeroPalette.Panel is { R: 0, G: 0, B: 0 } && darkZeroPalette.Card is { R: 0, G: 0, B: 0 },
+            $"Dark live-glass Surface=0 produces true zero-alpha Panel/Card/SpecStrip/Pill on pure black (got {darkZeroPalette.Panel.A}/{darkZeroPalette.Card.A}/{darkZeroPalette.SpecStrip.A})");
+        check(darkBrightPalette.Panel.A == 0 && darkBrightPalette.Card.A == 0,
+            "Dark live-glass Surface=0 stays true transparent even when BackdropLuma is bright");
 
         var lightSig = new WindowMaterialSignature(
             IsLight: true, Finish: WindowFinish.Glass, Translucent: true,
@@ -185,19 +188,18 @@ internal static class WindowMaterialStateChecks
         check(lightPalette.IsTranslucent && lightPalette.IsLight,
             "Light glass signature produces translucent light SecondaryGlassSurfacePalette");
         check(lightPalette.Panel.A is >= 164 and <= 228 && lightPalette.Card.A is >= 160 and <= 218 && lightPalette.SpecStrip.A is >= 158 and <= 222 && lightPalette.PanelSubtle.A <= 125,
-            $"Light glass Panel/Card/SpecStrip stay airy within floored bounds (got {lightPalette.Panel.A}/{lightPalette.Card.A}/{lightPalette.SpecStrip.A})");
+            $"Light glass Panel/Card/SpecStrip stay airy within white-frost bounds (got {lightPalette.Panel.A}/{lightPalette.Card.A}/{lightPalette.SpecStrip.A})");
 
-        // Explicit Surface=0, Frost=0 extreme floor checks (dark & light, with and without LiveGlassAttached).
+        // Explicit Surface=0, Frost=0 checks: non-live dark fallback keeps Acrylic readability, Light keeps white frost.
         var darkExtremeSig = sigGlassDark with { Surface = 0, Frost = 0, Tint = 0, LiveGlassAttached = false, BackdropLuma = null };
         var darkExtremePalette = SecondaryGlassSurfacePalette.Compute(darkSec with { Material = darkExtremeSig });
         check(darkExtremePalette.Panel.A >= 148 && darkExtremePalette.Card.A >= 150 && darkExtremePalette.SpecStrip.A >= 146,
-            $"Dark translucent Surface=0, Frost=0 enforces Panel>=148, Card>=150, SpecStrip>=146 (got {darkExtremePalette.Panel.A}/{darkExtremePalette.Card.A}/{darkExtremePalette.SpecStrip.A})");
+            $"Non-live dark translucent fallback keeps Panel>=148, Card>=150, SpecStrip>=146 (got {darkExtremePalette.Panel.A}/{darkExtremePalette.Card.A}/{darkExtremePalette.SpecStrip.A})");
 
         var lightExtremeSig = lightSig with { Surface = 0, Frost = 0, Tint = 0, LiveGlassAttached = false, BackdropLuma = null };
         var lightExtremePalette = SecondaryGlassSurfacePalette.Compute(darkSec with { Material = lightExtremeSig });
-        check(lightExtremePalette.Panel.A >= 164 && lightExtremePalette.Card.A >= 160 && lightExtremePalette.SpecStrip.A >= 158
-            && lightExtremePalette.Panel.A >= 148 && lightExtremePalette.Card.A >= 150,
-            $"Light translucent Surface=0, Frost=0 enforces Panel>=164, Card>=160, SpecStrip>=158 (got {lightExtremePalette.Panel.A}/{lightExtremePalette.Card.A}/{lightExtremePalette.SpecStrip.A})");
+        check(lightExtremePalette.Panel.A >= 164 && lightExtremePalette.Card.A >= 160 && lightExtremePalette.SpecStrip.A >= 158,
+            $"Light translucent Surface=0, Frost=0 preserves Panel>=164, Card>=160, SpecStrip>=158 (got {lightExtremePalette.Panel.A}/{lightExtremePalette.Card.A}/{lightExtremePalette.SpecStrip.A})");
 
         var solidSec = darkSec with { Material = sigGlassDark with { Finish = WindowFinish.Solid, Translucent = false } };
         var solidPalette = SecondaryGlassSurfacePalette.Compute(solidSec);
@@ -212,18 +214,18 @@ internal static class WindowMaterialStateChecks
             darkSec with { Material = sigLiveDark with { Surface = 95, Frost = 85 } });
         var lowSurfacePalette = SecondaryGlassSurfacePalette.Compute(
             darkSec with { Material = sigLiveDark with { Surface = 0, Frost = 0 } });
-        check(lowSurfacePalette.Panel.A >= 148 && lowSurfacePalette.Card.A >= 150 && lowSurfacePalette.SpecStrip.A >= 146,
-            "Low-surface live-glass dark palette enforces Panel>=148, Card>=150, SpecStrip>=146");
+        check(lowSurfacePalette.Panel.A == 0 && lowSurfacePalette.Card.A == 0 && lowSurfacePalette.SpecStrip.A == 0,
+            "Low-surface live-glass dark palette honors Surface=0 with Panel=0, Card=0, SpecStrip=0");
         check(highSurfacePalette.Panel.A > darkPalette.Panel.A && darkPalette.Panel.A > lowSurfacePalette.Panel.A
             && highSurfacePalette.Card.A > darkPalette.Card.A && darkPalette.Card.A > lowSurfacePalette.Card.A,
-            "SecondaryGlassSurfacePalette scales Panel and Card opacity monotonically with Surface/Frost");
+            "SecondaryGlassSurfacePalette scales Panel and Card opacity monotonically with Surface");
 
-        // 9. Contrast sanity: worst-case Surface=0, Tint=0 dark chrome over pure white stays comfortably readable.
+        // 9. Transparency & contrast sanity: dark live-glass Surface=0 is truly transparent (0.00), while default Surface=38 is balanced translucent.
         double zeroCardCombo = 1d - (1d - liveDarkZeroBg.A / 255d) * (1d - darkZeroPalette.Card.A / 255d);
         double zeroPanelCombo = 1d - (1d - liveDarkZeroBg.A / 255d) * (1d - darkZeroPalette.Panel.A / 255d);
         double defaultPanelCombo = 1d - (1d - liveDarkBg.A / 255d) * (1d - darkPalette.Panel.A / 255d);
-        check(zeroCardCombo >= 0.74 && zeroPanelCombo >= 0.74 && defaultPanelCombo <= 0.90,
-            $"Combined root+surface dark glaze stays readable at Surface=0 and translucent at default Surface=38 (got {zeroCardCombo:F2}/{zeroPanelCombo:F2}/{defaultPanelCombo:F2})");
+        check(zeroCardCombo == 0d && zeroPanelCombo == 0d && defaultPanelCombo is > 0.35 and <= 0.75,
+            $"Dark live-glass is truly transparent at Surface=0 and balanced translucent at Surface=38 (got {zeroCardCombo:F2}/{zeroPanelCombo:F2}/{defaultPanelCombo:F2})");
 
         // 10. SecondaryGlassLook softens extreme refraction/saturation and enforces frost/tint floors monotonically.
         var extremeLook = SecondaryGlassLook.Compute(frost: 0, tint: 0, refraction: 69, saturation: 68, isLight: false);

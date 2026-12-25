@@ -34,12 +34,11 @@ public sealed partial class BilibiliHarvestWindow
         SourceInfoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         SourceInfoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        _wsSourceCover = CreateImageSlot(cornerRadius: 8);
+        _wsSourceCover = CreateImageSlot(cornerRadius: 8, preferredStretch: Stretch.UniformToFill);
         _wsSourceCoverFrame = _wsSourceCover.Frame;
-        _wsSourceCoverFrame.Width = 200;
-        _wsSourceCoverFrame.Height = 112;
+        _wsSourceCoverFrame.Width = 224;
+        _wsSourceCoverFrame.Height = 126;
         _wsSourceCoverFrame.VerticalAlignment = VerticalAlignment.Center;
-        _wsSourceCover.Image.Stretch = Stretch.Uniform;
         _wsSourceCoverFrame.Tapped += (_, e) =>
         {
             if (IsEventFromRetryButton(e.OriginalSource))
@@ -202,11 +201,10 @@ public sealed partial class BilibiliHarvestWindow
     private void UpdateSourceHeaderMetrics(BilibiliV3WindowMetrics metrics)
     {
         if (_wsSourceCoverFrame is null) return;
-        double coverW = Math.Clamp(Math.Round(metrics.WorkspaceWidth * 0.19), 176, 232);
-        double coverH = Math.Round(coverW * 9.0 / 16.0);
-        _wsSourceCoverFrame.Width = coverW;
-        _wsSourceCoverFrame.Height = coverH;
-        SourceInfoGrid.MinHeight = Math.Max(coverH, metrics.SourceInfoHeight - 16);
+        var sz = BilibiliComparisonLayout.ResolveV3TopBiliCoverSize(metrics.AvailableWidth);
+        _wsSourceCoverFrame.Width = sz.Width;
+        _wsSourceCoverFrame.Height = sz.Height;
+        SourceInfoGrid.MinHeight = Math.Max(sz.Height, metrics.SourceInfoHeight - 16);
     }
 
     private void BindWorkspaceForItem(BilibiliHarvestItem item)

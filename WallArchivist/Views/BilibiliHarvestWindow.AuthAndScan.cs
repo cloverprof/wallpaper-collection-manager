@@ -69,16 +69,53 @@ public sealed partial class BilibiliHarvestWindow
         CaptureCurrentFilterState();
     }
 
+    private int _sourceChecklistColumns = 3;
+
     private void ToggleSourcePanelButton_Click(object sender, RoutedEventArgs e)
     {
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _sourcePanelExpanded = !_sourcePanelExpanded;
+        if (_sourcePanelExpanded)
+        {
+            CloseSpaceDrawer();
+            UpdateSourceOverlayBounds();
+        }
         UpdateSourcePanelVisibility();
+    }
+
+    private void SourceDrawerBackdrop_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        if (!_sourcePanelExpanded) return;
+        _sourcePanelExpanded = false;
+        UpdateSourcePanelVisibility();
+    }
+
+    private void UpdateSourceOverlayBounds()
+    {
+        if (_isClosed) return;
+        double availW = _currentMetrics.AvailableWidth > 0 ? _currentMetrics.AvailableWidth : 1280;
+        double availH = _currentMetrics.AvailableHeight > 0 ? _currentMetrics.AvailableHeight : 800;
+        double overlayW = Math.Clamp(availW - 32.0, 320.0, 780.0);
+        if (availW >= 672.0) overlayW = Math.Clamp(overlayW, 640.0, 780.0);
+        double maxH = Math.Min(640.0, Math.Max(320.0, (availH - 48.0) * 0.75));
+        TopPanelCard.Width = overlayW;
+        TopPanelCard.MaxHeight = maxH;
+        SourceChecklistScroll.MaxHeight = Math.Clamp(maxH - 210.0, 192.0, 360.0);
+
+        int desiredCols = overlayW >= 680.0 ? 3 : 2;
+        if (desiredCols != _sourceChecklistColumns && _watchLaterCheck is not null)
+        {
+            _sourceChecklistColumns = desiredCols;
+            ArrangeSourceChecklistGrid();
+        }
     }
 
     private void UpdateSourcePanelVisibility()
     {
-        TopPanelCard.Visibility = _sourcePanelExpanded ? Visibility.Visible : Visibility.Collapsed;
+        SourceDrawerHost.Visibility = _sourcePanelExpanded ? Visibility.Visible : Visibility.Collapsed;
+        SourceFooterBar.Visibility = _mode == HarvestMode.BuiltIn && _account is { IsLoggedIn: true }
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         ToggleSourceChevron.Glyph = _sourcePanelExpanded ? "\uE70E" : "\uE70D";
         bool hasResume = _activeRestoredCheckpoint is { IsComplete: false } cp && GetRemainingQueueCount(cp) > 0;
         bool show = !_sourcePanelExpanded && !_isScanning && !_isExecuting
@@ -89,6 +126,7 @@ public sealed partial class BilibiliHarvestWindow
             CompactRescanLabel.Text = hasResume ? UiText.Get("继续扫描") : UiText.Get("重新扫描");
             CompactRescanButton.Style = (Style)Application.Current.Resources[hasResume ? "AccentButtonStyle" : "DefaultButtonStyle"];
         }
+        UpdateOverlayBodyVisibility();
         UpdateTitleBarPassthroughRects();
     }
 
@@ -140,6 +178,7 @@ public sealed partial class BilibiliHarvestWindow
         AiBridgeModeButton.Foreground = !builtIn ? _tabAccentLineBrush : _textPrimaryBrush;
         BuiltInModePanel.Visibility = builtIn ? Visibility.Visible : Visibility.Collapsed;
         AiBridgeModePanel.Visibility = !builtIn ? Visibility.Visible : Visibility.Collapsed;
+        SourceFooterBar.Visibility = builtIn && _account is { IsLoggedIn: true } ? Visibility.Visible : Visibility.Collapsed;
         UpdateSourceSummaryHeader();
     }
 
@@ -363,22 +402,75 @@ public sealed partial class BilibiliHarvestWindow
     private void BuildSourceChecklist()
     {
         SourceChecklistHost.Children.Clear();
+        SourceChecklistHost.RowDefinitions.Clear();
+        SourceChecklistHost.ColumnDefinitions.Clear();
         _folderCheckBoxes.Clear();
         bool hasSaved = TryApplyRememberedSourcesToChecklist(out bool wl, out var fids);
-        _watchLaterCheck = new CheckBox { Content = UiText.Get("稍后再看"), IsChecked = hasSaved ? wl : true, MinWidth = 0 };
-        _watchLaterCheck.Click += (_, _) => { UpdateSourceSummaryHeader(); PersistRememberedScanOptions(); };
-        SourceChecklistHost.Children.Add(_watchLaterCheck);
 
-        StackPanel? row = null;
-        int col = 0;
+        _watchLaterCheck = CreateSourceChecklistItem(UiText.Get("稍后再看"), UiText.Get("稍后再看"), hasSaved ? wl : true, tag: null);
+        _watchLaterCheck.Click += (_, _) => { UpdateSourceSummaryHeader(); PersistRememberedScanOptions(); };
+
         foreach (var f in _folders)
         {
-            if (row is null || col >= 4) { row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 }; SourceChecklistHost.Children.Add(row); col = 0; }
-            var cb = new CheckBox { Content = $"{f.Title} ({f.MediaCount})", IsChecked = hasSaved && fids.Contains(f.MediaId), MinWidth = 0, Tag = f };
+            string label = $"{f.Title} ({f.MediaCount})";
+            var cb = CreateSourceChecklistItem(label, label, hasSaved && fids.Contains(f.MediaId), tag: f);
             cb.Click += (_, _) => { UpdateSourceSummaryHeader(); PersistRememberedScanOptions(); };
             _folderCheckBoxes.Add(cb);
-            row.Children.Add(cb);
-            col++;
+        }
+
+        ArrangeSourceChecklistGrid();
+    }
+
+    private CheckBox CreateSourceChecklistItem(string text, string tooltip, bool isChecked, object? tag)
+    {
+        var label = new TextBlock
+        {
+            Text = text,
+            FontSize = 13,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var cb = new CheckBox
+        {
+            Content = label,
+            IsChecked = isChecked,
+            MinWidth = 0,
+            Height = 36,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(8, 0, 4, 0),
+            Tag = tag
+        };
+        ToolTipService.SetToolTip(cb, tooltip);
+        return cb;
+    }
+
+    private void ArrangeSourceChecklistGrid()
+    {
+        SourceChecklistHost.Children.Clear();
+        SourceChecklistHost.RowDefinitions.Clear();
+        SourceChecklistHost.ColumnDefinitions.Clear();
+        if (_watchLaterCheck is null) return;
+
+        int cols = Math.Clamp(_sourceChecklistColumns, 2, 3);
+        for (int c = 0; c < cols; c++)
+            SourceChecklistHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var allBoxes = new List<CheckBox>(1 + _folderCheckBoxes.Count) { _watchLaterCheck };
+        allBoxes.AddRange(_folderCheckBoxes);
+
+        int rows = (int)Math.Ceiling(allBoxes.Count / (double)cols);
+        for (int r = 0; r < rows; r++)
+            SourceChecklistHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36) });
+
+        for (int i = 0; i < allBoxes.Count; i++)
+        {
+            var cb = allBoxes[i];
+            Grid.SetRow(cb, i / cols);
+            Grid.SetColumn(cb, i % cols);
+            SourceChecklistHost.Children.Add(cb);
         }
     }
 
