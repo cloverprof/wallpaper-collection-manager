@@ -150,6 +150,7 @@ public sealed partial class BilibiliHarvestWindow
                 {
                     _hasBatchLookupRetryBanner = false;
                     BatchProgressBanner.Visibility = Visibility.Collapsed;
+                    RestoreDownloadProgressBannerIfActive();
                 };
                 Grid.SetColumn(retryBtn, 1); Grid.SetColumn(dismiss, 2);
                 retryRow.Children.Add(msg); retryRow.Children.Add(retryBtn); retryRow.Children.Add(dismiss);
@@ -182,7 +183,11 @@ public sealed partial class BilibiliHarvestWindow
             _isBatchLookupRunning = false;
             _batchLookupCts?.Dispose();
             _batchLookupCts = null;
-            if (!_isClosed) UpdateBatchButtonLabels();
+            if (!_isClosed)
+            {
+                UpdateBatchButtonLabels();
+                RestoreDownloadProgressBannerIfActive();
+            }
         }
     }
 

@@ -8,6 +8,7 @@ public sealed partial class BilibiliHarvestWindow
 {
     private CancellationTokenSource? _downloadTrackCts;
     private ulong[] _remainingDownloadIds = [];
+    private BilibiliDownloadProgressSnapshot? _lastDownloadSnapshot;
     private bool _downloadBannerDismissed;
     private bool _isRetryingDownload;
     private Grid? _dlBannerRow;
@@ -24,6 +25,15 @@ public sealed partial class BilibiliHarvestWindow
             _downloadTrackCts = null;
         }
         _remainingDownloadIds = [];
+        _lastDownloadSnapshot = null;
+    }
+
+    private void RestoreDownloadProgressBannerIfActive()
+    {
+        if (_isClosed || _isBatchLookupRunning || _hasBatchLookupRetryBanner || _downloadBannerDismissed)
+            return;
+        if (_lastDownloadSnapshot is { } snap && _remainingDownloadIds.Length > 0)
+            RenderDownloadProgressBanner(snap);
     }
 
     private void StartTrackingSubscribedDownloads(IReadOnlyCollection<ulong> workshopIds)
@@ -97,6 +107,7 @@ public sealed partial class BilibiliHarvestWindow
                     lastProgressTickMs = now;
                 }
                 _remainingDownloadIds = eval.RemainingIds;
+                _lastDownloadSnapshot = eval.IsComplete ? null : eval;
 
                 bool canUpdateBanner = !_isBatchLookupRunning && !_hasBatchLookupRetryBanner && !_downloadBannerDismissed;
                 if (canUpdateBanner)
@@ -211,7 +222,8 @@ public sealed partial class BilibiliHarvestWindow
         dismissBtn.Click += (_, _) =>
         {
             _downloadBannerDismissed = true;
-            BatchProgressBanner.Visibility = Visibility.Collapsed;
+            if (!_isBatchLookupRunning && !_hasBatchLookupRetryBanner)
+                BatchProgressBanner.Visibility = Visibility.Collapsed;
         };
 
         Grid.SetColumn(msg, 0);

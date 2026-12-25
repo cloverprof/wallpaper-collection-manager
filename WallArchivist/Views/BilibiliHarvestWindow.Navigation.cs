@@ -440,6 +440,8 @@ public sealed partial class BilibiliHarvestWindow
 
         if (isTextInput || _isSpaceDrawerOpen || _sourcePanelExpanded || ctrlDown || altDown)
             return;
+        if (Root.XamlRoot is { } activeRoot && VisualTreeHelper.GetOpenPopupsForXamlRoot(activeRoot).Count > 0)
+            return;
 
         if (e.Key == VirtualKey.Space)
         {
@@ -625,7 +627,7 @@ public sealed partial class BilibiliHarvestWindow
         DependencyObject? cur = originalSource as DependencyObject;
         while (cur is not null && !ReferenceEquals(cur, stopAt))
         {
-            if (cur is TextBox or ComboBox or PasswordBox or AutoSuggestBox or NumberBox)
+            if (cur is TextBox or ComboBox or ComboBoxItem or MenuFlyoutItemBase or PasswordBox or AutoSuggestBox or NumberBox)
                 return (true, true);
             if (cur is ButtonBase or ToggleSwitch or Slider)
                 interactive = true;

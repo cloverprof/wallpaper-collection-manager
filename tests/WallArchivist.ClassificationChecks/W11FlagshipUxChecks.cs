@@ -207,6 +207,25 @@ internal static class W11FlagshipUxChecks
             && scrubber.Contains("- 0.5;", StringComparison.Ordinal),
             "W13.2 P2-8: StudioScrubberBar zero-tick refined to 1x15 DIP");
 
+        // W14.1 long-tail race, allocation & shortcut guards
+        string biliCmds = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Commands.cs"));
+        string biliDl = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.DownloadTracker.cs"));
+        check(biliCmds.Contains("RestoreDownloadProgressBannerIfActive();", StringComparison.Ordinal)
+            && biliDl.Contains("private void RestoreDownloadProgressBannerIfActive()", StringComparison.Ordinal)
+            && biliDl.Contains("if (!_isBatchLookupRunning && !_hasBatchLookupRetryBanner)", StringComparison.Ordinal),
+            "W14.1 P1: BatchProgressBanner coordinates ownership between batch lookup and download tracker");
+
+        string tagOrgVm = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "ViewModels", "MainViewModel.TagOrganizer.cs"));
+        check(tagOrgVm.Contains("var effectiveBuffer = new List<ClassificationTag>(16);", StringComparison.Ordinal)
+            && !tagOrgVm.Contains("index.GetTags(path).ToArray()", StringComparison.Ordinal)
+            && !tagOrgVm.Contains("effective.Select(t => t.Key).ToHashSet()", StringComparison.Ordinal),
+            "W14.1 P2: Bulk tag organizer reuses buffers with zero per-wallpaper ToArray/ToHashSet allocations");
+
+        string biliNav = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Navigation.cs"));
+        check(biliNav.Contains("VisualTreeHelper.GetOpenPopupsForXamlRoot(activeRoot).Count > 0", StringComparison.Ordinal)
+            && biliNav.Contains("ComboBoxItem or MenuFlyoutItemBase", StringComparison.Ordinal),
+            "W14.1 P2: Bilibili 1-9/X/Space shortcuts suppress misfires when ComboBox/MenuFlyout popups are open");
+
         string screenshotSvc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "ScreenshotOcrService.cs"));
         check(screenshotSvc.Contains("MaxBatchImageFiles = 16", StringComparison.Ordinal)
             && screenshotSvc.Contains("MaxImageFileBytes = 32L * 1024 * 1024", StringComparison.Ordinal)

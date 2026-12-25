@@ -438,30 +438,63 @@ public partial class MainViewModel
         }
 
         var changes = new Dictionary<string, WallpaperTagOverrides>(StringComparer.OrdinalIgnoreCase);
+        var effectiveBuffer = new List<ClassificationTag>(16);
+        var nextBuffer = new List<ClassificationTag>(18);
         foreach (var wp in targets)
         {
             if (ClassificationFolderCover.IdentityOf(wp) is not { } identity || wp.ProjectJsonPath is not { } path)
                 continue;
-            var effective = index.GetTags(path).ToArray();
+            effectiveBuffer.Clear();
+            foreach (var tag in index.GetTags(path))
+                effectiveBuffer.Add(tag);
             if (add)
             {
-                var existing = effective.Select(t => t.Key).ToHashSet();
-                if (tagsToAdd.All(t => existing.Contains(t.Key))) continue;
+                bool allPresent = true;
+                for (int i = 0; i < tagsToAdd.Count; i++)
+                {
+                    var key = tagsToAdd[i].Key;
+                    bool found = false;
+                    for (int j = 0; j < effectiveBuffer.Count; j++)
+                    {
+                        if (effectiveBuffer[j].Key == key)
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found)
+                    {
+                        allPresent = false;
+                        break;
+                    }
+                }
+                if (allPresent) continue;
+
+                nextBuffer.Clear();
+                nextBuffer.AddRange(effectiveBuffer);
+                nextBuffer.AddRange(tagsToAdd);
                 changes[identity] = WallpaperTagOverrides.FromSelection(
                     index.GetAutomaticTags(path),
                     _wallpaperTagOverrides.GetValueOrDefault(identity),
-                    effective.Concat(tagsToAdd));
+                    nextBuffer);
             }
             else
             {
-                var remaining = effective.Where(t =>
-                    t.Key != fk
-                    && !(t.Key.Kind == FacetKind.Character && WallpaperTagOverrides.ParentWork(t.Key) == fk)).ToArray();
-                if (remaining.Length == effective.Length) continue;
+                nextBuffer.Clear();
+                for (int j = 0; j < effectiveBuffer.Count; j++)
+                {
+                    var tag = effectiveBuffer[j];
+                    if (tag.Key != fk
+                        && !(tag.Key.Kind == FacetKind.Character && WallpaperTagOverrides.ParentWork(tag.Key) == fk))
+                    {
+                        nextBuffer.Add(tag);
+                    }
+                }
+                if (nextBuffer.Count == effectiveBuffer.Count) continue;
                 changes[identity] = WallpaperTagOverrides.FromSelection(
                     index.GetAutomaticTags(path),
                     _wallpaperTagOverrides.GetValueOrDefault(identity),
-                    remaining);
+                    nextBuffer);
             }
         }
 
