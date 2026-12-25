@@ -112,7 +112,7 @@
   - `committedTokens`：`string[]`（已提交检索 chip，如排除词 `-xxx`、维度词等）
   - `folderSearch`：`string`
   - `classificationOpen` / `showWallpapers` / `missingCharacterOnly` / `unclassifiedOnly` / `themeCachedOnly`：`bool`
-  - `ageRatings`：`WallpaperRatingFilter` **整数位掩码**（`1` = 全年龄/Safe，`2` = 轻度擦边/Mild，`4` = R-18/Adult，`8` = 未分级/Unknown，`16` = 工作场所不宜/Nsfw，`31` = All；配合 `ratingFilterVersion: 2`，旧存档 `< 2` 中含 `4` 会自动扩展为 `4 | 16 = 20` 偏严无损迁移）
+  - `ageRatings`：`WallpaperRatingFilter` **整数位掩码**（`1` = 全年龄/Safe，`2` = 轻度/Mild，`4` = R-18/Adult，`8` = 未分级/Unknown，`16` = 大尺度/Nsfw，`31` = All；配合 `ratingFilterVersion: 2`，旧存档 `< 2` 中含 `4` 会自动扩展为 `4 | 16 = 20` 偏严无损迁移）
   - `workshopFavoriteFilter`：`bool`；`workshopFavoriteIds`：`ulong[] | null`（上限 `50000`，未开启过滤写 `null`）
   - `sortRules`：`[{ "field": <GallerySortField整数>, "descending": bool }] | null`（**区分语义**：`null` 表示继承全局排序，`[]` 表示显式恢复默认顺序）
 - **常用整数枚举速查**：

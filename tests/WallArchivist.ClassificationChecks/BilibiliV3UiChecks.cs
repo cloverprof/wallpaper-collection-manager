@@ -114,6 +114,17 @@ internal static class BilibiliV3UiChecks
             && winSrc.Contains("Closed += Window_Closed;", StringComparison.Ordinal),
             "V3 window retains WindowMaterialHelper Sync/Detach/ApplyTitleBarColors lifecycle");
 
+        string mainBiliSrc = File.ReadAllText(Path.Combine(viewsDir, "MainPage.BilibiliHarvest.cs"));
+        check(!winSrc.Contains("SetWindowLongPtr", StringComparison.Ordinal)
+            && winSrc.Contains("SHGetPropertyStoreForWindow", StringComparison.Ordinal)
+            && winSrc.Contains("\"WallArchivist.BilibiliHarvest\"", StringComparison.Ordinal)
+            && winSrc.Contains("AppWindow.IsShownInSwitchers = true;", StringComparison.Ordinal)
+            && winSrc.Contains("presenter.Maximize();", StringComparison.Ordinal)
+            && mainBiliSrc.Contains("_autoMinimizedMainForBilibili", StringComparison.Ordinal)
+            && mainBiliSrc.Contains("mainPresenter.Minimize();", StringComparison.Ordinal)
+            && mainBiliSrc.Contains("mainPresenter.Restore();", StringComparison.Ordinal),
+            "V3 window runs as an independent maximized taskbar window and auto-minimizes/restores MainWindow");
+
         string cacheSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.ImageCache.cs"));
         check(cacheSrc.Contains("96L * 1024 * 1024", StringComparison.Ordinal)
             && cacheSrc.Contains("24L * 1024 * 1024", StringComparison.Ordinal)

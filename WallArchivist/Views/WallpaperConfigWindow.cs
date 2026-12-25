@@ -19,15 +19,20 @@ internal sealed class WallpaperConfigWindow : Window
 {
     private const int DwmCloak = 13;
     private const int DwmCloaked = 14;
+    private const int DwmWindowCornerPreference = 33;
+    private const int DwmwcpRound = 2;
     private nint _cloakedMain;
     private bool _peeking;
-    private const uint WmNcLButtonDown = 0x00A1;
-    private const nint HtCaption = 2;
     private const int VkLButton = 0x01;
-    private const int CollapseDelayMs = 850;
-    private const int ExpandDwellMs = 110;
-    private const int PillWidthDip = 164;
-    private const int PillHeightDip = 38;
+    private const int SwRestore = 9;
+    private const int SwpNoSize = 0x0001;
+    private const int SwpNoMove = 0x0002;
+    private const int SwpShowWindow = 0x0040;
+    private static readonly nint HwndTop = 0;
+    private static readonly nint HwndTopMost = -1;
+    private const int CollapsedBarWidthDip = 220;
+    private const int CollapsedBarHeightDip = 48;
+    private const int DragThresholdPx = 4;
 
     private readonly WallpaperConfigStore _store;
     private readonly nint _hwnd;
@@ -35,28 +40,32 @@ internal sealed class WallpaperConfigWindow : Window
     private readonly Grid _root;
     private readonly Border _expandedFrame;
     private readonly Border _panelHost;
-    private readonly Border _collapsedPill;
-    private readonly TextBlock _pillTitleText;
-    private readonly SolidColorBrush _pillForegroundBrush = new(Colors.White);
+    private readonly Border _collapsedBar;
+    private readonly TextBlock _collapsedTitleText;
+    private readonly Button _expandButton;
+    private readonly SolidColorBrush _barForegroundBrush = new(Colors.White);
     private readonly SolidColorBrush _expandedBorderBrush = new(Color.FromArgb(62, 255, 255, 255));
-    private readonly SolidColorBrush _pillBackgroundBrush = new(Color.FromArgb(148, 16, 20, 30));
-    private readonly SolidColorBrush _pillBorderBrush = new(Color.FromArgb(90, 255, 255, 255));
-    private readonly DispatcherTimer _hoverTimer;
+    private readonly SolidColorBrush _barBackgroundBrush = new(Color.FromArgb(148, 16, 20, 30));
+    private readonly SolidColorBrush _barBorderBrush = new(Color.FromArgb(90, 255, 255, 255));
     private DispatcherTimer? _opacitySaveTimer;
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
 
     private WallpaperConfigPanel? _attachedPanel;
     private double _opacity = 1.0;
-    private bool _autoCollapse = false;
     private bool _alwaysOnTop = true;
     private bool _isCollapsed;
     private bool _isClosingForShutdown;
     private bool _isCleanedUp;
     private bool _suppressBoundsSave;
+    private bool _isDragging;
+    private bool _dragMoved;
+    private bool _suppressNextDoubleTap;
+    private uint _dragPointerId;
+    private POINT _dragStartCursor;
+    private PointInt32 _dragStartWindowPos;
+    private UIElement? _dragCaptureElement;
     private RectInt32 _expandedBounds;
-    private long _outsideSince;
-    private long _insidePillSince;
 
     public event Action? HiddenByUser;
 
@@ -88,54 +97,67 @@ internal sealed class WallpaperConfigWindow : Window
             Child = _panelHost
         };
 
-        // Sleek translucent mini-pill shown when mouse leaves window
-        var pillStack = new Grid { ColumnSpacing = 7, Padding = new Thickness(10, 0, 10, 0) };
-        pillStack.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        pillStack.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        pillStack.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // Compact rounded-rectangle title bar shown when manually collapsed (not a pill).
+        var barGrid = new Grid { ColumnSpacing = 8, Padding = new Thickness(12, 8, 8, 8) };
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var pillIcon = new FontIcon
+        var barIcon = new FontIcon
         {
             Glyph = "\uE9E9",
-            FontSize = 13,
-            Foreground = _pillForegroundBrush,
+            FontSize = 14,
+            Foreground = _barForegroundBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
-        pillStack.Children.Add(pillIcon);
+        barGrid.Children.Add(barIcon);
 
-        _pillTitleText = new TextBlock
+        _collapsedTitleText = new TextBlock
         {
             Text = UiText.Get("壁纸配置"),
-            FontSize = 12,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
-            Foreground = _pillForegroundBrush,
+            Foreground = _barForegroundBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
             VerticalAlignment = VerticalAlignment.Center
         };
-        Grid.SetColumn(_pillTitleText, 1);
-        pillStack.Children.Add(_pillTitleText);
+        Grid.SetColumn(_collapsedTitleText, 1);
+        barGrid.Children.Add(_collapsedTitleText);
 
-        var expandGlyph = new FontIcon
+        _expandButton = new Button
         {
-            Glyph = "\uE740",
-            FontSize = 12,
-            Foreground = _pillForegroundBrush,
-            VerticalAlignment = VerticalAlignment.Center
+            Width = 28,
+            Height = 28,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Foreground = _barForegroundBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new FontIcon { Glyph = "\uE740", FontSize = 12 }
         };
-        Grid.SetColumn(expandGlyph, 2);
-        pillStack.Children.Add(expandGlyph);
+        ToolTipService.SetToolTip(_expandButton, UiText.Get("展开配置窗口"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_expandButton, UiText.Get("展开配置窗口"));
+        _expandButton.Click += ExpandButton_Click;
+        Grid.SetColumn(_expandButton, 2);
+        barGrid.Children.Add(_expandButton);
 
-        _collapsedPill = new Border
+        _collapsedBar = new Border
         {
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
-            BorderBrush = _pillBorderBrush,
-            Background = _pillBackgroundBrush,
+            BorderBrush = _barBorderBrush,
+            Background = _barBackgroundBrush,
             Visibility = Visibility.Collapsed,
-            Child = pillStack
+            Child = barGrid
         };
-        _collapsedPill.PointerPressed += Pill_PointerPressed;
-        _collapsedPill.Tapped += (_, _) => ExpandIfCollapsed();
+        _collapsedBar.PointerPressed += CollapsedBar_PointerPressed;
+        _collapsedBar.PointerMoved += Drag_PointerMoved;
+        _collapsedBar.PointerReleased += Drag_PointerReleased;
+        _collapsedBar.PointerCaptureLost += Drag_PointerCaptureLost;
+        _collapsedBar.PointerCanceled += Drag_PointerCanceled;
+        _collapsedBar.DoubleTapped += CollapsedBar_DoubleTapped;
 
         _root = new Grid();
         _root.KeyDown += (_, e) =>
@@ -148,11 +170,14 @@ internal sealed class WallpaperConfigWindow : Window
         };
         Activated += (_, e) =>
         {
-            if (_peeking && e.WindowActivationState == WindowActivationState.Deactivated)
-                _attachedPanel?.EndPeek();
+            if (e.WindowActivationState == WindowActivationState.Deactivated)
+            {
+                EndDrag(null);
+                if (_peeking) _attachedPanel?.EndPeek();
+            }
         };
         _root.Children.Add(_expandedFrame);
-        _root.Children.Add(_collapsedPill);
+        _root.Children.Add(_collapsedBar);
         Content = _root;
 
         var prefs = _store.GetPreferences();
@@ -162,7 +187,6 @@ internal sealed class WallpaperConfigWindow : Window
             prefs.Opacity = _opacity;
             _store.SavePreferences(prefs);
         }
-        _autoCollapse = prefs.AutoCollapse;
         _alwaysOnTop = prefs.AlwaysOnTop;
         _presenter.IsAlwaysOnTop = _alwaysOnTop;
         RestoreInitialBounds(prefs);
@@ -173,9 +197,6 @@ internal sealed class WallpaperConfigWindow : Window
         AppWindow.Changed += AppWindow_Changed;
         AppWindow.Closing += AppWindow_Closing;
         Closed += OnWindowClosed;
-
-        _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
-        _hoverTimer.Tick += HoverTimer_Tick;
     }
 
     public bool HasAttachedPanel(WallpaperConfigPanel panel) => ReferenceEquals(_attachedPanel, panel);
@@ -187,16 +208,29 @@ internal sealed class WallpaperConfigWindow : Window
 
         _attachedPanel = panel;
         _panelHost.Child = panel;
-        panel.DragRegionElement.PointerPressed += DragRegion_PointerPressed;
+        var drag = panel.DragRegionElement;
+        drag.PointerPressed += DragRegion_PointerPressed;
+        drag.PointerMoved += Drag_PointerMoved;
+        drag.PointerReleased += Drag_PointerReleased;
+        drag.PointerCaptureLost += Drag_PointerCaptureLost;
+        drag.PointerCanceled += Drag_PointerCanceled;
+        panel.CollapseRequested += CollapseToBar;
         panel.WallpaperLoaded += Panel_WallpaperLoaded;
         panel.PeekChanged += SetPeek;
-        UpdatePillTitle(panel.CurrentTitle);
+        UpdateCollapsedTitle(panel.CurrentTitle);
     }
 
     public void DetachPanel()
     {
         if (_attachedPanel is null) return;
-        _attachedPanel.DragRegionElement.PointerPressed -= DragRegion_PointerPressed;
+        EndDrag(null);
+        var drag = _attachedPanel.DragRegionElement;
+        drag.PointerPressed -= DragRegion_PointerPressed;
+        drag.PointerMoved -= Drag_PointerMoved;
+        drag.PointerReleased -= Drag_PointerReleased;
+        drag.PointerCaptureLost -= Drag_PointerCaptureLost;
+        drag.PointerCanceled -= Drag_PointerCanceled;
+        _attachedPanel.CollapseRequested -= CollapseToBar;
         _attachedPanel.EndPeek();
         _attachedPanel.PeekChanged -= SetPeek;
         _attachedPanel.WallpaperLoaded -= Panel_WallpaperLoaded;
@@ -208,17 +242,32 @@ internal sealed class WallpaperConfigWindow : Window
     {
         ApplyThemeSurface();
         _attachedPanel?.OnHostWindowShown();
-        ExpandIfCollapsed();
+        ExpandIfCollapsed(showAfter: false);
+        if (_expandedBounds.Width >= 260 && _expandedBounds.Height >= 260)
+        {
+            var clamped = ClampToWorkArea(_expandedBounds);
+            if (clamped.X != _expandedBounds.X || clamped.Y != _expandedBounds.Y
+                || clamped.Width != _expandedBounds.Width || clamped.Height != _expandedBounds.Height)
+            {
+                _expandedBounds = clamped;
+                _suppressBoundsSave = true;
+                try { AppWindow.MoveAndResize(_expandedBounds); }
+                finally { _suppressBoundsSave = false; }
+            }
+        }
+        _presenter.IsAlwaysOnTop = _alwaysOnTop;
+        if (IsIconic(_hwnd))
+            _ = ShowWindow(_hwnd, SwRestore);
         AppWindow.Show();
+        nint insertAfter = _alwaysOnTop ? HwndTopMost : HwndTop;
+        _ = SetWindowPos(_hwnd, insertAfter, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpShowWindow);
+        _ = SetForegroundWindow(_hwnd);
         Activate();
-        _outsideSince = 0;
-        _insidePillSince = 0;
-        if (!_hoverTimer.IsEnabled) _hoverTimer.Start();
     }
 
     public void HideWindow()
     {
-        _hoverTimer.Stop();
+        EndDrag(null);
         SetPeek(null);
         ExpandIfCollapsed(showAfter: false);
         SaveBoundsToStore();
@@ -255,15 +304,6 @@ internal sealed class WallpaperConfigWindow : Window
         _store.SavePreferences(prefs);
     }
 
-    public void SetAutoCollapse(bool enabled)
-    {
-        _autoCollapse = enabled;
-        if (!enabled) ExpandIfCollapsed();
-        var prefs = _store.GetPreferences();
-        prefs.AutoCollapse = enabled;
-        _store.SavePreferences(prefs);
-    }
-
     public void SetAlwaysOnTop(bool enabled)
     {
         _alwaysOnTop = enabled;
@@ -287,14 +327,20 @@ internal sealed class WallpaperConfigWindow : Window
     {
         if (_isCleanedUp) return;
         _isCleanedUp = true;
-        _hoverTimer.Stop();
-        _hoverTimer.Tick -= HoverTimer_Tick;
+        EndDrag(null);
         if (_opacitySaveTimer is not null)
         {
             FlushOpacitySave();
             _opacitySaveTimer.Tick -= OpacitySaveTimer_Tick;
             _opacitySaveTimer = null;
         }
+        _expandButton.Click -= ExpandButton_Click;
+        _collapsedBar.PointerPressed -= CollapsedBar_PointerPressed;
+        _collapsedBar.PointerMoved -= Drag_PointerMoved;
+        _collapsedBar.PointerReleased -= Drag_PointerReleased;
+        _collapsedBar.PointerCaptureLost -= Drag_PointerCaptureLost;
+        _collapsedBar.PointerCanceled -= Drag_PointerCanceled;
+        _collapsedBar.DoubleTapped -= CollapsedBar_DoubleTapped;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         AppWindow.Changed -= AppWindow_Changed;
         AppWindow.Closing -= AppWindow_Closing;
@@ -305,11 +351,11 @@ internal sealed class WallpaperConfigWindow : Window
         _lastThemeSignature = null;
     }
 
-    private void Panel_WallpaperLoaded(string title, string _) => UpdatePillTitle(title);
+    private void Panel_WallpaperLoaded(string title, string _) => UpdateCollapsedTitle(title);
 
-    private void UpdatePillTitle(string title)
+    private void UpdateCollapsedTitle(string title)
     {
-        _pillTitleText.Text = string.IsNullOrWhiteSpace(title) ? UiText.Get("壁纸配置") : title;
+        _collapsedTitleText.Text = string.IsNullOrWhiteSpace(title) ? UiText.Get("壁纸配置") : title;
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -340,9 +386,9 @@ internal sealed class WallpaperConfigWindow : Window
         _lastThemeSignature = signature;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
         WindowMaterialHelper.SetBrushColor(_expandedBorderBrush, palette.BorderHairline);
-        WindowMaterialHelper.SetBrushColor(_pillBackgroundBrush, palette.PillBackground);
-        WindowMaterialHelper.SetBrushColor(_pillBorderBrush, palette.PillBorder);
-        WindowMaterialHelper.SetBrushColor(_pillForegroundBrush, palette.TextPrimary);
+        WindowMaterialHelper.SetBrushColor(_barBackgroundBrush, palette.PillBackground);
+        WindowMaterialHelper.SetBrushColor(_barBorderBrush, palette.PillBorder);
+        WindowMaterialHelper.SetBrushColor(_barForegroundBrush, palette.TextPrimary);
         WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
     }
 
@@ -373,21 +419,101 @@ internal sealed class WallpaperConfigWindow : Window
 
     private void DragRegion_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
+        if (sender is not UIElement source) return;
         if (!e.GetCurrentPoint(_root).Properties.IsLeftButtonPressed) return;
         if (IsInteractiveControl(e.OriginalSource as DependencyObject)) return;
-        BeginNativeDrag();
+        StartDrag(source, e);
     }
 
-    private void Pill_PointerPressed(object sender, PointerRoutedEventArgs e)
+    private void CollapsedBar_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (!e.GetCurrentPoint(_root).Properties.IsLeftButtonPressed) return;
-        BeginNativeDrag();
+        if (IsInteractiveControl(e.OriginalSource as DependencyObject)) return;
+        StartDrag(_collapsedBar, e);
     }
 
-    private void BeginNativeDrag()
+    private void CollapsedBar_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        ReleaseCapture();
-        _ = SendMessage(_hwnd, WmNcLButtonDown, HtCaption, 0);
+        if (IsInteractiveControl(e.OriginalSource as DependencyObject)) return;
+        if (_suppressNextDoubleTap)
+        {
+            _suppressNextDoubleTap = false;
+            return;
+        }
+        ExpandIfCollapsed();
+        e.Handled = true;
+    }
+
+    private void ExpandButton_Click(object sender, RoutedEventArgs e) => ExpandIfCollapsed();
+
+    private void StartDrag(UIElement source, PointerRoutedEventArgs e)
+    {
+        EndDrag(null);
+        if (!GetCursorPos(out var cursor)) return;
+        _isDragging = true;
+        _dragMoved = false;
+        _suppressNextDoubleTap = false;
+        _dragPointerId = e.Pointer.PointerId;
+        _dragStartCursor = cursor;
+        _dragStartWindowPos = AppWindow.Position;
+        _dragCaptureElement = source;
+        source.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void Drag_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isDragging || e.Pointer.PointerId != _dragPointerId) return;
+        if ((GetAsyncKeyState(VkLButton) & 0x8000) == 0)
+        {
+            EndDrag(e.Pointer);
+            return;
+        }
+        if (!GetCursorPos(out var cursor)) return;
+        int dx = cursor.X - _dragStartCursor.X;
+        int dy = cursor.Y - _dragStartCursor.Y;
+        if (!_dragMoved && Math.Abs(dx) + Math.Abs(dy) < DragThresholdPx) return;
+        _dragMoved = true;
+        _suppressNextDoubleTap = true;
+        AppWindow.Move(new PointInt32(_dragStartWindowPos.X + dx, _dragStartWindowPos.Y + dy));
+        e.Handled = true;
+    }
+
+    private void Drag_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isDragging || e.Pointer.PointerId != _dragPointerId) return;
+        EndDrag(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void Drag_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        if (_isDragging && e.Pointer.PointerId == _dragPointerId)
+            EndDrag(null);
+    }
+
+    private void Drag_PointerCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        if (_isDragging && e.Pointer.PointerId == _dragPointerId)
+            EndDrag(e.Pointer);
+    }
+
+    private void EndDrag(Pointer? pointer)
+    {
+        var captured = _dragCaptureElement;
+        _isDragging = false;
+        _dragMoved = false;
+        _dragCaptureElement = null;
+        if (captured is not null && pointer is not null)
+        {
+            try { captured.ReleasePointerCapture(pointer); }
+            catch (Exception ex) when (ex is InvalidOperationException or COMException) { }
+        }
+        else if (captured is not null)
+        {
+            try { captured.ReleasePointerCaptures(); }
+            catch (Exception ex) when (ex is InvalidOperationException or COMException) { }
+        }
     }
 
     private static bool IsInteractiveControl(DependencyObject? source)
@@ -395,88 +521,20 @@ internal sealed class WallpaperConfigWindow : Window
         var current = source;
         while (current is not null)
         {
-            if (current is ButtonBase or TextBox or StudioScrubberBar or ComboBox or ToggleSwitch)
+            if (current is ButtonBase or TextBox or StudioScrubberBar or ComboBox or ToggleSwitch or RangeBase or Thumb)
                 return true;
             current = VisualTreeHelper.GetParent(current);
         }
         return false;
     }
 
-    private void HoverTimer_Tick(object? sender, object e)
-    {
-        if (!IsWindowVisible(_hwnd) || IsIconic(_hwnd)) return;
-        if (_peeking) return;
-        if (!_autoCollapse)
-        {
-            if (_isCollapsed) ExpandIfCollapsed();
-            return;
-        }
-        if (!GetCursorPos(out var cursor) || !GetWindowRect(_hwnd, out var rect)) return;
-
-        bool leftMouseDown = (GetAsyncKeyState(VkLButton) & 0x8000) != 0;
-        if (leftMouseDown)
-        {
-            _outsideSince = 0;
-            return;
-        }
-
-        // Keep expanded while any flyout / color picker / combo / dialog popup or interactive tour is open
-        if (_attachedPanel?.IsTourActive == true
-            || (_root.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0))
-        {
-            _outsideSince = 0;
-            return;
-        }
-
-        const int margin = 12;
-        bool cursorInside = cursor.X >= rect.Left - margin && cursor.X <= rect.Right + margin
-            && cursor.Y >= rect.Top - margin && cursor.Y <= rect.Bottom + margin;
-        long now = Environment.TickCount64;
-
-        if (!_isCollapsed)
-        {
-            if (cursorInside)
-            {
-                _outsideSince = 0;
-                return;
-            }
-            if (_outsideSince == 0)
-            {
-                _outsideSince = now;
-                return;
-            }
-            if (now - _outsideSince >= CollapseDelayMs)
-            {
-                CollapseToPill();
-            }
-        }
-        else
-        {
-            bool strictlyInsidePill = cursor.X >= rect.Left && cursor.X <= rect.Right
-                && cursor.Y >= rect.Top && cursor.Y <= rect.Bottom;
-            if (!strictlyInsidePill)
-            {
-                _insidePillSince = 0;
-                return;
-            }
-            if (_insidePillSince == 0)
-            {
-                _insidePillSince = now;
-                return;
-            }
-            if (now - _insidePillSince >= ExpandDwellMs)
-            {
-                ExpandIfCollapsed();
-            }
-        }
-    }
-
-    private void CollapseToPill()
+    private void CollapseToBar()
     {
         if (_isCollapsed) return;
+        EndDrag(null);
+        SetPeek(null);
         _isCollapsed = true;
-        _insidePillSince = 0;
-        _outsideSince = 0;
+        _suppressNextDoubleTap = false;
 
         var pos = AppWindow.Position;
         var size = AppWindow.Size;
@@ -484,56 +542,67 @@ internal sealed class WallpaperConfigWindow : Window
             _expandedBounds = new RectInt32(pos.X, pos.Y, size.Width, size.Height);
 
         double scale = WindowScale();
-        int pillW = (int)Math.Round(PillWidthDip * scale);
-        int pillH = (int)Math.Round(PillHeightDip * scale);
+        int barW = (int)Math.Round(CollapsedBarWidthDip * scale);
+        int barH = (int)Math.Round(CollapsedBarHeightDip * scale);
 
         var area = DisplayArea.GetFromRect(_expandedBounds, DisplayAreaFallback.Nearest);
         var work = area.WorkArea;
         bool anchorRight = (_expandedBounds.X + _expandedBounds.Width / 2) >= (work.X + work.Width / 2);
 
-        int pillX = anchorRight ? _expandedBounds.X + _expandedBounds.Width - pillW : _expandedBounds.X;
-        int pillY = _expandedBounds.Y;
-        var pillBounds = ClampToWorkArea(new RectInt32(pillX, pillY, pillW, pillH));
+        int barX = anchorRight ? _expandedBounds.X + _expandedBounds.Width - barW : _expandedBounds.X;
+        int barY = _expandedBounds.Y;
+        var barBounds = ClampToWorkArea(new RectInt32(barX, barY, barW, barH));
 
         _attachedPanel?.SetFloatingCollapsed(true);
         _expandedFrame.Visibility = Visibility.Collapsed;
-        _collapsedPill.Visibility = Visibility.Visible;
+        _collapsedBar.Visibility = Visibility.Visible;
 
         _suppressBoundsSave = true;
         try
         {
             _presenter.IsResizable = false;
-            AppWindow.MoveAndResize(pillBounds);
+            _presenter.SetBorderAndTitleBar(false, false);
+            int roundPref = DwmwcpRound;
+            _ = DwmSetWindowAttribute(_hwnd, DwmWindowCornerPreference, ref roundPref, sizeof(int));
+            AppWindow.MoveAndResize(barBounds);
+            // Compensate any residual non-client frame height/width so the full 220x48 DIP bar never clips text.
+            if (GetWindowRect(_hwnd, out var wr) && GetClientRect(_hwnd, out var cr))
+            {
+                int extraW = Math.Max(0, (wr.Right - wr.Left) - cr.Right);
+                int extraH = Math.Max(0, (wr.Bottom - wr.Top) - cr.Bottom);
+                if (extraW > 0 || extraH > 0)
+                    AppWindow.MoveAndResize(ClampToWorkArea(new RectInt32(barBounds.X, barBounds.Y, barW + extraW, barH + extraH)));
+            }
         }
         finally { _suppressBoundsSave = false; }
-
     }
 
     private void ExpandIfCollapsed(bool showAfter = true)
     {
         if (!_isCollapsed) return;
+        EndDrag(null);
         _isCollapsed = false;
-        _outsideSince = 0;
-        _insidePillSince = 0;
+        _suppressNextDoubleTap = false;
 
-        // If user dragged the pill while collapsed, anchor expanded window to the pill's new position
-        var pillPos = AppWindow.Position;
-        var pillSize = AppWindow.Size;
-        var area = DisplayArea.GetFromRect(new RectInt32(pillPos.X, pillPos.Y, pillSize.Width, pillSize.Height), DisplayAreaFallback.Nearest);
+        // If user dragged the collapsed bar, anchor the expanded window to the bar's new corner.
+        var barPos = AppWindow.Position;
+        var barSize = AppWindow.Size;
+        var area = DisplayArea.GetFromRect(new RectInt32(barPos.X, barPos.Y, barSize.Width, barSize.Height), DisplayAreaFallback.Nearest);
         var work = area.WorkArea;
-        bool anchorRight = (pillPos.X + pillSize.Width / 2) >= (work.X + work.Width / 2);
+        bool anchorRight = (barPos.X + barSize.Width / 2) >= (work.X + work.Width / 2);
 
-        int newX = anchorRight ? pillPos.X + pillSize.Width - _expandedBounds.Width : pillPos.X;
-        int newY = pillPos.Y;
+        int newX = anchorRight ? barPos.X + barSize.Width - _expandedBounds.Width : barPos.X;
+        int newY = barPos.Y;
         _expandedBounds = ClampToWorkArea(new RectInt32(newX, newY, _expandedBounds.Width, _expandedBounds.Height));
 
-        _collapsedPill.Visibility = Visibility.Collapsed;
+        _collapsedBar.Visibility = Visibility.Collapsed;
         _expandedFrame.Visibility = Visibility.Visible;
         _attachedPanel?.SetFloatingCollapsed(false);
 
         _suppressBoundsSave = true;
         try
         {
+            _presenter.SetBorderAndTitleBar(true, false);
             _presenter.IsResizable = true;
             AppWindow.MoveAndResize(_expandedBounds);
         }
@@ -657,19 +726,25 @@ internal sealed class WallpaperConfigWindow : Window
     private static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
 
     [DllImport("user32.dll")]
-    private static extern bool ReleaseCapture();
-
-    [DllImport("user32.dll")]
-    private static extern nint SendMessage(nint hWnd, uint msg, nint wParam, nint lParam);
-
-    [DllImport("user32.dll")]
     private static extern bool GetCursorPos(out POINT lpPoint);
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint hWnd, out RECT lpRect);
 
     [DllImport("user32.dll")]
+    private static extern bool GetClientRect(nint hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(nint hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(nint hWnd);

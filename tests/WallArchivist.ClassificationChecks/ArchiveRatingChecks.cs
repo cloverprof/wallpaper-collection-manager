@@ -395,10 +395,10 @@ internal static class ArchiveRatingChecks
             "Structured search distinguishes rating:nsfw from rating:r18 and supports is:rating-edited");
 
         check(CardLayoutSpec.FormatRatingText(ArchiveRating.Safe) == ""
-            && CardLayoutSpec.FormatRatingText(ArchiveRating.Mild).Length > 0
-            && CardLayoutSpec.FormatRatingText(ArchiveRating.Nsfw) == "NSFW"
+            && CardLayoutSpec.FormatRatingText(ArchiveRating.Mild) == "轻度"
+            && CardLayoutSpec.FormatRatingText(ArchiveRating.Nsfw) == "大尺度"
             && CardLayoutSpec.FormatRatingText(ArchiveRating.Adult) == "R-18",
-            "CardLayoutSpec formats short metadata badges for Mild/NSFW/R-18 and hides Safe");
+            "CardLayoutSpec formats short metadata badges for Mild/Nsfw/R-18 and hides Safe");
 
         var wpMild = new WallpaperInfo { PreviewPath = "a.jpg", ProjectRating = WallpaperContentRating.Questionable };
         var wpNsfw = new WallpaperInfo { PreviewPath = "b.jpg", ProjectRating = WallpaperContentRating.Everyone, RefinedRating = ArchiveRating.Nsfw, RatingSource = RatingSource.Manual };

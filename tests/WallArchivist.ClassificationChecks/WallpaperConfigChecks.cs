@@ -470,8 +470,12 @@ internal static class WallpaperConfigChecks
         check(panelSrc.Contains("compact: true", StringComparison.Ordinal)
             && !panelSrc.Contains("ActualWidth < 340", StringComparison.Ordinal)
             && panelSrc.Contains("MinWidth = 120", StringComparison.Ordinal)
-            && panelSrc.Contains("草稿模式 · 未切换桌面", StringComparison.Ordinal),
-            "Astra P0-1/P0-3: Studio V2 keeps compact tour dot, >=120 DIP title width, and non-active draft safety");
+            && panelSrc.Contains(" · 当前桌面", StringComparison.Ordinal)
+            && panelSrc.Contains(" · 草稿", StringComparison.Ordinal)
+            && !panelSrc.Contains("_liveBadge", StringComparison.Ordinal)
+            && !panelSrc.Contains("实时生效", StringComparison.Ordinal)
+            && !panelSrc.Contains("实时应用", StringComparison.Ordinal),
+            "Astra P0-1/P0-3: Studio V2 keeps compact tour dot, >=120 DIP title width, plain inline status, and non-active draft safety");
 
         // 6. Astra P0-4/P1: Studio V2 removes directional copy bug, double-alpha helper text, and labels preview dimensions
         string window = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigWindow.cs"));
@@ -492,6 +496,7 @@ internal static class WallpaperConfigChecks
             && panelSrc.Contains("OnBeforeEnter: () => SelectWorkspace(Workspace.Fx)"),
             "Studio previews active wallpaper edits without queuing CLI calls and reveals tour targets");
         check(!studioV2Src.Contains("可与上方 WE", StringComparison.Ordinal)
+            && !studioV2Src.Contains("动态实时生效", StringComparison.Ordinal)
             && !studioV2Src.Contains("Opacity = 0.74", StringComparison.Ordinal)
             && !studioV2Src.Contains("Opacity = 0.78", StringComparison.Ordinal)
             && studioV2Src.Contains("AspectProbeSource.PreviewImageHeader", StringComparison.Ordinal),

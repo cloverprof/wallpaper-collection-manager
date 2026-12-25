@@ -335,13 +335,13 @@ public sealed partial class WorkshopBrowserWindow : Window
         SearchInput.PlaceholderText = UiText.Get("搜索关键词、-排除词，或粘贴工坊链接 / 合集 / ID");
         SearchSubmitLabel.Text = UiText.Get("搜索");
 
-        RatingFlyoutHeading.Text = UiText.Get("年龄分级过滤");
+        RatingFlyoutHeading.Text = UiText.Get("工坊分级（官方 3 档）");
         FlyoutRatingEveryone.Content = UiText.Get("全年龄");
-        FlyoutRatingQuestionable.Content = UiText.Get("轻度擦边");
+        FlyoutRatingQuestionable.Content = UiText.Get("轻度");
         FlyoutRatingMature.Content = "R-18";
         FlyoutRatingUnknown.Content = UiText.Get("未分级");
         ResetSafeGLabel.Text = UiText.Get("仅看全年龄（Ctrl+Shift+G）");
-        RatingFlyoutSafetyNote.Text = UiText.Get("默认继承主库分级（工作场所不宜按 R-18 映射）；R-18 不会写入预设。");
+        RatingFlyoutSafetyNote.Text = UiText.Get("Steam 创意工坊官方仅提供 3 档分级（全年龄 / 轻度 / R-18）。默认继承主库分级，本地「大尺度」按 R-18 映射；R-18 不会写入预设。");
 
         ShortcutsHeading.Text = UiText.Get("快捷键");
         ShortcutsBody.Text = UiText.Get("/  聚焦搜索框\nEsc  关闭详情或筛选抽屉\nCtrl+Shift+G  仅看全年龄\n[ / ]  上一页 / 下一页\nAlt+← / →  后退 / 前进");

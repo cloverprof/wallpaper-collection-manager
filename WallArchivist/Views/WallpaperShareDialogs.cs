@@ -219,7 +219,7 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         int unkCount = workshopItems.Count(w => w.EffectiveArchiveRating == ArchiveRating.Unknown);
 
         _rateG.Content = UiText.Format($"全年龄（{gCount:N0}）");
-        _ratePg13.Content = UiText.Format($"轻度擦边（{pgCount:N0}）");
+        _ratePg13.Content = UiText.Format($"轻度（{pgCount:N0}）");
         _rateNsfw.Content = UiText.IsEnglish
             ? $"{WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw)} ({nsfwCount:N0})"
             : $"{WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw)}（{nsfwCount:N0}）";
@@ -483,7 +483,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         int unkCount = _pack.Items.Count(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Unknown);
 
         SetupRatingCheck(_rateG, UiText.Format($"全年龄（{gCount:N0}）"), gCount, defaultChecked: gCount > 0, UiText.Get("包含分享包中的全年龄壁纸。"));
-        SetupRatingCheck(_ratePg13, UiText.Format($"轻度擦边（{pgCount:N0}）"), pgCount, defaultChecked: pgCount > 0, UiText.Get("包含分享包中的轻度擦边壁纸。"));
+        SetupRatingCheck(_ratePg13, UiText.Format($"轻度（{pgCount:N0}）"), pgCount, defaultChecked: pgCount > 0, UiText.Get("包含分享包中的轻度壁纸。"));
         SetupRatingCheck(_rateNsfw,
             UiText.IsEnglish
                 ? $"{WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw)} ({nsfwCount:N0})"

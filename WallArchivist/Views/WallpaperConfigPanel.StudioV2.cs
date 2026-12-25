@@ -160,10 +160,6 @@ internal sealed partial class WallpaperConfigPanel
         FooterBorderBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(40, 255, 255, 255);
         DividerBrush.Color = light ? Color.FromArgb(40, 15, 23, 42) : Color.FromArgb(45, 255, 255, 255);
         SwatchBorderBrush.Color = light ? Color.FromArgb(90, 15, 23, 42) : Color.FromArgb(120, 255, 255, 255);
-        LiveBgBrush.Color = light ? Color.FromArgb(42, 22, 163, 74) : Color.FromArgb(64, 46, 204, 113);
-        LiveFgBrush.Color = light ? Color.FromArgb(255, 21, 128, 61) : Color.FromArgb(255, 134, 239, 172);
-        PendingBgBrush.Color = light ? Color.FromArgb(42, 202, 138, 4) : Color.FromArgb(55, 250, 204, 21);
-        PendingFgBrush.Color = light ? Color.FromArgb(255, 161, 98, 7) : Color.FromArgb(255, 253, 224, 71);
 
         _studioCardBgBrush.Color = light ? Color.FromArgb(115, 241, 245, 249) : Color.FromArgb(15, 255, 255, 255);
         _studioCardBorderBrush.Color = light ? Color.FromArgb(42, 15, 23, 42) : Color.FromArgb(21, 255, 255, 255);
@@ -1648,11 +1644,11 @@ internal sealed partial class WallpaperConfigPanel
             VerticalAlignment = VerticalAlignment.Center
         });
 
-        _fxStatusBadgeText = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold };
+        _fxStatusBadgeText = new TextBlock { FontSize = 12, Foreground = _studioMutedFgBrush };
         _fxStatusBadge = new Border
         {
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(6, 1, 6, 1),
+            Padding = new Thickness(0),
+            Background = TransparentBrush,
             VerticalAlignment = VerticalAlignment.Center,
             Child = _fxStatusBadgeText
         };
@@ -1660,7 +1656,7 @@ internal sealed partial class WallpaperConfigPanel
         titleRow.Children.Add(_fxStatusBadge);
         titleCol.Children.Add(titleRow);
 
-        ToolTipService.SetToolTip(titleCol, UiText.Get("实时叠在桌面画面之上，可与壁纸调色和 LUT 同时使用。"));
+        ToolTipService.SetToolTip(titleCol, UiText.Get("叠在桌面画面之上，可与壁纸调色和 LUT 同时使用。"));
         _fxTourTarget = header;
         header.Children.Add(titleCol);
 
@@ -1932,7 +1928,7 @@ internal sealed partial class WallpaperConfigPanel
 
         atmosPanel.Children.Add(CreateFxSliderControl(
             UiText.Get("动态流动雾"),
-            UiText.Get("实时 GPU 体积流动雾气，给静态或动态壁纸增添呼吸感。"),
+            UiText.Get("GPU 体积流动雾气，给静态或动态壁纸增添呼吸感。"),
             0, 100, 1, 0,
             p => p.DynamicFogDensity, (p, v) => p.DynamicFogDensity = v,
             v => $"{v:0}%"));
@@ -2568,24 +2564,20 @@ internal sealed partial class WallpaperConfigPanel
 
         if (_fxStatusBadge is not null && _fxStatusBadgeText is not null)
         {
+            _fxStatusBadge.Background = TransparentBrush;
+            _fxStatusBadgeText.Foreground = _studioMutedFgBrush;
             if (_fxProfile.IsActive)
             {
-                _fxStatusBadge.Background = LiveBgBrush;
-                _fxStatusBadgeText.Foreground = LiveFgBrush;
                 _fxStatusBadgeText.Text = _fxProfile.HasAnimation
-                    ? UiText.Get("动态实时生效")
+                    ? UiText.Get("已开启")
                     : UiText.Get("静止零耗电");
             }
             else if (_fxProfile.HasAnyEffect)
             {
-                _fxStatusBadge.Background = PendingBgBrush;
-                _fxStatusBadgeText.Foreground = PendingFgBrush;
                 _fxStatusBadgeText.Text = UiText.Get("已暂停");
             }
             else
             {
-                _fxStatusBadge.Background = _studioTagBgBrush;
-                _fxStatusBadgeText.Foreground = _studioMutedFgBrush;
                 _fxStatusBadgeText.Text = UiText.Get("未启用");
             }
         }

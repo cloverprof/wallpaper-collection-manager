@@ -549,8 +549,8 @@ internal static class AppearanceChecks
 
         // Three-toggle metadata composition matrix (Type / Size / Rating) + no duplicate DiskSize sort badge.
         check(CardLayoutSpec.FormatSingleMetaLeft(true, "视频", true, "1.2G", true, WallpaperContentRating.Mature) == "视频 · 1.2G · R-18"
-              && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, WallpaperContentRating.Questionable) == "场景 · 836M · 擦边"
-              && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, ArchiveRating.Nsfw) == "场景 · 836M · NSFW"
+              && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, WallpaperContentRating.Questionable) == "场景 · 836M · 轻度"
+              && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, ArchiveRating.Nsfw) == "场景 · 836M · 大尺度"
               && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, WallpaperContentRating.Everyone) == "场景 · 836M"
               && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", true, "1.2G", false, WallpaperContentRating.Mature) == "1.2G"
               && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", false, "1.2G", true, WallpaperContentRating.Mature) == "R-18"

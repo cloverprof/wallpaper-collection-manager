@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Windowing;
 using WallArchivist.Services;
 using WallArchivist.ViewModels;
 
@@ -9,14 +10,38 @@ namespace WallArchivist.Views;
 public sealed partial class MainPage
 {
     private BilibiliHarvestWindow? _bilibiliHarvestWindow;
+    private bool _autoMinimizedMainForBilibili;
 
     internal void ShutdownBilibiliHarvestWindow()
     {
+        _autoMinimizedMainForBilibili = false;
         if (_bilibiliHarvestWindow is { } win)
         {
             _bilibiliHarvestWindow = null;
             try { win.Close(); }
             catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        }
+    }
+
+    private void MinimizeMainWindowForBilibili()
+    {
+        if (App.Current.MainWindow.AppWindow.Presenter is OverlappedPresenter mainPresenter
+            && mainPresenter.State != OverlappedPresenterState.Minimized)
+        {
+            mainPresenter.Minimize();
+            _autoMinimizedMainForBilibili = true;
+        }
+    }
+
+    private void RestoreMainWindowAfterBilibili()
+    {
+        if (!_autoMinimizedMainForBilibili) return;
+        _autoMinimizedMainForBilibili = false;
+        if (App.Current.MainWindow.AppWindow.Presenter is OverlappedPresenter mainPresenter
+            && mainPresenter.State == OverlappedPresenterState.Minimized)
+        {
+            mainPresenter.Restore();
+            App.Current.MainWindow.Activate();
         }
     }
 
@@ -26,7 +51,13 @@ public sealed partial class MainPage
 
         if (_bilibiliHarvestWindow is { } existing)
         {
+            if (existing.AppWindow.Presenter is OverlappedPresenter ep
+                && ep.State == OverlappedPresenterState.Minimized)
+            {
+                ep.Restore();
+            }
             existing.Activate();
+            MinimizeMainWindowForBilibili();
             return;
         }
 
@@ -74,9 +105,11 @@ public sealed partial class MainPage
         {
             if (ReferenceEquals(_bilibiliHarvestWindow, win))
                 _bilibiliHarvestWindow = null;
+            RestoreMainWindowAfterBilibili();
         };
         _bilibiliHarvestWindow = win;
         win.Activate();
+        MinimizeMainWindowForBilibili();
     }
 
     private sealed class BilibiliWorkshopGateway(

@@ -190,8 +190,8 @@ internal static class SimilarWallpaperChecks
             && SimilarWallpaperCompareModel.FormatResolutionAndAspect(0, 1080) == ""
             && SimilarWallpaperCompareModel.FormatRatingShort(WallpaperContentRating.Everyone) == "G"
             && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Safe) == "全年龄"
-            && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Mild) == "轻度擦边"
-            && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Nsfw) == "工作场所不宜"
+            && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Mild) == "轻度"
+            && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Nsfw) == "大尺度"
             && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Adult) == "R-18"
             && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Unknown) == ""
             && SimilarWallpaperCompareModel.BuildCategorySummary(["鸣潮", "All", "守岸人"], ["夜景", "鸣潮"], "Favorites") == "鸣潮 / 守岸人 / 夜景"
@@ -201,7 +201,7 @@ internal static class SimilarWallpaperChecks
             && SimilarWallpaperCompareModel.ComputeColumnCount(3, 600) == 1,
             "Formatters, category summary, and adaptive column counts behave accurately");
 
-        // 16. 4-tier ArchiveRating distinguishes Nsfw (工作场所不宜) vs Adult (R-18)
+        // 16. 4-tier ArchiveRating distinguishes Nsfw (大尺度) vs Adult (R-18)
         var nsfwVsAdult = new[]
         {
             tiedMembers[0] with { Rating = ArchiveRating.Nsfw },
@@ -218,8 +218,12 @@ internal static class SimilarWallpaperChecks
             && cfgWin.Contains("private void CleanupOnClose()", StringComparison.Ordinal)
             && cfgWin.Contains("AppWindow.Changed -= AppWindow_Changed;", StringComparison.Ordinal)
             && cfgWin.Contains("AppWindow.Closing -= AppWindow_Closing;", StringComparison.Ordinal)
-            && cfgWin.Contains("_hoverTimer.Tick -= HoverTimer_Tick;", StringComparison.Ordinal),
-            "WallpaperConfigWindow unsubscribes timers, ThemeChanged, and AppWindow events on both direct close and Shutdown");
+            && cfgWin.Contains("drag.PointerCaptureLost -= Drag_PointerCaptureLost;", StringComparison.Ordinal)
+            && !cfgWin.Contains("WmNcLButtonDown", StringComparison.Ordinal)
+            && !cfgWin.Contains("_hoverTimer", StringComparison.Ordinal)
+            && cfgWin.Contains("SetForegroundWindow", StringComparison.Ordinal)
+            && cfgWin.Contains("SetBorderAndTitleBar(false, false)", StringComparison.Ordinal),
+            "WallpaperConfigWindow uses manual drag, explicit collapse bar, safe foreground raise, and full event cleanup");
 
         string biliTheme = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Theme.cs"));
         string biliNav = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Navigation.cs"));
@@ -257,8 +261,8 @@ internal static class SimilarWallpaperChecks
             && !wsSub.Contains("ColorHelper.FromArgb(0xB8,", StringComparison.Ordinal)
             && !settingsCs.Contains("Color.FromArgb(184,", StringComparison.Ordinal)
             && facetCat.Contains("\"全年龄 (G)\"", StringComparison.Ordinal)
-            && facetCat.Contains("\"轻度擦边 (PG-13)\"", StringComparison.Ordinal)
-            && appearanceCs.Contains("轮播允许敏感分级（工作场所不宜 / R-18）", StringComparison.Ordinal),
+            && facetCat.Contains("\"轻度 (PG-13)\"", StringComparison.Ordinal)
+            && appearanceCs.Contains("轮播允许敏感分级（大尺度 / R-18）", StringComparison.Ordinal),
             "Secondary windows align with 4-tier ArchiveRating, contrast tokens, and current wording");
 
         check(cfgWin.Contains("FlushOpacitySave();", StringComparison.Ordinal)

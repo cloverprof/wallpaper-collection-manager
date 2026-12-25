@@ -265,9 +265,9 @@ internal sealed class WallpaperSearchQuery
                 ctx.IsApproved,
             "r18" or "r-18" or "mature" or "adult" or "成人" or "限制级" =>
                 ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Adult,
-            "nsfw" or "工作场所不宜" =>
+            "nsfw" or "大尺度" =>
                 ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Nsfw,
-            "mild" or "pg13" or "pg-13" or "r15" or "r-15" or "questionable" or "擦边" or "轻度擦边" =>
+            "mild" or "pg13" or "pg-13" or "r15" or "r-15" or "questionable" or "轻度" =>
                 ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Mild,
             "rating-edited" or "rating-refined" or "已修正分级" or "分级已修正" =>
                 ctx.Wallpaper.IsRatingRefined,

@@ -461,7 +461,7 @@ internal static class AiVisualPatchChecks
               "customTags": ["左侧留白", "全年龄", "雨天", "校服", "水面反射"]
             },
             "8002": {
-              "customTags": ["居中满屏", "工作场所不宜", "R-18", "泳装", "夜景霓虹"]
+              "customTags": ["居中满屏", "大尺度", "R-18", "泳装", "夜景霓虹"]
             }
           }
         }
@@ -483,14 +483,14 @@ internal static class AiVisualPatchChecks
 
         check(WallpaperSearchQuery.Parse("tag:左侧留白 tag:全年龄 tag:雨天 tag:校服 tag:水面反射").Matches(c1)
             && !WallpaperSearchQuery.Parse("tag:左侧留白").Matches(c2)
-            && WallpaperSearchQuery.Parse("tag:工作场所不宜 -tag:全年龄").Matches(c2)
-            && !WallpaperSearchQuery.Parse("tag:工作场所不宜").Matches(c1),
+            && WallpaperSearchQuery.Parse("tag:大尺度 -tag:全年龄").Matches(c2)
+            && !WallpaperSearchQuery.Parse("tag:大尺度").Matches(c1),
             "Standard 4-group objective customTags match accurately via tag: queries and negation");
 
         var smartQuery = SmartSetQuery.Normalize(new SmartSetQuery(
             Folders: [],
             Groupings: [],
-            CommittedTokens: ["tag:左侧留白", "tag:全年龄", "-tag:工作场所不宜", "-tag:R-18"],
+            CommittedTokens: ["tag:左侧留白", "tag:全年龄", "-tag:大尺度", "-tag:R-18"],
             FolderSearch: "",
             ClassificationOpen: false,
             ShowWallpapers: true,

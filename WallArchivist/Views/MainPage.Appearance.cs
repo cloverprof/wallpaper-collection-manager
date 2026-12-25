@@ -498,7 +498,7 @@ public sealed partial class MainPage
             _syncing = false;
             _rotationSubControls.Children.Add(Row(new TextBlock { Text = UiText.Get("过渡时长"), TextWrapping = TextWrapping.Wrap }, _transitionMs));
 
-            _rotationSubControls.Children.Add(SwitchRow(_mature, UiText.Get("轮播允许敏感分级（工作场所不宜 / R-18）"), value => Current with { RotateMature = value }));
+            _rotationSubControls.Children.Add(SwitchRow(_mature, UiText.Get("轮播允许敏感分级（大尺度 / R-18）"), value => Current with { RotateMature = value }));
             _rotationSubControls.Children.Add(SwitchRow(_unknown, UiText.Get("轮播允许分级未知"), value => Current with { RotateUnknown = value }));
             _rotationSubControls.Children.Add(new TextBlock
             {

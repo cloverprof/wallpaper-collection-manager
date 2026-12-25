@@ -66,8 +66,88 @@ public sealed partial class BilibiliHarvestWindow : Window
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
+    private const string TaskbarAppUserModelId = "WallArchivist.BilibiliHarvest";
+    private const ushort VtEmpty = 0;
+    private const ushort VtLpWStr = 31;
+    private static readonly Guid IidPropertyStore = new("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+    private static readonly PropertyKey AppUserModelIdKey = new()
+    {
+        FormatId = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),
+        PropertyId = 5
+    };
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PropertyKey
+    {
+        public Guid FormatId;
+        public uint PropertyId;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct PropVariant
+    {
+        [FieldOffset(0)] public ushort Vt;
+        [FieldOffset(8)] public nint Ptr;
+    }
+
+    [ComImport]
+    [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore
+    {
+        [PreserveSig] int GetCount(out uint cProps);
+        [PreserveSig] int GetAt(uint iProp, out PropertyKey pkey);
+        [PreserveSig] int GetValue(ref PropertyKey key, out PropVariant pv);
+        [PreserveSig] int SetValue(ref PropertyKey key, ref PropVariant pv);
+        [PreserveSig] int Commit();
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetPropertyStoreForWindow(
+        nint hwnd,
+        ref Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out IPropertyStore propertyStore);
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PropVariant pvar);
+
+    private static void ApplyWindowAppUserModelId(nint hwnd, string? appUserModelId)
+    {
+        if (hwnd == 0) return;
+        IPropertyStore? store = null;
+        PropVariant pv = default;
+        try
+        {
+            var iid = IidPropertyStore;
+            if (SHGetPropertyStoreForWindow(hwnd, ref iid, out store) < 0 || store is null)
+                return;
+
+            if (string.IsNullOrEmpty(appUserModelId))
+            {
+                pv.Vt = VtEmpty;
+            }
+            else
+            {
+                pv.Vt = VtLpWStr;
+                pv.Ptr = Marshal.StringToCoTaskMemUni(appUserModelId);
+            }
+
+            var key = AppUserModelIdKey;
+            if (store.SetValue(ref key, ref pv) >= 0)
+                _ = store.Commit();
+        }
+        catch (Exception ex) when (ex is COMException or DllNotFoundException or EntryPointNotFoundException)
+        {
+            // Non-fatal fallback: window remains usable under the default process taskbar group.
+        }
+        finally
+        {
+            try { _ = PropVariantClear(ref pv); }
+            catch (Exception ex) when (ex is COMException or DllNotFoundException) { }
+            if (store is not null)
+                _ = Marshal.ReleaseComObject(store);
+        }
+    }
 
     internal BilibiliHarvestWindow(BilibiliHarvestWindowOptions options)
     {
@@ -120,7 +200,6 @@ public sealed partial class BilibiliHarvestWindow : Window
     {
         Title = UiText.Get("B 站收藏导入");
         var owner = App.Current.MainWindow;
-        var ownerHwnd = WindowNative.GetWindowHandle(owner);
         var hwnd = WindowNative.GetWindowHandle(this);
 
         var presenter = OverlappedPresenter.Create();
@@ -134,12 +213,14 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarArea);
-        _ = SetWindowLongPtr(hwnd, -8, ownerHwnd);
+        // Separate taskbar identity without Win32 owner binding so both windows minimize/restore independently.
+        ApplyWindowAppUserModelId(hwnd, TaskbarAppUserModelId);
 
         WindowMaterialHelper.PositionSecondaryWindow(
             this, owner,
             preferredWidthDip: 1600, preferredHeightDip: 900,
             minWidthDip: 960, minHeightDip: 640);
+        presenter.Maximize();
     }
 
     private void InitializeInteractiveTour()
@@ -371,6 +452,7 @@ public sealed partial class BilibiliHarvestWindow : Window
     {
         if (args.Cancel) return;
         _isClosed = true;
+        ApplyWindowAppUserModelId(WindowNative.GetWindowHandle(this), null);
         WindowMaterialHelper.ClearTitleBarSafely(this);
     }
 

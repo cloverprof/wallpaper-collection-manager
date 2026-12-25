@@ -88,7 +88,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private readonly ComboBox _sortBox = new() { MinWidth = 128 };
     private readonly ComboBox _typeBox = new() { MinWidth = 108 };
     private readonly CheckBox _ratingEveryone = new() { Content = UiText.Get("全年龄"), MinWidth = 0, IsChecked = true };
-    private readonly CheckBox _ratingQuestionable = new() { Content = UiText.Get("轻度擦边"), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _ratingQuestionable = new() { Content = UiText.Get("轻度"), MinWidth = 0, IsChecked = true };
     private readonly CheckBox _ratingMature = new() { Content = UiText.Get("R-18"), MinWidth = 0, IsChecked = false };
     private readonly CheckBox _ratingUnknown = new() { Content = UiText.Get("未分级"), MinWidth = 0, IsChecked = true };
     private readonly CheckBox _hideInstalledCheck = new() { Content = UiText.Get("隐藏已入库") };
@@ -289,7 +289,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         ToolTipService.SetToolTip(_autoPlayGifCheck, UiText.Get("提前播放工坊 GIF 动态预览封面，方便下单前确认动态效果。"));
 
         ToolTipService.SetToolTip(_ratingEveryone, UiText.Get("允许在搜索结果中显示全年龄壁纸。"));
-        ToolTipService.SetToolTip(_ratingQuestionable, UiText.Get("允许在搜索结果中显示轻度擦边壁纸。"));
+        ToolTipService.SetToolTip(_ratingQuestionable, UiText.Get("允许在搜索结果中显示轻度壁纸（Steam 创意工坊官方 3 档分级之一）。"));
         ToolTipService.SetToolTip(_ratingMature, UiText.Get("允许在搜索结果中显示 R-18 壁纸；默认不勾选，按需当场勾选。"));
         ToolTipService.SetToolTip(_ratingUnknown, UiText.Get("允许在搜索结果中显示未分级壁纸。"));
 
@@ -427,7 +427,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         filterWrap.Children.Add(filterGroup2);
         _searchPanel.Children.Add(filterWrap);
 
-        var ratingLabel = new TextBlock { Text = UiText.Get("分级现选："), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var ratingLabel = new TextBlock { Text = UiText.Get("工坊分级："), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        ToolTipService.SetToolTip(ratingLabel, UiText.Get("Steam 创意工坊官方仅提供 3 档分级（全年龄 / 轻度 / R-18），本地「大尺度」在远程搜索中按 R-18 映射。"));
         if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var rSec) && rSec is Brush rSecBrush)
             ratingLabel.Foreground = rSecBrush;
         _sharedRatingRow.Children.Add(ratingLabel);
@@ -2118,7 +2119,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private static string RatingShortLabel(WallpaperContentRating rating) => rating switch
     {
         WallpaperContentRating.Everyone => UiText.Get("全年龄"),
-        WallpaperContentRating.Questionable => UiText.Get("轻度擦边"),
+        WallpaperContentRating.Questionable => UiText.Get("轻度"),
         WallpaperContentRating.Mature => UiText.Get("R-18"),
         _ => ""
     };
@@ -2126,7 +2127,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private static string LocalizedRatingName(WallpaperContentRating rating) => rating switch
     {
         WallpaperContentRating.Everyone => UiText.Get("全年龄"),
-        WallpaperContentRating.Questionable => UiText.Get("轻度擦边"),
+        WallpaperContentRating.Questionable => UiText.Get("轻度"),
         WallpaperContentRating.Mature => UiText.Get("R-18"),
         _ => UiText.Get("未分级")
     };

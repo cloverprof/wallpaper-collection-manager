@@ -98,7 +98,6 @@ public sealed partial class MainPage
         panel.DockModeToggleRequested += ToggleWallpaperConfigDockMode;
         panel.CloseRequested += CloseWallpaperConfig;
         panel.OpacityChanged += opacity => _wallpaperConfigWindow?.SetOpacity(opacity);
-        panel.AutoCollapseChanged += enabled => _wallpaperConfigWindow?.SetAutoCollapse(enabled);
         panel.AlwaysOnTopChanged += enabled => _wallpaperConfigWindow?.SetAlwaysOnTop(enabled);
         panel.FollowSelectionChanged += enabled =>
         {

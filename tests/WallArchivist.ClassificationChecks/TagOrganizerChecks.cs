@@ -95,9 +95,9 @@ internal static class TagOrganizerChecks
 
         // Undo round-trip: downgrade R-18 -> Mild marks pending removal, undo back to R-18 clears it cleanly.
         state.Enter(TagOrganizerDimension.Rating, TagOrganizerMode.MultiSelect);
-        state.RecordModified("workshop:r18", stillMatchesFilter: false, newValueLabel: "轻度擦边", wasRemoved: false, dimension: TagOrganizerDimension.Rating);
+        state.RecordModified("workshop:r18", stillMatchesFilter: false, newValueLabel: "轻度", wasRemoved: false, dimension: TagOrganizerDimension.Rating);
         check(state.IsPendingRemoval("workshop:r18", out var downgradedLabel, out bool downgradedRemoved)
-            && downgradedLabel == "轻度擦边" && !downgradedRemoved,
+            && downgradedLabel == "轻度" && !downgradedRemoved,
             "Downgrading out of R-18 filter records pending-removal state");
         state.SyncPendingRemoval("workshop:r18", stillMatchesFilter: true, newValueLabel: "R-18", dimension: TagOrganizerDimension.Rating);
         check(state.PendingRemovalCount == 0 && !state.IsPendingRemoval("workshop:r18", out _),
@@ -206,7 +206,7 @@ internal static class TagOrganizerChecks
             "Empty dimension metadata displays em dash");
         check(TagOrganizerState.FormatDimensionMeta(TagOrganizerDimension.CustomTag, ["雨天", "校服", "樱花春", "双人"]) == "雨天 · 校服 +2",
             "Multi-value metadata displays first 2 values plus +N");
-        check(TagOrganizerState.FormatBrushHoverMeta("轻度擦边") == "→ 轻度擦边",
+        check(TagOrganizerState.FormatBrushHoverMeta("轻度") == "→ 轻度",
             "Brush hover preview formats with leading arrow");
         check(TagOrganizerState.FormatPendingRemovalMeta("全年龄").Contains("全年龄")
             && TagOrganizerState.FormatPendingRemovalMeta("全年龄").Contains("已改为")

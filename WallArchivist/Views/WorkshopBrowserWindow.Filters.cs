@@ -149,15 +149,15 @@ public sealed partial class WorkshopBrowserWindow
     {
         var stack = new StackPanel { Spacing = 4 };
         _railRatingEveryone = MakeRatingCheck(UiText.Get("全年龄"), WallpaperRatingFilter.Everyone, true);
-        _railRatingQuestionable = MakeRatingCheck(UiText.Get("轻度擦边"), WallpaperRatingFilter.Questionable, false);
+        _railRatingQuestionable = MakeRatingCheck(UiText.Get("轻度"), WallpaperRatingFilter.Questionable, false);
         _railRatingMature = MakeRatingCheck("R-18", WallpaperRatingFilter.Mature, false);
         _railRatingUnknown = MakeRatingCheck(UiText.Get("未分级"), WallpaperRatingFilter.Unknown, false);
         stack.Children.Add(_railRatingEveryone);
         stack.Children.Add(_railRatingQuestionable);
         stack.Children.Add(_railRatingMature);
         stack.Children.Add(_railRatingUnknown);
-        stack.Children.Add(new TextBlock { Text = UiText.Get("默认继承主库年龄分级，取消勾选立刻移出视图。"), FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Foreground = _textSecondaryBrush });
-        return BuildFilterSection(UiText.Get("年龄分级"), stack);
+        stack.Children.Add(new TextBlock { Text = UiText.Get("Steam 创意工坊官方仅提供 3 档分级（全年龄 / 轻度 / R-18），本地「大尺度」按 R-18 映射；取消勾选立刻移出视图。"), FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Foreground = _textSecondaryBrush });
+        return BuildFilterSection(UiText.Get("工坊分级（官方 3 档）"), stack);
     }
 
     private CheckBox MakeRatingCheck(string label, WallpaperRatingFilter flag, bool initial)
@@ -694,7 +694,7 @@ public sealed partial class WorkshopBrowserWindow
 
         RatingSafetyLabel.Text = (hasG && hasPg && hasR18 && hasUnk) ? UiText.Get("全分级")
             : hasR18 ? UiText.Get("含 R-18")
-            : hasPg ? UiText.Get("含轻度擦边")
+            : hasPg ? UiText.Get("含轻度")
             : hasUnk ? UiText.Get("含未分级")
             : UiText.Get("仅全年龄");
         RatingSafetyPillButton.Background = _pillBgBrush;

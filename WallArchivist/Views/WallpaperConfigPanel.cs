@@ -32,10 +32,6 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     private readonly SolidColorBrush FooterBorderBrush = new(Color.FromArgb(40, 255, 255, 255));
     private readonly SolidColorBrush DividerBrush = new(Color.FromArgb(45, 255, 255, 255));
     private readonly SolidColorBrush SwatchBorderBrush = new(Color.FromArgb(120, 255, 255, 255));
-    private readonly SolidColorBrush LiveBgBrush = new(Color.FromArgb(64, 46, 204, 113));
-    private readonly SolidColorBrush LiveFgBrush = new(Color.FromArgb(255, 134, 239, 172));
-    private readonly SolidColorBrush PendingBgBrush = new(Color.FromArgb(55, 250, 204, 21));
-    private readonly SolidColorBrush PendingFgBrush = new(Color.FromArgb(255, 253, 224, 71));
     private readonly SolidColorBrush AlertInfoBrush = new(Color.FromArgb(42, 148, 163, 184));
     private readonly SolidColorBrush AlertWarnBrush = new(Color.FromArgb(42, 234, 179, 8));
     private readonly SolidColorBrush AlertDangerBrush = new(Color.FromArgb(42, 239, 68, 68));
@@ -76,13 +72,11 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     private readonly Image _thumbImage;
     private readonly TextBlock _titleText;
     private readonly TextBlock _subtitleText;
-    private readonly Border _liveBadge;
-    private readonly TextBlock _liveBadgeText;
     private readonly Button _applyDraftButton;
+    private readonly Button _collapseButton;
     private readonly Button _dockToggleButton;
     private readonly FontIcon _dockToggleIcon;
     private readonly Button _windowOptionsButton;
-    private readonly ToggleSwitch _overflowAutoCollapseToggle;
     private readonly ToggleSwitch _overflowAlwaysOnTopToggle;
     private readonly ComboBox _monitorCombo;
     private readonly Button _applyNowButton;
@@ -109,9 +103,9 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     private readonly Dictionary<string, PropertyBinding> _bindingByKey = new(StringComparer.OrdinalIgnoreCase);
 
     public event Action? DockModeToggleRequested;
+    public event Action? CollapseRequested;
     public event Action? CloseRequested;
     public event Action<double>? OpacityChanged;
-    public event Action<bool>? AutoCollapseChanged;
     public event Action<bool>? AlwaysOnTopChanged;
     public event Action<bool>? FollowSelectionChanged;
     public event Action<string, string>? WallpaperLoaded;
@@ -216,23 +210,25 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             OpacityChanged?.Invoke(value / 100);
         };
 
-        _overflowAutoCollapseToggle = new ToggleSwitch { OnContent = "", OffContent = "", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
         _overflowAlwaysOnTopToggle = new ToggleSwitch { OnContent = "", OffContent = "", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
 
-        _windowOptionsButton = MakeHeaderIconButton("\uE713", UiText.Get("浮窗选项（透明度 / 置顶 / 自动收起）"));
+        _windowOptionsButton = MakeHeaderIconButton("\uE713", UiText.Get("浮窗选项（透明度 / 置顶）"));
         _windowOptionsButton.Visibility = Visibility.Collapsed;
         _windowOptionsButton.IsEnabled = false;
         _windowOptionsButton.Flyout = BuildWindowOptionsOverflowFlyout();
         headerActions.Children.Add(_windowOptionsButton);
 
-        _overflowAutoCollapseToggle.Toggled += (_, _) =>
-        {
-            if (!_suppressEvents) AutoCollapseChanged?.Invoke(_overflowAutoCollapseToggle.IsOn);
-        };
         _overflowAlwaysOnTopToggle.Toggled += (_, _) =>
         {
             if (!_suppressEvents) AlwaysOnTopChanged?.Invoke(_overflowAlwaysOnTopToggle.IsOn);
         };
+
+        _collapseButton = MakeHeaderIconButton("\uE921", UiText.Get("收起为标题条"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_collapseButton, UiText.Get("收起为标题条"));
+        _collapseButton.Visibility = Visibility.Collapsed;
+        _collapseButton.IsEnabled = false;
+        _collapseButton.Click += (_, _) => CollapseRequested?.Invoke();
+        headerActions.Children.Add(_collapseButton);
 
         _dockToggleIcon = new FontIcon { Glyph = "\uE90C", FontSize = 13 };
         _dockToggleButton = new Button
@@ -253,9 +249,8 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         SetColumn(headerActions, 2);
         _headerBar.Children.Add(headerActions);
 
-        // Row 1: Dedicated full-width status sub-row so type + live/draft state never clip
-        var statusSubRow = new Grid { ColumnSpacing = 6 };
-        statusSubRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // Row 1: Dedicated full-width inline subtitle row (plain muted text, no colored badge/pill)
+        var statusSubRow = new Grid { ColumnSpacing = 8 };
         statusSubRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         statusSubRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -267,24 +262,6 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             VerticalAlignment = VerticalAlignment.Center
         };
         statusSubRow.Children.Add(_subtitleText);
-
-        _liveBadgeText = new TextBlock
-        {
-            FontSize = 11.5,
-            FontWeight = FontWeights.SemiBold,
-            TextWrapping = TextWrapping.Wrap
-        };
-        _liveBadge = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(9, 2, 9, 2),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed,
-            Child = _liveBadgeText
-        };
-        SetColumn(_liveBadge, 1);
-        statusSubRow.Children.Add(_liveBadge);
 
         _applyDraftButton = new Button
         {
@@ -298,7 +275,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         };
         ToolTipService.SetToolTip(_applyDraftButton, UiText.Get("将当前壁纸与已保存参数应用到所选屏幕"));
         _applyDraftButton.Click += async (_, _) => await SafeRunAsync(() => ApplyWallpaperToTargetMonitorAsync(forceSwitch: true));
-        SetColumn(_applyDraftButton, 2);
+        SetColumn(_applyDraftButton, 1);
         statusSubRow.Children.Add(_applyDraftButton);
 
         SetRow(statusSubRow, 1);
@@ -691,11 +668,13 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         var floatingChrome = _isFloatingMode ? Visibility.Visible : Visibility.Collapsed;
         _windowOptionsButton.Visibility = _peekButton.Visibility = floatingChrome;
         _windowOptionsButton.IsEnabled = _peekButton.IsEnabled = _isFloatingMode;
+        _collapseButton.Visibility = floatingChrome;
+        _collapseButton.IsEnabled = _isFloatingMode;
         bool showDockToggle = !_isFloatingMode || _sidebarDockAvailable;
         _dockToggleButton.Visibility = showDockToggle ? Visibility.Visible : Visibility.Collapsed;
         _dockToggleButton.IsEnabled = showDockToggle;
         if (_thumbImage.Parent is Border thumbnail)
-            thumbnail.Visibility = ActualWidth is > 0 and < 360 ? Visibility.Collapsed : Visibility.Visible;
+            thumbnail.Visibility = ActualWidth is > 0 and < 390 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private Flyout BuildWindowOptionsOverflowFlyout()
@@ -703,19 +682,6 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         var stack = new StackPanel { Spacing = 10, Width = 224 };
 
         stack.Children.Add(_surfaceBar);
-
-        var collapseRow = new Grid { ColumnSpacing = 8 };
-        collapseRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        collapseRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        collapseRow.Children.Add(new TextBlock
-        {
-            Text = UiText.Get("移出自动收起"),
-            FontSize = 12.5,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        SetColumn(_overflowAutoCollapseToggle, 1);
-        collapseRow.Children.Add(_overflowAutoCollapseToggle);
-        stack.Children.Add(collapseRow);
 
         var pinRow = new Grid { ColumnSpacing = 8 };
         pinRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -740,7 +706,6 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         {
             _surfaceBar.Value = prefs.SurfaceOpacity * 100;
             SyncHostSurfaceBackground();
-            _overflowAutoCollapseToggle.IsOn = prefs.AutoCollapse;
             _overflowAlwaysOnTopToggle.IsOn = prefs.AlwaysOnTop;
             _followButton.IsChecked = prefs.FollowSelection;
         }
@@ -889,7 +854,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             ? wallpaper.DisplayName
             : $"{wallpaper.DisplayName} (ID: {doc.WorkshopId})");
         _subtitleText.Text = FormatTypeBadge(doc.WallpaperType);
-        UpdateLiveBadge();
+        UpdateSubtitleStatus();
         if (!_hidden) LoadThumbnail(wallpaper.PreviewPath ?? doc.PreviewPath);
         PrepareStudioV2StateForLoadedWallpaper(wallpaper, doc, effectiveMon);
 
@@ -921,29 +886,28 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         }
     }
 
-    private void UpdateLiveBadge()
+    private void UpdateSubtitleStatus()
     {
         if (_document is null)
         {
-            _liveBadge.Visibility = Visibility.Collapsed;
+            _subtitleText.Text = "";
+            ToolTipService.SetToolTip(_subtitleText, null);
             _applyDraftButton.Visibility = Visibility.Collapsed;
             return;
         }
-        _liveBadge.Visibility = Visibility.Visible;
+        string typeName = FormatTypeBadge(_document.WallpaperType);
         ToolTipService.SetToolTip(_applyNowButton, _isLoadedWallpaperActiveOnTarget
             ? UiText.Get("重新载入当前壁纸及设置") : UiText.Get("将此壁纸应用到所选屏幕"));
         if (_isLoadedWallpaperActiveOnTarget)
         {
-            _liveBadge.Background = LiveBgBrush;
-            _liveBadgeText.Foreground = LiveFgBrush;
-            _liveBadgeText.Text = UiText.Get("当前运行中 · 实时生效");
+            _subtitleText.Text = UiText.Format($"{typeName} · 当前桌面");
+            ToolTipService.SetToolTip(_subtitleText, null);
             _applyDraftButton.Visibility = Visibility.Collapsed;
         }
         else
         {
-            _liveBadge.Background = PendingBgBrush;
-            _liveBadgeText.Foreground = PendingFgBrush;
-            _liveBadgeText.Text = UiText.Get("草稿模式 · 未切换桌面");
+            _subtitleText.Text = UiText.Format($"{typeName} · 草稿");
+            ToolTipService.SetToolTip(_subtitleText, UiText.Get("当前正在编辑草稿，不会切换桌面壁纸"));
             _applyDraftButton.Visibility = Visibility.Visible;
         }
     }
@@ -1129,7 +1093,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             {
                 return;
             }
-            SetStatus(ok ? UiText.Get("已实时应用到桌面") : UiText.Get("实时应用失败，请确认 Wallpaper Engine 正在运行"));
+            SetStatus(ok ? UiText.Get("已应用到桌面") : UiText.Get("应用失败，请确认 Wallpaper Engine 正在运行"));
         }
         catch (OperationCanceledException) { }
         catch (ObjectDisposedException) { }
@@ -1173,7 +1137,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             if (ok)
             {
                 _isLoadedWallpaperActiveOnTarget = true;
-                UpdateLiveBadge();
+                UpdateSubtitleStatus();
                 SetStatus(UiText.Get("已应用壁纸与全部设置"));
             }
             else
