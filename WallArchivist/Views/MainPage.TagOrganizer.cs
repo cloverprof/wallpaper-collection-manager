@@ -370,8 +370,8 @@ public sealed partial class MainPage
             Padding = new Thickness(10, 0, 8, 0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
-            BorderBrush = ThemeService.Brush("BorderBrush"),
-            Background = ThemeService.Brush("SurfaceBrush"),
+            BorderBrush = LookupGlassBrush("GlassInputBorderBrush") ?? ThemeService.Brush("BorderBrush"),
+            Background = LookupGlassBrush("GlassInputBgBrush") ?? ThemeService.Brush("SurfaceBrush"),
             Visibility = Visibility.Collapsed
         };
         _organizerDimensionDropdown.Click += OrganizerDimensionDropdown_Click;
@@ -383,11 +383,12 @@ public sealed partial class MainPage
         var rightHost = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         var segmentHost = new Border
         {
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
-            BorderBrush = ThemeService.Brush("BorderBrush"),
-            Padding = new Thickness(1),
-            Height = 28,
+            BorderBrush = LookupGlassBrush("GlassInputBorderBrush") ?? ThemeService.Brush("BorderBrush"),
+            Background = LookupGlassBrush("GlassSegmentTrackBgBrush") ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Padding = new Thickness(2),
+            Height = 30,
             VerticalAlignment = VerticalAlignment.Center
         };
         var segmentStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 1 };
@@ -445,11 +446,10 @@ public sealed partial class MainPage
             Height = 28,
             Padding = new Thickness(10, 0, 10, 0),
             CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(1),
-            BorderBrush = ThemeService.Brush("BorderBrush"),
-            Background = ThemeService.Brush("SurfaceBrush"),
             VerticalAlignment = VerticalAlignment.Center
         };
+        if (Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out object? doneGhost) && doneGhost is Style doneStyle)
+            _organizerDoneButton.Style = doneStyle;
         ToolTipService.SetToolTip(_organizerDoneButton, UiText.Get("完成并退出标签整理（Esc）"));
         _organizerDoneButton.Click += (_, _) => ExitTagOrganizer(refreshIfPending: true);
 
@@ -474,9 +474,6 @@ public sealed partial class MainPage
             Height = 28,
             Padding = new Thickness(8, 0, 6, 0),
             CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(1),
-            BorderBrush = ThemeService.Brush("BorderBrush"),
-            Background = ThemeService.Brush("SurfaceBrush"),
             VerticalAlignment = VerticalAlignment.Center,
             Content = new StackPanel
             {
@@ -489,6 +486,8 @@ public sealed partial class MainPage
                 }
             }
         };
+        if (Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out object? moreGhost) && moreGhost is Style moreStyle)
+            _organizerMoreButton.Style = moreStyle;
         _organizerMoreButton.Click += OrganizerMoreButton_Click;
 
         Grid.SetColumn(_organizerChipsHost, 1);
@@ -507,8 +506,8 @@ public sealed partial class MainPage
             Padding = new Thickness(12, 8, 12, 8),
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
-            Background = ThemeService.Brush("SurfaceBrush"),
-            BorderBrush = ThemeService.Brush("BorderBrush"),
+            Background = LookupGlassBrush("GlassInputBgBrush") ?? ThemeService.Brush("SurfaceBrush"),
+            BorderBrush = LookupGlassBrush("GlassInputBorderBrush") ?? ThemeService.Brush("BorderBrush"),
             Child = content
         };
 
@@ -525,10 +524,11 @@ public sealed partial class MainPage
             Height = 24,
             MinWidth = 0,
             Padding = new Thickness(8, 0, 8, 0),
-            CornerRadius = new CornerRadius(5),
-            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
             VerticalAlignment = VerticalAlignment.Center
         };
+        if (Application.Current.Resources.TryGetValue("GlassSegmentItemStyle", out object? segObj) && segObj is Style segStyle)
+            btn.Style = segStyle;
         btn.Click += (_, _) => onClick();
         return btn;
     }

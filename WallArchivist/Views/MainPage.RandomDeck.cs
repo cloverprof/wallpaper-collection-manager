@@ -58,8 +58,6 @@ public sealed partial class MainPage
         }
     }
 
-    private void RandomDeckButton_Click(object sender, RoutedEventArgs e) => OpenRandomPickDeck(startInPkMode: false);
-
     private void OpenRandomPickDeck(bool startInPkMode = false)
     {
         if (ViewModel.IsLoading) return;

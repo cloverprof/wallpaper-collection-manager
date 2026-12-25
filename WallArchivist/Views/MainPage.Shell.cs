@@ -465,13 +465,53 @@ public sealed partial class MainPage
         ToolTipService.SetToolTip(ClassificationUp, UiText.Get("返回上一级") + (_upShortcut.IsEnabled ? "  Alt+↑" : ""));
     }
 
-    private void QuickRandomButton_Click(object sender, RoutedEventArgs e) => PickRandomFromCurrentScope();
-
-    private void QuickRandomButton_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
+    private void SearchBox_GotFocus(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.IsLoading || sender is not FrameworkElement anchor) return;
+        _searchBoxFocused = true;
+        SearchBar.BorderBrush = ThemeService.Brush("PrimaryBrush");
+    }
+
+    private void SearchBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        _searchBoxFocused = false;
+        var theme = ThemeService.Active;
+        SearchBar.BorderBrush = theme.Finish == WindowFinish.Glass && _searchGlassBorderBrush is not null
+            ? _searchGlassBorderBrush
+            : LookupGlassBrush("GlassInputBorderBrush") ?? ThemeService.Brush("BorderBrush");
+    }
+
+    private void ClassificationFolderSearch_GotFocus(object sender, RoutedEventArgs e)
+    {
+        ClassificationAttachedFrame.BorderBrush = ThemeService.Brush("PrimaryBrush");
+    }
+
+    private void ClassificationFolderSearch_LostFocus(object sender, RoutedEventArgs e)
+    {
+        ClassificationAttachedFrame.BorderBrush = LookupGlassBrush("GlassInputBorderBrush") ?? ThemeService.Brush("BorderBrush");
+    }
+
+    private void PublicModeIndicatorButton_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        TogglePublicMode(showToast: true);
+    }
+
+    private void RandomSplitButton_Click(SplitButton sender, SplitButtonClickEventArgs args)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        PickRandomFromCurrentScope();
+    }
+
+    private void RandomSplitFlyout_Opening(object sender, object e)
+    {
+        if (ViewModel.IsLoading) return;
+        PopulateRandomMenu(RandomSplitFlyout);
+    }
+
+    private void PopulateRandomMenu(MenuFlyout menu)
+    {
+        menu.Items.Clear();
         var scope = CurrentFilteredPlaybackScope();
-        var menu = UiFlyouts.CreateMenu();
 
         var randomOne = new MenuFlyoutItem
         {
@@ -558,10 +598,6 @@ public sealed partial class MainPage
             };
             menu.Items.Add(stop);
         }
-
-        menu.Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight;
-        menu.ShowAt(anchor);
-        e.Handled = true;
     }
 
     private void PlaybackStatusText_Tapped(object sender, TappedRoutedEventArgs e)
@@ -713,9 +749,9 @@ public sealed partial class MainPage
         if (ThemeCachedOnlyToggle is not null)
             ThemeCachedOnlyToggle.IsChecked = ViewModel.ThemeCachedOnly;
         string filter = scenery ? UiText.Get("风景") : UiText.Get("筛选");
+        AgeRatingIcon.Visibility = Visibility.Visible;
         if (_compactFilterButton)
         {
-            AgeRatingIcon.Visibility = Visibility.Visible;
             AgeRatingLabel.Visibility = Visibility.Collapsed;
             AgeRatingCount.Text = scenery ? UiText.Get("风景")
                 : activeFilterCount > 0 ? activeFilterCount.ToString(CultureInfo.CurrentCulture) : "";
@@ -723,12 +759,21 @@ public sealed partial class MainPage
         }
         else
         {
-            AgeRatingIcon.Visibility = Visibility.Collapsed;
             AgeRatingLabel.Visibility = Visibility.Visible;
             AgeRatingLabel.Text = !scenery && filtered ? filter + " •" : filter;
             AgeRatingCount.Visibility = Visibility.Collapsed;
         }
+        bool isPublicMode = !scenery && ViewModel.AgeRatings == WallpaperRatingFilter.Everyone;
+        PublicModeIndicatorButton.Visibility = isPublicMode && !_compactFilterButton ? Visibility.Visible : Visibility.Collapsed;
+        if (isPublicMode)
+            ToolTipService.SetToolTip(PublicModeIndicatorButton, UiText.Get("已开启公共场合模式（仅全年龄），点击退出（Ctrl+Shift+G）"));
         AgeRatingButton.Foreground = ThemeService.Brush(scenery || filtered ? "PrimaryBrush" : "TextPrimaryBrush");
+        AgeRatingButton.Background = scenery || filtered
+            ? (LookupGlassBrush("GlassToolbarActiveBgBrush") ?? ThemeService.Brush("SelectionBrush"))
+            : (LookupGlassBrush("GlassToolbarBgBrush") ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent));
+        AgeRatingButton.BorderBrush = scenery || filtered
+            ? (LookupGlassBrush("GlassToolbarActiveBorderBrush") ?? ThemeService.Brush("PrimaryBrush"))
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         bool browsing = !sets && !_showingPendingReviews && !scenery;
         ClassificationToggle.IsChecked = browsing && folders;
         AllWallpapersTab.IsChecked = browsing && !folders;
@@ -917,11 +962,16 @@ public sealed partial class MainPage
         Grid.SetColumn(BrowseOptions, stackedToolbar ? 0 : 1);
         Grid.SetColumnSpan(BrowseOptions, stackedToolbar ? 2 : 1);
         BrowseOptions.HorizontalAlignment = stackedToolbar ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        SearchBox.MinWidth = stackedToolbar ? 140 : 180;
+        SearchBox.MinWidth = stackedToolbar ? 120 : 140;
         SearchSyntaxButton.Visibility = _overflowSearchHelpers ? Visibility.Collapsed : Visibility.Visible;
         MicrophoneButton.Visibility = _overflowSearchHelpers && !_isListening ? Visibility.Collapsed : Visibility.Visible;
-        QuickRandomButton.Visibility = _overflowSecondaryActions ? Visibility.Collapsed : Visibility.Visible;
-        RandomDeckButton.Visibility = _overflowSecondaryActions ? Visibility.Collapsed : Visibility.Visible;
+        SearchInlineActions.Visibility = SearchSyntaxButton.Visibility == Visibility.Visible || MicrophoneButton.Visibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
+        RandomSplitButton.Visibility = _overflowSecondaryActions ? Visibility.Collapsed : Visibility.Visible;
+        RandomSplitLabel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        ToolbarSep1.Visibility = _overflowSecondaryActions ? Visibility.Collapsed : Visibility.Visible;
+        ToolbarSep2.Visibility = _overflowSecondaryActions ? Visibility.Collapsed : Visibility.Visible;
+        ToolbarSep3.Visibility = scenery ? Visibility.Collapsed : Visibility.Visible;
         ToolbarOverflowButton.Visibility = _overflowSearchHelpers || _overflowSecondaryActions
             ? Visibility.Visible : Visibility.Collapsed;
         var focusRegion = headerCollapsed ? GetHeaderFocusRegion() : HeaderFocusRegion.None;
@@ -1001,18 +1051,18 @@ public sealed partial class MainPage
             {
                 Text = UiText.Get("随机换一张壁纸"),
                 Icon = new FontIcon { Glyph = "\uE8B1" },
-                IsEnabled = QuickRandomButton.IsEnabled
+                IsEnabled = RandomSplitButton.IsEnabled
             };
-            randomItem.Click += (_, _) => QuickRandomButton_Click(QuickRandomButton, new RoutedEventArgs());
+            randomItem.Click += (_, _) => PickRandomFromCurrentScope();
             ToolbarOverflowFlyout.Items.Add(randomItem);
 
             var deckItem = new MenuFlyoutItem
             {
                 Text = UiText.Get("随机抽选"),
                 Icon = new FontIcon { Glyph = "\uE8A9" },
-                IsEnabled = RandomDeckButton.IsEnabled
+                IsEnabled = RandomSplitButton.IsEnabled
             };
-            deckItem.Click += (_, _) => RandomDeckButton_Click(RandomDeckButton, new RoutedEventArgs());
+            deckItem.Click += (_, _) => OpenRandomPickDeck(startInPkMode: false);
             ToolbarOverflowFlyout.Items.Add(deckItem);
         }
     }

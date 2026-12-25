@@ -44,8 +44,6 @@ public sealed partial class MainPage
         // Toolbar & filter toggles
         SearchSyntaxButton,
         MicrophoneButton,
-        QuickRandomButton,
-        RandomDeckButton,
         GallerySortButton,
         BatchOperationsButton,
         EveryoneRating,

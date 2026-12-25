@@ -152,8 +152,8 @@ public sealed partial class MainPage
                 Padding = new Thickness(12, 8, 12, 10),
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
-                Background = ThemeService.Brush("SurfaceBrush"),
-                BorderBrush = ThemeService.Brush("BorderBrush"),
+                Background = LookupGlassBrush("GlassInputBgBrush") ?? ThemeService.Brush("SurfaceBrush"),
+                BorderBrush = LookupGlassBrush("GlassInputBorderBrush") ?? ThemeService.Brush("BorderBrush"),
                 Child = toolbarContent
             };
             _batchToolbarContainer.Children.Clear();
@@ -591,13 +591,12 @@ public sealed partial class MainPage
         var button = new Button
         {
             Content = text,
-            Padding = new Thickness(8, 4, 8, 4),
-            Background = ThemeService.Brush("SurfaceBrush"),
-            Foreground = ThemeService.Brush("TextPrimaryBrush"),
-            BorderThickness = new Thickness(1),
-            BorderBrush = ThemeService.Brush("BorderBrush"),
+            Height = 30,
+            Padding = new Thickness(9, 0, 9, 0),
             CornerRadius = new CornerRadius(6)
         };
+        if (Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out object? styleObj) && styleObj is Style ghostStyle)
+            button.Style = ghostStyle;
         button.Click += clickHandler;
         ToolTipService.SetToolTip(button, description);
         return button;

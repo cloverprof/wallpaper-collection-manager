@@ -185,13 +185,18 @@ public sealed partial class MainPage
         _bend = glass && !theme.Glass.Attached && theme.ShowScene ? settings.Refraction : 0;
         int sheen = 24 + settings.Refraction;
         GlassTrim.Visibility = glass && !App.Current.IsDockMode ? Visibility.Visible : Visibility.Collapsed;
+        SyncGlassControlBrushes(theme, light, liveGlass, settings.Surface);
         if (glass)
         {
             var white = Microsoft.UI.Colors.White;
             GlassTrim.Background = UpdateGlaze(ref _glassTrimBgBrush, white, true, (0, sheen / 5), (.28, 0), (.67, 0), (1, sheen / 12));
-            SearchBox.BorderBrush = UpdateGlaze(ref _searchGlassBorderBrush, white, true, (0, sheen), (.42, 27), (1, sheen / 2));
+            if (!_searchBoxFocused)
+                SearchBar.BorderBrush = UpdateGlaze(ref _searchGlassBorderBrush, white, true, (0, sheen), (.42, 27), (1, sheen / 2));
         }
-        else SearchBox.BorderBrush = ThemeService.Brush("BorderBrush");
+        else if (!_searchBoxFocused)
+        {
+            SearchBar.BorderBrush = LookupGlassBrush("GlassInputBorderBrush") ?? ThemeService.Brush("BorderBrush");
+        }
         // Extend the bottom of the horizontal image into the translucent part of the window.
         bool extended = App.Current.MainWindow.ExtendsContentIntoTitleBar;
         bool sidebarDocked = WallpaperConfigSidebarHost?.Visibility == Visibility.Visible;
@@ -206,6 +211,76 @@ public sealed partial class MainPage
         }
         LayoutBanner();
         LayoutRims();
+    }
+
+    private bool _searchBoxFocused;
+
+    private static SolidColorBrush? LookupGlassBrush(string key) =>
+        Application.Current.Resources.TryGetValue(key, out object? val) ? val as SolidColorBrush : null;
+
+    private static void SetGlassBrushColor(string key, Color color)
+    {
+        if (LookupGlassBrush(key) is { } brush && brush.Color != color)
+            brush.Color = color;
+    }
+
+    private static void SyncGlassControlBrushes(ThemeService theme, bool light, bool liveGlass, int surface)
+    {
+        if (theme.IsHighContrast)
+        {
+            var winBg = ThemeService.Brush("BackgroundBrush").Color;
+            var textFg = ThemeService.Brush("TextPrimaryBrush").Color;
+            var accentHc = ThemeService.Brush("PrimaryBrush").Color;
+            SetGlassBrushColor("GlassToolbarBgBrush", Color.FromArgb(0, 0, 0, 0));
+            SetGlassBrushColor("GlassToolbarHoverBgBrush", Color.FromArgb(64, accentHc.R, accentHc.G, accentHc.B));
+            SetGlassBrushColor("GlassToolbarPressedBgBrush", Color.FromArgb(96, accentHc.R, accentHc.G, accentHc.B));
+            SetGlassBrushColor("GlassToolbarActiveBgBrush", Color.FromArgb(72, accentHc.R, accentHc.G, accentHc.B));
+            SetGlassBrushColor("GlassToolbarActiveBorderBrush", textFg);
+            SetGlassBrushColor("GlassInputBgBrush", winBg);
+            SetGlassBrushColor("GlassInputBorderBrush", textFg);
+            SetGlassBrushColor("GlassSegmentTrackBgBrush", winBg);
+            SetGlassBrushColor("GlassSeparatorBrush", textFg);
+            return;
+        }
+
+        var accent = theme.AccentColor;
+        if (accent.A == 0) accent = ThemeService.Brush("PrimaryBrush").Color;
+        var surfaceColor = ThemeService.Brush("SurfaceBrush").Color;
+
+        SetGlassBrushColor("GlassToolbarBgBrush", Color.FromArgb(0, 0, 0, 0));
+        if (light)
+        {
+            SetGlassBrushColor("GlassToolbarHoverBgBrush", Color.FromArgb(0x0E, 0, 0, 0));
+            SetGlassBrushColor("GlassToolbarPressedBgBrush", Color.FromArgb(0x16, 0, 0, 0));
+            SetGlassBrushColor("GlassToolbarActiveBgBrush", Color.FromArgb(0x29, accent.R, accent.G, accent.B));
+            SetGlassBrushColor("GlassToolbarActiveBorderBrush", Color.FromArgb(0x7A, accent.R, accent.G, accent.B));
+            SetGlassBrushColor("GlassInputBgBrush", theme.Translucent ? Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF) : surfaceColor);
+            SetGlassBrushColor("GlassInputBorderBrush", Color.FromArgb(0x22, 0, 0, 0));
+            SetGlassBrushColor("GlassSegmentTrackBgBrush", Color.FromArgb(0x10, 0, 0, 0));
+            SetGlassBrushColor("GlassSeparatorBrush", Color.FromArgb(0x1A, 0, 0, 0));
+        }
+        else
+        {
+            bool pureDarkGlass = theme.Translucent && liveGlass;
+            byte inputAlpha = pureDarkGlass
+                ? (byte)Math.Clamp((int)Math.Round(46 + surface * 1.64), 46, 210)
+                : surfaceColor.A;
+            Color inputColor = pureDarkGlass
+                ? Color.FromArgb(inputAlpha, 0x08, 0x0D, 0x16)
+                : surfaceColor;
+            Color trackColor = pureDarkGlass
+                ? Color.FromArgb((byte)Math.Clamp((int)Math.Round(36 + surface * 1.2), 36, 156), 0x08, 0x0D, 0x16)
+                : Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF);
+
+            SetGlassBrushColor("GlassToolbarHoverBgBrush", Color.FromArgb(pureDarkGlass ? (byte)0x18 : (byte)0x14, 0xFF, 0xFF, 0xFF));
+            SetGlassBrushColor("GlassToolbarPressedBgBrush", Color.FromArgb(pureDarkGlass ? (byte)0x24 : (byte)0x1E, 0xFF, 0xFF, 0xFF));
+            SetGlassBrushColor("GlassToolbarActiveBgBrush", Color.FromArgb(pureDarkGlass ? (byte)0x38 : (byte)0x33, accent.R, accent.G, accent.B));
+            SetGlassBrushColor("GlassToolbarActiveBorderBrush", Color.FromArgb(pureDarkGlass ? (byte)0x94 : (byte)0x8C, accent.R, accent.G, accent.B));
+            SetGlassBrushColor("GlassInputBgBrush", inputColor);
+            SetGlassBrushColor("GlassInputBorderBrush", Color.FromArgb(pureDarkGlass ? (byte)0x2E : (byte)0x28, 0xFF, 0xFF, 0xFF));
+            SetGlassBrushColor("GlassSegmentTrackBgBrush", trackColor);
+            SetGlassBrushColor("GlassSeparatorBrush", Color.FromArgb(pureDarkGlass ? (byte)0x24 : (byte)0x1F, 0xFF, 0xFF, 0xFF));
+        }
     }
 
     // Mask the composed scene, including its grain and refraction. The top and bottom

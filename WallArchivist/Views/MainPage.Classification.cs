@@ -468,6 +468,7 @@ public sealed partial class MainPage
         ClassificationBreadcrumb.IsEnabled = canNavigate;
         ClassificationKind.IsEnabled = canNavigate && _folderGroupings.Any(choice => _folderPath.CanGroupBy(choice.Kind));
         ClassificationFolderSearch.Visibility = directory is not null ? Visibility.Visible : Visibility.Collapsed;
+        ClassificationAttachedDivider.Visibility = ClassificationFolderSearch.Visibility;
         UpdateFolderLayout(ClassificationToolbar.ActualWidth);
         ClassificationShowWallpapers.IsEnabled = !ViewModel.IsLoading && ViewModel.WorkshopFavoriteFilter is null;
         ClassificationShowWallpapers.Visibility = _folderPath.Depth > 0 && showFolderViewToggle ? Visibility.Visible : Visibility.Collapsed;

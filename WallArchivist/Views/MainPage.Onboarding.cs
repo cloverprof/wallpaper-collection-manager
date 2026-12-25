@@ -279,7 +279,7 @@ public sealed partial class MainPage
                 Id: "filters-random-sort",
                 Title: UiText.Get("筛选、随机抽选与排序"),
                 Body: UiText.Get("在这里切换分级过滤、打开随机抽选卡组，或按时间与体积重排列表。"),
-                ResolveTarget: () => FirstVisibleElement(AgeRatingButton, RandomDeckButton, GallerySortButton, ToolbarOverflowButton),
+                ResolveTarget: () => FirstVisibleElement(AgeRatingButton, RandomSplitButton, GallerySortButton, ToolbarOverflowButton),
                 PreferredPlacement: TourPlacementSide.Bottom,
                 OnBeforeEnter: () =>
                 {
@@ -288,8 +288,8 @@ public sealed partial class MainPage
                 },
                 SpotlightPadding: TourSpotlightMath.DenseToolbarSpotlightPadding,
                 ResolveHighlightTargets: () => ToolbarOverflowButton.Visibility == Visibility.Visible
-                    ? [AgeRatingButton, RandomDeckButton, GallerySortButton, ToolbarOverflowButton]
-                    : [AgeRatingButton, RandomDeckButton, GallerySortButton]),
+                    ? [AgeRatingButton, RandomSplitButton, GallerySortButton, ToolbarOverflowButton]
+                    : [AgeRatingButton, RandomSplitButton, GallerySortButton]),
             new(
                 Id: "workshop-bilibili",
                 Title: UiText.Get("创意工坊与 B 站导入"),

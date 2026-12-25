@@ -226,6 +226,7 @@ namespace WallArchivist.Views
             if (ClassificationDataButton.Flyout is { } dataFlyout)
                 UiFlyouts.Decorate(dataFlyout);
             UiFlyouts.Decorate(ToolbarOverflowFlyout);
+            UiFlyouts.Decorate(RandomSplitFlyout);
             UiFlyouts.Decorate(CardViewFlyout);
             UiFlyouts.Decorate(ClassificationKindFlyout);
 
@@ -413,8 +414,7 @@ namespace WallArchivist.Views
             UpdatePendingReviewControls(wallpapers.Count);
             UpdateSceneryShortcutBinding();
             GallerySortButton.IsEnabled = !ViewModel.IsLoading;
-            QuickRandomButton.IsEnabled = !ViewModel.IsLoading && wallpapers.Count > 0;
-            RandomDeckButton.IsEnabled = !ViewModel.IsLoading && wallpapers.Count > 0;
+            RandomSplitButton.IsEnabled = !ViewModel.IsLoading && wallpapers.Count > 0;
             GalleryNamingButton.IsEnabled = !sceneryOnly && !ViewModel.IsLoading && ViewModel.LibraryCount > 0;
             entries = SortGalleryEntries(entries);
             bool hasFolders = directory is { FolderCount: > 0 };
