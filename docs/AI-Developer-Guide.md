@@ -37,7 +37,7 @@
   - `WallArchivist/Views/`：主页面（按模块拆分为 `MainPage.*.cs`）、壁纸卡片（`WallpaperItem.*.cs`）、8 个独立业务子窗口（连同 `InputDialog` 与 `enableLiveGlass: false` 的 `ToastNotificationWindow`，共 10 个 `WindowMaterialHelper.Sync` 调用点）与共享控件。
   - `WallArchivist/Assets/`：`ClassificationRules.json`（与 `community/community-classification.json` 字节一致）、`UiText.json`、主题图集与 `Models/` 下的 5 个离线视觉资产。
   - `native/WallGlass/`：可选 Rust 原生实时桌面折射模块（`wall_glass.dll`）。
-  - `community/`：社区分类库 `community-classification.json`、`manifest.json`（当前 `v2026.12.24.4`：178 作品、978 角色、21 景色、1,638 条目）与投稿目录。
+  - `community/`：社区分类库 `community-classification.json`、`manifest.json`（当前 `v2026.12.25.1`：179 作品、988 角色、21 景色、1,702 条目）与投稿目录。
   - `tests/WallArchivist.ClassificationChecks/`：纯 .NET 回归测试套件、静态源码守卫检查（`MenuFlyoutGuardChecks`、`NativeImageStreamGuardChecks`）以及 `CommunityCli`。
   - `scripts/`：打包、邮件收稿与镜像同步脚本。
 

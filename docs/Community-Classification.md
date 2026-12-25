@@ -4,11 +4,11 @@
 
 只想用现成分类，在“规则与数据 → 检查更新社区分类库…”查看版本。想贡献标签，请用“分享与贡献 → 导出社区分类贡献包…”。普通壁纸分享包、AI 输入文件、配置备份和社区贡献包用途各不相同。
 
-当前仓库内嵌版本：`v2026.12.24.4`（`community/manifest.json`）：
+当前仓库内嵌版本：`v2026.12.25.1`（`community/manifest.json`）：
 
 | 作品（含 `topic-*` 泛题材） | 角色 | 景色主题 | 已归类工坊 ID |
 | :---: | :---: | :---: | :---: |
-| **178**（含 7 个 `topic-*`） | **978** | **21** | **1,638** |
+| **179**（含 7 个 `topic-*`） | **988** | **21** | **1,702** |
 
 ## 1. 分类优先级与本机安全读写
 
@@ -62,14 +62,14 @@
 python scripts/fetch-community-mail.py --dry-run
 
 # 正式拉取未读投稿 + 自动合库 + 同步内置底包
-python scripts/fetch-community-mail.py --build --sync-assets --version 2026.12.24.4
+python scripts/fetch-community-mail.py --build --sync-assets --version 2026.12.25.1
 ```
 
 手动合库、生成短码与校验命令：
 
 ```powershell
 # 校验全部投稿并生成 community-classification.json 与 manifest.json
-dotnet run --project tests/WallArchivist.ClassificationChecks -c Release -- --build-community community --version 2026.12.24.4
+dotnet run --project tests/WallArchivist.ClassificationChecks -c Release -- --build-community community --version 2026.12.25.1
 
 # 把小增量压成评论区短码（WALLARCHIVIST-DELTA:v1:...）
 dotnet run --project tests/WallArchivist.ClassificationChecks -c Release -- --encode-code community/submissions/2026-12-24-weekly.json --community community

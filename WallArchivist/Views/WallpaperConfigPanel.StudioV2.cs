@@ -91,12 +91,12 @@ internal sealed partial class WallpaperConfigPanel
     private int _baseContrast = 50;
     private StudioScrubberBar? _shadowMoodSlider;
     private TextBlock? _shadowMoodValueText;
-    private StackPanel? _recipeChipsHost;
+    private DeckChipWrapPanel? _recipeChipsHost;
     private TextBlock? _recipeEmptyText;
     private Border? _activeLutSwatch;
     private TextBlock? _activeLutTitle;
     private TextBlock? _activeLutDesc;
-    private StackPanel? _activeLutTagsHost;
+    private TextBlock? _activeLutTagsHost;
     private ToggleButton? _lutBrowserToggle;
     private Border? _lutBrowserDrawer;
     private TextBox? _lutSearchBox;
@@ -820,20 +820,12 @@ internal sealed partial class WallpaperConfigPanel
 
         root.Children.Add(recipeHeader);
 
-        _recipeChipsHost = new StackPanel
+        _recipeChipsHost = new DeckChipWrapPanel
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 5
+            HorizontalSpacing = 5,
+            VerticalSpacing = 5
         };
-        var recipeScroll = new ScrollViewer
-        {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            HorizontalScrollMode = ScrollMode.Auto,
-            VerticalScrollMode = ScrollMode.Disabled,
-            Content = _recipeChipsHost
-        };
-        root.Children.Add(recipeScroll);
+        root.Children.Add(_recipeChipsHost);
 
         _recipeEmptyText = new TextBlock
         {
@@ -1003,10 +995,11 @@ internal sealed partial class WallpaperConfigPanel
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
         };
-        _activeLutTagsHost = new StackPanel
+        _activeLutTagsHost = new TextBlock
         {
-            Orientation = Orientation.Vertical, Spacing = 3,
-            VerticalAlignment = VerticalAlignment.Center
+            FontSize = 11.5,
+            Foreground = _studioMutedFgBrush,
+            TextWrapping = TextWrapping.Wrap
         };
         titleAndTags.Children.Add(_activeLutTitle);
         titleAndTags.Children.Add(_activeLutTagsHost);
@@ -1058,7 +1051,7 @@ internal sealed partial class WallpaperConfigPanel
         _lutSearchBox.TextChanged += (_, _) => PopulateLutList();
         drawerStack.Children.Add(_lutSearchBox);
 
-        var chipsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var chipsRow = new DeckChipWrapPanel { HorizontalSpacing = 4, VerticalSpacing = 4 };
         _lutCategoryChips.Clear();
         foreach (var cat in LutCategoryOrder)
         {
@@ -1066,10 +1059,11 @@ internal sealed partial class WallpaperConfigPanel
             var chip = new ToggleButton
             {
                 Content = label,
-                Height = 26,
-                Padding = new Thickness(8, 0, 8, 0),
+                Height = 28,
+                Padding = new Thickness(10, 0, 10, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
                 FontSize = 12,
-                CornerRadius = new CornerRadius(12),
+                CornerRadius = new CornerRadius(6),
                 IsChecked = cat == _selectedLutCategory
             };
             var captured = cat;
@@ -1083,14 +1077,7 @@ internal sealed partial class WallpaperConfigPanel
             else _lutAllCategoryChip = chip;
             chipsRow.Children.Add(chip);
         }
-        drawerStack.Children.Add(new ScrollViewer
-        {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            HorizontalScrollMode = ScrollMode.Auto,
-            VerticalScrollMode = ScrollMode.Disabled,
-            Content = chipsRow
-        });
+        drawerStack.Children.Add(chipsRow);
 
         _lutListHost = new StackPanel { Spacing = 4 };
         drawerStack.Children.Add(new ScrollViewer
@@ -1152,18 +1139,9 @@ internal sealed partial class WallpaperConfigPanel
         _activeLutTitle.Text = desc.GetDisplayName();
         _activeLutDesc.Text = desc.GetDescription();
 
-        _activeLutTagsHost.Children.Clear();
-        foreach (string tag in desc.GetTags())
-        {
-            _activeLutTagsHost.Children.Add(new Border
-            {
-                Background = _studioTagBgBrush,
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(5, 1, 5, 1),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Child = new TextBlock { Text = tag, FontSize = 12, TextWrapping = TextWrapping.Wrap }
-            });
-        }
+        var activeTags = desc.GetTags();
+        _activeLutTagsHost.Text = string.Join(" · ", activeTags);
+        _activeLutTagsHost.Visibility = activeTags.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void PopulateLutList()
@@ -1212,15 +1190,15 @@ internal sealed partial class WallpaperConfigPanel
                 FontSize = 13,
                 FontWeight = isSelected ? FontWeights.Bold : FontWeights.SemiBold
             });
-            foreach (string tag in desc.GetTags())
+            var cardTags = desc.GetTags();
+            if (cardTags.Count > 0)
             {
-                head.Children.Add(new Border
+                head.Children.Add(new TextBlock
                 {
-                    Background = _studioTagBgBrush,
-                    CornerRadius = new CornerRadius(3),
-                    Padding = new Thickness(5, 1, 5, 1),
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                Child = new TextBlock { Text = tag, FontSize = 12, TextWrapping = TextWrapping.Wrap }
+                    Text = string.Join(" · ", cardTags),
+                    FontSize = 11.5,
+                    Foreground = _studioMutedFgBrush,
+                    TextWrapping = TextWrapping.Wrap
                 });
             }
             textCol.Children.Add(head);
