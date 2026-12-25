@@ -84,8 +84,9 @@ internal static class BilibiliCoverAlignment
                 float s = scales[si], bw = s * wB, bh = s * hB;
                 if (!TryGetTranslationBounds(wA, hA, bw, bh, out float minTx, out float maxTx, out float minTy, out float maxTy))
                     continue;
-                int nx = BuildAxisPositions(minTx, maxTx, wA, bw, coarseStep, xs);
-                int ny = BuildAxisPositions(minTy, maxTy, hA, bh, coarseStep, ys);
+                float stepForScale = (bw * bh < MinMinCoverage * wA * hA) ? coarseStep * 1.45f : coarseStep;
+                int nx = BuildAxisPositions(minTx, maxTx, wA, bw, stepForScale, xs);
+                int ny = BuildAxisPositions(minTy, maxTy, hA, bh, stepForScale, ys);
                 for (int iy = 0; iy < ny && coarseEvaluated < MaxCoarseCandidates; iy++)
                 {
                     float ty = ys[iy];
@@ -461,7 +462,7 @@ internal static class BilibiliCoverAlignment
 
         ApplyLowPass3x3(a, smoothA, grid);
         ApplyLowPass3x3(b, smoothB, grid);
-        float gradCorr = ComputeSobelGradientCorr(smoothA, smoothB, wFinal, grid, gxA, gyA, gxB, gyB, out float gradRmsA, out float gradRmsB);
+        float gradCorr = ComputeSobelGradientCorr(smoothA, smoothB, wFinal, grid, gxA, gyA, gxB, gyB, computeSpatial, out float gradRmsA, out float gradRmsB);
 
         // Compute 4x4 spatial support BEFORE chroma reuses scratch slots n*5..n*8 (gxA/gyA live in n*7..n*8).
         float spatialSupport = 0f;
@@ -470,7 +471,7 @@ internal static class BilibiliCoverAlignment
             spatialSupport = ComputeSpatialSupport4x4(a, b, gxA, gyA, gxB, gyB, wStatic, wFinal, grid, out validBlocks, out validQuadrants);
 
         float chromaDist = computeChroma
-            ? ComputeCenteredChromaDist(src, cand, tr, wFinal, grid, scratch.Slice(n * 5, n), scratch.Slice(n * 6, n), scratch.Slice(n * 7, n), scratch.Slice(n * 8, n), coordScratch)
+            ? ComputeCenteredChromaDist(src, cand, tr, wFinal, grid, scratch.Slice(n * 5, n), scratch.Slice(n * 6, n), scratch.Slice(n * 7, n), scratch.Slice(n * 8, n), coordScratch, idxScratch)
             : 24f;
         float rho = 0.25f * rawNcc + 0.75f * robustNcc;
         float l = Clamp01((rho - 0.25f) / 0.70f), g = Clamp01((gradCorr - 0.05f) / 0.70f), c = MathF.Exp(-chromaDist / 36f);
@@ -489,6 +490,7 @@ internal static class BilibiliCoverAlignment
     {
         Span<float> txa = coordScratch[..grid], txb = coordScratch.Slice(FineGrid, grid);
         Span<float> wAx = coordScratch.Slice(FineGrid * 2, grid), wBx = coordScratch.Slice(FineGrid * 3, grid);
+        Span<float> wABx = coordScratch.Slice(FineGrid * 4, grid);
         Span<int> sx0 = idxScratch[..grid], sx1 = idxScratch.Slice(FineGrid, grid);
         Span<int> cx0 = idxScratch.Slice(FineGrid * 2, grid), cx1 = idxScratch.Slice(FineGrid * 3, grid);
         Span<int> aCx = idxScratch.Slice(FineGrid * 4, grid), bCx = idxScratch.Slice(FineGrid * 5, grid);
@@ -501,8 +503,11 @@ internal static class BilibiliCoverAlignment
         {
             float t = x + 0.5f;
             float ua = sRect.X + t * sStepU, ub = cRect.X + t * cStepU;
-            wAx[x] = (ua <= 0.03f || ua >= 0.97f) ? 0.65f : 1f;
-            wBx[x] = (ub <= 0.03f || ub >= 0.97f) ? 0.65f : 1f;
+            float wax = (ua <= 0.03f || ua >= 0.97f) ? 0.65f : 1f;
+            float wbx = (ub <= 0.03f || ub >= 0.97f) ? 0.65f : 1f;
+            wAx[x] = wax;
+            wBx[x] = wbx;
+            wABx[x] = wax * wbx;
             // Suppress top-left/top-right watermark zones ("4K HDR" / "60FPS" / UP badges) while keeping
             // full-frame edge energy intact for Huber outlier suppression.
             aCx[x] = (ua <= 0.20f || ua >= 0.80f) ? 1 : 0;
@@ -532,22 +537,43 @@ internal static class BilibiliCoverAlignment
             float fyb = Math.Clamp(vb * cH - 0.5f, 0f, cMaxY);
             int cyb0 = (int)fyb, cyb1 = Math.Min(cyb0 + 1, cH - 1);
             float tyb = fyb - cyb0, ityb = 1f - tyb;
-            int rowOff = y * grid, sRow0 = sya0 * sW, sRow1 = sya1 * sW, cRow0 = cyb0 * cW, cRow1 = cyb1 * cW;
+            int rowOff = y * grid;
+            ReadOnlySpan<byte> s0 = sLuma.AsSpan(sya0 * sW, sW);
+            ReadOnlySpan<byte> s1 = sLuma.AsSpan(sya1 * sW, sW);
+            ReadOnlySpan<byte> c0 = cLuma.AsSpan(cyb0 * cW, cW);
+            ReadOnlySpan<byte> c1 = cLuma.AsSpan(cyb1 * cW, cW);
 
             if (!hasAlpha)
             {
                 if (aCornerW == 0f && bCornerW == 0f)
                 {
-                    for (int x = 0; x < grid; x++)
+                    if (wAy == 1f && wBy == 1f)
                     {
-                        float ta = txa[x], tb = txb[x];
-                        int xa0 = sx0[x], xa1 = sx1[x], xb0 = cx0[x], xb1 = cx1[x];
-                        int idx = rowOff + x;
-                        dstA[idx] = (sLuma[sRow0 + xa0] + (sLuma[sRow0 + xa1] - sLuma[sRow0 + xa0]) * ta) * itya
-                            + (sLuma[sRow1 + xa0] + (sLuma[sRow1 + xa1] - sLuma[sRow1 + xa0]) * ta) * tya;
-                        dstB[idx] = (cLuma[cRow0 + xb0] + (cLuma[cRow0 + xb1] - cLuma[cRow0 + xb0]) * tb) * ityb
-                            + (cLuma[cRow1 + xb0] + (cLuma[cRow1 + xb1] - cLuma[cRow1 + xb0]) * tb) * tyb;
-                        dstW[idx] = MathF.Min(wAx[x], wAy) * MathF.Min(wBx[x], wBy);
+                        for (int x = 0; x < grid; x++)
+                        {
+                            float ta = txa[x], tb = txb[x];
+                            int xa0 = sx0[x], xa1 = sx1[x], xb0 = cx0[x], xb1 = cx1[x];
+                            float a00 = s0[xa0], a10 = s1[xa0];
+                            float b00 = c0[xb0], b10 = c1[xb0];
+                            int idx = rowOff + x;
+                            dstA[idx] = (a00 + (s0[xa1] - a00) * ta) * itya + (a10 + (s1[xa1] - a10) * ta) * tya;
+                            dstB[idx] = (b00 + (c0[xb1] - b00) * tb) * ityb + (b10 + (c1[xb1] - b10) * tb) * tyb;
+                            dstW[idx] = wABx[x];
+                        }
+                    }
+                    else
+                    {
+                        for (int x = 0; x < grid; x++)
+                        {
+                            float ta = txa[x], tb = txb[x];
+                            int xa0 = sx0[x], xa1 = sx1[x], xb0 = cx0[x], xb1 = cx1[x];
+                            float a00 = s0[xa0], a10 = s1[xa0];
+                            float b00 = c0[xb0], b10 = c1[xb0];
+                            int idx = rowOff + x;
+                            dstA[idx] = (a00 + (s0[xa1] - a00) * ta) * itya + (a10 + (s1[xa1] - a10) * ta) * tya;
+                            dstB[idx] = (b00 + (c0[xb1] - b00) * tb) * ityb + (b10 + (c1[xb1] - b10) * tb) * tyb;
+                            dstW[idx] = MathF.Min(wAx[x], wAy) * MathF.Min(wBx[x], wBy);
+                        }
                     }
                 }
                 else
@@ -558,11 +584,11 @@ internal static class BilibiliCoverAlignment
                         float wb = (bCornerW > 0f && bCx[x] != 0) ? bCornerW : MathF.Min(wBx[x], wBy);
                         float ta = txa[x], tb = txb[x];
                         int xa0 = sx0[x], xa1 = sx1[x], xb0 = cx0[x], xb1 = cx1[x];
+                        float a00 = s0[xa0], a10 = s1[xa0];
+                        float b00 = c0[xb0], b10 = c1[xb0];
                         int idx = rowOff + x;
-                        dstA[idx] = (sLuma[sRow0 + xa0] + (sLuma[sRow0 + xa1] - sLuma[sRow0 + xa0]) * ta) * itya
-                            + (sLuma[sRow1 + xa0] + (sLuma[sRow1 + xa1] - sLuma[sRow1 + xa0]) * ta) * tya;
-                        dstB[idx] = (cLuma[cRow0 + xb0] + (cLuma[cRow0 + xb1] - cLuma[cRow0 + xb0]) * tb) * ityb
-                            + (cLuma[cRow1 + xb0] + (cLuma[cRow1 + xb1] - cLuma[cRow1 + xb0]) * tb) * tyb;
+                        dstA[idx] = (a00 + (s0[xa1] - a00) * ta) * itya + (a10 + (s1[xa1] - a10) * ta) * tya;
+                        dstB[idx] = (b00 + (c0[xb1] - b00) * tb) * ityb + (b10 + (c1[xb1] - b10) * tb) * tyb;
                         dstW[idx] = wa * wb;
                     }
                 }
@@ -579,11 +605,11 @@ internal static class BilibiliCoverAlignment
                     if (cAlpha is not null) wb *= cAlpha[caRow + cAx[x]] * (1f / 255f);
                     float ta = txa[x], tb = txb[x];
                     int xa0 = sx0[x], xa1 = sx1[x], xb0 = cx0[x], xb1 = cx1[x];
+                    float a00 = s0[xa0], a10 = s1[xa0];
+                    float b00 = c0[xb0], b10 = c1[xb0];
                     int idx = rowOff + x;
-                    dstA[idx] = (sLuma[sRow0 + xa0] + (sLuma[sRow0 + xa1] - sLuma[sRow0 + xa0]) * ta) * itya
-                        + (sLuma[sRow1 + xa0] + (sLuma[sRow1 + xa1] - sLuma[sRow1 + xa0]) * ta) * tya;
-                    dstB[idx] = (cLuma[cRow0 + xb0] + (cLuma[cRow0 + xb1] - cLuma[cRow0 + xb0]) * tb) * ityb
-                        + (cLuma[cRow1 + xb0] + (cLuma[cRow1 + xb1] - cLuma[cRow1 + xb0]) * tb) * tyb;
+                    dstA[idx] = (a00 + (s0[xa1] - a00) * ta) * itya + (a10 + (s1[xa1] - a10) * ta) * tya;
+                    dstB[idx] = (b00 + (c0[xb1] - b00) * tb) * ityb + (b10 + (c1[xb1] - b10) * tb) * tyb;
                     dstW[idx] = wa * wb;
                 }
             }
@@ -690,43 +716,80 @@ internal static class BilibiliCoverAlignment
 
     private static void ApplyLowPass3x3(ReadOnlySpan<float> src, Span<float> dst, int g)
     {
+        const float inv16 = 1f / 16f;
+        int gm1 = g - 1;
         for (int y = 0; y < g; y++)
         {
-            int ym = Math.Max(0, y - 1) * g, yc = y * g, yp = Math.Min(g - 1, y + 1) * g;
-            for (int x = 0; x < g; x++)
+            int ym = (y > 0 ? y - 1 : 0) * g, yc = y * g, yp = (y < gm1 ? y + 1 : gm1) * g;
+            // Left border x = 0
+            dst[yc] = (3f * src[ym] + src[ym + 1]
+                + 6f * src[yc] + 2f * src[yc + 1]
+                + 3f * src[yp] + src[yp + 1]) * inv16;
+            // Interior x = 1..g-2 (zero boundary branches)
+            for (int x = 1; x < gm1; x++)
             {
-                int xm = Math.Max(0, x - 1), xp = Math.Min(g - 1, x + 1);
-                dst[yc + x] = (src[ym + xm] + 2f * src[ym + x] + src[ym + xp]
-                    + 2f * src[yc + xm] + 4f * src[yc + x] + 2f * src[yc + xp]
-                    + src[yp + xm] + 2f * src[yp + x] + src[yp + xp]) * (1f / 16f);
+                dst[yc + x] = (src[ym + x - 1] + 2f * src[ym + x] + src[ym + x + 1]
+                    + 2f * src[yc + x - 1] + 4f * src[yc + x] + 2f * src[yc + x + 1]
+                    + src[yp + x - 1] + 2f * src[yp + x] + src[yp + x + 1]) * inv16;
             }
+            // Right border x = g - 1
+            dst[yc + gm1] = (src[ym + gm1 - 1] + 3f * src[ym + gm1]
+                + 2f * src[yc + gm1 - 1] + 6f * src[yc + gm1]
+                + src[yp + gm1 - 1] + 3f * src[yp + gm1]) * inv16;
         }
     }
 
     private static float ComputeSobelGradientCorr(
         ReadOnlySpan<float> a, ReadOnlySpan<float> b, ReadOnlySpan<float> w, int g,
         Span<float> gxA, Span<float> gyA, Span<float> gxB, Span<float> gyB,
+        bool storeGradients,
         out float rmsA, out float rmsB)
     {
-        int n = g * g;
-        gxA[..n].Clear(); gyA[..n].Clear(); gxB[..n].Clear(); gyB[..n].Clear();
-        float dot = 0f, magA = 0f, magB = 0f, wSum = 0f;
-        for (int y = 1; y < g - 1; y++)
+        if (storeGradients)
         {
-            int ym = (y - 1) * g, yc = y * g, yp = (y + 1) * g;
-            for (int x = 1; x < g - 1; x++)
+            int n = g * g;
+            gxA[..n].Clear(); gyA[..n].Clear(); gxB[..n].Clear(); gyB[..n].Clear();
+        }
+        float dot = 0f, magA = 0f, magB = 0f, wSum = 0f;
+        int gm1 = g - 1;
+        if (storeGradients)
+        {
+            for (int y = 1; y < gm1; y++)
             {
-                int i = yc + x;
-                float gxa = -a[ym + x - 1] + a[ym + x + 1] - 2f * a[yc + x - 1] + 2f * a[yc + x + 1] - a[yp + x - 1] + a[yp + x + 1];
-                float gya = -a[ym + x - 1] - 2f * a[ym + x] - a[ym + x + 1] + a[yp + x - 1] + 2f * a[yp + x] + a[yp + x + 1];
-                float gxb = -b[ym + x - 1] + b[ym + x + 1] - 2f * b[yc + x - 1] + 2f * b[yc + x + 1] - b[yp + x - 1] + b[yp + x + 1];
-                float gyb = -b[ym + x - 1] - 2f * b[ym + x] - b[ym + x + 1] + b[yp + x - 1] + 2f * b[yp + x] + b[yp + x + 1];
-                gxA[i] = gxa; gyA[i] = gya; gxB[i] = gxb; gyB[i] = gyb;
-                float wi = w[i]; if (wi <= 1e-5f) continue;
-                dot += wi * (gxa * gxb + gya * gyb);
-                magA += wi * (gxa * gxa + gya * gya);
-                magB += wi * (gxb * gxb + gyb * gyb);
-                wSum += wi;
+                int ym = (y - 1) * g, yc = y * g, yp = (y + 1) * g;
+                for (int x = 1; x < gm1; x++)
+                {
+                    int i = yc + x;
+                    float gxa = -a[ym + x - 1] + a[ym + x + 1] - 2f * a[yc + x - 1] + 2f * a[yc + x + 1] - a[yp + x - 1] + a[yp + x + 1];
+                    float gya = -a[ym + x - 1] - 2f * a[ym + x] - a[ym + x + 1] + a[yp + x - 1] + 2f * a[yp + x] + a[yp + x + 1];
+                    float gxb = -b[ym + x - 1] + b[ym + x + 1] - 2f * b[yc + x - 1] + 2f * b[yc + x + 1] - b[yp + x - 1] + b[yp + x + 1];
+                    float gyb = -b[ym + x - 1] - 2f * b[ym + x] - b[ym + x + 1] + b[yp + x - 1] + 2f * b[yp + x] + b[yp + x + 1];
+                    gxA[i] = gxa; gyA[i] = gya; gxB[i] = gxb; gyB[i] = gyb;
+                    float wi = w[i]; if (wi <= 1e-5f) continue;
+                    dot += wi * (gxa * gxb + gya * gyb);
+                    magA += wi * (gxa * gxa + gya * gya);
+                    magB += wi * (gxb * gxb + gyb * gyb);
+                    wSum += wi;
+                }
+            }
+        }
+        else
+        {
+            for (int y = 1; y < gm1; y++)
+            {
+                int ym = (y - 1) * g, yc = y * g, yp = (y + 1) * g;
+                for (int x = 1; x < gm1; x++)
+                {
+                    float wi = w[yc + x]; if (wi <= 1e-5f) continue;
+                    float gxa = -a[ym + x - 1] + a[ym + x + 1] - 2f * a[yc + x - 1] + 2f * a[yc + x + 1] - a[yp + x - 1] + a[yp + x + 1];
+                    float gya = -a[ym + x - 1] - 2f * a[ym + x] - a[ym + x + 1] + a[yp + x - 1] + 2f * a[yp + x] + a[yp + x + 1];
+                    float gxb = -b[ym + x - 1] + b[ym + x + 1] - 2f * b[yc + x - 1] + 2f * b[yc + x + 1] - b[yp + x - 1] + b[yp + x + 1];
+                    float gyb = -b[ym + x - 1] - 2f * b[ym + x] - b[ym + x + 1] + b[yp + x - 1] + 2f * b[yp + x] + b[yp + x + 1];
+                    dot += wi * (gxa * gxb + gya * gyb);
+                    magA += wi * (gxa * gxa + gya * gya);
+                    magB += wi * (gxb * gxb + gyb * gyb);
+                    wSum += wi;
+                }
             }
         }
         rmsA = wSum > 1e-5f ? MathF.Sqrt(magA / wSum) * 0.125f : 0f;
@@ -738,30 +801,58 @@ internal static class BilibiliCoverAlignment
     private static float ComputeCenteredChromaDist(
         CoverFeatureProfile src, CoverFeatureProfile cand, OverlapTransform tr,
         ReadOnlySpan<float> wFinal, int grid,
-        Span<float> cbA, Span<float> crA, Span<float> cbB, Span<float> crB, Span<float> coordScratch)
+        Span<float> cbA, Span<float> crA, Span<float> cbB, Span<float> crB,
+        Span<float> coordScratch, Span<int> idxScratch)
     {
         float wSum = 0f, sumCbA = 0f, sumCrA = 0f, sumCbB = 0f, sumCrB = 0f;
         int n = grid * grid;
         var sRect = tr.SourceContentRegion; var cRect = tr.CandidateContentRegion;
-        Span<float> uA = coordScratch[..grid], uB = coordScratch.Slice(FineGrid, grid);
+        int sW = src.CW, sH = src.CH, cW = cand.CW, cH = cand.CH;
+        Span<float> txa = coordScratch[..grid], txb = coordScratch.Slice(FineGrid, grid);
+        Span<int> sx0 = idxScratch[..grid], sx1 = idxScratch.Slice(FineGrid, grid);
+        Span<int> cx0 = idxScratch.Slice(FineGrid * 2, grid), cx1 = idxScratch.Slice(FineGrid * 3, grid);
+        float sStepU = sRect.Width / grid, cStepU = cRect.Width / grid;
+        float sMaxX = sW - 1.0001f, cMaxX = cW - 1.0001f;
         for (int x = 0; x < grid; x++)
         {
-            float t = (x + 0.5f) / grid;
-            uA[x] = sRect.X + t * sRect.Width; uB[x] = cRect.X + t * cRect.Width;
+            float t = x + 0.5f;
+            float fxa = Math.Clamp((sRect.X + t * sStepU) * sW - 0.5f, 0f, sMaxX);
+            int ix0 = (int)fxa; sx0[x] = ix0; sx1[x] = Math.Min(ix0 + 1, sW - 1); txa[x] = fxa - ix0;
+            float fxb = Math.Clamp((cRect.X + t * cStepU) * cW - 0.5f, 0f, cMaxX);
+            int jx0 = (int)fxb; cx0[x] = jx0; cx1[x] = Math.Min(jx0 + 1, cW - 1); txb[x] = fxb - jx0;
         }
+        float sStepV = sRect.Height / grid, cStepV = cRect.Height / grid;
+        float sMaxY = sH - 1.0001f, cMaxY = cH - 1.0001f;
+        byte[] sCb = src.Cb, sCr = src.Cr, cCb = cand.Cb, cCr = cand.Cr;
         for (int y = 0; y < grid; y++)
         {
-            float t = (y + 0.5f) / grid;
-            float va = sRect.Y + t * sRect.Height, vb = cRect.Y + t * cRect.Height;
+            float t = y + 0.5f;
+            float fya = Math.Clamp((sRect.Y + t * sStepV) * sH - 0.5f, 0f, sMaxY);
+            int sya0 = (int)fya, sya1 = Math.Min(sya0 + 1, sH - 1);
+            float tya = fya - sya0, itya = 1f - tya;
+            float fyb = Math.Clamp((cRect.Y + t * cStepV) * cH - 0.5f, 0f, cMaxY);
+            int cyb0 = (int)fyb, cyb1 = Math.Min(cyb0 + 1, cH - 1);
+            float tyb = fyb - cyb0, ityb = 1f - tyb;
+            ReadOnlySpan<byte> scb0 = sCb.AsSpan(sya0 * sW, sW), scb1 = sCb.AsSpan(sya1 * sW, sW);
+            ReadOnlySpan<byte> scr0 = sCr.AsSpan(sya0 * sW, sW), scr1 = sCr.AsSpan(sya1 * sW, sW);
+            ReadOnlySpan<byte> ccb0 = cCb.AsSpan(cyb0 * cW, cW), ccb1 = cCb.AsSpan(cyb1 * cW, cW);
+            ReadOnlySpan<byte> ccr0 = cCr.AsSpan(cyb0 * cW, cW), ccr1 = cCr.AsSpan(cyb1 * cW, cW);
             int rowOff = y * grid;
             for (int x = 0; x < grid; x++)
             {
                 int i = rowOff + x; float wi = wFinal[i];
                 if (wi <= 1e-5f) { cbA[i] = crA[i] = cbB[i] = crB[i] = 0f; continue; }
-                float sca = SampleBilinearByte(src.Cb, src.CW, src.CH, uA[x], va);
-                float sra = SampleBilinearByte(src.Cr, src.CW, src.CH, uA[x], va);
-                float scb = SampleBilinearByte(cand.Cb, cand.CW, cand.CH, uB[x], vb);
-                float srb = SampleBilinearByte(cand.Cr, cand.CW, cand.CH, uB[x], vb);
+                int xa0 = sx0[x], xa1 = sx1[x], xb0 = cx0[x], xb1 = cx1[x];
+                float ta = txa[x], tb = txb[x];
+                float v0, v1;
+                v0 = scb0[xa0]; v1 = scb1[xa0];
+                float sca = (v0 + (scb0[xa1] - v0) * ta) * itya + (v1 + (scb1[xa1] - v1) * ta) * tya;
+                v0 = scr0[xa0]; v1 = scr1[xa0];
+                float sra = (v0 + (scr0[xa1] - v0) * ta) * itya + (v1 + (scr1[xa1] - v1) * ta) * tya;
+                v0 = ccb0[xb0]; v1 = ccb1[xb0];
+                float scb = (v0 + (ccb0[xb1] - v0) * tb) * ityb + (v1 + (ccb1[xb1] - v1) * tb) * tyb;
+                v0 = ccr0[xb0]; v1 = ccr1[xb0];
+                float srb = (v0 + (ccr0[xb1] - v0) * tb) * ityb + (v1 + (ccr1[xb1] - v1) * tb) * tyb;
                 cbA[i] = sca; crA[i] = sra; cbB[i] = scb; crB[i] = srb;
                 wSum += wi; sumCbA += wi * sca; sumCrA += wi * sra; sumCbB += wi * scb; sumCrB += wi * srb;
             }
@@ -827,16 +918,6 @@ internal static class BilibiliCoverAlignment
         }
         validQuadrantCount = int.PopCount(quadMask);
         return totalValidWeight > 1e-5f ? passedWeight / totalValidWeight : 0f;
-    }
-
-    private static float SampleBilinearByte(byte[] plane, int w, int h, float u, float v)
-    {
-        float fx = Math.Clamp(u * w - 0.5f, 0f, w - 1.0001f), fy = Math.Clamp(v * h - 0.5f, 0f, h - 1.0001f);
-        int x0 = (int)fx, y0 = (int)fy, x1 = Math.Min(x0 + 1, w - 1), y1 = Math.Min(y0 + 1, h - 1);
-        float tx = fx - x0, ty = fy - y0;
-        int r0 = y0 * w, r1 = y1 * w;
-        return (plane[r0 + x0] + (plane[r0 + x1] - plane[r0 + x0]) * tx) * (1f - ty)
-            + (plane[r1 + x0] + (plane[r1 + x1] - plane[r1 + x0]) * tx) * ty;
     }
 
     internal static float Clamp01(float v) => Math.Clamp(v, 0f, 1f);

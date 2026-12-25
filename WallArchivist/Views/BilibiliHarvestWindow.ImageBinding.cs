@@ -195,7 +195,8 @@ public sealed partial class BilibiliHarvestWindow
         bool cacheOnly = false,
         ImageFetchPriority? priorityOverride = null,
         string? originalFallbackUrl = null,
-        bool forceNetworkRefresh = false)
+        bool forceNetworkRefresh = false,
+        int? cachedBytesQualityTier = null)
     {
         string logicalKey = BuildLogicalImageKey(isBiliCover, identity, updatedUnix);
         int targetTier = ResolveTargetQualityTier(target);
@@ -264,7 +265,8 @@ public sealed partial class BilibiliHarvestWindow
                 externalCt: freshCt, cacheOnly: evt.QualityTier >= targetTier,
                 priorityOverride: priority,
                 originalFallbackUrl: originalFallbackUrl,
-                forceNetworkRefresh: false);
+                forceNetworkRefresh: false,
+                cachedBytesQualityTier: evt.QualityTier);
         };
 
         // 2. Exact decoded cache hit at target quality tier -> commit synchronously (ZERO skeleton flash!).
@@ -332,7 +334,7 @@ public sealed partial class BilibiliHarvestWindow
 
         _ = LoadSlotAsync(
             slot, gen, logicalKey, cacheKey, targetTier, isBiliCover, identity, updatedUnix,
-            url, originalFallbackUrl, cachedBytes, target, cacheWorkshopId, priority, cts, cacheOnly, forceNetworkRefresh);
+            url, originalFallbackUrl, cachedBytes, target, cacheWorkshopId, priority, cts, cacheOnly, forceNetworkRefresh, cachedBytesQualityTier);
     }
 
     private async Task LoadSlotAsync(
@@ -352,7 +354,8 @@ public sealed partial class BilibiliHarvestWindow
         ImageFetchPriority priority,
         CancellationTokenSource localCts,
         bool cacheOnly,
-        bool forceNetworkRefresh)
+        bool forceNetworkRefresh,
+        int? cachedBytesQualityTier)
     {
         var ct = localCts.Token;
         bool Current() => !_isClosed && !ct.IsCancellationRequested
@@ -369,21 +372,20 @@ public sealed partial class BilibiliHarvestWindow
             {
                 if (cachedBytes is { Length: > 0 } && BilibiliImagePipeline.IsValidImageHeader(cachedBytes))
                 {
-                    if (isBiliCover)
+                    bool isExactMatch = isBiliCover
+                        && _coordinator.TryGetExactDisplayCoverBytes(url, target.UsesFullResolutionAsset ? 4096 : target.PixelWidth, out var exactBili)
+                        && ReferenceEquals(exactBili, cachedBytes);
+                    bool isFullResMatch = isBiliCover
+                        && _coordinator.TryGetExactDisplayCoverBytes(url, 4096, out var fullResBili)
+                        && ReferenceEquals(fullResBili, cachedBytes);
+                    if (BilibiliImagePipeline.IsCachedBytesSufficientForTier(
+                        isBiliCover, cachedBytesQualityTier, isExactMatch, isFullResMatch, targetTier))
                     {
-                        bool isExactBili = _coordinator.TryGetExactDisplayCoverBytes(url, target.UsesFullResolutionAsset ? 4096 : target.PixelWidth, out var exactBili)
-                            && ReferenceEquals(exactBili, cachedBytes);
-                        if (isExactBili || targetTier == 0)
-                            exactBytes = cachedBytes;
-                        else
-                            tempPreviewBytes = cachedBytes;
+                        exactBytes = cachedBytes;
                     }
                     else
                     {
-                        if (!target.UsesFullResolutionAsset)
-                            exactBytes = cachedBytes;
-                        else
-                            tempPreviewBytes = cachedBytes;
+                        tempPreviewBytes = cachedBytes;
                     }
                 }
 

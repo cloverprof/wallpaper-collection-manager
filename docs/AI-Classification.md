@@ -44,7 +44,7 @@ Key files inside the profile directory:
 
 No manual export is required. Build your working allowlist from the user's requested scope (for example, unmapped or missing-character decimal `WorkshopId` folders under `<SteamLibrary>\steamapps\workshop\content\431960\`) and read:
 - Active rules & metadata (read-only): `classification.community.json` (or bundled `Assets/ClassificationRules.json` if absent), `classification.rules.json`, `classification.manual.json` (skip items already covered by manual edits unless the user asks to review them), `classification.workshop.json` (merge its `items["<WorkshopId>"].tags` with local `project.json` tags so all Steam `Mature` items are accurately detected), and `metadata.json` (check existing `refinedRating` / `ratingSource == Manual` / `isR18`). Check `classification.community.meta.json` if unsure whether the community layer is disabled.
-- Wallpaper metadata & cover (read-only): `project.json` (`title`, `type`, `tags`, `contentrating`) and `preview.*` (GIF: single non-blank frame only — see Section 3 black-frame sampling rule).
+- Wallpaper metadata & cover (read-only): `project.json` (`title`, `type`, `tags`, `contentrating`) and `preview.*` (GIF: single non-blank frame only; see Section 3 black-frame sampling rule).
 
 ### Fallback: Exported files (web-only chats without local disk access)
 

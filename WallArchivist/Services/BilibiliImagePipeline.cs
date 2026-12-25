@@ -500,6 +500,25 @@ internal sealed class BilibiliImagePipeline : IDisposable
         _steamGate.Dispose();
     }
 
+    /// <summary>
+    /// Determines whether supplied cached/broadcast bytes satisfy a target quality tier without
+    /// allowing low-resolution scan thumbnails (tier 0) to pollute higher-tier HD/Inspector caches.
+    /// Higher-or-equal broadcast tiers (e.g. Inspector full-res tier 3 -> outer card tier 2/1) always qualify.
+    /// </summary>
+    internal static bool IsCachedBytesSufficientForTier(
+        bool isBiliCover,
+        int? knownBytesTier,
+        bool isExactTierMatch,
+        bool isFullResMatch,
+        int targetTier)
+    {
+        if (knownBytesTier is { } kt)
+            return kt >= targetTier;
+        if (isBiliCover)
+            return isExactTierMatch || isFullResMatch || targetTier == 0;
+        return targetTier < 3 || isFullResMatch;
+    }
+
     private sealed class InFlightFetch
     {
         private readonly object _sync = new();

@@ -12,6 +12,7 @@ internal static class BilibiliWave2OverhaulChecks
         RunVerticalSquareCardLayoutChecks(check);
         RunBoundedWheelNoTopVoidChecks(check);
         RunMixedTypeSizeHighlightChecks(check);
+        RunCrossTierAssetUpgradeChecks(check);
         RunCheckpointAiProtocolEndToEndChecks(check);
         RunWave2StaticUiAndGlassChecks(check);
         Console.WriteLine("Bilibili Wave 2 overhaul checks passed.");
@@ -114,6 +115,27 @@ internal static class BilibiliWave2OverhaulChecks
         check(hlSmall20.SizeMode == SizeHighlightMode.PreferLargerSmallGap
             && hlSmall20.IsBestSize(422) && !hlSmall20.IsBestSize(421),
             "Mixed-type close small-file gap (<=2 MiB & <=20%) switches highlight to largest file");
+    }
+
+    private static void RunCrossTierAssetUpgradeChecks(Action<bool, string> check)
+    {
+        // Inspector Bili tier=3 (full-res) broadcast must upgrade outer card expecting tier=2/1/0 even without exact-tier 640 ref match!
+        check(BilibiliImagePipeline.IsCachedBytesSufficientForTier(isBiliCover: true, knownBytesTier: 3, isExactTierMatch: false, isFullResMatch: false, targetTier: 2)
+            && BilibiliImagePipeline.IsCachedBytesSufficientForTier(isBiliCover: true, knownBytesTier: 3, isExactTierMatch: false, isFullResMatch: false, targetTier: 1)
+            && BilibiliImagePipeline.IsCachedBytesSufficientForTier(isBiliCover: true, knownBytesTier: 3, isExactTierMatch: false, isFullResMatch: false, targetTier: 3)
+            && BilibiliImagePipeline.IsCachedBytesSufficientForTier(isBiliCover: true, knownBytesTier: null, isExactTierMatch: false, isFullResMatch: true, targetTier: 2),
+            "Cross-tier upgrade: Bili Inspector tier-3 full-res bytes qualify for outer tier-2/1 cards without early cacheOnly drop");
+
+        // Anti-pollution: low-res scan bytes (tier 0) must NEVER qualify for HD tier-2 or Inspector tier-3!
+        check(!BilibiliImagePipeline.IsCachedBytesSufficientForTier(isBiliCover: true, knownBytesTier: 0, isExactTierMatch: false, isFullResMatch: false, targetTier: 2)
+            && !BilibiliImagePipeline.IsCachedBytesSufficientForTier(isBiliCover: true, knownBytesTier: 0, isExactTierMatch: false, isFullResMatch: false, targetTier: 3)
+            && !BilibiliImagePipeline.IsCachedBytesSufficientForTier(isBiliCover: true, knownBytesTier: null, isExactTierMatch: false, isFullResMatch: false, targetTier: 2),
+            "Anti-pollution: low-res Bili tier-0 scan bytes never satisfy HD tier-2 or Inspector tier-3 slots");
+
+        // Steam: Inspector full-res (tier 3) satisfies card tier-1; card tier-1 never satisfies Inspector tier-3!
+        check(BilibiliImagePipeline.IsCachedBytesSufficientForTier(isBiliCover: false, knownBytesTier: 3, isExactTierMatch: false, isFullResMatch: false, targetTier: 1)
+            && !BilibiliImagePipeline.IsCachedBytesSufficientForTier(isBiliCover: false, knownBytesTier: 1, isExactTierMatch: false, isFullResMatch: false, targetTier: 3),
+            "Cross-tier upgrade: Steam tier-3 upgrades outer tier-1 cards while tier-1 never pollutes Inspector tier-3");
     }
 
     private static void RunCheckpointAiProtocolEndToEndChecks(Action<bool, string> check)
@@ -374,15 +396,16 @@ internal static class BilibiliWave2OverhaulChecks
             && theme.Contains("_metricSizeBrush", StringComparison.Ordinal),
             "Wave 2 glass & palette: zero hardcoded dark overlay floors (#66000000 / 252 / 255) and distinct semantic metric colors");
 
-        // 7. Bundled docs/AI-Classification.md covers all 3 gaps + Section 7 Bilibili checkpoint protocol.
+        // 7. Bundled docs/AI-Classification.md covers all 3 gaps + Section 7 Bilibili checkpoint protocol, zero stray em-dash.
         check(doc.Contains("classification.workshop.json", StringComparison.Ordinal)
             && doc.Contains("metadata.json", StringComparison.Ordinal)
             && doc.Contains("267", StringComparison.Ordinal)
             && doc.Contains("IsGifFrameNearlyBlankAsync", StringComparison.Ordinal)
             && doc.Contains("bilibili-harvest-checkpoint.json", StringComparison.Ordinal)
             && doc.Contains("manualSoftOverrides", StringComparison.Ordinal)
-            && doc.Contains("compilationEntries", StringComparison.Ordinal),
-            "Wave 2 docs/AI-Classification.md includes all 3 field-audit fixes and Section 7 Bilibili checkpoint AI protocol");
+            && doc.Contains("compilationEntries", StringComparison.Ordinal)
+            && !doc.Contains('—'),
+            "Wave 2 docs/AI-Classification.md includes all 3 field-audit fixes, Section 7 Bilibili checkpoint AI protocol, and zero stray em-dashes");
     }
 
     private static BilibiliHarvestItem MakeItem(string key, long aid, BilibiliHarvestBucket bucket, RankedCandidateResult[] cands) =>
