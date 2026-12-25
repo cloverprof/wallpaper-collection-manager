@@ -22,7 +22,7 @@ public sealed partial class MainPage
     {
         if (_similarWallpapersWindow is { } existing)
         {
-            existing.Activate();
+            WindowMaterialHelper.BringToFront(existing);
             return;
         }
 
@@ -60,7 +60,7 @@ public sealed partial class MainPage
     {
         if (_similarWallpapersWindow is { } existing)
         {
-            existing.Activate();
+            WindowMaterialHelper.BringToFront(existing);
             return;
         }
 
@@ -146,11 +146,12 @@ public sealed partial class MainPage
 
         var window = new SimilarWallpapersWindow(options);
         _similarWallpapersWindow = window;
+        MemoryTrimHelper.RegisterWindowOpened();
         window.Closed += (_, _) =>
         {
             if (ReferenceEquals(_similarWallpapersWindow, window))
                 _similarWallpapersWindow = null;
-            App.ReclaimMemory(compactLoh: true, trimWorkingSet: false);
+            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };
         window.Activate();
     }

@@ -447,7 +447,7 @@ internal sealed partial class UsageStatsWindow : Window
             UpdateTabStyles();
             RenderActiveTab(keepScroll: false);
         }
-        Activate();
+        WindowMaterialHelper.BringToFront(this);
     }
 
     private void AddTabButton(UsageStatsTab tab, string glyph, string label)

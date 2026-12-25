@@ -12,7 +12,7 @@
     <SolidColorBrush x:Key="GlassToolbarActiveBgBrush" Color="#389DC8FF" />
     <SolidColorBrush x:Key="GlassToolbarActiveBorderBrush" Color="#949DC8FF" />
     <SolidColorBrush x:Key="GlassInputBgBrush" Color="#2E080D16" />
-    <SolidColorBrush x:Key="GlassInputBorderBrush" Color="#2EFFFFFF" />
+    <SolidColorBrush x:Key="GlassInputBorderBrush" Color="#3EFFFFFF" />
     <SolidColorBrush x:Key="GlassSegmentTrackBgBrush" Color="#24080D16" />
     <SolidColorBrush x:Key="GlassSeparatorBrush" Color="#24FFFFFF" />
 

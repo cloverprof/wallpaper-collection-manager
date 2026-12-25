@@ -24,7 +24,7 @@ public sealed partial class MainPage
 
         if (_workshopBrowserWindow is { } existing)
         {
-            existing.Activate();
+            WindowMaterialHelper.BringToFront(existing);
             return;
         }
 
@@ -122,25 +122,25 @@ public sealed partial class MainPage
             }),
             IsLowMemoryMode = () => ThemeService.Active.Current.LowMemory,
             GetDownloadDriveRoot = () => ResolveWorkshopDownloadDriveRoot(steamLibraryService, wallpaperService),
-            OpenSharePackImportAsync = async () =>
+            OpenSharePackImportAsync = async (hostRoot, hostWin) =>
             {
-                App.Current.MainWindow.Activate();
-                await OpenSharePackImportPickerAsync();
+                await OpenSharePackImportPickerAsync(hostRoot, hostWin);
                 _workshopBrowserWindow?.RefreshExternalLibraryState();
             },
-            OpenScreenshotModeFallbackAsync = async () =>
+            OpenScreenshotModeFallbackAsync = async (hostRoot, hostWin) =>
             {
-                App.Current.MainWindow.Activate();
-                await OpenLegacyWorkshopSubscribeDialogAsync(startInScreenshotMode: true);
+                await OpenLegacyWorkshopSubscribeDialogAsync(startInScreenshotMode: true, hostXamlRoot: hostRoot, hostWindow: hostWin);
                 _workshopBrowserWindow?.RefreshExternalLibraryState();
             }
         };
 
         var win = new WorkshopBrowserWindow(options);
+        MemoryTrimHelper.RegisterWindowOpened();
         win.Closed += (_, _) =>
         {
             if (ReferenceEquals(_workshopBrowserWindow, win))
                 _workshopBrowserWindow = null;
+            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };
         _workshopBrowserWindow = win;
         win.Activate();
@@ -171,9 +171,15 @@ public sealed partial class MainPage
         }
     }
 
-    private async Task OpenLegacyWorkshopSubscribeDialogAsync(bool startInScreenshotMode)
+    private async Task OpenLegacyWorkshopSubscribeDialogAsync(
+        bool startInScreenshotMode,
+        XamlRoot? hostXamlRoot = null,
+        Window? hostWindow = null)
     {
-        if (_editingClassification || _batchOperationRunning || ViewModel.IsLoading || XamlRoot is not { } root) return;
+        XamlRoot? targetRoot = hostXamlRoot ?? XamlRoot;
+        if (_editingClassification || _batchOperationRunning || ViewModel.IsLoading || targetRoot is not { } root) return;
+        Window targetWindow = hostWindow ?? App.Current.MainWindow;
+        WindowMaterialHelper.BringToFront(targetWindow);
         _editingClassification = true;
         bool openShareImport = false;
         try
@@ -185,7 +191,7 @@ public sealed partial class MainPage
                 dialog = new WorkshopSubscribeDialog(ViewModel, wallpaperService, root, () =>
                 {
                     DispatcherQueue.TryEnqueue(() => UpdateUI());
-                }, startInScreenshotMode: startInScreenshotMode);
+                }, startInScreenshotMode: startInScreenshotMode, ownerWindow: targetWindow);
                 await dialog.ShowAsync();
                 openShareImport = dialog.RequestedSharePackImport;
                 if (dialog.HasUnrefreshedDownloads && !ViewModel.IsLoading)
@@ -205,7 +211,7 @@ public sealed partial class MainPage
                 _editingClassification = false;
             }
             if (openShareImport)
-                await OpenSharePackImportPickerAsync();
+                await OpenSharePackImportPickerAsync(hostXamlRoot, hostWindow);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

@@ -277,7 +277,7 @@ public sealed partial class MainPage
             SetGlassBrushColor("GlassToolbarActiveBgBrush", Color.FromArgb(pureDarkGlass ? (byte)0x38 : (byte)0x33, accent.R, accent.G, accent.B));
             SetGlassBrushColor("GlassToolbarActiveBorderBrush", Color.FromArgb(pureDarkGlass ? (byte)0x94 : (byte)0x8C, accent.R, accent.G, accent.B));
             SetGlassBrushColor("GlassInputBgBrush", inputColor);
-            SetGlassBrushColor("GlassInputBorderBrush", Color.FromArgb(pureDarkGlass ? (byte)0x2E : (byte)0x28, 0xFF, 0xFF, 0xFF));
+            SetGlassBrushColor("GlassInputBorderBrush", Color.FromArgb(pureDarkGlass ? (byte)0x3E : (byte)0x28, 0xFF, 0xFF, 0xFF));
             SetGlassBrushColor("GlassSegmentTrackBgBrush", trackColor);
             SetGlassBrushColor("GlassSeparatorBrush", Color.FromArgb(pureDarkGlass ? (byte)0x24 : (byte)0x1F, 0xFF, 0xFF, 0xFF));
         }

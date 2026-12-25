@@ -153,6 +153,83 @@ internal static class W6PerformanceAndUxChecks
             "W6: MainPage.HeaderCollapse resolves CompactHeaderButton from Application.Current.Resources (Styles/GlassControls.xaml)");
 
         CheckLocalXamlResourceLookups(check, repoRoot);
+        CheckCrossWindowZOrderGuards(check, repoRoot);
+    }
+
+    private static void CheckCrossWindowZOrderGuards(Action<bool, string> check, string repoRoot)
+    {
+        string viewsDir = Path.Combine(repoRoot, "WallArchivist", "Views");
+        string helperSrc = File.ReadAllText(Path.Combine(viewsDir, "WindowMaterialHelper.cs"));
+        check(helperSrc.Contains("internal static void BringToFront(Window? window)", StringComparison.Ordinal)
+            && helperSrc.Contains("SetForegroundWindow(hwnd)", StringComparison.Ordinal)
+            && helperSrc.Contains("BringWindowToTop(hwnd)", StringComparison.Ordinal),
+            "W6.2: WindowMaterialHelper.BringToFront restores minimized windows and raises Z-order");
+
+        string wsQueue = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Queue.cs"));
+        check(wsQueue.Contains("await handler(Root.XamlRoot, this);", StringComparison.Ordinal),
+            "W6.2: WorkshopBrowserWindow passes its own XamlRoot & Window to modal dialog callbacks");
+
+        string subDlg = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs"));
+        string subShot = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Screenshot.cs"));
+        check(!subDlg.Contains("GetWindowHandle(App.Current.MainWindow)", StringComparison.Ordinal)
+            && !subShot.Contains("GetWindowHandle(App.Current.MainWindow)", StringComparison.Ordinal)
+            && subDlg.Contains("_ownerWindow", StringComparison.Ordinal),
+            "W6.2: WorkshopSubscribeDialog parents FilePickers to caller _ownerWindow instead of hardcoding MainWindow");
+
+        foreach (string file in new[]
+        {
+            "MainPage.WorkshopSubscribe.cs",
+            "MainPage.StatsAndVault.cs",
+            "MainPage.RandomDeck.cs",
+            "MainPage.BilibiliHarvest.cs"
+        })
+        {
+            string src = File.ReadAllText(Path.Combine(viewsDir, file));
+            check(!src.Contains("App.Current.MainWindow.Activate()", StringComparison.Ordinal),
+                $"W6.2: {file} uses WindowMaterialHelper.BringToFront instead of bare MainWindow.Activate()");
+        }
+
+        string memTrim = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "MemoryTrimHelper.cs"));
+        check(memTrim.Contains("SetProcessWorkingSetSizeEx", StringComparison.Ordinal)
+            && memTrim.Contains("GCLargeObjectHeapCompactionMode.CompactOnce", StringComparison.Ordinal),
+            "W6.2: MemoryTrimHelper compacts LOH and trims working set after debounce");
+
+        foreach (string file in new[]
+        {
+            "MainPage.WorkshopSubscribe.cs",
+            "MainPage.BilibiliHarvest.cs",
+            "MainPage.StatsAndVault.cs",
+            "MainPage.SimilarWallpapers.cs",
+            "MainPage.RandomDeck.cs",
+            "MainPage.HdExport.cs"
+        })
+        {
+            string src = File.ReadAllText(Path.Combine(viewsDir, file));
+            check(src.Contains("MemoryTrimHelper.RegisterWindowOpened()", StringComparison.Ordinal)
+                && src.Contains("MemoryTrimHelper.RegisterWindowClosed(", StringComparison.Ordinal),
+                $"W6.2: {file} balances MemoryTrimHelper open/close lifecycle");
+        }
+
+        string mainMat = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Materials.cs"));
+        check(mainMat.Contains("pureDarkGlass ? (byte)0x3E", StringComparison.Ordinal),
+            "W6.2: MainPage.Materials uses 0x3E rim alpha for GlassInputBorderBrush in dark liveGlass");
+
+        string wsCards = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Cards.cs"));
+        string wsVis = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Visuals.cs"));
+        check(wsCards.Contains("Background = _captionScrimBrush", StringComparison.Ordinal)
+            && wsVis.Contains("Color.FromArgb(0x8A, 0x08, 0x0D, 0x16)", StringComparison.Ordinal),
+            "W6.2: WorkshopBrowserWindow uses _captionScrimBrush for light-cover caption readability");
+
+        string biliTheme = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Theme.cs"));
+        string biliCell = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.CandidateCell.cs"));
+        check(biliTheme.Contains("Color.FromArgb(255, 110, 231, 183)", StringComparison.Ordinal)
+            && biliCell.Contains("Background = _metaScrimBrush", StringComparison.Ordinal),
+            "W6.2: BilibiliHarvestWindow brightens match metric (#6EE7B7) and backs metadata with _metaScrimBrush");
+
+        string studioV2 = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigPanel.StudioV2.cs"));
+        check(studioV2.Contains("if (presetCount % 2 == 1 && i == presetCount - 1)", StringComparison.Ordinal)
+            && studioV2.Contains("SetColumnSpan(btn, 2);", StringComparison.Ordinal),
+            "W6.2: StudioV2 spans trailing odd preset across 2 columns");
     }
 
     private static void CheckLocalXamlResourceLookups(Action<bool, string> check, string repoRoot)

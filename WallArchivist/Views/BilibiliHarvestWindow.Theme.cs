@@ -36,7 +36,17 @@ public sealed partial class BilibiliHarvestWindow
     private readonly SolidColorBrush _dotExactBrush = new(Color.FromArgb(255, 101, 215, 164));
     private readonly SolidColorBrush _dotPendingBrush = new(Color.FromArgb(255, 255, 198, 107));
     private readonly SolidColorBrush _dotConflictBrush = new(Color.FromArgb(255, 255, 137, 137));
-    private readonly SolidColorBrush _metricSimBrush = new(Color.FromArgb(255, 101, 215, 164));
+    private readonly SolidColorBrush _metricSimBrush = new(Color.FromArgb(255, 110, 231, 183));
+    private readonly LinearGradientBrush _metaScrimBrush = new()
+    {
+        StartPoint = new(0.5, 0),
+        EndPoint = new(0.5, 1),
+        GradientStops =
+        {
+            new GradientStop { Offset = 0, Color = Color.FromArgb(0x66, 0x08, 0x0D, 0x16) },
+            new GradientStop { Offset = 1, Color = Color.FromArgb(0x8E, 0x08, 0x0D, 0x16) }
+        }
+    };
     private readonly SolidColorBrush _metricSubsBrush = new(Color.FromArgb(255, 141, 186, 255));
     private readonly SolidColorBrush _metricSizeBrush = new(Color.FromArgb(255, 196, 172, 255));
     private readonly SolidColorBrush _segSceneBrush = new(Color.FromArgb(255, 96, 165, 250));
@@ -155,7 +165,17 @@ public sealed partial class BilibiliHarvestWindow
         WindowMaterialHelper.SetBrushColor(_dotExactBrush, light ? Color.FromArgb(255, 9, 105, 61) : Color.FromArgb(255, 101, 215, 164));
         WindowMaterialHelper.SetBrushColor(_dotPendingBrush, light ? Color.FromArgb(255, 139, 72, 0) : Color.FromArgb(255, 255, 198, 107));
         WindowMaterialHelper.SetBrushColor(_dotConflictBrush, light ? Color.FromArgb(255, 170, 31, 31) : Color.FromArgb(255, 255, 137, 137));
-        WindowMaterialHelper.SetBrushColor(_metricSimBrush, light ? Color.FromArgb(255, 9, 105, 61) : Color.FromArgb(255, 101, 215, 164));
+        WindowMaterialHelper.SetBrushColor(_metricSimBrush, light ? Color.FromArgb(255, 9, 105, 61) : Color.FromArgb(255, 110, 231, 183));
+        if (highContrast || !palette.IsTranslucent || light)
+        {
+            _metaScrimBrush.GradientStops[0].Color = Color.FromArgb(0, 0, 0, 0);
+            _metaScrimBrush.GradientStops[1].Color = Color.FromArgb(0, 0, 0, 0);
+        }
+        else
+        {
+            _metaScrimBrush.GradientStops[0].Color = Color.FromArgb(0x66, 0x08, 0x0D, 0x16);
+            _metaScrimBrush.GradientStops[1].Color = Color.FromArgb(0x8E, 0x08, 0x0D, 0x16);
+        }
         WindowMaterialHelper.SetBrushColor(_metricSubsBrush, light ? Color.FromArgb(255, 21, 85, 160) : Color.FromArgb(255, 141, 186, 255));
         WindowMaterialHelper.SetBrushColor(_metricSizeBrush, light ? Color.FromArgb(255, 104, 64, 168) : Color.FromArgb(255, 196, 172, 255));
 

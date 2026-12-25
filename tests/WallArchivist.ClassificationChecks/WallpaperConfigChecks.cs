@@ -213,8 +213,8 @@ internal static class WallpaperConfigChecks
 
         var store = new WallpaperConfigStore(profileDir.FullName);
         var prefs = store.GetPreferences();
-        check(Math.Abs(prefs.Opacity - 1.0) < 1e-6 && !prefs.AutoCollapse,
-            "WallpaperConfigWindowPreferences defaults to Opacity=1.0 and AutoCollapse=false");
+        check(Math.Abs(prefs.Opacity - 0.78) < 1e-6 && !prefs.AutoCollapse,
+            "WallpaperConfigWindowPreferences defaults to Opacity=0.78 and AutoCollapse=false");
         prefs.Opacity = .40;
         store.SavePreferences(prefs);
         var legacy = new WallpaperConfigStore(profileDir.FullName).GetPreferences();
@@ -428,8 +428,8 @@ internal static class WallpaperConfigChecks
     {
         // 1. Default preferences avoid double-attenuated window alpha and surprise mouse-leave auto-collapse
         var defaultPrefs = new WallpaperConfigWindowPreferences();
-        check(Math.Abs(defaultPrefs.Opacity - 1.0) < 1e-6 && !defaultPrefs.AutoCollapse,
-            "Astra P0-4/P1: Studio V2 defaults to Opacity=1.0 and AutoCollapse=false");
+        check(Math.Abs(defaultPrefs.Opacity - 0.78) < 1e-6 && !defaultPrefs.AutoCollapse,
+            "Astra P0-4/P1: Studio V2 defaults to Opacity=0.78 and AutoCollapse=false");
 
         // 2. Random Pick Deck NaN frame height predicate math regression (P0-2)
         static bool NeedsAspectFrameHeightUpdate(double currentHeight, double targetHeight) =>

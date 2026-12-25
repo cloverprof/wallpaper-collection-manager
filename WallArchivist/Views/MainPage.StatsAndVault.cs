@@ -54,10 +54,12 @@ public sealed partial class MainPage
             });
 
         var window = new UsageStatsWindow(options, initialTab);
+        MemoryTrimHelper.RegisterWindowOpened();
         window.Closed += (_, _) =>
         {
             if (ReferenceEquals(_usageStatsWindow, window))
                 _usageStatsWindow = null;
+            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };
         _usageStatsWindow = window;
         window.Activate();
@@ -104,7 +106,7 @@ public sealed partial class MainPage
         {
             try
             {
-                App.Current.MainWindow.Activate();
+                WindowMaterialHelper.BringToFront(App.Current.MainWindow);
                 if (WallpaperSetsToggle.IsChecked == true)
                     SetWallpaperSetsOpen(false);
 

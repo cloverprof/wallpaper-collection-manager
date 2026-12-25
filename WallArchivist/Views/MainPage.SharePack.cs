@@ -71,14 +71,17 @@ public sealed partial class MainPage
         }
     }
 
-    internal async Task OpenSharePackImportPickerAsync()
+    internal async Task OpenSharePackImportPickerAsync(XamlRoot? hostXamlRoot = null, Window? hostWindow = null)
     {
-        if (_editingClassification || _batchOperationRunning || ViewModel.IsLoading || XamlRoot is null) return;
+        XamlRoot? targetRoot = hostXamlRoot ?? XamlRoot;
+        if (_editingClassification || _batchOperationRunning || ViewModel.IsLoading || targetRoot is null) return;
+        Window targetWindow = hostWindow ?? App.Current.MainWindow;
+        WindowMaterialHelper.BringToFront(targetWindow);
         try
         {
             var picker = new FileOpenPicker();
             picker.FileTypeFilter.Add(".json");
-            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(targetWindow));
             var file = await picker.PickSingleFileAsync();
             if (file is null) return;
 
@@ -89,7 +92,7 @@ public sealed partial class MainPage
                 return;
             }
             string rawText = await File.ReadAllTextAsync(file.Path);
-            await OpenSharePackImportFromTextAsync(rawText);
+            await OpenSharePackImportFromTextAsync(rawText, hostXamlRoot, hostWindow);
         }
         catch (Exception ex) when (IsClassificationError(ex) || ex is COMException or InvalidOperationException)
         {
@@ -97,9 +100,12 @@ public sealed partial class MainPage
         }
     }
 
-    internal async Task OpenSharePackImportFromTextAsync(string rawText)
+    internal async Task OpenSharePackImportFromTextAsync(string rawText, XamlRoot? hostXamlRoot = null, Window? hostWindow = null)
     {
-        if (_editingClassification || _batchOperationRunning || ViewModel.IsLoading || XamlRoot is not { } root) return;
+        XamlRoot? targetRoot = hostXamlRoot ?? XamlRoot;
+        if (_editingClassification || _batchOperationRunning || ViewModel.IsLoading || targetRoot is not { } root) return;
+        if (hostWindow is not null)
+            WindowMaterialHelper.BringToFront(hostWindow);
         _editingClassification = true;
         try
         {

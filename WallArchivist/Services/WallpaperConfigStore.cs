@@ -22,7 +22,7 @@ internal enum WallpaperConfigDisplayMode
 internal sealed class WallpaperConfigWindowPreferences
 {
     public WallpaperConfigDisplayMode DisplayMode { get; set; } = WallpaperConfigDisplayMode.Floating;
-    public double Opacity { get; set; } = 1.0;
+    public double Opacity { get; set; } = 0.78;
     // Keep legacy alpha round-trippable for imported backups. Only use it as a surface tint.
     [System.Text.Json.Serialization.JsonIgnore]
     public double SurfaceOpacity => Opacity is >= .55 and <= 1 ? Opacity : .78;

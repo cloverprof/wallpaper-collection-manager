@@ -41,7 +41,7 @@ public sealed partial class MainPage
             && mainPresenter.State == OverlappedPresenterState.Minimized)
         {
             mainPresenter.Restore();
-            App.Current.MainWindow.Activate();
+            WindowMaterialHelper.BringToFront(App.Current.MainWindow);
         }
     }
 
@@ -51,12 +51,7 @@ public sealed partial class MainPage
 
         if (_bilibiliHarvestWindow is { } existing)
         {
-            if (existing.AppWindow.Presenter is OverlappedPresenter ep
-                && ep.State == OverlappedPresenterState.Minimized)
-            {
-                ep.Restore();
-            }
-            existing.Activate();
+            WindowMaterialHelper.BringToFront(existing);
             MinimizeMainWindowForBilibili();
             return;
         }
@@ -101,11 +96,13 @@ public sealed partial class MainPage
         };
 
         var win = new BilibiliHarvestWindow(options);
+        MemoryTrimHelper.RegisterWindowOpened();
         win.Closed += (_, _) =>
         {
             if (ReferenceEquals(_bilibiliHarvestWindow, win))
                 _bilibiliHarvestWindow = null;
             RestoreMainWindowAfterBilibili();
+            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };
         _bilibiliHarvestWindow = win;
         win.Activate();

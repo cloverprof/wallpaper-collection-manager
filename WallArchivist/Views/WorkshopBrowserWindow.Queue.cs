@@ -657,8 +657,8 @@ public sealed partial class WorkshopBrowserWindow
 
     private async void ImportSharePackButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_options.OpenSharePackImportAsync is not { } handler) return;
-        try { await handler(); }
+        if (_isClosed || _options.OpenSharePackImportAsync is not { } handler) return;
+        try { await handler(Root.XamlRoot, this); }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!_isClosed) _options.ShowToast?.Invoke(UiText.Get("导入文件失败"), FormatFriendlyError(ex));
@@ -734,8 +734,8 @@ public sealed partial class WorkshopBrowserWindow
 
     private async void OpenScreenshotLegacyButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_options.OpenScreenshotModeFallbackAsync is not { } handler) return;
-        try { await handler(); }
+        if (_isClosed || _options.OpenScreenshotModeFallbackAsync is not { } handler) return;
+        try { await handler(Root.XamlRoot, this); }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!_isClosed) _options.ShowToast?.Invoke(UiText.Get("操作失败"), FormatFriendlyError(ex));

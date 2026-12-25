@@ -28,10 +28,12 @@ public sealed partial class MainPage
 
         var window = new WallpaperHdExportWindow(wallpaper, enginePath);
         _hdExportWindow = window;
+        MemoryTrimHelper.RegisterWindowOpened();
         window.Closed += (_, _) =>
         {
             if (ReferenceEquals(_hdExportWindow, window))
                 _hdExportWindow = null;
+            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };
         window.Activate();
     }

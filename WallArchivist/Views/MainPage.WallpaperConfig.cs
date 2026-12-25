@@ -121,6 +121,7 @@ public sealed partial class MainPage
                 _wallpaperConfigOpen = false;
                 UpdateWallpaperConfigRailState();
             }
+            MemoryTrimHelper.ScheduleTrim(compactLoh: true);
         };
         _wallpaperConfigWindow = win;
         return win;

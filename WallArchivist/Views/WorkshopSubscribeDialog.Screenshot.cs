@@ -411,7 +411,7 @@ internal sealed partial class WorkshopSubscribeDialog
             var picker = new FileOpenPicker();
             foreach (string ext in SupportedImageExtensions)
                 picker.FileTypeFilter.Add(ext);
-            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_ownerWindow));
             var files = await picker.PickMultipleFilesAsync();
             if (_dialogClosed || files is null || files.Count == 0) return;
             await LoadImageFilesAsync(files.ToArray());
@@ -1736,7 +1736,7 @@ internal sealed partial class WorkshopSubscribeDialog
                 SuggestedFileName = $"{filePrefix}-{DateTime.Now:yyyyMMdd-HHmm}"
             };
             picker.FileTypeChoices.Add("PNG Image", [".png"]);
-            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_ownerWindow));
             var file = await picker.PickSaveFileAsync();
             if (file is null) return;
 

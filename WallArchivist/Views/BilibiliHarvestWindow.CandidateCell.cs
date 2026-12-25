@@ -141,12 +141,21 @@ public sealed partial class BilibiliHarvestWindow
         actionHost.Children.Add(hardStatus);
         actionHost.Children.Add(actionBtn);
 
+        var metaPlate = new Border
+        {
+            Background = _metaScrimBrush,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(6, 4, 6, 4),
+            Child = new StackPanel
+            {
+                Spacing = 4,
+                Children = { titleLink, metaText, metricRow, filterHint }
+            }
+        };
+
         var stack = new StackPanel { Spacing = 6 };
         stack.Children.Add(coverHost);
-        stack.Children.Add(titleLink);
-        stack.Children.Add(metaText);
-        stack.Children.Add(metricRow);
-        stack.Children.Add(filterHint);
+        stack.Children.Add(metaPlate);
         stack.Children.Add(actionHost);
 
         // Fixed 2 DIP border prevents any layout jump on hover/select/pulse (Astra Section 4.3).

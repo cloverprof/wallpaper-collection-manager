@@ -72,7 +72,7 @@ public sealed partial class MainPage
         if (_randomDeckWindow is { } existing)
         {
             existing.UpdatePool(scope, scopeLabel, isFiltered, switchToPk: startInPkMode ? true : null);
-            existing.Activate();
+            WindowMaterialHelper.BringToFront(existing);
             return;
         }
 
@@ -116,10 +116,12 @@ public sealed partial class MainPage
         };
 
         var win = new RandomPickDeckWindow(options);
+        MemoryTrimHelper.RegisterWindowOpened();
         win.Closed += (_, _) =>
         {
             if (ReferenceEquals(_randomDeckWindow, win))
                 _randomDeckWindow = null;
+            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };
         _randomDeckWindow = win;
         win.Activate();
@@ -132,7 +134,7 @@ public sealed partial class MainPage
         if (WallpaperSetsToggle.IsChecked == true)
             SetWallpaperSetsOpen(false);
 
-        App.Current.MainWindow.Activate();
+        WindowMaterialHelper.BringToFront(App.Current.MainWindow);
 
         var entry = WallpaperList.Items.OfType<WallpaperGalleryEntry>()
             .FirstOrDefault(item => item.Folder is null

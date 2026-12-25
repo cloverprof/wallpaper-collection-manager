@@ -27,6 +27,16 @@ public sealed partial class WorkshopBrowserWindow
     private readonly SolidColorBrush _veilBrush = new();
     private readonly SolidColorBrush _captionPlate = new();
     private readonly SolidColorBrush _badgeFgBrush = new();
+    private readonly LinearGradientBrush _captionScrimBrush = new()
+    {
+        StartPoint = new(0.5, 0),
+        EndPoint = new(0.5, 1),
+        GradientStops =
+        {
+            new GradientStop { Offset = 0, Color = Windows.UI.Color.FromArgb(0x8A, 0x08, 0x0D, 0x16) },
+            new GradientStop { Offset = 1, Color = Windows.UI.Color.FromArgb(0xB8, 0x08, 0x0D, 0x16) }
+        }
+    };
     private bool _isLightPalette;
     private bool _isCompactDensity;
     private readonly LinearGradientBrush _frost = new()
@@ -59,6 +69,22 @@ public sealed partial class WorkshopBrowserWindow
         _frost.GradientStops[0].Color = WindowMaterialHelper.ToWinUiColor(palette.PillBorder with { A = 54 });
         _frost.GradientStops[1].Color = WindowMaterialHelper.ToWinUiColor(palette.SpecStrip with { A = 94 });
         _frost.GradientStops[2].Color = WindowMaterialHelper.ToWinUiColor(palette.CardHover with { A = 146 });
+
+        if (!palette.IsTranslucent)
+        {
+            _captionScrimBrush.GradientStops[0].Color = Windows.UI.Color.FromArgb(0, 0, 0, 0);
+            _captionScrimBrush.GradientStops[1].Color = Windows.UI.Color.FromArgb(0, 0, 0, 0);
+        }
+        else if (palette.IsLight)
+        {
+            _captionScrimBrush.GradientStops[0].Color = Windows.UI.Color.FromArgb(0x96, 0xF8, 0xFA, 0xFC);
+            _captionScrimBrush.GradientStops[1].Color = Windows.UI.Color.FromArgb(0xC4, 0xF8, 0xFA, 0xFC);
+        }
+        else
+        {
+            _captionScrimBrush.GradientStops[0].Color = Windows.UI.Color.FromArgb(0x8A, 0x08, 0x0D, 0x16);
+            _captionScrimBrush.GradientStops[1].Color = Windows.UI.Color.FromArgb(0xB8, 0x08, 0x0D, 0x16);
+        }
     }
 
     private static void NameAction(FrameworkElement control, string label)

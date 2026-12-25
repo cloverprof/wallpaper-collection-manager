@@ -637,6 +637,61 @@ internal static class WindowMaterialHelper
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint hwnd);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(nint hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(nint hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool BringWindowToTop(nint hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(nint hWnd);
+
+    private const int SwRestore = 9;
+
+    /// <summary>
+    /// Reliably restores (if minimized), activates, and brings a WinUI Window to the top of the Z-order.
+    /// Avoids the WinUI Window.Activate() pitfall where minimized or occluded windows remain behind the caller.
+    /// </summary>
+    internal static void BringToFront(Window? window)
+    {
+        if (window is null) return;
+        try
+        {
+            if (window.AppWindow?.Presenter is OverlappedPresenter presenter
+                && presenter.State == OverlappedPresenterState.Minimized)
+            {
+                presenter.Restore();
+            }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+
+        nint hwnd = 0;
+        try { hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+
+        if (hwnd != 0)
+        {
+            if (IsIconic(hwnd))
+                _ = ShowWindow(hwnd, SwRestore);
+        }
+
+        try { window.Activate(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+
+        if (hwnd != 0)
+        {
+            _ = BringWindowToTop(hwnd);
+            _ = SetForegroundWindow(hwnd);
+        }
+    }
+
     internal static void PositionSecondaryWindow(
         Window secondary,
         Window? owner,

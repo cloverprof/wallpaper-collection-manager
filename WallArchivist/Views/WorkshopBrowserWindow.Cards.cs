@@ -313,7 +313,7 @@ public sealed partial class WorkshopBrowserWindow
 
         var infoArea = new Border
         {
-            Background = null,
+            Background = _captionScrimBrush,
             CornerRadius = new CornerRadius(0, 0, 9, 9),
             Height = CardCaptionHeight,
             Padding = new Thickness(8, 6, 8, 6),

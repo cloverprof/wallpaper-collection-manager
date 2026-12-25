@@ -1801,6 +1801,8 @@ internal sealed partial class WallpaperConfigPanel
 
             SetRow(btn, i / 2);
             SetColumn(btn, i % 2);
+            if (presetCount % 2 == 1 && i == presetCount - 1)
+                SetColumnSpan(btn, 2);
             presetGrid.Children.Add(btn);
             _fxPresetButtons[preset.Id] = btn;
             _fxPresetDots[preset.Id] = activeDot;

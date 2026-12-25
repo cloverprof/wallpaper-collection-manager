@@ -59,6 +59,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private readonly IWallpaperService? _wallpaperService;
     private readonly string? _engineExecutable;
     private readonly Action _onLibraryUpdated;
+    private readonly Window _ownerWindow;
 
     private readonly Button _searchTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
     private readonly Button _linksTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
@@ -203,12 +204,14 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         IWallpaperService? wallpaperService,
         XamlRoot root,
         Action onLibraryUpdated,
-        bool startInScreenshotMode = false)
+        bool startInScreenshotMode = false,
+        Window? ownerWindow = null)
     {
         _viewModel = viewModel;
         _wallpaperService = wallpaperService;
         _engineExecutable = wallpaperService?.GetWallpaperEnginePath();
         _onLibraryUpdated = onLibraryUpdated;
+        _ownerWindow = ownerWindow ?? App.Current.MainWindow;
         _ratingFilter = WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Questionable | WallpaperRatingFilter.Unknown;
 
         Title = null;
@@ -918,7 +921,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             picker.FileTypeFilter.Add(".md");
             picker.FileTypeFilter.Add(".csv");
             picker.FileTypeFilter.Add(".json");
-            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(App.Current.MainWindow));
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_ownerWindow));
             var file = await picker.PickSingleFileAsync();
             if (file is null) return;
             string content = await File.ReadAllTextAsync(file.Path);

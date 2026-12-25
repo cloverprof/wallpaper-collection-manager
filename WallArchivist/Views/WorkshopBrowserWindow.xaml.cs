@@ -56,8 +56,8 @@ internal sealed class WorkshopBrowserWindowOptions
     public Action? LaunchSteam { get; init; }
     public Action? LaunchWallpaperEngine { get; init; }
     public Func<WorkshopSearchQuery, CancellationToken, Task<WorkshopBrowsePage>>? RetryWebOnlyAsync { get; init; }
-    public Func<Task>? OpenScreenshotModeFallbackAsync { get; init; }
-    public Func<Task>? OpenSharePackImportAsync { get; init; }
+    public Func<XamlRoot?, Window?, Task>? OpenScreenshotModeFallbackAsync { get; init; }
+    public Func<XamlRoot?, Window?, Task>? OpenSharePackImportAsync { get; init; }
     public WorkshopFilterPresetsStore? PresetsStore { get; init; }
     public Func<IReadOnlyList<WorkshopBrowserPresetEntry>>? LoadPresets { get; init; }
     public Action<IReadOnlyList<WorkshopBrowserPresetEntry>>? SavePresets { get; init; }
