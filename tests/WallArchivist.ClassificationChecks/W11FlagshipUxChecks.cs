@@ -72,6 +72,36 @@ internal static class W11FlagshipUxChecks
             && quickLook.Contains("CloseQuickLookIfDisallowedByPublicMode", StringComparison.Ordinal)
             && quickLook.Contains("CloseQuickLookImmediate", StringComparison.Ordinal),
             "W11 F1: QuickLook guards text inputs, batch/organizer Space, Boss Key, and shutdown teardown");
+        check(quickLook.Contains("QuickLookMaxStreamBytes", StringComparison.Ordinal)
+            && quickLook.Contains("QuickLookMaxAnimatedGifBytes", StringComparison.Ordinal)
+            && quickLook.Contains("stream.Size > QuickLookMaxStreamBytes", StringComparison.Ordinal)
+            && quickLook.Contains("DecodePixelWidth = isGif", StringComparison.Ordinal),
+            "W11.2 P1-1: QuickLook caps stream size (64 MB), animated GIF size (16 MB), and GIF DecodePixelWidth");
+        check(quickLook.Contains("BindQuickLookWallpaper(nextWp, entries, nextIdx);", StringComparison.Ordinal)
+            && !quickLook.Contains("WallpaperList.Items\n            .OfType<WallpaperGalleryEntry>()", StringComparison.Ordinal),
+            "W11.2 P1-3: QuickLook step reuses resolved gallery entries without double scan");
+        check(quickLook.Contains("ThemeService.Active.ThemeChanged += OnQuickLookThemeChanged;", StringComparison.Ordinal)
+            && quickLook.Contains("ThemeService.Active.ThemeChanged -= OnQuickLookThemeChanged;", StringComparison.Ordinal)
+            && quickLook.Contains("ApplyQuickLookThemeBrushes()", StringComparison.Ordinal),
+            "W11.2 P1-4: QuickLook subscribes to ThemeChanged while open and unsubscribes on close");
+        check(!quickLook.Contains("catch { }", StringComparison.Ordinal)
+            && quickLook.Contains("HealthTypeLabel(wallpaper.WallpaperType)", StringComparison.Ordinal),
+            "W11.2 P2: QuickLook avoids bare catch and localizes WallpaperType");
+
+        string screenshotSvc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "ScreenshotOcrService.cs"));
+        check(screenshotSvc.Contains("MaxBatchImageFiles = 16", StringComparison.Ordinal)
+            && screenshotSvc.Contains("MaxImageFileBytes = 32L * 1024 * 1024", StringComparison.Ordinal)
+            && screenshotSvc.Contains("info.Length > MaxImageFileBytes", StringComparison.Ordinal)
+            && screenshotSvc.Contains("stream.Size > (ulong)MaxImageFileBytes", StringComparison.Ordinal),
+            "W11.2 P1-2: ScreenshotOcrService enforces 16-file batch cap and 32 MB file/stream size cap");
+
+        string screenshotDlg = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Screenshot.cs"));
+        check(screenshotDlg.Contains("ScreenshotOcrService.MaxBatchImageFiles", StringComparison.Ordinal)
+            && screenshotDlg.Contains("ScreenshotOcrService.MaxImageFileBytes", StringComparison.Ordinal)
+            && screenshotDlg.Contains("_dialogLifetimeCts.Token", StringComparison.Ordinal)
+            && !screenshotDlg.Contains("DecodeImageFileAsync(file.Path, CancellationToken.None)", StringComparison.Ordinal)
+            && !screenshotDlg.Contains("DecodeImageStreamAsync(stream, CancellationToken.None)", StringComparison.Ordinal),
+            "W11.2 P1-2: WorkshopSubscribeDialog.Screenshot enforces batch/size caps and dialog lifetime CancellationToken");
 
         string ratings = File.ReadAllText(Path.Combine(viewsDir, "MainPage.RatingFilters.cs"));
         check(ratings.Contains("CloseQuickLookIfDisallowedByPublicMode();", StringComparison.Ordinal),

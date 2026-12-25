@@ -355,12 +355,13 @@ internal sealed partial class WorkshopSubscribeDialog
             var data = Clipboard.GetContent();
             if (data.Contains(StandardDataFormats.Bitmap))
             {
+                var ct = _dialogLifetimeCts.Token;
                 var streamRef = await data.GetBitmapAsync();
-                if (_dialogClosed) return;
+                if (_dialogClosed || ct.IsCancellationRequested) return;
                 using var stream = await streamRef.OpenReadAsync();
-                if (_dialogClosed) return;
-                var decoded = await ScreenshotOcrService.DecodeImageStreamAsync(stream, CancellationToken.None);
-                if (_dialogClosed) return;
+                if (_dialogClosed || ct.IsCancellationRequested) return;
+                var decoded = await ScreenshotOcrService.DecodeImageStreamAsync(stream, ct);
+                if (_dialogClosed || ct.IsCancellationRequested) return;
                 if (decoded is null)
                 {
                     ShowStatus(UiText.Get("无法读取剪贴板中的图片内容，请重新截图后再试。"));
@@ -391,6 +392,7 @@ internal sealed partial class WorkshopSubscribeDialog
                     : UiText.Get("剪贴板中没有图片内容。"));
             }
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException)
         {
             if (!_dialogClosed)
@@ -429,24 +431,66 @@ internal sealed partial class WorkshopSubscribeDialog
 
     private async Task LoadImageFilesAsync(IReadOnlyList<StorageFile> files)
     {
-        var decodedList = new List<(string Label, DecodedImageBuffer Image)>();
-        foreach (var file in files)
+        if (_dialogClosed || files.Count == 0) return;
+        var ct = _dialogLifetimeCts.Token;
+        int cappedCount = Math.Min(files.Count, ScreenshotOcrService.MaxBatchImageFiles);
+        bool truncated = files.Count > cappedCount;
+        int skippedTooLarge = 0;
+
+        var decodedList = new List<(string Label, DecodedImageBuffer Image)>(cappedCount);
+        try
         {
-            if (_dialogClosed) return;
-            var decoded = await ScreenshotOcrService.DecodeImageFileAsync(file.Path, CancellationToken.None);
-            if (_dialogClosed) return;
-            if (decoded is not null)
-                decodedList.Add((file.Name, decoded));
+            for (int i = 0; i < cappedCount; i++)
+            {
+                if (_dialogClosed || ct.IsCancellationRequested) return;
+                var file = files[i];
+                if (!string.IsNullOrWhiteSpace(file.Path))
+                {
+                    try
+                    {
+                        var fi = new FileInfo(file.Path);
+                        if (fi.Exists && fi.Length > ScreenshotOcrService.MaxImageFileBytes)
+                        {
+                            skippedTooLarge++;
+                            continue;
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                    {
+                        continue;
+                    }
+                }
+
+                var decoded = await ScreenshotOcrService.DecodeImageFileAsync(file.Path, ct);
+                if (_dialogClosed || ct.IsCancellationRequested) return;
+                if (decoded is not null)
+                    decodedList.Add((file.Name, decoded));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
         }
 
-        if (_dialogClosed) return;
+        if (_dialogClosed || ct.IsCancellationRequested) return;
         if (decodedList.Count == 0)
         {
-            ShowStatus(UiText.Get("所选文件均无法作为图片读取。"));
+            ShowStatus(skippedTooLarge > 0
+                ? UiText.Get("部分或全部图片超过 32 MB 体积上限，已自动跳过。")
+                : UiText.Get("所选文件均无法作为图片读取。"));
             return;
         }
 
         await ProcessDecodedScreenshotsAsync(decodedList);
+        if (!_dialogClosed && (truncated || skippedTooLarge > 0))
+        {
+            string note = truncated && skippedTooLarge > 0
+                ? UiText.Get("已达到单次最多 16 张截图上限，仅加载前 16 张。") + " " + UiText.Get("部分或全部图片超过 32 MB 体积上限，已自动跳过。")
+                : truncated
+                    ? UiText.Get("已达到单次最多 16 张截图上限，仅加载前 16 张。")
+                    : UiText.Get("部分或全部图片超过 32 MB 体积上限，已自动跳过。");
+            ShowStatus(string.IsNullOrWhiteSpace(_statusText.Text) ? note : $"{_statusText.Text} {note}");
+        }
     }
 
     private async Task ProcessDecodedScreenshotsAsync(IReadOnlyList<(string Label, DecodedImageBuffer Image)> images)
@@ -1023,7 +1067,8 @@ internal sealed partial class WorkshopSubscribeDialog
                 else
                     ShowStatus(UiText.Get("未检测到支持的图片文件（PNG / JPG / WebP / BMP）。"));
             }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException)
+            catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException)
             {
                 if (!_dialogClosed) ShowStatus(UiText.Format($"读取拖拽图片失败。{ex.Message}"));
             }

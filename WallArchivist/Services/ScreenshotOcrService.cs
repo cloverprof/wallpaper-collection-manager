@@ -89,6 +89,9 @@ internal static class ScreenshotOcrService
             WarningMessage: UiText.Get("本机 Windows OCR 引擎暂不可用，已保留截图封面；可手动输入搜索词或切换到文本粘贴模式。"));
     }
 
+    public const int MaxBatchImageFiles = 16;
+    public const long MaxImageFileBytes = 32L * 1024 * 1024;
+
     public static async Task<DecodedImageBuffer?> DecodeImageStreamAsync(
         IRandomAccessStream stream,
         CancellationToken ct,
@@ -97,7 +100,9 @@ internal static class ScreenshotOcrService
         try
         {
             ct.ThrowIfCancellationRequested();
-            var decoder = await BitmapDecoder.CreateAsync(stream);
+            if (stream.Size == 0 || stream.Size > (ulong)MaxImageFileBytes)
+                return null;
+            var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(ct);
             if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return null;
 
             uint w = decoder.PixelWidth;
@@ -119,8 +124,9 @@ internal static class ScreenshotOcrService
                 BitmapAlphaMode.Straight,
                 transform,
                 ExifOrientationMode.RespectExifOrientation,
-                ColorManagementMode.DoNotColorManage);
+                ColorManagementMode.DoNotColorManage).AsTask(ct);
 
+            ct.ThrowIfCancellationRequested();
             return new DecodedImageBuffer(pixelProvider.DetachPixelData(), (int)w, (int)h);
         }
         catch (OperationCanceledException) { throw; }
@@ -145,12 +151,16 @@ internal static class ScreenshotOcrService
 
     public static async Task<DecodedImageBuffer?> DecodeImageFileAsync(string path, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        if (string.IsNullOrWhiteSpace(path)) return null;
         try
         {
+            ct.ThrowIfCancellationRequested();
             string fullPath = Path.GetFullPath(path);
-            var file = await StorageFile.GetFileFromPathAsync(fullPath);
-            using var stream = await file.OpenReadAsync();
+            var info = new FileInfo(fullPath);
+            if (!info.Exists || info.Length <= 0 || info.Length > MaxImageFileBytes)
+                return null;
+            var file = await StorageFile.GetFileFromPathAsync(fullPath).AsTask(ct);
+            using var stream = await file.OpenReadAsync().AsTask(ct);
             return await DecodeImageStreamAsync(stream, ct);
         }
         catch (OperationCanceledException) { throw; }

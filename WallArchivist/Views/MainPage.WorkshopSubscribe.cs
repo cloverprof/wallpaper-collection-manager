@@ -116,6 +116,7 @@ public sealed partial class MainPage
             if (!CanTouchUi) return;
             var imageFiles = items.OfType<StorageFile>()
                 .Where(f => DropImageExtensions.Contains(Path.GetExtension(f.Name)))
+                .Take(ScreenshotOcrService.MaxBatchImageFiles + 1)
                 .ToArray();
             if (imageFiles.Length == 0)
             {
@@ -169,6 +170,7 @@ public sealed partial class MainPage
             if (!CanTouchUi || !NoModalPopup() || ViewModel.IsLoading) return;
             var imageFiles = items.OfType<StorageFile>()
                 .Where(f => DropImageExtensions.Contains(Path.GetExtension(f.Name)))
+                .Take(ScreenshotOcrService.MaxBatchImageFiles + 1)
                 .ToArray();
             if (imageFiles.Length == 0) return;
             await OpenLegacyWorkshopSubscribeDialogAsync(startInScreenshotMode: true, initialImageFiles: imageFiles);

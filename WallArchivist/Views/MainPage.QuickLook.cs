@@ -25,9 +25,13 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
+    private const ulong QuickLookMaxStreamBytes = 64UL * 1024 * 1024;
+    private const ulong QuickLookMaxAnimatedGifBytes = 16UL * 1024 * 1024;
+
     private WeakReference<WallpaperGalleryEntry>? _hoveredGalleryEntry;
     private Grid? _quickLookOverlay;
     private Border? _quickLookCard;
+    private Grid? _quickLookMediaStage;
     private Image? _quickLookImage;
     private ProgressRing? _quickLookSpinner;
     private TextBlock? _quickLookCounterText;
@@ -37,9 +41,11 @@ public sealed partial class MainPage
     private Button? _quickLookPrevBtn;
     private Button? _quickLookNextBtn;
     private Button? _quickLookFavBtn;
+    private Button[]? _quickLookMiniActionButtons;
     private FontIcon? _quickLookFavIcon;
     private Grid? _quickLookLayoutGrid;
     private Border? _quickLookInfoPane;
+    private bool _quickLookThemeSubscribed;
     private CancellationTokenSource? _quickLookDecodeCts;
     private int _quickLookGeneration;
     private WallpaperInfo? _quickLookWallpaper;
@@ -164,11 +170,17 @@ public sealed partial class MainPage
         return null;
     }
 
-    private List<WallpaperGalleryEntry> CurrentQuickLookEntries() =>
-        WallpaperList.Items
-            .OfType<WallpaperGalleryEntry>()
-            .Where(static e => e.Folder is null && e.Wallpaper is not null)
-            .ToList();
+    private List<WallpaperGalleryEntry> CurrentQuickLookEntries()
+    {
+        var items = WallpaperList.Items;
+        var list = new List<WallpaperGalleryEntry>(items.Count);
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (items[i] is WallpaperGalleryEntry entry && entry.Folder is null && entry.Wallpaper is not null)
+                list.Add(entry);
+        }
+        return list;
+    }
 
     internal void OpenQuickLook(WallpaperInfo wallpaper)
     {
@@ -198,6 +210,11 @@ public sealed partial class MainPage
     internal void CloseQuickLookImmediate()
     {
         CancelQuickLookDecode();
+        if (_quickLookThemeSubscribed)
+        {
+            _quickLookThemeSubscribed = false;
+            ThemeService.Active.ThemeChanged -= OnQuickLookThemeChanged;
+        }
         _quickLookWallpaper = null;
         if (_quickLookImage is not null)
             _quickLookImage.Source = null;
@@ -207,6 +224,7 @@ public sealed partial class MainPage
             _quickLookOverlay = null;
         }
         _quickLookCard = null;
+        _quickLookMediaStage = null;
         _quickLookImage = null;
         _quickLookSpinner = null;
         _quickLookCounterText = null;
@@ -216,9 +234,75 @@ public sealed partial class MainPage
         _quickLookPrevBtn = null;
         _quickLookNextBtn = null;
         _quickLookFavBtn = null;
+        _quickLookMiniActionButtons = null;
         _quickLookFavIcon = null;
         _quickLookLayoutGrid = null;
         _quickLookInfoPane = null;
+    }
+
+    private void OnQuickLookThemeChanged(object? sender, EventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (CanTouchUi && IsQuickLookOpen)
+                ApplyQuickLookThemeBrushes();
+        });
+    }
+
+    private void ApplyQuickLookThemeBrushes()
+    {
+        if (_quickLookOverlay is null) return;
+        bool light = ThemeService.Active.Mode == ElementTheme.Light;
+        bool hc = ThemeService.Active.IsHighContrast;
+
+        var backdropBg = hc
+            ? ThemeService.Brush("BackgroundBrush")
+            : new SolidColorBrush(light ? Color.FromArgb(0x96, 0xEE, 0xF2, 0xF8) : Color.FromArgb(0xC2, 0x07, 0x0B, 0x12));
+        var cardBg = hc
+            ? ThemeService.Brush("BackgroundBrush")
+            : new SolidColorBrush(light ? Color.FromArgb(0xEC, 0xFA, 0xFC, 0xFF) : Color.FromArgb(0xE8, 0x0E, 0x14, 0x20));
+        var borderBrush = hc
+            ? ThemeService.Brush("TextPrimaryBrush")
+            : new SolidColorBrush(light ? Color.FromArgb(0x28, 0x0F, 0x17, 0x2A) : Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
+        var mediaBg = hc
+            ? ThemeService.Brush("SurfaceBrush")
+            : new SolidColorBrush(light ? Color.FromArgb(0x16, 0x0F, 0x17, 0x2A) : Color.FromArgb(0x52, 0x05, 0x08, 0x0F));
+        var primaryText = ThemeService.Brush("TextPrimaryBrush");
+        var secondaryText = ThemeService.Brush("TextSecondaryBrush");
+        var accentText = ThemeService.Brush("PrimaryBrush");
+
+        _quickLookOverlay.Background = backdropBg;
+        if (_quickLookCard is not null)
+        {
+            _quickLookCard.Background = cardBg;
+            _quickLookCard.BorderBrush = borderBrush;
+        }
+        if (_quickLookMediaStage is not null)
+            _quickLookMediaStage.Background = mediaBg;
+        if (_quickLookCounterText is not null)
+            _quickLookCounterText.Foreground = secondaryText;
+        if (_quickLookTitleText is not null)
+            _quickLookTitleText.Foreground = primaryText;
+        if (_quickLookRatingText is not null)
+            _quickLookRatingText.Foreground = accentText;
+        if (_quickLookMiniActionButtons is not null)
+        {
+            foreach (var btn in _quickLookMiniActionButtons)
+                btn.BorderBrush = borderBrush;
+        }
+        if (_quickLookMetaStack is not null)
+        {
+            foreach (var child in _quickLookMetaStack.Children)
+            {
+                if (child is Grid row && row.Children.Count >= 2)
+                {
+                    if (row.Children[0] is TextBlock lbl) lbl.Foreground = secondaryText;
+                    if (row.Children[1] is TextBlock val) val.Foreground = primaryText;
+                }
+            }
+        }
+        if (_quickLookWallpaper is { } wp)
+            UpdateQuickLookFavoriteIcon(wp);
     }
 
     private void CancelQuickLookDecode()
@@ -306,6 +390,7 @@ public sealed partial class MainPage
             Padding = new Thickness(8),
             Children = { _quickLookImage, _quickLookSpinner, _quickLookPrevBtn, _quickLookNextBtn }
         };
+        _quickLookMediaStage = mediaStage;
         mediaStage.PointerWheelChanged += (_, args) =>
         {
             int delta = args.GetCurrentPoint(mediaStage).Properties.MouseWheelDelta;
@@ -408,6 +493,7 @@ public sealed partial class MainPage
         var exportBtn = MakeMiniAction("\uE896", UiText.Get("导出图像 / 解包素材…") + " (E)", (_, _) => TriggerQuickLookExport(), out _);
         var tagBtn = MakeMiniAction("\uE8EC", UiText.Get("编辑标签") + " (T)", (_, _) => TriggerQuickLookTagEditor(), out _);
         _quickLookFavBtn = MakeMiniAction("\uE734", UiText.Get("收藏") + " (F)", (_, _) => ToggleQuickLookFavorite(), out _quickLookFavIcon);
+        _quickLookMiniActionButtons = [configBtn, exportBtn, tagBtn, _quickLookFavBtn];
 
         var miniGrid = new Grid { ColumnSpacing = 6 };
         for (int i = 0; i < 4; i++)
@@ -498,13 +584,23 @@ public sealed partial class MainPage
         _quickLookOverlay.Tapped += (_, _) => CloseQuickLookIfOpen();
         Canvas.SetZIndex(_quickLookOverlay, 950);
         MainGrid.Children.Add(_quickLookOverlay);
+        if (!_quickLookThemeSubscribed)
+        {
+            _quickLookThemeSubscribed = true;
+            ThemeService.Active.ThemeChanged += OnQuickLookThemeChanged;
+        }
     }
 
-    private void BindQuickLookWallpaper(WallpaperInfo wallpaper)
+    private void BindQuickLookWallpaper(
+        WallpaperInfo wallpaper,
+        IReadOnlyList<WallpaperGalleryEntry>? entries = null,
+        int knownIndex = -1)
     {
         _quickLookWallpaper = wallpaper;
-        var entries = CurrentQuickLookEntries();
-        int idx = entries.FindIndex(e => ReferenceEquals(e.Wallpaper, wallpaper) || Equals(e.Wallpaper, wallpaper));
+        entries ??= CurrentQuickLookEntries();
+        int idx = knownIndex >= 0 && knownIndex < entries.Count
+            ? knownIndex
+            : FindQuickLookEntryIndex(entries, wallpaper);
 
         if (_quickLookCounterText is not null)
             _quickLookCounterText.Text = idx >= 0 && entries.Count > 0 ? $"{idx + 1} / {entries.Count}" : "";
@@ -537,7 +633,7 @@ public sealed partial class MainPage
                 _quickLookMetaStack.Children.Add(row);
             }
 
-            AddMeta("类型", string.IsNullOrWhiteSpace(wallpaper.WallpaperType) ? null : wallpaper.WallpaperType);
+            AddMeta("类型", string.IsNullOrWhiteSpace(wallpaper.WallpaperType) ? null : HealthTypeLabel(wallpaper.WallpaperType));
             if (!string.IsNullOrWhiteSpace(wallpaper.ProjectJsonPath))
             {
                 var aspect = WallpaperAspectClassifier.Shared.Classify(wallpaper);
@@ -549,15 +645,44 @@ public sealed partial class MainPage
 
             if (ViewModel.CurrentClassificationIndex is { } idxRules && !string.IsNullOrWhiteSpace(wallpaper.ProjectJsonPath))
             {
-                var tags = idxRules.GetTags(wallpaper.ProjectJsonPath).ToArray();
-                string JoinKind(FacetKind kind) => string.Join(" · ", tags.Where(t => t.Key.Kind == kind).Select(t => t.Name).Distinct());
-                AddMeta("作品", JoinKind(FacetKind.Work));
-                AddMeta("角色", JoinKind(FacetKind.Character));
-                AddMeta("景色", JoinKind(FacetKind.Scenery));
+                List<string>? works = null, chars = null, sceneries = null;
+                foreach (var tag in idxRules.GetTags(wallpaper.ProjectJsonPath))
+                {
+                    if (string.IsNullOrWhiteSpace(tag.Name)) continue;
+                    switch (tag.Key.Kind)
+                    {
+                        case FacetKind.Work:
+                            works ??= new List<string>(2);
+                            if (!works.Contains(tag.Name, StringComparer.Ordinal)) works.Add(tag.Name);
+                            break;
+                        case FacetKind.Character:
+                            chars ??= new List<string>(2);
+                            if (!chars.Contains(tag.Name, StringComparer.Ordinal)) chars.Add(tag.Name);
+                            break;
+                        case FacetKind.Scenery:
+                            sceneries ??= new List<string>(2);
+                            if (!sceneries.Contains(tag.Name, StringComparer.Ordinal)) sceneries.Add(tag.Name);
+                            break;
+                    }
+                }
+                if (works is { Count: > 0 }) AddMeta("作品", string.Join(" · ", works));
+                if (chars is { Count: > 0 }) AddMeta("角色", string.Join(" · ", chars));
+                if (sceneries is { Count: > 0 }) AddMeta("景色", string.Join(" · ", sceneries));
             }
         }
 
         _ = LoadQuickLookImageAsync(wallpaper);
+    }
+
+    private static int FindQuickLookEntryIndex(IReadOnlyList<WallpaperGalleryEntry> entries, WallpaperInfo wallpaper)
+    {
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var candidate = entries[i].Wallpaper;
+            if (ReferenceEquals(candidate, wallpaper) || Equals(candidate, wallpaper))
+                return i;
+        }
+        return -1;
     }
 
     private void UpdateQuickLookFavoriteIcon(WallpaperInfo wallpaper)
@@ -578,7 +703,7 @@ public sealed partial class MainPage
         string? path = wallpaper.PreviewPath;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
 
-        int gen = ++_quickLookGeneration;
+        int gen = _quickLookGeneration;
         var cts = new CancellationTokenSource();
         _quickLookDecodeCts = cts;
         var token = cts.Token;
@@ -596,14 +721,18 @@ public sealed partial class MainPage
             using var stream = await ThemeArtwork.OpenNativeReadStreamAsync(path, token);
             if (token.IsCancellationRequested || gen != _quickLookGeneration || _quickLookImage is null || !CanTouchUi)
                 return;
+            if (stream.Size == 0 || stream.Size > QuickLookMaxStreamBytes)
+                return;
 
+            bool allowAnimatedGif = isGif && !lowMemory && stream.Size <= QuickLookMaxAnimatedGifBytes;
             var bmp = new BitmapImage
             {
                 DecodePixelType = DecodePixelType.Physical,
-                AutoPlay = isGif && !lowMemory
+                AutoPlay = allowAnimatedGif,
+                DecodePixelWidth = isGif
+                    ? (allowAnimatedGif ? 1080 : (lowMemory ? 960 : 1280))
+                    : (lowMemory ? 960 : 1440)
             };
-            if (!isGif)
-                bmp.DecodePixelWidth = lowMemory ? 960 : 1440;
 
             await bmp.SetSourceAsync(stream).AsTask(token);
             if (token.IsCancellationRequested || gen != _quickLookGeneration || _quickLookImage is null || !CanTouchUi)
@@ -617,6 +746,11 @@ public sealed partial class MainPage
         }
         finally
         {
+            if (ReferenceEquals(_quickLookDecodeCts, cts))
+            {
+                _quickLookDecodeCts = null;
+                try { cts.Dispose(); } catch (ObjectDisposedException) { }
+            }
             if (gen == _quickLookGeneration && _quickLookSpinner is not null)
             {
                 _quickLookSpinner.IsActive = false;
@@ -631,15 +765,19 @@ public sealed partial class MainPage
         var entries = CurrentQuickLookEntries();
         if (entries.Count <= 1) return;
 
-        int idx = entries.FindIndex(e => ReferenceEquals(e.Wallpaper, current) || Equals(e.Wallpaper, current));
+        int idx = FindQuickLookEntryIndex(entries, current);
         int nextIdx = idx < 0 ? 0 : (idx + delta + entries.Count) % entries.Count;
         var nextEntry = entries[nextIdx];
         if (nextEntry.Wallpaper is not { } nextWp) return;
 
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         ViewModel.SelectedWallpaper = nextWp;
-        try { WallpaperList.ScrollIntoView(nextEntry); } catch { }
-        BindQuickLookWallpaper(nextWp);
+        try { WallpaperList.ScrollIntoView(nextEntry); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or COMException)
+        {
+            System.Diagnostics.Debug.WriteLine($"QuickLook ScrollIntoView skipped: {ex.Message}");
+        }
+        BindQuickLookWallpaper(nextWp, entries, nextIdx);
     }
 
     private void HandleQuickLookPreviewKeyDown(KeyRoutedEventArgs e)
