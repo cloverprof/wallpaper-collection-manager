@@ -23,6 +23,55 @@ internal static class WorkshopControllerChecks
         TestPreviewEvictionRaceAndCanBindGuard(check).GetAwaiter().GetResult();
         TestNativeImageStreamGuard(check);
         TestDownloaderFallbackAndExpandedCollections(check).GetAwaiter().GetResult();
+        TestWave4CrossWindowAndMemoryInvariants(check);
+    }
+
+    private static void TestWave4CrossWindowAndMemoryInvariants(Action<bool, string> check)
+    {
+        check(WorkshopPreviewCacheLimits.DefaultMaxActiveGifStreams == 10,
+            "Wave W4.0: DefaultMaxActiveGifStreams is capped at 10 (reduced from 24)");
+
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
+            dir = dir.Parent;
+        check(dir is not null, "Wave W4.0: Located WallArchivist repository root");
+        if (dir is null) return;
+
+        string viewsDir = Path.Combine(dir.FullName, "WallArchivist", "Views");
+        string servicesDir = Path.Combine(dir.FullName, "WallArchivist", "Services");
+        string vmDir = Path.Combine(dir.FullName, "WallArchivist", "ViewModels");
+
+        string wsMain = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
+        string wsQueue = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Queue.cs"));
+        string wsVis = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Visuals.cs"));
+        string mpConfig = File.ReadAllText(Path.Combine(viewsDir, "MainPage.WallpaperConfig.cs"));
+        string shotSrc = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Screenshot.cs"));
+        string imgCache = File.ReadAllText(Path.Combine(servicesDir, "ImageCacheService.cs"));
+        string vmClass = File.ReadAllText(Path.Combine(vmDir, "MainViewModel.Classification.cs"));
+
+        check(!wsMain.Contains("SetWindowLongPtr", StringComparison.Ordinal)
+            && wsMain.Contains("Dictionary<ulong, WorkshopBrowseItem> _selectedItems", StringComparison.Ordinal)
+            && wsMain.Contains("darkLiveGlass", StringComparison.Ordinal),
+            "Wave W4.0: WorkshopBrowserWindow drops Win32 owner binding, retains cross-page _selectedItems, and respects dark liveGlass");
+
+        check(wsQueue.Contains("CanPreview(bi.Item.Rating)", StringComparison.Ordinal)
+            && wsQueue.Contains("_selectedItems.Values", StringComparison.Ordinal)
+            && wsQueue.Contains("WallpaperContentRating.Unknown", StringComparison.Ordinal)
+            && wsQueue.Contains("请先勾选至少一项可订阅的工坊壁纸。", StringComparison.Ordinal)
+            && wsQueue.Contains("当前下载队列没有失败项。", StringComparison.Ordinal),
+            "Wave W4.0: WorkshopBrowserWindow gates SelectAll with CanPreview, uses Unknown rating on direct stubs, and sets disabled tooltips");
+
+        check(wsVis.Contains("darkPureGlass", StringComparison.Ordinal)
+            && !mpConfig.Contains("Color.FromArgb(224, 18, 22, 31)", StringComparison.Ordinal)
+            && mpConfig.Contains("ComputeSurfacePalette", StringComparison.Ordinal),
+            "Wave W4.0: WorkshopBrowserWindow.Visuals and MainPage.WallpaperConfig respect dark surface=0 liquid glass without opaque floors");
+
+        check(shotSrc.Contains("MaxSourceCoverBitmaps = 24", StringComparison.Ordinal)
+            && shotSrc.Contains("CacheSourceCoverBitmap(", StringComparison.Ordinal)
+            && imgCache.Contains("EstimatedBandBytes()", StringComparison.Ordinal)
+            && vmClass.Contains("FillPreferences(wallpaper, prefBuffer!", StringComparison.Ordinal)
+            && !vmClass.Contains("Preferences(wallpaper).ToArray()", StringComparison.Ordinal),
+            "Wave W4.0: Thermo-nuclear memory & hot-path fixes wired (24-entry screenshot LRU, band pressure token, zero per-item ToArray)");
     }
 
     private static async Task TestDebounceAndRequestEpochOrdering(Action<bool, string> check)

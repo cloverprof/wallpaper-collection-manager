@@ -280,12 +280,12 @@ public sealed partial class MainPage
             }
             UpdateSidebarGlassBrush();
             UpdateSidebarCaptionPadding();
-            DispatcherQueue.TryEnqueue(SyncTitleBarCaptionForActiveSurface);
+            DispatcherQueue.TryEnqueue(() => { if (CanTouchUi) SyncTitleBarCaptionForActiveSurface(); });
         }
         else if (WallpaperConfigSidebarHost.Visibility == Visibility.Visible)
         {
             UpdateSidebarCaptionPadding();
-            DispatcherQueue.TryEnqueue(SyncTitleBarCaptionForActiveSurface);
+            DispatcherQueue.TryEnqueue(() => { if (CanTouchUi) SyncTitleBarCaptionForActiveSurface(); });
         }
         UpdateWallpaperConfigRailState();
     }
@@ -343,7 +343,7 @@ public sealed partial class MainPage
         {
             try
             {
-                if (!_wallpaperConfigOpen || _wallpaperConfigPanel is null) return;
+                if (!CanTouchUi || !_wallpaperConfigOpen || _wallpaperConfigPanel is null) return;
                 var matched = ViewModel.AllWallpapersSnapshot.FirstOrDefault(w =>
                     string.Equals(w.ProjectJsonPath, projectJsonPath, StringComparison.OrdinalIgnoreCase));
                 if (matched is not null && !Equals(_wallpaperConfigPanel.CurrentWallpaper, matched))
@@ -376,8 +376,13 @@ public sealed partial class MainPage
             return;
         }
 
-        bool light = theme.Mode == ElementTheme.Light;
-        Color target = light ? Color.FromArgb(232, 244, 246, 250) : Color.FromArgb(224, 18, 22, 31);
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, App.Current.MainWindow);
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        Color target = !palette.IsLight && (signature.Material.LiveGlassAttached || palette.Panel.A == 0)
+            ? WindowMaterialHelper.ToWinUiColor(palette.Panel)
+            : palette.IsLight
+                ? Color.FromArgb(Math.Clamp(palette.Panel.A, (byte)160, (byte)232), 244, 246, 250)
+                : WindowMaterialHelper.ToWinUiColor(palette.Panel);
         if (WallpaperConfigSidebarHost.Background is SolidColorBrush existing && !ReferenceEquals(existing, ThemeService.Brush("SideBrush")))
             existing.Color = target;
         else

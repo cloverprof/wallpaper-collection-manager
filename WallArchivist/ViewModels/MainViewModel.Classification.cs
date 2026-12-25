@@ -725,6 +725,7 @@ public partial class MainViewModel
 
         var result = new List<WallpaperInfo>(source.Count > 0 ? Math.Min(source.Count, 256) : 0);
         var index = _classificationIndex;
+        List<string>? prefBuffer = query.IsEmpty ? null : new List<string>(4);
 
         for (int i = 0; i < source.Count; i++)
         {
@@ -768,12 +769,12 @@ public partial class MainViewModel
                     if (preferences.Length > 0 && !MatchesPreferences(wallpaper, preferences)) continue;
                     if (!query.IsEmpty)
                     {
-                        var prefs = Preferences(wallpaper).ToArray();
+                        FillPreferences(wallpaper, prefBuffer!);
                         bool isWeFav = workshopFavorites?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true;
                         var ctx = new WallpaperSearchContext(
                             wallpaper,
                             index,
-                            prefs,
+                            prefBuffer!,
                             PreferenceKey,
                             HasWallpaperTagOverrides(wallpaper),
                             isWeFav,
@@ -790,10 +791,11 @@ public partial class MainViewModel
                     if (missingCharacter || indexedFilters.Length > 0 || preferences.Length > 0) continue;
                     if (!query.IsEmpty)
                     {
+                        FillPreferences(wallpaper, prefBuffer!);
                         var ctx = new WallpaperSearchContext(
                             wallpaper,
                             null,
-                            Preferences(wallpaper).ToArray(),
+                            prefBuffer!,
                             PreferenceKey,
                             HasWallpaperTagOverrides(wallpaper),
                             workshopFavorites?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true,
@@ -859,19 +861,52 @@ public partial class MainViewModel
             .Select(group =>
             {
                 var key = new FacetKey(FacetKind.Preference, group.Key);
-                var cover = group.MinBy(entry => coverPriority(key, entry.Wallpaper));
-                var metricsList = group.Select(entry => SortMetricsOf(entry.Wallpaper)).ToArray();
-                return new FacetOption(key, group.First().Name, group.Count(), cover.Wallpaper.ProjectJsonPath)
+                string firstName = "";
+                int count = 0;
+                int bestPriority = int.MaxValue;
+                string? coverPath = null;
+                uint latestSub = 0;
+                long totalBytes = 0;
+                int knownSizeCount = 0;
+                uint latestCreated = 0;
+                uint latestUpdated = 0;
+                ulong maxSubs = 0;
+                ulong maxFavs = 0;
+                double bestScore = double.MinValue;
+                int approvedCount = 0;
+
+                foreach (var entry in group)
                 {
-                    LatestSubscriptionTime = metricsList.Max(m => m.SubscriptionTime),
-                    TotalBytes = metricsList.Sum(m => m.DiskBytes),
-                    KnownSizeCount = metricsList.Count(m => m.DiskBytes > 0),
-                    LatestCreationTime = metricsList.Max(m => m.CreationTime),
-                    LatestUpdateTime = metricsList.Max(m => m.UpdateTime),
-                    MaxSubscribers = metricsList.Max(m => m.Subscribers),
-                    MaxFavorites = metricsList.Max(m => m.Favorites),
-                    BestScore = metricsList.Max(m => m.Score),
-                    ApprovedCount = metricsList.Count(m => m.IsApproved)
+                    if (count == 0) firstName = entry.Name;
+                    count++;
+                    int priority = coverPriority(key, entry.Wallpaper);
+                    if (priority < bestPriority)
+                    {
+                        bestPriority = priority;
+                        coverPath = entry.Wallpaper.ProjectJsonPath;
+                    }
+                    var m = SortMetricsOf(entry.Wallpaper);
+                    if (m.SubscriptionTime > latestSub) latestSub = m.SubscriptionTime;
+                    if (m.DiskBytes > 0) { totalBytes += m.DiskBytes; knownSizeCount++; }
+                    if (m.CreationTime > latestCreated) latestCreated = m.CreationTime;
+                    if (m.UpdateTime > latestUpdated) latestUpdated = m.UpdateTime;
+                    if (m.Subscribers > maxSubs) maxSubs = m.Subscribers;
+                    if (m.Favorites > maxFavs) maxFavs = m.Favorites;
+                    if (m.Score > bestScore) bestScore = m.Score;
+                    if (m.IsApproved) approvedCount++;
+                }
+
+                return new FacetOption(key, firstName, count, coverPath)
+                {
+                    LatestSubscriptionTime = latestSub,
+                    TotalBytes = totalBytes,
+                    KnownSizeCount = knownSizeCount,
+                    LatestCreationTime = latestCreated,
+                    LatestUpdateTime = latestUpdated,
+                    MaxSubscribers = maxSubs,
+                    MaxFavorites = maxFavs,
+                    BestScore = count > 0 ? bestScore : 0.0,
+                    ApprovedCount = approvedCount
                 };
             })
             .OrderByDescending(option => option.Count).ThenBy(option => option.Name).ToArray();
@@ -1228,6 +1263,25 @@ public partial class MainViewModel
                     SaveWallpaperTagChanges(currentIndex, previousSnapshot, undoDescription: null);
             });
         }
+    }
+
+    private void FillPreferences(WallpaperInfo wallpaper, List<string> target, bool includeUnmarked = true)
+    {
+        target.Clear();
+        if (wallpaper.IsFavorite) target.Add(LocalFavoriteLabel);
+        if (wallpaper.Category is { Length: > 0 } category && category != "All")
+            target.Add($"手动分类：{category}");
+        if (wallpaper.Groups is { Count: > 0 } groups)
+        {
+            foreach (string group in groups) target.Add(ManualGroupPrefix + group);
+        }
+        bool hasEnginePref = wallpaper.WorkshopId is { } id && _enginePreferences.TryGetValue(id, out var settings);
+        if (hasEnginePref)
+        {
+            foreach (string setting in _enginePreferences[wallpaper.WorkshopId!]) target.Add(setting);
+        }
+        if (includeUnmarked && target.Count == 0 && !hasEnginePref)
+            target.Add("无本地喜好标记");
     }
 
     private IEnumerable<string> Preferences(WallpaperInfo wallpaper, bool includeUnmarked = true)

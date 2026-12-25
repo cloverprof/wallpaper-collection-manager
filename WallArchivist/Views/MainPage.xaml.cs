@@ -1359,7 +1359,7 @@ namespace WallArchivist.Views
                 if (DispatcherQueue.HasThreadAccess)
                     ApplyWallpaperEngineIcon(icon);
                 else
-                    DispatcherQueue.TryEnqueue(() => ApplyWallpaperEngineIcon(icon));
+                    DispatcherQueue.TryEnqueue(() => { if (CanTouchUi) ApplyWallpaperEngineIcon(icon); });
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {

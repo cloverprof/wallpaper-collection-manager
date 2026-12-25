@@ -825,7 +825,7 @@ if (-not $readyToSwap) {
     try {
         $logPath = Join-Path $WorkDir 'update-abort.log'
         "Aborted update: process $CurrentPid still running or $exePath remained locked after 30s timeout." | Set-Content -LiteralPath $logPath -Encoding UTF8
-    } catch { }
+    } catch { Write-Warning "Unable to write update-abort.log: $($_.Exception.Message)" }
     exit 1
 }
 
@@ -918,7 +918,7 @@ try {
     try {
         $logPath = Join-Path $WorkDir 'update-rollback.log'
         "Update copy failed ($errMsg); rolling back from $BackupDir" | Set-Content -LiteralPath $logPath -Encoding UTF8
-    } catch { }
+    } catch { Write-Warning "Unable to write update-rollback.log: $($_.Exception.Message)" }
     try {
         $backupFiles = Get-ChildItem -LiteralPath $BackupDir -Recurse -File -ErrorAction SilentlyContinue
         foreach ($bf in $backupFiles) {
@@ -929,10 +929,12 @@ try {
             if ($restoreParent -and -not (Test-Path -LiteralPath $restoreParent)) {
                 New-Item -ItemType Directory -Force -Path $restoreParent | Out-Null
             }
-            try { Copy-Item -LiteralPath $bf.FullName -Destination $restoreDest -Force } catch { }
+            try { Copy-Item -LiteralPath $bf.FullName -Destination $restoreDest -Force }
+            catch { Write-Warning "Rollback copy failed for ${rel}: $($_.Exception.Message)" }
         }
-    } catch { }
-    try { Start-WallArchivistRelaunch } catch { }
+    } catch { Write-Warning "Rollback sweep failed: $($_.Exception.Message)" }
+    try { Start-WallArchivistRelaunch }
+    catch { Write-Warning "Relaunch after rollback failed: $($_.Exception.Message)" }
     exit 1
 }
 
@@ -943,7 +945,7 @@ Start-WallArchivistRelaunch
 try {
     Start-Sleep -Milliseconds 500
     Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
-} catch { }
+} catch { Write-Warning "Temp cleanup skipped: $($_.Exception.Message)" }
 """;
 
         File.WriteAllText(psPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));

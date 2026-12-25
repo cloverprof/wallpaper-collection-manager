@@ -460,7 +460,7 @@ public sealed partial class WorkshopBrowserWindow
         _suppressUiEvents = true;
         try
         {
-            holder.SelectBox.IsChecked = _selectedIds.Contains(item.Id);
+            holder.SelectBox.IsChecked = _selectedItems.ContainsKey(item.Id);
             holder.SelectBox.IsEnabled = !installed && !queued;
             holder.SelectPlate.Visibility = holder.SelectBox.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -473,11 +473,11 @@ public sealed partial class WorkshopBrowserWindow
     private void OnCardSelectionChanged(CardHolder holder, bool isChecked)
     {
         if (_isClosed || !holder.Root.IsLoaded || _suppressUiEvents || holder.BoundItem is null) return;
-        int prevCount = _selectedIds.Count;
+        int prevCount = _selectedItems.Count;
         ulong id = holder.BoundItem.Id;
-        if (isChecked) _selectedIds.Add(id);
-        else _selectedIds.Remove(id);
-        if ((prevCount == 0) != (_selectedIds.Count == 0))
+        if (isChecked) _selectedItems[id] = holder.BoundItem;
+        else _selectedItems.Remove(id);
+        if ((prevCount == 0) != (_selectedItems.Count == 0))
         {
             foreach (var h in _realizedCards)
                 if (!_isClosed && h.Root.IsLoaded) PaintCard(h);

@@ -1880,7 +1880,10 @@ public sealed class PersonalDataVaultService : IDisposable
                         break;
                 }
             }
-            catch (JsonException) { }
+            catch (JsonException ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"PersonalDataVaultService skipped malformed vault JSON ({key}): {ex.Message}");
+            }
         }
 
         return new VaultItemCounts(

@@ -375,7 +375,7 @@ internal sealed class WallpaperConfigWindow : Window
 
     private void OnLiveGlassChanged()
     {
-        if (!IsWindowVisible(_hwnd)) return;
+        if (_isCleanedUp || !IsWindowVisible(_hwnd)) return;
         ApplyThemeSurface();
     }
 

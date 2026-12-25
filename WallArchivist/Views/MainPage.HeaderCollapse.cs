@@ -925,6 +925,7 @@ public sealed partial class MainPage
                 // Low priority lets the freshly shown CategoryBar complete layout before anchoring the flyout.
                 DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
                 {
+                    if (!CanTouchUi) return;
                     if (CategoryBar.Visibility == Visibility.Visible && GallerySortButton.Visibility == Visibility.Visible)
                         GallerySortButton_Click(GallerySortButton, new RoutedEventArgs());
                 });
@@ -938,7 +939,7 @@ public sealed partial class MainPage
     private void FocusAfterHeaderExpand(Control control, FocusState state)
     {
         if (TryFocus()) return;
-        DispatcherQueue.TryEnqueue(() => TryFocus());
+        DispatcherQueue.TryEnqueue(() => { if (CanTouchUi) TryFocus(); });
 
         bool TryFocus()
         {

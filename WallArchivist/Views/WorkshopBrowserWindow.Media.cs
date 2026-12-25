@@ -81,7 +81,8 @@ public sealed partial class WorkshopBrowserWindow
         DetachPreviewElements([detail.Id]);
         PurgePreviewEntries([detail.Id]);
         _rawPageItems[index] = detail;
-        if (!_ratingFilter.Allows(detail.Item.Rating)) _selectedIds.Remove(detail.Id);
+        if (!_ratingFilter.Allows(detail.Item.Rating)) _selectedItems.Remove(detail.Id);
+        else if (_selectedItems.ContainsKey(detail.Id)) _selectedItems[detail.Id] = detail;
         RebuildVisibleItems();
     }
 

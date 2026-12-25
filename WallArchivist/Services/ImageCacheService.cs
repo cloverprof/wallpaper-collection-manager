@@ -212,6 +212,18 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
         }
     }
 
+    private long EstimatedBandBytes()
+    {
+        double widthFactor = _cardAspectRatio switch
+        {
+            CardAspectRatio.FourThree => 4.0 / 3.0,
+            CardAspectRatio.Widescreen => 16.0 / 9.0,
+            _ => 1.0
+        };
+        int h = Math.Max(1, (int)Math.Round(CardLayoutSpec.FrostedDecodeWidth / widthFactor));
+        return Math.Max(4096L, (long)CardLayoutSpec.FrostedDecodeWidth * h * 4L);
+    }
+
     private void AddToBandCache(string fullPath, ImageSource source)
     {
         if (_bandCache.TryGetValue(fullPath, out var existing))
@@ -224,6 +236,7 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
             _bandCache.Remove(oldest.Value);
             _bandLruOrder.RemoveFirst();
         }
+        _pressure.AddOrUpdate(source, new NativePressureToken(EstimatedBandBytes()));
         var node = _bandLruOrder.AddLast(fullPath);
         _bandCache.Add(fullPath, new Thumbnail(source, node));
     }

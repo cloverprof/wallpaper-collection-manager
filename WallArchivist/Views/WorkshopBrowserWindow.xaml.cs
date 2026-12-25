@@ -129,7 +129,8 @@ public sealed partial class WorkshopBrowserWindow : Window
     private WorkshopBrowsePage? _currentPageData;
     private List<WorkshopBrowseItem> _rawPageItems = [];
     private readonly ObservableCollection<WorkshopBrowseItem> _visibleItems = [];
-    private readonly HashSet<ulong> _selectedIds = [];
+    private readonly Dictionary<ulong, WorkshopBrowseItem> _selectedItems = [];
+    private string _lastSearchTextForSelection = "";
     private WorkshopBrowseItem? _activeDetailItem;
 
     // Interactive tour chrome
@@ -171,9 +172,6 @@ public sealed partial class WorkshopBrowserWindow : Window
     private string? _lastDetectedPasteTarget;
     private ulong _lastDetectedPasteId;
     private bool _lastDetectedPasteIsCollection;
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
 
     internal WorkshopBrowserWindow(WorkshopBrowserWindowOptions options)
     {
@@ -231,11 +229,10 @@ public sealed partial class WorkshopBrowserWindow : Window
         Title = UiText.Get("创意工坊浏览");
 
         var owner = App.Current.MainWindow;
-        var ownerHwnd = WindowNative.GetWindowHandle(owner);
-        var hwnd = WindowNative.GetWindowHandle(this);
 
-        // Mandatory liquid-glass ordering: presenter -> icon -> titlebar -> owner HWND -> placement
+        // Mandatory liquid-glass ordering: presenter -> icon -> titlebar -> placement
         // BEFORE ApplyThemeResources() attaches SystemBackdrop and wall_glass.dll.
+        // Keep independent top-level workbench (no Win32 owner binding) so it minimizes/focuses freely.
         var presenter = OverlappedPresenter.Create();
         presenter.IsMinimizable = true;
         presenter.IsMaximizable = true;
@@ -247,9 +244,6 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarDragArea);
-
-        if (ownerHwnd != 0 && hwnd != 0 && ownerHwnd != hwnd)
-            _ = SetWindowLongPtr(hwnd, -8, ownerHwnd);
 
         WindowMaterialHelper.PositionSecondaryWindow(
             this, owner,
@@ -440,18 +434,19 @@ public sealed partial class WorkshopBrowserWindow : Window
         _lastThemeSignature = signature;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
         bool light = palette.IsLight;
+        bool darkLiveGlass = !light && palette.IsTranslucent && (signature.Material.LiveGlassAttached || palette.Panel.A == 0);
 
-        WindowMaterialHelper.SetBrushColor(_panelBrush, Surface(palette.Panel, 130, 214));
-        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, Surface(palette.PanelSubtle, 20, 92));
-        WindowMaterialHelper.SetBrushColor(_cardBrush, Surface(palette.Card, 150, 210));
-        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, Surface(palette.CardHover, 166, 226));
-        WindowMaterialHelper.SetBrushColor(_specStripBrush, Surface(palette.SpecStrip, 108, 206));
-        WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, Surface(palette.CoverFallback, 120, 190));
+        WindowMaterialHelper.SetBrushColor(_panelBrush, Surface(palette.Panel, 130, 214, darkLiveGlass));
+        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, Surface(palette.PanelSubtle, 20, 92, darkLiveGlass));
+        WindowMaterialHelper.SetBrushColor(_cardBrush, Surface(palette.Card, 150, 210, darkLiveGlass));
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, Surface(palette.CardHover, 166, 226, darkLiveGlass));
+        WindowMaterialHelper.SetBrushColor(_specStripBrush, Surface(palette.SpecStrip, 108, 206, darkLiveGlass));
+        WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, Surface(palette.CoverFallback, 120, 190, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
         WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
         WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
         WindowMaterialHelper.SetBrushColor(_tabActiveBgBrush, palette.TabActiveBackground);
-        WindowMaterialHelper.SetBrushColor(_pillBgBrush, Surface(palette.PillBackground, 120, 210));
+        WindowMaterialHelper.SetBrushColor(_pillBgBrush, Surface(palette.PillBackground, 120, 210, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_pillBorderBrush, palette.PillBorder);
         WindowMaterialHelper.SetBrushColor(_accentBrush, signature.PrimaryColor);
 

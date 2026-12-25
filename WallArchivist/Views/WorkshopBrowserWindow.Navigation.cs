@@ -260,6 +260,18 @@ public sealed partial class WorkshopBrowserWindow
 
         try
         {
+            // Clear cross-page selections ONLY when the user starts a genuinely new search term
+            string normalizedSearch = (query.SearchText ?? "").Trim();
+            if (!string.Equals(_lastSearchTextForSelection, normalizedSearch, StringComparison.Ordinal))
+            {
+                _lastSearchTextForSelection = normalizedSearch;
+                if (_selectedItems.Count > 0)
+                {
+                    _selectedItems.Clear();
+                    UpdateSelectionSummary();
+                }
+            }
+
             string querySig = BuildQuerySignature(query);
             if (!string.Equals(_lastQuerySignature, querySig, StringComparison.Ordinal))
             {

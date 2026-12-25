@@ -90,8 +90,11 @@ internal sealed partial class WorkshopSubscribeDialog
     private readonly Button _saveCollageButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 12, CornerRadius = new CornerRadius(5) };
     private readonly Button _copyUnmatchedTextButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 12, CornerRadius = new CornerRadius(5) };
 
+    private const int MaxSourceCoverBitmaps = 24;
     private ScreenshotImportCoordinator? _screenshotCoordinator;
     private readonly Dictionary<string, BitmapImage> _sourceCoverBitmaps = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> _sourceCoverLru = new();
+    private readonly Dictionary<string, LinkedListNode<string>> _sourceCoverLruNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<(WallpaperInfo Wallpaper, float VisualScore)>> _localMatchResults = new(StringComparer.Ordinal);
     private readonly List<(Control Control, bool CanEnableWhenIdle)> _screenshotRowControls = [];
     private FrameworkElement? _screenshotToolbarHost;
@@ -217,7 +220,7 @@ internal sealed partial class WorkshopSubscribeDialog
         catch (ObjectDisposedException) { }
         _screenshotRenderCts.Dispose();
         _screenshotRowControls.Clear();
-        _sourceCoverBitmaps.Clear();
+        ClearSourceCoverBitmaps();
         _localMatchResults.Clear();
     }
 
@@ -459,7 +462,7 @@ internal sealed partial class WorkshopSubscribeDialog
                             var bmp = new BitmapImage { DecodePixelHeight = 140, DecodePixelType = DecodePixelType.Physical };
                             await bmp.SetSourceAsync(ras);
                             if (_dialogClosed || ct.IsCancellationRequested) return;
-                            _sourceCoverBitmaps[card.Key] = bmp;
+                            CacheSourceCoverBitmap(card.Key, bmp);
                         }
                     }
                 }
@@ -504,10 +507,46 @@ internal sealed partial class WorkshopSubscribeDialog
         }
     }
 
+    private void CacheSourceCoverBitmap(string key, BitmapImage bitmap)
+    {
+        if (_sourceCoverLruNodes.TryGetValue(key, out var existingNode))
+        {
+            _sourceCoverLru.Remove(existingNode);
+            _sourceCoverLruNodes.Remove(key);
+        }
+        while (_sourceCoverBitmaps.Count >= MaxSourceCoverBitmaps && _sourceCoverLru.First is { } oldest)
+        {
+            string evictKey = oldest.Value;
+            _sourceCoverLru.RemoveFirst();
+            _sourceCoverLruNodes.Remove(evictKey);
+            _sourceCoverBitmaps.Remove(evictKey);
+        }
+        var node = _sourceCoverLru.AddLast(key);
+        _sourceCoverLruNodes[key] = node;
+        _sourceCoverBitmaps[key] = bitmap;
+    }
+
+    private void RemoveSourceCoverBitmap(string key)
+    {
+        if (_sourceCoverLruNodes.TryGetValue(key, out var node))
+        {
+            _sourceCoverLru.Remove(node);
+            _sourceCoverLruNodes.Remove(key);
+        }
+        _sourceCoverBitmaps.Remove(key);
+    }
+
+    private void ClearSourceCoverBitmaps()
+    {
+        _sourceCoverBitmaps.Clear();
+        _sourceCoverLru.Clear();
+        _sourceCoverLruNodes.Clear();
+    }
+
     private void ClearAllScreenshots()
     {
         _screenshotCoordinator?.ClearAll();
-        _sourceCoverBitmaps.Clear();
+        ClearSourceCoverBitmaps();
         _localMatchResults.Clear();
         RenderScreenshotGroups();
         UpdateSelectionSummary();
@@ -997,7 +1036,7 @@ internal sealed partial class WorkshopSubscribeDialog
         delBtn.Click += (_, _) =>
         {
             _screenshotCoordinator?.RemoveCard(card.Key);
-            _sourceCoverBitmaps.Remove(card.Key);
+            RemoveSourceCoverBitmap(card.Key);
             _localMatchResults.Remove(card.Key);
             RenderScreenshotGroups();
             UpdateSelectionSummary();

@@ -71,7 +71,11 @@ internal static class LibraryHealthScanner
             if (wp.ProjectJsonPath is { Length: > 0 } p)
             {
                 activePaths.Add(p);
-                try { activePaths.Add(Path.GetFullPath(p)); } catch { }
+                try { activePaths.Add(Path.GetFullPath(p)); }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"LibraryHealthScanner skipped non-canonical path '{p}': {ex.Message}");
+                }
             }
             string wsRef = WorkshopWallpaperReference.ForWallpaper(wp);
             if (!string.IsNullOrWhiteSpace(wsRef)) activeRefs.Add(wsRef);

@@ -292,10 +292,30 @@ internal sealed partial class WallpaperConfigPanel
     {
         var capturedDoc = _document;
         if (capturedDoc is null || XamlRoot is null) return;
+        bool hasFx = _fxProfile.HasAnyEffect;
+        var resetFxCheck = hasFx
+            ? new CheckBox
+            {
+                Content = UiText.Get("同时重置桌面 GPU 氛围特效"),
+                IsChecked = true,
+                FontSize = 13
+            }
+            : null;
+        var dialogBody = new StackPanel { Spacing = 10 };
+        dialogBody.Children.Add(new TextBlock
+        {
+            Text = hasFx
+                ? UiText.Get("确定要将当前壁纸的所有通用与自定义属性恢复默认值吗？")
+                : UiText.Get("确定要将当前壁纸的所有通用、自定义属性及桌面 GPU 氛围特效全部恢复默认值吗？"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        if (resetFxCheck is not null)
+            dialogBody.Children.Add(resetFxCheck);
+
         var confirm = new ContentDialog
         {
             Title = UiText.Get("重置壁纸属性"),
-            Content = UiText.Get("确定要将当前壁纸的所有通用、自定义属性及桌面 GPU 氛围特效全部恢复默认值吗？"),
+            Content = dialogBody,
             PrimaryButtonText = UiText.Get("重置"),
             CloseButtonText = UiText.Get("取消"),
             DefaultButton = ContentDialogButton.Close,
@@ -304,6 +324,7 @@ internal sealed partial class WallpaperConfigPanel
         if (await TryShowDialogAsync(confirm) != ContentDialogResult.Primary) return;
         if (_disposed || !ReferenceEquals(_document, capturedDoc)) return;
 
+        bool alsoResetFx = resetFxCheck?.IsChecked == true;
         _values = capturedDoc.CreateDefaultValues();
         _defaultValues = capturedDoc.CreateDefaultValues();
         // Persist explicit default overrides where WE config.json holds non-default values so Reset never reverts on next load
@@ -313,10 +334,13 @@ internal sealed partial class WallpaperConfigPanel
             ClonePropertyMap(_values),
             ClonePropertyMap(_defaultValues),
             _wallpaperService.GetWallpaperEngineConfigPath());
-        ResetFxProfileToDefault(commitImmediately: true);
+        if (alsoResetFx)
+            ResetFxProfileToDefault(commitImmediately: true);
         RefreshAllControlsFromValues();
         await ApplyWallpaperToTargetMonitorAsync(forceSwitch: !_isLoadedWallpaperActiveOnTarget);
-        if (!_disposed) SetStatus(UiText.Get("已恢复默认属性与氛围特效并应用"));
+        if (!_disposed) SetStatus(alsoResetFx
+            ? UiText.Get("已恢复默认属性与氛围特效并应用")
+            : UiText.Get("已恢复默认壁纸属性并应用（已保留桌面氛围特效）"));
     }
 
     private async Task SyncCurrentToEngineAsync()

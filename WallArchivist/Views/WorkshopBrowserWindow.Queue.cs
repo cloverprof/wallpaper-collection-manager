@@ -101,8 +101,8 @@ public sealed partial class WorkshopBrowserWindow
         {
             bool installed = _options.IsLocallyInstalled?.Invoke(bi.Id) == true || bi.Item.IsInstalledOnSteam;
             bool queued = IsItemQueuedOrSubscribed(bi.Id) || bi.Item.IsSubscribedOnSteam;
-            if (!installed && !queued && _ratingFilter.Allows(bi.Item.Rating))
-                _selectedIds.Add(bi.Id);
+            if (!installed && !queued && _ratingFilter.Allows(bi.Item.Rating) && CanPreview(bi.Item.Rating))
+                _selectedItems[bi.Id] = bi;
         }
         RefreshRealizedCardStates();
         UpdateSelectionSummary();
@@ -110,7 +110,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void ClearSelectionButton_Click(object sender, RoutedEventArgs e)
     {
-        _selectedIds.Clear();
+        _selectedItems.Clear();
         RefreshRealizedCardStates();
         UpdateSelectionSummary();
     }
@@ -120,9 +120,9 @@ public sealed partial class WorkshopBrowserWindow
         int count = 0;
         long total = 0;
         bool unknown = false;
-        foreach (var item in _visibleItems)
+        foreach (var item in _selectedItems.Values)
         {
-            if (!_selectedIds.Contains(item.Id)) continue;
+            if (!_ratingFilter.Allows(item.Item.Rating)) continue;
             count++;
             long size = item.Item.FileSizeBytes;
             unknown |= size <= 0;
@@ -135,8 +135,14 @@ public sealed partial class WorkshopBrowserWindow
         SelectionSummaryText.FontWeight = count > 0 ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
         SubscribeSelectedButton.IsEnabled = count > 0;
         SubscribeSelectedButton.Opacity = count > 0 ? 1.0 : 0.62;
-        ClearSelectionButton.IsEnabled = _selectedIds.Count > 0;
-        ClearSelectionButton.Visibility = _selectedIds.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ToolTipService.SetToolTip(SubscribeSelectedButton, count > 0
+            ? UiText.Get("订阅并让 Steam 开始下载已勾选的工坊作品。")
+            : UiText.Get("请先勾选至少一项可订阅的工坊壁纸。"));
+        ClearSelectionButton.IsEnabled = _selectedItems.Count > 0;
+        ClearSelectionButton.Visibility = _selectedItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ToolTipService.SetToolTip(ClearSelectionButton, _selectedItems.Count > 0
+            ? UiText.Get("清空当前已勾选的所有工坊壁纸。")
+            : UiText.Get("当前未勾选任何项。"));
         DiskBudgetBar.Visibility = count > 0 && _freeBytes.HasValue ? Visibility.Visible : Visibility.Collapsed;
         double width = Root.ActualWidth;
         DiskSpaceText.Visibility = width == 0 || (count > 0 ? width >= 1100 : width >= 860)
@@ -183,9 +189,9 @@ public sealed partial class WorkshopBrowserWindow
 
     private void SubscribeSelectedButton_Click(object sender, RoutedEventArgs e)
     {
-        var items = _visibleItems.Where(i => _selectedIds.Contains(i.Id)).ToList();
+        var items = _selectedItems.Values.Where(i => _ratingFilter.Allows(i.Item.Rating)).ToList();
         if (items.Count == 0) return;
-        _selectedIds.Clear();
+        _selectedItems.Clear();
         EnqueueItems(items, startImmediately: true);
         RefreshRealizedCardStates();
         UpdateSelectionSummary();
@@ -205,7 +211,7 @@ public sealed partial class WorkshopBrowserWindow
             };
             _queueIdIndex.Add(bi.Id, entry);
             _queueEntries.Add(entry);
-            _selectedIds.Remove(bi.Id);
+            _selectedItems.Remove(bi.Id);
             added++;
         }
         if (added > 0)
@@ -538,7 +544,11 @@ public sealed partial class WorkshopBrowserWindow
     {
         UpdateQueueToggleText();
         QueueEmpty.Visibility = _queueEntries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        QueueRetryAllButton.IsEnabled = _queueEntries.Any(q => q.State == QueueItemState.Failed);
+        bool hasFailed = _queueEntries.Any(q => q.State == QueueItemState.Failed);
+        QueueRetryAllButton.IsEnabled = hasFailed;
+        ToolTipService.SetToolTip(QueueRetryAllButton, hasFailed
+            ? UiText.Get("重试下载队列中所有失败的订阅项。")
+            : UiText.Get("当前下载队列没有失败项。"));
         QueueClearDoneButton.IsEnabled = _queueEntries.Any(q => q.State == QueueItemState.Installed);
         if (_activeDetailItem is { } detail && _detailDrawerOpen) UpdateDetailActions(detail);
         if (!_queueExpanded) return;
@@ -683,7 +693,7 @@ public sealed partial class WorkshopBrowserWindow
         var stubs = parsed.Ids.Select(id => new WorkshopBrowseItem(
             new WorkshopRemoteItem(
                 id, $"#{id}", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, [], "",
-                WallpaperContentRating.Everyone, null, null, null, false, false))).ToArray();
+                WallpaperContentRating.Unknown, null, null, null, false, false))).ToArray();
         EnqueueItems(stubs, startImmediately: true);
     }
 

@@ -62,7 +62,10 @@ internal sealed class LibraryBackupStore(string profile)
             if (backup.Files.TryGetValue(WallpaperSets, out var ws))
                 (manualSets, smartSets) = WallpaperSetStore.CountEntries(ws);
         }
-        catch { }
+        catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or FormatException or JsonException)
+        {
+            System.Diagnostics.Debug.WriteLine($"LibraryBackupStore.Describe skipped malformed entry: {ex.Message}");
+        }
         string summary = UiText.Format($"内含：{works:N0} 作品规则 · {manual:N0} 条手动标签 · {groups:N0} 个分组 · {playlists:N0} 个播放列表 · {favorites:N0} 条收藏");
         if (themeOverrides > 0)
             summary += UiText.Format($" · {themeOverrides:N0} 条壁纸主题设置");

@@ -321,7 +321,7 @@ public sealed partial class MainPage
                 UpdateRotationPreviewTimer(_performanceTabActive);
                 _viewport.ChangeView(null, 0, null, true);
                 if (index == 3) OpenIconPage();
-                _viewport.DispatcherQueue?.TryEnqueue(UpdateScrollFade);
+                _viewport.DispatcherQueue?.TryEnqueue(() => { if (_viewport.IsLoaded) UpdateScrollFade(); });
             }
             for (int i = 0; i < panels.Length; i++)
             {

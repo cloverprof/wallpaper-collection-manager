@@ -37,15 +37,16 @@ public sealed partial class WorkshopBrowserWindow
         }
     };
 
-    private static ArgbColor Surface(ArgbColor color, byte floor, byte ceiling) =>
-        color with { A = Math.Clamp(color.A, floor, ceiling) };
+    private static ArgbColor Surface(ArgbColor color, byte floor, byte ceiling, bool respectTransparentDark = false) =>
+        respectTransparentDark ? color : color with { A = Math.Clamp(color.A, floor, ceiling) };
 
     private void UpdateOptics(SecondaryGlassSurfacePalette palette)
     {
         _isLightPalette = palette.IsLight;
-        WindowMaterialHelper.SetBrushColor(_raisedBrush, Surface(palette.Panel, 162, 218));
+        bool darkPureGlass = !palette.IsLight && palette.IsTranslucent && palette.Panel.A == 0;
+        WindowMaterialHelper.SetBrushColor(_raisedBrush, Surface(palette.Panel, 162, 218, darkPureGlass));
         WindowMaterialHelper.SetBrushColor(_veilBrush, palette.BadgeOverlay with { A = 110 });
-        WindowMaterialHelper.SetBrushColor(_captionPlate, palette.PillBackground with { A = 210 });
+        WindowMaterialHelper.SetBrushColor(_captionPlate, darkPureGlass ? palette.PillBackground : palette.PillBackground with { A = 210 });
         _frost.GradientStops[0].Color = WindowMaterialHelper.ToWinUiColor(palette.PillBorder with { A = 54 });
         _frost.GradientStops[1].Color = WindowMaterialHelper.ToWinUiColor(palette.SpecStrip with { A = 94 });
         _frost.GradientStops[2].Color = WindowMaterialHelper.ToWinUiColor(palette.CardHover with { A = 146 });
@@ -70,7 +71,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateDockLayout(double width)
     {
-        bool wideEnough = width == 0 || (_selectedIds.Count > 0 ? width >= 1100 : width >= 860);
+        bool wideEnough = width == 0 || (_selectedItems.Count > 0 ? width >= 1100 : width >= 860);
         DiskSpaceText.Visibility = wideEnough ? Visibility.Visible : Visibility.Collapsed;
         QueueDrawerPanel.MaxHeight = Math.Clamp(Root.ActualHeight * 0.24, 104, 220);
     }
@@ -103,7 +104,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void PaintCard(CardHolder holder)
     {
-        bool selected = _selectedIds.Contains(holder.BoundItem?.Id ?? 0);
+        bool selected = _selectedItems.ContainsKey(holder.BoundItem?.Id ?? 0);
         holder.Root.Background = holder.Hovered ? _cardHoverBrush : _cardBrush;
         holder.Root.BorderBrush = selected
             ? _accentBrush
@@ -115,7 +116,7 @@ public sealed partial class WorkshopBrowserWindow
         holder.Root.Padding = selected ? CardZeroThickness : CardOneThickness;
         holder.SelectPlate.Background = selected ? _captionPlate : _raisedBrush;
         holder.SelectPlate.BorderBrush = selected ? _accentBrush : _pillBorderBrush;
-        holder.SelectPlate.Opacity = (selected || holder.Hovered || _selectedIds.Count > 0) ? 1 : 0;
+        holder.SelectPlate.Opacity = (selected || holder.Hovered || _selectedItems.Count > 0) ? 1 : 0;
     }
 
     private void SetCardHover(CardHolder holder, bool hover)

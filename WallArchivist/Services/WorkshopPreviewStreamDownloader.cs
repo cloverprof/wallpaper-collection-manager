@@ -13,7 +13,7 @@ internal sealed record WorkshopPreviewCacheLimits
 {
     public const long DefaultMaxTotalBytes = 48L * 1024 * 1024;
     public const int DefaultMaxStaticEntries = 96;
-    public const int DefaultMaxActiveGifStreams = 24;
+    public const int DefaultMaxActiveGifStreams = 10;
     public const int DefaultMaxStaticDownloadBytes = 2 * 1024 * 1024;
     public const int DefaultMaxGifDownloadBytes = 4 * 1024 * 1024;
     public const int DefaultCardPreviewDimension = 512;

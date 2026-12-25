@@ -647,7 +647,8 @@ public sealed partial class WorkshopBrowserWindow
         if (removedIds.Length > 0)
             DetachPreviewElements(removedIds);
         _rawPageItems.RemoveAll(item => !_ratingFilter.Allows(item.Item.Rating));
-        _selectedIds.RemoveWhere(id => _rawPageItems.FirstOrDefault(i => i.Id == id) is null);
+        foreach (ulong disallowedId in _selectedItems.Where(kv => !_ratingFilter.Allows(kv.Value.Item.Rating)).Select(kv => kv.Key).ToArray())
+            _selectedItems.Remove(disallowedId);
         if (_activeDetailItem is not null && !_ratingFilter.Allows(_activeDetailItem.Item.Rating))
             CloseDetailDrawer();
 
