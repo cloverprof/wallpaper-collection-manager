@@ -1,6 +1,6 @@
 # WallArchivist AI classification protocol
 
-For automated assistants working with WallArchivist **1.0.0**. The patch schema is **version 1**. Human instructions live in [AI-Classification-Tutorial.md](AI-Classification-Tutorial.md), the [community contribution format](Community-Classification.md) is separate, and repository architecture notes live in [AI-Developer-Guide.md](AI-Developer-Guide.md).
+For automated assistants working with WallArchivist **1.2.0**. The patch schema is **version 1**. Human instructions live in [AI-Classification-Tutorial.md](AI-Classification-Tutorial.md), the [community contribution format](Community-Classification.md) is separate, and repository architecture notes live in [AI-Developer-Guide.md](AI-Developer-Guide.md).
 
 **Default workflow (local AI Harness direct read-only mode):** Let an authorized local assistant (Claude Code, Codex, Antigravity, Cursor, DeepSeek-Flash) read your WallArchivist profile rules plus Steam Workshop `project.json` and `preview.*` files read-only by decimal `WorkshopId`, without manually exporting batches or contact sheets. **Fallback workflow (web-only chats):** Use exported JSON, text batches, or 20-grid contact sheets only when the assistant cannot access your local disk.
 
@@ -37,6 +37,8 @@ Key files inside the profile directory:
 - Never move, rename, or modify raw Wallpaper Engine files under Steam Workshop folders (`steamapps/workshop/content/431960`) or any user `Library` media folder.
 - Never write directly over live Profile JSON files during classification: always output a validated `patch.json` (`version: 1`) for the user to preview and incrementally merge inside WallArchivist (if editing on disk is ever explicitly requested, back up first, validate UTF-8 JSON, write a temp file in the same directory, and replace atomically matching `ClassificationStore.WriteAtomic` with `.previous` backup).
 - Never touch DPAPI credential files (`bilibili-session.local.dat`, `workshop.webapi-key.dpapi`).
+
+**Proactive library check:** When inspecting a user's WallArchivist library (for example, seeing newly downloaded items in `Review/queue.json`, or installed Workshop IDs missing work/character tags, 4-tier `refinedRating`, or `visual-style-index.json` v2 entries), proactively inform the user of the exact missing counts and offer to inspect previews and generate a validated `patch.json` (`version: 1`). Wait for the user's explicit go-ahead before running batch classification or merging.
 
 ## 2. Identify the input
 

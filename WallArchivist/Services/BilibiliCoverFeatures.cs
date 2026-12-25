@@ -57,6 +57,7 @@ internal readonly record struct CoverMatchEvidence(
     public int ValidQuadrantCount { get; init; }
     public bool IsHighConfidenceEligible { get; init; }
     public string? GuardReason { get; init; }
+    public bool IsAnimatedPreview { get; init; }
 }
 
 internal readonly record struct CoverFeatureCacheKey(
@@ -99,6 +100,7 @@ internal sealed class CoverFeatureProfile
     public float GradientRms { get; init; }
     public float OpaqueFraction { get; init; }
     public bool IsLowTexture { get; init; }
+    public bool IsAnimatedPreview { get; internal set; }
 
     public int EstimatedByteSize =>
         256 + Luma0.Length + Luma1.Length + Luma2.Length + Cb.Length + Cr.Length + (AlphaHalf?.Length ?? 0);
@@ -320,12 +322,20 @@ internal static class BilibiliCoverFeatures
         return sawAlpha;
     }
 
-    internal static CoverFeatureProfile? ExtractFromImageBytes(byte[] encodedBytes) =>
-        encodedBytes is { Length: > 0 and <= MaxEncodedImageBytes }
-        && TryDecodeImageBytesWic(encodedBytes, DecodeMaxDimension, out byte[]? bgra, out int w, out int h)
-        && bgra is not null
-            ? Extract(bgra, w, h)
-            : null;
+    internal static CoverFeatureProfile? ExtractFromImageBytes(byte[] encodedBytes)
+    {
+        if (encodedBytes is not { Length: > 0 and <= MaxEncodedImageBytes }
+            || !TryDecodeImageBytesWic(encodedBytes, DecodeMaxDimension, out byte[]? bgra, out int w, out int h, out bool isAnimated)
+            || bgra is null)
+        {
+            return null;
+        }
+
+        var profile = Extract(bgra, w, h);
+        if (profile is not null)
+            profile.IsAnimatedPreview = isAnimated;
+        return profile;
+    }
 
     /// <summary>
     /// Detects contiguous symmetric encoding letterbox/pillarbox borders (up to 25% per edge).
@@ -460,9 +470,12 @@ internal static class BilibiliCoverFeatures
 
     // ─── Pure-.NET WIC COM Decoder (zero WinRT, zero AsRandomAccessStream, zero external packages) ───
 
-    internal static bool TryDecodeImageBytesWic(byte[] encodedBytes, int maxDimension, out byte[]? bgraPixels, out int width, out int height)
+    internal static bool TryDecodeImageBytesWic(byte[] encodedBytes, int maxDimension, out byte[]? bgraPixels, out int width, out int height) =>
+        TryDecodeImageBytesWic(encodedBytes, maxDimension, out bgraPixels, out width, out height, out _);
+
+    internal static bool TryDecodeImageBytesWic(byte[] encodedBytes, int maxDimension, out byte[]? bgraPixels, out int width, out int height, out bool isAnimated)
     {
-        bgraPixels = null; width = 0; height = 0;
+        bgraPixels = null; width = 0; height = 0; isAnimated = false;
         if (encodedBytes is not { Length: > 0 and <= MaxEncodedImageBytes }) return false;
         object? factoryObj = null; IWICStream? wicStream = null; IWICBitmapDecoder? decoder = null; GCHandle pin = default;
         try
@@ -475,6 +488,7 @@ internal static class BilibiliCoverFeatures
             if (wicStream.InitializeFromMemory(pin.AddrOfPinnedObject(), (uint)encodedBytes.Length) != 0) return false;
             if (factory.CreateDecoderFromStream(wicStream, IntPtr.Zero, 1, out decoder) != 0 || decoder is null) return false;
             if (decoder.GetFrameCount(out uint frameCount) != 0 || frameCount == 0) return false;
+            isAnimated = frameCount > 1;
 
             uint[] frames = frameCount > 1 ? [0, 1, frameCount / 8, frameCount / 4, frameCount / 2, frameCount - 1] : [0];
             uint containerW = 0, containerH = 0, prev = uint.MaxValue;

@@ -1055,6 +1055,190 @@ internal static class BilibiliWave1OverhaulChecks
             check(doneInTime && firstVal == 77,
                 $"Bug 16 regression: Nested Steam RunOnChannelAsync avoids self-starvation while all 4 slots are saturated ({nestedSw.ElapsedMilliseconds}ms)");
         }
+
+        // Bug 17: Animated GIF preview detection & gentle tie-breaker in candidate ranking.
+        {
+            byte[] gif2Frame = BuildTinyTwoFrameGif(16, 16);
+            byte[] staticPng = BuildTinyValidPng();
+
+            bool gifDecoded = BilibiliCoverFeatures.TryDecodeImageBytesWic(gif2Frame, 64, out _, out int gw, out int gh, out bool gifAnimated);
+            bool pngDecoded = BilibiliCoverFeatures.TryDecodeImageBytesWic(staticPng, 64, out _, out _, out _, out bool pngAnimated);
+            var gifProfile = BilibiliCoverFeatures.ExtractFromImageBytes(gif2Frame);
+            var pngProfile = BilibiliCoverFeatures.ExtractFromImageBytes(staticPng);
+            check(gifDecoded && gw == 16 && gh == 16 && gifAnimated
+                && pngDecoded && !pngAnimated
+                && gifProfile is { IsAnimatedPreview: true }
+                && pngProfile is null or { IsAnimatedPreview: false },
+                $"Bug 17 regression: 2-frame GIF decodes IsAnimatedPreview=true (gif={gifDecoded}/{gifAnimated}/{gifProfile?.IsAnimatedPreview}), static PNG decodes false (png={pngDecoded}/{pngAnimated})");
+
+            var cleaned = new CleanedScreenshotTitle(
+                RawText: "Shorekeeper 4K",
+                NormalizedText: "Shorekeeper 4K",
+                CleanedQuery: "Shorekeeper 4K",
+                FallbackQueries: [],
+                ExtractedSpecs: [],
+                DetectedWorkshopIds: [],
+                IdSource: ScreenshotIdSourceKind.None,
+                Suitability: ScreenshotCardSuitability.Normal,
+                SuitabilityReason: null);
+
+            CoverMatchEvidence MakeEv(float score, bool animated) => new(
+                VisualScore: score,
+                LumaCorrelation: score,
+                GradientAgreement: score,
+                ChromaAgreement: score,
+                SpatialSupport: score,
+                SourceCoverage: 1f,
+                CandidateCoverage: 1f,
+                SourceRegion: CoverRegionRect.Full,
+                CandidateRegion: CoverRegionRect.Full,
+                Kind: CoverMatchKind.FullOverlap,
+                SemanticSimilarity: null)
+            {
+                RawLumaCorrelation = score,
+                RobustLumaCorrelation = score,
+                ValidBlockCount = 9,
+                ValidQuadrantCount = 4,
+                IsHighConfidenceEligible = score >= 0.55f,
+                IsAnimatedPreview = animated
+            };
+
+            // (b) Close high-similarity pair: animated GIF ranks ahead of static preview in both scorer and ranker.
+            var wsStatic = MakeWs(87001, "Shorekeeper 4K", "scene", "3840 x 2160", 20_000_000);
+            var wsAnim = MakeWs(87002, "Shorekeeper 4K", "scene", "3840 x 2160", 20_000_000);
+            var closeOutcome = ScreenshotVisualScorer.RankCandidatesWithEvidence(
+                cleaned,
+                [wsStatic, wsAnim],
+                new Dictionary<ulong, CoverMatchEvidence>
+                {
+                    [wsStatic.Id] = MakeEv(0.86f, animated: false),
+                    [wsAnim.Id] = MakeEv(0.85f, animated: true)
+                });
+            var closeItem = MakeItem("BV1b17close", 8701, BilibiliHarvestBucket.NeedsReview, closeOutcome.Candidates.ToArray());
+            var closeEval = BilibiliCandidateRanker.Evaluate(closeItem, BilibiliCandidatePolicy.DefaultNeedsReview, CandidateOwnershipSnapshot.Empty);
+            check(closeOutcome.Candidates[0].Item.Id == wsAnim.Id
+                && closeOutcome.Candidates[0].IsAnimatedPreview
+                && !closeOutcome.Candidates[1].IsAnimatedPreview
+                && closeEval.Eligible[0].Item.Id == wsAnim.Id,
+                $"Bug 17 regression: Animated GIF (0.85) wins close tie over static (0.86) in scorer ({closeOutcome.Candidates[0].Item.Id}) and ranker ({closeEval.Eligible[0].Item.Id})");
+
+            // (c) Low-similarity animated GIF (0.30) NEVER beats static match (0.85), nor does title-conflicting animated GIF.
+            var wsStrongStatic = MakeWs(87003, "Shorekeeper 4K", "scene", "3840 x 2160", 20_000_000);
+            var wsWeakAnim = MakeWs(87004, "Shorekeeper 4K", "scene", "3840 x 2160", 20_000_000);
+            var lowOutcome = ScreenshotVisualScorer.RankCandidatesWithEvidence(
+                cleaned,
+                [wsWeakAnim, wsStrongStatic],
+                new Dictionary<ulong, CoverMatchEvidence>
+                {
+                    [wsStrongStatic.Id] = MakeEv(0.85f, animated: false),
+                    [wsWeakAnim.Id] = MakeEv(0.30f, animated: true)
+                });
+            var lowItem = MakeItem("BV1b17low", 8702, BilibiliHarvestBucket.NeedsReview, lowOutcome.Candidates.ToArray());
+            var lowEval = BilibiliCandidateRanker.Evaluate(lowItem, BilibiliCandidatePolicy.DefaultNeedsReview, CandidateOwnershipSnapshot.Empty);
+            check(lowOutcome.Candidates[0].Item.Id == wsStrongStatic.Id
+                && lowEval.Eligible[0].Item.Id == wsStrongStatic.Id
+                && MathF.Abs(lowOutcome.Candidates[1].CombinedScore - (0.65f * 0.30f + 0.35f * lowOutcome.Candidates[1].TitleScore)) < 0.001f,
+                $"Bug 17 regression: Low-similarity animated GIF (0.30) receives zero bonus and never beats static match (0.85)");
+
+            // (d) Title-conflicting animated GIF receives zero bonus in both scorer (vis=0.55) and ranker (vis=0.85).
+            var conflictCleaned = new CleanedScreenshotTitle(
+                RawText: "Shorekeeper 4K",
+                NormalizedText: "Shorekeeper 4K",
+                CleanedQuery: "Shorekeeper 4K",
+                FallbackQueries: [],
+                ExtractedSpecs: [],
+                DetectedWorkshopIds: [wsAnim.Id],
+                IdSource: ScreenshotIdSourceKind.OcrBareCandidate,
+                Suitability: ScreenshotCardSuitability.Normal,
+                SuitabilityReason: null);
+            var wsConflictAnim = MakeWs(87005, "Completely Unrelated", "scene", "3840 x 2160", 20_000_000);
+            var conflictOutcome = ScreenshotVisualScorer.RankCandidatesWithEvidence(
+                conflictCleaned,
+                [wsConflictAnim],
+                new Dictionary<ulong, CoverMatchEvidence>
+                {
+                    [wsConflictAnim.Id] = MakeEv(0.55f, animated: true)
+                },
+                exactMatchedIds: new HashSet<ulong> { wsConflictAnim.Id });
+            var conflictCand = conflictOutcome.Candidates[0];
+            var conflictStaticR = new RankedCandidateResult(wsStatic, 0.85f, 0.8f, 0.85f, false, false, true, ScreenshotMatchConfidence.Review, "");
+            var conflictAnimR = new RankedCandidateResult(wsConflictAnim, 0.85f, 0.1f, 0.85f, false, true, true, ScreenshotMatchConfidence.Review, "") { IsAnimatedPreview = true };
+            var conflictEval = BilibiliCandidateRanker.Evaluate(
+                MakeItem("BV1b17conf", 8703, BilibiliHarvestBucket.NeedsReview, [conflictStaticR, conflictAnimR]),
+                BilibiliCandidatePolicy.DefaultNeedsReview,
+                CandidateOwnershipSnapshot.Empty);
+            check(conflictCand.HasTitleConflict
+                && MathF.Abs(conflictCand.CombinedScore - (0.65f * 0.55f + 0.35f * conflictCand.TitleScore)) < 0.001f
+                && conflictEval.Eligible[0].Item.Id == wsStatic.Id,
+                "Bug 17 regression: Title-conflicting animated GIF receives zero tie-break bonus in scorer and ranker");
+        }
+    }
+
+    private static byte[] BuildTinyTwoFrameGif(int width, int height)
+    {
+        using var ms = new MemoryStream();
+        // Header: GIF89a
+        ms.Write(Encoding.ASCII.GetBytes("GIF89a"));
+        // Logical Screen Descriptor (2-color GCT)
+        ms.WriteByte((byte)width); ms.WriteByte((byte)(width >> 8));
+        ms.WriteByte((byte)height); ms.WriteByte((byte)(height >> 8));
+        ms.WriteByte(0x80); // GCT flag=1, color res=0, sort=0, size=0 (2 entries)
+        ms.WriteByte(0x00); // background color index
+        ms.WriteByte(0x00); // pixel aspect ratio
+        // Global Color Table: black & white
+        ms.Write([0x10, 0x20, 0x30, 0xE0, 0xF0, 0xFF]);
+
+        // Uncompressed LZW stream for minCodeSize=2 (clear=4, eoi=5, codes 0/1 fit in 3 bits)
+        static byte[] EncodePixels(int count, int phase)
+        {
+            var data = new List<byte>();
+            int bitBuf = 0, bitCount = 0;
+            void WriteCode(int code)
+            {
+                bitBuf |= code << bitCount;
+                bitCount += 3;
+                while (bitCount >= 8)
+                {
+                    data.Add((byte)(bitBuf & 0xFF));
+                    bitBuf >>= 8;
+                    bitCount -= 8;
+                }
+            }
+            for (int i = 0; i < count; i++)
+            {
+                WriteCode(4); // clear code keeps code size fixed at 3 bits
+                WriteCode(((i + i / 16 + phase) & 1));
+            }
+            WriteCode(5); // EOI
+            if (bitCount > 0) data.Add((byte)(bitBuf & 0xFF));
+            return data.ToArray();
+        }
+
+        for (int frame = 0; frame < 2; frame++)
+        {
+            // Graphic Control Extension
+            ms.Write([0x21, 0xF9, 0x04, 0x04, 0x0A, 0x00, 0x00, 0x00]);
+            // Image Descriptor
+            ms.WriteByte(0x2C);
+            ms.WriteByte(0x00); ms.WriteByte(0x00);
+            ms.WriteByte(0x00); ms.WriteByte(0x00);
+            ms.WriteByte((byte)width); ms.WriteByte((byte)(width >> 8));
+            ms.WriteByte((byte)height); ms.WriteByte((byte)(height >> 8));
+            ms.WriteByte(0x00); // no LCT, not interlaced
+            // Image Data (min LZW code size = 2)
+            ms.WriteByte(0x02);
+            byte[] lzw = EncodePixels(width * height, frame);
+            for (int offset = 0; offset < lzw.Length; offset += 250)
+            {
+                int chunk = Math.Min(250, lzw.Length - offset);
+                ms.WriteByte((byte)chunk);
+                ms.Write(lzw, offset, chunk);
+            }
+            ms.WriteByte(0x00); // block terminator
+        }
+        // Trailer
+        ms.WriteByte(0x3B);
+        return ms.ToArray();
     }
 
     private static byte[] BuildTinyValidPng() =>

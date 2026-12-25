@@ -100,7 +100,7 @@ public sealed partial class MainPage
             ConfirmAllVisiblePendingButton.Content = ratingSkipped > 0
                 ? UiText.Format($"批量通过标签 ({labelConfirmable})，跳过分级 ({ratingSkipped})")
                 : UiText.Format($"批量通过标签 ({labelConfirmable})");
-            ToolTipService.SetToolTip(ConfirmAllVisiblePendingButton, UiText.Get("一键确认无分级变动的待确认标签；含分级建议的项需逐张确认。"));
+            ToolTipService.SetToolTip(ConfirmAllVisiblePendingButton, UiText.Get("仅清空无分级变动的待确认提醒，不影响后续在“规则与数据”中导出或交由 AI 补齐缺失标签；含分级建议的项会自动跳过。"));
         }
         PendingReviewInstructions.Visibility = visibleCount > 0 && !ViewModel.IsLoading ? Visibility.Visible : Visibility.Collapsed;
         string? message = ViewModel.ClassificationReviewNotice ?? _pendingReviewFeedback;

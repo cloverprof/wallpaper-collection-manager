@@ -571,6 +571,12 @@ internal static class BilibiliCandidateRanker
         return CompareTieBreakers(a.Ranked, b.Ranked);
     }
 
+    private const double AnimatedTotalScoreBonus = 0.03;
+    private const float AnimatedVisualScoreBonus = 0.03f;
+
+    private static bool QualifiesForAnimatedTieBreak(RankedCandidateResult r) =>
+        r.IsAnimatedPreview && r.VisualScore is >= 0.70f && !r.HasTitleConflict;
+
     private static int CompareRecommended(CandidateEntry a, CandidateEntry b)
     {
         int cmp = b.Breakdown.InVisualCore.CompareTo(a.Breakdown.InVisualCore);
@@ -578,16 +584,20 @@ internal static class BilibiliCandidateRanker
 
         if (a.Breakdown.InVisualCore)
         {
-            cmp = CompareDoubleDesc(a.Breakdown.TotalScore, b.Breakdown.TotalScore);
+            double aTotal = a.Breakdown.TotalScore + (QualifiesForAnimatedTieBreak(a.Ranked) ? AnimatedTotalScoreBonus : 0.0);
+            double bTotal = b.Breakdown.TotalScore + (QualifiesForAnimatedTieBreak(b.Ranked) ? AnimatedTotalScoreBonus : 0.0);
+            cmp = CompareDoubleDesc(aTotal, bTotal);
             if (cmp != 0) return cmp;
         }
         else
         {
-            float av = a.Ranked.VisualScore ?? -1f;
-            float bv = b.Ranked.VisualScore ?? -1f;
+            float av = (a.Ranked.VisualScore ?? -1f) + (QualifiesForAnimatedTieBreak(a.Ranked) ? AnimatedVisualScoreBonus : 0f);
+            float bv = (b.Ranked.VisualScore ?? -1f) + (QualifiesForAnimatedTieBreak(b.Ranked) ? AnimatedVisualScoreBonus : 0f);
             cmp = bv.CompareTo(av);
             if (cmp != 0) return cmp;
-            cmp = CompareDoubleDesc(a.Breakdown.TotalScore, b.Breakdown.TotalScore);
+            double aTotal = a.Breakdown.TotalScore + (QualifiesForAnimatedTieBreak(a.Ranked) ? AnimatedTotalScoreBonus : 0.0);
+            double bTotal = b.Breakdown.TotalScore + (QualifiesForAnimatedTieBreak(b.Ranked) ? AnimatedTotalScoreBonus : 0.0);
+            cmp = CompareDoubleDesc(aTotal, bTotal);
             if (cmp != 0) return cmp;
         }
 

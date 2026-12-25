@@ -255,7 +255,8 @@ internal static class BilibiliCoverMatcher
             ValidBlockCount = best.ValidBlockCount,
             ValidQuadrantCount = best.ValidQuadrantCount,
             IsHighConfidenceEligible = highConfEligible,
-            GuardReason = guardReason
+            GuardReason = guardReason,
+            IsAnimatedPreview = candidate.IsAnimatedPreview
         };
     }
 }

@@ -60,6 +60,7 @@ internal sealed record RankedCandidateResult(
 {
     public bool IsCreatorMatched { get; init; }
     public bool? IsHighConfidenceEligible { get; init; }
+    public bool IsAnimatedPreview { get; init; }
 }
 
 internal sealed record CandidateRankingOutcome(
@@ -405,11 +406,13 @@ internal static class ScreenshotVisualScorer
             float? visualScore = null;
             bool? isHighConfEligible = null;
             bool passedSimilar = false;
+            bool isAnimatedPreview = false;
             if (precomputedEvidence is not null && precomputedEvidence.TryGetValue(item.Id, out var ev)
                 && ev.Kind != CoverMatchKind.None)
             {
                 visualScore = ev.VisualScore;
                 isHighConfEligible = ev.IsHighConfidenceEligible;
+                isAnimatedPreview = ev.IsAnimatedPreview;
                 usedEvidence![item.Id] = ev;
             }
             else if (sourceCover is not null && candidateCovers is not null
@@ -451,6 +454,12 @@ internal static class ScreenshotVisualScorer
                 combined = MathF.Min(0.96f, MathF.Max(combined + 0.18f, 0.72f + 0.22f * titleScore));
             }
 
+            // Gentle tie-breaker: prefer animated GIF previews when visual match is strong and title doesn't conflict.
+            if (isAnimatedPreview && visualScore is >= 0.70f && !titleConflict)
+            {
+                combined = MathF.Min(1f, combined + 0.018f);
+            }
+
             scored.Add(new RankedCandidateResult(
                 item,
                 combined,
@@ -463,7 +472,8 @@ internal static class ScreenshotVisualScorer
                 "")
             {
                 IsCreatorMatched = isCreatorMatched,
-                IsHighConfidenceEligible = isHighConfEligible
+                IsHighConfidenceEligible = isHighConfEligible,
+                IsAnimatedPreview = isAnimatedPreview
             });
         }
 
