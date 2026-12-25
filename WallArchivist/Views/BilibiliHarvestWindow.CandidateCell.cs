@@ -26,6 +26,8 @@ public sealed partial class BilibiliHarvestWindow
         public required TextBlock FilterHint;
         public required Button ActionButton;
         public required TextBlock HardStatus;
+        public required TextShadowHelper MetaShadowHelper;
+        public required TextBlock[] ShadowTargets;
 
         public BilibiliHarvestItem? BoundItem;
         public CandidatePresentation? Presentation;
@@ -46,6 +48,7 @@ public sealed partial class BilibiliHarvestWindow
         public void Clear()
         {
             CancelAuthor();
+            MetaShadowHelper.Clear();
             Cover.ClearAll();
             BoundItem = null;
             Presentation = null;
@@ -141,16 +144,22 @@ public sealed partial class BilibiliHarvestWindow
         actionHost.Children.Add(hardStatus);
         actionHost.Children.Add(actionBtn);
 
+        var metaContent = new StackPanel
+        {
+            Spacing = 4,
+            Children = { titleLink, metaText, metricRow, filterHint }
+        };
+        var metaGrid = new Grid { Children = { metaContent } };
+        var metaShadowHost = TextShadowHelper.EnsureBehindHost(metaGrid, "CandidateMetaShadowHost", insertIndex: 0);
+        var metaShadowHelper = new TextShadowHelper(metaShadowHost);
+        TextBlock[] shadowTargets = [titleText, coverMetric, subsMetric, sizeMetric];
+
         var metaPlate = new Border
         {
             Background = _metaScrimBrush,
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(6, 4, 6, 4),
-            Child = new StackPanel
-            {
-                Spacing = 4,
-                Children = { titleLink, metaText, metricRow, filterHint }
-            }
+            Child = metaGrid
         };
 
         var stack = new StackPanel { Spacing = 6 };
@@ -185,7 +194,9 @@ public sealed partial class BilibiliHarvestWindow
             SizeMetric = sizeMetric,
             FilterHint = filterHint,
             ActionButton = actionBtn,
-            HardStatus = hardStatus
+            HardStatus = hardStatus,
+            MetaShadowHelper = metaShadowHelper,
+            ShadowTargets = shadowTargets
         };
 
         coverHost.Tapped += (_, e) =>
@@ -359,6 +370,7 @@ public sealed partial class BilibiliHarvestWindow
         card.IsSelected = selected;
         card.IsPulsing = _pulseWorkshopId == ws.Id;
         UpdateCardSurface(card);
+        ApplyCandidateCardMetaShadow(card);
 
         if (pres.Decision.IsHardBlocked)
         {
@@ -434,6 +446,23 @@ public sealed partial class BilibiliHarvestWindow
         return string.IsNullOrWhiteSpace(decision.PrimaryReasonText)
             ? UiText.Get("不符合筛选条件")
             : decision.PrimaryReasonText;
+    }
+
+    private static readonly TextReadabilityDecision CandidateMetaGlyphShadow = new(
+        UseDarkInk: false,
+        UseShadow: true,
+        ShadowColor: new ArgbColor(255, 0, 0, 0),
+        ShadowBlurRadius: 2f,
+        ShadowOpacity: 0.65f,
+        ShadowOffsetY: 1f,
+        TightGlyphShadow: false);
+
+    private void ApplyCandidateCardMetaShadow(CandidateCardView card)
+    {
+        if (_candidateMetaShadowsActive)
+            card.MetaShadowHelper.Apply(CandidateMetaGlyphShadow, card.ShadowTargets, singleLayerFallback: true);
+        else
+            card.MetaShadowHelper.Clear();
     }
 
     private void UpdateCardSurface(CandidateCardView card)

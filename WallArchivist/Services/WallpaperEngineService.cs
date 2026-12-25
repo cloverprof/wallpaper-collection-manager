@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
@@ -271,10 +272,10 @@ namespace WallArchivist.Services
                         ProjectJsonPath = projectJsonPath,
                         ThemeColor = cached.ThemeColor,
                         WorkshopId = workshopIdText,
-                        WallpaperType = cached.WallpaperType,
+                        WallpaperType = InternWallpaperType(cached.WallpaperType),
                         ProjectAuthor = cached.ProjectAuthor,
                         ProjectRating = (WallpaperContentRating)cached.ProjectRating,
-                        WorkshopTags = cached.WorkshopTags ?? [],
+                        WorkshopTags = InternWorkshopTags(cached.WorkshopTags),
                         CachedDiskBytes = totalBytes,
                         IsApproved = isApproved,
                         LocalCreatedUnix = localCreatedUnix,
@@ -287,13 +288,13 @@ namespace WallArchivist.Services
                     projectJson = JsonSerializer.Deserialize<ProjectJson>(projectFs);
                 if (projectJson is null) return null;
 
-                string[] workshopTags = projectJson.tags.ValueKind == JsonValueKind.Array
+                string[] workshopTags = InternWorkshopTags(projectJson.tags.ValueKind == JsonValueKind.Array
                     ? projectJson.tags.EnumerateArray().Where(tag => tag.ValueKind == JsonValueKind.String)
-                        .Select(tag => tag.GetString()!).ToArray() : [];
-                string? wallpaperType = projectJson.type.ValueKind == JsonValueKind.String
+                        .Select(tag => tag.GetString()!).ToArray() : []);
+                string? wallpaperType = InternWallpaperType(projectJson.type.ValueKind == JsonValueKind.String
                     ? projectJson.type.GetString()
                     : projectJson.preset.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
-                        ? null : "preset";
+                        ? null : "preset");
                 string? projectAuthor = projectJson.author.ValueKind == JsonValueKind.String
                     ? projectJson.author.GetString() : null;
                 var projectRating = WallpaperContentRatings.Parse(projectJson.contentrating.ValueKind == JsonValueKind.String
@@ -346,6 +347,44 @@ namespace WallArchivist.Services
                 Debug.WriteLine($"Error scanning wallpaper directory {dir}: {ex.Message}");
                 return null;
             }
+        }
+
+        private static readonly ConcurrentDictionary<string, string> InternedTypes = new(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, string> InternedTags = new(StringComparer.Ordinal);
+
+        internal static string? InternWallpaperType(string? value)
+        {
+            if (string.IsNullOrEmpty(value)) return value;
+            return value switch
+            {
+                "scene" => "scene",
+                "Scene" => "Scene",
+                "video" => "video",
+                "Video" => "Video",
+                "web" => "web",
+                "Web" => "Web",
+                "application" => "application",
+                "Application" => "Application",
+                "preset" => "preset",
+                _ => InternedTypes.TryGetValue(value, out var existing)
+                    ? existing
+                    : (InternedTypes.Count < 64 ? InternedTypes.GetOrAdd(value, value) : value)
+            };
+        }
+
+        internal static string[] InternWorkshopTags(string[]? tags)
+        {
+            if (tags is null || tags.Length == 0) return [];
+            for (int i = 0; i < tags.Length; i++)
+            {
+                string t = tags[i];
+                if (string.IsNullOrEmpty(t)) continue;
+                if (InternedTags.TryGetValue(t, out var existing))
+                    tags[i] = existing;
+                else if (InternedTags.Count < 512)
+                    tags[i] = InternedTags.GetOrAdd(t, t);
+            }
+            return tags;
         }
 
         private static uint ToUnixSeconds(DateTime utcTime)

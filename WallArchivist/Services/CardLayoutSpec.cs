@@ -352,6 +352,25 @@ internal static class CardLayoutSpec
         return isBusy ? Math.Max(baseOpacity, GlyphShadowBusyFloor) : baseOpacity;
     }
 
+    internal const double BrightCoverShadowBoostThreshold = 0.72;
+    internal const float BrightCoverTitleShadowOpacity = 0.86f;
+    internal const float BrightCoverMetaShadowOpacity = 0.92f;
+
+    /// <summary>
+    /// Boosts CleanOverlay tight glyph shadow strength specifically on bright (MeanLuma >= 0.72) or
+    /// high-variance busy covers so white titles and size badges stay legible without darkening normal covers.
+    /// </summary>
+    internal static (float TitleOpacity, float MetaOpacity) ResolveCleanOverlayShadowOpacities(byte? packedSample)
+    {
+        float baseOpacity = ResolveGlyphShadowOpacity(packedSample);
+        if (packedSample is not { } packed)
+            return (baseOpacity, baseOpacity);
+        var (mean, isBusy) = UnpackRegionLuma(packed);
+        if (mean >= BrightCoverShadowBoostThreshold || isBusy)
+            return (Math.Max(baseOpacity, BrightCoverTitleShadowOpacity), Math.Max(baseOpacity, BrightCoverMetaShadowOpacity));
+        return (baseOpacity, baseOpacity);
+    }
+
     internal static float ResolveGlyphShadowDropOpacity(float tightOpacity) =>
         Math.Clamp(tightOpacity, 0f, 1f) * GlyphShadowDropRatio;
 

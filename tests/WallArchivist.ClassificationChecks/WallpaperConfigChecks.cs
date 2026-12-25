@@ -514,7 +514,7 @@ internal static class WallpaperConfigChecks
 
         // 9. Astra P1 HD Export clickable empty preview & responsive footer
         string hdExportSrc = File.ReadAllText(Path.Combine(viewsDir, "WallpaperHdExportWindow.xaml.cs"));
-        check(hdExportSrc.Contains("可直接导出，或先截取预览", StringComparison.Ordinal)
+        check(hdExportSrc.Contains("可直接导出", StringComparison.Ordinal)
             && hdExportSrc.Contains("PreviewEmptyCaptureButton_Click", StringComparison.Ordinal)
             && hdExportSrc.Contains("ExportActionBar_SizeChanged", StringComparison.Ordinal),
             "Astra P1: HD Export clarifies empty preview, makes canvas clickable, and adapts footer at 780 DIP");

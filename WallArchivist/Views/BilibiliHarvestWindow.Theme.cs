@@ -10,6 +10,7 @@ public sealed partial class BilibiliHarvestWindow
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
     private bool _themeBindingsInitialized;
+    private bool _candidateMetaShadowsActive;
     private LinearGradientBrush? _glassRimBrush;
 
     // Theme-resolved owned brushes mutated in-place (zero allocation / zero tree rebuild on theme switch).
@@ -166,10 +167,18 @@ public sealed partial class BilibiliHarvestWindow
         WindowMaterialHelper.SetBrushColor(_dotPendingBrush, light ? Color.FromArgb(255, 139, 72, 0) : Color.FromArgb(255, 255, 198, 107));
         WindowMaterialHelper.SetBrushColor(_dotConflictBrush, light ? Color.FromArgb(255, 170, 31, 31) : Color.FromArgb(255, 255, 137, 137));
         WindowMaterialHelper.SetBrushColor(_metricSimBrush, light ? Color.FromArgb(255, 9, 105, 61) : Color.FromArgb(255, 110, 231, 183));
+        _candidateMetaShadowsActive = !light && palette.IsTranslucent && !highContrast && !theme.Current.LowMemory;
         if (highContrast || !palette.IsTranslucent || light)
         {
             _metaScrimBrush.GradientStops[0].Color = Color.FromArgb(0, 0, 0, 0);
             _metaScrimBrush.GradientStops[1].Color = Color.FromArgb(0, 0, 0, 0);
+        }
+        else if (darkLiveGlass)
+        {
+            byte topAlpha = (byte)Math.Round(palette.Panel.A * 0.45);
+            byte bottomAlpha = (byte)Math.Round(palette.Panel.A * 0.65);
+            _metaScrimBrush.GradientStops[0].Color = Color.FromArgb(topAlpha, 0x08, 0x0D, 0x16);
+            _metaScrimBrush.GradientStops[1].Color = Color.FromArgb(bottomAlpha, 0x08, 0x0D, 0x16);
         }
         else
         {
@@ -266,6 +275,8 @@ public sealed partial class BilibiliHarvestWindow
         RefreshWheelTheme();
         RefreshToolbarVisuals();
         UpdateOverlayBodyVisibility();
+        for (int i = 0; i < _activeCards.Count; i++)
+            ApplyCandidateCardMetaShadow(_activeCards[i]);
         if (_activeRestoredCheckpoint is not null)
             UpdateRestoreBannerVisuals(_activeRestoredCheckpoint);
     }

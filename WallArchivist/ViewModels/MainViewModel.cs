@@ -341,7 +341,10 @@ namespace WallArchivist.ViewModels
                 ResumePendingPlaybackIfNeeded();
                 await InitializeClassificationAsync(libraryPaths);
                 FilterWallpapers();
-                return RefreshClassificationReviews(includeNewSubscriptions: true);
+                int reviewCount = RefreshClassificationReviews(includeNewSubscriptions: true);
+                if (!checkNewSubscriptions && MemoryTrimHelper.ActiveHeavyWindowCount == 0)
+                    MemoryTrimHelper.ScheduleTrim(compactLoh: true, debounceMs: 4000, gentle: true);
+                return reviewCount;
             }
             catch (Exception ex)
             {

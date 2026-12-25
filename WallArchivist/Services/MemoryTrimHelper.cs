@@ -18,6 +18,7 @@ internal static class MemoryTrimHelper
     private static CancellationTokenSource? _pendingCts;
     private static int _activeHeavyWindows;
     private static bool _pendingCompactLoh;
+    private static bool _pendingGentleOnly = true;
     private static readonly List<Action> PendingCleanups = [];
 
     internal static int ActiveHeavyWindowCount => Math.Max(0, Volatile.Read(ref _activeHeavyWindows));
@@ -42,7 +43,7 @@ internal static class MemoryTrimHelper
             SafeInvoke(preTrimCleanup);
     }
 
-    internal static void ScheduleTrim(bool compactLoh = true, Action? preTrimCleanup = null, int debounceMs = 1500)
+    internal static void ScheduleTrim(bool compactLoh = true, Action? preTrimCleanup = null, int debounceMs = 1500, bool gentle = false)
     {
         CancellationToken token;
         lock (Gate)
@@ -50,8 +51,10 @@ internal static class MemoryTrimHelper
             if (preTrimCleanup is not null)
                 PendingCleanups.Add(preTrimCleanup);
             _pendingCompactLoh |= compactLoh;
-            try { _pendingCts?.Cancel(); } catch { }
-            try { _pendingCts?.Dispose(); } catch { }
+            if (!gentle)
+                _pendingGentleOnly = false;
+            try { _pendingCts?.Cancel(); } catch (ObjectDisposedException) { }
+            try { _pendingCts?.Dispose(); } catch (ObjectDisposedException) { }
             _pendingCts = new CancellationTokenSource();
             token = _pendingCts.Token;
         }
@@ -63,25 +66,27 @@ internal static class MemoryTrimHelper
     {
         lock (Gate)
         {
-            try { _pendingCts?.Cancel(); } catch { }
-            try { _pendingCts?.Dispose(); } catch { }
+            try { _pendingCts?.Cancel(); } catch (ObjectDisposedException) { }
+            try { _pendingCts?.Dispose(); } catch (ObjectDisposedException) { }
             _pendingCts = null;
             _pendingCompactLoh = false;
+            _pendingGentleOnly = true;
             PendingCleanups.Clear();
         }
     }
 
-    private static async Task RunDebouncedTrimAsync(CancellationToken token, int debounceMs)
+    private static async Task RunDebouncedTrimAsync(CancellationToken token, int delayMs)
     {
         try
         {
-            if (debounceMs > 0)
-                await Task.Delay(debounceMs, token).ConfigureAwait(false);
+            if (delayMs > 0)
+                await Task.Delay(delayMs, token).ConfigureAwait(false);
             if (token.IsCancellationRequested || Volatile.Read(ref _activeHeavyWindows) > 0)
                 return;
 
             Action[] cleanups;
             bool compactLoh;
+            bool gentleOnly;
             lock (Gate)
             {
                 if (token.IsCancellationRequested || Volatile.Read(ref _activeHeavyWindows) > 0)
@@ -90,6 +95,8 @@ internal static class MemoryTrimHelper
                 PendingCleanups.Clear();
                 compactLoh = _pendingCompactLoh;
                 _pendingCompactLoh = false;
+                gentleOnly = _pendingGentleOnly;
+                _pendingGentleOnly = true;
             }
 
             foreach (var cleanup in cleanups)
@@ -97,7 +104,7 @@ internal static class MemoryTrimHelper
 
             if (compactLoh)
                 GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: compactLoh);
+            GC.Collect(GC.MaxGeneration, gentleOnly ? GCCollectionMode.Optimized : GCCollectionMode.Forced, blocking: false, compacting: compactLoh);
 
             await Task.Delay(600, token).ConfigureAwait(false);
             if (token.IsCancellationRequested || Volatile.Read(ref _activeHeavyWindows) > 0)

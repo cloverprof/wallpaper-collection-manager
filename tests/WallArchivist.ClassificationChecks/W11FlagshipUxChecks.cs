@@ -7,8 +7,43 @@ internal static class W11FlagshipUxChecks
     public static void Run(Action<bool, string> check)
     {
         CheckSwitchHistoryCore(check);
+        CheckW13MemoryOptimizationCore(check);
         CheckW11SourceGuards(check);
         Console.WriteLine("W11 flagship UX checks passed.");
+    }
+
+    private static void CheckW13MemoryOptimizationCore(Action<bool, string> check)
+    {
+        // W13.1 #2: AppearanceSettings normal CacheCapacity reduced from 128 -> 80
+        var normal = new AppearanceSettings();
+        var lowMem = normal with { LowMemory = true };
+        check(normal.CacheCapacity == 80 && lowMem.CacheCapacity == 36,
+            "W13.1: AppearanceSettings CacheCapacity is 80 (normal) and 36 (LowMemory)");
+
+        // W13.1 #4: WallpaperType & WorkshopTags string interning deduplicates repeated strings
+        string typeA = WallpaperEngineService.InternWallpaperType(new string("Scene".ToCharArray()))!;
+        string typeB = WallpaperEngineService.InternWallpaperType(new string("Scene".ToCharArray()))!;
+        check(ReferenceEquals(typeA, typeB),
+            "W13.1: InternWallpaperType returns canonical reference for repeated WallpaperType");
+
+        var tagsA = WallpaperEngineService.InternWorkshopTags([new string("Anime".ToCharArray()), new string("4K".ToCharArray())]);
+        var tagsB = WallpaperEngineService.InternWorkshopTags([new string("Anime".ToCharArray()), new string("4K".ToCharArray())]);
+        check(ReferenceEquals(tagsA[0], tagsB[0]) && ReferenceEquals(tagsA[1], tagsB[1]),
+            "W13.1: InternWorkshopTags deduplicates repeated tag strings across wallpapers");
+        check(ReferenceEquals(WallpaperEngineService.InternWorkshopTags(null), WallpaperEngineService.InternWorkshopTags([])),
+            "W13.1: InternWorkshopTags shares singleton empty array");
+
+        // W13.2 P0-#3: Bright/busy cover shadow boost (0.86 title / 0.92 meta) leaves dark covers untouched
+        byte darkCalm = CardLayoutSpec.PackRegionLuma(0.15, 0.04);
+        var (darkTitle, darkMeta) = CardLayoutSpec.ResolveCleanOverlayShadowOpacities(darkCalm);
+        float baseDark = CardLayoutSpec.ResolveGlyphShadowOpacity(darkCalm);
+        check(Math.Abs(darkTitle - baseDark) < 0.001f && Math.Abs(darkMeta - baseDark) < 0.001f,
+            "W13.2: Dark calm covers keep standard CleanOverlay shadow opacity");
+
+        byte whiteCalm = CardLayoutSpec.PackRegionLuma(0.85, 0.04);
+        var (whiteTitle, whiteMeta) = CardLayoutSpec.ResolveCleanOverlayShadowOpacities(whiteCalm);
+        check(Math.Abs(whiteTitle - 0.86f) < 0.001f && Math.Abs(whiteMeta - 0.92f) < 0.001f,
+            "W13.2: Bright white covers (MeanLuma >= 0.72) boost CleanOverlay shadows to 0.86 / 0.92");
     }
 
     private static void CheckSwitchHistoryCore(Action<bool, string> check)
@@ -124,6 +159,54 @@ internal static class W11FlagshipUxChecks
         check(!biliCoord.Contains("catch { }", StringComparison.Ordinal),
             "W12.1 P2: BilibiliHarvestCoordinator has zero bare catch blocks");
 
+        // W13.1 source guards
+        string mainVm = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "ViewModels", "MainViewModel.cs"));
+        check(mainVm.Contains("MemoryTrimHelper.ScheduleTrim(compactLoh: true, debounceMs: 4000, gentle: true)", StringComparison.Ordinal),
+            "W13.1 #1: Cold-start LoadWallpapersAsync schedules gentle 4000ms post-startup MemoryTrimHelper pass");
+
+        string memTrim = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "MemoryTrimHelper.cs"));
+        check(memTrim.Contains("int debounceMs = 1500, bool gentle = false", StringComparison.Ordinal)
+            && !memTrim.Contains("catch { }", StringComparison.Ordinal),
+            "W13.1 #1: MemoryTrimHelper supports debounceMs + gentle mode with zero bare catch");
+
+        string mainVmClass = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "ViewModels", "MainViewModel.Classification.cs"));
+        check(mainVmClass.Contains("new List<WallpaperInfo>(source.Count)", StringComparison.Ordinal)
+            && mainVmClass.Contains("GetWallpapersByPathLookup()", StringComparison.Ordinal)
+            && !mainVmClass.Contains("scope.ToDictionary(wallpaper => wallpaper.ProjectJsonPath!", StringComparison.Ordinal),
+            "W13.1 #3: FilterWallpapersCore pre-sizes list and ClassificationFolderOptions reuses cached byPath lookup");
+
+        // W13.2 Astra UI polish guards
+        string biliTheme = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Theme.cs"));
+        string biliCell = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.CandidateCell.cs"));
+        check(biliTheme.Contains("palette.Panel.A * 0.45", StringComparison.Ordinal)
+            && biliTheme.Contains("palette.Panel.A * 0.65", StringComparison.Ordinal)
+            && biliCell.Contains("ShadowBlurRadius: 2f", StringComparison.Ordinal)
+            && biliCell.Contains("ShadowOpacity: 0.65f", StringComparison.Ordinal),
+            "W13.2 P0-1: Bilibili candidate meta scales scrim with palette.Panel.A and adds 0.65 glyph shadow");
+
+        check(!quickLook.Contains("Color.FromArgb(0xC2", StringComparison.Ordinal)
+            && !quickLook.Contains("Color.FromArgb(0xE8", StringComparison.Ordinal)
+            && !quickLook.Contains("Color.FromArgb(0x52", StringComparison.Ordinal)
+            && quickLook.Contains("palette.Panel.A * 0.65", StringComparison.Ordinal),
+            "W13.2 P0-2: QuickLook removes hardcoded dark fills and scales with darkLiveGlass palette");
+
+        string mainXaml = File.ReadAllText(Path.Combine(viewsDir, "MainPage.xaml"));
+        string glassStyles = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Styles", "GlassControls.xaml"));
+        check(glassStyles.Contains("Opacity=\"0.94\"", StringComparison.Ordinal)
+            && mainXaml.Contains("Padding=\"32,4,4,4\"", StringComparison.Ordinal),
+            "W13.2 P1-5: Search placeholder raised to 0.94 opacity and SearchBox padding optically centered");
+
+        string wsXaml = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml"));
+        check(wsXaml.Contains("ExploreStatusBar\" Grid.Row=\"4\" Height=\"40\"", StringComparison.Ordinal)
+            && wsXaml.Contains("PageJumpInput\" Width=\"54\" Height=\"28\"", StringComparison.Ordinal),
+            "W13.2 P1-6: Workshop bottom pagination bar upgraded to 40 DIP with 54x28 13px page input");
+
+        string scrubber = File.ReadAllText(Path.Combine(viewsDir, "StudioScrubberBar.cs"));
+        check(scrubber.Contains("Width = 1,", StringComparison.Ordinal)
+            && scrubber.Contains("Height = 15,", StringComparison.Ordinal)
+            && scrubber.Contains("- 0.5;", StringComparison.Ordinal),
+            "W13.2 P2-8: StudioScrubberBar zero-tick refined to 1x15 DIP");
+
         string screenshotSvc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "ScreenshotOcrService.cs"));
         check(screenshotSvc.Contains("MaxBatchImageFiles = 16", StringComparison.Ordinal)
             && screenshotSvc.Contains("MaxImageFileBytes = 32L * 1024 * 1024", StringComparison.Ordinal)
@@ -155,7 +238,6 @@ internal static class W11FlagshipUxChecks
             && wsSub.Contains("StandardDataFormats.Bitmap", StringComparison.Ordinal),
             "W11 F3: Main window Ctrl+V / image drop guards gallery drags and text input focus");
 
-        string mainXaml = File.ReadAllText(Path.Combine(viewsDir, "MainPage.xaml"));
         check(mainXaml.Contains("x:Name=\"MainGrid\" AllowDrop=\"True\"", StringComparison.Ordinal),
             "W11 F3: MainGrid enables AllowDrop for external screenshot files");
     }

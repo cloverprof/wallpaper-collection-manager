@@ -44,7 +44,10 @@ public sealed partial class MainPage
     private Button[]? _quickLookMiniActionButtons;
     private FontIcon? _quickLookFavIcon;
     private Grid? _quickLookLayoutGrid;
+    private Grid? _quickLookInfoInner;
     private Border? _quickLookInfoPane;
+    private LinearGradientBrush? _quickLookRimBrush;
+    private TextShadowHelper? _quickLookTextShadow;
     private bool _quickLookThemeSubscribed;
     private bool _quickLookSizeSubscribed;
     private bool? _quickLookLayoutStacked;
@@ -224,6 +227,9 @@ public sealed partial class MainPage
         }
         _quickLookLayoutStacked = null;
         _quickLookWallpaper = null;
+        _quickLookTextShadow?.Dispose();
+        _quickLookTextShadow = null;
+        _quickLookRimBrush = null;
         if (_quickLookImage is not null)
             _quickLookImage.Source = null;
         if (_quickLookOverlay is not null)
@@ -245,6 +251,7 @@ public sealed partial class MainPage
         _quickLookMiniActionButtons = null;
         _quickLookFavIcon = null;
         _quickLookLayoutGrid = null;
+        _quickLookInfoInner = null;
         _quickLookInfoPane = null;
     }
 
@@ -260,21 +267,51 @@ public sealed partial class MainPage
     private void ApplyQuickLookThemeBrushes()
     {
         if (_quickLookOverlay is null) return;
-        bool light = ThemeService.Active.Mode == ElementTheme.Light;
-        bool hc = ThemeService.Active.IsHighContrast;
+        var theme = ThemeService.Active;
+        bool light = theme.Mode == ElementTheme.Light;
+        bool hc = theme.IsHighContrast;
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, App.Current.MainWindow);
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        bool darkLiveGlass = !palette.IsLight && palette.IsTranslucent && !hc && signature.Material.LiveGlassAttached;
 
-        var backdropBg = hc
-            ? ThemeService.Brush("BackgroundBrush")
-            : new SolidColorBrush(light ? Color.FromArgb(0x96, 0xEE, 0xF2, 0xF8) : Color.FromArgb(0xC2, 0x07, 0x0B, 0x12));
-        var cardBg = hc
-            ? ThemeService.Brush("BackgroundBrush")
-            : new SolidColorBrush(light ? Color.FromArgb(0xEC, 0xFA, 0xFC, 0xFF) : Color.FromArgb(0xE8, 0x0E, 0x14, 0x20));
-        var borderBrush = hc
-            ? ThemeService.Brush("TextPrimaryBrush")
-            : new SolidColorBrush(light ? Color.FromArgb(0x28, 0x0F, 0x17, 0x2A) : Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
-        var mediaBg = hc
-            ? ThemeService.Brush("SurfaceBrush")
-            : new SolidColorBrush(light ? Color.FromArgb(0x16, 0x0F, 0x17, 0x2A) : Color.FromArgb(0x52, 0x05, 0x08, 0x0F));
+        Brush backdropBg;
+        Brush cardBg;
+        Brush borderBrush;
+        Brush mediaBg;
+        if (hc)
+        {
+            backdropBg = ThemeService.Brush("BackgroundBrush");
+            cardBg = ThemeService.Brush("BackgroundBrush");
+            borderBrush = ThemeService.Brush("TextPrimaryBrush");
+            mediaBg = ThemeService.Brush("SurfaceBrush");
+        }
+        else if (darkLiveGlass)
+        {
+            byte scrimAlpha = (byte)Math.Round(palette.Panel.A * 0.65);
+            backdropBg = new SolidColorBrush(Color.FromArgb(scrimAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
+            cardBg = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.Card));
+            mediaBg = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle));
+            var hairlineFallback = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.BorderHairline));
+            borderBrush = WindowMaterialHelper.UpdateGlassRimBrush(ref _quickLookRimBrush, translucent: true, light: false, hairlineFallback);
+        }
+        else
+        {
+            byte scrimAlpha = light ? (byte)0x96 : (byte)Math.Max((int)palette.Panel.A, 0xB4);
+            backdropBg = new SolidColorBrush(light
+                ? Color.FromArgb(scrimAlpha, 0xEE, 0xF2, 0xF8)
+                : Color.FromArgb(scrimAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
+            cardBg = new SolidColorBrush(light
+                ? Color.FromArgb(0xEC, 0xFA, 0xFC, 0xFF)
+                : WindowMaterialHelper.ToWinUiColor(palette.Card));
+            mediaBg = new SolidColorBrush(light
+                ? Color.FromArgb(0x16, 0x0F, 0x17, 0x2A)
+                : WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle));
+            var hairlineFallback = new SolidColorBrush(light
+                ? Color.FromArgb(0x28, 0x0F, 0x17, 0x2A)
+                : WindowMaterialHelper.ToWinUiColor(palette.BorderHairline));
+            borderBrush = WindowMaterialHelper.UpdateGlassRimBrush(ref _quickLookRimBrush, palette.IsTranslucent, light, hairlineFallback);
+        }
+
         var primaryText = ThemeService.Brush("TextPrimaryBrush");
         var secondaryText = ThemeService.Brush("TextSecondaryBrush");
         var accentText = ThemeService.Brush("PrimaryBrush");
@@ -309,6 +346,16 @@ public sealed partial class MainPage
                 }
             }
         }
+        if (_quickLookInfoInner is not null
+            && _quickLookTitleText is not null
+            && _quickLookCounterText is not null
+            && _quickLookRatingText is not null)
+        {
+            var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
+            WindowMaterialHelper.ApplyReadabilityTextShadows(
+                ref _quickLookTextShadow, _quickLookInfoInner, "QuickLookTextShadowHost", readability,
+                [_quickLookTitleText, _quickLookCounterText, _quickLookRatingText]);
+        }
         if (_quickLookWallpaper is { } wp)
             UpdateQuickLookFavoriteIcon(wp);
     }
@@ -328,22 +375,8 @@ public sealed partial class MainPage
     {
         if (_quickLookOverlay is not null) return;
 
-        bool light = ThemeService.Active.Mode == ElementTheme.Light;
-        bool hc = ThemeService.Active.IsHighContrast;
         var ghostStyle = Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out object? gObj) ? gObj as Style : null;
         var accentStyle = Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? aObj) ? aObj as Style : null;
-
-        var backdropBg = hc
-            ? ThemeService.Brush("BackgroundBrush")
-            : new SolidColorBrush(light ? Color.FromArgb(0x96, 0xEE, 0xF2, 0xF8) : Color.FromArgb(0xC2, 0x07, 0x0B, 0x12));
-        var cardBg = hc
-            ? ThemeService.Brush("BackgroundBrush")
-            : new SolidColorBrush(light ? Color.FromArgb(0xEC, 0xFA, 0xFC, 0xFF) : Color.FromArgb(0xE8, 0x0E, 0x14, 0x20));
-        var borderBrush = hc
-            ? ThemeService.Brush("TextPrimaryBrush")
-            : new SolidColorBrush(light ? Color.FromArgb(0x28, 0x0F, 0x17, 0x2A) : Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
-        var primaryText = ThemeService.Brush("TextPrimaryBrush");
-        var secondaryText = ThemeService.Brush("TextSecondaryBrush");
 
         _quickLookImage = new Image
         {
@@ -393,7 +426,6 @@ public sealed partial class MainPage
 
         var mediaStage = new Grid
         {
-            Background = new SolidColorBrush(light ? Color.FromArgb(0x16, 0x0F, 0x17, 0x2A) : Color.FromArgb(0x52, 0x05, 0x08, 0x0F)),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(8),
             Children = { _quickLookImage, _quickLookSpinner, _quickLookPrevBtn, _quickLookNextBtn }
@@ -413,7 +445,6 @@ public sealed partial class MainPage
         _quickLookCounterText = new TextBlock
         {
             FontSize = 12,
-            Foreground = secondaryText,
             VerticalAlignment = VerticalAlignment.Center
         };
         Typography.SetNumeralAlignment(_quickLookCounterText, FontNumeralAlignment.Tabular);
@@ -442,7 +473,6 @@ public sealed partial class MainPage
         {
             FontSize = 15,
             FontWeight = FontWeights.SemiBold,
-            Foreground = primaryText,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
             MaxLines = 3,
@@ -452,8 +482,7 @@ public sealed partial class MainPage
         _quickLookRatingText = new TextBlock
         {
             FontSize = 12,
-            FontWeight = FontWeights.Medium,
-            Foreground = ThemeService.Brush("PrimaryBrush")
+            FontWeight = FontWeights.Medium
         };
 
         _quickLookMetaStack = new StackPanel { Spacing = 6 };
@@ -490,7 +519,6 @@ public sealed partial class MainPage
                 Content = iconOut
             };
             if (ghostStyle is not null) btn.Style = ghostStyle;
-            btn.BorderBrush = borderBrush;
             ToolTipService.SetToolTip(btn, tip);
             AutomationProperties.SetName(btn, tip);
             btn.Click += onClick;
@@ -518,6 +546,7 @@ public sealed partial class MainPage
         var actionStack = new StackPanel { Spacing = 8, Children = { applyBtn, miniGrid } };
 
         var infoInner = new Grid { RowSpacing = 10 };
+        _quickLookInfoInner = infoInner;
         infoInner.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         infoInner.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         infoInner.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -553,8 +582,6 @@ public sealed partial class MainPage
         {
             CornerRadius = new CornerRadius(12),
             BorderThickness = new Thickness(1),
-            Background = cardBg,
-            BorderBrush = borderBrush,
             Padding = new Thickness(10),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -566,13 +593,13 @@ public sealed partial class MainPage
 
         _quickLookOverlay = new Grid
         {
-            Background = backdropBg,
             IsTabStop = true,
             Children = { _quickLookCard }
         };
         _quickLookOverlay.Tapped += (_, _) => CloseQuickLookIfOpen();
         Canvas.SetZIndex(_quickLookOverlay, 950);
         MainGrid.Children.Add(_quickLookOverlay);
+        ApplyQuickLookThemeBrushes();
         if (!_quickLookThemeSubscribed)
         {
             _quickLookThemeSubscribed = true;

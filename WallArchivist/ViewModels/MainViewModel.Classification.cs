@@ -743,7 +743,7 @@ public partial class MainViewModel
                 : null;
         }
 
-        var result = new List<WallpaperInfo>(source.Count > 0 ? Math.Min(source.Count, 256) : 0);
+        var result = new List<WallpaperInfo>(source.Count);
         var index = _classificationIndex;
         List<string>? prefBuffer = query.IsEmpty ? null : new List<string>(4);
 
@@ -838,15 +838,45 @@ public partial class MainViewModel
     private bool MatchesPreferences(WallpaperInfo wallpaper, IReadOnlyList<FacetKey> preferences) =>
         preferences.All(filter => Preferences(wallpaper).Any(value => PreferenceKey(value) == filter.Id));
 
+    private WallpaperInfo[]? _wallpapersByPathSource;
+    private Dictionary<string, WallpaperInfo>? _wallpapersByPathCache;
+
+    private Dictionary<string, WallpaperInfo> GetWallpapersByPathLookup()
+    {
+        var snapshot = _wallpapersSnapshot;
+        if (ReferenceEquals(_wallpapersByPathSource, snapshot) && _wallpapersByPathCache is not null)
+            return _wallpapersByPathCache;
+
+        var map = new Dictionary<string, WallpaperInfo>(snapshot.Length, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < snapshot.Length; i++)
+        {
+            var wp = snapshot[i];
+            if (!string.IsNullOrEmpty(wp.ProjectJsonPath))
+                map[wp.ProjectJsonPath] = wp;
+        }
+        _wallpapersByPathSource = snapshot;
+        _wallpapersByPathCache = map;
+        return map;
+    }
+
     internal IReadOnlyList<FacetOption> ClassificationFolderOptions(FacetKind kind, string query, IReadOnlyList<WallpaperInfo> scope,
         IReadOnlyList<FacetKey>? folderPath = null, FolderCoverRotation? rotation = null)
     {
         var filters = folderPath ?? _classificationFilters;
-        var preferredCovers = _directorySettings.Covers.Where(cover => cover.IsChildOf(filters))
-            .GroupBy(cover => cover.Path[^1]).ToDictionary(group => group.Key, group => group.Last().WallpaperIdentity);
+        Dictionary<FacetKey, string>? preferredCovers = null;
+        var covers = _directorySettings.Covers;
+        for (int i = 0; i < covers.Length; i++)
+        {
+            var cover = covers[i];
+            if (cover.IsChildOf(filters))
+            {
+                preferredCovers ??= new Dictionary<FacetKey, string>(4);
+                preferredCovers[cover.Path[^1]] = cover.WallpaperIdentity;
+            }
+        }
         int CoverPriority(FacetKey folder, WallpaperInfo wallpaper)
         {
-            var preferred = preferredCovers.GetValueOrDefault(folder);
+            string? preferred = preferredCovers is not null && preferredCovers.TryGetValue(folder, out var identity) ? identity : null;
             int priority = ClassificationFolderCover.PriorityOf(wallpaper, preferred);
             if (preferred is null) rotation?.Include(folder, wallpaper, priority);
             return priority;
@@ -856,7 +886,17 @@ public partial class MainViewModel
         if (kind == FacetKind.Preference) options = PreferenceFolderOptions(scope, query, CoverPriority, filters);
         else
         {
-            var byPath = scope.ToDictionary(wallpaper => wallpaper.ProjectJsonPath!, StringComparer.OrdinalIgnoreCase);
+            var byPath = GetWallpapersByPathLookup();
+            if (scope.Count > 0 && (scope[0].ProjectJsonPath is not { } firstPath || !byPath.ContainsKey(firstPath)))
+            {
+                byPath = new Dictionary<string, WallpaperInfo>(scope.Count, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < scope.Count; i++)
+                {
+                    var wp = scope[i];
+                    if (!string.IsNullOrEmpty(wp.ProjectJsonPath))
+                        byPath[wp.ProjectJsonPath] = wp;
+                }
+            }
             options = _classificationIndex?.Options(kind, scope.Select(wallpaper => wallpaper.ProjectJsonPath!),
                 filters, query, limit: int.MaxValue,
                 coverPriority: (folder, path) => CoverPriority(folder, byPath[path]),
@@ -864,8 +904,16 @@ public partial class MainViewModel
         }
         if (HiddenClassificationFolders.Count == 0) return options;
 
-        var hiddenKeys = HiddenClassificationFolders.Select(folder => folder.Key).ToHashSet();
-        return options.Where(option => !hiddenKeys.Contains(option.Key)).ToArray();
+        var hiddenKeys = new HashSet<FacetKey>(HiddenClassificationFolders.Count);
+        for (int i = 0; i < HiddenClassificationFolders.Count; i++)
+            hiddenKeys.Add(HiddenClassificationFolders[i].Key);
+        var visible = new List<FacetOption>(options.Count);
+        for (int i = 0; i < options.Count; i++)
+        {
+            if (!hiddenKeys.Contains(options[i].Key))
+                visible.Add(options[i]);
+        }
+        return visible;
     }
 
     private IReadOnlyList<FacetOption> PreferenceFolderOptions(IReadOnlyList<WallpaperInfo> scope, string query,

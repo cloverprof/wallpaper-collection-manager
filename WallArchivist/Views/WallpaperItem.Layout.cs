@@ -310,11 +310,12 @@ public sealed partial class WallpaperItem
         ApplyOrganizerOrDefaultMetaForeground(CleanMetaBrush, isLightBackground: false);
         MetaRightText.Foreground = CleanMetaBrush;
 
-        float tight = CardLayoutSpec.ResolveGlyphShadowOpacity(_coverBottomLuma);
+        var (titleTight, metaTight) = CardLayoutSpec.ResolveCleanOverlayShadowOpacities(_coverBottomLuma);
         var mode = prefs.LowMemory ? GlyphShadowMode.DualMicroOffset : GlyphShadowMode.QuadDilatedDrop;
-        float drop = mode == GlyphShadowMode.QuadDilatedDrop ? CardLayoutSpec.ResolveGlyphShadowDropOpacity(tight) : 0f;
-        ApplyGlyphShadowSlot(ref _titleShadow, TitleShadowHost, TitleText, GlyphShadowBlackColor, tight, drop, mode);
-        ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, GlyphShadowBlackColor, tight, drop, mode);
+        float titleDrop = mode == GlyphShadowMode.QuadDilatedDrop ? CardLayoutSpec.ResolveGlyphShadowDropOpacity(titleTight) : 0f;
+        float metaDrop = mode == GlyphShadowMode.QuadDilatedDrop ? CardLayoutSpec.ResolveGlyphShadowDropOpacity(metaTight) : 0f;
+        ApplyGlyphShadowSlot(ref _titleShadow, TitleShadowHost, TitleText, GlyphShadowBlackColor, titleTight, titleDrop, mode);
+        ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, GlyphShadowBlackColor, metaTight, metaDrop, mode);
         _metaRightShadow?.Dispose();
         _metaRightShadow = null;
     }

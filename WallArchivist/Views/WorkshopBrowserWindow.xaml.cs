@@ -562,7 +562,7 @@ public sealed partial class WorkshopBrowserWindow : Window
 
             ResultSummaryText.Foreground = _textSecondaryBrush;
             PagePrefixText.Foreground = _textSecondaryBrush;
-            PageTotalText.Foreground = _textSecondaryBrush;
+            PageTotalText.Foreground = _textPrimaryBrush;
             EmptyStateIcon.Foreground = _textSecondaryBrush;
             EmptyStateTitle.Foreground = _textPrimaryBrush;
             EmptyStateSubtitle.Foreground = _textSecondaryBrush;

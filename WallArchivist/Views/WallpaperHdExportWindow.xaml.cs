@@ -76,7 +76,6 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private SolidColorBrush? _subtleBrush;
     private readonly SolidColorBrush _pkgAvailDarkBrush = new(Color.FromArgb(0xFF, 0xE2, 0xE8, 0xF0));
     private readonly SolidColorBrush _previewEmptyHintDarkBrush = new(Color.FromArgb(0xFF, 0xA9, 0xDE, 0xFF));
-    private readonly SolidColorBrush _previewEmptyPlateDarkBrush = new(Color.FromArgb(0x66, 0x08, 0x0D, 0x16));
     private bool? _isUnpackToolbarTwoRows;
     private bool? _isExportActionBarCompact;
     private bool _canCaptureEmptyPreview;
@@ -324,9 +323,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         PreviewEmptyHintText.Foreground = darkTranslucent
             ? _previewEmptyHintDarkBrush
             : ThemeService.Brush("PrimaryBrush");
-        PreviewEmptyPlate.Background = darkTranslucent
-            ? _previewEmptyPlateDarkBrush
-            : _subtleBrush;
+        PreviewEmptyPlate.Background = _subtleBrush;
         PreviewEmptyPlate.BorderBrush = _cardBorderBrush;
         SourceResBadgeBorder.Background = _subtleBrush;
         SourceResBadgeBorder.BorderBrush = _cardBorderBrush;
@@ -386,7 +383,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         ToolTipService.SetToolTip(CopyClipboardButton, CopyClipboardLabel.Text);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(CopyClipboardButton, CopyClipboardLabel.Text);
         SaveExportLabel.Text = UiText.Get("导出保存…");
-        PreviewEmptyHintText.Text = UiText.Get("点击此处截取预览");
+        PreviewEmptyHintText.Text = UiText.Get("截取预览");
         ToolTipService.SetToolTip(PreviewEmptyCaptureButton, UiText.Get("点击截取实时预览画面"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PreviewEmptyCaptureButton, UiText.Get("预览截取"));
         UpscaleBadgeText.Text = UiText.Get("大于原画");
@@ -742,7 +739,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
                     break;
                 case ExportWallpaperKind.Scene:
                 case ExportWallpaperKind.Web:
-                    SetPreviewEmpty(UiText.Get("可直接导出，或先截取预览"), canCapture: true);
+                    SetPreviewEmpty(UiText.Get("可直接导出"), canCapture: true);
                     break;
                 default:
                     SetPreviewEmpty(UiText.Get("未找到可导出的壁纸源文件。"), canCapture: false);

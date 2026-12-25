@@ -569,9 +569,9 @@
                         </Border>
                     </Grid>
 
-                    <!-- Minimal 34 DIP Bottom Status & Pagination Bar -->
-                    <Border x:Name="ExploreStatusBar" Grid.Row="4" Height="34" BorderThickness="0,1,0,0"
-                            Padding="4,4,4,0" Background="Transparent">
+                    <!-- 40 DIP Bottom Status & Pagination Bar -->
+                    <Border x:Name="ExploreStatusBar" Grid.Row="4" Height="40" BorderThickness="0,1,0,0"
+                            Padding="8,0" Background="Transparent">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -599,21 +599,21 @@
                                 </Border>
                             </StackPanel>
 
-                            <!-- Center: Compact Pagination < 1 / 42 > -->
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
+                            <!-- Center: Pagination < 1 / 42 > -->
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
                                         HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <Button x:Name="PrevPageButton" Style="{StaticResource WsMicroIconButtonStyle}"
                                         Click="PrevPageButton_Click">
-                                    <FontIcon Glyph="&#xE76B;" FontSize="10.5" />
+                                    <FontIcon Glyph="&#xE76B;" FontSize="12" />
                                 </Button>
-                                <TextBlock x:Name="PagePrefixText" FontSize="11.5" VerticalAlignment="Center" />
-                                <TextBox x:Name="PageJumpInput" Width="46" Height="24" MinHeight="24" CornerRadius="5"
-                                         FontSize="11.5" Padding="3,0" TextAlignment="Center"
+                                <TextBlock x:Name="PagePrefixText" FontSize="12" VerticalAlignment="Center" />
+                                <TextBox x:Name="PageJumpInput" Width="54" Height="28" MinHeight="28" CornerRadius="5"
+                                         FontSize="13" Padding="3,0" TextAlignment="Center"
                                          VerticalContentAlignment="Center" KeyDown="PageJumpInput_KeyDown" />
-                                <TextBlock x:Name="PageTotalText" FontSize="11.5" VerticalAlignment="Center" />
+                                <TextBlock x:Name="PageTotalText" FontSize="12" VerticalAlignment="Center" />
                                 <Button x:Name="NextPageButton" Style="{StaticResource WsMicroIconButtonStyle}"
                                         Click="NextPageButton_Click">
-                                    <FontIcon Glyph="&#xE76C;" FontSize="10.5" />
+                                    <FontIcon Glyph="&#xE76C;" FontSize="12" />
                                 </Button>
                             </StackPanel>
 
@@ -622,9 +622,9 @@
                                         HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <ProgressRing x:Name="SearchBusyRing" Width="13" Height="13"
                                               IsActive="False" Visibility="Collapsed" />
-                                <TextBlock x:Name="ResultSummaryText" FontSize="11.5" VerticalAlignment="Center"
+                                <TextBlock x:Name="ResultSummaryText" FontSize="12" VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis" />
-                                <TextBlock x:Name="DiskSpaceText" FontSize="11.5" VerticalAlignment="Center" />
+                                <TextBlock x:Name="DiskSpaceText" FontSize="12" VerticalAlignment="Center" />
                             </StackPanel>
                         </Grid>
                     </Border>

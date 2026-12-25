@@ -324,7 +324,7 @@
                         <TextBlock x:Name="PlaceholderTextContentPresenter"
                                    Text="{TemplateBinding PlaceholderText}"
                                    Foreground="{ThemeResource TextSecondaryBrush}"
-                                   Opacity="0.72"
+                                   Opacity="0.94"
                                    Padding="{TemplateBinding Padding}"
                                    VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis"

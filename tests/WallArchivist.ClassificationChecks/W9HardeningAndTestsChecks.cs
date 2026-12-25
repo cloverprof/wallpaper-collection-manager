@@ -123,8 +123,8 @@ internal static class W9HardeningAndTestsChecks
         string hdExport = File.ReadAllText(Path.Combine(viewsDir, "WallpaperHdExportWindow.xaml.cs"));
         check(hdExport.Contains("_pkgAvailDarkBrush", StringComparison.Ordinal)
             && hdExport.Contains("_previewEmptyHintDarkBrush", StringComparison.Ordinal)
-            && hdExport.Contains("_previewEmptyPlateDarkBrush", StringComparison.Ordinal),
-            "W9.1: WallpaperHdExportWindow reuses cached dark brushes with zero per-theme-switch allocations");
+            && hdExport.Contains("PreviewEmptyPlate.Background = _subtleBrush;", StringComparison.Ordinal),
+            "W9.1/W13.2: WallpaperHdExportWindow reuses cached dark brushes and _subtleBrush on empty plate");
 
         string biliApi = File.ReadAllText(Path.Combine(servicesDir, "BilibiliApiClient.cs"));
         check(biliApi.Contains("tempPath = $\"{SessionFilePath}.{Guid.NewGuid():N}.tmp\";", StringComparison.Ordinal),

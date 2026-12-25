@@ -296,9 +296,9 @@ internal sealed class StudioScrubberBar : UserControl
 
         _tick = new Border
         {
-            Width = 1.5,
-            Height = 7,
-            CornerRadius = new CornerRadius(0.75),
+            Width = 1,
+            Height = 15,
+            CornerRadius = new CornerRadius(0.5),
             Background = _tickBrush,
             RenderTransform = _zero,
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -513,7 +513,7 @@ internal sealed class StudioScrubberBar : UserControl
         if (showTick)
         {
             double neutralFrac = Math.Clamp((neutral - _minimum) / span, 0, 1);
-            _zero.X = TrackInset + neutralFrac * trackWidth - 0.75;
+            _zero.X = TrackInset + neutralFrac * trackWidth - 0.5;
         }
     }
 

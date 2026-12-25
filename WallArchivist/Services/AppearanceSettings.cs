@@ -129,7 +129,7 @@ internal sealed record AppearanceSettings
     public bool AutoCheckUpdates { get; init; } = true;
     public CloseBehavior CloseBehavior { get; init; } = CloseBehavior.AskOnce;
     internal SceneTheme Theme => SceneTheme.Find(Scene);
-    internal int CacheCapacity => LowMemory ? 36 : 128;
+    internal int CacheCapacity => LowMemory ? 36 : 80;
     internal int DecodeHeight => LowMemory ? 128 : 200;
     internal bool CanRotate => RotateCovers && !LowMemory;
     internal bool CanPlayUiSounds => UiSoundsEnabled && !LowMemory && UiSoundVolume > 0.001;
