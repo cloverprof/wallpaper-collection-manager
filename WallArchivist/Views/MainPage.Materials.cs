@@ -154,7 +154,6 @@ public sealed partial class MainPage
             ? (int)Math.Round(settings.Surface * 2.55)
             : body + (int)((248 - body) * settings.Surface / 100d);
         if (light) opacity = Math.Max(liveGlass ? 198 : 178, opacity);
-        else if (liveGlass) opacity = Math.Max(136, opacity);
         if (theme.Translucent)
         {
             var tintColor = Color.FromArgb((byte)opacity, bg.R, bg.G, bg.B);
@@ -171,21 +170,12 @@ public sealed partial class MainPage
         if (Shell.Content is Panel contentPanel)
             contentPanel.Background = railOnlyGlass ? ThemeService.Brush("BackgroundBrush") : null;
         int paneTop = rail.PaneAlphaTop, paneMid = rail.PaneAlphaMid, paneBottom = rail.PaneAlphaBottom;
-        if (rail.IsTranslucent)
+        if (rail.IsTranslucent && light)
         {
-            if (light)
-            {
-                int lightPaneFloor = liveGlass ? 202 : 186;
-                paneTop = Math.Max(paneTop, lightPaneFloor + 6);
-                paneMid = Math.Max(paneMid, lightPaneFloor);
-                paneBottom = Math.Max(paneBottom, lightPaneFloor + 8);
-            }
-            else if (liveGlass)
-            {
-                paneTop = Math.Max(paneTop, 134);
-                paneMid = Math.Max(paneMid, 124);
-                paneBottom = Math.Max(paneBottom, 138);
-            }
+            int lightPaneFloor = liveGlass ? 202 : 186;
+            paneTop = Math.Max(paneTop, lightPaneFloor + 6);
+            paneMid = Math.Max(paneMid, lightPaneFloor);
+            paneBottom = Math.Max(paneBottom, lightPaneFloor + 8);
         }
         Shell.PaneBackground = !inline || !rail.IsTranslucent
             ? ThemeService.Brush("SideBrush")
@@ -212,9 +202,7 @@ public sealed partial class MainPage
         {
             Horizon.Background = light
                 ? UpdateGlaze(ref _horizonBrush, bg, false, (0, 0), (.35, 138), (.65, 208), (1, 228))
-                : liveGlass
-                    ? UpdateGlaze(ref _horizonBrush, bg, false, (0, 0), (.42, 74), (.68, 114), (1, 138))
-                    : UpdateGlaze(ref _horizonBrush, bg, false, (0, 0), (.42, 61), (.68, 96), (1, 112));
+                : UpdateGlaze(ref _horizonBrush, bg, false, (0, 0), (.42, 61), (.68, 96), (1, 112));
         }
         LayoutBanner();
         LayoutRims();

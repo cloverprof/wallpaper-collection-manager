@@ -171,6 +171,13 @@ internal static class BilibiliV3UiChecks
             && filterSrc.Contains("可订阅与需要确认共用规则", StringComparison.Ordinal)
             && filterSrc.Contains("total == 0 ? UiText.Get(\"全选\")", StringComparison.Ordinal),
             "Round 1 regressions fixed: zero _wsSearchHost reparenting, IgnoredNonWallpaper folds cover/toolbar, wheel suppresses error overlay, zero decode polling, full teardown, and V3 copy");
+
+        check(!System.Text.RegularExpressions.Regex.IsMatch(wheelSrc, @"\bWidth\s*=\s*(?:24|28)\b")
+            && !System.Text.RegularExpressions.Regex.IsMatch(wheelSrc, @"\bStateGlyph\.Width\s*=")
+            && !System.Text.RegularExpressions.Regex.IsMatch(wheelSrc, @"var\s+stateHost\s*=\s*new\s+Grid\s*\{[^}]*\bWidth\s*=")
+            && wheelSrc.Contains("MinWidth = 28", StringComparison.Ordinal)
+            && wheelSrc.Contains("TextWrapping = TextWrapping.NoWrap", StringComparison.Ordinal),
+            "V3 Wheel stateHost/stateGlyph auto-size without hardcoded narrow Width so compilation counts like '✓ 1/8' never clip");
     }
 
     private static void RunLocalizationChecks(Action<bool, string> check)

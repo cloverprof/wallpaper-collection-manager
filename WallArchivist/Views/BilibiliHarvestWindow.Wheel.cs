@@ -104,9 +104,10 @@ public sealed partial class BilibiliHarvestWindow
         {
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
-            Width = 24,
+            MinWidth = 28,
+            TextWrapping = TextWrapping.NoWrap,
             TextAlignment = TextAlignment.Center
         };
         var stateIcon = new FontIcon
@@ -116,7 +117,12 @@ public sealed partial class BilibiliHarvestWindow
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed
         };
-        var stateHost = new Grid { Width = 28, VerticalAlignment = VerticalAlignment.Center };
+        var stateHost = new Grid
+        {
+            MinWidth = 28,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         stateHost.Children.Add(stateGlyph);
         stateHost.Children.Add(stateIcon);
 
@@ -521,13 +527,11 @@ public sealed partial class BilibiliHarvestWindow
         {
             int picked = comp.Count(e => e.SelectedWorkshopId is > 0);
             slot.StateGlyph.Text = picked > 0 ? $"✓ {picked}/{comp.Count}" : "○";
-            slot.StateGlyph.Width = picked > 0 ? 44 : 24;
             slot.StateGlyph.Foreground = picked > 0 ? (highContrast ? _textPrimaryBrush : _dotExactBrush) : _textSecondaryBrush;
             AutomationProperties.SetName(slot.Root, $"{item.Video.Title}, {UiText.Format($"共{comp.Count}张，已选{picked}张")}");
             return;
         }
 
-        slot.StateGlyph.Width = 24;
         if (item.ShouldSubscribe && item.SelectedWorkshopIds.Count > 0)
         {
             slot.StateGlyph.Text = "✓";
