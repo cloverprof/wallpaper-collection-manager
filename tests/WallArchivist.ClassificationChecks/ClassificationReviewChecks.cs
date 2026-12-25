@@ -46,6 +46,7 @@ internal static class ClassificationReviewChecks
         finally
         {
             File.Delete(reviewPath);
+            File.Delete(reviewPath + ".previous");
             string reviewDirectory = Path.GetDirectoryName(reviewPath)!;
             if (Directory.Exists(reviewDirectory)) Directory.Delete(reviewDirectory);
             profile.Delete();

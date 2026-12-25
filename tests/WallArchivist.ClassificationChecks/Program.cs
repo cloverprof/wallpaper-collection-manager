@@ -561,7 +561,7 @@ try
 finally
 {
     Environment.SetEnvironmentVariable(profileVariable, originalProfile);
-    foreach (var name in new[] { "classification.directory.json", "groups.json", "groups.json.previous", "metadata.json", "metadata.json.previous", "project.json",
+    foreach (var name in new[] { "classification.directory.json", "classification.directory.json.previous", "groups.json", "groups.json.previous", "metadata.json", "metadata.json.previous", "project.json",
         LocalDataPaths.InstallationProfileFile, LocalDataPaths.LegacyInstallationProfileFile, "default-rules.json",
         LocalDataPaths.InstallationRecoveryFile,
         "classification.rules.json", "classification.rules.json.previous", "classification.rules.json.last-good",
@@ -644,6 +644,7 @@ WallArchivist.ClassificationChecks.BilibiliWave2OverhaulChecks.Run(Check);
 WallArchivist.ClassificationChecks.W6PerformanceAndUxChecks.Run(Check);
 WallArchivist.ClassificationChecks.W9HardeningAndTestsChecks.Run(Check);
 WallArchivist.ClassificationChecks.W11FlagshipUxChecks.Run(Check);
+WallArchivist.ClassificationChecks.W17PersistenceRecoveryChecks.Run(Check);
 WallArchivist.ClassificationChecks.GuideAndLocalizationChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 

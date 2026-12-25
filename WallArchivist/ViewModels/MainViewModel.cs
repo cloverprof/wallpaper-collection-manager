@@ -657,15 +657,11 @@ namespace WallArchivist.ViewModels
         {
             try
             {
-                if (File.Exists(_playlistsFilePath))
+                var playlists = Classification.ClassificationStore.ReadJsonWithPreviousFallback<List<string>>(_playlistsFilePath);
+                if (playlists != null)
                 {
-                    string json = File.ReadAllText(_playlistsFilePath);
-                    var playlists = JsonSerializer.Deserialize<List<string>>(json);
-                    if (playlists != null)
-                    {
-                        _playlists = playlists;
-                        OnPropertyChanged(nameof(Playlists));
-                    }
+                    _playlists = playlists;
+                    OnPropertyChanged(nameof(Playlists));
                 }
             }
             catch (Exception ex)
@@ -678,14 +674,10 @@ namespace WallArchivist.ViewModels
         {
             try
             {
-                if (File.Exists(_playlistContentsFilePath))
+                var playlistContents = Classification.ClassificationStore.ReadJsonWithPreviousFallback<Dictionary<string, List<WallpaperInfo>>>(_playlistContentsFilePath);
+                if (playlistContents != null)
                 {
-                    string json = File.ReadAllText(_playlistContentsFilePath);
-                    var playlistContents = JsonSerializer.Deserialize<Dictionary<string, List<WallpaperInfo>>>(json);
-                    if (playlistContents != null)
-                    {
-                        _playlistContents = playlistContents;
-                    }
+                    _playlistContents = playlistContents;
                 }
             }
             catch (Exception ex)

@@ -136,28 +136,69 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
     internal void SaveTagOverrides(Dictionary<string, WallpaperTagOverrides> records) =>
         WriteAtomic(_manualTagsPath, JsonSerializer.Serialize(records, ClassificationRules.JsonOptions), keepBackup: true);
 
+    internal static T? ReadJsonWithPreviousFallback<T>(
+        string primaryPath,
+        JsonSerializerOptions? options = null,
+        Action<T>? validate = null,
+        long maxBytes = MaxRuleBytes) where T : class
+    {
+        string backupPath = primaryPath + ".previous";
+        ReadOnlySpan<string> candidates = [primaryPath, backupPath];
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            string candidate = candidates[i];
+            if (!File.Exists(candidate)) continue;
+            try
+            {
+                using var stream = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                if (stream.Length == 0 || stream.Length > maxBytes)
+                    throw new InvalidDataException($"JSON file size out of range: {stream.Length}");
+                var parsed = JsonSerializer.Deserialize<T>(stream, options)
+                    ?? throw new InvalidDataException("JSON deserialized to null.");
+                validate?.Invoke(parsed);
+                if (i == 1)
+                    System.Diagnostics.Debug.WriteLine($"Recovered {primaryPath} from .previous backup.");
+                return parsed;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not read {candidate}: {ex.Message}");
+            }
+        }
+        return null;
+    }
+
     internal ClassificationReviewQueue? ReadReviewQueue()
     {
-        try
+        string backupPath = _reviewQueuePath + ".previous";
+        ReadOnlySpan<string> candidates = [_reviewQueuePath, backupPath];
+        for (int i = 0; i < candidates.Length; i++)
         {
-            using var stream = new FileStream(_reviewQueuePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (stream.Length == 0 || stream.Length > MaxRuleBytes)
-                throw new InvalidDataException("Review queue file size out of range.");
-            return ClassificationReviewQueue.Read(stream);
+            string candidate = candidates[i];
+            try
+            {
+                using var stream = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                if (stream.Length == 0 || stream.Length > MaxRuleBytes)
+                    throw new InvalidDataException("Review queue file size out of range.");
+                var queue = ClassificationReviewQueue.Read(stream);
+                if (i == 1)
+                    System.Diagnostics.Debug.WriteLine($"Recovered classification review queue {_reviewQueuePath} from .previous backup.");
+                return queue;
+            }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+            {
+                continue;
+            }
+            catch (Exception error) when (IsRuleReadFailure(error))
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not read classification review queue {candidate}: {error.Message}");
+            }
         }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return null;
-        }
-        catch (Exception error) when (IsRuleReadFailure(error))
-        {
-            System.Diagnostics.Debug.WriteLine($"Could not read classification review queue {_reviewQueuePath}: {error.Message}");
-            return null;
-        }
+        return null;
     }
 
     internal void SaveReviewQueue(ClassificationReviewQueue queue) =>
-        WriteAtomic(_reviewQueuePath, JsonSerializer.Serialize(queue, ClassificationRules.JsonOptions));
+        WriteAtomic(_reviewQueuePath, JsonSerializer.Serialize(queue, ClassificationRules.JsonOptions), keepBackup: true);
 
     public WorkshopCache ReadWorkshopCache()
     {
@@ -181,20 +222,10 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
 
     public ClassificationDirectorySettings ReadDirectorySettings()
     {
-        try
-        {
-            if (File.Exists(_directorySettingsPath))
-            {
-                using var stream = new FileStream(_directorySettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                if (JsonSerializer.Deserialize<ClassificationDirectorySettings>(stream, ClassificationRules.JsonOptions) is { } settings)
-                    return NormalizeDirectorySettings(settings);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            System.Diagnostics.Debug.WriteLine($"Could not read classification directory settings: {ex.Message}");
-        }
-        return new([], [], []);
+        var loaded = ReadJsonWithPreviousFallback<ClassificationDirectorySettings>(
+            _directorySettingsPath,
+            ClassificationRules.JsonOptions);
+        return loaded is not null ? NormalizeDirectorySettings(loaded) : new([], [], []);
     }
 
     internal static ClassificationDirectorySettings NormalizeDirectorySettings(ClassificationDirectorySettings settings)
@@ -218,7 +249,7 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
     }
 
     public void SaveDirectorySettings(ClassificationDirectorySettings settings) =>
-        WriteAtomic(_directorySettingsPath, JsonSerializer.Serialize(settings, ClassificationRules.JsonOptions));
+        WriteAtomic(_directorySettingsPath, JsonSerializer.Serialize(settings, ClassificationRules.JsonOptions), keepBackup: true);
 
     public LoadedCommunityLayer ReadCommunityLayer()
     {
@@ -392,7 +423,14 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
         }
         finally
         {
-            if (File.Exists(temporary)) File.Delete(temporary);
+            try
+            {
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not clean up temporary file {temporary}: {ex.Message}");
+            }
         }
     }
 }

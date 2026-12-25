@@ -61,18 +61,35 @@ internal sealed class WallpaperSetStore(string directory)
 
     public void Load()
     {
-        try
+        string backupPath = _path + ".previous";
+        ReadOnlySpan<string> candidates = [_path, backupPath];
+        for (int i = 0; i < candidates.Length; i++)
         {
-            using var fs = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            var (folders, migrated) = ParseAndValidate(fs);
-            _folders = folders;
-            _savedViewsMigrated = migrated;
+            string candidate = candidates[i];
+            try
+            {
+                using var fs = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                if (fs.Length == 0)
+                    throw new InvalidDataException(UiText.Get("壁纸集文件为空。"));
+                var (folders, migrated) = ParseAndValidate(fs);
+                _folders = folders;
+                _savedViewsMigrated = migrated;
+                if (i == 1)
+                    System.Diagnostics.Debug.WriteLine($"Recovered wallpaper sets {_path} from .previous backup.");
+                return;
+            }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+            {
+                continue;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not read wallpaper sets {candidate}: {error.Message}");
+            }
         }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
-        {
-            _folders = [];
-            _savedViewsMigrated = false;
-        }
+
+        _folders = [];
+        _savedViewsMigrated = false;
     }
 
     internal string SnapshotJson() =>
