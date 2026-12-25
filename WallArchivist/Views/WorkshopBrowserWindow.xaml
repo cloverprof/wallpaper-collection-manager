@@ -11,7 +11,7 @@
         <Grid.Resources>
             <Style x:Key="WsModePillStyle" TargetType="ToggleButton">
                 <Setter Property="Height" Value="28" />
-                <Setter Property="Padding" Value="12,3" />
+                <Setter Property="Padding" Value="11,3" />
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="FontSize" Value="12" />
                 <Setter Property="FontWeight" Value="SemiBold" />
@@ -21,7 +21,7 @@
             <Style x:Key="WsChipButtonStyle" TargetType="Button">
                 <Setter Property="Padding" Value="8,3" />
                 <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontSize" Value="11.5" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="MinHeight" Value="24" />
                 <Setter Property="MinWidth" Value="0" />
@@ -33,6 +33,43 @@
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Background" Value="Transparent" />
+                <Setter Property="MinWidth" Value="0" />
+            </Style>
+            <Style x:Key="WsGhostButtonStyle" TargetType="Button">
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="10,0" />
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="MinWidth" Value="0" />
+            </Style>
+            <Style x:Key="WsGhostToggleStyle" TargetType="ToggleButton">
+                <Setter Property="Height" Value="24" />
+                <Setter Property="Padding" Value="8,0" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="FontSize" Value="11.5" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="MinWidth" Value="0" />
+            </Style>
+            <Style x:Key="WsMicroIconButtonStyle" TargetType="Button">
+                <Setter Property="Width" Value="24" />
+                <Setter Property="Height" Value="24" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="CornerRadius" Value="5" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="MinWidth" Value="0" />
+            </Style>
+            <Style x:Key="WsSearchTextBoxStyle" TargetType="TextBox">
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Padding" Value="10,0,4,0" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="MinHeight" Value="30" />
             </Style>
         </Grid.Resources>
 
@@ -40,7 +77,6 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- Adaptive top edge scrim over translucent glass for crisp title-bar contrast -->
@@ -51,6 +87,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -93,9 +130,82 @@
                 </StackPanel>
             </Border>
 
+            <!-- Compact Edge-style Download Queue Popover Button (transparent Ghost at rest; 380 DIP Flyout) -->
+            <Button x:Name="QueuePopoverButton" Grid.Column="3" Height="30" MinWidth="30" Padding="7,0"
+                    CornerRadius="6" BorderThickness="0" Background="Transparent"
+                    VerticalAlignment="Center" Margin="0,0,2,0">
+                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                    <Grid Width="16" Height="16">
+                        <FontIcon x:Name="QueuePopoverIcon" Glyph="&#xE896;" FontSize="13.5"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Ellipse x:Name="QueueActiveDot" Width="6" Height="6"
+                                 HorizontalAlignment="Right" VerticalAlignment="Top"
+                                 Margin="0,-1,-1,0" Visibility="Collapsed" />
+                    </Grid>
+                    <Border x:Name="QueueCountBadge" CornerRadius="4" MinWidth="16" Height="16"
+                            Padding="4,0" VerticalAlignment="Center" Visibility="Collapsed">
+                        <TextBlock x:Name="QueueCountText" FontSize="10.5" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </StackPanel>
+                <Button.Flyout>
+                    <Flyout x:Name="QueueFlyout" Placement="BottomEdgeAlignedRight">
+                        <Grid Width="380" RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <!-- Header row: Title + Retry + Clear Done -->
+                            <Grid Grid.Row="0" ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE896;" FontSize="13" Foreground="{StaticResource PrimaryBrush}" />
+                                    <TextBlock x:Name="QueueDrawerHeading" FontSize="13" FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock x:Name="QueueHeaderStatusText" FontSize="11.5" Opacity="0.78"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Button x:Name="QueueRetryAllButton" Grid.Column="1" Height="24" Padding="8,0"
+                                        CornerRadius="5" FontSize="11.5" BorderThickness="0" Background="Transparent"
+                                        Click="QueueRetryAllButton_Click" />
+                                <Button x:Name="QueueClearDoneButton" Grid.Column="2" Height="24" Padding="8,0"
+                                        CornerRadius="5" FontSize="11.5" BorderThickness="0" Background="Transparent"
+                                        Click="QueueClearDoneButton_Click" />
+                            </Grid>
+
+                            <!-- Compact 48 DIP 2-line queue items list -->
+                            <Grid Grid.Row="1" MinHeight="64">
+                                <StackPanel x:Name="QueueEmptyHost" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                            Spacing="4" Padding="0,12">
+                                    <FontIcon x:Name="QueueEmptyIcon" Glyph="&#xE896;" FontSize="20" Opacity="0.45"
+                                              HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="QueueEmpty" FontSize="12" HorizontalAlignment="Center" />
+                                </StackPanel>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                              MaxHeight="340">
+                                    <ItemsRepeater x:Name="QueueListHost" VerticalCacheLength="1" />
+                                </ScrollViewer>
+                            </Grid>
+
+                            <!-- Footer row: Auto-refresh toggle -->
+                            <Border x:Name="QueueFlyoutFooter" Grid.Row="2" BorderThickness="0,1,0,0" Padding="0,6,0,0">
+                                <CheckBox x:Name="AutoRefreshCheck" MinWidth="0" FontSize="11.5"
+                                          IsChecked="True" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+
             <!-- Restrained Settings Popover (optional DPAPI Steam Web API Key + preview motion mode) -->
-            <Button x:Name="SettingsButton" Grid.Column="3" Style="{StaticResource WsCompactIconButtonStyle}"
-                    VerticalAlignment="Center" Margin="0,0,4,0">
+            <Button x:Name="SettingsButton" Grid.Column="4" Style="{StaticResource WsCompactIconButtonStyle}"
+                    VerticalAlignment="Center" Margin="0,0,2,0">
                 <FontIcon Glyph="&#xE713;" FontSize="13.5" />
                 <Button.Flyout>
                     <Flyout x:Name="SettingsFlyout" Placement="BottomEdgeAlignedRight">
@@ -132,19 +242,19 @@
                 </Button.Flyout>
             </Button>
 
-            <Grid x:Name="TitleBarTourHost" Grid.Column="4" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <Grid x:Name="TitleBarTourHost" Grid.Column="5" VerticalAlignment="Center" Margin="0,0,6,0" />
         </Grid>
 
-        <!-- Row 1: Frameless Command Bar (Breadcrumb shown only in author/collection views or smart paste detection) -->
-        <Border x:Name="TopCommandCard" Grid.Row="1" Margin="16,0,16,6" Padding="0,2"
+        <!-- Row 1: Single-Row Translucent Command Bar (Ghost buttons + Unified Search Input + Density Toggle) -->
+        <Border x:Name="TopCommandCard" Grid.Row="1" Margin="14,0,14,6" Padding="0,1"
                 Background="Transparent" BorderThickness="0">
-            <Grid RowSpacing="6">
+            <Grid RowSpacing="5">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <Grid Grid.Row="0" ColumnSpacing="6">
+                <Grid Grid.Row="0" ColumnSpacing="4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -152,11 +262,12 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- Filter rail collapse toggle -->
-                    <Button x:Name="ToggleFiltersButton" Grid.Column="0" Height="34" Padding="10,0" CornerRadius="6"
-                            BorderThickness="1" Click="ToggleFiltersButton_Click">
+                    <!-- Filter rail collapse toggle (Ghost style) -->
+                    <Button x:Name="ToggleFiltersButton" Grid.Column="0" Style="{StaticResource WsGhostButtonStyle}"
+                            Click="ToggleFiltersButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="5">
                             <FontIcon Glyph="&#xE71C;" FontSize="12" />
                             <TextBlock x:Name="ToggleFiltersLabel" FontSize="12" />
@@ -164,7 +275,7 @@
                     </Button>
 
                     <!-- Back / Forward navigation -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center" Margin="0,0,4,0">
                         <Button x:Name="NavBackButton" Style="{StaticResource WsCompactIconButtonStyle}"
                                 IsEnabled="False" Click="NavBackButton_Click">
                             <FontIcon Glyph="&#xE72B;" FontSize="12" />
@@ -175,38 +286,54 @@
                         </Button>
                     </StackPanel>
 
-                    <!-- Multi-purpose omni-search box (keyword / URL / ID / collection) -->
-                    <Grid Grid.Column="2" ColumnSpacing="6">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox x:Name="SearchInput" Grid.Column="0" Height="34" CornerRadius="6" FontSize="13"
-                                 VerticalContentAlignment="Center"
-                                 KeyDown="SearchInput_KeyDown" TextChanged="SearchInput_TextChanged" />
-                        <Button x:Name="SearchSubmitButton" Grid.Column="1" Height="34" Padding="14,0" CornerRadius="6"
-                                Style="{StaticResource AccentButtonStyle}" Click="SearchSubmitButton_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                <FontIcon Glyph="&#xE721;" FontSize="12" />
-                                <TextBlock x:Name="SearchSubmitLabel" FontSize="12" FontWeight="SemiBold" />
-                            </StackPanel>
-                        </Button>
-                    </Grid>
+                    <!-- Unified Glass Omni-Search Container (Search Input + Integrated Search Submit Button) -->
+                    <Border x:Name="SearchBoxContainer" Grid.Column="2" Height="34" CornerRadius="8"
+                            BorderThickness="1" Margin="0,0,4,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="SearchInput" Grid.Column="0" Style="{StaticResource WsSearchTextBoxStyle}"
+                                     Height="32" KeyDown="SearchInput_KeyDown" TextChanged="SearchInput_TextChanged"
+                                     GotFocus="SearchInput_GotFocus" LostFocus="SearchInput_LostFocus">
+                                <TextBox.Resources>
+                                    <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                                    <Thickness x:Key="TextControlBorderThemeThickness">0</Thickness>
+                                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                                </TextBox.Resources>
+                            </TextBox>
+                            <Button x:Name="SearchSubmitButton" Grid.Column="1" Height="26" Padding="10,0"
+                                    Margin="0,0,3,0" CornerRadius="6" VerticalAlignment="Center"
+                                    Style="{StaticResource AccentButtonStyle}" Click="SearchSubmitButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE721;" FontSize="11.5" />
+                                    <TextBlock x:Name="SearchSubmitLabel" FontSize="11.5" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Border>
 
                     <!-- Sort dropdown -->
-                    <ComboBox x:Name="SortCombo" Grid.Column="3" Height="34" CornerRadius="6" MinWidth="132" FontSize="12"
-                              SelectionChanged="SortCombo_SelectionChanged" />
+                    <ComboBox x:Name="SortCombo" Grid.Column="3" Height="34" CornerRadius="7" MinWidth="122" FontSize="12"
+                              Margin="0,0,2,0" SelectionChanged="SortCombo_SelectionChanged" />
 
-                    <!-- Neutral Rating Filter dropdown (matches SortCombo; inherits main library rating filter; Ctrl+Shift+G resets) -->
-                    <Button x:Name="RatingSafetyPillButton" Grid.Column="4" Height="34" Padding="11,0"
-                            CornerRadius="6" BorderThickness="1">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
+                    <!-- Official 3-Tier Rating Filter dropdown (Ghost-glass; Ctrl+Shift+G resets) -->
+                    <Button x:Name="RatingSafetyPillButton" Grid.Column="4" Height="34" Padding="10,0"
+                            CornerRadius="7" BorderThickness="1" Margin="0,0,2,0">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <FontIcon Glyph="&#xEA18;" FontSize="11.5" Opacity="0.84" />
                             <TextBlock x:Name="RatingSafetyLabel" FontSize="12" />
-                            <FontIcon Glyph="&#xE70D;" FontSize="10" Opacity="0.72" />
+                            <FontIcon Glyph="&#xE70D;" FontSize="9.5" Opacity="0.72" />
                         </StackPanel>
                         <Button.Flyout>
                             <Flyout x:Name="RatingSafetyFlyout" Placement="BottomEdgeAlignedRight">
-                                <StackPanel Width="236" Spacing="8" Padding="2">
+                                <StackPanel Width="244" Spacing="8" Padding="2">
                                     <TextBlock x:Name="RatingFlyoutHeading" FontSize="12.5" FontWeight="SemiBold" />
                                     <CheckBox x:Name="FlyoutRatingEveryone" MinWidth="0" FontSize="12" IsChecked="True" />
                                     <CheckBox x:Name="FlyoutRatingQuestionable" MinWidth="0" FontSize="12" IsChecked="False" />
@@ -226,9 +353,15 @@
                         </Button.Flyout>
                     </Button>
 
-                    <!-- Keyboard shortcut hint button (aligned flush with 34 DIP command row) -->
-                    <Button x:Name="ShortcutsHelpButton" Grid.Column="5" Width="34" Height="34" Padding="0"
-                            CornerRadius="6" BorderThickness="1">
+                    <!-- Card Density Toggle (Comfortable 4-5 cols / Compact 5-6 cols) -->
+                    <Button x:Name="DensityToggleButton" Grid.Column="5" Style="{StaticResource WsCompactIconButtonStyle}"
+                            Width="32" Height="32" CornerRadius="7" Click="DensityToggleButton_Click">
+                        <FontIcon x:Name="DensityToggleIcon" Glyph="&#xE80A;" FontSize="13" />
+                    </Button>
+
+                    <!-- Keyboard shortcut hint button (Ghost) -->
+                    <Button x:Name="ShortcutsHelpButton" Grid.Column="6" Style="{StaticResource WsCompactIconButtonStyle}"
+                            Width="32" Height="32" CornerRadius="7">
                         <FontIcon Glyph="&#xE765;" FontSize="13" />
                         <Button.Flyout>
                             <Flyout Placement="BottomEdgeAlignedRight">
@@ -262,94 +395,54 @@
             </Grid>
         </Border>
 
-        <!-- Row 2: Three-Column Responsive Workspace (Filter Rail | Gallery / Links / Screenshot | Detail Drawer) -->
-        <Grid x:Name="WorkspaceGrid" Grid.Row="2" Margin="16,0,16,10">
+        <!-- Row 2: Three-Column Responsive Workspace (220 DIP Filter Rail | Gallery / Links / Screenshot | 328 DIP Detail Drawer) -->
+        <Grid x:Name="WorkspaceGrid" Grid.Row="2" Margin="14,0,14,10">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="FilterColumnDef" Width="240" />
+                <ColumnDefinition x:Name="FilterColumnDef" Width="220" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition x:Name="DetailColumnDef" Width="0" />
             </Grid.ColumnDefinitions>
 
-            <!-- Left Collapsible Filter Rail (240 DIP; auto-collapses < 1080 DIP) -->
+            <!-- Left Collapsible Filter Rail (220 DIP; auto-collapses < 1080 DIP) -->
             <Border x:Name="FilterRailCard" Grid.Column="0" CornerRadius="10" BorderThickness="1">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                              Padding="10,10,8,12">
-                    <StackPanel x:Name="FilterSectionsHost" Spacing="6" />
+                              Padding="8,8,6,10">
+                    <StackPanel x:Name="FilterSectionsHost" Spacing="2" />
                 </ScrollViewer>
             </Border>
 
             <!-- Center Main Content Area -->
             <Grid x:Name="CenterWorkspaceHost" Grid.Column="1">
-                <!-- Mode 1: Explore & Search Gallery -->
-                <Grid x:Name="ExploreModePanel" RowSpacing="5">
+                <!-- Mode 1: Explore & Search Gallery (>=78% viewport for covers) -->
+                <Grid x:Name="ExploreModePanel" RowSpacing="4">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <!-- Lightweight borderless status strip: counts, fallback notice (only when degraded), quick toggles -->
-                    <Border x:Name="StatusStripCard" Grid.Row="0" Padding="4,1" Background="Transparent" BorderThickness="0">
-                        <StackPanel>
-                            <Grid x:Name="ContextHeader" ColumnSpacing="11" Padding="2,3,0,8" Margin="0,0,0,6"
-                                  BorderThickness="0,0,0,1" Visibility="Collapsed">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Border x:Name="ContextSeal" Width="38" Height="38" CornerRadius="19" BorderThickness="1">
-                                    <FontIcon x:Name="ContextIcon" FontSize="17" />
-                                </Border>
-                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                    <TextBlock x:Name="ContextTitle" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock x:Name="ContextCaption" FontSize="11.5" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                                <Button x:Name="ContextBack" Grid.Column="2" Style="{StaticResource WsCompactIconButtonStyle}"
-                                        Click="NavBackButton_Click" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE72B;" FontSize="14" />
-                                </Button>
-                            </Grid>
-                            <Grid x:Name="StatusGrid" ColumnSpacing="8" SizeChanged="StatusGrid_SizeChanged">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-
-                                <Grid x:Name="StatusSummary" ColumnSpacing="7" VerticalAlignment="Center">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border x:Name="BackendBadgeBorder" CornerRadius="5" Padding="6,1" BorderThickness="1" Visibility="Collapsed">
-                                        <TextBlock x:Name="BackendBadgeText" FontSize="11" />
-                                    </Border>
-                                    <ProgressRing x:Name="SearchBusyRing" Grid.Column="1" Width="13" Height="13"
-                                                  IsActive="False" Visibility="Collapsed" />
-                                    <TextBlock x:Name="ResultSummaryText" Grid.Column="2" FontSize="12" VerticalAlignment="Center"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <Border x:Name="DowngradeNoticeBadge" Grid.Column="3" CornerRadius="5" Padding="6,1"
-                                            BorderThickness="1" Visibility="Collapsed">
-                                        <TextBlock x:Name="DowngradeNoticeText" FontSize="11" />
-                                    </Border>
-                                </Grid>
-
-                                <StackPanel x:Name="StatusOptions" Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                    <ToggleButton x:Name="HideInstalledToggle" Height="26" Padding="8,0" CornerRadius="6"
-                                                  FontSize="11.5" BorderThickness="1" Click="HideInstalledToggle_Click" />
-                                    <ToggleButton x:Name="PrivacyBlurToggle" Height="26" Padding="8,0" CornerRadius="6"
-                                                  FontSize="11.5" BorderThickness="1" Click="PrivacyBlurToggle_Click" />
-                                </StackPanel>
-                            </Grid>
+                    <!-- On-demand Context Header (only shown when drilling into Author or Collection) -->
+                    <Grid x:Name="ContextHeader" Grid.Row="0" ColumnSpacing="10" Padding="2,2,0,6"
+                          BorderThickness="0,0,0,1" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="ContextSeal" Width="34" Height="34" CornerRadius="8" BorderThickness="1">
+                            <FontIcon x:Name="ContextIcon" FontSize="16" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="ContextTitle" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="ContextCaption" FontSize="11.5" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
-                    </Border>
+                        <Button x:Name="ContextBack" Grid.Column="2" Style="{StaticResource WsCompactIconButtonStyle}"
+                                Click="NavBackButton_Click" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE72B;" FontSize="14" />
+                        </Button>
+                    </Grid>
 
                     <!-- Dismissible lightweight diagnostic banner (CDN / disk / Steam queue stall) -->
                     <Border x:Name="DiagnosticBanner" Grid.Row="1" CornerRadius="7" Padding="10,6"
@@ -384,13 +477,13 @@
                         </Grid>
                     </Border>
 
-                    <!-- Active filter chips bar -->
+                    <!-- Active filter chips bar (collapsed unless filters are active) -->
                     <ScrollViewer x:Name="ActiveChipsScroll" Grid.Row="2" HorizontalScrollBarVisibility="Auto"
                                   VerticalScrollBarVisibility="Disabled" Visibility="Collapsed">
                         <StackPanel x:Name="ActiveChipsHost" Orientation="Horizontal" Spacing="5" Padding="0,1" />
                     </ScrollViewer>
 
-                    <!-- Virtualized ItemsRepeater 1:1 card grid + empty/error state -->
+                    <!-- Virtualized ItemsRepeater 1:1 card grid + empty/error state + floating batch bar -->
                     <Grid Grid.Row="3">
                         <ScrollViewer x:Name="CardsScrollViewer" VerticalScrollBarVisibility="Visible"
                                       HorizontalScrollBarVisibility="Disabled" Padding="2,2,4,2">
@@ -401,13 +494,15 @@
                                                        MinColumnSpacing="10"
                                                        MinRowSpacing="10"
                                                        MinItemWidth="188"
-                                                       MinItemHeight="248" />
+                                                       MinItemHeight="240" />
                                 </ItemsRepeater.Layout>
                             </ItemsRepeater>
                         </ScrollViewer>
 
                         <ProgressBar x:Name="SearchProgress" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed" />
-                        <StackPanel x:Name="EmptyStatePanel" Padding="24,18" CornerRadius="10" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+
+                        <StackPanel x:Name="EmptyStatePanel" Padding="24,18" CornerRadius="10" BorderThickness="1"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                     Spacing="8" MaxWidth="480" Visibility="Collapsed">
                             <FontIcon x:Name="EmptyStateIcon" Glyph="&#xE721;" FontSize="30" HorizontalAlignment="Center" />
                             <Border x:Name="EmptyErrorCodeBadge" CornerRadius="5" Padding="8,2" BorderThickness="1"
@@ -443,7 +538,96 @@
                                         Click="EmptyCopyDiagButton_Click" />
                             </StackPanel>
                         </StackPanel>
+
+                        <!-- Floating Batch Selection Bar (CornerRadius=10, NEVER 999; shown ONLY when _selectedItems.Count > 0) -->
+                        <Border x:Name="FloatingSelectionBar" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                Margin="12,0,12,14" Padding="12,6,8,6" CornerRadius="10" BorderThickness="1"
+                                Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <StackPanel x:Name="BudgetHost" Spacing="2" VerticalAlignment="Center" MaxWidth="340">
+                                    <TextBlock x:Name="SelectionSummaryText" FontSize="12" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <ProgressBar x:Name="DiskBudgetBar" Minimum="0" Maximum="100" Height="3"
+                                                 HorizontalAlignment="Stretch" Visibility="Collapsed" />
+                                </StackPanel>
+                                <Border x:Name="FloatingBarSeparator" Width="1" Height="16" VerticalAlignment="Center" />
+                                <Button x:Name="SelectAllEligibleButton" Height="28" Padding="9,0" CornerRadius="6"
+                                        BorderThickness="0" Background="Transparent" FontSize="12"
+                                        Click="SelectAllEligibleButton_Click" />
+                                <Button x:Name="ClearSelectionButton" Height="28" Padding="9,0" CornerRadius="6"
+                                        BorderThickness="0" Background="Transparent" FontSize="12"
+                                        Click="ClearSelectionButton_Click" />
+                                <Button x:Name="SubscribeSelectedButton" Height="28" Padding="12,0" CornerRadius="6"
+                                        Style="{StaticResource AccentButtonStyle}" IsEnabled="False"
+                                        Click="SubscribeSelectedButton_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <FontIcon Glyph="&#xE896;" FontSize="11.5" />
+                                        <TextBlock x:Name="SubscribeSelectedLabel" FontSize="12" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Border>
                     </Grid>
+
+                    <!-- Minimal 34 DIP Bottom Status & Pagination Bar -->
+                    <Border x:Name="ExploreStatusBar" Grid.Row="4" Height="34" BorderThickness="0,1,0,0"
+                            Padding="4,4,4,0" Background="Transparent">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Left: Quick toggles + subtle Select-Page trigger + degraded badges -->
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <ToggleButton x:Name="HideInstalledToggle" Style="{StaticResource WsGhostToggleStyle}"
+                                              Click="HideInstalledToggle_Click" />
+                                <ToggleButton x:Name="PrivacyBlurToggle" Style="{StaticResource WsGhostToggleStyle}"
+                                              Click="PrivacyBlurToggle_Click" />
+                                <Button x:Name="QuickSelectPageButton" Style="{StaticResource WsMicroIconButtonStyle}"
+                                        Click="SelectAllEligibleButton_Click">
+                                    <FontIcon Glyph="&#xE762;" FontSize="12" />
+                                </Button>
+                                <Border x:Name="BackendBadgeBorder" CornerRadius="4" Padding="5,1" BorderThickness="1"
+                                        VerticalAlignment="Center" Visibility="Collapsed">
+                                    <TextBlock x:Name="BackendBadgeText" FontSize="10.5" />
+                                </Border>
+                                <Border x:Name="DowngradeNoticeBadge" CornerRadius="4" Padding="5,1" BorderThickness="1"
+                                        VerticalAlignment="Center" Visibility="Collapsed">
+                                    <TextBlock x:Name="DowngradeNoticeText" FontSize="10.5" />
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Center: Compact Pagination < 1 / 42 > -->
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Button x:Name="PrevPageButton" Style="{StaticResource WsMicroIconButtonStyle}"
+                                        Click="PrevPageButton_Click">
+                                    <FontIcon Glyph="&#xE76B;" FontSize="10.5" />
+                                </Button>
+                                <TextBlock x:Name="PagePrefixText" FontSize="11.5" VerticalAlignment="Center" />
+                                <TextBox x:Name="PageJumpInput" Width="46" Height="24" MinHeight="24" CornerRadius="5"
+                                         FontSize="11.5" Padding="3,0" TextAlignment="Center"
+                                         VerticalContentAlignment="Center" KeyDown="PageJumpInput_KeyDown" />
+                                <TextBlock x:Name="PageTotalText" FontSize="11.5" VerticalAlignment="Center" />
+                                <Button x:Name="NextPageButton" Style="{StaticResource WsMicroIconButtonStyle}"
+                                        Click="NextPageButton_Click">
+                                    <FontIcon Glyph="&#xE76C;" FontSize="10.5" />
+                                </Button>
+                            </StackPanel>
+
+                            <!-- Right: Busy ring + Result count + Disk space -->
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8"
+                                        HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <ProgressRing x:Name="SearchBusyRing" Width="13" Height="13"
+                                              IsActive="False" Visibility="Collapsed" />
+                                <TextBlock x:Name="ResultSummaryText" FontSize="11.5" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="DiskSpaceText" FontSize="11.5" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                 </Grid>
 
                 <!-- Mode 2: Batch Links & Collections -->
@@ -494,25 +678,33 @@
                     </Grid>
                 </Border>
 
-                <!-- Mode 3: Screenshot Wallpaper Finder (hosts integrated view from Wave 2 assembly or seamless bridge card) -->
+                <!-- Mode 3: Screenshot Wallpaper Finder (hosts integrated view or centered glass drop-zone bridge card) -->
                 <Border x:Name="ScreenshotModePanel" CornerRadius="10" BorderThickness="1" Padding="16" Visibility="Collapsed">
                     <Grid x:Name="ScreenshotHostGrid">
-                        <StackPanel x:Name="ScreenshotPlaceholderPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                    Spacing="10" MaxWidth="420">
-                            <FontIcon x:Name="ScreenshotIcon" Glyph="&#xE722;" FontSize="36" HorizontalAlignment="Center" />
-                            <TextBlock x:Name="ScreenshotHeading" FontSize="16" FontWeight="SemiBold"
-                                       HorizontalAlignment="Center" TextAlignment="Center" />
-                            <TextBlock x:Name="ScreenshotDesc" FontSize="12.5" TextWrapping="Wrap"
-                                       HorizontalAlignment="Center" TextAlignment="Center" LineHeight="20" />
-                            <Button x:Name="OpenScreenshotLegacyButton" Height="34" Padding="16,0" CornerRadius="8"
-                                    HorizontalAlignment="Center" Style="{StaticResource AccentButtonStyle}"
-                                    Click="OpenScreenshotLegacyButton_Click" />
-                        </StackPanel>
+                        <Border x:Name="ScreenshotPlaceholderPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Padding="36,28" CornerRadius="10" BorderThickness="1" MaxWidth="460">
+                            <StackPanel Spacing="10">
+                                <FontIcon x:Name="ScreenshotIcon" Glyph="&#xE722;" FontSize="36" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="ScreenshotHeading" FontSize="16" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center" TextAlignment="Center" />
+                                <TextBlock x:Name="ScreenshotDesc" FontSize="12.5" TextWrapping="Wrap"
+                                           HorizontalAlignment="Center" TextAlignment="Center" LineHeight="20" />
+                                <Button x:Name="OpenScreenshotLegacyButton" Height="34" Padding="16,0" CornerRadius="7"
+                                        HorizontalAlignment="Center" Margin="0,4,0,0"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Click="OpenScreenshotLegacyButton_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE722;" FontSize="13" />
+                                        <TextBlock x:Name="OpenScreenshotLegacyLabel" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Border>
                     </Grid>
                 </Border>
             </Grid>
 
-            <!-- Right Collapsible Detail Drawer (340 DIP; overlay on narrow viewports) -->
+            <!-- Right Collapsible Detail Drawer (328 DIP; overlay on narrow viewports) -->
             <Border x:Name="DetailDrawerCard" Grid.Column="2" CornerRadius="10" BorderThickness="1"
                     Visibility="Collapsed">
                 <Grid x:Name="DetailDrawerHost" />
@@ -524,114 +716,5 @@
             <Border x:Name="OverlayDrawerHost" Grid.ColumnSpan="3" CornerRadius="10"
                     Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Stretch" />
         </Grid>
-
-        <!-- Row 3: Single Merged 44 DIP Bottom Bar (Selection + Inline Pagination + Queue & Subscribe) -->
-        <Border x:Name="BottomDockCard" Grid.Row="3" Margin="16,0,16,12" CornerRadius="10" BorderThickness="1">
-            <StackPanel>
-                <!-- Expandable Queue Panel (hidden by default) -->
-                <Border x:Name="QueueDrawerPanel" BorderThickness="0,0,0,1" Visibility="Collapsed"
-                        MaxHeight="220" Padding="14,10">
-                    <Grid RowSpacing="6">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <Grid Grid.Row="0" ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="QueueDrawerHeading" Grid.Column="0" FontSize="13.5"
-                                       FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <CheckBox x:Name="AutoRefreshCheck" Grid.Column="1" MinWidth="0" FontSize="11.5"
-                                      IsChecked="True" VerticalAlignment="Center" />
-                            <Button x:Name="QueueRetryAllButton" Grid.Column="2" Height="24" Padding="8,0"
-                                    CornerRadius="5" FontSize="11.5" Click="QueueRetryAllButton_Click" />
-                            <Button x:Name="QueueClearDoneButton" Grid.Column="3" Height="24" Padding="8,0"
-                                    CornerRadius="5" FontSize="11.5" Click="QueueClearDoneButton_Click" />
-                        </Grid>
-                        <Grid Grid.Row="1">
-                            <TextBlock x:Name="QueueEmpty" FontSize="12" Margin="2,8" HorizontalAlignment="Center" />
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="160">
-                                <ItemsRepeater x:Name="QueueListHost" VerticalCacheLength="1" />
-                            </ScrollViewer>
-                        </Grid>
-                    </Grid>
-                </Border>
-
-                <!-- Unified Compact Action & Pagination Strip -->
-                <Grid x:Name="DockStrip" Padding="10,6" ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-
-                    <!-- Left: Selection & Disk Budget (Grid ensures SelectionSummaryText trims cleanly at narrow widths) -->
-                    <Grid Grid.Column="0" ColumnSpacing="6" VerticalAlignment="Center">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Button x:Name="SelectAllEligibleButton" Grid.Column="0" Height="28" Padding="9,0"
-                                CornerRadius="6" BorderThickness="1" Click="SelectAllEligibleButton_Click" />
-                        <Button x:Name="ClearSelectionButton" Grid.Column="1" Height="28" Padding="9,0"
-                                CornerRadius="6" BorderThickness="1" Visibility="Collapsed" Click="ClearSelectionButton_Click" />
-                        <StackPanel x:Name="BudgetHost" Grid.Column="2" Spacing="2" Margin="2,0,0,0" VerticalAlignment="Center">
-                            <Grid ColumnSpacing="6">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="SelectionSummaryText" Grid.Column="0" FontSize="11.5" TextTrimming="CharacterEllipsis" />
-                                <TextBlock x:Name="DiskSpaceText" Grid.Column="1" FontSize="11.5" />
-                            </Grid>
-                            <ProgressBar x:Name="DiskBudgetBar" Minimum="0" Maximum="100" Height="3" HorizontalAlignment="Stretch" MaxWidth="180" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Grid>
-
-                    <!-- Center: Inline Compact Pagination -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5"
-                                HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <Button x:Name="PrevPageButton" Width="28" Height="28" Padding="0" CornerRadius="6"
-                                BorderThickness="1" Click="PrevPageButton_Click">
-                            <FontIcon Glyph="&#xE76B;" FontSize="11" />
-                        </Button>
-                        <TextBlock x:Name="PagePrefixText" FontSize="11.5" VerticalAlignment="Center" />
-                        <TextBox x:Name="PageJumpInput" Width="52" Height="26" MinHeight="26" CornerRadius="6" FontSize="11.5"
-                                 Padding="4,1" TextAlignment="Center" VerticalContentAlignment="Center"
-                                 KeyDown="PageJumpInput_KeyDown" />
-                        <TextBlock x:Name="PageTotalText" FontSize="11.5" VerticalAlignment="Center" />
-                        <Button x:Name="NextPageButton" Width="28" Height="28" Padding="0" CornerRadius="6"
-                                BorderThickness="1" Click="NextPageButton_Click">
-                            <FontIcon Glyph="&#xE76C;" FontSize="11" />
-                        </Button>
-                    </StackPanel>
-
-                    <!-- Right: Queue Toggle & Primary Action -->
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button x:Name="ToggleQueueButton" Height="28" Padding="9,0"
-                                CornerRadius="6" BorderThickness="1" Click="ToggleQueueButton_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                <FontIcon Glyph="&#xE896;" FontSize="11.5" />
-                                <TextBlock x:Name="ToggleQueueLabel" FontSize="11.5" />
-                                <FontIcon x:Name="ToggleQueueChevron" Glyph="&#xE70E;" FontSize="9.5" />
-                            </StackPanel>
-                        </Button>
-                        <Button x:Name="SubscribeSelectedButton" Height="30" Padding="13,0"
-                                CornerRadius="6" Style="{StaticResource AccentButtonStyle}" IsEnabled="False"
-                                Click="SubscribeSelectedButton_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                <FontIcon Glyph="&#xE896;" FontSize="11.5" />
-                                <TextBlock x:Name="SubscribeSelectedLabel" FontSize="12" FontWeight="SemiBold" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
-                </Grid>
-            </StackPanel>
-        </Border>
     </Grid>
 </Window>

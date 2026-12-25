@@ -72,6 +72,46 @@ internal static class WorkshopControllerChecks
             && vmClass.Contains("FillPreferences(wallpaper, prefBuffer!", StringComparison.Ordinal)
             && !vmClass.Contains("Preferences(wallpaper).ToArray()", StringComparison.Ordinal),
             "Wave W4.0: Thermo-nuclear memory & hot-path fixes wired (24-entry screenshot LRU, band pressure token, zero per-item ToArray)");
+
+        string wsXaml = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml"));
+        string wsCards = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Cards.cs"));
+        string wsDock = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Dock.cs"));
+        string wsDetail = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Detail.cs"));
+        string wsFilters = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Filters.cs"));
+
+        check(wsXaml.Contains("x:Name=\"QueuePopoverButton\"", StringComparison.Ordinal)
+            && wsXaml.Contains("x:Name=\"QueueFlyout\"", StringComparison.Ordinal)
+            && wsXaml.Contains("Width=\"380\"", StringComparison.Ordinal)
+            && wsXaml.Contains("x:Name=\"FloatingSelectionBar\"", StringComparison.Ordinal)
+            && wsXaml.Contains("x:Name=\"ExploreStatusBar\"", StringComparison.Ordinal)
+            && wsXaml.Contains("x:Name=\"DensityToggleButton\"", StringComparison.Ordinal)
+            && wsXaml.Contains("x:Name=\"SearchBoxContainer\"", StringComparison.Ordinal)
+            && !wsXaml.Contains("QueueDrawerPanel", StringComparison.Ordinal)
+            && !wsXaml.Contains("BottomDockCard", StringComparison.Ordinal)
+            && !wsXaml.Contains("StatusStripCard", StringComparison.Ordinal)
+            && !wsXaml.Contains("CornerRadius=\"999\"", StringComparison.Ordinal),
+            "Wave W4.2: WorkshopBrowserWindow replaces full-width drawer & static dock with 380 DIP popover, 34 DIP status strip, and floating batch bar");
+
+        check(!wsQueue.Contains("_queueExpanded", StringComparison.Ordinal)
+            && wsQueue.Contains("PulseElement(QueuePopoverButton)", StringComparison.Ordinal)
+            && wsDock.Contains("Height = 48", StringComparison.Ordinal)
+            && wsDock.Contains("Width = 36", StringComparison.Ordinal)
+            && wsDock.Contains("ApplyBtn", StringComparison.Ordinal),
+            "Wave W4.2: EnqueueItems never auto-expands a full-width drawer and QueueRow uses compact 48 DIP 2-line cards with 36x36 thumbnails & inline Apply");
+
+        check(wsCards.Contains("Stretch.UniformToFill", StringComparison.Ordinal)
+            && wsCards.Contains("QuickActionButton", StringComparison.Ordinal)
+            && wsCards.Contains("Height = 3,", StringComparison.Ordinal)
+            && wsVis.Contains("CardCaptionHeight = 52", StringComparison.Ordinal)
+            && wsDetail.Contains("Stretch.Uniform", StringComparison.Ordinal)
+            && wsMain.Contains("FilterRailWidthDip = 220.0", StringComparison.Ordinal)
+            && wsFilters.Contains("defaultExpanded", StringComparison.Ordinal),
+            "Wave W4.2: Cards use UniformToFill + hover QuickActionButton + 3px progress + 52 DIP caption; detail keeps Uniform; rail is 220 DIP collapsible");
+
+        check(shotSrc.Contains("BuildScreenshotEmptyDropZone", StringComparison.Ordinal)
+            && shotSrc.Contains("AllowDrop = true", StringComparison.Ordinal)
+            && shotSrc.Contains("MakeScreenshotButtonContent", StringComparison.Ordinal),
+            "Wave W4.2: Screenshot mode toolbar has Fluent icons, glass buttons, and empty-state drag-and-drop/Ctrl+V glass drop zone");
     }
 
     private static async Task TestDebounceAndRequestEpochOrdering(Action<bool, string> check)

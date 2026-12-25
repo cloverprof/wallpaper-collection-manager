@@ -118,7 +118,12 @@ public sealed partial class WorkshopBrowserWindow
 
     private Border CreateCardElement()
     {
-        var cover = new Image { Stretch = Stretch.Uniform };
+        var cover = new Image
+        {
+            Stretch = Stretch.UniformToFill,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         var coverFallbackIcon = new FontIcon
         {
             Glyph = "\uEB9F",
@@ -140,7 +145,7 @@ public sealed partial class WorkshopBrowserWindow
         };
         var statusText = new TextBlock
         {
-            FontSize = 11,
+            FontSize = 10.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = CoverBadgeTextBrush,
             VerticalAlignment = VerticalAlignment.Center
@@ -151,7 +156,7 @@ public sealed partial class WorkshopBrowserWindow
             Padding = new Thickness(6, 2, 6, 2),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(6, 0, 0, 6),
+            Margin = new Thickness(6, 0, 0, 7),
             Background = CoverBadgeBgBrush,
             Visibility = Visibility.Collapsed,
             Child = new StackPanel
@@ -162,9 +167,48 @@ public sealed partial class WorkshopBrowserWindow
             }
         };
 
+        // Hover Quick-Action button (bottom-right of cover): + Subscribe / ✓ Apply / % Downloading
+        var quickActionIcon = new FontIcon
+        {
+            Glyph = "\uE710",
+            FontSize = 10.5,
+            Foreground = CoverBadgeTextBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var quickActionLabel = new TextBlock
+        {
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = CoverBadgeTextBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var quickActionButton = new Button
+        {
+            Height = 26,
+            MinHeight = 26,
+            MinWidth = 0,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Background = QuickActionBgBrush,
+            BorderBrush = QuickActionBorderBrush,
+            Foreground = CoverBadgeTextBrush,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 7, 7),
+            Opacity = 0,
+            IsHitTestVisible = false,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                Children = { quickActionIcon, quickActionLabel }
+            }
+        };
+
         var downloadProgressBar = new Border
         {
-            Height = 2,
+            Height = 3,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Bottom,
             Background = _accentBrush,
@@ -176,7 +220,7 @@ public sealed partial class WorkshopBrowserWindow
 
         var ratingText = new TextBlock
         {
-            FontSize = 11,
+            FontSize = 10.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = CoverBadgeTextBrush
         };
@@ -210,37 +254,41 @@ public sealed partial class WorkshopBrowserWindow
             Child = selectBox
         };
 
-        // Preserves full original aspect ratio (1:1, 16:9, portrait) with zero cropping.
+        // Full-bleed 1:1 cover tile with UniformToFill (detail drawer preserves Stretch.Uniform).
         var mediaFrame = new Border
         {
-            CornerRadius = new CornerRadius(8, 8, 0, 0),
+            CornerRadius = new CornerRadius(9, 9, 0, 0),
             Background = _coverFallbackBrush,
             Child = new Grid
             {
-                Children = { coverFallbackIcon, cover, privacyScrim, downloadProgressBar, statusBadge, ratingBadge, selectPlate }
+                Children =
+                {
+                    coverFallbackIcon, cover, privacyScrim,
+                    downloadProgressBar, statusBadge, quickActionButton, ratingBadge, selectPlate
+                }
             }
         };
 
         var titleText = new TextBlock
         {
-            FontSize = 13,
-            LineHeight = 17.5,
+            FontSize = 12.5,
+            LineHeight = 17,
             FontWeight = FontWeights.SemiBold,
-            MaxLines = 2,
-            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 1,
+            TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = _textPrimaryBrush
         };
         var authorText = new TextBlock
         {
-            FontSize = 12,
+            FontSize = 11.5,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = _textSecondaryBrush
         };
         var metaText = new TextBlock
         {
-            FontSize = 12,
+            FontSize = 11.5,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = _textSecondaryBrush,
@@ -256,9 +304,9 @@ public sealed partial class WorkshopBrowserWindow
         Grid.SetColumn(metaText, 1);
         infoBottom.Children.Add(metaText);
 
-        var infoGrid = new Grid();
-        infoGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var infoGrid = new Grid { RowSpacing = 3 };
         infoGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        infoGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         infoGrid.Children.Add(titleText);
         Grid.SetRow(infoBottom, 1);
         infoGrid.Children.Add(infoBottom);
@@ -266,7 +314,7 @@ public sealed partial class WorkshopBrowserWindow
         var infoArea = new Border
         {
             Background = null,
-            CornerRadius = new CornerRadius(0, 0, 8, 8),
+            CornerRadius = new CornerRadius(0, 0, 9, 9),
             Height = CardCaptionHeight,
             Padding = new Thickness(8, 6, 8, 6),
             Child = infoGrid
@@ -298,6 +346,9 @@ public sealed partial class WorkshopBrowserWindow
             StatusBadge = statusBadge,
             StatusIcon = statusIcon,
             StatusText = statusText,
+            QuickActionButton = quickActionButton,
+            QuickActionIcon = quickActionIcon,
+            QuickActionLabel = quickActionLabel,
             DownloadProgressBar = downloadProgressBar,
             RatingBadge = ratingBadge,
             RatingText = ratingText,
@@ -320,6 +371,9 @@ public sealed partial class WorkshopBrowserWindow
         selectBox.Checked += (_, _) => OnCardSelectionChanged(holder, true);
         selectBox.Unchecked += (_, _) => OnCardSelectionChanged(holder, false);
 
+        quickActionButton.Tapped += (_, args) => args.Handled = true;
+        quickActionButton.Click += (_, _) => OnCardQuickActionClicked(holder);
+
         cardBorder.PointerEntered += (_, _) =>
         {
             if (_isClosed || !cardBorder.IsLoaded) return;
@@ -338,7 +392,7 @@ public sealed partial class WorkshopBrowserWindow
         cardBorder.Tapped += (_, args) =>
         {
             if (_isClosed || !cardBorder.IsLoaded) return;
-            if (args.OriginalSource is CheckBox || IsDescendantOfCheckBox(args.OriginalSource as DependencyObject))
+            if (IsDescendantOfInteractiveChild(args.OriginalSource as DependencyObject))
                 return;
             if (holder.BoundItem is { } item && _ratingFilter.Allows(item.Item.Rating))
             {
@@ -348,6 +402,29 @@ public sealed partial class WorkshopBrowserWindow
         };
 
         return cardBorder;
+    }
+
+    private void OnCardQuickActionClicked(CardHolder holder)
+    {
+        if (_isClosed || holder.BoundItem is not { } bi || !CanPreview(bi.Item.Rating)) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+
+        bool installed = _options.IsLocallyInstalled?.Invoke(bi.Id) == true || bi.Item.IsInstalledOnSteam;
+        if (installed)
+        {
+            if (_options.ResolveLocalProjectPath?.Invoke(bi.Id) is { Length: > 0 } path)
+                _options.SwitchWallpaper?.Invoke(path);
+            return;
+        }
+        if (bi.IsCollection)
+        {
+            OpenCollectionView(bi.Id, bi.Title);
+            return;
+        }
+        if (IsItemQueuedOrSubscribed(bi.Id) || bi.Item.IsSubscribedOnSteam)
+            return;
+
+        EnqueueItems([bi], startImmediately: true);
     }
 
     private void BindCard(CardHolder holder, WorkshopBrowseItem browseItem)
@@ -393,9 +470,13 @@ public sealed partial class WorkshopBrowserWindow
     private void ApplyCardStateVisuals(CardHolder holder, WorkshopBrowseItem browseItem)
     {
         var item = browseItem.Item;
+        bool canPreview = CanPreview(item.Rating);
         bool installed = _options.IsLocallyInstalled?.Invoke(item.Id) == true || item.IsInstalledOnSteam;
         bool downloading = IsItemDownloading(item.Id, out double pct);
         bool queued = IsItemQueuedOrSubscribed(item.Id) || item.IsSubscribedOnSteam;
+
+        holder.QuickActionAvailable = canPreview;
+        holder.QuickActionAlwaysVisible = false;
 
         if (installed)
         {
@@ -404,16 +485,30 @@ public sealed partial class WorkshopBrowserWindow
             holder.StatusText.Foreground = CoverBadgeTextBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
             holder.DownloadProgressBar.Visibility = Visibility.Collapsed;
+
+            bool hasPath = _options.ResolveLocalProjectPath?.Invoke(item.Id) is { Length: > 0 };
+            holder.QuickActionIcon.Glyph = "\uE73E";
+            holder.QuickActionIcon.Foreground = InstalledCheckBrush;
+            holder.QuickActionIcon.Visibility = Visibility.Visible;
+            holder.QuickActionLabel.Text = UiText.Get("应用");
+            holder.QuickActionButton.IsEnabled = hasPath;
+            NameAction(holder.QuickActionButton, hasPath ? UiText.Get("设为桌面壁纸") : UiText.Get("已入库"));
         }
         else if (downloading)
         {
             int pctInt = (int)Math.Clamp(Math.Round(pct), 0, 100);
             holder.StatusIcon.Visibility = Visibility.Collapsed;
-            holder.StatusText.Text = pctInt > 0 ? $"{pctInt}%" : UiText.Get("正在下载");
-            holder.StatusText.Foreground = CoverBadgeTextBrush;
-            holder.StatusBadge.Visibility = Visibility.Visible;
+            holder.StatusBadge.Visibility = Visibility.Collapsed;
             holder.DownloadProgressBar.Visibility = Visibility.Visible;
             ((ScaleTransform)holder.DownloadProgressBar.RenderTransform).ScaleX = Math.Clamp(pct / 100.0, 0.0, 1.0);
+
+            holder.QuickActionAlwaysVisible = true;
+            holder.QuickActionIcon.Glyph = "\uE896";
+            holder.QuickActionIcon.Foreground = _accentBrush;
+            holder.QuickActionIcon.Visibility = Visibility.Visible;
+            holder.QuickActionLabel.Text = pctInt > 0 ? $"{pctInt}%" : UiText.Get("下载中");
+            holder.QuickActionButton.IsEnabled = false;
+            NameAction(holder.QuickActionButton, UiText.Get("正在下载"));
         }
         else if (browseItem.IsCollection)
         {
@@ -424,6 +519,13 @@ public sealed partial class WorkshopBrowserWindow
             holder.StatusText.Foreground = CoverBadgeTextBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
             holder.DownloadProgressBar.Visibility = Visibility.Collapsed;
+
+            holder.QuickActionIcon.Glyph = "\uE8B7";
+            holder.QuickActionIcon.Foreground = CoverBadgeTextBrush;
+            holder.QuickActionIcon.Visibility = Visibility.Visible;
+            holder.QuickActionLabel.Text = UiText.Get("展开合集");
+            holder.QuickActionButton.IsEnabled = true;
+            NameAction(holder.QuickActionButton, UiText.Get("展开合集"));
         }
         else if (queued)
         {
@@ -432,12 +534,22 @@ public sealed partial class WorkshopBrowserWindow
             holder.StatusText.Foreground = CoverBadgeTextBrush;
             holder.StatusBadge.Visibility = Visibility.Visible;
             holder.DownloadProgressBar.Visibility = Visibility.Collapsed;
+
+            holder.QuickActionAvailable = false;
+            holder.QuickActionButton.IsEnabled = false;
         }
         else
         {
             holder.StatusIcon.Visibility = Visibility.Collapsed;
             holder.StatusBadge.Visibility = Visibility.Collapsed;
             holder.DownloadProgressBar.Visibility = Visibility.Collapsed;
+
+            holder.QuickActionIcon.Glyph = "\uE710";
+            holder.QuickActionIcon.Foreground = CoverBadgeTextBrush;
+            holder.QuickActionIcon.Visibility = Visibility.Visible;
+            holder.QuickActionLabel.Text = UiText.Get("订阅");
+            holder.QuickActionButton.IsEnabled = true;
+            NameAction(holder.QuickActionButton, UiText.Get("订阅并下载"));
         }
 
         // Hide ubiquitous G badge; display non-G ratings on the same unified dark translucent chip.
@@ -453,7 +565,7 @@ public sealed partial class WorkshopBrowserWindow
         }
 
         PaintCard(holder);
-        holder.PrivacyScrim.Visibility = !CanPreview(item.Rating)
+        holder.PrivacyScrim.Visibility = !canPreview
             ? Visibility.Visible
             : Visibility.Collapsed;
 

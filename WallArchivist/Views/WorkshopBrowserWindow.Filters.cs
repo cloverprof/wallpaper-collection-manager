@@ -84,8 +84,8 @@ public sealed partial class WorkshopBrowserWindow
         host.Children.Add(BuildResolutionSection());
         host.Children.Add(BuildFileSizeSection());
         host.Children.Add(BuildTimeWindowSection());
-        host.Children.Add(BuildTriStateTagsSection(UiText.Get("题材标签"), WorkshopFacetCatalog.Genres));
-        host.Children.Add(BuildTriStateTagsSection(UiText.Get("特性标签"), WorkshopFacetCatalog.Traits));
+        host.Children.Add(BuildTriStateTagsSection(UiText.Get("题材标签"), WorkshopFacetCatalog.Genres, defaultExpanded: false));
+        host.Children.Add(BuildTriStateTagsSection(UiText.Get("特性标签"), WorkshopFacetCatalog.Traits, defaultExpanded: false));
         RestoreLastBrowseStateIfAny();
         foreach (string tag in _tagButtons.Keys) UpdateTagButtonVisual(tag);
         RefreshWorkshopPresetBar();
@@ -110,38 +110,80 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
-    private Border BuildFilterSection(string title, UIElement body, string? badge = null)
+    private Border BuildFilterSection(string title, UIElement body, string? badge = null, bool defaultExpanded = true)
     {
-        var stack = new StackPanel { Spacing = 8 };
-        var header = new Grid { ColumnSpacing = 6 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new TextBlock
+        bool expanded = defaultExpanded;
+        var chevron = new FontIcon
+        {
+            Glyph = expanded ? "\uE70D" : "\uE76C",
+            FontSize = 9.5,
+            Opacity = 0.72,
+            Foreground = _textSecondaryBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var headerGrid = new Grid { ColumnSpacing = 5 };
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerGrid.Children.Add(chevron);
+        var titleBlock = new TextBlock
         {
             Text = title,
-            FontSize = 13,
-            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12.5,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = _textPrimaryBrush
-        });
+            Foreground = _textPrimaryBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(titleBlock, 1);
+        headerGrid.Children.Add(titleBlock);
         if (!string.IsNullOrEmpty(badge))
         {
             var badgeBorder = new Border
             {
-                CornerRadius = new CornerRadius(5),
+                CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(5, 1, 5, 1),
                 Background = _infoBlueBgBrush,
+                VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock { Text = badge, FontSize = 10, Foreground = _infoBlueBrush }
             };
-            Grid.SetColumn(badgeBorder, 1);
-            header.Children.Add(badgeBorder);
+            Grid.SetColumn(badgeBorder, 2);
+            headerGrid.Children.Add(badgeBorder);
         }
-        stack.Children.Add(header);
-        stack.Children.Add(body);
+
+        var headerBtn = new Button
+        {
+            Content = headerGrid,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Height = 28,
+            Padding = new Thickness(4, 0, 4, 0),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(0),
+            Background = _transparentBrush
+        };
+        var bodyHost = new Border
+        {
+            Padding = new Thickness(4, 6, 4, 4),
+            Visibility = expanded ? Visibility.Visible : Visibility.Collapsed,
+            Child = body
+        };
+        headerBtn.Click += (_, _) =>
+        {
+            expanded = !expanded;
+            bodyHost.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+            chevron.Glyph = expanded ? "\uE70D" : "\uE76C";
+        };
+
+        var stack = new StackPanel { Spacing = 0 };
+        stack.Children.Add(headerBtn);
+        stack.Children.Add(bodyHost);
         return new Border
         {
-            BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = _borderHairlineBrush,
-            Padding = new Thickness(4, 6, 6, 12), Child = stack
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            BorderBrush = _borderHairlineBrush,
+            Padding = new Thickness(0, 4, 0, 6),
+            Child = stack
         };
     }
 
@@ -352,7 +394,7 @@ public sealed partial class WorkshopBrowserWindow
         rangeGrid.Children.Add(_customMaxMbBox);
         stack.Children.Add(rangeGrid);
 
-        return BuildFilterSection(UiText.Get("文件大小"), stack, UiText.Get("本地筛选"));
+        return BuildFilterSection(UiText.Get("文件大小"), stack, UiText.Get("本地筛选"), defaultExpanded: false);
     }
 
     private void CustomSizeBox_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -445,10 +487,10 @@ public sealed partial class WorkshopBrowserWindow
         stack.Children.Add(_createdAfterPicker);
         stack.Children.Add(_createdBeforePicker);
 
-        return BuildFilterSection(UiText.Get("时间窗"), stack);
+        return BuildFilterSection(UiText.Get("时间窗"), stack, defaultExpanded: false);
     }
 
-    private Border BuildTriStateTagsSection(string title, IReadOnlyList<WorkshopFacetOption> defs)
+    private Border BuildTriStateTagsSection(string title, IReadOnlyList<WorkshopFacetOption> defs, bool defaultExpanded = false)
     {
         var stack = new StackPanel { Spacing = 5 };
         var hint = new TextBlock
@@ -493,7 +535,7 @@ public sealed partial class WorkshopBrowserWindow
             grid.Children.Add(btn);
         }
         stack.Children.Add(grid);
-        return BuildFilterSection(title, stack);
+        return BuildFilterSection(title, stack, defaultExpanded: defaultExpanded);
     }
 
     private void CycleTagState(string tag)

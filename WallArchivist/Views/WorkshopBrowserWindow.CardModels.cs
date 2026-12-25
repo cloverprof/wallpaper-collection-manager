@@ -66,11 +66,16 @@ public sealed partial class WorkshopBrowserWindow
         public required Border StatusBadge { get; init; }
         public required FontIcon StatusIcon { get; init; }
         public required TextBlock StatusText { get; init; }
+        public required Button QuickActionButton { get; init; }
+        public required FontIcon QuickActionIcon { get; init; }
+        public required TextBlock QuickActionLabel { get; init; }
         public required Border DownloadProgressBar { get; init; }
         public required Border RatingBadge { get; init; }
         public required TextBlock RatingText { get; init; }
         public required Border SelectPlate { get; init; }
         public bool Hovered { get; set; }
+        public bool QuickActionAlwaysVisible { get; set; }
+        public bool QuickActionAvailable { get; set; }
         public required CheckBox SelectBox { get; init; }
         public required TextBlock TitleText { get; init; }
         public required TextBlock MetaText { get; init; }
@@ -138,11 +143,11 @@ public sealed partial class WorkshopBrowserWindow
         public void Clear() => _pool.Clear();
     }
 
-    private static bool IsDescendantOfCheckBox(DependencyObject? node)
+    private static bool IsDescendantOfInteractiveChild(DependencyObject? node)
     {
         while (node is not null)
         {
-            if (node is CheckBox) return true;
+            if (node is CheckBox or Button) return true;
             node = VisualTreeHelper.GetParent(node);
         }
         return false;

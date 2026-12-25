@@ -64,11 +64,11 @@ internal sealed partial class WorkshopSubscribeDialog
             viewModel.CachedWorkshopAuthorName(ownerSteamId);
     }
 
-    private readonly Button _pasteScreenshotButton = new() { Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _pickScreenshotsButton = new() { Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _batchSearchScreenshotsButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6), IsEnabled = false };
-    private readonly Button _cancelScreenshotOpButton = new() { Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6), Visibility = Visibility.Collapsed };
-    private readonly Button _clearScreenshotsButton = new() { Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6), IsEnabled = false };
+    private readonly Button _pasteScreenshotButton = new() { Height = 32, Padding = new Thickness(11, 0, 11, 0), CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1) };
+    private readonly Button _pickScreenshotsButton = new() { Height = 32, Padding = new Thickness(11, 0, 11, 0), CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1) };
+    private readonly Button _batchSearchScreenshotsButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(0), IsEnabled = false };
+    private readonly Button _cancelScreenshotOpButton = new() { Height = 32, Padding = new Thickness(11, 0, 11, 0), CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed };
+    private readonly Button _clearScreenshotsButton = new() { Height = 32, Padding = new Thickness(11, 0, 11, 0), CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), IsEnabled = false };
     private readonly TextBlock _screenshotHintText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
     private readonly Border _ocrWarningBanner = new()
     {
@@ -115,13 +115,43 @@ internal sealed partial class WorkshopSubscribeDialog
         return _screenshotCoordinator;
     }
 
+    private static StackPanel MakeScreenshotButtonContent(string glyph, string label, bool semiBold = false) => new()
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = 6,
+        VerticalAlignment = VerticalAlignment.Center,
+        Children =
+        {
+            new FontIcon { Glyph = glyph, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center },
+            new TextBlock
+            {
+                Text = label,
+                FontSize = 12,
+                FontWeight = semiBold ? FontWeights.SemiBold : FontWeights.Normal,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        }
+    };
+
+    private static void ApplyGlassToolbarButtonStyle(Button button)
+    {
+        button.Background = new SolidColorBrush(Colors.Transparent);
+        if (Application.Current.Resources.TryGetValue("BorderBrush", out var b) && b is Brush borderBrush)
+            button.BorderBrush = borderBrush;
+    }
+
     private void InitializeScreenshotControls()
     {
-        _pasteScreenshotButton.Content = UiText.Get("粘贴截图 (Ctrl+V)");
-        _pickScreenshotsButton.Content = UiText.Get("选择本地图片…");
-        _batchSearchScreenshotsButton.Content = UiText.Get("批量搜索");
-        _cancelScreenshotOpButton.Content = UiText.Get("取消");
-        _clearScreenshotsButton.Content = UiText.Get("清空截图");
+        _pasteScreenshotButton.Content = MakeScreenshotButtonContent("\uE77F", UiText.Get("粘贴截图 (Ctrl+V)"));
+        _pickScreenshotsButton.Content = MakeScreenshotButtonContent("\uE8B9", UiText.Get("选择本地图片…"));
+        _batchSearchScreenshotsButton.Content = MakeScreenshotButtonContent("\uE721", UiText.Get("批量搜索"), semiBold: true);
+        _cancelScreenshotOpButton.Content = MakeScreenshotButtonContent("\uE711", UiText.Get("取消"));
+        _clearScreenshotsButton.Content = MakeScreenshotButtonContent("\uE74D", UiText.Get("清空截图"));
+
+        ApplyGlassToolbarButtonStyle(_pasteScreenshotButton);
+        ApplyGlassToolbarButtonStyle(_pickScreenshotsButton);
+        ApplyGlassToolbarButtonStyle(_cancelScreenshotOpButton);
+        ApplyGlassToolbarButtonStyle(_clearScreenshotsButton);
 
         ToolTipService.SetToolTip(_pasteScreenshotButton, UiText.Get("从剪贴板读取截图并立即本地拆卡识别；继续粘贴会追加并保留前面已确认的结果。"));
         ToolTipService.SetToolTip(_pickScreenshotsButton, UiText.Get("选择一张或多张本地截图（PNG / JPG / WebP / BMP）并追加到识别列表。"));
@@ -836,8 +866,8 @@ internal sealed partial class WorkshopSubscribeDialog
         if (cards is null || cards.Count == 0)
         {
             _unmatchedAlertBanner.Visibility = Visibility.Collapsed;
-            _emptyHint.Text = UiText.Get("按 Ctrl+V 粘贴 B 站等壁纸分享截图，或点击“选择本地图片…”导入多张截图。");
-            _emptyHint.Visibility = Visibility.Visible;
+            _emptyHint.Visibility = Visibility.Collapsed;
+            _screenshotGroupsHost.Children.Add(BuildScreenshotEmptyDropZone());
             SetScreenshotBusy(_isBusy);
             return;
         }
@@ -860,6 +890,145 @@ internal sealed partial class WorkshopSubscribeDialog
                 card, summary, cardBrush, borderBrush, secBrush, badgeBgBrush, badgeFgBrush, badgeRadius, previewStretch, narrow));
         }
         SetScreenshotBusy(_isBusy);
+    }
+
+    private Border BuildScreenshotEmptyDropZone()
+    {
+        var cardBrush = ResolvePaletteCardBrush();
+        var borderBrush = Application.Current.Resources.TryGetValue("BorderBrush", out var b) ? b as Brush : null;
+        var accentBrush = Application.Current.Resources.TryGetValue("PrimaryBrush", out var p) ? p as Brush : null;
+        var accentFgBrush = Application.Current.Resources.TryGetValue("PrimaryActionForegroundBrush", out var pf) ? pf as Brush : null;
+        var secBrush = ResolveAdaptiveSecondaryBrush();
+
+        var iconPlate = new Border
+        {
+            Width = 52,
+            Height = 52,
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Background = new SolidColorBrush(Colors.Transparent),
+            Child = new FontIcon
+            {
+                Glyph = "\uE722",
+                FontSize = 24,
+                Foreground = accentBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        if (borderBrush is not null) iconPlate.BorderBrush = borderBrush;
+
+        var heading = new TextBlock
+        {
+            Text = UiText.Get("按 Ctrl+V 粘贴截图，或拖拽图片到此处"),
+            FontSize = 14.5,
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        var subtitle = new TextBlock
+        {
+            Text = UiText.Get("支持 PNG / JPG / WebP / BMP，先本地拆卡识别标题，核对后再批量比对工坊封面。"),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Foreground = secBrush
+        };
+
+        var pasteCta = new Button
+        {
+            Height = 32,
+            Padding = new Thickness(14, 0, 14, 0),
+            CornerRadius = new CornerRadius(7),
+            BorderThickness = new Thickness(0),
+            Content = MakeScreenshotButtonContent("\uE77F", UiText.Get("粘贴剪贴板截图"), semiBold: true),
+            IsEnabled = !_isBusy
+        };
+        if (accentBrush is not null) pasteCta.Background = accentBrush;
+        if (accentFgBrush is not null) pasteCta.Foreground = accentFgBrush;
+        pasteCta.Click += async (_, _) => await PasteScreenshotFromClipboardAsync(invokedFromShortcut: false);
+        _screenshotRowControls.Add((pasteCta, true));
+
+        var pickCta = new Button
+        {
+            Height = 32,
+            Padding = new Thickness(14, 0, 14, 0),
+            CornerRadius = new CornerRadius(7),
+            BorderThickness = new Thickness(1),
+            Content = MakeScreenshotButtonContent("\uE8B9", UiText.Get("选择本地图片…")),
+            IsEnabled = !_isBusy
+        };
+        ApplyGlassToolbarButtonStyle(pickCta);
+        pickCta.Click += async (_, _) => await PickScreenshotFilesAsync();
+        _screenshotRowControls.Add((pickCta, true));
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 6, 0, 0),
+            Children = { pasteCta, pickCta }
+        };
+
+        var dropZone = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            Background = cardBrush,
+            Padding = new Thickness(28, 26, 28, 26),
+            Margin = new Thickness(0, 10, 0, 10),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MaxWidth = 560,
+            AllowDrop = true,
+            Child = new StackPanel
+            {
+                Spacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children = { iconPlate, heading, subtitle, actions }
+            }
+        };
+        if (borderBrush is not null) dropZone.BorderBrush = borderBrush;
+
+        dropZone.DragOver += (_, args) =>
+        {
+            if (_isBusy || _dialogClosed) return;
+            if (args.DataView.Contains(StandardDataFormats.StorageItems))
+            {
+                args.AcceptedOperation = DataPackageOperation.Copy;
+                if (accentBrush is not null) dropZone.BorderBrush = accentBrush;
+            }
+        };
+        dropZone.DragLeave += (_, _) =>
+        {
+            if (borderBrush is not null) dropZone.BorderBrush = borderBrush;
+        };
+        dropZone.Drop += async (_, args) =>
+        {
+            if (borderBrush is not null) dropZone.BorderBrush = borderBrush;
+            if (_isBusy || _screenshotInputBusy || _dialogClosed) return;
+            if (!args.DataView.Contains(StandardDataFormats.StorageItems)) return;
+            try
+            {
+                var items = await args.DataView.GetStorageItemsAsync();
+                if (_dialogClosed) return;
+                var imageFiles = items.OfType<StorageFile>()
+                    .Where(f => SupportedImageExtensions.Contains(Path.GetExtension(f.Name)))
+                    .ToArray();
+                if (imageFiles.Length > 0)
+                    await LoadImageFilesAsync(imageFiles);
+                else
+                    ShowStatus(UiText.Get("未检测到支持的图片文件（PNG / JPG / WebP / BMP）。"));
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException)
+            {
+                if (!_dialogClosed) ShowStatus(UiText.Format($"读取拖拽图片失败。{ex.Message}"));
+            }
+        };
+        return dropZone;
     }
 
     private UIElement BuildScreenshotGroupRow(

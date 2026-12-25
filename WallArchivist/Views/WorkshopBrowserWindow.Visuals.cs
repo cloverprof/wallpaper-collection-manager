@@ -16,6 +16,8 @@ public sealed partial class WorkshopBrowserWindow
     private static readonly SolidColorBrush HoverBorderLightBrush = new(WindowMaterialHelper.ToWinUiColor(CardLayoutSpec.HoverBorderLight));
     private static readonly SolidColorBrush CoverBadgeBgBrush = new(Windows.UI.Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
     private static readonly SolidColorBrush CoverBadgeTextBrush = new(Windows.UI.Color.FromArgb(0xFF, 0xF2, 0xF6, 0xFC));
+    private static readonly SolidColorBrush QuickActionBgBrush = new(Windows.UI.Color.FromArgb(0xCC, 0x0B, 0x10, 0x1A));
+    private static readonly SolidColorBrush QuickActionBorderBrush = new(Windows.UI.Color.FromArgb(0x4D, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush InstalledCheckBrush = new(Windows.UI.Color.FromArgb(0xFF, 0x6C, 0xCB, 0x5F));
     private static readonly Thickness CardZeroThickness = new(0);
     private static readonly Thickness CardOneThickness = new(1);
@@ -24,7 +26,9 @@ public sealed partial class WorkshopBrowserWindow
     private readonly SolidColorBrush _raisedBrush = new();
     private readonly SolidColorBrush _veilBrush = new();
     private readonly SolidColorBrush _captionPlate = new();
+    private readonly SolidColorBrush _badgeFgBrush = new();
     private bool _isLightPalette;
+    private bool _isCompactDensity;
     private readonly LinearGradientBrush _frost = new()
     {
         StartPoint = new(0, 0),
@@ -44,9 +48,14 @@ public sealed partial class WorkshopBrowserWindow
     {
         _isLightPalette = palette.IsLight;
         bool darkPureGlass = !palette.IsLight && palette.IsTranslucent && palette.Panel.A == 0;
-        WindowMaterialHelper.SetBrushColor(_raisedBrush, Surface(palette.Panel, 162, 218, darkPureGlass));
+        WindowMaterialHelper.SetBrushColor(_raisedBrush, Surface(palette.Panel, 162, 224, darkPureGlass));
         WindowMaterialHelper.SetBrushColor(_veilBrush, palette.BadgeOverlay with { A = 110 });
         WindowMaterialHelper.SetBrushColor(_captionPlate, darkPureGlass ? palette.PillBackground : palette.PillBackground with { A = 210 });
+        var primaryActionFg = ThemeService.Brush("PrimaryActionForegroundBrush")?.Color;
+        var badgeFg = primaryActionFg is { } c
+            ? new ArgbColor(c.A, c.R, c.G, c.B)
+            : (palette.IsLight ? new ArgbColor(255, 255, 255, 255) : new ArgbColor(255, 17, 24, 32));
+        WindowMaterialHelper.SetBrushColor(_badgeFgBrush, badgeFg);
         _frost.GradientStops[0].Color = WindowMaterialHelper.ToWinUiColor(palette.PillBorder with { A = 54 });
         _frost.GradientStops[1].Color = WindowMaterialHelper.ToWinUiColor(palette.SpecStrip with { A = 94 });
         _frost.GradientStops[2].Color = WindowMaterialHelper.ToWinUiColor(palette.CardHover with { A = 146 });
@@ -58,36 +67,55 @@ public sealed partial class WorkshopBrowserWindow
         ToolTipService.SetToolTip(control, label);
     }
 
-    private void StatusGrid_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (_isClosed) return;
-        bool wrap = e.NewSize.Width < (UiText.IsEnglish ? 720 : 626);
-        Grid.SetColumnSpan(StatusSummary, wrap ? 2 : 1);
-        Grid.SetColumn(StatusOptions, wrap ? 0 : 1);
-        Grid.SetColumnSpan(StatusOptions, wrap ? 2 : 1);
-        Grid.SetRow(StatusOptions, wrap ? 1 : 0);
-        StatusGrid.RowSpacing = wrap ? 7 : 0;
-    }
-
     private void UpdateDockLayout(double width)
     {
-        bool wideEnough = width == 0 || (_selectedItems.Count > 0 ? width >= 1100 : width >= 860);
-        DiskSpaceText.Visibility = wideEnough ? Visibility.Visible : Visibility.Collapsed;
-        QueueDrawerPanel.MaxHeight = Math.Clamp(Root.ActualHeight * 0.24, 104, 220);
+        bool wideEnough = width == 0 || width >= 1040;
+        DiskSpaceText.Visibility = wideEnough && !string.IsNullOrEmpty(DiskSpaceText.Text)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
-    // Size to the actual repeater viewport for crisp 1:1 square covers (4-5 cards across at 1180-1380 DIP).
-    private const double TargetCardWidth = 196;
-    private const double CardCaptionHeight = 66;
+    // Comfortable: ~204 DIP (4-5 cols); Compact: ~160 DIP (5-6 cols). Slim 52 DIP caption keeps >=78% viewport for covers.
+    private const double ComfortableCardWidth = 204;
+    private const double CompactCardWidth = 160;
+    private const double CardCaptionHeight = 52;
+
     private void CardsRepeater_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         double width = e.NewSize.Width;
         if (_isClosed || width < 1 || Math.Abs(width - e.PreviousSize.Width) < 0.5) return;
-        double gap = CardsGridLayout.MinColumnSpacing;
-        int columns = Math.Max(1, (int)((width + gap) / (TargetCardWidth + gap)));
+        UpdateCardGridLayout(width);
+    }
+
+    private void UpdateCardGridLayout(double width)
+    {
+        if (_isClosed || width < 1) return;
+        double targetWidth = _isCompactDensity ? CompactCardWidth : ComfortableCardWidth;
+        double gap = _isCompactDensity ? 8 : 10;
+        CardsGridLayout.MinColumnSpacing = gap;
+        CardsGridLayout.MinRowSpacing = gap;
+        int columns = Math.Max(1, (int)((width + gap) / (targetWidth + gap)));
         double cellWidth = (width + gap) / columns - gap;
         CardsGridLayout.MaximumRowsOrColumns = columns;
         CardsGridLayout.MinItemHeight = Math.Round(cellWidth - 2) + CardCaptionHeight + 2;
+    }
+
+    private void DensityToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _isCompactDensity = !_isCompactDensity;
+        UpdateDensityToggleVisual();
+        if (CardsRepeater.ActualWidth >= 1)
+            UpdateCardGridLayout(CardsRepeater.ActualWidth);
+    }
+
+    private void UpdateDensityToggleVisual()
+    {
+        DensityToggleIcon.Glyph = _isCompactDensity ? "\uF0E2" : "\uE80A";
+        string tip = _isCompactDensity
+            ? UiText.Get("当前：紧凑密度（点击切换舒适）")
+            : UiText.Get("当前：舒适密度（点击切换紧凑）");
+        NameAction(DensityToggleButton, tip);
     }
 
     private static void SlideIn(FrameworkElement element, float x, float y)
@@ -100,6 +128,19 @@ public sealed partial class WorkshopBrowserWindow
         slide.InsertKeyFrame(0, new Vector3(x, y, 0));
         slide.InsertKeyFrame(1, Vector3.Zero);
         visual.StartAnimation("Translation", slide);
+    }
+
+    private static void PulseElement(FrameworkElement element)
+    {
+        if (!ThemeService.Active.Animations || !element.IsLoaded) return;
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        visual.CenterPoint = new Vector3((float)(element.ActualWidth * 0.5), (float)(element.ActualHeight * 0.5), 0);
+        using var anim = visual.Compositor.CreateVector3KeyFrameAnimation();
+        anim.Duration = TimeSpan.FromMilliseconds(260);
+        anim.InsertKeyFrame(0f, Vector3.One);
+        anim.InsertKeyFrame(0.42f, new Vector3(1.16f, 1.16f, 1f));
+        anim.InsertKeyFrame(1f, Vector3.One);
+        visual.StartAnimation("Scale", anim);
     }
 
     private void PaintCard(CardHolder holder)
@@ -117,6 +158,10 @@ public sealed partial class WorkshopBrowserWindow
         holder.SelectPlate.Background = selected ? _captionPlate : _raisedBrush;
         holder.SelectPlate.BorderBrush = selected ? _accentBrush : _pillBorderBrush;
         holder.SelectPlate.Opacity = (selected || holder.Hovered || _selectedItems.Count > 0) ? 1 : 0;
+
+        bool showQuick = holder.QuickActionAvailable && (holder.Hovered || holder.QuickActionAlwaysVisible);
+        holder.QuickActionButton.Opacity = showQuick ? 1 : 0;
+        holder.QuickActionButton.IsHitTestVisible = showQuick;
     }
 
     private void SetCardHover(CardHolder holder, bool hover)

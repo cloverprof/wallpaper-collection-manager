@@ -34,6 +34,16 @@ public sealed partial class WorkshopBrowserWindow
         NavigateHistory(1);
     }
 
+    private void SearchInput_GotFocus(object sender, RoutedEventArgs e)
+    {
+        if (!_isClosed) SearchBoxContainer.BorderBrush = _accentBrush;
+    }
+
+    private void SearchInput_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (!_isClosed) SearchBoxContainer.BorderBrush = _pillBorderBrush;
+    }
+
     private void SearchInput_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppressUiEvents || _isClosed) return;
