@@ -1092,6 +1092,19 @@ internal sealed partial class UsageStatsWindow : Window
     private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (_isClosed) return;
+        if (e.Key == VirtualKey.F1)
+        {
+            if (_tourController.IsActive) return;
+            e.Handled = true;
+            _ = ShortcutHelpDialog.ShowAsync(_root.XamlRoot, "使用统计与备份",
+            [
+                ("Ctrl + F", "打开并聚焦当前页查找栏"),
+                ("Enter", "在查找栏内跳转到下一处匹配"),
+                ("Esc", "关闭查找栏或关闭统计窗口"),
+                ("F1", "打开本快捷键一览")
+            ]);
+            return;
+        }
         bool ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
         if (ctrl && e.Key == VirtualKey.F)
         {

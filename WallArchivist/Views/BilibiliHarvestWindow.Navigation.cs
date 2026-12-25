@@ -370,6 +370,24 @@ public sealed partial class BilibiliHarvestWindow
         bool altDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
             .HasFlag(CoreVirtualKeyStates.Down);
 
+        if (e.Key == VirtualKey.F1 && !ctrlDown && !altDown)
+        {
+            e.Handled = true;
+            _ = ShortcutHelpDialog.ShowAsync(Root.XamlRoot, "B 站收藏一键导入",
+            [
+                (UiText.Get("↑ / ↓ / 滚轮"), "切换左侧 B 站视频条目"),
+                ("1 .. 9", "选择或取消第 1 至 9 张候选壁纸"),
+                ("Space", "打开高清双图封面对比视窗"),
+                ("X", "跳过当前条目并保留原视频"),
+                ("Ctrl + F", "聚焦左侧列表搜索框"),
+                ("Ctrl + Z", "撤销最近一次勾选或移出操作"),
+                ("Esc", "关闭视窗、抽屉或退出搜索输入"),
+                ("F1", "打开本快捷键一览")
+            ]);
+            return;
+        }
+        if (ShortcutHelpDialog.IsOpenFor(Root.XamlRoot)) return;
+
         // Esc inside a text input blurs focus back to the wheel so single-key shortcuts work immediately.
         if (e.Key == VirtualKey.Escape && isTextInput)
         {

@@ -146,8 +146,20 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     private void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (_isClosed || e.Key != Windows.System.VirtualKey.Escape) return;
+        if (_isClosed) return;
         if (_tourController?.IsActive == true) return;
+        if (e.Key == Windows.System.VirtualKey.F1)
+        {
+            e.Handled = true;
+            _ = ShortcutHelpDialog.ShowAsync(Root.XamlRoot, "高清导出与素材解包",
+            [
+                ("Enter", "在时间戳框内立即跳转到指定帧"),
+                ("Esc", "取消正在进行的捕获，或关闭窗口"),
+                ("F1", "打开本快捷键一览")
+            ]);
+            return;
+        }
+        if (e.Key != Windows.System.VirtualKey.Escape) return;
         if (Root.XamlRoot is { } xamlRoot)
         {
             if (VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Count > 0) return;
@@ -883,15 +895,38 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     private async void PreviewCaptureButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isClosed) return;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
-        await CapturePreviewAsync();
+        try
+        {
+            await CapturePreviewAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed)
+            {
+                SetBusy(false);
+                ExportStatusText.Text = UiText.Format($"预览捕获失败：{ex.Message}");
+            }
+        }
     }
 
     private async void PreviewEmptyCaptureButton_Click(object sender, RoutedEventArgs e)
     {
         if (!_canCaptureEmptyPreview || _isBusy || _isClosed) return;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
-        await CapturePreviewAsync();
+        try
+        {
+            await CapturePreviewAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed)
+            {
+                SetBusy(false);
+                ExportStatusText.Text = UiText.Format($"预览捕获失败：{ex.Message}");
+            }
+        }
     }
 
     private void ExportActionBar_SizeChanged(object sender, SizeChangedEventArgs e)

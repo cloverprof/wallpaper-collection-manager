@@ -860,6 +860,21 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         // Ctrl+Shift+G always resets immediately to safe G-only mode even inside TextBoxes
         if (ctrl && shift && e.Key == VirtualKey.G) { e.Handled = true; ResetToSafeEveryoneOnly(); return; }
+        if (e.Key == VirtualKey.F1 && !ctrl && !shift && !alt)
+        {
+            e.Handled = true;
+            _ = ShortcutHelpDialog.ShowAsync(Root.XamlRoot, "创意工坊浏览",
+            [
+                ("Ctrl + F / /", "聚焦工坊搜索框"),
+                ("Ctrl + Shift + G", "立即切换至全年龄安全模式"),
+                ("Alt + ← / →", "后退或前进浏览历史"),
+                ("[ / ]", "切换上一页或下一页"),
+                ("Esc", "关闭详情抽屉、队列气泡或退出输入"),
+                ("F1", "打开本快捷键一览")
+            ]);
+            return;
+        }
+        if (ShortcutHelpDialog.IsOpenFor(Root.XamlRoot)) return;
         if (ctrl && !shift && !alt && e.Key == VirtualKey.F && _activeTab == WorkshopBrowserTab.Explore)
         {
             e.Handled = true; SearchInput.Focus(FocusState.Keyboard); SearchInput.SelectAll(); return;

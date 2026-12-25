@@ -713,35 +713,86 @@ public sealed partial class BilibiliHarvestWindow
 
     private async void ExportPendingJsonButton_Click(object sender, RoutedEventArgs e)
     {
-        var pending = _coordinator.GetPendingVideosForAiExport();
-        if (pending.Count == 0) pending = _coordinator.Items.Select(i => i.Video).ToArray();
-        if (pending.Count == 0) return;
-        string? saved = await SaveJsonWithPickerAsync($"bilibili-pending-{DateTime.Now:yyyyMMdd-HHmm}.json", BilibiliAiBridge.ExportPendingForAiJson(pending));
-        if (saved is not null) { CopyTextToClipboard(BilibiliAiBridge.GenerateAiAgentPrompt(saved)); _options.ShowToast(UiText.Get("已导出并复制提示词"), System.IO.Path.GetFileName(saved)); }
+        if (_isClosed) return;
+        var btn = sender as Button;
+        if (btn is not null) btn.IsEnabled = false;
+        try
+        {
+            var pending = _coordinator.GetPendingVideosForAiExport();
+            if (pending.Count == 0) pending = _coordinator.Items.Select(i => i.Video).ToArray();
+            if (pending.Count == 0) return;
+            string? saved = await SaveJsonWithPickerAsync($"bilibili-pending-{DateTime.Now:yyyyMMdd-HHmm}.json", BilibiliAiBridge.ExportPendingForAiJson(pending));
+            if (saved is not null && !_isClosed)
+            {
+                CopyTextToClipboard(BilibiliAiBridge.GenerateAiAgentPrompt(saved));
+                _options.ShowToast(UiText.Get("已导出并复制提示词"), System.IO.Path.GetFileName(saved));
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed)
+                _options.ShowToast(UiText.Get("导出失败"), ex.Message);
+        }
+        finally
+        {
+            if (!_isClosed && btn is not null) btn.IsEnabled = true;
+        }
     }
 
     private async void ImportAiClipboardButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isScanning || _isExecuting) return;
-        var data = Clipboard.GetContent();
-        if (!data.Contains(StandardDataFormats.Text)) return;
-        string raw = await data.GetTextAsync();
         if (_isClosed || _isScanning || _isExecuting) return;
-        await RunAiImportAsync(raw);
+        var btn = sender as Button;
+        if (btn is not null) btn.IsEnabled = false;
+        try
+        {
+            var data = Clipboard.GetContent();
+            if (!data.Contains(StandardDataFormats.Text))
+            {
+                _options.ShowToast(UiText.Get("导入失败"), UiText.Get("剪贴板中没有文本内容。"));
+                return;
+            }
+            string raw = await data.GetTextAsync();
+            if (_isClosed || _isScanning || _isExecuting) return;
+            await RunAiImportAsync(raw);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed)
+                _options.ShowToast(UiText.Get("读取剪贴板失败"), ex.Message);
+        }
+        finally
+        {
+            if (!_isClosed && btn is not null) btn.IsEnabled = true;
+        }
     }
 
     private async void ImportAiFileButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isScanning || _isExecuting) return;
-        var picker = new FileOpenPicker();
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-        picker.FileTypeFilter.Add(".json");
-        picker.FileTypeFilter.Add(".txt");
-        var file = await picker.PickSingleFileAsync();
-        if (file is null || _isClosed || _isScanning || _isExecuting) return;
-        string raw = await FileIO.ReadTextAsync(file, Windows.Storage.Streams.UnicodeEncoding.Utf8);
         if (_isClosed || _isScanning || _isExecuting) return;
-        await RunAiImportAsync(raw);
+        var btn = sender as Button;
+        if (btn is not null) btn.IsEnabled = false;
+        try
+        {
+            var picker = new FileOpenPicker();
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            picker.FileTypeFilter.Add(".json");
+            picker.FileTypeFilter.Add(".txt");
+            var file = await picker.PickSingleFileAsync();
+            if (file is null || _isClosed || _isScanning || _isExecuting) return;
+            string raw = await FileIO.ReadTextAsync(file, Windows.Storage.Streams.UnicodeEncoding.Utf8);
+            if (_isClosed || _isScanning || _isExecuting) return;
+            await RunAiImportAsync(raw);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed)
+                _options.ShowToast(UiText.Get("导入文件失败"), ex.Message);
+        }
+        finally
+        {
+            if (!_isClosed && btn is not null) btn.IsEnabled = true;
+        }
     }
 
     private async Task RunAiImportAsync(string rawJson)

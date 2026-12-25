@@ -230,6 +230,51 @@ internal static class W6PerformanceAndUxChecks
         check(studioV2.Contains("if (presetCount % 2 == 1 && i == presetCount - 1)", StringComparison.Ordinal)
             && studioV2.Contains("SetColumnSpan(btn, 2);", StringComparison.Ordinal),
             "W6.2: StudioV2 spans trailing odd preset across 2 columns");
+
+        CheckW7StabilityAndShortcutsGuards(check, repoRoot);
+    }
+
+    private static void CheckW7StabilityAndShortcutsGuards(Action<bool, string> check, string repoRoot)
+    {
+        string viewsDir = Path.Combine(repoRoot, "WallArchivist", "Views");
+
+        string biliAuth = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.AuthAndScan.cs"));
+        check(biliAuth.Contains("UiText.Get(\"读取剪贴板失败\")", StringComparison.Ordinal)
+            && biliAuth.Contains("UiText.Get(\"导入文件失败\")", StringComparison.Ordinal)
+            && biliAuth.Contains("UiText.Get(\"导出失败\")", StringComparison.Ordinal),
+            "W7.1: BilibiliHarvestWindow ExportPendingJson/ImportAiClipboard/ImportAiFile async void handlers are try/catch guarded");
+
+        string shareDlg = File.ReadAllText(Path.Combine(viewsDir, "WallpaperShareDialogs.cs"));
+        check(shareDlg.Contains("_pollTimer.Tick += OnPollTimerTick;", StringComparison.Ordinal)
+            && shareDlg.Contains("_pollTimer.Tick -= OnPollTimerTick;", StringComparison.Ordinal)
+            && shareDlg.Contains("private async void OnPollTimerTick(", StringComparison.Ordinal),
+            "W7.1: WallpaperShareDialogs detaches and try/catch-guards _pollTimer.Tick");
+
+        string autoHide = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "AutoHideService.cs"));
+        check(autoHide.Contains("private void RefreshDpiEdgeWidth()", StringComparison.Ordinal)
+            && autoHide.Contains("private uint _lastDpi;", StringComparison.Ordinal),
+            "W7.1: AutoHideService dynamically refreshes _edgeWidth on DPI/monitor changes");
+
+        string hdExport = File.ReadAllText(Path.Combine(viewsDir, "WallpaperHdExportWindow.xaml.cs"));
+        check(hdExport.Contains("预览捕获失败：", StringComparison.Ordinal),
+            "W7.1: WallpaperHdExportWindow PreviewCapture async void handlers include outer crash guard");
+
+        foreach (string file in new[]
+        {
+            "WorkshopBrowserWindow.xaml.cs",
+            "BilibiliHarvestWindow.Navigation.cs",
+            "WallpaperConfigWindow.cs",
+            "UsageStatsWindow.cs",
+            "SimilarWallpapersWindow.xaml.cs",
+            "WallpaperHdExportWindow.xaml.cs",
+            "RandomPickDeckWindow.xaml.cs"
+        })
+        {
+            string src = File.ReadAllText(Path.Combine(viewsDir, file));
+            check(src.Contains("ShortcutHelpDialog.ShowAsync(", StringComparison.Ordinal)
+                && src.Contains("VirtualKey.F1", StringComparison.Ordinal),
+                $"W7.1: {file} wires F1 to shared ShortcutHelpDialog");
+        }
     }
 
     private static void CheckLocalXamlResourceLookups(Action<bool, string> check, string repoRoot)

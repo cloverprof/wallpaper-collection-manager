@@ -656,12 +656,20 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         _subscribeMissingCheck.Checked += (_, _) => UpdateSelectionSummary();
         _subscribeMissingCheck.Unchecked += (_, _) => UpdateSelectionSummary();
 
-        _executeButton.Click += async (_, _) => await ExecuteImportAsync();
-        _pollTimer.Tick += async (_, _) => await PollDownloadsAsync();
+        _executeButton.Click += async (_, _) =>
+        {
+            try { await ExecuteImportAsync(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Share pack import failed: {ex.Message}");
+            }
+        };
+        _pollTimer.Tick += OnPollTimerTick;
         Closed += (_, _) =>
         {
             _dialogClosed = true;
             _pollTimer.Stop();
+            _pollTimer.Tick -= OnPollTimerTick;
             try { _opCts?.Cancel(); }
             catch (ObjectDisposedException ex) { System.Diagnostics.Debug.WriteLine($"Share dialog CTS already disposed: {ex.Message}"); }
             _opCts?.Dispose();
@@ -670,6 +678,16 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
             catch (ObjectDisposedException) { }
             _dialogLifetimeCts.Dispose();
         };
+    }
+
+    private async void OnPollTimerTick(object? sender, object e)
+    {
+        if (_dialogClosed) return;
+        try { await PollDownloadsAsync(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Share pack download poll failed: {ex.Message}");
+        }
     }
 
     private WallpaperRatingFilter SelectedRatings()

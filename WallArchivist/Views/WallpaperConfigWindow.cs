@@ -162,6 +162,18 @@ internal sealed class WallpaperConfigWindow : Window
         _root = new Grid();
         _root.KeyDown += (_, e) =>
         {
+            if (e.Key == Windows.System.VirtualKey.F1)
+            {
+                e.Handled = true;
+                _ = ShortcutHelpDialog.ShowAsync(_root.XamlRoot, "壁纸配置",
+                [
+                    (UiText.Get("拖动滑块"), "实时调节壁纸滤镜、色彩与氛围"),
+                    (UiText.Get("Shift + 拖动"), "开启 0.1% 精细构图微调"),
+                    ("Esc", "结束原图对比预览"),
+                    ("F1", "打开本快捷键一览")
+                ]);
+                return;
+            }
             if (_peeking && e.Key == Windows.System.VirtualKey.Escape)
             {
                 _attachedPanel?.EndPeek();

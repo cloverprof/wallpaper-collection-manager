@@ -33,6 +33,7 @@ namespace WallArchivist.Services
         private nint _monitor;
         private int _dockWidth;
         private int _edgeWidth;
+        private uint _lastDpi;
         private long _hideAfter;
         private long _nextFullscreenCheck;
         private long? _edgeHoverStarted;
@@ -48,7 +49,8 @@ namespace WallArchivist.Services
             _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
             _monitor = MonitorFromWindow(_hwnd, NearestMonitor);
             _dockWidth = window.AppWindow.Size.Width;
-            _edgeWidth = Math.Max(EdgeWidthDips, (int)Math.Round(EdgeWidthDips * GetDpiForWindow(_hwnd) / 96.0));
+            _lastDpi = 0;
+            RefreshDpiEdgeWidth();
             _hideAfter = Environment.TickCount64 + ManualRevealMs;
             _nextFullscreenCheck = 0;
             _edgeHoverStarted = null;
@@ -78,6 +80,7 @@ namespace WallArchivist.Services
             if (_window is not { } window || !GetCursorPos(out var pointer) || !TryGetMonitor(out var monitor))
                 return;
 
+            RefreshDpiEdgeWidth();
             var work = monitor.WorkArea;
             int width = Math.Min(_dockWidth, work.Right - work.Left);
             var dock = new Bounds { Left = work.Right - width, Top = work.Top, Right = work.Right, Bottom = work.Bottom };
@@ -147,11 +150,22 @@ namespace WallArchivist.Services
             _hideAfter = now + HideDelayMs;
         }
 
+        private void RefreshDpiEdgeWidth()
+        {
+            uint dpi = _hwnd != 0 ? GetDpiForWindow(_hwnd) : 96u;
+            if (dpi == 0) dpi = 96u;
+            if (dpi == _lastDpi && _edgeWidth > 0) return;
+            _lastDpi = dpi;
+            _edgeWidth = Math.Max(EdgeWidthDips, (int)Math.Round(EdgeWidthDips * dpi / 96.0));
+        }
+
         private bool TryGetMonitor(out MonitorInfo monitor)
         {
             monitor = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
             if (GetMonitorInfoW(_monitor, ref monitor)) return true;
             _monitor = MonitorFromWindow(_hwnd, NearestMonitor);
+            _lastDpi = 0;
+            RefreshDpiEdgeWidth();
             return GetMonitorInfoW(_monitor, ref monitor);
         }
 

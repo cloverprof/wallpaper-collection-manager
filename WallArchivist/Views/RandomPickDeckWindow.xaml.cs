@@ -1768,6 +1768,18 @@ public sealed partial class RandomPickDeckWindow : Window
 
         switch (e.Key)
         {
+            case VirtualKey.F1:
+                e.Handled = true;
+                _ = ShortcutHelpDialog.ShowAsync((Content as FrameworkElement)?.XamlRoot, "随机抽选",
+                [
+                    ("Space / R", "换一批随机壁纸或立即应用胜出壁纸"),
+                    ("← / →", "二选一 PK 时选择左侧或右侧壁纸"),
+                    ("S", "二选一 PK 时跳过当前对决"),
+                    ("Enter", "PK 完成后应用最终胜出壁纸"),
+                    ("Esc", "关闭抽选范围抽屉或关闭窗口"),
+                    ("F1", "打开本快捷键一览")
+                ]);
+                break;
             case VirtualKey.Escape:
                 e.Handled = true;
                 if (_isPoolDrawerOpen) SetPoolDrawerOpen(false);

@@ -572,7 +572,18 @@ public sealed partial class SimilarWallpapersWindow : Window
 
     private void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (_isClosed || _isDialogOpen || GroupPickerCombo.IsDropDownOpen) return;
+        if (_isClosed || _isDialogOpen || GroupPickerCombo.IsDropDownOpen || ShortcutHelpDialog.IsOpenFor(Root.XamlRoot)) return;
+        if (e.Key == VirtualKey.F1)
+        {
+            e.Handled = true;
+            _ = ShortcutHelpDialog.ShowAsync(Root.XamlRoot, "相似壁纸对比",
+            [
+                ("← / →", "切换上一组或下一组相似壁纸"),
+                ("Esc", "关闭相似壁纸对比窗口"),
+                ("F1", "打开本快捷键一览")
+            ]);
+            return;
+        }
         var focused = Root.XamlRoot is not null ? FocusManager.GetFocusedElement(Root.XamlRoot) : null;
         if (focused is TextBox or PasswordBox or RichEditBox) return;
 
