@@ -323,12 +323,14 @@ public sealed partial class MainPage
                 if (index == 3) OpenIconPage();
                 _viewport.DispatcherQueue?.TryEnqueue(() => { if (_viewport.IsLoaded) UpdateScrollFade(); });
             }
+            var segItemStyle = Application.Current.Resources.TryGetValue("GlassSegmentItemStyle", out var segObj) ? segObj as Style : null;
             for (int i = 0; i < panels.Length; i++)
             {
                 int index = i;
                 tabs.ColumnDefinitions.Add(new ColumnDefinition());
-                var tab = new ToggleButton { Content = UiText.Get(labels[i]), FontSize = narrow ? 12 : 14, MinWidth = 0, Padding = new Thickness(3, 5, 3, 5),
+                var tab = new ToggleButton { Content = UiText.Get(labels[i]), FontSize = narrow ? 12 : 13, MinWidth = 0, Padding = new Thickness(4, 5, 4, 5),
                     HorizontalAlignment = HorizontalAlignment.Stretch };
+                if (segItemStyle is not null) tab.Style = segItemStyle;
                 tab.Click += (_, _) =>
                 {
                     UiSoundService.Shared.Play(UiSoundCue.Tap);
@@ -349,7 +351,10 @@ public sealed partial class MainPage
             var viewportHost = new Grid();
             viewportHost.Children.Add(_viewport);
             viewportHost.Children.Add(bottomFade);
-            root.Children.Add(tabs);
+            var tabsTrack = new Border { Child = tabs };
+            if (Application.Current.Resources.TryGetValue("GlassSegmentedTrackStyle", out var trackObj) && trackObj is Style trackStyle)
+                tabsTrack.Style = trackStyle;
+            root.Children.Add(tabsTrack);
             root.Children.Add(viewportHost);
             Select(showIcon ? 3 : 0);
             return root;

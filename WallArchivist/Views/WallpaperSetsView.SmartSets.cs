@@ -250,6 +250,26 @@ public sealed partial class WallpaperSetsView
 
     private void PopulateSmartSetMenuItems(MenuFlyout menu, WallpaperSetFolder folder)
     {
+        if (_onApplySmartSet is not null)
+        {
+            var editQuery = new MenuFlyoutItem
+            {
+                Text = UiText.Get("在主画廊编辑条件"),
+                Icon = new FontIcon { Glyph = "\uE71C" }
+            };
+            ToolTipService.SetToolTip(editQuery, UiText.Get("打开此智能集的筛选条件，在主画廊修改后可原位更新。"));
+            editQuery.Click += async (_, _) =>
+            {
+                try { await _onApplySmartSet(folder); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Edit smart set conditions failed: {ex.Message}");
+                }
+            };
+            menu.Items.Add(editQuery);
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+
         var rename = new MenuFlyoutItem { Text = UiText.Get("重命名"), Icon = new FontIcon { Glyph = "\uE8AC" } };
         rename.Click += async (_, _) =>
         {

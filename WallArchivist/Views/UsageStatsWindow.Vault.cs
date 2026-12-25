@@ -119,11 +119,14 @@ internal sealed partial class UsageStatsWindow
         var toggle = new ToggleSwitch
         {
             IsOn = prefs.AutoBackupEnabled,
-            OnContent = UiText.Get("开启"),
-            OffContent = UiText.Get("关闭"),
+            OnContent = "",
+            OffContent = "",
+            MinWidth = 0,
+            Width = 46,
             VerticalAlignment = VerticalAlignment.Center,
             IsEnabled = !_isVaultBusy
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, UiText.Get("自动备份"));
         toggle.Toggled += (_, _) =>
         {
             SaveVaultAppearancePatch(p => p with { AutoBackupEnabled = toggle.IsOn });
@@ -405,14 +408,32 @@ internal sealed partial class UsageStatsWindow
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            row.Children.Add(new TextBlock
+            var nameBlock = new TextBlock
             {
-                Text = $"{snap.LastWriteUtc.ToLocalTime():yyyy-MM-dd HH:mm}  ·  {UsageStatsFormatters.FormatBytes(snap.SizeBytes)}  ·  {snap.FileName}",
-                FontSize = 12,
-                Foreground = _textSecondaryBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center
-            });
+                Text = snap.FileName,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _textPrimaryBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            ToolTipService.SetToolTip(nameBlock, snap.FileName);
+            var infoStack = new StackPanel
+            {
+                Spacing = 2,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    nameBlock,
+                    new TextBlock
+                    {
+                        Text = $"{snap.LastWriteUtc.ToLocalTime():yyyy-MM-dd HH:mm}  ·  {UsageStatsFormatters.FormatBytes(snap.SizeBytes)}",
+                        FontSize = 11.5,
+                        Foreground = _textSecondaryBrush,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    }
+                }
+            };
+            row.Children.Add(infoStack);
             var previewBtn = CreateActionButton("\uE777", UiText.Get("预览恢复"), primary: false, enabled: !_isVaultBusy);
             var path = snap.FilePath;
             previewBtn.Click += (_, _) => RunVaultAsync(() => InspectPackageForPreviewAsync(vault, path));
@@ -441,26 +462,39 @@ internal sealed partial class UsageStatsWindow
         }
     }
 
-    private Button CreateActionButton(string glyph, string label, bool primary, bool enabled) => new()
+    private Button CreateActionButton(string glyph, string label, bool primary, bool enabled)
     {
-        IsEnabled = enabled,
-        CornerRadius = new CornerRadius(8),
-        Padding = new Thickness(12, 6, 12, 6),
-        BorderThickness = new Thickness(1),
-        Background = primary ? _accentSoftBrush : _cardSubtleBrush,
-        BorderBrush = primary ? _borderStrongBrush : _borderBrush,
-        Foreground = _textPrimaryBrush,
-        Content = new StackPanel
+        var btn = new Button
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Children =
+            IsEnabled = enabled,
+            Height = 32,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(12, 0, 12, 0),
+            Content = new StackPanel
             {
-                new FontIcon { Glyph = glyph, FontSize = 12.5, Foreground = primary ? _accentBrush : _textSecondaryBrush },
-                new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeights.Medium }
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children =
+                {
+                    new FontIcon { Glyph = glyph, FontSize = 12.5 },
+                    new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center }
+                }
             }
+        };
+        if (primary)
+        {
+            if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out var acc) && acc is Style accStyle)
+                btn.Style = accStyle;
         }
-    };
+        else
+        {
+            if (Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out var ghost) && ghost is Style ghostStyle)
+                btn.Style = ghostStyle;
+            btn.BorderBrush = _borderBrush;
+            btn.Foreground = _textPrimaryBrush;
+        }
+        return btn;
+    }
 
     private async Task RunAutoBackupNowAsync(PersonalDataVaultService vault, AppearanceSettings prefs)
     {

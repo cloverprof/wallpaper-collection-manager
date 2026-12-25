@@ -118,14 +118,17 @@ internal sealed class ClassificationTagEditor
         AutomationProperties.SetName(_results, UiText.Get("可加入的标签"));
         AutomationProperties.SetLiveSetting(_error, AutomationLiveSetting.Polite);
 
+        var currentFrame = WrapTagList(_current);
+        var resultsFrame = WrapTagList(_results);
+
         var currentSection = new StackPanel { Spacing = 5 };
         currentSection.Children.Add(_currentHeading);
-        currentSection.Children.Add(_current);
+        currentSection.Children.Add(currentFrame);
         currentSection.Children.Add(_empty);
 
         var searchSection = new StackPanel { Spacing = 5 };
         searchSection.Children.Add(_search);
-        searchSection.Children.Add(_results);
+        searchSection.Children.Add(resultsFrame);
         searchSection.Children.Add(_noResults);
         searchSection.Children.Add(_create);
         searchSection.Children.Add(_createPanel);
@@ -209,6 +212,8 @@ internal sealed class ClassificationTagEditor
         _dialog.PreviewKeyDown += OnDialogPreviewKeyDown;
 
         _search.TextChanged += OnSearchTextChanged;
+        _search.KeyDown += OnSearchKeyDown;
+        ApplyButtonChrome(_create, "\uE710", UiText.Get("新建标签…"), isAccent: false);
         _create.Click += OnCreateToggleClick;
         ToolTipService.SetToolTip(_create, UiText.Get("用搜索框里的名称创建一个新标签。"));
         _newKind.ItemsSource = new[] { FacetKind.Custom, FacetKind.Work, FacetKind.Character, FacetKind.Scenery }
@@ -216,13 +221,15 @@ internal sealed class ClassificationTagEditor
         _newKind.SelectedIndex = 0;
         _newKind.SelectionChanged += OnNewKindSelectionChanged;
 
-        var addNew = new Button { Content = UiText.Get("加入新标签") };
+        var addNew = new Button { CornerRadius = new CornerRadius(6) };
+        ApplyButtonChrome(addNew, "\uE710", UiText.Get("加入新标签"), isAccent: true);
         ToolTipService.SetToolTip(addNew, UiText.Get("把新建标签加入当前选择。"));
         addNew.Click += (_, _) => CreateTag();
         _createPanel.Children.Add(_newKind);
         _createPanel.Children.Add(_parent);
         _createPanel.Children.Add(addNew);
 
+        ApplyButtonChrome(_reset, "\uE7A7", UiText.Get("恢复自动标签"), isAccent: false);
         ToolTipService.SetToolTip(_reset, UiText.Get("恢复规则匹配出的标签，保存后生效。"));
         _reset.Click += OnResetClick;
 
@@ -296,6 +303,41 @@ internal sealed class ClassificationTagEditor
         return (header, progressText, prev, next);
     }
 
+    private static Border WrapTagList(ListView list)
+    {
+        var border = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(4, 2, 4, 2),
+            Child = list
+        };
+        if (Application.Current.Resources.TryGetValue("GlassInputBgBrush", out var bg) && bg is Brush bgBrush)
+            border.Background = bgBrush;
+        if (Application.Current.Resources.TryGetValue("GlassInputBorderBrush", out var brd) && brd is Brush brdBrush)
+            border.BorderBrush = brdBrush;
+        return border;
+    }
+
+    private static void ApplyButtonChrome(Button button, string glyph, string label, bool isAccent)
+    {
+        string styleKey = isAccent ? "AccentButtonStyle" : "GlassGhostButtonStyle";
+        if (Application.Current.Resources.TryGetValue(styleKey, out var st) && st is Style style)
+            button.Style = style;
+        button.Height = 32;
+        button.CornerRadius = new CornerRadius(6);
+        button.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Children =
+            {
+                new FontIcon { Glyph = glyph, FontSize = 12.5 },
+                new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center }
+            }
+        };
+    }
+
     private static Button NavButton(string glyph, string label)
     {
         var button = new Button
@@ -306,6 +348,8 @@ internal sealed class ClassificationTagEditor
             CornerRadius = new CornerRadius(6),
             Content = new FontIcon { Glyph = glyph, FontSize = 12 }
         };
+        if (Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out var ghost) && ghost is Style ghostStyle)
+            button.Style = ghostStyle;
         AutomationProperties.SetName(button, label);
         ToolTipService.SetToolTip(button, label);
         return button;
@@ -610,6 +654,7 @@ internal sealed class ClassificationTagEditor
         _dialog.SecondaryButtonClick -= OnSkipClick;
         _dialog.PreviewKeyDown -= OnDialogPreviewKeyDown;
         _search.TextChanged -= OnSearchTextChanged;
+        _search.KeyDown -= OnSearchKeyDown;
         _create.Click -= OnCreateToggleClick;
         _newKind.SelectionChanged -= OnNewKindSelectionChanged;
         _reset.Click -= OnResetClick;
@@ -641,6 +686,33 @@ internal sealed class ClassificationTagEditor
         ShowError(null);
         _createPanel.Visibility = Visibility.Collapsed;
         RefreshResults();
+    }
+
+    private void OnSearchKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Enter) return;
+        string query = TextKey.Normalize(_search.Text);
+        if (query.Length == 0) return;
+
+        var topMatch = _catalog.Values
+            .Where(tag => !_selected.ContainsKey(tag.Key) && WallpaperTagOverrides.Matches(tag, query))
+            .OrderByDescending(tag => WallpaperTagOverrides.MatchesName(tag, query))
+            .ThenBy(tag => tag.Key.Kind)
+            .ThenBy(tag => tag.Name)
+            .FirstOrDefault();
+
+        if (topMatch is not null)
+        {
+            e.Handled = true;
+            _search.Text = "";
+            Add(topMatch);
+        }
+        else if (_create.Visibility == Visibility.Visible)
+        {
+            e.Handled = true;
+            _createPanel.Visibility = Visibility.Visible;
+            _newKind.Focus(FocusState.Programmatic);
+        }
     }
 
     private void OnCreateToggleClick(object sender, RoutedEventArgs e)

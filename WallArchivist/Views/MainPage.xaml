@@ -656,7 +656,7 @@
                                 </InfoBar.ActionButton>
                             </InfoBar>
                             <Border x:Name="FirstRunWelcomeBanner" Visibility="Collapsed" Margin="16,6,16,4"
-                                    Background="{ThemeResource SurfaceBrush}" BorderBrush="{ThemeResource BorderBrush}"
+                                    Background="{StaticResource GlassInputBgBrush}" BorderBrush="{StaticResource GlassInputBorderBrush}"
                                     BorderThickness="1" CornerRadius="8" Padding="12,6" SizeChanged="FirstRunWelcomeBanner_SizeChanged">
                                 <Grid x:Name="FirstRunWelcomeGrid" ColumnSpacing="10" RowSpacing="6">
                                     <Grid.ColumnDefinitions>
@@ -687,7 +687,7 @@
                                 </Grid>
                             </Border>
                             <Border x:Name="CommunityUpdateBanner" Visibility="Collapsed" Margin="16,6,16,2"
-                                    Background="{ThemeResource SurfaceBrush}" BorderBrush="{ThemeResource PrimaryBrush}"
+                                    Background="{StaticResource GlassInputBgBrush}" BorderBrush="{ThemeResource PrimaryBrush}"
                                     BorderThickness="1" CornerRadius="8" Padding="12,8">
                                 <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
@@ -697,9 +697,9 @@
                                     <TextBlock x:Name="CommunityUpdateBannerText" VerticalAlignment="Center" TextWrapping="Wrap"
                                                Foreground="{ThemeResource TextPrimaryBrush}" AutomationProperties.LiveSetting="Polite" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <Button x:Name="CommunityUpdateBannerApplyButton" Content="{StaticResource Text_OneClickUpdate}"
+                                        <Button x:Name="CommunityUpdateBannerApplyButton" Style="{ThemeResource AccentButtonStyle}" Content="{StaticResource Text_OneClickUpdate}"
                                                 Padding="12,5" CornerRadius="6" Click="CommunityUpdateBannerApply_Click" />
-                                        <Button x:Name="CommunityUpdateBannerDismissButton" Content="{StaticResource Text_DismissBanner}"
+                                        <Button x:Name="CommunityUpdateBannerDismissButton" Style="{StaticResource GlassGhostButtonStyle}" Content="{StaticResource Text_DismissBanner}"
                                                 Padding="10,5" CornerRadius="6" Click="CommunityUpdateBannerDismiss_Click" />
                                     </StackPanel>
                                 </Grid>

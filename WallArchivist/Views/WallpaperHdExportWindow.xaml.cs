@@ -313,6 +313,18 @@ internal sealed partial class WallpaperHdExportWindow : Window
         }
         TypeBadgeBorder.Background = ThemeService.Brush("SelectionBrush");
         TypeBadgeBorder.BorderBrush = _cardBorderBrush;
+
+        bool darkTranslucent = !palette.IsLight && palette.IsTranslucent && !theme.IsHighContrast;
+        PkgAvailabilityText.Foreground = darkTranslucent
+            ? new SolidColorBrush(Color.FromArgb(0xFF, 0xE2, 0xE8, 0xF0))
+            : ThemeService.Brush("TextSecondaryBrush");
+        PreviewEmptyHintText.Foreground = darkTranslucent
+            ? new SolidColorBrush(Color.FromArgb(0xFF, 0xA9, 0xDE, 0xFF))
+            : ThemeService.Brush("PrimaryBrush");
+        PreviewEmptyPlate.Background = darkTranslucent
+            ? new SolidColorBrush(Color.FromArgb(0x66, 0x08, 0x0D, 0x16))
+            : _subtleBrush;
+        PreviewEmptyPlate.BorderBrush = _cardBorderBrush;
         SourceResBadgeBorder.Background = _subtleBrush;
         SourceResBadgeBorder.BorderBrush = _cardBorderBrush;
         UpscaleBadgeBorder.Background = ThemeService.Brush("SelectionBrush");

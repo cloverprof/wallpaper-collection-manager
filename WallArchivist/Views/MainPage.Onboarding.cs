@@ -265,8 +265,8 @@ public sealed partial class MainPage
             new(
                 Id: "search",
                 Title: UiText.Get("搜索与语法"),
-                Body: UiText.Get("直接搜名称或标签，也可点击右侧“?”按色调、画风或大小组合筛选。"),
-                ResolveTarget: () => FirstVisibleElement(SearchBox, CompactSearchButton),
+                Body: UiText.Get("直接搜名称或标签，也可点击搜索框内的“?”按色调、画风或大小组合筛选。"),
+                ResolveTarget: () => FirstVisibleElement(SearchBar, SearchBox, CompactSearchButton),
                 PreferredPlacement: TourPlacementSide.Bottom,
                 OnBeforeEnter: () =>
                 {
@@ -274,7 +274,7 @@ public sealed partial class MainPage
                     EnsureHeaderExpanded();
                 },
                 SpotlightPadding: TourSpotlightMath.DenseToolbarSpotlightPadding,
-                ResolveHighlightTargets: () => [SearchBox, SearchSyntaxButton]),
+                ResolveHighlightTargets: () => [SearchBar]),
             new(
                 Id: "filters-random-sort",
                 Title: UiText.Get("筛选、随机抽选与排序"),

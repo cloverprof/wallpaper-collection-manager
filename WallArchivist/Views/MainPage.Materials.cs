@@ -556,6 +556,7 @@ public sealed partial class MainPage
                 FontSize = 13,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             });
+            var segItemStyle = Application.Current.Resources.TryGetValue("GlassSegmentItemStyle", out var segItemObj) ? segItemObj as Style : null;
             _railFollowBtn = new ToggleButton
             {
                 Content = UiText.Get("跟随整体窗口"),
@@ -572,6 +573,11 @@ public sealed partial class MainPage
                 FontSize = narrow ? 12 : 13,
                 Padding = new Thickness(6, 5, 6, 5)
             };
+            if (segItemStyle is not null)
+            {
+                _railFollowBtn.Style = segItemStyle;
+                _railCustomBtn.Style = segItemStyle;
+            }
             _railFollowBtn.Click += (_, _) =>
             {
                 UiSoundService.Shared.Play(UiSoundCue.Tap);
@@ -584,20 +590,20 @@ public sealed partial class MainPage
             };
             if (wrapSegmented)
             {
-                var modeStack = new StackPanel { Spacing = 6 };
+                var modeStack = new StackPanel { Spacing = 4 };
                 modeStack.Children.Add(_railFollowBtn);
                 modeStack.Children.Add(_railCustomBtn);
-                _materials.Children.Add(modeStack);
+                _materials.Children.Add(WrapSegmentedTrack(modeStack));
             }
             else
             {
-                var modeRow = new Grid { ColumnSpacing = 7 };
+                var modeRow = new Grid { ColumnSpacing = 2 };
                 modeRow.ColumnDefinitions.Add(new ColumnDefinition());
                 modeRow.ColumnDefinitions.Add(new ColumnDefinition());
                 Grid.SetColumn(_railCustomBtn, 1);
                 modeRow.Children.Add(_railFollowBtn);
                 modeRow.Children.Add(_railCustomBtn);
-                _materials.Children.Add(modeRow);
+                _materials.Children.Add(WrapSegmentedTrack(modeRow));
             }
 
             _railCustomPanel = new StackPanel { Spacing = 6 };
@@ -691,6 +697,7 @@ public sealed partial class MainPage
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             });
 
+            var segItemStyle = Application.Current.Resources.TryGetValue("GlassSegmentItemStyle", out var segItemObj) ? segItemObj as Style : null;
             ToggleButton MakeReadabilityOption(string label, TextReadabilityMode mode)
             {
                 var btn = new ToggleButton
@@ -701,6 +708,7 @@ public sealed partial class MainPage
                     FontSize = narrow ? 12 : 13,
                     Padding = new Thickness(6, 5, 6, 5)
                 };
+                if (segItemStyle is not null) btn.Style = segItemStyle;
                 AutomationProperties.SetName(btn, $"{UiText.Get("文字可读性保护")} · {label}");
                 btn.Click += (_, _) =>
                 {
@@ -715,15 +723,15 @@ public sealed partial class MainPage
             _readabilityOffBtn = MakeReadabilityOption(UiText.IsEnglish ? "Off" : UiText.Get("关闭"), TextReadabilityMode.Off);
             if (wrapSegmented)
             {
-                var modeStack = new StackPanel { Spacing = 6 };
+                var modeStack = new StackPanel { Spacing = 4 };
                 modeStack.Children.Add(_readabilityAutoBtn);
                 modeStack.Children.Add(_readabilityShadowBtn);
                 modeStack.Children.Add(_readabilityOffBtn);
-                _materials.Children.Add(modeStack);
+                _materials.Children.Add(WrapSegmentedTrack(modeStack));
             }
             else
             {
-                var modeRow = new Grid { ColumnSpacing = 7 };
+                var modeRow = new Grid { ColumnSpacing = 2 };
                 modeRow.ColumnDefinitions.Add(new ColumnDefinition());
                 modeRow.ColumnDefinitions.Add(new ColumnDefinition());
                 modeRow.ColumnDefinitions.Add(new ColumnDefinition());
@@ -733,7 +741,7 @@ public sealed partial class MainPage
                 modeRow.Children.Add(_readabilityAutoBtn);
                 modeRow.Children.Add(_readabilityShadowBtn);
                 modeRow.Children.Add(_readabilityOffBtn);
-                _materials.Children.Add(modeRow);
+                _materials.Children.Add(WrapSegmentedTrack(modeRow));
             }
 
             _readabilityHint.Foreground = ThemeService.Brush("TextSecondaryBrush");
@@ -755,13 +763,28 @@ public sealed partial class MainPage
             _finishHint.Text = UiText.Get(text);
         }
 
+        private static Border WrapSegmentedTrack(UIElement child)
+        {
+            var border = new Border { Child = child };
+            if (Application.Current.Resources.TryGetValue("GlassSegmentedTrackStyle", out var st) && st is Style style)
+                border.Style = style;
+            return border;
+        }
+
         private void SyncMaterials()
         {
+            var activeBg = Application.Current.Resources.TryGetValue("GlassToolbarActiveBgBrush", out var ab) && ab is Brush activeBrush
+                ? activeBrush : ThemeService.Brush("SelectionBrush");
+            var idleBg = Application.Current.Resources.TryGetValue("GlassInputBgBrush", out var ib) && ib is Brush idleBrush
+                ? idleBrush : ThemeService.Brush("SurfaceBrush");
+            var idleBorder = Application.Current.Resources.TryGetValue("GlassInputBorderBrush", out var ibrd) && ibrd is Brush idleBorderBrush
+                ? idleBorderBrush : ThemeService.Brush("BorderBrush");
             foreach (var (style, button) in _finishes)
             {
                 bool selected = style == Current.Finish;
-                button.BorderBrush = ThemeService.Brush(selected ? "PrimaryBrush" : "BorderBrush");
-                button.Background = ThemeService.Brush(selected ? "SelectionBrush" : "BackgroundBrush");
+                button.CornerRadius = new CornerRadius(6);
+                button.BorderBrush = selected ? ThemeService.Brush("PrimaryBrush") : idleBorder;
+                button.Background = selected ? activeBg : idleBg;
                 AutomationProperties.SetItemStatus(button, selected ? UiText.Get("已选择") : "");
             }
             string hint = Current.Finish != WindowFinish.Solid && !themes.Translucent

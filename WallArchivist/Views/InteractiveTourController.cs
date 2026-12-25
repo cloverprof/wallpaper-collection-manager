@@ -443,7 +443,7 @@ internal sealed class InteractiveTourController : IDisposable
         _stepPill = new Border
         {
             Height = 22,
-            CornerRadius = new CornerRadius(11),
+            CornerRadius = new CornerRadius(6),
             Padding = new Thickness(9, 0, 9, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Child = _stepPillText

@@ -275,6 +275,42 @@ internal static class W6PerformanceAndUxChecks
                 && src.Contains("VirtualKey.F1", StringComparison.Ordinal),
                 $"W7.1: {file} wires F1 to shared ShortcutHelpDialog");
         }
+
+        CheckW8DialogSweepGuards(check, viewsDir);
+    }
+
+    private static void CheckW8DialogSweepGuards(Action<bool, string> check, string viewsDir)
+    {
+        string shareDialogs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperShareDialogs.cs"));
+        check(Regex.Matches(shareDialogs, @"RequestedTheme\s*=\s*ThemeService\.Active\.Mode").Count >= 2
+            && !shareDialogs.Contains("_executeButton", StringComparison.Ordinal)
+            && shareDialogs.Contains("仅全年龄（安全分享）", StringComparison.Ordinal),
+            "W8.1a: ShareExport/ShareImport set RequestedTheme, use native PrimaryButton, and offer safe-share toggle");
+
+        string tour = File.ReadAllText(Path.Combine(viewsDir, "InteractiveTourController.cs"));
+        check(!tour.Contains("new CornerRadius(11)", StringComparison.Ordinal),
+            "W8.1a: InteractiveTourController _stepPill uses CornerRadius(6) instead of capsule 11");
+
+        string mainXaml = File.ReadAllText(Path.Combine(viewsDir, "MainPage.xaml"));
+        check(mainXaml.Contains("FirstRunWelcomeBanner", StringComparison.Ordinal)
+            && !mainXaml.Contains("FirstRunWelcomeBanner\" Visibility=\"Collapsed\" Margin=\"16,6,16,4\"\r\n                                    Background=\"{ThemeResource SurfaceBrush}\"", StringComparison.Ordinal),
+            "W8.1a: FirstRunWelcomeBanner uses GlassInputBgBrush");
+
+        string tagEditor = File.ReadAllText(Path.Combine(viewsDir, "ClassificationTagEditor.cs"));
+        check(tagEditor.Contains("_search.KeyDown += OnSearchKeyDown;", StringComparison.Ordinal)
+            && tagEditor.Contains("_search.KeyDown -= OnSearchKeyDown;", StringComparison.Ordinal),
+            "W8.1a: ClassificationTagEditor supports Enter-to-add top tag and cleans up KeyDown");
+
+        string updater = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Updater.cs"));
+        string settings = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Settings.cs"));
+        check(updater.Contains("new SelectorBar", StringComparison.Ordinal)
+            && updater.Contains("ShellOpenHelper.TryOpenFolderOrSelectFile", StringComparison.Ordinal)
+            && settings.Contains("关于与更新…", StringComparison.Ordinal),
+            "W8.1a: About + Updater merged into dual-Tab dialog and Settings flyout trimmed to 4 lower entries");
+
+        string smartSets = File.ReadAllText(Path.Combine(viewsDir, "WallpaperSetsView.SmartSets.cs"));
+        check(smartSets.Contains("在主画廊编辑条件", StringComparison.Ordinal),
+            "W8.1a: Smart set context menu offers Edit filters in main gallery");
     }
 
     private static void CheckLocalXamlResourceLookups(Action<bool, string> check, string repoRoot)

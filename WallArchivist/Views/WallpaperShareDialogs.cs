@@ -51,6 +51,7 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
 
         Title = UiText.Get("导出壁纸分享包");
         XamlRoot = root;
+        RequestedTheme = ThemeService.Active.Mode;
         PrimaryButtonText = UiText.Get("保存分享包文件…");
         SecondaryButtonText = UiText.Get("复制到剪贴板");
         CloseButtonText = UiText.Get("取消");
@@ -112,13 +113,35 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         panel.Children.Add(_titleBox);
         panel.Children.Add(_noteBox);
 
-        var ratingHeader = new TextBlock
+        var ratingHeaderRow = new Grid { ColumnSpacing = 8 };
+        ratingHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        ratingHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        ratingHeaderRow.Children.Add(new TextBlock
         {
             Text = UiText.Get("选择要导出的年龄分级（当场现选）"),
             FontWeight = FontWeights.SemiBold,
-            FontSize = 13
+            FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var safeOnlyLink = new HyperlinkButton
+        {
+            Content = UiText.Get("仅全年龄（安全分享）"),
+            FontSize = 12,
+            Padding = new Thickness(4, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Center
         };
-        panel.Children.Add(ratingHeader);
+        safeOnlyLink.Click += (_, _) =>
+        {
+            _rateG.IsChecked = true;
+            _ratePg13.IsChecked = false;
+            _rateNsfw.IsChecked = false;
+            _rateR18.IsChecked = false;
+            _rateUnknown.IsChecked = false;
+            UpdatePreviewSummary();
+        };
+        Grid.SetColumn(safeOnlyLink, 1);
+        ratingHeaderRow.Children.Add(safeOnlyLink);
+        panel.Children.Add(ratingHeaderRow);
 
         var ratingGrid = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
         ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -389,7 +412,6 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
     private readonly StackPanel _statusRow = new() { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
     private readonly ProgressRing _busyRing = new() { Width = 16, Height = 16, IsActive = false, Visibility = Visibility.Collapsed };
     private readonly TextBlock _statusText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button _executeButton = new() { Content = UiText.Get("订阅并导入分类"), Height = 34, Padding = new Thickness(14, 0, 14, 0), CornerRadius = new CornerRadius(6) };
 
     private readonly Dictionary<string, CheckBox> _workChecks = new(StringComparer.Ordinal);
     private SharePackWorkGroup[] _visibleGroups = [];
@@ -423,8 +445,10 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
 
         Title = UiText.Format($"导入壁纸分享包：{pack.Title}");
         XamlRoot = root;
+        RequestedTheme = ThemeService.Active.Mode;
+        PrimaryButtonText = UiText.Get("订阅并导入分类");
         CloseButtonText = UiText.Get("关闭");
-        DefaultButton = ContentDialogButton.None;
+        DefaultButton = ContentDialogButton.Primary;
 
         ConfigureSizing(root);
         RefreshInstalledSet();
@@ -512,20 +536,19 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         ToolTipService.SetToolTip(_setNameBox, UiText.Get("自定义导入后在「壁纸集」里显示的文件夹名称。"));
         ToolTipService.SetToolTip(_applyNamesCheck, UiText.Get("写入分享包里对方整理好的自定义显示名称；你本地已经改过名字的壁纸不会被覆盖。"));
         ToolTipService.SetToolTip(_autoRefreshCheck, UiText.Get("Steam 下载完成后自动扫描入库，让新壁纸立即出现在分类目录和壁纸集里。"));
-        ToolTipService.SetToolTip(_executeButton, UiText.Get("开始合并分类规则并向 Steam 订阅下载选中的壁纸。"));
 
+        if (Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out var ghostObj) && ghostObj is Style ghostStyle)
+        {
+            _selectAllWorksButton.Style = ghostStyle;
+            _selectMissingWorksButton.Style = ghostStyle;
+            _clearWorksButton.Style = ghostStyle;
+        }
         if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var sec) && sec is Brush secBrush)
         {
             _headerInfoText.Foreground = secBrush;
             _noteText.Foreground = secBrush;
             _selectionSummaryText.Foreground = secBrush;
             _statusText.Foreground = secBrush;
-        }
-        if (Application.Current.Resources.TryGetValue("PrimaryBrush", out var p) && p is Brush accent)
-        {
-            _executeButton.Background = accent;
-            if (Application.Current.Resources.TryGetValue("PrimaryActionForegroundBrush", out var pf) && pf is Brush fg)
-                _executeButton.Foreground = fg;
         }
     }
 
@@ -601,9 +624,13 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
                 MaxHeight = 168
             }
         };
-        if (Application.Current.Resources.TryGetValue("SurfaceBrush", out var surf) && surf is Brush surfBrush)
+        if (Application.Current.Resources.TryGetValue("GlassInputBgBrush", out var glassBg) && glassBg is Brush glassBgBrush)
+            workListBorder.Background = glassBgBrush;
+        else if (Application.Current.Resources.TryGetValue("SurfaceBrush", out var surf) && surf is Brush surfBrush)
             workListBorder.Background = surfBrush;
-        if (Application.Current.Resources.TryGetValue("BorderBrush", out var brd) && brd is Brush borderBrush)
+        if (Application.Current.Resources.TryGetValue("GlassInputBorderBrush", out var glassBrd) && glassBrd is Brush glassBorderBrush)
+            workListBorder.BorderBrush = glassBorderBrush;
+        else if (Application.Current.Resources.TryGetValue("BorderBrush", out var brd) && brd is Brush borderBrush)
             workListBorder.BorderBrush = borderBrush;
         panel.Children.Add(workListBorder);
 
@@ -621,9 +648,6 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         _statusRow.Children.Add(_busyRing);
         _statusRow.Children.Add(_statusText);
         panel.Children.Add(_statusRow);
-
-        _executeButton.HorizontalAlignment = HorizontalAlignment.Right;
-        panel.Children.Add(_executeButton);
 
         return new ScrollViewer
         {
@@ -656,13 +680,10 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         _subscribeMissingCheck.Checked += (_, _) => UpdateSelectionSummary();
         _subscribeMissingCheck.Unchecked += (_, _) => UpdateSelectionSummary();
 
-        _executeButton.Click += async (_, _) =>
+        PrimaryButtonClick += (sender, args) =>
         {
-            try { await ExecuteImportAsync(); }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                System.Diagnostics.Debug.WriteLine($"Share pack import failed: {ex.Message}");
-            }
+            args.Cancel = true;
+            _ = ExecuteImportSafeAsync();
         };
         _pollTimer.Tick += OnPollTimerTick;
         Closed += (_, _) =>
@@ -678,6 +699,15 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
             catch (ObjectDisposedException) { }
             _dialogLifetimeCts.Dispose();
         };
+    }
+
+    private async Task ExecuteImportSafeAsync()
+    {
+        try { await ExecuteImportAsync(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Share pack import failed: {ex.Message}");
+        }
     }
 
     private async void OnPollTimerTick(object? sender, object e)
@@ -780,7 +810,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         if (totalSelected == 0)
         {
             _selectionSummaryText.Text = UiText.Get("尚未勾选任何要导入的壁纸。");
-            _executeButton.IsEnabled = false;
+            IsPrimaryButtonEnabled = false;
             return;
         }
 
@@ -788,7 +818,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
             _selectionSummaryText.Text = UiText.Format($"已选 {totalSelected:N0} 张壁纸，其中 {missingCount:N0} 张将通过 Steam 订阅下载（预计 {sizeStr}）。");
         else
             _selectionSummaryText.Text = UiText.Format($"已选 {totalSelected:N0} 张壁纸（均已本地入库或仅同步分类信息，无需下载）。");
-        _executeButton.IsEnabled = !_isRunning;
+        IsPrimaryButtonEnabled = !_isRunning;
     }
 
     private void SetRunning(bool running, string? message = null)
@@ -810,7 +840,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         _createSetCheck.IsEnabled = !running;
         _setNameBox.IsEnabled = !running && _createSetCheck.IsChecked == true;
         _applyNamesCheck.IsEnabled = !running;
-        _executeButton.IsEnabled = !running && CollectSelectedIds().Count > 0;
+        IsPrimaryButtonEnabled = !running && CollectSelectedIds().Count > 0;
     }
 
     private void ShowStatus(string text)
