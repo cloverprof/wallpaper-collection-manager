@@ -482,7 +482,7 @@ public sealed partial class MainPage
     private void ApplyHeaderButtonChrome(bool collapsed, bool small)
     {
         _sceneButtonStyle ??= (Style)Resources["SceneButton"];
-        _compactHeaderButtonStyle ??= (Style)Resources["CompactHeaderButton"];
+        _compactHeaderButtonStyle ??= (Style)Application.Current.Resources["CompactHeaderButton"];
         if (collapsed && _collapsedForegroundBrush is null) RefreshCollapsedChromeBrushes();
         ApplySwitchableHeaderButton(MenuButton, collapsed, small);
         ApplySwitchableHeaderButton(AppearanceButton, collapsed, small);

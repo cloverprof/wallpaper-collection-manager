@@ -147,6 +147,46 @@ internal static class W6PerformanceAndUxChecks
             && playlistDlg.Contains("PreviewKeyDown -= PlaylistEditorDialog_PreviewKeyDown;", StringComparison.Ordinal)
             && playlistDlg.Contains("PerformDialogUndo()", StringComparison.Ordinal),
             "W6: PlaylistEditorDialog wires inline undo + Ctrl+Z and cleans up on closing");
+
+        string headerCollapse = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "MainPage.HeaderCollapse.cs"));
+        check(headerCollapse.Contains("Application.Current.Resources[\"CompactHeaderButton\"]", StringComparison.Ordinal),
+            "W6: MainPage.HeaderCollapse resolves CompactHeaderButton from Application.Current.Resources (Styles/GlassControls.xaml)");
+
+        CheckLocalXamlResourceLookups(check, repoRoot);
+    }
+
+    private static void CheckLocalXamlResourceLookups(Action<bool, string> check, string repoRoot)
+    {
+        string viewsDir = Path.Combine(repoRoot, "WallArchivist", "Views");
+        var xamlKeys = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var keyDefPattern = new Regex(@"x:Key=""([^""]+)""");
+        foreach (string xamlFile in Directory.GetFiles(viewsDir, "*.xaml"))
+        {
+            string xamlText = File.ReadAllText(xamlFile);
+            xamlKeys[Path.GetFileName(xamlFile)] = keyDefPattern.Matches(xamlText)
+                .Select(m => m.Groups[1].Value)
+                .ToHashSet(StringComparer.Ordinal);
+        }
+
+        var localLookupPattern = new Regex(@"(?<prefix>[A-Za-z0-9_.?]*\bResources)\[""(?<key>[^""]+)""\](?!\s*=)");
+        var missing = new List<string>();
+        foreach (string csFile in Directory.GetFiles(viewsDir, "*.cs"))
+        {
+            string baseName = Path.GetFileName(csFile).Split('.')[0] + ".xaml";
+            xamlKeys.TryGetValue(baseName, out var keys);
+            string csText = File.ReadAllText(csFile);
+            foreach (Match m in localLookupPattern.Matches(csText))
+            {
+                string prefix = m.Groups["prefix"].Value;
+                string key = m.Groups["key"].Value;
+                if (prefix.Contains("Application.Current", StringComparison.Ordinal))
+                    continue;
+                if (keys is null || !keys.Contains(key))
+                    missing.Add($"{Path.GetFileName(csFile)}: {prefix}[\"{key}\"] not found in {baseName}");
+            }
+        }
+        check(missing.Count == 0,
+            "W6: Every non-Application local Resources[\"...\"] lookup exists in its paired XAML (" + string.Join("; ", missing) + ")");
     }
 
     private static string? FindRepoRoot()
