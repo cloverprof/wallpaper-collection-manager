@@ -32,7 +32,8 @@ internal enum UsageStatsTab
     Facets = 1,
     Timeline = 2,
     Unused = 3,
-    Vault = 4
+    Health = 4,
+    Vault = 5
 }
 
 internal sealed record UsageStatsWindowOptions(
@@ -44,7 +45,9 @@ internal sealed record UsageStatsWindowOptions(
     WallpaperUsageTracker? UsageTracker,
     PersonalDataVaultService? DataVault,
     Window? OwnerWindow,
-    Action<string, string>? NotifyToast = null);
+    Action<string, string>? NotifyToast = null,
+    Func<CancellationToken, Task<LibraryHealthReport>>? ScanLibraryHealthAsync = null,
+    Func<Task>? ReloadAfterHealthCleanupAsync = null);
 
 internal sealed partial class UsageStatsWindow : Window
 {
@@ -115,6 +118,7 @@ internal sealed partial class UsageStatsWindow : Window
     private SolidColorBrush _dangerBrush = new(Color.FromArgb(255, 248, 113, 113));
     private SolidColorBrush _dangerSoftBrush = new(Color.FromArgb(44, 248, 113, 113));
     private SolidColorBrush _trackBrush = new(Color.FromArgb(46, 255, 255, 255));
+    private SolidColorBrush _segmentTrackBrush = new(Color.FromArgb(44, 8, 13, 22));
     private SolidColorBrush _transparentBrush = new(Colors.Transparent);
     private SolidColorBrush _goldBrush = new(Color.FromArgb(255, 250, 204, 21));
     private SolidColorBrush _goldSoftBrush = new(Color.FromArgb(46, 250, 204, 21));
@@ -216,8 +220,11 @@ internal sealed partial class UsageStatsWindow : Window
 
         _refreshButton = new Button
         {
-            Padding = new Thickness(10, 5, 10, 5),
-            CornerRadius = new CornerRadius(8),
+            Height = 30,
+            Padding = new Thickness(9, 0, 9, 0),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(0),
+            Background = _transparentBrush,
             VerticalAlignment = VerticalAlignment.Center,
             Content = new StackPanel
             {
@@ -234,7 +241,10 @@ internal sealed partial class UsageStatsWindow : Window
         _refreshButton.Click += (_, _) =>
         {
             UiSoundService.Shared.Play(UiSoundCue.Tap);
-            RefreshAndRender();
+            if (_activeTab == UsageStatsTab.Health)
+                StartHealthScan(force: true);
+            else
+                RefreshAndRender();
         };
 
         string profileDir = LocalDataPaths.ProfileDirectory;
@@ -264,23 +274,33 @@ internal sealed partial class UsageStatsWindow : Window
         titleBarRow.Children.Add(_headerActionsPanel);
         _root.Children.Add(titleBarRow);
 
-        // Navigation Tab Strip
+        // Navigation Tab Strip (compact Fluent 2 segmented track)
         _tabStrip = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            Margin = new Thickness(20, 2, 20, 10)
+            Spacing = 2
         };
         AddTabButton(UsageStatsTab.Overview, "\uE9D9", UiText.Get("总览与排行"));
         AddTabButton(UsageStatsTab.Facets, "\uE8EC", UiText.Get("作品与角色"));
         AddTabButton(UsageStatsTab.Timeline, "\uE81C", UiText.Get("最近切换"));
         AddTabButton(UsageStatsTab.Unused, "\uE734", UiText.Get("尚未使用"));
+        AddTabButton(UsageStatsTab.Health, "\uE9D5", UiText.Get("维护与体检"));
         AddTabButton(UsageStatsTab.Vault, "\uE72E", UiText.Get("数据备份"));
+
+        _tabSegmentTrack = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(2),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(20, 2, 20, 10),
+            Child = _tabStrip
+        };
 
         var tabBar = new Border
         {
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = _tabStrip
+            Child = _tabSegmentTrack
         };
         Grid.SetRow(tabBar, 1);
         _root.Children.Add(tabBar);
@@ -344,6 +364,7 @@ internal sealed partial class UsageStatsWindow : Window
     }
 
     private readonly Border _tabBarBorder;
+    private readonly Border _tabSegmentTrack;
     private readonly FontIcon _headerIcon;
 
     internal void SelectTab(UsageStatsTab tab)
@@ -362,17 +383,17 @@ internal sealed partial class UsageStatsWindow : Window
     {
         var btn = new Button
         {
-            Height = 32,
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 0, 12, 0),
+            Height = 28,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 0, 10, 0),
             BorderThickness = new Thickness(1),
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 6,
+                Spacing = 5,
                 Children =
                 {
-                    new FontIcon { Glyph = glyph, FontSize = 12.5 },
+                    new FontIcon { Glyph = glyph, FontSize = 12 },
                     new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeights.Medium }
                 }
             }
@@ -502,12 +523,19 @@ internal sealed partial class UsageStatsWindow : Window
 
         _headerIcon.Foreground = _accentBrush;
         _titleText.Foreground = _textPrimaryBrush;
+        _segmentTrackBrush.Color = themes.IsHighContrast
+            ? WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle)
+            : _isLight
+                ? Color.FromArgb(24, 15, 23, 42)
+                : (signature.Material.LiveGlassAttached ? Color.FromArgb(52, 8, 13, 22) : Color.FromArgb(40, 255, 255, 255));
+        _tabSegmentTrack.Background = _segmentTrackBrush;
+        _tabSegmentTrack.BorderBrush = _borderBrush;
         _tabBarBorder.BorderBrush = _borderBrush;
         _statusBar.Background = _cardSubtleBrush;
         _statusBar.BorderBrush = _borderBrush;
         _statusText.Foreground = _textSecondaryBrush;
-        _refreshButton.Background = _cardSubtleBrush;
-        _refreshButton.BorderBrush = _borderBrush;
+        _refreshButton.Background = _transparentBrush;
+        _refreshButton.BorderBrush = _transparentBrush;
         _refreshButton.Foreground = _textPrimaryBrush;
 
         WindowMaterialHelper.ApplyTitleBarColors(this, _textPrimaryBrush.Color);
@@ -638,6 +666,7 @@ internal sealed partial class UsageStatsWindow : Window
         if (_isClosed) return;
         double savedOffset = keepScroll ? _contentScroll.VerticalOffset : 0;
 
+        CancelHealthScan();
         CancelDecodes();
         ClearTrackedImages();
         _kpiGrid = null;
@@ -659,6 +688,9 @@ internal sealed partial class UsageStatsWindow : Window
             case UsageStatsTab.Unused:
                 RenderUnusedTab();
                 break;
+            case UsageStatsTab.Health:
+                RenderHealthTab();
+                break;
             case UsageStatsTab.Vault:
                 RenderVaultTab();
                 break;
@@ -679,6 +711,13 @@ internal sealed partial class UsageStatsWindow : Window
     private void UpdateFooterStatus()
     {
         if (_isClosed) return;
+        if (_activeTab == UsageStatsTab.Health)
+        {
+            _statusText.Text = _healthReport is { } hr
+                ? UiText.Format($"共扫描 {hr.TotalWallpapers:N0} 张壁纸 · 残缺 {hr.CorruptProjects.Length:N0} · 缺失预览 {hr.MissingPreviews.Length:N0} · 孤立配置 {hr.OrphanedRecords.Length:N0}")
+                : UiText.Get("只读扫描壁纸库健康状况，清理孤立配置时自动保留 .previous 备份。");
+            return;
+        }
         if (_activeTab == UsageStatsTab.Vault && _options.DataVault is { } vault)
         {
             var last = vault.LastAutoBackupUtc;
@@ -963,6 +1002,7 @@ internal sealed partial class UsageStatsWindow : Window
             _options.UsageTracker.Changed -= OnTrackerChanged;
         _tourController.Dispose();
         _tourChrome.Dispose();
+        CancelHealthScan();
         CancelDecodes();
         ClearTrackedImages();
         _kpiGrid = null;

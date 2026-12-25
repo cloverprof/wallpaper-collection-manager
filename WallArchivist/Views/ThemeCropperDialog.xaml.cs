@@ -93,6 +93,7 @@ public sealed partial class ThemeCropperDialog : Window
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
     private readonly SolidColorBrush _subtleCardBrush = new(Color.FromArgb(28, 255, 255, 255));
+    private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
     private RectInt32[] _lastPassthroughRects = [];
@@ -335,6 +336,7 @@ public sealed partial class ThemeCropperDialog : Window
         WindowMaterialHelper.SetBrushColor(_subtleCardBrush, palette.PanelSubtle);
         TargetSwitchCard.Background = _subtleCardBrush;
         AutoChip.Background = _subtleCardBrush;
+        SyncTargetSegmentVisuals();
         var scrimPeak = ResolveCoverBadgeColor();
         BannerScrimStop0.Color = scrimPeak;
         BannerScrimStop1.Color = Windows.UI.Color.FromArgb((byte)Math.Round(scrimPeak.A * 0.27), scrimPeak.R, scrimPeak.G, scrimPeak.B);
@@ -450,12 +452,27 @@ public sealed partial class ThemeCropperDialog : Window
         _target = target;
         RailTarget.IsChecked = target == RailIndex;
         BannerTarget.IsChecked = target == BannerIndex;
+        SyncTargetSegmentVisuals();
         var active = ThemeService.Brush("PrimaryBrush");
         var idle = ThemeService.Brush("BorderBrush");
         RailFrame.BorderBrush = target == RailIndex ? active : idle;
         BannerFrame.BorderBrush = target == BannerIndex ? active : idle;
         PreviewTitle.Text = UiText.Get("实时预览") + " · " + (target == RailIndex ? RailTargetText.Text : BannerTargetText.Text);
         RenderCrop();
+    }
+
+    private void SyncTargetSegmentVisuals()
+    {
+        var selection = ThemeService.Brush("SelectionBrush");
+        var primary = ThemeService.Brush("PrimaryBrush");
+        var secondary = ThemeService.Brush("TextSecondaryBrush");
+        bool rail = _target == RailIndex;
+        RailTarget.Background = rail ? selection : _transparentBrush;
+        RailTarget.BorderBrush = rail ? primary : _transparentBrush;
+        RailTarget.Foreground = rail ? primary : secondary;
+        BannerTarget.Background = !rail ? selection : _transparentBrush;
+        BannerTarget.BorderBrush = !rail ? primary : _transparentBrush;
+        BannerTarget.Foreground = !rail ? primary : secondary;
     }
 
     private void LayoutStage()

@@ -10,19 +10,31 @@
     <Grid x:Name="Root">
         <Grid.Resources>
             <Style x:Key="SimActionButtonStyle" TargetType="Button">
-                <Setter Property="Height" Value="32" />
-                <Setter Property="Padding" Value="12,0" />
+                <Setter Property="Height" Value="30" />
+                <Setter Property="Padding" Value="10,0" />
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="FontSize" Value="12.5" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="MinWidth" Value="0" />
             </Style>
+            <Style x:Key="SimGhostButtonStyle" TargetType="Button">
+                <Setter Property="Height" Value="30" />
+                <Setter Property="Padding" Value="10,0" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+            </Style>
             <Style x:Key="SimCompactIconButtonStyle" TargetType="Button">
-                <Setter Property="Width" Value="32" />
-                <Setter Property="Height" Value="32" />
+                <Setter Property="Width" Value="30" />
+                <Setter Property="Height" Value="30" />
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
             </Style>
         </Grid.Resources>
 
@@ -50,7 +62,7 @@
                     <FontIcon x:Name="TitleIcon" Glyph="&#xE8B9;" FontSize="14" />
                     <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
                                VerticalAlignment="Center" />
-                    <Border x:Name="ProgressPill" Padding="8,2" CornerRadius="6" BorderThickness="1"
+                    <Border x:Name="ProgressPill" Padding="7,2" CornerRadius="4" BorderThickness="1"
                             VerticalAlignment="Center">
                         <TextBlock x:Name="ProgressPillText" FontSize="12" FontWeight="SemiBold" />
                     </Border>
@@ -71,10 +83,9 @@
             </Button>
         </Grid>
 
-        <!-- Row 1: Group navigation bar + scan/diff summary -->
-        <Border x:Name="NavBarCard" Grid.Row="1" Margin="18,2,18,10" Padding="12,10"
-                CornerRadius="10" BorderThickness="1">
-            <Grid RowSpacing="8">
+        <!-- Row 1: Frameless compact navigation bar (joined [<][Group Picker][>] + ghost actions) -->
+        <Border x:Name="NavBarCard" Grid.Row="1" Margin="18,2,18,10" Padding="0" Background="Transparent" BorderThickness="0">
+            <Grid RowSpacing="6">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -82,33 +93,40 @@
 
                 <Grid Grid.Row="0" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <Button x:Name="PrevGroupButton" Grid.Column="0" Style="{StaticResource SimActionButtonStyle}"
-                            Click="PrevGroupButton_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE72B;" FontSize="11.5" />
-                            <TextBlock x:Name="PrevGroupLabel" />
-                        </StackPanel>
-                    </Button>
+                    <!-- Joined [<] [Group ComboBox] [>] navigation strip -->
+                    <Border x:Name="NavGroupStrip" Grid.Column="0" CornerRadius="8" BorderThickness="1" Padding="2">
+                        <Grid ColumnSpacing="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                    <ComboBox x:Name="GroupPickerCombo" Grid.Column="1" Height="32" CornerRadius="6" FontSize="12.5"
-                              HorizontalAlignment="Stretch" SelectionChanged="GroupPickerCombo_SelectionChanged" />
+                            <Button x:Name="PrevGroupButton" Grid.Column="0" Width="30" Height="28" Padding="0"
+                                    CornerRadius="6" Background="Transparent" BorderThickness="0"
+                                    Click="PrevGroupButton_Click">
+                                <FontIcon Glyph="&#xE72B;" FontSize="11.5" />
+                            </Button>
 
-                    <Button x:Name="NextGroupButton" Grid.Column="2" Style="{StaticResource SimActionButtonStyle}"
-                            Click="NextGroupButton_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <TextBlock x:Name="NextGroupLabel" />
-                            <FontIcon Glyph="&#xE72A;" FontSize="11.5" />
-                        </StackPanel>
-                    </Button>
+                            <ComboBox x:Name="GroupPickerCombo" Grid.Column="1" Height="28" MinHeight="28"
+                                      CornerRadius="6" FontSize="12.5" BorderThickness="0" Background="Transparent"
+                                      HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                      SelectionChanged="GroupPickerCombo_SelectionChanged" />
 
-                    <Button x:Name="SkipIgnoreButton" Grid.Column="3" Style="{StaticResource SimActionButtonStyle}"
+                            <Button x:Name="NextGroupButton" Grid.Column="2" Width="30" Height="28" Padding="0"
+                                    CornerRadius="6" Background="Transparent" BorderThickness="0"
+                                    Click="NextGroupButton_Click">
+                                <FontIcon Glyph="&#xE72A;" FontSize="11.5" />
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <Button x:Name="SkipIgnoreButton" Grid.Column="1" Style="{StaticResource SimGhostButtonStyle}"
                             Click="SkipIgnoreButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE893;" FontSize="12" />
@@ -116,7 +134,7 @@
                         </StackPanel>
                     </Button>
 
-                    <Button x:Name="ResetIgnoredButton" Grid.Column="4" Style="{StaticResource SimActionButtonStyle}"
+                    <Button x:Name="ResetIgnoredButton" Grid.Column="2" Style="{StaticResource SimGhostButtonStyle}"
                             Visibility="Collapsed" Click="ResetIgnoredButton_Click">
                         <TextBlock x:Name="ResetIgnoredLabel" />
                     </Button>
@@ -138,7 +156,7 @@
 
         <!-- Row 2: Responsive side-by-side 1:1 cover comparison cards (in-place refresh, zero flicker) -->
         <Grid Grid.Row="2">
-            <ScrollViewer x:Name="CardsScrollViewer" Padding="18,0,18,14"
+            <ScrollViewer x:Name="CardsScrollViewer" Padding="18,0,18,12"
                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <Grid x:Name="ComparisonsGrid" ColumnSpacing="14" RowSpacing="14"
                       HorizontalAlignment="Center" VerticalAlignment="Top" />
@@ -165,9 +183,9 @@
             </Border>
         </Grid>
 
-        <!-- Row 3: Inline status & non-blocking unsubscribe progress bar -->
-        <Border x:Name="StatusFooterBorder" Grid.Row="3" Margin="18,0,18,14" Padding="12,8"
-                CornerRadius="8" BorderThickness="1">
+        <!-- Row 3: Minimalist frameless 1px top-divider status strip -->
+        <Border x:Name="StatusFooterBorder" Grid.Row="3" Margin="0" Padding="18,7,18,9"
+                CornerRadius="0" BorderThickness="0,1,0,0" Background="Transparent">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />

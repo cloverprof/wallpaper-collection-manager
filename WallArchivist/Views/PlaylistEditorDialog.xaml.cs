@@ -1,10 +1,16 @@
-using System.Collections.ObjectModel;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using WallArchivist.Services;
 using WallArchivist.ViewModels;
 
@@ -30,6 +36,7 @@ namespace WallArchivist.Views
     {
         private const int ThumbnailDecodePx = 80;
 
+        // Tab 1 (WallArchivist timed playlists)
         private readonly ObservableCollection<PlaylistWallpaperRow> _rows = [];
         private MainViewModel? _viewModel;
         private IImageCacheService? _imageCache;
@@ -37,30 +44,101 @@ namespace WallArchivist.Views
         private string? _pendingDeletePlaylist;
         private DispatcherTimer? _deleteConfirmTimer;
         private bool _closed;
-        internal bool OpenEnginePlaylists { get; private set; }
+
+        // Tab 2 (Wallpaper Engine native playlists — merged directly into this dialog)
+        private readonly ObservableCollection<EnginePlaylistRow> _weItems = [];
+        private readonly Dictionary<string, WallpaperInfo> _weWallpapersByDir = new(StringComparer.OrdinalIgnoreCase);
+        private WallpaperEnginePlaylists? _weStore;
+        private EnginePlaylistSnapshot? _weCurrent;
+        private CancellationTokenSource? _weSaveCancellation;
+        private string _weOriginalName = "";
+        private bool _weLoadedOnce;
+        private bool _weLoading = true;
+        private bool _weWriting;
 
         public PlaylistEditorDialog()
         {
             this.InitializeComponent();
+            WaTabItem.Text = UiText.Get("WallArchivist 定时播单");
+            WeTabItem.Text = UiText.Get("Wallpaper Engine 原生播单");
             PlaylistListView.ItemsSource = _rows;
+            WePlaylistItems.ItemsSource = _weItems;
+            _weItems.CollectionChanged += OnWeItemsCollectionChanged;
             Loaded += PlaylistEditorDialog_Loaded;
             Closing += PlaylistEditorDialog_Closing;
         }
 
-        private void OpenEnginePlaylists_Click(object sender, RoutedEventArgs e)
+        internal void ConfigureEnginePlaylists(WallpaperEnginePlaylists store, IEnumerable<WallpaperInfo> library)
         {
-            OpenEnginePlaylists = true;
-            Hide();
+            _weStore = store;
+            _weWallpapersByDir.Clear();
+            foreach (var wallpaper in library)
+            {
+                if (wallpaper.ProjectJsonPath?.Replace('\\', '/') is not { } path) continue;
+                int slash = path.LastIndexOf('/');
+                if (slash > 0) _weWallpapersByDir.TryAdd(path[..slash], wallpaper);
+            }
         }
-        
-        // 处理对话框关闭事件
+
+        private void ModeSelectorBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+        {
+            bool showWe = ReferenceEquals(sender.SelectedItem, WeTabItem);
+            WaTabPanel.Visibility = showWe ? Visibility.Collapsed : Visibility.Visible;
+            WeTabPanel.Visibility = showWe ? Visibility.Visible : Visibility.Collapsed;
+            if (showWe && !_weLoadedOnce)
+            {
+                _weLoadedOnce = true;
+                EnsureWeStore();
+                RefreshWePlaylists();
+            }
+            UpdateWeActions();
+        }
+
+        private void EnsureWeStore()
+        {
+            if (_weStore is not null) return;
+            var wpSvc = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
+            _weStore = new WallpaperEnginePlaylists(wpSvc?.GetWallpaperEnginePath());
+            if (_viewModel is not null && _weWallpapersByDir.Count == 0)
+            {
+                foreach (var wallpaper in _viewModel.WallpaperSetLibrary)
+                {
+                    if (wallpaper.ProjectJsonPath?.Replace('\\', '/') is not { } path) continue;
+                    int slash = path.LastIndexOf('/');
+                    if (slash > 0) _weWallpapersByDir.TryAdd(path[..slash], wallpaper);
+                }
+            }
+        }
+
+        private void PlaylistRow_PointerEntered(object sender, PointerRoutedEventArgs e)
+        {
+            if (sender is Grid grid && grid.FindName("RemoveRowButton") is Button btn)
+                btn.Opacity = 1.0;
+        }
+
+        private void PlaylistRow_PointerExited(object sender, PointerRoutedEventArgs e)
+        {
+            if (sender is Grid grid && grid.FindName("RemoveRowButton") is Button btn)
+                btn.Opacity = 0.55;
+        }
+
         private void PlaylistEditorDialog_Closing(ContentDialog sender, ContentDialogClosingEventArgs args)
         {
+            if (_weWriting)
+            {
+                args.Cancel = true;
+                return;
+            }
             _closed = true;
+            _weSaveCancellation?.Cancel();
             ResetDeleteConfirmation();
             ReviewSetVisuals.ClearImagesInTree(PlaylistListView.ItemsPanelRoot);
+            ReviewSetVisuals.ClearImagesInTree(WePlaylistItems.ItemsPanelRoot);
             _rows.Clear();
+            _weItems.Clear();
             PlaylistListView.ItemsSource = null;
+            WePlaylistItems.ItemsSource = null;
+            _weItems.CollectionChanged -= OnWeItemsCollectionChanged;
             PlaylistListView.DragItemsCompleted -= PlaylistListView_DragItemsCompleted;
             IntervalComboBox.SelectionChanged -= IntervalComboBox_SelectionChanged;
             PlaylistComboBox.SelectionChanged -= PlaylistComboBox_SelectionChanged;
@@ -78,11 +156,10 @@ namespace WallArchivist.Views
             _viewModel = App.Current.Services.GetService(typeof(MainViewModel)) as MainViewModel;
             _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
             PlaylistEmptyHint.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+            WeStatusText.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
 
-            // 初始化播放列表选择器
             if (_viewModel != null)
             {
-                // 订阅播放状态变化事件
                 _viewModel.PropertyChanged += ViewModel_PropertyChanged;
                 RefreshPlaylistSelector(_viewModel.CurrentPlayingPlaylist);
                 SyncPlaybackSettingsFromViewModel();
@@ -93,12 +170,10 @@ namespace WallArchivist.Views
                 PlayOrderComboBox.SelectedIndex = 0;
             }
 
-            // 添加事件
             IntervalComboBox.SelectionChanged += IntervalComboBox_SelectionChanged;
             PlaylistComboBox.SelectionChanged += PlaylistComboBox_SelectionChanged;
             PlaylistListView.DragItemsCompleted += PlaylistListView_DragItemsCompleted;
-            
-            // 初始化播放状态显示
+
             UpdatePlaybackStatusDisplay();
         }
 
@@ -234,7 +309,6 @@ namespace WallArchivist.Views
         private void PlaylistComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             ResetDeleteConfirmation();
-            // 加载选中的播放列表内容
             if (PlaylistComboBox.SelectedItem is string playlistName && _viewModel?.Playlists.Contains(playlistName) == true)
             {
                 _currentPlaylist = playlistName;
@@ -263,43 +337,25 @@ namespace WallArchivist.Views
 
         private void IntervalComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            // 显示或隐藏自定义间隔输入
-            if (IntervalComboBox.SelectedItem is ComboBoxItem selectedItem && selectedItem.Tag.ToString() == "custom")
-            {
-                // 显示自定义间隔输入
-                var customIntervalGrid = FindName("CustomIntervalGrid") as Grid;
-                if (customIntervalGrid != null)
-                {
-                    customIntervalGrid.Visibility = Visibility.Visible;
-                }
-            }
+            if (IntervalComboBox.SelectedItem is ComboBoxItem selectedItem && selectedItem.Tag?.ToString() == "custom")
+                CustomIntervalGrid.Visibility = Visibility.Visible;
             else
-            {
-                // 隐藏自定义间隔输入
-                var customIntervalGrid = FindName("CustomIntervalGrid") as Grid;
-                if (customIntervalGrid != null)
-                {
-                    customIntervalGrid.Visibility = Visibility.Collapsed;
-                }
-            }
+                CustomIntervalGrid.Visibility = Visibility.Collapsed;
         }
 
         private async void NewPlaylistButton_Click(object sender, RoutedEventArgs e)
         {
             try
             {
-                // 弹出新建播放列表对话框
                 var dlg = new InputDialog { TitleText = UiText.Get("新建播放列表"), Input = string.Empty };
                 dlg.RequireNonEmpty = true;
 
-                // 显示对话框
                 var result = await dlg.ShowCenteredAsync();
                 if (result)
                 {
                     string playlistName = dlg.Input?.Trim() ?? string.Empty;
                     if (!string.IsNullOrWhiteSpace(playlistName) && _viewModel != null)
                     {
-                        // 添加新播放列表
                         _viewModel.AddPlaylist(playlistName);
                         RefreshPlaylistSelector(playlistName);
                     }
@@ -313,11 +369,9 @@ namespace WallArchivist.Views
 
         private void RemoveFromPlaylistButton_Click(object sender, RoutedEventArgs e)
         {
-            // 从播放列表中移除选中的壁纸
             if (sender is Button button && button.Tag is WallpaperInfo wallpaper && _viewModel != null && _currentPlaylist != null)
             {
                 _viewModel.RemoveWallpaperFromPlaylist(wallpaper, _currentPlaylist);
-                // 重新加载播放列表内容
                 LoadPlaylistContent(_currentPlaylist);
             }
         }
@@ -326,10 +380,8 @@ namespace WallArchivist.Views
         {
             try
             {
-                // 重命名播放列表
                 if (_viewModel != null && PlaylistComboBox.SelectedItem is string selectedPlaylist)
                 {
-                    // 弹出重命名对话框
                     var dlg = new InputDialog { TitleText = UiText.Get("重命名播放列表"), Input = selectedPlaylist };
                     dlg.RequireNonEmpty = true;
 
@@ -339,15 +391,11 @@ namespace WallArchivist.Views
                         string newName = dlg.Input?.Trim() ?? string.Empty;
                         if (!string.IsNullOrWhiteSpace(newName) && newName != selectedPlaylist)
                         {
-                            // 调用重命名方法
                             _viewModel.RenamePlaylist(selectedPlaylist, newName);
-                            // 强制更新播放列表选择器
-                            // 先设为 null 再重新设置，确保UI刷新
                             PlaylistComboBox.ItemsSource = null;
                             PlaylistComboBox.ItemsSource = _viewModel.Playlists;
                             PlaylistComboBox.SelectedItem = newName;
                             _currentPlaylist = newName;
-                            // 重新加载播放列表内容
                             LoadPlaylistContent(_currentPlaylist);
                         }
                     }
@@ -365,7 +413,6 @@ namespace WallArchivist.Views
                 || !_viewModel.Playlists.Contains(selectedPlaylist))
                 return;
 
-            // WinUI 3 不允许在 ContentDialog 内嵌套第二个 ContentDialog，改为内联二次确认防误删
             if (!string.Equals(_pendingDeletePlaylist, selectedPlaylist, StringComparison.Ordinal))
             {
                 _pendingDeletePlaylist = selectedPlaylist;
@@ -400,8 +447,7 @@ namespace WallArchivist.Views
                 return;
             }
 
-            // 获取切换间隔
-            int interval = 300; // 默认 5 分钟
+            int interval = 300;
             if (IntervalComboBox.SelectedItem is ComboBoxItem selectedItem)
             {
                 string tag = selectedItem.Tag?.ToString() ?? "300";
@@ -421,16 +467,12 @@ namespace WallArchivist.Views
                 }
             }
 
-            // 获取播放顺序
             string playOrder = "Sequential";
             if (PlayOrderComboBox.SelectedItem is ComboBoxItem playOrderItem && playOrderItem.Tag?.ToString() is { Length: > 0 } orderTag)
-            {
                 playOrder = orderTag;
-            }
 
             int targetMonitor = MonitorComboBox.SelectedItem is ComboBoxItem { Tag: int mIdx } ? mIdx : -1;
 
-            // 开始播放
             _viewModel.StartPlaylistPlayback(_currentPlaylist, interval, playOrder, targetMonitor);
             if (_viewModel.IsPlaying)
             {
@@ -441,35 +483,26 @@ namespace WallArchivist.Views
 
         private void StopPlaybackButton_Click(object sender, RoutedEventArgs e)
         {
-            // 停止播放
             if (_viewModel != null)
             {
                 _viewModel.StopPlaylistPlayback();
-                // 显示成功消息
                 var toastWindow = new ToastNotificationWindow(UiText.Get("成功"), UiText.Get("播放列表已停止播放"));
                 toastWindow.ShowWithoutActivation();
             }
         }
 
-        // 保存播放列表内容的方法，在需要时调用
         private void SavePlaylistContent()
         {
             if (_viewModel != null && _currentPlaylist != null)
-            {
                 _viewModel.SavePlaylistContent(_currentPlaylist, _rows.Select(row => row.Wallpaper).ToList());
-            }
         }
 
-        // 播放状态变化事件处理
         private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
             if (e.PropertyName == nameof(MainViewModel.IsPlaying) || e.PropertyName == nameof(MainViewModel.CurrentPlayingPlaylist))
-            {
                 UpdatePlaybackStatusDisplay();
-            }
         }
 
-        // 更新播放状态显示
         private void UpdatePlaybackStatusDisplay()
         {
             if (_viewModel != null && PlaybackStatusText != null)
@@ -491,5 +524,234 @@ namespace WallArchivist.Views
                 }
             }
         }
+
+        // =========================================================================
+        // Embedded Wallpaper Engine Native Playlist Editor (Tab 2)
+        // =========================================================================
+
+        private bool WeHasEdits => _weCurrent is { } current &&
+            (WePlaylistName.Text != _weOriginalName || !current.Items.SequenceEqual(_weItems.Select(row => row.Item)));
+
+        private void OnWeItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateWeActions();
+
+        private void WeThumb_Loaded(object sender, RoutedEventArgs e) => RefreshWeRowThumbnail((Image)sender);
+
+        private void WeThumb_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args) => RefreshWeRowThumbnail((Image)sender);
+
+        private void WeThumb_Unloaded(object sender, RoutedEventArgs e) => ReviewSetVisuals.CancelAndClearImage((Image)sender);
+
+        private void RefreshWeRowThumbnail(Image image)
+        {
+            var placeholder = (image.Parent as Grid)?.Children.OfType<FontIcon>().FirstOrDefault();
+            if (_closed)
+            {
+                ReviewSetVisuals.CancelAndClearImage(image);
+                if (placeholder is not null) placeholder.Visibility = Visibility.Visible;
+                return;
+            }
+            var row = image.DataContext as EnginePlaylistRow;
+            ReviewSetVisuals.LoadRowThumbnail(
+                image,
+                placeholder,
+                row?.PreviewPath,
+                ThumbnailDecodePx,
+                _imageCache,
+                () => !_closed && image.IsLoaded && ReferenceEquals(image.DataContext, row));
+        }
+
+        private void WeRefresh_Click(object sender, RoutedEventArgs e) => RefreshWePlaylists(_weCurrent?.Name);
+
+        private void RefreshWePlaylists(string? selected = null)
+        {
+            EnsureWeStore();
+            if (_weStore is null) return;
+            _weLoading = true;
+            try
+            {
+                var choices = _weStore.ReadPlaylists().Select(playlist => new ComboBoxItem
+                {
+                    Content = playlist.CloudManaged ? UiText.Format($"{playlist.Name}（Steam 云同步）") : playlist.Name,
+                    Tag = playlist
+                }).ToArray();
+                WeSavedPlaylists.ItemsSource = choices;
+                WeSavedPlaylists.SelectedItem = choices.FirstOrDefault(item => ((EnginePlaylist)item.Tag).Name == selected)
+                    ?? choices.FirstOrDefault();
+                LoadWeSelection();
+            }
+            catch (Exception error) when (IsWePlaylistError(error))
+            {
+                WeSavedPlaylists.ItemsSource = null;
+                LoadWeDraft(null);
+                WeStatusText.Text = UiText.Format($"无法读取播放列表。{error.Message}");
+            }
+            finally
+            {
+                _weLoading = false;
+                UpdateWeActions();
+            }
+        }
+
+        private void WeSavedPlaylists_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_weLoading) return;
+            _weLoading = true;
+            try { LoadWeSelection(); }
+            finally
+            {
+                _weLoading = false;
+                UpdateWeActions();
+            }
+        }
+
+        private void LoadWeSelection()
+        {
+            if (_weStore is null || WeSavedPlaylists.SelectedItem is not ComboBoxItem { Tag: EnginePlaylist playlist })
+            {
+                LoadWeDraft(null);
+                WeStatusText.Text = UiText.Get("暂无已保存的列表。可以从壁纸库的「加入播放列表」新建。");
+                return;
+            }
+            try
+            {
+                var snapshot = _weStore.ReadPlaylist(playlist.Name);
+                LoadWeDraft(snapshot);
+                WeStatusText.Text = snapshot.CloudManaged
+                    ? UiText.Get("这个列表由 Steam 云同步。可以编辑后另存为本机列表。")
+                    : UiText.Format($"已读取 {snapshot.Items.Count:N0} 项。");
+            }
+            catch (Exception error) when (IsWePlaylistError(error))
+            {
+                LoadWeDraft(null);
+                WeStatusText.Text = UiText.Format($"无法打开「{playlist.Name}」。{error.Message}");
+            }
+        }
+
+        private void LoadWeDraft(EnginePlaylistSnapshot? snapshot)
+        {
+            _weCurrent = snapshot;
+            _weOriginalName = snapshot is null ? "" : snapshot.CloudManaged ? LocalWeCopyName(snapshot.Name) : snapshot.Name;
+            WePlaylistName.Text = _weOriginalName;
+            _weItems.Clear();
+            if (snapshot is not null)
+                foreach (var item in snapshot.Items) _weItems.Add(CreateWeRow(item));
+        }
+
+        private string LocalWeCopyName(string name)
+        {
+            var names = WeSavedPlaylists.Items.OfType<ComboBoxItem>().Select(item => ((EnginePlaylist)item.Tag).Name)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            string baseName = UiText.Format($"{name}（本机）");
+            string copy = baseName;
+            for (int number = 2; names.Contains(copy); number++) copy = $"{baseName} {number}";
+            return copy;
+        }
+
+        private EnginePlaylistRow CreateWeRow(JsonNode? item)
+        {
+            var path = WallpaperEnginePlaylists.PlaylistItemFile(item)?.Replace('\\', '/');
+            if (string.IsNullOrWhiteSpace(path))
+                return new(item, UiText.Get("未识别的壁纸条目"), UiText.Get("可以移动或移除这条记录"));
+            int slash = path.LastIndexOf('/');
+            string title = path[(slash + 1)..];
+            string directory = slash >= 0 ? path[..slash] : "";
+            while (directory.Length > 0)
+            {
+                if (_weWallpapersByDir.TryGetValue(directory, out var wallpaper))
+                    return new(item, wallpaper.DisplayName, path, wallpaper.PreviewPath);
+                int parent = directory.LastIndexOf('/');
+                if (parent < 0) break;
+                directory = directory[..parent];
+            }
+            return new(item, title, path);
+        }
+
+        private void UpdateWeActions()
+        {
+            bool onWeTab = ReferenceEquals(ModeSelectorBar.SelectedItem, WeTabItem);
+            if (!onWeTab)
+            {
+                CloseButtonText = UiText.Get("关闭");
+                return;
+            }
+            if (_weLoading) return;
+            bool saving = _weSaveCancellation is not null;
+            bool hasList = _weCurrent is not null;
+            bool edited = WeHasEdits;
+            bool ready = hasList && !saving;
+            bool copy = _weCurrent?.CloudManaged == true;
+            WeSavedPlaylists.IsEnabled = !saving && !edited && WeSavedPlaylists.Items.Count > 0;
+            WeRefreshButton.IsEnabled = !saving;
+            WeRefreshButton.Content = edited ? UiText.Get("放弃更改") : UiText.Get("刷新");
+            WePlaylistName.IsEnabled = WePlaylistItems.IsEnabled = ready;
+            int index = WePlaylistItems.SelectedIndex;
+            WeMoveEarlier.IsEnabled = ready && index > 0;
+            WeMoveLater.IsEnabled = ready && index >= 0 && index < _weItems.Count - 1;
+            WeSaveButton.Content = copy ? UiText.Get("另存为本机") : UiText.Get("保存");
+            WeSaveButton.IsEnabled = ready && (copy || edited) && !string.IsNullOrWhiteSpace(WePlaylistName.Text);
+            CloseButtonText = saving && !_weWriting ? UiText.Get("取消等待并关闭") : edited ? UiText.Get("放弃并关闭") : UiText.Get("关闭");
+        }
+
+        private void WePlaylistName_TextChanged(object sender, TextChangedEventArgs e) => UpdateWeActions();
+
+        private void WePlaylistItems_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateWeActions();
+
+        private void WeMoveEarlier_Click(object sender, RoutedEventArgs e) => MoveWeItem(-1);
+
+        private void WeMoveLater_Click(object sender, RoutedEventArgs e) => MoveWeItem(1);
+
+        private void MoveWeItem(int offset)
+        {
+            int index = WePlaylistItems.SelectedIndex;
+            int target = index + offset;
+            if (index < 0 || target < 0 || target >= _weItems.Count) return;
+            _weItems.Move(index, target);
+            WePlaylistItems.SelectedIndex = target;
+            WePlaylistItems.ScrollIntoView(_weItems[target]);
+        }
+
+        private void WeRemoveRowButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: EnginePlaylistRow row })
+                _weItems.Remove(row);
+        }
+
+        private async void WeSaveButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_weStore is null || _weCurrent is not { } original || _weSaveCancellation is not null) return;
+            string name = WePlaylistName.Text;
+            var items = _weItems.Select(row => row.Item).ToArray();
+            using var cancellation = new CancellationTokenSource();
+            _weSaveCancellation = cancellation;
+            UpdateWeActions();
+            try
+            {
+                if (_weStore.IsRunning())
+                {
+                    WeStatusText.Text = UiText.Get("请从系统托盘退出 Wallpaper Engine。退出后会保存。");
+                    await Task.Run(() => _weStore.WaitForExitAsync(cancellation.Token), cancellation.Token);
+                }
+                cancellation.Token.ThrowIfCancellationRequested();
+                _weWriting = true;
+                WeStatusText.Text = UiText.Get("正在保存播放列表…");
+                string savedName = await Task.Run(() => _weStore.Save(original, name, items));
+                RefreshWePlaylists(savedName);
+                WeStatusText.Text = UiText.Format($"已保存「{savedName}」。重新打开 Wallpaper Engine 后可读取。");
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception error) when (IsWePlaylistError(error))
+            {
+                WeStatusText.Text = UiText.Format($"保存失败。{error.Message}");
+            }
+            finally
+            {
+                _weWriting = false;
+                _weSaveCancellation = null;
+                UpdateWeActions();
+            }
+        }
+
+        private static bool IsWePlaylistError(Exception error) =>
+            error is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or JsonException
+                or TimeoutException or System.ComponentModel.Win32Exception;
     }
 }

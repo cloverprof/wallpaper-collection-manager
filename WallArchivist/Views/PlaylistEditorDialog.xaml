@@ -9,147 +9,251 @@
     Title="{StaticResource Text_PlaylistEditor}"
     CloseButtonText="{StaticResource Text_Close}"
     DefaultButton="Close">
-    <StackPanel Spacing="16">
-        <Button Content="{StaticResource Text_WallpaperEnginePlaylists}" Click="OpenEnginePlaylists_Click"
-                ToolTipService.ToolTip="{StaticResource Text_ReadAndEditPlaylistsSavedInWallpaper}" />
-        <!-- 播放列表选择和管理 -->
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <ComboBox x:Name="PlaylistComboBox" Grid.Column="0" MinWidth="80" Margin="0,0,10,0" HorizontalAlignment="Stretch" />
-            <Button x:Name="NewPlaylistButton" Grid.Column="1" Content="{StaticResource Text_New}" Click="NewPlaylistButton_Click" Margin="0,0,5,0" />
-            <Button x:Name="RenamePlaylistButton" Grid.Column="2" Content="{StaticResource Text_Rename}" Click="RenamePlaylistButton_Click" Margin="0,0,5,0" />
-            <Button x:Name="DeletePlaylistButton" Grid.Column="3" Content="{StaticResource Text_Delete}" Click="DeletePlaylistButton_Click" />
-        </Grid>
+    <StackPanel Spacing="12" MinWidth="460">
+        <!-- Unified Dual-Tab Switcher (replaces nested EnginePlaylistEditorDialog popup) -->
+        <SelectorBar x:Name="ModeSelectorBar" SelectionChanged="ModeSelectorBar_SelectionChanged" Margin="-4,-4,-4,0">
+            <SelectorBarItem x:Name="WaTabItem" IsSelected="True">
+                <SelectorBarItem.Icon>
+                    <FontIcon Glyph="&#xE8FD;" />
+                </SelectorBarItem.Icon>
+            </SelectorBarItem>
+            <SelectorBarItem x:Name="WeTabItem"
+                             ToolTipService.ToolTip="{StaticResource Text_ReadAndEditPlaylistsSavedInWallpaper}">
+                <SelectorBarItem.Icon>
+                    <FontIcon Glyph="&#xE7F4;" />
+                </SelectorBarItem.Icon>
+            </SelectorBarItem>
+        </SelectorBar>
 
-        <!-- 播放列表内容 -->
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
-            <TextBlock Grid.Row="0" Text="{StaticResource Text_PlaylistContents}" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,0,0,8" />
-            <ListView x:Name="PlaylistListView" Grid.Row="1" CanReorderItems="True" AllowDrop="True" ReorderMode="Enabled" MaxHeight="280" MinHeight="64" ScrollViewer.VerticalScrollBarVisibility="Auto">
+        <!-- Tab 1: WallArchivist Scheduled Playlists -->
+        <StackPanel x:Name="WaTabPanel" Spacing="12">
+            <!-- Playlist selector and management -->
+            <Grid ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="PlaylistComboBox" Grid.Column="0" MinWidth="80" CornerRadius="6" HorizontalAlignment="Stretch" />
+                <Button x:Name="NewPlaylistButton" Grid.Column="1" CornerRadius="6" Content="{StaticResource Text_New}" Click="NewPlaylistButton_Click" />
+                <Button x:Name="RenamePlaylistButton" Grid.Column="2" CornerRadius="6" Content="{StaticResource Text_Rename}" Click="RenamePlaylistButton_Click" />
+                <Button x:Name="DeletePlaylistButton" Grid.Column="3" CornerRadius="6" Content="{StaticResource Text_Delete}" Click="DeletePlaylistButton_Click" />
+            </Grid>
+
+            <!-- Playlist contents -->
+            <Grid RowSpacing="6">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Text="{StaticResource Text_PlaylistContents}" FontSize="13" FontWeight="SemiBold" />
+                <ListView x:Name="PlaylistListView" Grid.Row="1" CanReorderItems="True" AllowDrop="True" ReorderMode="Enabled"
+                          MaxHeight="240" MinHeight="64" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:PlaylistWallpaperRow">
+                            <Grid Padding="2,4" ColumnSpacing="8"
+                                  PointerEntered="PlaylistRow_PointerEntered" PointerExited="PlaylistRow_PointerExited">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="40" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Grid.Column="0" Glyph="&#xE76F;" FontSize="12" Opacity="0.45"
+                                          Foreground="{ThemeResource TextSecondaryBrush}"
+                                          VerticalAlignment="Center" />
+                                <Border Grid.Column="1" Width="40" Height="40" CornerRadius="6" Background="{ThemeResource SurfaceBrush}">
+                                    <Grid>
+                                        <FontIcon Glyph="&#xEB9F;" FontSize="16"
+                                                  Foreground="{ThemeResource TextSecondaryBrush}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Image x:Name="PlaylistRowThumb" Stretch="Uniform"
+                                               Loaded="PlaylistThumb_Loaded"
+                                               DataContextChanged="PlaylistThumb_DataContextChanged"
+                                               Unloaded="PlaylistThumb_Unloaded" />
+                                    </Grid>
+                                </Border>
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="{x:Bind Title}" FontSize="13"
+                                               TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Title}" />
+                                    <TextBlock Text="{x:Bind Meta}" FontSize="12"
+                                               Visibility="{x:Bind MetaVisibility}"
+                                               Loaded="PlaylistMeta_Loaded"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button x:Name="RemoveRowButton" Grid.Column="3" Width="28" Height="28" Padding="0"
+                                        CornerRadius="6" Background="Transparent" BorderThickness="0"
+                                        Opacity="0.55" VerticalAlignment="Center"
+                                        ToolTipService.ToolTip="{StaticResource Text_Delete}"
+                                        Click="RemoveFromPlaylistButton_Click" Tag="{x:Bind Wallpaper}">
+                                    <FontIcon Glyph="&#xE74D;" FontSize="12.5" />
+                                </Button>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <TextBlock x:Name="PlaylistEmptyHint" Grid.Row="1" VerticalAlignment="Center" Margin="4,8" TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12" Visibility="Collapsed" IsHitTestVisible="False" />
+            </Grid>
+
+            <!-- Playback schedule settings -->
+            <Grid RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Text="{StaticResource Text_PlaybackSettings}" FontSize="13" FontWeight="SemiBold" />
+
+                <!-- Switch interval -->
+                <Grid Grid.Row="1" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{StaticResource Text_SwitchInterval}" VerticalAlignment="Center" />
+                    <ComboBox x:Name="IntervalComboBox" Grid.Column="1" CornerRadius="6">
+                        <ComboBoxItem Content="{StaticResource Text_5Minutes}" Tag="300" />
+                        <ComboBoxItem Content="{StaticResource Text_10Minutes}" Tag="600" />
+                        <ComboBoxItem Content="{StaticResource Text_15Minutes}" Tag="900" />
+                        <ComboBoxItem Content="{StaticResource Text_30Minutes}" Tag="1800" />
+                        <ComboBoxItem Content="{StaticResource Text_1Hour}" Tag="3600" />
+                        <ComboBoxItem Content="{StaticResource Text_2Hours}" Tag="7200" />
+                        <ComboBoxItem Content="{StaticResource Text_Custom}" Tag="custom" />
+                    </ComboBox>
+                </Grid>
+
+                <!-- Custom interval input -->
+                <Grid x:Name="CustomIntervalGrid" Grid.Row="2" ColumnSpacing="8" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{StaticResource Text_CustomInterval}" VerticalAlignment="Center" />
+                    <TextBox x:Name="CustomIntervalTextBox" Grid.Column="1" CornerRadius="6" PlaceholderText="{StaticResource Text_EnterSeconds}" />
+                    <TextBlock Grid.Column="2" Text="{StaticResource Text_S}" VerticalAlignment="Center" />
+                </Grid>
+
+                <!-- Playback order -->
+                <Grid Grid.Row="3" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{StaticResource Text_PlaybackOrder}" VerticalAlignment="Center" />
+                    <ComboBox x:Name="PlayOrderComboBox" Grid.Column="1" CornerRadius="6">
+                        <ComboBoxItem Content="{StaticResource Text_InOrder}" Tag="Sequential" />
+                        <ComboBoxItem Content="{StaticResource Text_Shuffle}" Tag="Random" />
+                    </ComboBox>
+                </Grid>
+
+                <!-- Target monitor -->
+                <Grid Grid.Row="4" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{StaticResource Text_TargetMonitor}" VerticalAlignment="Center" />
+                    <ComboBox x:Name="MonitorComboBox" Grid.Column="1" CornerRadius="6" HorizontalAlignment="Stretch" />
+                </Grid>
+            </Grid>
+
+            <!-- Status & Primary Playback CTA -->
+            <Grid ColumnSpacing="8" Margin="0,4,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock Text="{StaticResource Text_Status}" FontSize="12.5" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="PlaybackStatusText" VerticalAlignment="Center" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                    <Button x:Name="StopPlaybackButton" CornerRadius="6" Content="{StaticResource Text_StopPlaying}" Click="StopPlaybackButton_Click" />
+                    <Button x:Name="StartPlaybackButton" CornerRadius="6" Style="{StaticResource AccentButtonStyle}" Content="{StaticResource Text_Play}" Click="StartPlaybackButton_Click" />
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+
+        <!-- Tab 2: Wallpaper Engine Native Playlists (embedded directly, zero nested dialogs) -->
+        <StackPanel x:Name="WeTabPanel" Spacing="10" Visibility="Collapsed">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="WeSavedPlaylists" Header="{StaticResource Text_SavedPlaylists}" CornerRadius="6" HorizontalAlignment="Stretch"
+                          PlaceholderText="{StaticResource Text_ChooseAPlaylist}" SelectionChanged="WeSavedPlaylists_SelectionChanged" />
+                <Button x:Name="WeRefreshButton" Grid.Column="1" CornerRadius="6" Content="{StaticResource Text_Refresh}" VerticalAlignment="Bottom"
+                        Click="WeRefresh_Click" ToolTipService.ToolTip="{StaticResource Text_ReloadTheSavedPlaylistsFromWallpaperEngine}" />
+            </Grid>
+
+            <TextBox x:Name="WePlaylistName" Header="{StaticResource Text_PlaylistName}" CornerRadius="6" TextChanged="WePlaylistName_TextChanged" />
+
+            <ListView x:Name="WePlaylistItems" MaxHeight="240" MinHeight="64" SelectionMode="Single"
+                      CanDragItems="True" AllowDrop="True" CanReorderItems="True"
+                      SelectionChanged="WePlaylistItems_SelectionChanged" AutomationProperties.Name="{StaticResource Text_PlaylistWallpapers}">
                 <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="local:PlaylistWallpaperRow">
-                        <Grid Padding="4,5" ColumnSpacing="10">
+                    <DataTemplate x:DataType="local:EnginePlaylistRow">
+                        <Grid ColumnSpacing="8" Padding="2,4" ToolTipService.ToolTip="{x:Bind Detail}"
+                              PointerEntered="PlaylistRow_PointerEntered" PointerExited="PlaylistRow_PointerExited">
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="40" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <Border Width="40" Height="40" CornerRadius="6" Background="{ThemeResource SurfaceBrush}">
+                            <FontIcon Grid.Column="0" Glyph="&#xE76F;" FontSize="12" Opacity="0.45"
+                                      Foreground="{ThemeResource TextSecondaryBrush}"
+                                      VerticalAlignment="Center" />
+                            <Border Grid.Column="1" Width="40" Height="40" CornerRadius="6" Background="{ThemeResource SurfaceBrush}">
                                 <Grid>
                                     <FontIcon Glyph="&#xEB9F;" FontSize="16"
                                               Foreground="{ThemeResource TextSecondaryBrush}"
                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    <Image x:Name="PlaylistRowThumb" Stretch="Uniform"
-                                           Loaded="PlaylistThumb_Loaded"
-                                           DataContextChanged="PlaylistThumb_DataContextChanged"
-                                           Unloaded="PlaylistThumb_Unloaded" />
+                                    <Image x:Name="WeRowThumb" Stretch="Uniform"
+                                           Loaded="WeThumb_Loaded"
+                                           DataContextChanged="WeThumb_DataContextChanged"
+                                           Unloaded="WeThumb_Unloaded" />
                                 </Grid>
                             </Border>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="{x:Bind Title}" FontSize="13"
-                                           TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Title}" />
-                                <TextBlock Text="{x:Bind Meta}" FontSize="12"
-                                           Visibility="{x:Bind MetaVisibility}"
-                                           Loaded="PlaylistMeta_Loaded"
-                                           TextTrimming="CharacterEllipsis" />
+                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="{x:Bind Title}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind Detail}" TextTrimming="CharacterEllipsis" FontSize="12"
+                                           Loaded="PlaylistMeta_Loaded" />
                             </StackPanel>
-                            <Button Grid.Column="2" Content="{StaticResource Text_Delete}" VerticalAlignment="Center"
-                                    Click="RemoveFromPlaylistButton_Click" Tag="{x:Bind Wallpaper}" />
+                            <Button x:Name="RemoveRowButton" Grid.Column="3" Width="28" Height="28" Padding="0"
+                                    CornerRadius="6" Background="Transparent" BorderThickness="0"
+                                    Opacity="0.55" VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="{StaticResource Text_Remove}"
+                                    Click="WeRemoveRowButton_Click" Tag="{x:Bind}">
+                                <FontIcon Glyph="&#xE74D;" FontSize="12.5" />
+                            </Button>
                         </Grid>
                     </DataTemplate>
                 </ListView.ItemTemplate>
             </ListView>
-            <TextBlock x:Name="PlaylistEmptyHint" Grid.Row="1" VerticalAlignment="Center" Margin="4,8" TextWrapping="Wrap"
-                       Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12" Visibility="Collapsed" IsHitTestVisible="False" />
-        </Grid>
 
-        <!-- 定时策略设置 -->
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
-            <TextBlock Grid.Row="0" Text="{StaticResource Text_PlaybackSettings}" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,0,0,8" />
-            
-            <!-- 切换间隔 -->
-            <Grid Grid.Row="1" Margin="0,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{StaticResource Text_SwitchInterval}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <ComboBox x:Name="IntervalComboBox" Grid.Column="1">
-                    <ComboBoxItem Content="{StaticResource Text_5Minutes}" Tag="300" />
-                    <ComboBoxItem Content="{StaticResource Text_10Minutes}" Tag="600" />
-                    <ComboBoxItem Content="{StaticResource Text_15Minutes}" Tag="900" />
-                    <ComboBoxItem Content="{StaticResource Text_30Minutes}" Tag="1800" />
-                    <ComboBoxItem Content="{StaticResource Text_1Hour}" Tag="3600" />
-                    <ComboBoxItem Content="{StaticResource Text_2Hours}" Tag="7200" />
-                    <ComboBoxItem Content="{StaticResource Text_Custom}" Tag="custom" />
-                </ComboBox>
-            </Grid>
-            
-            <!-- 自定义间隔输入 -->
-            <Grid x:Name="CustomIntervalGrid" Grid.Row="2" Margin="0,0,0,8" Visibility="Collapsed">
+            <Grid ColumnSpacing="6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{StaticResource Text_CustomInterval}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <TextBox x:Name="CustomIntervalTextBox" Grid.Column="1" Margin="0,0,8,0" PlaceholderText="{StaticResource Text_EnterSeconds}" />
-                <TextBlock Grid.Column="2" Text="{StaticResource Text_S}" VerticalAlignment="Center" />
-            </Grid>
-            
-            <!-- 播放顺序 -->
-            <Grid Grid.Row="3" Margin="0,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{StaticResource Text_PlaybackOrder}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <ComboBox x:Name="PlayOrderComboBox" Grid.Column="1">
-                    <ComboBoxItem Content="{StaticResource Text_InOrder}" Tag="Sequential" />
-                    <ComboBoxItem Content="{StaticResource Text_Shuffle}" Tag="Random" />
-                </ComboBox>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                    <Button x:Name="WeMoveEarlier" CornerRadius="6" Content="{StaticResource Text_MoveUp}" Click="WeMoveEarlier_Click" />
+                    <Button x:Name="WeMoveLater" CornerRadius="6" Content="{StaticResource Text_MoveDown}" Click="WeMoveLater_Click" />
+                </StackPanel>
+                <Button x:Name="WeSaveButton" Grid.Column="2" CornerRadius="6" Style="{StaticResource AccentButtonStyle}"
+                        Content="{StaticResource Text_Save}" IsEnabled="False" Click="WeSaveButton_Click" />
             </Grid>
 
-            <!-- 目标显示器 -->
-            <Grid Grid.Row="4" Margin="0,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{StaticResource Text_TargetMonitor}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <ComboBox x:Name="MonitorComboBox" Grid.Column="1" HorizontalAlignment="Stretch" />
-            </Grid>
-        </Grid>
-
-        <!-- 播放状态显示 -->
-        <Grid Margin="0,8,0,8">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{StaticResource Text_Status}" VerticalAlignment="Center" Margin="0,0,8,0" />
-            <TextBlock x:Name="PlaybackStatusText" Grid.Column="1" VerticalAlignment="Center" FontSize="14" />
-        </Grid>
-
-        <!-- 控制按钮 -->
-        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,8,0,0">
-            <Button x:Name="StartPlaybackButton" Content="{StaticResource Text_Play}" Click="StartPlaybackButton_Click" />
-            <Button x:Name="StopPlaybackButton" Content="{StaticResource Text_StopPlaying}" Click="StopPlaybackButton_Click" />
+            <TextBlock x:Name="WeStatusText" FontSize="12" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                       Foreground="{ThemeResource TextSecondaryBrush}" />
         </StackPanel>
     </StackPanel>
 </ContentDialog>

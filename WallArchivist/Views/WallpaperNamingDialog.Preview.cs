@@ -26,6 +26,7 @@ internal sealed partial class WallpaperNamingDialog
 
     private SolidColorBrush _cardBrush = new(Color.FromArgb(200, 20, 27, 38));
     private SolidColorBrush _borderBrush = new(Color.FromArgb(62, 255, 255, 255));
+    private SolidColorBrush _primaryBrush = new(Color.FromArgb(255, 245, 247, 251));
     private SolidColorBrush _secondaryBrush = new(Color.FromArgb(184, 245, 247, 251));
     private SolidColorBrush _accentBrush = new(Color.FromArgb(255, 245, 247, 251));
     private SolidColorBrush _thumbFallbackBrush = new(Color.FromArgb(40, 128, 128, 128));
@@ -49,6 +50,7 @@ internal sealed partial class WallpaperNamingDialog
 
         WindowMaterialHelper.SetBrushColor(_cardBrush, cardColor);
         WindowMaterialHelper.SetBrushColor(_borderBrush, borderColor);
+        WindowMaterialHelper.SetBrushColor(_primaryBrush, ink);
         WindowMaterialHelper.SetBrushColor(_secondaryBrush, secondaryColor);
         WindowMaterialHelper.SetBrushColor(_accentBrush, accent);
         WindowMaterialHelper.SetBrushColor(_thumbFallbackBrush, WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle));
@@ -226,20 +228,27 @@ internal sealed partial class WallpaperNamingDialog
     private TextBlock BuildDiffTextBlock(string before, string after)
     {
         var (prefix, changed, suffix) = ComputeDiffSegments(before, after);
+        bool hasChange = !string.Equals(before, after, StringComparison.Ordinal);
         var tb = new TextBlock
         {
             FontSize = 12.5,
+            Foreground = _primaryBrush,
             MaxLines = 2,
             TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        tb.Inlines.Add(new Run { Text = "→ ", Foreground = _secondaryBrush });
+        tb.Inlines.Add(new Run
+        {
+            Text = "→ ",
+            Foreground = hasChange ? _accentBrush : _secondaryBrush,
+            FontWeight = hasChange ? FontWeights.SemiBold : FontWeights.Normal
+        });
         if (prefix.Length > 0)
-            tb.Inlines.Add(new Run { Text = prefix });
+            tb.Inlines.Add(new Run { Text = prefix, Foreground = _primaryBrush });
         if (changed.Length > 0)
             tb.Inlines.Add(new Run { Text = changed, Foreground = _accentBrush, FontWeight = FontWeights.SemiBold });
         if (suffix.Length > 0)
-            tb.Inlines.Add(new Run { Text = suffix });
+            tb.Inlines.Add(new Run { Text = suffix, Foreground = _primaryBrush });
         return tb;
     }
 

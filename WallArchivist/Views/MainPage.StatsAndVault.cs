@@ -45,7 +45,13 @@ public sealed partial class MainPage
             UsageTracker: usageTracker,
             DataVault: dataVault,
             OwnerWindow: App.Current.MainWindow,
-            NotifyToast: (title, message) => ShowToastNotification(title, message));
+            NotifyToast: (title, message) => ShowToastNotification(title, message),
+            ScanLibraryHealthAsync: ScanLibraryHealthReportAsync,
+            ReloadAfterHealthCleanupAsync: async () =>
+            {
+                await ViewModel.ReloadProfileAfterCleanupAsync();
+                UpdateUI();
+            });
 
         var window = new UsageStatsWindow(options, initialTab);
         window.Closed += (_, _) =>
