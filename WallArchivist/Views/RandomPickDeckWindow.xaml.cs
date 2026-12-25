@@ -428,6 +428,26 @@ public sealed partial class RandomPickDeckWindow : Window
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
         WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
 
+        if (theme.IsHighContrast)
+        {
+            var hcBg = ThemeService.Brush("BackgroundBrush").Color;
+            var hcFg = ThemeService.Brush("TextPrimaryBrush").Color;
+            var hcAccent = ThemeService.Brush("PrimaryBrush").Color;
+            _pillDarkBg.Color = hcBg;
+            _pillR18Bg.Color = hcAccent;
+            _pillUnplayedBg.Color = hcAccent;
+            _pillWhiteFg.Color = hcFg;
+            _pillHairlineBorder.Color = hcFg;
+        }
+        else
+        {
+            _pillDarkBg.Color = Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18);
+            _pillR18Bg.Color = Color.FromArgb(0xD9, 0xB2, 0x2A, 0x3E);
+            _pillUnplayedBg.Color = Color.FromArgb(0xD9, 0x26, 0x80, 0x5C);
+            _pillWhiteFg.Color = Colors.White;
+            _pillHairlineBorder.Color = Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF);
+        }
+
         Typography.SetNumeralAlignment(Root, FontNumeralAlignment.Tabular);
 
         var rim = WindowMaterialHelper.UpdateGlassRimBrush(

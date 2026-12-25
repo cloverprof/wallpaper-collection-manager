@@ -165,27 +165,55 @@ internal sealed partial class WallpaperConfigPanel
         AlertInfoBrush.Color = Color.FromArgb(light ? (byte)34 : (byte)42, accent.R, accent.G, accent.B);
         _thumbImage.Stretch = Stretch.Uniform;
 
-        FooterBorderBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(34, 255, 255, 255);
-        DividerBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(36, 255, 255, 255);
-        SwatchBorderBrush.Color = light ? Color.FromArgb(90, 15, 23, 42) : Color.FromArgb(120, 255, 255, 255);
+        if (theme.IsHighContrast)
+        {
+            var hcBg = ThemeService.Brush("BackgroundBrush").Color;
+            var hcFg = ThemeService.Brush("TextPrimaryBrush").Color;
+            var hcAccent = ThemeService.Brush("PrimaryBrush").Color;
+            FooterBorderBrush.Color = hcFg;
+            DividerBrush.Color = hcFg;
+            SwatchBorderBrush.Color = hcFg;
 
-        _studioCardBgBrush.Color = light ? Color.FromArgb(115, 241, 245, 249) : Color.FromArgb(14, 255, 255, 255);
-        _studioCardBorderBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(26, 255, 255, 255);
-        _studioChipBgBrush.Color = light ? Color.FromArgb(95, 226, 232, 240) : Color.FromArgb(20, 255, 255, 255);
-        _studioTagBgBrush.Color = light ? Color.FromArgb(140, 226, 232, 240) : Color.FromArgb(42, 255, 255, 255);
-        _studioMutedFgBrush.Color = light ? Color.FromArgb(255, 71, 85, 105) : Color.FromArgb(255, 198, 208, 222);
-        _studioAccentTintBrush.Color = Color.FromArgb(light ? (byte)34 : (byte)48, accent.R, accent.G, accent.B);
-        _studioAccentBorderBrush.Color = Color.FromArgb(light ? (byte)130 : (byte)145, accent.R, accent.G, accent.B);
+            _studioCardBgBrush.Color = hcBg;
+            _studioCardBorderBrush.Color = hcFg;
+            _studioChipBgBrush.Color = hcBg;
+            _studioTagBgBrush.Color = hcBg;
+            _studioMutedFgBrush.Color = hcFg;
+            _studioAccentTintBrush.Color = Color.FromArgb(72, hcAccent.R, hcAccent.G, hcAccent.B);
+            _studioAccentBorderBrush.Color = hcAccent;
 
-        _studioSegmentTrackBgBrush.Color = light ? Color.FromArgb(24, 15, 23, 42) : Color.FromArgb(56, 8, 13, 22);
-        _studioSegmentBorderBrush.Color = light ? Color.FromArgb(32, 15, 23, 42) : Color.FromArgb(34, 255, 255, 255);
-        _studioSegmentActiveBgBrush.Color = light
-            ? Color.FromArgb(42, accent.R, accent.G, accent.B)
-            : Color.FromArgb(54, accent.R, accent.G, accent.B);
-        _studioPresetBgBrush.Color = light ? Color.FromArgb(128, 255, 255, 255) : Color.FromArgb(16, 255, 255, 255);
-        _studioGhostHoverBrush.Color = light ? Color.FromArgb(16, 15, 23, 42) : Color.FromArgb(20, 255, 255, 255);
-        _studioGhostPressedBrush.Color = light ? Color.FromArgb(26, 15, 23, 42) : Color.FromArgb(30, 255, 255, 255);
-        _studioHairlineBrush.Color = light ? Color.FromArgb(30, 15, 23, 42) : Color.FromArgb(28, 255, 255, 255);
+            _studioSegmentTrackBgBrush.Color = hcBg;
+            _studioSegmentBorderBrush.Color = hcFg;
+            _studioSegmentActiveBgBrush.Color = Color.FromArgb(72, hcAccent.R, hcAccent.G, hcAccent.B);
+            _studioPresetBgBrush.Color = hcBg;
+            _studioGhostHoverBrush.Color = Color.FromArgb(48, hcAccent.R, hcAccent.G, hcAccent.B);
+            _studioGhostPressedBrush.Color = Color.FromArgb(80, hcAccent.R, hcAccent.G, hcAccent.B);
+            _studioHairlineBrush.Color = hcFg;
+        }
+        else
+        {
+            FooterBorderBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(34, 255, 255, 255);
+            DividerBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(36, 255, 255, 255);
+            SwatchBorderBrush.Color = light ? Color.FromArgb(90, 15, 23, 42) : Color.FromArgb(120, 255, 255, 255);
+
+            _studioCardBgBrush.Color = light ? Color.FromArgb(115, 241, 245, 249) : Color.FromArgb(14, 255, 255, 255);
+            _studioCardBorderBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(26, 255, 255, 255);
+            _studioChipBgBrush.Color = light ? Color.FromArgb(95, 226, 232, 240) : Color.FromArgb(20, 255, 255, 255);
+            _studioTagBgBrush.Color = light ? Color.FromArgb(140, 226, 232, 240) : Color.FromArgb(42, 255, 255, 255);
+            _studioMutedFgBrush.Color = light ? Color.FromArgb(255, 71, 85, 105) : Color.FromArgb(255, 198, 208, 222);
+            _studioAccentTintBrush.Color = Color.FromArgb(light ? (byte)34 : (byte)48, accent.R, accent.G, accent.B);
+            _studioAccentBorderBrush.Color = Color.FromArgb(light ? (byte)130 : (byte)145, accent.R, accent.G, accent.B);
+
+            _studioSegmentTrackBgBrush.Color = light ? Color.FromArgb(24, 15, 23, 42) : Color.FromArgb(56, 8, 13, 22);
+            _studioSegmentBorderBrush.Color = light ? Color.FromArgb(32, 15, 23, 42) : Color.FromArgb(34, 255, 255, 255);
+            _studioSegmentActiveBgBrush.Color = light
+                ? Color.FromArgb(42, accent.R, accent.G, accent.B)
+                : Color.FromArgb(54, accent.R, accent.G, accent.B);
+            _studioPresetBgBrush.Color = light ? Color.FromArgb(128, 255, 255, 255) : Color.FromArgb(16, 255, 255, 255);
+            _studioGhostHoverBrush.Color = light ? Color.FromArgb(16, 15, 23, 42) : Color.FromArgb(20, 255, 255, 255);
+            _studioGhostPressedBrush.Color = light ? Color.FromArgb(26, 15, 23, 42) : Color.FromArgb(30, 255, 255, 255);
+            _studioHairlineBrush.Color = light ? Color.FromArgb(30, 15, 23, 42) : Color.FromArgb(28, 255, 255, 255);
+        }
 
         SyncWorkspaceTabTheme();
         _framingCanvas?.ApplyThemeBrushes();

@@ -92,25 +92,33 @@ internal static partial class WorkshopSubscriptions
         return descending ? right.CompareTo(left) : left.CompareTo(right);
     }
 
-    public static Task<IReadOnlyDictionary<ulong, uint>> ReadSubscriptionTimesAsync(string? executable) =>
+    public static Task<IReadOnlyDictionary<ulong, uint>> ReadSubscriptionTimesAsync(
+        string? executable,
+        CancellationToken cancellation = default) =>
         Task.Run<IReadOnlyDictionary<ulong, uint>>(() =>
         {
+            cancellation.ThrowIfCancellationRequested();
             lock (Gate)
             {
+                cancellation.ThrowIfCancellationRequested();
                 var steam = AcquireClientLocked(executable);
-                return steam.ReadSubscriptionTimes();
+                return steam.ReadSubscriptionTimes(cancellation);
             }
-        });
+        }, cancellation);
 
-    public static Task<IReadOnlyDictionary<ulong, WorkshopSubscribedStats>> ReadSubscribedStatsAsync(string? executable) =>
+    public static Task<IReadOnlyDictionary<ulong, WorkshopSubscribedStats>> ReadSubscribedStatsAsync(
+        string? executable,
+        CancellationToken cancellation = default) =>
         Task.Run<IReadOnlyDictionary<ulong, WorkshopSubscribedStats>>(() =>
         {
+            cancellation.ThrowIfCancellationRequested();
             lock (Gate)
             {
+                cancellation.ThrowIfCancellationRequested();
                 var steam = AcquireClientLocked(executable);
-                return steam.ReadSubscribedStats();
+                return steam.ReadSubscribedStats(cancellation);
             }
-        });
+        }, cancellation);
 
     public static Dictionary<ulong, WorkshopSubscribedStats> ReadStatsCache(string profileDirectory)
     {
@@ -191,17 +199,17 @@ internal static partial class WorkshopSubscriptions
             [FieldOffset(9764)] public float Score;
         }
 
-        public Dictionary<ulong, uint> ReadSubscriptionTimes()
+        public Dictionary<ulong, uint> ReadSubscriptionTimes(CancellationToken cancellation = default)
         {
             var times = new Dictionary<ulong, uint>();
             ReadUserItems(SubscribedList, SubscriptionDateDescending, "订阅时间", item =>
             {
                 if (item.AddedToUserList != 0) times[item.Id] = item.AddedToUserList;
-            }, CancellationToken.None);
+            }, cancellation);
             return times;
         }
 
-        public Dictionary<ulong, WorkshopSubscribedStats> ReadSubscribedStats()
+        public Dictionary<ulong, WorkshopSubscribedStats> ReadSubscribedStats(CancellationToken cancellation = default)
         {
             var stats = new Dictionary<ulong, WorkshopSubscribedStats>();
             var getStat = NativeLibrary.TryGetExport(_library, "SteamAPI_ISteamUGC_GetQueryUGCStatistic", out nint statExport)
@@ -227,7 +235,7 @@ internal static partial class WorkshopSubscriptions
                     item.VotesDown,
                     item.Score,
                     item.AcceptedForUse != 0);
-            }, CancellationToken.None);
+            }, cancellation);
             return stats;
         }
 

@@ -74,6 +74,9 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private SolidColorBrush? _cardBrush;
     private SolidColorBrush? _cardBorderBrush;
     private SolidColorBrush? _subtleBrush;
+    private readonly SolidColorBrush _pkgAvailDarkBrush = new(Color.FromArgb(0xFF, 0xE2, 0xE8, 0xF0));
+    private readonly SolidColorBrush _previewEmptyHintDarkBrush = new(Color.FromArgb(0xFF, 0xA9, 0xDE, 0xFF));
+    private readonly SolidColorBrush _previewEmptyPlateDarkBrush = new(Color.FromArgb(0x66, 0x08, 0x0D, 0x16));
     private bool? _isUnpackToolbarTwoRows;
     private bool? _isExportActionBarCompact;
     private bool _canCaptureEmptyPreview;
@@ -316,13 +319,13 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
         bool darkTranslucent = !palette.IsLight && palette.IsTranslucent && !theme.IsHighContrast;
         PkgAvailabilityText.Foreground = darkTranslucent
-            ? new SolidColorBrush(Color.FromArgb(0xFF, 0xE2, 0xE8, 0xF0))
+            ? _pkgAvailDarkBrush
             : ThemeService.Brush("TextSecondaryBrush");
         PreviewEmptyHintText.Foreground = darkTranslucent
-            ? new SolidColorBrush(Color.FromArgb(0xFF, 0xA9, 0xDE, 0xFF))
+            ? _previewEmptyHintDarkBrush
             : ThemeService.Brush("PrimaryBrush");
         PreviewEmptyPlate.Background = darkTranslucent
-            ? new SolidColorBrush(Color.FromArgb(0x66, 0x08, 0x0D, 0x16))
+            ? _previewEmptyPlateDarkBrush
             : _subtleBrush;
         PreviewEmptyPlate.BorderBrush = _cardBorderBrush;
         SourceResBadgeBorder.Background = _subtleBrush;

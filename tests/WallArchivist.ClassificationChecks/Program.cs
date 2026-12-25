@@ -642,6 +642,7 @@ WallArchivist.ClassificationChecks.BilibiliV3CoreChecks.Run(Check);
 WallArchivist.ClassificationChecks.BilibiliWave1OverhaulChecks.Run(Check);
 WallArchivist.ClassificationChecks.BilibiliWave2OverhaulChecks.Run(Check);
 WallArchivist.ClassificationChecks.W6PerformanceAndUxChecks.Run(Check);
+WallArchivist.ClassificationChecks.W9HardeningAndTestsChecks.Run(Check);
 WallArchivist.ClassificationChecks.GuideAndLocalizationChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 

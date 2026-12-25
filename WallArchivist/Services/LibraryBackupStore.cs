@@ -258,9 +258,21 @@ internal sealed class LibraryBackupStore(string profile)
                     string target = ThemePresetStore.PresetArtworkPath(profile, id);
                     if (File.Exists(target)) continue;
                     byte[] pngBytes = Convert.FromBase64String(b64);
-                    string temp = $"{target}.{Guid.NewGuid():N}.tmp";
-                    File.WriteAllBytes(temp, pngBytes);
-                    File.Move(temp, target, overwrite: true);
+                    string? temp = $"{target}.{Guid.NewGuid():N}.tmp";
+                    try
+                    {
+                        File.WriteAllBytes(temp, pngBytes);
+                        File.Move(temp, target, overwrite: true);
+                        temp = null;
+                    }
+                    finally
+                    {
+                        if (temp is not null)
+                        {
+                            try { if (File.Exists(temp)) File.Delete(temp); }
+                            catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException) { }
+                        }
+                    }
                     createdArtwork.Add(target);
                 }
             }

@@ -14,10 +14,10 @@ public sealed partial class WorkshopBrowserWindow
 {
     private static readonly SolidColorBrush HoverBorderDarkBrush = new(WindowMaterialHelper.ToWinUiColor(CardLayoutSpec.HoverBorderDark));
     private static readonly SolidColorBrush HoverBorderLightBrush = new(WindowMaterialHelper.ToWinUiColor(CardLayoutSpec.HoverBorderLight));
-    private static readonly SolidColorBrush CoverBadgeBgBrush = new(Windows.UI.Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
-    private static readonly SolidColorBrush CoverBadgeTextBrush = new(Windows.UI.Color.FromArgb(0xFF, 0xF2, 0xF6, 0xFC));
-    private static readonly SolidColorBrush QuickActionBgBrush = new(Windows.UI.Color.FromArgb(0xCC, 0x0B, 0x10, 0x1A));
-    private static readonly SolidColorBrush QuickActionBorderBrush = new(Windows.UI.Color.FromArgb(0x4D, 0xFF, 0xFF, 0xFF));
+    private readonly SolidColorBrush CoverBadgeBgBrush = new(Windows.UI.Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
+    private readonly SolidColorBrush CoverBadgeTextBrush = new(Windows.UI.Color.FromArgb(0xFF, 0xF2, 0xF6, 0xFC));
+    private readonly SolidColorBrush QuickActionBgBrush = new(Windows.UI.Color.FromArgb(0xCC, 0x0B, 0x10, 0x1A));
+    private readonly SolidColorBrush QuickActionBorderBrush = new(Windows.UI.Color.FromArgb(0x4D, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush InstalledCheckBrush = new(Windows.UI.Color.FromArgb(0xFF, 0x6C, 0xCB, 0x5F));
     private static readonly Thickness CardZeroThickness = new(0);
     private static readonly Thickness CardOneThickness = new(1);
@@ -69,6 +69,23 @@ public sealed partial class WorkshopBrowserWindow
         _frost.GradientStops[0].Color = WindowMaterialHelper.ToWinUiColor(palette.PillBorder with { A = 54 });
         _frost.GradientStops[1].Color = WindowMaterialHelper.ToWinUiColor(palette.SpecStrip with { A = 94 });
         _frost.GradientStops[2].Color = WindowMaterialHelper.ToWinUiColor(palette.CardHover with { A = 146 });
+
+        if (ThemeService.Active.IsHighContrast)
+        {
+            var hcBg = ThemeService.Brush("BackgroundBrush").Color;
+            var hcFg = ThemeService.Brush("TextPrimaryBrush").Color;
+            CoverBadgeBgBrush.Color = hcBg;
+            CoverBadgeTextBrush.Color = hcFg;
+            QuickActionBgBrush.Color = hcBg;
+            QuickActionBorderBrush.Color = hcFg;
+        }
+        else
+        {
+            CoverBadgeBgBrush.Color = Windows.UI.Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18);
+            CoverBadgeTextBrush.Color = Windows.UI.Color.FromArgb(0xFF, 0xF2, 0xF6, 0xFC);
+            QuickActionBgBrush.Color = Windows.UI.Color.FromArgb(0xCC, 0x0B, 0x10, 0x1A);
+            QuickActionBorderBrush.Color = Windows.UI.Color.FromArgb(0x4D, 0xFF, 0xFF, 0xFF);
+        }
 
         if (!palette.IsTranslucent)
         {

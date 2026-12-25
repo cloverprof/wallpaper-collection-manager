@@ -313,16 +313,23 @@ internal sealed class BilibiliSessionStore
             Directory.CreateDirectory(dir);
 
         byte[] plain = JsonSerializer.SerializeToUtf8Bytes(session, JsonOptions);
+        string? tempPath = null;
         try
         {
             byte[] encrypted = WindowsDpapi.ProtectCurrentUser(plain, SessionEntropy);
-            string tempPath = SessionFilePath + ".tmp";
+            tempPath = $"{SessionFilePath}.{Guid.NewGuid():N}.tmp";
             File.WriteAllBytes(tempPath, encrypted);
             File.Move(tempPath, SessionFilePath, overwrite: true);
+            tempPath = null;
         }
         finally
         {
             CryptographicOperations.ZeroMemory(plain);
+            if (tempPath is not null)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
         }
     }
 
@@ -361,9 +368,19 @@ internal sealed class BilibiliSessionStore
         {
             if (File.Exists(SessionFilePath))
                 File.Delete(SessionFilePath);
-            string tempPath = SessionFilePath + ".tmp";
-            if (File.Exists(tempPath))
-                File.Delete(tempPath);
+            string legacyTempPath = SessionFilePath + ".tmp";
+            if (File.Exists(legacyTempPath))
+                File.Delete(legacyTempPath);
+            string? dir = Path.GetDirectoryName(SessionFilePath);
+            string baseName = Path.GetFileName(SessionFilePath);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+            {
+                foreach (string stale in Directory.GetFiles(dir, baseName + ".*.tmp"))
+                {
+                    try { File.Delete(stale); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

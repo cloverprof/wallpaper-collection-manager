@@ -125,6 +125,8 @@
     <Compile Include="..\..\WallArchivist\Services\WallpaperHdExportPreferences.cs" Link="WallpaperHdExportPreferences.cs" />
     <Compile Include="..\..\WallArchivist\Services\BatchToolbarModel.cs" Link="BatchToolbarModel.cs" />
     <Compile Include="..\..\WallArchivist\Services\TagOrganizerState.cs" Link="TagOrganizerState.cs" />
+    <Compile Include="..\..\WallArchivist\Services\ShellOpenHelper.cs" Link="ShellOpenHelper.cs" />
+    <Compile Include="..\..\WallArchivist\Services\MemoryTrimHelper.cs" Link="MemoryTrimHelper.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopSubscriptions*.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
