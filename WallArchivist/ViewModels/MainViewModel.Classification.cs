@@ -492,41 +492,61 @@ public partial class MainViewModel
     private Task InitializeClassificationAsync(IEnumerable<string> libraryPaths) =>
         WithClassificationUpdateAsync(async () =>
     {
-        LoadedClassificationRules? loaded = null;
-        LoadedCommunityLayer? community = null;
-        string? notice = null;
-        try
+        var libPathsSnapshot = libraryPaths as string[] ?? libraryPaths.ToArray();
+
+        // Execute all 7 independent startup disk reads in parallel off the UI thread (eliminates 7 UI hops).
+        var communityTask = Task.Run<(LoadedCommunityLayer? Layer, string? Error)>(() =>
         {
-            community = await Task.Run(_classificationStore.ReadCommunityLayer);
-            if (community.Notice is not null) notice = community.Notice;
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            try
+            {
+                var c = _classificationStore.ReadCommunityLayer();
+                return (c, c.Notice);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            {
+                return (null, UiText.Get("无法加载社区分类库，已仅使用本地规则。"));
+            }
+        });
+        var rulesTask = Task.Run<(LoadedClassificationRules? Loaded, string? Error)>(() =>
         {
-            notice = UiText.Get("无法加载社区分类库，已仅使用本地规则。");
-        }
-        try
+            try
+            {
+                var l = _classificationStore.ReadRules();
+                return (l, l.IsLocal ? l.Notice : null);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            {
+                return (null, UiText.Get("无法加载关键词规则。仍可以按作者、类型和原有标签筛选。"));
+            }
+        });
+        var cacheTask = Task.Run(_classificationStore.ReadWorkshopCache);
+        var dirSettingsTask = Task.Run(_classificationStore.ReadDirectorySettings);
+        var pinnedTask = Task.Run(_pinnedItems.Load);
+        var overridesTask = Task.Run<(Dictionary<string, WallpaperTagOverrides>? Overrides, bool Readable, string? Error)>(() =>
         {
-            loaded = await Task.Run(_classificationStore.ReadRules);
-            if (loaded.IsLocal && loaded.Notice is not null) notice = loaded.Notice;
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
-        {
-            notice = UiText.Get("无法加载关键词规则。仍可以按作者、类型和原有标签筛选。");
-        }
-        var cache = await Task.Run(_classificationStore.ReadWorkshopCache);
-        _directorySettings = await Task.Run(_classificationStore.ReadDirectorySettings);
-        await Task.Run(_pinnedItems.Load);
-        try
-        {
-            _wallpaperTagOverrides = await Task.Run(_classificationStore.ReadTagOverrides);
-            _tagOverridesReadable = true;
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
-        {
-            _tagOverridesReadable = false;
-            notice = UiText.Get("手动标签无法读取。请检查配置目录下的 classification.manual.json。");
-        }
-        _enginePreferences = await Task.Run(() => EnginePreferences.Read(libraryPaths));
+            try
+            {
+                return (_classificationStore.ReadTagOverrides(), true, null);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            {
+                return (null, false, UiText.Get("手动标签无法读取。请检查配置目录下的 classification.manual.json。"));
+            }
+        });
+        var enginePrefsTask = Task.Run(() => EnginePreferences.Read(libPathsSnapshot));
+
+        await Task.WhenAll(communityTask, rulesTask, cacheTask, dirSettingsTask, pinnedTask, overridesTask, enginePrefsTask);
+
+        var (community, communityNotice) = await communityTask;
+        var (loaded, rulesNotice) = await rulesTask;
+        var cache = await cacheTask;
+        _directorySettings = await dirSettingsTask;
+        var (overrides, overridesReadable, overridesNotice) = await overridesTask;
+        if (overrides is not null) _wallpaperTagOverrides = overrides;
+        _tagOverridesReadable = overridesReadable;
+        _enginePreferences = await enginePrefsTask;
+
+        string? notice = overridesNotice ?? rulesNotice ?? communityNotice;
         _communityRules = community?.Rules ?? new ClassificationRules(ClassificationRules.CurrentVersion, [], [], null);
         _communityState = community?.State ?? new CommunityLocalState();
         _communitySha256 = community?.Sha256 ?? "";

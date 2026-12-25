@@ -8,11 +8,14 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using WallArchivist.Services;
 using WallArchivist.ViewModels;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace WallArchivist.Views
 {
@@ -43,6 +46,7 @@ namespace WallArchivist.Views
         private string? _currentPlaylist;
         private string? _pendingDeletePlaylist;
         private DispatcherTimer? _deleteConfirmTimer;
+        private readonly List<(string Description, Action Undo, bool IsWeTab)> _undoStack = [];
         private bool _closed;
 
         // Tab 2 (Wallpaper Engine native playlists — merged directly into this dialog)
@@ -132,6 +136,8 @@ namespace WallArchivist.Views
             _closed = true;
             _weSaveCancellation?.Cancel();
             ResetDeleteConfirmation();
+            _undoStack.Clear();
+            PreviewKeyDown -= PlaylistEditorDialog_PreviewKeyDown;
             ReviewSetVisuals.ClearImagesInTree(PlaylistListView.ItemsPanelRoot);
             ReviewSetVisuals.ClearImagesInTree(WePlaylistItems.ItemsPanelRoot);
             _rows.Clear();
@@ -173,8 +179,60 @@ namespace WallArchivist.Views
             IntervalComboBox.SelectionChanged += IntervalComboBox_SelectionChanged;
             PlaylistComboBox.SelectionChanged += PlaylistComboBox_SelectionChanged;
             PlaylistListView.DragItemsCompleted += PlaylistListView_DragItemsCompleted;
+            PreviewKeyDown += PlaylistEditorDialog_PreviewKeyDown;
 
             UpdatePlaybackStatusDisplay();
+            UpdateUndoBanner();
+        }
+
+        private void PlaylistEditorDialog_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+        {
+            if (_closed || _undoStack.Count == 0 || e.Key != VirtualKey.Z) return;
+            bool ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
+            if (!ctrl) return;
+            if (XamlRoot is { } xamlRoot && FocusManager.GetFocusedElement(xamlRoot) is TextBox or PasswordBox or RichEditBox)
+                return;
+            e.Handled = true;
+            PerformDialogUndo();
+        }
+
+        private void PushUndo(string description, Action undo, bool isWeTab)
+        {
+            _undoStack.Add((description, undo, isWeTab));
+            while (_undoStack.Count > 20)
+                _undoStack.RemoveAt(0);
+            UpdateUndoBanner();
+        }
+
+        private void UndoBannerButton_Click(object sender, RoutedEventArgs e) => PerformDialogUndo();
+
+        private void PerformDialogUndo()
+        {
+            if (_closed || _undoStack.Count == 0) return;
+            var entry = _undoStack[^1];
+            _undoStack.RemoveAt(_undoStack.Count - 1);
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            try
+            {
+                entry.Undo();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"PlaylistEditorDialog undo failed: {ex.Message}");
+            }
+            UpdateUndoBanner();
+        }
+
+        private void UpdateUndoBanner()
+        {
+            if (_undoStack.Count == 0)
+            {
+                UndoBanner.Visibility = Visibility.Collapsed;
+                UndoBannerText.Text = "";
+                return;
+            }
+            UndoBannerText.Text = _undoStack[^1].Description;
+            UndoBanner.Visibility = Visibility.Visible;
         }
 
         private void PlaylistListView_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args) =>
@@ -371,8 +429,19 @@ namespace WallArchivist.Views
         {
             if (sender is Button button && button.Tag is WallpaperInfo wallpaper && _viewModel != null && _currentPlaylist != null)
             {
-                _viewModel.RemoveWallpaperFromPlaylist(wallpaper, _currentPlaylist);
-                LoadPlaylistContent(_currentPlaylist);
+                string playlistName = _currentPlaylist;
+                var previousItems = _viewModel.GetPlaylistContent(playlistName).ToList();
+                _viewModel.RemoveWallpaperFromPlaylist(wallpaper, playlistName);
+                LoadPlaylistContent(playlistName);
+                PushUndo(UiText.Format($"已移出「{wallpaper.DisplayName}」"), () =>
+                {
+                    if (_viewModel is null) return;
+                    if (!_viewModel.Playlists.Contains(playlistName))
+                        _viewModel.AddPlaylist(playlistName);
+                    _viewModel.SavePlaylistContent(playlistName, previousItems);
+                    ModeSelectorBar.SelectedItem = WaTabItem;
+                    RefreshPlaylistSelector(playlistName);
+                }, isWeTab: false);
             }
         }
 
@@ -432,9 +501,20 @@ namespace WallArchivist.Views
             }
 
             ResetDeleteConfirmation();
+            var previousItems = _viewModel.GetPlaylistContent(selectedPlaylist).ToList();
             _viewModel.DeletePlaylist(selectedPlaylist);
             RefreshPlaylistSelector();
             UpdatePlaybackStatusDisplay();
+            PushUndo(UiText.Format($"已删除播放列表「{selectedPlaylist}」"), () =>
+            {
+                if (_viewModel is null) return;
+                if (!_viewModel.Playlists.Contains(selectedPlaylist))
+                    _viewModel.AddPlaylist(selectedPlaylist);
+                _viewModel.SavePlaylistContent(selectedPlaylist, previousItems);
+                ModeSelectorBar.SelectedItem = WaTabItem;
+                RefreshPlaylistSelector(selectedPlaylist);
+                UpdatePlaybackStatusDisplay();
+            }, isWeTab: false);
         }
 
         private void StartPlaybackButton_Click(object sender, RoutedEventArgs e)
@@ -628,6 +708,8 @@ namespace WallArchivist.Views
 
         private void LoadWeDraft(EnginePlaylistSnapshot? snapshot)
         {
+            _undoStack.RemoveAll(entry => entry.IsWeTab);
+            UpdateUndoBanner();
             _weCurrent = snapshot;
             _weOriginalName = snapshot is null ? "" : snapshot.CloudManaged ? LocalWeCopyName(snapshot.Name) : snapshot.Name;
             WePlaylistName.Text = _weOriginalName;
@@ -712,7 +794,21 @@ namespace WallArchivist.Views
         private void WeRemoveRowButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is Button { Tag: EnginePlaylistRow row })
-                _weItems.Remove(row);
+            {
+                int removedIndex = _weItems.IndexOf(row);
+                if (removedIndex < 0) return;
+                var targetSnapshot = _weCurrent;
+                _weItems.RemoveAt(removedIndex);
+                PushUndo(UiText.Format($"已移出「{row.Title}」"), () =>
+                {
+                    if (!ReferenceEquals(_weCurrent, targetSnapshot)) return;
+                    ModeSelectorBar.SelectedItem = WeTabItem;
+                    int insertAt = Math.Clamp(removedIndex, 0, _weItems.Count);
+                    _weItems.Insert(insertAt, row);
+                    WePlaylistItems.SelectedIndex = insertAt;
+                    UpdateWeActions();
+                }, isWeTab: true);
+            }
         }
 
         private async void WeSaveButton_Click(object sender, RoutedEventArgs e)

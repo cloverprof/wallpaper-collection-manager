@@ -282,8 +282,9 @@ namespace WallArchivist.Services
                     };
                 }
 
-                string jsonContent = File.ReadAllText(projectJsonPath);
-                ProjectJson? projectJson = JsonSerializer.Deserialize<ProjectJson>(jsonContent);
+                ProjectJson? projectJson;
+                using (var projectFs = new FileStream(projectJsonPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                    projectJson = JsonSerializer.Deserialize<ProjectJson>(projectFs);
                 if (projectJson is null) return null;
 
                 string[] workshopTags = projectJson.tags.ValueKind == JsonValueKind.Array
@@ -359,9 +360,8 @@ namespace WallArchivist.Services
                 return true;
             try
             {
-                string raw = File.ReadAllText(projectJsonPath);
-                if (!raw.Contains("approved", StringComparison.OrdinalIgnoreCase)) return false;
-                using var doc = JsonDocument.Parse(raw);
+                using var fs = new FileStream(projectJsonPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                using var doc = JsonDocument.Parse(fs);
                 return doc.RootElement.ValueKind == JsonValueKind.Object
                     && doc.RootElement.TryGetProperty("approved", out var prop)
                     && prop.ValueKind == JsonValueKind.True;

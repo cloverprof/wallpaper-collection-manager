@@ -222,7 +222,8 @@ internal static class LibraryHealthScanner
             {
                 try
                 {
-                    var contents = JsonSerializer.Deserialize<Dictionary<string, List<WallpaperInfo>>>(File.ReadAllText(playlistContentsPath));
+                    using var plFs = File.OpenRead(playlistContentsPath);
+                    var contents = JsonSerializer.Deserialize<Dictionary<string, List<WallpaperInfo>>>(plFs);
                     if (contents is not null)
                     {
                         foreach (var (plName, items) in contents)
@@ -276,8 +277,8 @@ internal static class LibraryHealthScanner
             string manualPath = Path.Combine(profileDirectory, "classification.manual.json");
             if (File.Exists(manualPath))
             {
-                var records = JsonSerializer.Deserialize<Dictionary<string, WallpaperTagOverrides>>(
-                    File.ReadAllText(manualPath), ClassificationRules.JsonOptions);
+                var records = DeserializeFile<Dictionary<string, WallpaperTagOverrides>>(
+                    manualPath, ClassificationRules.JsonOptions);
                 if (records is not null)
                 {
                     int before = records.Count;
@@ -300,7 +301,7 @@ internal static class LibraryHealthScanner
             string metaPath = Path.Combine(profileDirectory, "metadata.json");
             if (File.Exists(metaPath))
             {
-                var meta = JsonSerializer.Deserialize<Dictionary<string, WallpaperMetadata>>(File.ReadAllText(metaPath));
+                var meta = DeserializeFile<Dictionary<string, WallpaperMetadata>>(metaPath);
                 if (meta is not null)
                 {
                     int before = meta.Count;
@@ -322,7 +323,7 @@ internal static class LibraryHealthScanner
             string favPath = Path.Combine(profileDirectory, "favorites.json");
             if (File.Exists(favPath))
             {
-                var favs = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(favPath));
+                var favs = DeserializeFile<List<string>>(favPath);
                 if (favs is not null)
                 {
                     int diff = favs.RemoveAll(favKeys.Contains);
@@ -341,7 +342,7 @@ internal static class LibraryHealthScanner
             string plPath = Path.Combine(profileDirectory, "playlist_contents.json");
             if (File.Exists(plPath))
             {
-                var contents = JsonSerializer.Deserialize<Dictionary<string, List<WallpaperInfo>>>(File.ReadAllText(plPath));
+                var contents = DeserializeFile<Dictionary<string, List<WallpaperInfo>>>(plPath);
                 if (contents is not null)
                 {
                     int diff = 0;
@@ -383,5 +384,11 @@ internal static class LibraryHealthScanner
         }
 
         return removed;
+    }
+
+    private static T? DeserializeFile<T>(string path, JsonSerializerOptions? options = null)
+    {
+        using var fs = File.OpenRead(path);
+        return JsonSerializer.Deserialize<T>(fs, options);
     }
 }

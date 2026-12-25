@@ -1044,11 +1044,21 @@ public sealed partial class WallpaperSetsView : UserControl
             menu.Items.Add(MoveAction(row, id));
             var remove = new MenuFlyoutItem { Text = UiText.Get("移出此文件夹"), Icon = new SymbolIcon(Symbol.Remove) };
             ToolTipService.SetToolTip(remove, UiText.Get("从当前壁纸集移除这张壁纸的引用。"));
-            remove.Click += (_, _) => ChangeDirectory(() =>
+            remove.Click += (_, _) =>
             {
-                _store.RemoveWallpaper(id, item.Key);
-                _onSetsChanged?.Invoke();
-            });
+                string beforeJson = _store.SnapshotJson();
+                string undoDesc = UiText.Format($"移出壁纸「{row.Title}」");
+                ChangeDirectory(() =>
+                {
+                    _store.RemoveWallpaper(id, item.Key);
+                    _onSetsChanged?.Invoke();
+                    _model.UndoManager.Push(
+                        undoDesc,
+                        () => _store.RestoreFromJson(beforeJson),
+                        UndoEffects.WallpaperSets);
+                    _onUndoableToast?.Invoke(UiText.Get("已移出文件夹"), undoDesc);
+                });
+            };
             menu.Items.Add(remove);
         }
         menu.ShowAt(anchor);
@@ -1162,11 +1172,24 @@ public sealed partial class WallpaperSetsView : UserControl
             new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap },
             UiText.Get("删除"), ContentDialogButton.Close);
         if (await TryShowSetDialogAsync(dialog) == ContentDialogResult.Primary)
+        {
+            string beforeJson = _store.SnapshotJson();
+            string undoDesc = isSmart
+                ? UiText.Format($"删除智能集「{folder.Name}」")
+                : (folder.ParentId is null
+                    ? UiText.Format($"删除壁纸集「{folder.Name}」")
+                    : UiText.Format($"删除文件夹「{folder.Name}」"));
             ChangeDirectory(() =>
             {
                 _store.RemoveFolder(folder.Id);
                 _onSetsChanged?.Invoke();
+                _model.UndoManager.Push(
+                    undoDesc,
+                    () => _store.RestoreFromJson(beforeJson),
+                    UndoEffects.WallpaperSets);
+                _onUndoableToast?.Invoke(UiText.Get("已删除"), undoDesc);
             });
+        }
     }
 
     private async Task<string?> AskNameAsync(string title, Guid? parent, WallpaperSetFolder? folder = null)

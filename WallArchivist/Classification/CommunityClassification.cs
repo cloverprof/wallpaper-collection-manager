@@ -1042,8 +1042,10 @@ internal static class CommunityClassification
         foreach (string file in submissionFiles)
         {
             string fileName = Path.GetFileName(file);
-            string raw = File.ReadAllText(file, Encoding.UTF8);
-            var sanitized = SanitizeAndValidate(raw, baselineCatalog: mergedCatalog, excludeExplicitAdultWorks: false);
+            CommunitySanitizeResult sanitized;
+            using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            using (var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
+                sanitized = SanitizeAndValidate(sr.ReadToEnd(), baselineCatalog: mergedCatalog, excludeExplicitAdultWorks: false);
 
             foreach (var diag in sanitized.Diagnostics)
                 diagnostics.Add(diag with { Message = $"[{fileName}] {diag.Message}" });
@@ -1070,8 +1072,10 @@ internal static class CommunityClassification
         Dictionary<string, ItemLabels>? authoritativeItems = null;
         if (File.Exists(overridesPath))
         {
-            string rawOverride = File.ReadAllText(overridesPath, Encoding.UTF8);
-            var overrideResult = SanitizeAndValidate(rawOverride, baselineCatalog: mergedCatalog, excludeExplicitAdultWorks: false);
+            CommunitySanitizeResult overrideResult;
+            using (var fs = new FileStream(overridesPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+            using (var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
+                overrideResult = SanitizeAndValidate(sr.ReadToEnd(), baselineCatalog: mergedCatalog, excludeExplicitAdultWorks: false);
             foreach (var diag in overrideResult.Diagnostics)
                 diagnostics.Add(diag with { Message = $"[overrides.json] {diag.Message}" });
 

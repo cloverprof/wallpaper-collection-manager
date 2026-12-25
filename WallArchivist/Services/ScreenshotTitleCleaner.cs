@@ -32,7 +32,7 @@ internal sealed record CleanedScreenshotTitle(
     ScreenshotCardSuitability Suitability,
     string? SuitabilityReason);
 
-internal static class ScreenshotTitleCleaner
+internal static partial class ScreenshotTitleCleaner
 {
     private static readonly Regex BilibiliNoiseUrlPattern = new(
         @"https?://(?:www\.|m\.|space\.)?(?:bilibili\.com|b23\.tv)/\S*",
@@ -100,7 +100,7 @@ internal static class ScreenshotTitleCleaner
 
         string joined = JoinWrappedOcrLines(keptLines);
         joined = NormalizeOcrBracketArtifacts(joined);
-        return Regex.Replace(joined, @"\s{2,}", " ").Trim();
+        return MultiSpaceRegex().Replace(joined, " ").Trim();
     }
 
     public static CleanedScreenshotTitle Analyze(string? rawOcrOrUserText, bool isTruncated = false)
@@ -207,7 +207,7 @@ internal static class ScreenshotTitleCleaner
 
         // Priority 3: Bare 9-10 digit candidate via WorkshopSubscriptions.ParseWorkshopIds (must be validated by Steam consumerApp==431960)
         // Strip dates like 20261213 and resolutions like 3840x2160 first
-        string bareSanitized = Regex.Replace(sanitized, @"\b(?:19|20)\d{2}[-./]?\d{2}[-./]?\d{2}\b", " ");
+        string bareSanitized = DateLikeStripRegex().Replace(sanitized, " ");
         var parsed = WorkshopSubscriptions.ParseWorkshopIds(bareSanitized);
         if (parsed.Ids.Length > 0)
             return (parsed.Ids, ScreenshotIdSourceKind.OcrBareCandidate);
@@ -235,7 +235,7 @@ internal static class ScreenshotTitleCleaner
         working = BilibiliNoiseUrlPattern.Replace(working, " ");
 
         // Split by vertical bar separators (｜, |, 丨) into top-level clauses
-        string[] rawSegments = Regex.Split(working, @"\s*[｜|丨]\s*");
+        string[] rawSegments = VerticalBarSplitRegex().Split(working);
         var keptSegments = new List<string>();
         foreach (string rawSeg in rawSegments)
         {
@@ -252,16 +252,16 @@ internal static class ScreenshotTitleCleaner
                 if (inner.Length == 0 || IsPureBoilerplate(inner))
                     return " ";
                 // If a leading bracket mixes a tool tag with explicit "动态壁纸" (e.g. [krea2_动态壁纸]), drop the boilerplate tag cleanly
-                if (match.Index == 0 && Regex.IsMatch(inner, @"(?:动态壁纸|静态壁纸|壁纸分享|壁纸推荐)", RegexOptions.IgnoreCase))
+                if (match.Index == 0 && LeadingWallpaperBracketRegex().IsMatch(inner))
                 {
                     string rem = GenericBoilerplateTokenPattern.Replace(inner, "").Trim(' ', '_', '-', '·', '/');
-                    if (rem.Length == 0 || Regex.IsMatch(rem, @"^[A-Za-z0-9._-]{1,12}$"))
+                    if (rem.Length == 0 || ShortAsciiToolTagRegex().IsMatch(rem))
                         return " ";
                     return $" {rem} ";
                 }
                 // Keep proper noun text (unwrap decorative brackets 【...】 / [...] / leading ASCII tag (...))
                 char open = match.Groups[1].Value[0];
-                if (open is '【' or '[' || (open == '(' && match.Index == 0 && Regex.IsMatch(inner, @"^[A-Za-z0-9 _.-]{2,32}$")))
+                if (open is '【' or '[' || (open == '(' && match.Index == 0 && LeadingAsciiParenTagRegex().IsMatch(inner)))
                     return $" {inner} ";
                 return match.Value;
             });
@@ -282,14 +282,14 @@ internal static class ScreenshotTitleCleaner
         }
 
         string result = string.Join(" ", keptSegments);
-        result = Regex.Replace(result, @"\s{2,}", " ").Trim();
+        result = MultiSpaceRegex().Replace(result, " ").Trim();
         return result;
     }
 
     private static bool IsPureBoilerplate(string segment)
     {
         string residual = GenericBoilerplateTokenPattern.Replace(segment, "");
-        residual = Regex.Replace(residual, @"[\s【】\[\]（）\(\)《》〈〉「」『』<>|｜丨\-—_~～!！?？.,，。:：;；/\\·•+＋&＆]+", "");
+        residual = PureBoilerplatePunctRegex().Replace(residual, "");
         return residual.Length == 0;
     }
 
@@ -299,7 +299,7 @@ internal static class ScreenshotTitleCleaner
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (Match m in SpecTokenExtractPattern.Matches(text))
         {
-            string val = Regex.Replace(m.Value.Trim(), @"\s+", "");
+            string val = AnyWhitespaceRegex().Replace(m.Value.Trim(), "");
             if (val.Equals("4k", StringComparison.OrdinalIgnoreCase)) val = "4K";
             else if (val.Equals("2k", StringComparison.OrdinalIgnoreCase)) val = "2K";
             else if (val.Equals("8k", StringComparison.OrdinalIgnoreCase)) val = "8K";
@@ -317,7 +317,7 @@ internal static class ScreenshotTitleCleaner
 
         void TryAdd(string? q)
         {
-            string trimmed = Regex.Replace((q ?? "").Trim(), @"\s{2,}", " ");
+            string trimmed = MultiSpaceRegex().Replace((q ?? "").Trim(), " ");
             if (trimmed.Length < 2) return;
             if (IsPureBoilerplate(trimmed)) return;
             if (seen.Add(trimmed)) list.Add(trimmed);
@@ -326,14 +326,14 @@ internal static class ScreenshotTitleCleaner
         // Fallback 1: For 3+ word Latin/alphanumeric titles (e.g. "PROJECT NEON GEMINI"),
         // prioritize the trailing 2 significant tokens ("NEON GEMINI") ahead of single-word fallbacks.
         var words = cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (words.Length >= 3 && words.All(w => Regex.IsMatch(w, @"^[A-Za-z0-9._-]+$")))
+        if (words.Length >= 3 && words.All(w => AsciiWordTokenRegex().IsMatch(w)))
         {
             TryAdd(string.Join(" ", words[^2..]));
         }
 
         // Fallback 2: If original had a leading bracketed non-boilerplate tag (e.g. 【Krea2】洁尔佩塔-触摸夕阳),
         // try without that leading bracket tag as well!
-        var leadingTag = Regex.Match(normalized, @"^\s*[【\[（\(][^】\]）\)]{1,24}[】\]）\)]\s*(.+)$");
+        var leadingTag = LeadingBracketTagRegex().Match(normalized);
         if (leadingTag.Success)
         {
             string withoutTag = StripGenericBoilerplate(leadingTag.Groups[1].Value);
@@ -341,12 +341,12 @@ internal static class ScreenshotTitleCleaner
         }
 
         // Fallback 3: If cleaned has a leading English/alphanumeric tool prefix followed by CJK (e.g. "Krea2 《光与影》 原神 桑多涅")
-        var leadingPrefix = Regex.Match(cleaned, @"^[A-Za-z0-9_.-]{2,16}\s+([\u4e00-\u9fff《].+)$");
+        var leadingPrefix = LeadingAsciiBeforeCjkRegex().Match(cleaned);
         if (leadingPrefix.Success)
             TryAdd(leadingPrefix.Groups[1].Value);
 
         // Fallback 4: Split by dash / colon / book-title marks to extract high-signal clauses
-        string[] parts = Regex.Split(cleaned, @"\s*(?:--|—|－|：|:|\s-\s|《|》)\s*")
+        string[] parts = ClauseSplitRegex().Split(cleaned)
             .Select(p => p.Trim(' ', '-', '—', '（', '）', '(', ')', '!', '！'))
             .Where(p => p.Length >= 2 && !IsPureBoilerplate(p))
             .ToArray();
@@ -432,16 +432,16 @@ internal static class ScreenshotTitleCleaner
 
         // Windows zh-Hans OCR occasionally reads "【PROJECT NEON】" as "(PROJECT NEONI", "(Wallpaperl", or "(Krea21"
         // Fix ONLY when the string starts with '(' + ASCII/Tag without a matching ')' and ends with 'I'/'l'/'1' before space or CJK.
-        s = Regex.Replace(s, @"^\(([A-Za-z][A-Za-z0-9 _.-]{1,28})[Il1](?=\s|[\u4e00-\u9fff])", "【$1】");
+        s = OcrBrokenLeftBracketRegex().Replace(s, "【$1】");
 
         // Windows zh-Hans OCR occasionally reads "【4K】" / "【2K】" as "【4 ℃" / "【2 ℃" or "℃" before "动态壁纸"
-        s = Regex.Replace(s, @"[【\[]\s*([248])\s*℃\s*([】\]])?", "【$1K】");
-        s = Regex.Replace(s, @"[|｜《]\s*℃\s*(?=动态壁纸)", " | 【4K】");
+        s = OcrCelsiusKBracketRegex().Replace(s, "【$1K】");
+        s = OcrCelsiusBeforeLiveRegex().Replace(s, " | 【4K】");
 
         // Windows zh-Hans OCR occasionally reads standalone ASCII "-" or "--" between spaces as Chinese "一" (e.g. "晴空 一 22 33")
-        s = Regex.Replace(s, @"(?<=\S)\s+一\s+(?=[0-9A-Za-z])", " -- ");
+        s = OcrYiAsDashSpacedRegex().Replace(s, " -- ");
         // Also when CJK collapsed right before "一" + multi-digit suffix (not "第一" / "唯一" / "统一")
-        s = Regex.Replace(s, @"(?<![第唯统单这那哪每各])(?<=[\u4e00-\u9fff])一(?=\d{2}\b)", " -- ");
+        s = OcrYiAsDashCjkDigitsRegex().Replace(s, " -- ");
 
         return s;
     }
@@ -452,4 +452,55 @@ internal static class ScreenshotTitleCleaner
         || (c >= '\u3000' && c <= '\u303F')
         || (c >= '\uFF00' && c <= '\uFFEF')
         || (c >= '\u3040' && c <= '\u30FF');
+
+    [GeneratedRegex(@"\s{2,}")]
+    private static partial Regex MultiSpaceRegex();
+
+    [GeneratedRegex(@"\b(?:19|20)\d{2}[-./]?\d{2}[-./]?\d{2}\b")]
+    private static partial Regex DateLikeStripRegex();
+
+    [GeneratedRegex(@"\s*[｜|丨]\s*")]
+    private static partial Regex VerticalBarSplitRegex();
+
+    [GeneratedRegex(@"(?:动态壁纸|静态壁纸|壁纸分享|壁纸推荐)", RegexOptions.IgnoreCase)]
+    private static partial Regex LeadingWallpaperBracketRegex();
+
+    [GeneratedRegex(@"^[A-Za-z0-9._-]{1,12}$")]
+    private static partial Regex ShortAsciiToolTagRegex();
+
+    [GeneratedRegex(@"^[A-Za-z0-9 _.-]{2,32}$")]
+    private static partial Regex LeadingAsciiParenTagRegex();
+
+    [GeneratedRegex(@"[\s【】\[\]（）\(\)《》〈〉「」『』<>|｜丨\-—_~～!！?？.,，。:：;；/\\·•+＋&＆]+")]
+    private static partial Regex PureBoilerplatePunctRegex();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex AnyWhitespaceRegex();
+
+    [GeneratedRegex(@"^[A-Za-z0-9._-]+$")]
+    private static partial Regex AsciiWordTokenRegex();
+
+    [GeneratedRegex(@"^\s*[【\[（\(][^】\]）\)]{1,24}[】\]）\)]\s*(.+)$")]
+    private static partial Regex LeadingBracketTagRegex();
+
+    [GeneratedRegex(@"^[A-Za-z0-9_.-]{2,16}\s+([\u4e00-\u9fff《].+)$")]
+    private static partial Regex LeadingAsciiBeforeCjkRegex();
+
+    [GeneratedRegex(@"\s*(?:--|—|－|：|:|\s-\s|《|》)\s*")]
+    private static partial Regex ClauseSplitRegex();
+
+    [GeneratedRegex(@"^\(([A-Za-z][A-Za-z0-9 _.-]{1,28})[Il1](?=\s|[\u4e00-\u9fff])")]
+    private static partial Regex OcrBrokenLeftBracketRegex();
+
+    [GeneratedRegex(@"[【\[]\s*([248])\s*℃\s*([】\]])?")]
+    private static partial Regex OcrCelsiusKBracketRegex();
+
+    [GeneratedRegex(@"[|｜《]\s*℃\s*(?=动态壁纸)")]
+    private static partial Regex OcrCelsiusBeforeLiveRegex();
+
+    [GeneratedRegex(@"(?<=\S)\s+一\s+(?=[0-9A-Za-z])")]
+    private static partial Regex OcrYiAsDashSpacedRegex();
+
+    [GeneratedRegex(@"(?<![第唯统单这那哪每各])(?<=[\u4e00-\u9fff])一(?=\d{2}\b)")]
+    private static partial Regex OcrYiAsDashCjkDigitsRegex();
 }

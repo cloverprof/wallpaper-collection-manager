@@ -213,9 +213,12 @@ public sealed partial record ClassificationRules(
         }
     }
 
+    [GeneratedRegex(@"\A[a-z0-9][a-z0-9_-]{0,79}\z")]
+    private static partial Regex ValidRuleIdRegex();
+
     private static void ValidateRule(string id, string name, string[]? aliases)
     {
-        if (id is null || !Regex.IsMatch(id, @"\A[a-z0-9][a-z0-9_-]{0,79}\z"))
+        if (id is null || !ValidRuleIdRegex().IsMatch(id))
             throw new InvalidDataException(UiText.Format($"无效的规则 ID：{id}。请用小写字母、数字、连字符或下划线。"));
         if (!ValidText(name) || (aliases ?? []).Any(alias => !ValidText(alias)))
             throw new InvalidDataException(UiText.Format($"规则 {id} 有空白或过长的名称或别名。"));

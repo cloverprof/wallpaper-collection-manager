@@ -253,8 +253,9 @@ internal sealed class WorkshopThumbnailDiskCache : IDisposable
         {
             if (!File.Exists(_indexPath))
                 return;
-            string json = File.ReadAllText(_indexPath);
-            var payload = JsonSerializer.Deserialize<IndexPayload>(json, JsonOpts);
+            IndexPayload? payload;
+            using (var fs = new FileStream(_indexPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                payload = JsonSerializer.Deserialize<IndexPayload>(fs, JsonOpts);
             if (payload?.Entries is not { Count: > 0 })
                 return;
 

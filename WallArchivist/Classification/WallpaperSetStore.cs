@@ -61,21 +61,52 @@ internal sealed class WallpaperSetStore(string directory)
 
     public void Load()
     {
-        string raw;
         try
         {
-            raw = File.ReadAllText(_path, Encoding.UTF8);
+            using var fs = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var (folders, migrated) = ParseAndValidate(fs);
+            _folders = folders;
+            _savedViewsMigrated = migrated;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
             _folders = [];
             _savedViewsMigrated = false;
-            return;
         }
+    }
 
-        var (folders, migrated) = ParseAndValidate(raw);
-        _folders = folders;
+    internal string SnapshotJson() =>
+        JsonSerializer.Serialize(new Document(CurrentVersion, _folders.Values.ToArray(), _savedViewsMigrated), ClassificationRules.JsonOptions);
+
+    internal void RestoreFromJson(string json)
+    {
+        var (folders, migrated) = ParseAndValidate(json);
+        bool prevMigrated = _savedViewsMigrated;
         _savedViewsMigrated = migrated;
+        try
+        {
+            Save(folders);
+        }
+        catch
+        {
+            _savedViewsMigrated = prevMigrated;
+            throw;
+        }
+    }
+
+    private static (Dictionary<Guid, WallpaperSetFolder> Folders, bool SavedViewsMigrated) ParseAndValidate(Stream utf8Stream)
+    {
+        Document document;
+        try
+        {
+            document = JsonSerializer.Deserialize<Document>(utf8Stream, ClassificationRules.JsonOptions)
+                ?? throw new InvalidDataException(UiText.Get("壁纸集文件为空。"));
+        }
+        catch (JsonException error)
+        {
+            throw new InvalidDataException(UiText.Get("壁纸集文件的格式无法读取。"), error);
+        }
+        return ValidateDocument(document);
     }
 
     private static (Dictionary<Guid, WallpaperSetFolder> Folders, bool SavedViewsMigrated) ParseAndValidate(string json)
@@ -90,6 +121,11 @@ internal sealed class WallpaperSetStore(string directory)
         {
             throw new InvalidDataException(UiText.Get("壁纸集文件的格式无法读取。"), error);
         }
+        return ValidateDocument(document);
+    }
+
+    private static (Dictionary<Guid, WallpaperSetFolder> Folders, bool SavedViewsMigrated) ValidateDocument(Document document)
+    {
 
         if (document.Version is not (1 or CurrentVersion) || document.Folders is null)
             throw new InvalidDataException(UiText.Get("壁纸集文件的格式无法读取。"));

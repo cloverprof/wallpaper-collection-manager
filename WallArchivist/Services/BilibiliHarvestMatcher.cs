@@ -56,7 +56,7 @@ internal sealed record BilibiliCleanedTitle(
     string[] FallbackQueries,
     string[] ExtractedSpecs);
 
-internal static class BilibiliTitleCleaner
+internal static partial class BilibiliTitleCleaner
 {
     private static readonly Regex HashtagPattern = new(
         @"#[^#\s]{1,30}#?",
@@ -129,13 +129,13 @@ internal static class BilibiliTitleCleaner
             c = MidStringNoisePattern.Replace(c, " ");
             c = StripBoundaryBiliNoise(c);
             c = TrailingCtaClausePattern.Replace(c, "").Trim();
-            c = Regex.Replace(c, @"\s{2,}", " ").Trim(ClauseTrimChars);
+            c = MultiSpaceRegex().Replace(c, " ").Trim(ClauseTrimChars);
             if (c.Length > 0 && !IsPureBiliNoise(c))
                 kept.Add(c);
         }
 
         // Preserve meaningful spaces between character & subtitle (NEVER collapse CJK spaces on digital Bilibili titles!)
-        string preCleaned = Regex.Replace(string.Join(" ", kept), @"\s{2,}", " ").Trim();
+        string preCleaned = MultiSpaceRegex().Replace(string.Join(" ", kept), " ").Trim();
         preCleaned = TrailingCtaClausePattern.Replace(preCleaned, "").Trim(ClauseTrimChars);
         if (preCleaned.Length == 0)
             preCleaned = raw;
@@ -150,7 +150,7 @@ internal static class BilibiliTitleCleaner
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { finalQuery };
         void AddFallback(string? q)
         {
-            string trimmed = Regex.Replace((q ?? "").Trim(), @"\s{2,}", " ").Trim(ClauseTrimChars);
+            string trimmed = MultiSpaceRegex().Replace((q ?? "").Trim(), " ").Trim(ClauseTrimChars);
             if (trimmed.Length >= 2 && !IsPureBiliNoise(trimmed) && seen.Add(trimmed))
                 fallbacks.Add(trimmed);
         }
@@ -171,7 +171,7 @@ internal static class BilibiliTitleCleaner
         }
 
         // Dash / double-dash split fallbacks (e.g. "与你共享蔚蓝晴空 -- 22 33" -> "与你共享蔚蓝晴空", "流萤-携漫天星光而来" -> "携漫天星光而来")
-        string[] dashParts = Regex.Split(finalQuery, @"\s*(?:--|——|—|\s-\s|-)\s*");
+        string[] dashParts = DashSplitRegex().Split(finalQuery);
         if (dashParts.Length >= 2)
         {
             foreach (string part in dashParts.OrderByDescending(p => p.Length))
@@ -208,12 +208,21 @@ internal static class BilibiliTitleCleaner
     internal static bool IsPureBiliNoise(string segment)
     {
         string residual = BiliNoisePhrasePattern.Replace(segment, "");
-        residual = Regex.Replace(residual, @"[\s【】\[\]（）\(\)《》〈〉「」『』<>|｜丨︱│┃¦\-—_~～!！?？.,，。:：;；/\\·•+＋&＆#]+", "");
+        residual = PureBiliPunctuationRegex().Replace(residual, "");
         return residual.Length == 0;
     }
+
+    [GeneratedRegex(@"\s{2,}")]
+    private static partial Regex MultiSpaceRegex();
+
+    [GeneratedRegex(@"\s*(?:--|——|—|\s-\s|-)\s*")]
+    private static partial Regex DashSplitRegex();
+
+    [GeneratedRegex(@"[\s【】\[\]（）\(\)《》〈〉「」『』<>|｜丨︱│┃¦\-—_~～!！?？.,，。:：;；/\\·•+＋&＆#]+")]
+    private static partial Regex PureBiliPunctuationRegex();
 }
 
-internal static class BilibiliHarvestMatcher
+internal static partial class BilibiliHarvestMatcher
 {
     public const float HighConfidenceVisualThreshold = 0.78f;
     public const float HighConfidenceVisualWithExactTitleThreshold = 0.68f;
@@ -701,7 +710,7 @@ internal static class BilibiliHarvestMatcher
             // 2. Explicitly labeled IDs (supports single and multi-ID lists after one label)
             foreach (Match m in ExplicitLabeledIdBlockPattern.Matches(sanitized))
             {
-                foreach (Match dm in Regex.Matches(m.Groups[1].Value, @"\d{8,11}"))
+                foreach (Match dm in Digits8To11Regex().Matches(m.Groups[1].Value))
                 {
                     if (TryParseValidWorkshopId(dm.Value, out ulong id) && explicitSeen.Add(id))
                         explicitIds.Add(id);
@@ -710,7 +719,7 @@ internal static class BilibiliHarvestMatcher
 
             // 3. Parenthetical 9-10 digit Workshop IDs on lines explicitly mentioning Steam/Wallpaper Engine/创意工坊/小红车
             //    (e.g. "壁纸Steam Wallpaper Engine创意工坊：[命运石之门]牧濑红莉栖 · 三战余烬——原创(3849239058)")
-            string noUrls = Regex.Replace(sanitized, @"(?:https?://|steam://)\S+", " ", RegexOptions.IgnoreCase);
+            string noUrls = StripUrlSchemeRegex().Replace(sanitized, " ");
             foreach (string line in noUrls.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
                 if (StrongWorkshopLinePattern.IsMatch(line))
@@ -874,7 +883,7 @@ internal static class BilibiliHarvestMatcher
         var queries = new List<string>();
         void TryAdd(string? q)
         {
-            string trimmed = Regex.Replace((q ?? "").Trim(), @"\s{2,}", " ");
+            string trimmed = MultiSpaceRegex().Replace((q ?? "").Trim(), " ");
             if (trimmed.Length < 2) return;
             if (AliasStopTerms.Contains(trimmed)) return;
             if (BilibiliTitleCleaner.IsPureBiliNoise(trimmed)) return;
@@ -1135,4 +1144,13 @@ internal static class BilibiliHarvestMatcher
         }
         return false;
     }
+
+    [GeneratedRegex(@"\d{8,11}")]
+    private static partial Regex Digits8To11Regex();
+
+    [GeneratedRegex(@"(?:https?://|steam://)\S+", RegexOptions.IgnoreCase)]
+    private static partial Regex StripUrlSchemeRegex();
+
+    [GeneratedRegex(@"\s{2,}")]
+    private static partial Regex MultiSpaceRegex();
 }

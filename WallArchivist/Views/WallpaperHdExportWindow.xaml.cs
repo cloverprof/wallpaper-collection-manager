@@ -103,6 +103,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         ThemeService.Active.ThemeChanged += OnThemeChanged;
         Root.Loaded += Root_Loaded;
         Root.SizeChanged += Root_SizeChanged;
+        Root.PreviewKeyDown += Root_PreviewKeyDown;
         AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
 
@@ -141,6 +142,29 @@ internal sealed partial class WallpaperHdExportWindow : Window
         if (_isClosed) return;
         UpdateTourChromeRightMargin();
         _tourChrome?.UpdateCompactMode(e.NewSize.Width < 860);
+    }
+
+    private void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (_isClosed || e.Key != Windows.System.VirtualKey.Escape) return;
+        if (_tourController?.IsActive == true) return;
+        if (Root.XamlRoot is { } xamlRoot)
+        {
+            if (VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Count > 0) return;
+            if (FocusManager.GetFocusedElement(xamlRoot) is TextBox or PasswordBox or RichEditBox) return;
+        }
+
+        e.Handled = true;
+        if (_isBusy)
+        {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            CancelCapture();
+            DisposeActiveWebView();
+        }
+        else
+        {
+            Close();
+        }
     }
 
     private void UpdateTourChromeRightMargin()
@@ -1427,6 +1451,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         Root.Loaded -= Root_Loaded;
         Root.SizeChanged -= Root_SizeChanged;
+        Root.PreviewKeyDown -= Root_PreviewKeyDown;
 
         _tourController?.Dispose();
         _tourController = null;

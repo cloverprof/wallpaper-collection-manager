@@ -25,6 +25,22 @@
             </SelectorBarItem>
         </SelectorBar>
 
+        <!-- Lightweight in-dialog Undo strip (Ctrl+Z) for playlist delete/remove -->
+        <Border x:Name="UndoBanner" Visibility="Collapsed" CornerRadius="6" Padding="10,6"
+                Background="{ThemeResource SurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="UndoBannerText" Grid.Column="0" FontSize="12" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+                <Button x:Name="UndoBannerButton" Grid.Column="1" Height="26" Padding="10,0" CornerRadius="6"
+                        Style="{StaticResource GlassGhostButtonStyle}" Content="{StaticResource Text_Undo}"
+                        ToolTipService.ToolTip="Ctrl+Z" Click="UndoBannerButton_Click" />
+            </Grid>
+        </Border>
+
         <!-- Tab 1: WallArchivist Scheduled Playlists -->
         <StackPanel x:Name="WaTabPanel" Spacing="12">
             <!-- Playlist selector and management -->

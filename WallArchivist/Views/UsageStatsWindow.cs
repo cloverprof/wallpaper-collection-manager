@@ -7,12 +7,14 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
@@ -21,7 +23,9 @@ using WallArchivist.Services;
 using Windows.Graphics;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
+using Windows.System;
 using Windows.UI;
+using Windows.UI.Core;
 using WinRT.Interop;
 
 namespace WallArchivist.Views;
@@ -72,6 +76,12 @@ internal sealed partial class UsageStatsWindow : Window
     private readonly InteractiveTourController _tourController;
     private readonly TourEntryChrome _tourChrome;
     private readonly StackPanel _tabStrip;
+    private readonly Border _quickFindBar;
+    private readonly TextBox _quickFindBox;
+    private readonly TextBlock _quickFindCount;
+    private readonly Button _quickFindCloseButton;
+    private readonly List<TextBlock> _quickFindMatches = new();
+    private int _quickFindIndex = -1;
     private readonly ScrollViewer _contentScroll;
     private readonly StackPanel _contentHost;
     private readonly Border _statusBar;
@@ -305,6 +315,64 @@ internal sealed partial class UsageStatsWindow : Window
         Grid.SetRow(tabBar, 1);
         _root.Children.Add(tabBar);
 
+        // Collapsible quick-find bar (opened on Ctrl+F, dismissed on Esc)
+        _quickFindBox = new TextBox
+        {
+            PlaceholderText = UiText.Get("查找当前页内容…"),
+            CornerRadius = new CornerRadius(6),
+            MinWidth = 200,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        _quickFindBox.TextChanged += (_, _) => RunQuickFind(jumpToNext: false);
+        _quickFindBox.KeyDown += (_, ke) =>
+        {
+            if (ke.Key == VirtualKey.Enter)
+            {
+                ke.Handled = true;
+                RunQuickFind(jumpToNext: true);
+            }
+        };
+        _quickFindCount = new TextBlock
+        {
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _quickFindCloseButton = new Button
+        {
+            Width = 28,
+            Height = 28,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(0),
+            Background = _transparentBrush,
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 11 }
+        };
+        AutomationProperties.SetName(_quickFindCloseButton, UiText.Get("关闭查找栏"));
+        _quickFindCloseButton.Click += (_, _) => CloseQuickFind();
+
+        var quickFindGrid = new Grid { ColumnSpacing = 8 };
+        quickFindGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        quickFindGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        quickFindGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        quickFindGrid.Children.Add(_quickFindBox);
+        Grid.SetColumn(_quickFindCount, 1);
+        quickFindGrid.Children.Add(_quickFindCount);
+        Grid.SetColumn(_quickFindCloseButton, 2);
+        quickFindGrid.Children.Add(_quickFindCloseButton);
+
+        _quickFindBar = new Border
+        {
+            Visibility = Visibility.Collapsed,
+            Padding = new Thickness(20, 8, 20, 8),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = quickFindGrid
+        };
+
+        var bodyStack = new Grid();
+        bodyStack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        bodyStack.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        bodyStack.Children.Add(_quickFindBar);
+
         // Scrollable body
         _contentHost = new StackPanel
         {
@@ -317,8 +385,10 @@ internal sealed partial class UsageStatsWindow : Window
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        Grid.SetRow(_contentScroll, 2);
-        _root.Children.Add(_contentScroll);
+        Grid.SetRow(_contentScroll, 1);
+        bodyStack.Children.Add(_contentScroll);
+        Grid.SetRow(bodyStack, 2);
+        _root.Children.Add(bodyStack);
 
         // Footer status bar
         _statusText = new TextBlock
@@ -348,6 +418,7 @@ internal sealed partial class UsageStatsWindow : Window
         ApplyTheme(ThemeService.Active);
         _root.Loaded += OnRootLoaded;
         _root.SizeChanged += OnRootSizeChanged;
+        _root.PreviewKeyDown += OnRootPreviewKeyDown;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
         AppWindow.Closing += OnAppWindowClosing;
         Closed += OnWindowClosed;
@@ -534,6 +605,10 @@ internal sealed partial class UsageStatsWindow : Window
         _statusBar.Background = _cardSubtleBrush;
         _statusBar.BorderBrush = _borderBrush;
         _statusText.Foreground = _textSecondaryBrush;
+        _quickFindBar.Background = _cardSubtleBrush;
+        _quickFindBar.BorderBrush = _borderBrush;
+        _quickFindCount.Foreground = _textSecondaryBrush;
+        _quickFindCloseButton.Foreground = _textPrimaryBrush;
         _refreshButton.Background = _transparentBrush;
         _refreshButton.BorderBrush = _transparentBrush;
         _refreshButton.Foreground = _textPrimaryBrush;
@@ -997,6 +1072,7 @@ internal sealed partial class UsageStatsWindow : Window
         _liveRefreshTimer.Tick -= OnLiveRefreshTimerTick;
         _root.Loaded -= OnRootLoaded;
         _root.SizeChanged -= OnRootSizeChanged;
+        _root.PreviewKeyDown -= OnRootPreviewKeyDown;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         if (_options.UsageTracker is not null)
             _options.UsageTracker.Changed -= OnTrackerChanged;
@@ -1008,7 +1084,101 @@ internal sealed partial class UsageStatsWindow : Window
         _kpiGrid = null;
         _kpiCards = null;
         _kpiTwoByTwo = null;
+        _quickFindMatches.Clear();
         _contentHost.Children.Clear();
         WindowMaterialHelper.Detach(this, ref _backdrop);
+    }
+
+    private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (_isClosed) return;
+        bool ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
+        if (ctrl && e.Key == VirtualKey.F)
+        {
+            if (_tourController.IsActive) return;
+            e.Handled = true;
+            OpenQuickFind();
+            return;
+        }
+
+        if (e.Key != VirtualKey.Escape) return;
+        if (_tourController.IsActive) return;
+        if (_quickFindBar.Visibility == Visibility.Visible)
+        {
+            e.Handled = true;
+            CloseQuickFind();
+            return;
+        }
+        if (_root.XamlRoot is { } xamlRoot)
+        {
+            if (VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Count > 0) return;
+            if (FocusManager.GetFocusedElement(xamlRoot) is TextBox or PasswordBox or RichEditBox) return;
+        }
+        if (_isVaultBusy) return;
+        e.Handled = true;
+        Close();
+    }
+
+    private void OpenQuickFind()
+    {
+        _quickFindBar.Background = _cardSubtleBrush;
+        _quickFindBar.BorderBrush = _borderBrush;
+        _quickFindCount.Foreground = _textSecondaryBrush;
+        _quickFindBar.Visibility = Visibility.Visible;
+        _quickFindBox.Focus(FocusState.Programmatic);
+        _quickFindBox.SelectAll();
+        RunQuickFind(jumpToNext: false);
+    }
+
+    private void CloseQuickFind()
+    {
+        _quickFindBox.Text = "";
+        _quickFindMatches.Clear();
+        _quickFindIndex = -1;
+        _quickFindCount.Text = "";
+        _quickFindBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void RunQuickFind(bool jumpToNext)
+    {
+        string query = (_quickFindBox.Text ?? "").Trim();
+        _quickFindMatches.Clear();
+        if (query.Length == 0)
+        {
+            _quickFindIndex = -1;
+            _quickFindCount.Text = "";
+            return;
+        }
+
+        CollectMatchingTextBlocks(_contentHost, query, _quickFindMatches);
+        if (_quickFindMatches.Count == 0)
+        {
+            _quickFindIndex = -1;
+            _quickFindCount.Text = "0/0";
+            return;
+        }
+
+        _quickFindIndex = jumpToNext
+            ? (_quickFindIndex + 1) % _quickFindMatches.Count
+            : 0;
+        _quickFindCount.Text = $"{_quickFindIndex + 1}/{_quickFindMatches.Count}";
+        try { _quickFindMatches[_quickFindIndex].StartBringIntoView(); } catch { }
+    }
+
+    private static void CollectMatchingTextBlocks(DependencyObject parent, string query, List<TextBlock> results)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(parent);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is TextBlock tb
+                && tb.Visibility == Visibility.Visible
+                && !string.IsNullOrWhiteSpace(tb.Text)
+                && tb.Text.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                results.Add(tb);
+            }
+            CollectMatchingTextBlocks(child, query, results);
+        }
     }
 }
