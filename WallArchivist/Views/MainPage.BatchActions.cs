@@ -554,11 +554,57 @@ public sealed partial class MainPage
             var result = await ShowBatchProgressAsync(UiText.Get("正在取消工坊订阅"), UiText.Format($"已处理 0 / {ids.Length:N0} 项"),
                 (report, cancellation) => WorkshopSubscriptions.UnsubscribeAsync(engine, ids,
                     new Progress<int>(count => report.Report(UiText.Format($"已处理 {count:N0} / {ids.Length:N0} 项"))), cancellation));
-            var unsubscribed = candidates.Where(item => result.Succeeded.Contains(item.Id)).Select(item => item.Wallpaper);
+            var unsubscribed = candidates.Where(item => result.Succeeded.Contains(item.Id)).Select(item => item.Wallpaper).ToList();
             if (ViewModel.RemoveWallpapers(unsubscribed) > 0) UpdateUI();
+
+            int recycledCount = 0;
+            int recycleFailedCount = 0;
+            var absentOrphans = candidates
+                .Where(item => result.AlreadyAbsent.Contains(item.Id))
+                .Select(item => (item.Wallpaper, item.Id, Folder: WorkshopSubscriptions.TryResolveSafeOrphanWorkshopFolder(item.Wallpaper)))
+                .Where(item => item.Folder is not null)
+                .ToArray();
+            if (absentOrphans.Length > 0)
+            {
+                string orphanPreview = string.Join("\n", absentOrphans.Take(4).Select(item => item.Wallpaper.ToString()));
+                if (absentOrphans.Length > 4) orphanPreview += UiText.Format($"\n另有 {absentOrphans.Length - 4:N0} 张");
+                var orphanDialog = new ContentDialog
+                {
+                    Title = UiText.Get("清理残留文件夹"),
+                    Content = BatchDialogText(UiText.Format($"有 {absentOrphans.Length:N0} 项在 Steam 中早已退订，但本地仍有残留文件夹；是否将残留文件夹移入回收站并从画廊移除？\n\n{orphanPreview}")),
+                    XamlRoot = XamlRoot,
+                    PrimaryButtonText = UiText.Get("移入回收站"),
+                    CloseButtonText = UiText.Get("暂不清理"),
+                    DefaultButton = ContentDialogButton.Close
+                };
+                FitBatchDialog(orphanDialog);
+                if (await orphanDialog.ShowAsync() == ContentDialogResult.Primary)
+                {
+                    var recycledFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var failedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var orphan in absentOrphans)
+                    {
+                        string folder = orphan.Folder!;
+                        if (!recycledFolders.Contains(folder) && !failedFolders.Contains(folder))
+                        {
+                            if (WorkshopSubscriptions.TryMoveOrphanFolderToRecycleBin(folder, orphan.Id, out _))
+                                recycledFolders.Add(folder);
+                            else
+                                failedFolders.Add(folder);
+                        }
+                    }
+
+                    var removedOrphans = absentOrphans.Where(o => recycledFolders.Contains(o.Folder!)).Select(o => o.Wallpaper).ToArray();
+                    recycledCount = recycledFolders.Count;
+                    recycleFailedCount = failedFolders.Count;
+                    if (removedOrphans.Length > 0 && ViewModel.RemoveWallpapers(removedOrphans) > 0) UpdateUI();
+                }
+            }
 
             var counts = new List<string> { UiText.Format($"Steam 已确认取消 {result.Succeeded.Count:N0} 项。") };
             if (result.AlreadyAbsent.Count > 0) counts.Add(UiText.Format($"{result.AlreadyAbsent.Count:N0} 项原本未订阅。"));
+            if (recycledCount > 0) counts.Add(UiText.Format($"已移入回收站并移除残留 {recycledCount:N0} 项。"));
+            if (recycleFailedCount > 0) counts.Add(UiText.Format($"{recycleFailedCount:N0} 项残留文件夹清理失败。"));
             if (result.Unconfirmed.Count > 0) counts.Add(UiText.Format($"{result.Unconfirmed.Count:N0} 项未收到 Steam 的成功确认。"));
             if (result.NotAttempted.Count > 0) counts.Add(UiText.Format($"{result.NotAttempted.Count:N0} 项未提交。"));
             ShowToastNotification(UiText.Get("取消订阅结果"), string.Concat(counts));

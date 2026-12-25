@@ -772,8 +772,65 @@ public sealed partial class SimilarWallpapersWindow : Window
 
             var removedItems = targets
                 .Where(w => result.Succeeded.Contains(WorkshopSubscriptions.IdOf(w)))
+                .ToList();
+
+            int recycledCount = 0;
+            int recycleFailedCount = 0;
+            var absentOrphans = targets
+                .Select(w => (Wallpaper: w, Id: WorkshopSubscriptions.IdOf(w), Folder: WorkshopSubscriptions.TryResolveSafeOrphanWorkshopFolder(w)))
+                .Where(item => item.Id != 0 && result.AlreadyAbsent.Contains(item.Id) && item.Folder is not null)
                 .ToArray();
-            if (removedItems.Length > 0)
+            if (absentOrphans.Length > 0 && Content.XamlRoot is not null && !_isDialogOpen)
+            {
+                string orphanPreview = string.Join("\n", absentOrphans.Take(4).Select(item => item.Wallpaper.ToString()));
+                if (absentOrphans.Length > 4) orphanPreview += UiText.Format($"\n另有 {absentOrphans.Length - 4:N0} 张");
+                var orphanDialog = new ContentDialog
+                {
+                    Title = UiText.Get("清理残留文件夹"),
+                    Content = new TextBlock
+                    {
+                        Text = UiText.Format($"有 {absentOrphans.Length:N0} 项在 Steam 中早已退订，但本地仍有残留文件夹；是否将残留文件夹移入回收站并从画廊移除？\n\n{orphanPreview}"),
+                        TextWrapping = TextWrapping.Wrap,
+                        FontSize = 13
+                    },
+                    PrimaryButtonText = UiText.Get("移入回收站"),
+                    CloseButtonText = UiText.Get("暂不清理"),
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = Content.XamlRoot
+                };
+                _isDialogOpen = true;
+                ContentDialogResult orphanChoice;
+                try { orphanChoice = await orphanDialog.ShowAsync(); }
+                catch (COMException) { orphanChoice = ContentDialogResult.None; }
+                finally { _isDialogOpen = false; }
+
+                if (orphanChoice == ContentDialogResult.Primary && !_isClosed)
+                {
+                    var recycledFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var failedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var orphan in absentOrphans)
+                    {
+                        string folder = orphan.Folder!;
+                        if (!recycledFolders.Contains(folder) && !failedFolders.Contains(folder))
+                        {
+                            if (WorkshopSubscriptions.TryMoveOrphanFolderToRecycleBin(folder, orphan.Id, out _))
+                                recycledFolders.Add(folder);
+                            else
+                                failedFolders.Add(folder);
+                        }
+                    }
+
+                    recycledCount = recycledFolders.Count;
+                    recycleFailedCount = failedFolders.Count;
+                    foreach (var orphan in absentOrphans)
+                    {
+                        if (recycledFolders.Contains(orphan.Folder!))
+                            removedItems.Add(orphan.Wallpaper);
+                    }
+                }
+            }
+
+            if (removedItems.Count > 0)
             {
                 _options.OnWallpapersRemoved?.Invoke(removedItems);
                 var removedPaths = new HashSet<string>(
@@ -793,7 +850,7 @@ public sealed partial class SimilarWallpapersWindow : Window
                 RenderCurrentGroup();
             }
 
-            string freedSuffix = estimatedFreedBytes > 0 && removedItems.Length == targets.Count
+            string freedSuffix = estimatedFreedBytes > 0 && removedItems.Count == targets.Count
                 ? " " + UiText.Format($"（预计释放 {WallpaperDiskSize.FormatCompact(estimatedFreedBytes)}）")
                 : "";
             var summaryParts = new List<string>
@@ -802,6 +859,10 @@ public sealed partial class SimilarWallpapersWindow : Window
             };
             if (result.AlreadyAbsent.Count > 0)
                 summaryParts.Add(UiText.Format($"{result.AlreadyAbsent.Count:N0} 项原本未订阅。"));
+            if (recycledCount > 0)
+                summaryParts.Add(UiText.Format($"已移入回收站并移除残留 {recycledCount:N0} 项。"));
+            if (recycleFailedCount > 0)
+                summaryParts.Add(UiText.Format($"{recycleFailedCount:N0} 项残留文件夹清理失败。"));
             if (result.Unconfirmed.Count > 0)
                 summaryParts.Add(UiText.Format($"{result.Unconfirmed.Count:N0} 项未收到 Steam 的成功确认。"));
             if (result.NotAttempted.Count > 0)

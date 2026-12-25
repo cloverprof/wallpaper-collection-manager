@@ -22,6 +22,16 @@ public enum FogPlacement
 }
 
 /// <summary>
+/// Line orientation mode for CRT / terminal scanlines.
+/// </summary>
+public enum ScanlineOrientation
+{
+    Horizontal = 0,
+    Vertical = 1,
+    Grid = 2
+}
+
+/// <summary>
 /// Per-wallpaper GPU desktop atmosphere &amp; optical filter profile.
 /// Pure data model with strict finite clamping, value equality, and zero-waste power-state flags.
 /// </summary>
@@ -30,10 +40,13 @@ public sealed class WallpaperFxProfile : IEquatable<WallpaperFxProfile>
     public const string DefaultStaticFogColorHex = "#D8E4F2";
     public const string DefaultDynamicFogColorHex = "#DCE8F8";
     public const string DefaultDustColorHex = "#FFF4DC";
+    public const string DefaultScanlineColorHex = "#000000";
 
     public const double DefaultVignetteRadius = 62.0;
     public const double DefaultGrainScale = 100.0;
     public const double DefaultScanlineDensity = 2.0;
+    public const double DefaultScanlineFlicker = 0.0;
+    public const double DefaultScanlineFlickerSpeed = 100.0;
     public const double DefaultStaticFogHeight = 48.0;
     public const double DefaultDynamicFogSpeed = 60.0;
     public const double DefaultDynamicFogScale = 100.0;
@@ -81,6 +94,18 @@ public sealed class WallpaperFxProfile : IEquatable<WallpaperFxProfile>
 
     /// <summary>1..4 (default 2) CRT scanline pixel pitch.</summary>
     public double ScanlineDensity { get; set; } = DefaultScanlineDensity;
+
+    /// <summary>CRT / terminal scanline orientation (Horizontal / Vertical / Grid).</summary>
+    public ScanlineOrientation ScanlineOrientation { get; set; } = ScanlineOrientation.Horizontal;
+
+    /// <summary>CRT / terminal scanline tint color in #RRGGBB format (default #000000).</summary>
+    public string ScanlineColorHex { get; set; } = DefaultScanlineColorHex;
+
+    /// <summary>0..100 (default 0 = static zero GPU power) dynamic random signal flicker &amp; interference streaks.</summary>
+    public double ScanlineFlicker { get; set; } = DefaultScanlineFlicker;
+
+    /// <summary>20..250 (default 100) dynamic scanline flicker speed percentage.</summary>
+    public double ScanlineFlickerSpeed { get; set; } = DefaultScanlineFlickerSpeed;
 
     // --- Atmosphere & Fog ---
     /// <summary>0..100 static mist density.</summary>
@@ -157,7 +182,8 @@ public sealed class WallpaperFxProfile : IEquatable<WallpaperFxProfile>
         IsActive && (
             DynamicFogDensity > Epsilon
             || DustDensity > Epsilon
-            || (GrainStrength > Epsilon && GrainAnimated));
+            || (GrainStrength > Epsilon && GrainAnimated)
+            || (ScanlineStrength > Epsilon && ScanlineFlicker > Epsilon));
 
     /// <summary>Creates a fresh neutral default profile (Enabled = false).</summary>
     public static WallpaperFxProfile CreateDefault() => new();
@@ -179,6 +205,10 @@ public sealed class WallpaperFxProfile : IEquatable<WallpaperFxProfile>
         GrainAnimated = GrainAnimated,
         ScanlineStrength = ClampFinite(ScanlineStrength, 0.0, 100.0, 0.0),
         ScanlineDensity = ClampFinite(ScanlineDensity, 1.0, 4.0, DefaultScanlineDensity),
+        ScanlineOrientation = Enum.IsDefined(ScanlineOrientation) ? ScanlineOrientation : ScanlineOrientation.Horizontal,
+        ScanlineColorHex = NormalizeColorHex(ScanlineColorHex, DefaultScanlineColorHex),
+        ScanlineFlicker = ClampFinite(ScanlineFlicker, 0.0, 100.0, DefaultScanlineFlicker),
+        ScanlineFlickerSpeed = ClampFinite(ScanlineFlickerSpeed, 20.0, 250.0, DefaultScanlineFlickerSpeed),
         StaticFogDensity = ClampFinite(StaticFogDensity, 0.0, 100.0, 0.0),
         StaticFogHeight = ClampFinite(StaticFogHeight, 15.0, 100.0, DefaultStaticFogHeight),
         StaticFogPlacement = Enum.IsDefined(StaticFogPlacement) ? StaticFogPlacement : FogPlacement.Bottom,
@@ -232,6 +262,10 @@ public sealed class WallpaperFxProfile : IEquatable<WallpaperFxProfile>
             && GrainAnimated == other.GrainAnimated
             && NearlyEqual(ScanlineStrength, other.ScanlineStrength)
             && NearlyEqual(ScanlineDensity, other.ScanlineDensity)
+            && ScanlineOrientation == other.ScanlineOrientation
+            && StringComparer.OrdinalIgnoreCase.Equals(ScanlineColorHex, other.ScanlineColorHex)
+            && NearlyEqual(ScanlineFlicker, other.ScanlineFlicker)
+            && NearlyEqual(ScanlineFlickerSpeed, other.ScanlineFlickerSpeed)
             && NearlyEqual(StaticFogDensity, other.StaticFogDensity)
             && NearlyEqual(StaticFogHeight, other.StaticFogHeight)
             && StaticFogPlacement == other.StaticFogPlacement
@@ -265,6 +299,10 @@ public sealed class WallpaperFxProfile : IEquatable<WallpaperFxProfile>
         hash.Add(GrainAnimated);
         hash.Add(Math.Round(ScanlineStrength, 2));
         hash.Add(Math.Round(ScanlineDensity, 2));
+        hash.Add(ScanlineOrientation);
+        hash.Add(ScanlineColorHex, StringComparer.OrdinalIgnoreCase);
+        hash.Add(Math.Round(ScanlineFlicker, 2));
+        hash.Add(Math.Round(ScanlineFlickerSpeed, 2));
         hash.Add(Math.Round(StaticFogDensity, 2));
         hash.Add(Math.Round(StaticFogHeight, 2));
         hash.Add(StaticFogPlacement);
@@ -448,6 +486,28 @@ public static class WallpaperFxPresets
             EnglishDescription = "Crisp CRT scanlines, subtly lifted blacks, fine grain, and classic tube vignetting.",
             AccentHex = "#10B981",
             WeNativeSuggestion = new(Contrast: 55, Saturation: 48)
+        },
+
+        new WallpaperFxPreset(new WallpaperFxProfile
+        {
+            Enabled = true,
+            ScanlineStrength = 34,
+            ScanlineDensity = 2.0,
+            ScanlineOrientation = ScanlineOrientation.Grid,
+            ScanlineColorHex = "#38E8B5",
+            ScanlineFlicker = 55,
+            ScanlineFlickerSpeed = 100,
+            BlackPoint = 8,
+            VignetteStrength = 30
+        })
+        {
+            Id = "amadeus_terminal",
+            ChineseName = "Amadeus 终端",
+            EnglishName = "Amadeus Terminal",
+            ChineseDescription = "青绿色 CRT 网格扫线与随机信号闪烁亮带，致敬终端显示器氛围；全屏自动暂停。",
+            EnglishDescription = "Teal CRT grid scanlines with stepped signal flicker and interference streaks; pauses in fullscreen.",
+            AccentHex = "#38E8B5",
+            WeNativeSuggestion = new(Contrast: 54, Saturation: 48)
         },
 
         new WallpaperFxPreset(new WallpaperFxProfile

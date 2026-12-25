@@ -1855,18 +1855,39 @@ internal sealed partial class WallpaperConfigPanel
 
         filmPanel.Children.Add(CreateFxSliderControl(
             UiText.Get("复古扫描线"),
-            UiText.Get("模拟老式 CRT 显像管横向扫线，适合像素风与赛博壁纸。"),
+            UiText.Get("模拟老式 CRT 显像管或终端扫线；支持横向、竖向、网格、自定义色与动态闪烁。"),
             0, 100, 1, 0,
             p => p.ScanlineStrength, (p, v) => p.ScanlineStrength = v,
             v => $"{v:0}%"));
 
         var scanlineSub = CreateFxSubGroupContainer();
+        scanlineSub.Children.Add(CreateFxScanlineOrientationControl(
+            UiText.Get("扫描线方向"),
+            UiText.Get("切换横向 CRT 扫线、竖向栅格或 Amadeus 风格双向网格。")));
         scanlineSub.Children.Add(CreateFxSliderControl(
             UiText.Get("扫描线间距"),
             UiText.Get("左拉线条更密集细腻，右拉间距更宽更具复古显示器感。"),
             1, 4, 0.5, WallpaperFxProfile.DefaultScanlineDensity,
             p => p.ScanlineDensity, (p, v) => p.ScanlineDensity = v,
             v => $"{v:0.#} px"));
+        scanlineSub.Children.Add(CreateFxColorControl(
+            UiText.Get("扫描线颜色"),
+            UiText.Get("默认经典暗色；选用青绿、琥珀或冰蓝等颜色可呈现终端发光扫线。"),
+            WallpaperFxProfile.DefaultScanlineColorHex,
+            p => p.ScanlineColorHex, (p, hex) => p.ScanlineColorHex = hex,
+            ["#000000", "#38E8B5", "#F2A83B", "#5AA8FF", "#FF4D6D", "#E8F0FF"]));
+        scanlineSub.Children.Add(CreateFxSliderControl(
+            UiText.Get("动态闪烁"),
+            UiText.Get("0% 为静止零耗电；调高后出现 Amadeus 风格随机信号闪烁与干扰亮带，全屏自动暂停。"),
+            0, 100, 1, WallpaperFxProfile.DefaultScanlineFlicker,
+            p => p.ScanlineFlicker, (p, v) => p.ScanlineFlicker = v,
+            v => $"{v:0}%"));
+        scanlineSub.Children.Add(CreateFxSliderControl(
+            UiText.Get("闪烁速度"),
+            UiText.Get("调整随机干扰闪烁与亮带刷新的节奏。"),
+            20, 250, 5, WallpaperFxProfile.DefaultScanlineFlickerSpeed,
+            p => p.ScanlineFlickerSpeed, (p, v) => p.ScanlineFlickerSpeed = v,
+            v => $"{v:0}%"));
         _fxScanlineSubGroup = scanlineSub;
         filmPanel.Children.Add(scanlineSub);
 
@@ -2109,6 +2130,72 @@ internal sealed partial class WallpaperConfigPanel
         });
 
         _fxRefreshers.Add(p => toggle.IsOn = getter(p));
+        return root;
+    }
+
+    private FrameworkElement CreateFxScanlineOrientationControl(string label, string hint)
+    {
+        var root = new StackPanel { Spacing = 4 };
+        ToolTipService.SetToolTip(root, hint);
+
+        root.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold
+        });
+
+        var grid = new Grid { ColumnSpacing = 4 };
+        for (int i = 0; i < 3; i++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        (ScanlineOrientation Mode, string Text)[] options =
+        [
+            (ScanlineOrientation.Horizontal, UiText.Get("横向")),
+            (ScanlineOrientation.Vertical, UiText.Get("竖向")),
+            (ScanlineOrientation.Grid, UiText.Get("网格"))
+        ];
+
+        var buttons = new List<(ScanlineOrientation Mode, Button Btn)>(3);
+        void SyncStyles(ScanlineOrientation active)
+        {
+            foreach (var (mode, btn) in buttons)
+            {
+                bool selected = mode == active;
+                btn.Background = selected ? _studioAccentTintBrush : _studioChipBgBrush;
+                btn.BorderBrush = selected ? _studioAccentBorderBrush : _studioCardBorderBrush;
+            }
+        }
+
+        for (int i = 0; i < options.Length; i++)
+        {
+            var (mode, optText) = options[i];
+            var btn = new Button
+            {
+                Content = optText,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Height = 28,
+                Padding = new Thickness(6, 0, 6, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                FontSize = 12,
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1)
+            };
+            btn.Click += (_, _) =>
+            {
+                if (_suppressFxEvents) return;
+                _fxProfile.ScanlineOrientation = mode;
+                SyncStyles(mode);
+                OnFxProfileEdited(immediate: true, autoEnable: true);
+            };
+            SetColumn(btn, i);
+            grid.Children.Add(btn);
+            buttons.Add((mode, btn));
+        }
+
+        root.Children.Add(grid);
+        _fxRefreshers.Add(p => SyncStyles(p.ScanlineOrientation));
+        SyncStyles(_fxProfile.ScanlineOrientation);
         return root;
     }
 

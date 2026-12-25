@@ -15,7 +15,8 @@ internal static class WallpaperFxChecks
     {
         VerifyRealHlslShaderCompilationAndPipeline(check);
         VerifyProfileClampingAndPowerStates(check);
-        VerifyAllSixBuiltInPresets(check);
+        VerifyAllBuiltInPresets(check);
+        VerifyAmadeusScanlinesAndOrphanSafety(check);
         VerifyPowerGateAndOcclusionMath(check);
         VerifyStoreRoundTripRecoveryBatchAndRecipes(check);
         VerifyVaultBackupAndSmartMerge(check);
@@ -140,12 +141,12 @@ internal static class WallpaperFxChecks
             "Master toggle OFF preserves non-default sliders while reporting IsActive=false and HasAnimation=false");
     }
 
-    private static void VerifyAllSixBuiltInPresets(Action<bool, string> check)
+    private static void VerifyAllBuiltInPresets(Action<bool, string> check)
     {
-        check(WallpaperFxPresets.All.Count == 6, "Exactly 6 curated built-in FX presets are registered");
+        check(WallpaperFxPresets.All.Count == 7, "Exactly 7 curated built-in FX presets are registered");
         var ids = WallpaperFxPresets.All.Select(p => p.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        check(ids.SetEquals(["film_35mm", "morning_mist", "rainy_night", "night_care", "retro_crt", "airy_pastel"]),
-            "All 6 expected built-in preset IDs exist");
+        check(ids.SetEquals(["film_35mm", "morning_mist", "rainy_night", "night_care", "retro_crt", "amadeus_terminal", "airy_pastel"]),
+            "All 7 expected built-in preset IDs exist");
 
         foreach (var preset in WallpaperFxPresets.All)
         {
@@ -180,10 +181,61 @@ internal static class WallpaperFxChecks
         check(pastel.BlackPoint == 20 && pastel.StaticFogDensity == 22 && pastel.StaticFogPlacement == FogPlacement.Top && pastel.StaticFogHeight == 40 && pastel.Tint == 8 && !pastel.HasAnimation,
             "Preset airy_pastel matches exact matte/top-mist/tint specification (0% steady GPU)");
 
+        var amadeus = WallpaperFxPresets.FindById("amadeus_terminal")!.CreateProfile();
+        check(amadeus.ScanlineStrength == 34
+            && amadeus.ScanlineOrientation == ScanlineOrientation.Grid
+            && amadeus.ScanlineColorHex == "#38E8B5"
+            && amadeus.ScanlineFlicker == 55
+            && amadeus.HasAnimation,
+            "Preset amadeus_terminal matches teal CRT grid + dynamic flicker specification");
+
         // Immutability check
         film.Temperature = -99;
         check(WallpaperFxPresets.FindById("film_35mm")!.CreateProfile().Temperature == 14,
             "Mutating a preset clone does not mutate built-in preset template");
+    }
+
+    private static void VerifyAmadeusScanlinesAndOrphanSafety(Action<bool, string> check)
+    {
+        // Static scanlines (flicker == 0) must stay HasAnimation=false (0% steady GPU)
+        var staticScan = new WallpaperFxProfile
+        {
+            Enabled = true,
+            ScanlineStrength = 30,
+            ScanlineOrientation = ScanlineOrientation.Vertical,
+            ScanlineColorHex = "#38E8B5",
+            ScanlineFlicker = 0
+        };
+        check(staticScan.IsActive && !staticScan.HasAnimation,
+            "Static colored/vertical scanlines with flicker=0 report HasAnimation=false (0% steady GPU)");
+
+        var flickScan = staticScan.CloneNormalized();
+        flickScan.ScanlineFlicker = 55;
+        check(flickScan.IsActive && flickScan.HasAnimation,
+            "Dynamic scanline flicker > 0 reports HasAnimation=true");
+
+        var dirtyScan = new WallpaperFxProfile
+        {
+            ScanlineOrientation = (ScanlineOrientation)42,
+            ScanlineColorHex = "not-a-hex",
+            ScanlineFlicker = 999,
+            ScanlineFlickerSpeed = 1
+        }.CloneNormalized();
+        check(dirtyScan.ScanlineOrientation == ScanlineOrientation.Horizontal
+            && dirtyScan.ScanlineColorHex == WallpaperFxProfile.DefaultScanlineColorHex
+            && dirtyScan.ScanlineFlicker == 100
+            && dirtyScan.ScanlineFlickerSpeed == 20,
+            "Scanline orientation, color hex, flicker, and flicker speed clamp safely");
+
+        // Orphan Workshop folder safety guards (ghost unsubscribe cleanup)
+        check(WorkshopSubscriptions.IsSafeOrphanWorkshopFolder(@"D:\steam\steamapps\workshop\content\431960\943050749", 943050749)
+            && !WorkshopSubscriptions.IsSafeOrphanWorkshopFolder(@"D:\steam\steamapps\workshop\content\431960\943050749", 123456)
+            && !WorkshopSubscriptions.IsSafeOrphanWorkshopFolder(@"D:\steam\steamapps\workshop\content\431960\notdigits")
+            && !WorkshopSubscriptions.IsSafeOrphanWorkshopFolder(@"D:\steam\steamapps\workshop\content\999999\943050749")
+            && !WorkshopSubscriptions.IsSafeOrphanWorkshopFolder(@"D:\steam\steamapps\workshop\content\431960")
+            && !WorkshopSubscriptions.IsSafeOrphanWorkshopFolder(@"D:\steam\steamapps\workshop\content\431960\943050749\..\evil")
+            && !WorkshopSubscriptions.IsSafeOrphanWorkshopFolder(@"D:\mywallpapers\943050749"),
+            "IsSafeOrphanWorkshopFolder strictly allows only steamapps\\workshop\\content\\431960\\<matching digits>");
     }
 
     private static void VerifyPowerGateAndOcclusionMath(Action<bool, string> check)

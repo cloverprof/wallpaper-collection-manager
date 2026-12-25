@@ -39,6 +39,8 @@ cbuffer FxParams : register(b0)
     float4 uDynFogGeom;    // x = speed [0.1..2.0], y = scale [0.4..2.0], z = height [0.2..1.0], w = angleRad
     float4 uDustColor;     // xyz = rgb [0..1], w = density [0..1]
     float4 uDustGeom;      // x = speed [0.1..2.0], y = size [0.5..2.0], z = 0, w = 0
+    float4 uScanlineColor; // xyz = rgb [0..1], w = orientation (0=H, 1=V, 2=Grid)
+    float4 uScanlineAnim;  // x = flicker [0..1], y = flickerSpeed [0.2..2.5], z = 0, w = 0
 };
 
 struct VSOut
@@ -300,14 +302,51 @@ float4 PSMain(VSOut input) : SV_Target
         acc = OverPremul(acc, grainRgb, grainA);
     }
 
-    // 10. CRT Scanlines
+    // 10. CRT / Terminal Scanlines (Horizontal / Vertical / Grid + optional Amadeus dynamic flicker)
     float scanStrength = uGrainScan.y;
     if (scanStrength > 0.001)
     {
         float pitch = max(1.0, uGrainScan.z);
-        float wave = 0.5 - 0.5 * sin(pixelPos.y * (3.14159265 / pitch));
-        float trough = pow(saturate(wave), 1.35);
-        acc = OverPremul(acc, float3(0.0, 0.0, 0.0), trough * scanStrength * 0.42);
+        float orient = uScanlineColor.w;
+        float3 scanRgb = uScanlineColor.rgb;
+        float scanLum = dot(scanRgb, float3(0.299, 0.587, 0.114));
+        bool isDarkScan = scanLum < 0.12;
+
+        float waveH = 0.5 - 0.5 * sin(pixelPos.y * (3.14159265 / pitch));
+        float waveV = 0.5 - 0.5 * sin(pixelPos.x * (3.14159265 / pitch));
+        float troughH = pow(saturate(waveH), 1.35);
+        float troughV = pow(saturate(waveV), 1.35);
+        float pattern = orient > 1.5 ? max(troughH, troughV)
+            : (orient > 0.5 ? troughV : troughH);
+
+        float alpha = pattern * scanStrength * (isDarkScan ? 0.42 : 0.28);
+        float flicker = uScanlineAnim.x;
+        if (flicker > 0.001)
+        {
+            float speed = clamp(uScanlineAnim.y, 0.2, 2.5);
+            float tStep = floor(time * 12.0 * speed);
+            bool verticalOnly = orient > 0.5 && orient < 1.5;
+            float axisCoord = verticalOnly ? pixelPos.x : pixelPos.y;
+            float crossCoord = verticalOnly ? pixelPos.y : pixelPos.x;
+            float bandIdx = floor(axisCoord / max(2.0, pitch * 2.0));
+            float bandHash = Hash12(float2(bandIdx * 1.13 + 7.1, tStep * 0.71));
+            float pulse = 0.78 + 0.44 * bandHash;
+            alpha = saturate(alpha * lerp(1.0, pulse, flicker));
+
+            float burstSeed = Hash12(float2(floor(axisCoord / max(3.0, pitch * 3.0)), tStep * 1.37 + 19.4));
+            float burstMask = smoothstep(0.955 - 0.075 * flicker, 0.995, burstSeed);
+            float dashHash = Hash12(float2(floor(crossCoord / 48.0), tStep * 2.11 + bandIdx * 0.37));
+            float dashMask = smoothstep(0.25, 0.65, dashHash);
+            float streakA = burstMask * dashMask * flicker * scanStrength * 0.38;
+            float3 streakRgb = isDarkScan ? float3(0.76, 0.94, 0.88) : lerp(scanRgb, float3(1.0, 1.0, 1.0), 0.35);
+
+            acc = OverPremul(acc, scanRgb, saturate(alpha));
+            acc = OverPremul(acc, streakRgb, saturate(streakA));
+        }
+        else
+        {
+            acc = OverPremul(acc, scanRgb, saturate(alpha));
+        }
     }
 
     // Strictly enforce valid premultiplied-alpha invariant for DirectComposition (0 <= rgb <= a <= 1)
@@ -364,7 +403,7 @@ float4 PSMain(VSOut input) : SV_Target
     private nint _pixelShader;
     private nint _constantBuffer;
 
-    private readonly float[] _cbScratch = new float[40]; // 10 float4s = 160 bytes
+    private readonly float[] _cbScratch = new float[48]; // 12 float4s = 192 bytes
     private readonly Dictionary<nint, SurfaceSlot> _surfaces = new();
     private HotPathDelegates? _hotPath;
     private bool _deviceLost;
@@ -1073,6 +1112,19 @@ float4 PSMain(VSOut input) : SV_Target
         _cbScratch[37] = (float)(p.DustSize / 100.0);
         _cbScratch[38] = 0f;
         _cbScratch[39] = 0f;
+
+        // uScanlineColor (40..43)
+        var (scR, scG, scB) = WallpaperFxProfile.ParseColorFloat3(p.ScanlineColorHex, WallpaperFxProfile.DefaultScanlineColorHex);
+        _cbScratch[40] = scR;
+        _cbScratch[41] = scG;
+        _cbScratch[42] = scB;
+        _cbScratch[43] = (float)(int)p.ScanlineOrientation;
+
+        // uScanlineAnim (44..47)
+        _cbScratch[44] = (float)(p.ScanlineFlicker / 100.0);
+        _cbScratch[45] = (float)(p.ScanlineFlickerSpeed / 100.0);
+        _cbScratch[46] = 0f;
+        _cbScratch[47] = 0f;
     }
 
     private void HandlePotentialDeviceLoss(int hr)

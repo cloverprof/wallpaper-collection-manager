@@ -124,6 +124,100 @@ internal static partial class WorkshopSubscriptions
     public static ulong IdOf(WallpaperInfo wallpaper) =>
         ulong.TryParse(wallpaper.WorkshopId, NumberStyles.None, CultureInfo.InvariantCulture, out ulong id) ? id : 0;
 
+    internal static bool IsSafeOrphanWorkshopFolder(string? folderPath, ulong expectedWorkshopId = 0)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath) || !Path.IsPathFullyQualified(folderPath))
+            return false;
+
+        string normalized;
+        try
+        {
+            normalized = Path.GetFullPath(folderPath)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+
+        string leaf = Path.GetFileName(normalized);
+        if (string.IsNullOrEmpty(leaf) || !leaf.All(char.IsAsciiDigit))
+            return false;
+        if (!ulong.TryParse(leaf, NumberStyles.None, CultureInfo.InvariantCulture, out ulong folderId) || folderId == 0)
+            return false;
+        if (expectedWorkshopId != 0 && folderId != expectedWorkshopId)
+            return false;
+
+        string? appIdDir = Path.GetDirectoryName(normalized);
+        string? contentDir = appIdDir is null ? null : Path.GetDirectoryName(appIdDir);
+        string? workshopDir = contentDir is null ? null : Path.GetDirectoryName(contentDir);
+        string? steamAppsDir = workshopDir is null ? null : Path.GetDirectoryName(workshopDir);
+
+        return string.Equals(Path.GetFileName(appIdDir), "431960", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(contentDir), "content", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(workshopDir), "workshop", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(steamAppsDir), "steamapps", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string? TryResolveSafeOrphanWorkshopFolder(WallpaperInfo wallpaper)
+    {
+        string? projectPath = wallpaper.ProjectJsonPath;
+        if (string.IsNullOrWhiteSpace(projectPath)) return null;
+        string? folder = Path.GetDirectoryName(projectPath);
+        if (string.IsNullOrWhiteSpace(folder)) return null;
+        ulong id = IdOf(wallpaper);
+        if (!IsSafeOrphanWorkshopFolder(folder, id)) return null;
+        if (!Directory.Exists(folder) || !File.Exists(projectPath)) return null;
+        try
+        {
+            if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) return null;
+            if ((File.GetAttributes(projectPath) & FileAttributes.ReparsePoint) != 0) return null;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+        return Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    }
+
+    internal static bool TryMoveOrphanFolderToRecycleBin(string folderPath, ulong expectedWorkshopId, out string? error)
+    {
+        error = null;
+        if (!IsSafeOrphanWorkshopFolder(folderPath, expectedWorkshopId))
+        {
+            error = "Refused to delete path outside steamapps\\workshop\\content\\431960\\<id>.";
+            return false;
+        }
+
+        string normalized = Path.GetFullPath(folderPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!Directory.Exists(normalized))
+            return true;
+
+        try
+        {
+            if ((File.GetAttributes(normalized) & FileAttributes.ReparsePoint) != 0)
+            {
+                error = "Refused to delete symlink or junction directory.";
+                return false;
+            }
+            string projectJson = Path.Combine(normalized, "project.json");
+            if (!File.Exists(projectJson))
+            {
+                error = "Missing project.json inside target folder.";
+                return false;
+            }
+
+            Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(
+                normalized,
+                Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or OperationCanceledException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
     public static Task<WorkshopUnsubscribeResult> UnsubscribeAsync(string? executable,
         IReadOnlyList<ulong> ids, IProgress<int>? progress, CancellationToken cancellation) =>
         Task.Run(() =>
