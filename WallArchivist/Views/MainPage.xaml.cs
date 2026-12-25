@@ -513,10 +513,20 @@ namespace WallArchivist.Views
             }
             else if (showEmpty && ViewModel.LibraryCount == 0 && !HasAnyActiveFilter())
             {
-                GalleryEmptyTitle.Text = UiText.Get("还没有找到壁纸");
-                GalleryEmptyHint.Text = UiText.Get("在创意工坊订阅壁纸。Steam 下载完成后，点“检查新订阅”。");
-                SetEmptyRecovery(UiText.Get("搜索与订阅…"), () => SubscribeWorkshopButton_Click(this, new RoutedEventArgs()));
-                SetEmptySecondaryRecovery(UiText.Get("检查新订阅"), () => CheckWorkshopButton_Click(this, new RoutedEventArgs()));
+                if (!ViewModel.HasDetectedSteamLibrary)
+                {
+                    GalleryEmptyTitle.Text = UiText.Get("未检测到 Steam 或 Wallpaper Engine");
+                    GalleryEmptyHint.Text = UiText.Get("若使用绿色版 Steam 或重装过系统，请手动指定 Steam 或工坊目录（431960）。");
+                    SetEmptyRecovery(UiText.Get("手动指定目录…"), () => _ = PickCustomSteamFolderAsync());
+                    SetEmptySecondaryRecovery(UiText.Get("重新检测"), () => _ = ReloadLibraryFromEmptyStateAsync());
+                }
+                else
+                {
+                    GalleryEmptyTitle.Text = UiText.Get("还没有找到壁纸");
+                    GalleryEmptyHint.Text = UiText.Get("在创意工坊订阅壁纸。Steam 下载完成后，点“检查新订阅”。");
+                    SetEmptyRecovery(UiText.Get("搜索与订阅…"), () => SubscribeWorkshopButton_Click(this, new RoutedEventArgs()));
+                    SetEmptySecondaryRecovery(UiText.Get("检查新订阅"), () => CheckWorkshopButton_Click(this, new RoutedEventArgs()));
+                }
             }
             else if (showEmpty)
             {
@@ -612,6 +622,50 @@ namespace WallArchivist.Views
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 System.Diagnostics.Debug.WriteLine($"WallpaperList_ItemClick failed: {ex.Message}");
+            }
+        }
+
+        private async Task PickCustomSteamFolderAsync()
+        {
+            if (!CanTouchUi || ViewModel.IsLoading) return;
+            try
+            {
+                var picker = new Windows.Storage.Pickers.FolderPicker();
+                picker.FileTypeFilter.Add("*");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Current.MainWindow));
+                var folder = await picker.PickSingleFolderAsync();
+                if (folder is null || !CanTouchUi) return;
+
+                if (!ViewModel.TryAddCustomSteamLibrary(folder.Path, out string? resolvedRoot))
+                {
+                    ShowToastNotification(
+                        UiText.Get("未检测到 Steam 或 Wallpaper Engine"),
+                        UiText.Get("请选择 Steam 根目录、steamapps 目录，或工坊壁纸目录（431960）。"));
+                    return;
+                }
+
+                ShowToastNotification(UiText.Get("已添加 Steam 库目录"), resolvedRoot ?? folder.Path);
+                await ViewModel.LoadWallpapersAsync();
+                if (CanTouchUi) UpdateUI(resetScroll: true);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (CanTouchUi)
+                    ShowToastNotification(UiText.Get("未检测到 Steam 或 Wallpaper Engine"), ex.Message);
+            }
+        }
+
+        private async Task ReloadLibraryFromEmptyStateAsync()
+        {
+            if (!CanTouchUi || ViewModel.IsLoading) return;
+            try
+            {
+                await ViewModel.LoadWallpapersAsync();
+                if (CanTouchUi) UpdateUI(resetScroll: true);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"ReloadLibraryFromEmptyStateAsync failed: {ex.Message}");
             }
         }
 

@@ -33,6 +33,11 @@ namespace WallArchivist.ViewModels
         internal WallpaperInfo[] GetWallpapersSnapshot() => _wallpapersSnapshot;
         private WallpaperInfo? _selectedWallpaper;
         private bool _isLoading = false;
+        private bool _hasDetectedSteamLibrary = true;
+        public bool HasDetectedSteamLibrary => _hasDetectedSteamLibrary;
+
+        public bool TryAddCustomSteamLibrary(string folderPath, out string? resolvedRoot) =>
+            SteamLibraryService.TryAddCustomLibraryPath(folderPath, out resolvedRoot);
         private string _searchText = string.Empty;
         private List<MonitorInfo> _monitors = new List<MonitorInfo>();
         private int _selectedMonitorIndex = -1;
@@ -234,6 +239,7 @@ namespace WallArchivist.ViewModels
 
                 if (!foundLibrary)
                 {
+                    _hasDetectedSteamLibrary = false;
                     if (checkNewSubscriptions) throw new InvalidOperationException(UiText.Get("未找到 Wallpaper Engine 的 Steam 工坊资料库。"));
                     Console.WriteLine("Error: Could not find the Wallpaper Engine workshop library.");
                     _wallpapers = new List<WallpaperInfo>();
@@ -249,6 +255,7 @@ namespace WallArchivist.ViewModels
                     FilterWallpapers(forceNotify: true);
                     return 0;
                 }
+                _hasDetectedSteamLibrary = true;
                 if (!checkNewSubscriptions)
                 {
                     _removedWorkshopProjects.Clear();

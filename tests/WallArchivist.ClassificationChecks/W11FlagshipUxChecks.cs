@@ -44,6 +44,48 @@ internal static class W11FlagshipUxChecks
         var (whiteTitle, whiteMeta) = CardLayoutSpec.ResolveCleanOverlayShadowOpacities(whiteCalm);
         check(Math.Abs(whiteTitle - 0.86f) < 0.001f && Math.Abs(whiteMeta - 0.92f) < 0.001f,
             "W13.2: Bright white covers (MeanLuma >= 0.72) boost CleanOverlay shadows to 0.86 / 0.92");
+
+        CheckW15SteamOobeCore(check);
+    }
+
+    private static void CheckW15SteamOobeCore(Action<bool, string> check)
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "wa-w15-steam-" + Guid.NewGuid().ToString("N"));
+        string steamRoot = Path.Combine(tempRoot, "PortableSteam");
+        string steamApps = Path.Combine(steamRoot, "steamapps");
+        string workshop431960 = Path.Combine(steamApps, "workshop", "content", "431960");
+        string weDir = Path.Combine(steamApps, "common", "wallpaper_engine");
+        string randomDir = Path.Combine(tempRoot, "NotSteam");
+        string profileDir = Path.Combine(tempRoot, "profile");
+        Directory.CreateDirectory(workshop431960);
+        Directory.CreateDirectory(weDir);
+        Directory.CreateDirectory(randomDir);
+        Directory.CreateDirectory(profileDir);
+        try
+        {
+            check(string.Equals(SteamLibraryService.ResolveLibraryRootFromUserFolder(steamRoot), steamRoot, StringComparison.OrdinalIgnoreCase),
+                "W15.1 OOBE-1: ResolveLibraryRootFromUserFolder accepts Steam root");
+            check(string.Equals(SteamLibraryService.ResolveLibraryRootFromUserFolder(steamApps), steamRoot, StringComparison.OrdinalIgnoreCase),
+                "W15.1 OOBE-1: ResolveLibraryRootFromUserFolder resolves steamapps -> Steam root");
+            check(string.Equals(SteamLibraryService.ResolveLibraryRootFromUserFolder(workshop431960), steamRoot, StringComparison.OrdinalIgnoreCase),
+                "W15.1 OOBE-1: ResolveLibraryRootFromUserFolder resolves workshop/content/431960 -> Steam root");
+            check(string.Equals(SteamLibraryService.ResolveLibraryRootFromUserFolder(weDir), steamRoot, StringComparison.OrdinalIgnoreCase),
+                "W15.1 OOBE-1: ResolveLibraryRootFromUserFolder resolves common/wallpaper_engine -> Steam root");
+            check(SteamLibraryService.ResolveLibraryRootFromUserFolder(randomDir) is null,
+                "W15.1 OOBE-1: ResolveLibraryRootFromUserFolder rejects unrelated folders");
+
+            bool added = SteamLibraryService.TryAddCustomLibraryPath(workshop431960, out string? resolved, profileDir);
+            var loaded = SteamLibraryService.LoadCustomLibraryPaths(profileDir);
+            check(added
+                && string.Equals(resolved, steamRoot, StringComparison.OrdinalIgnoreCase)
+                && loaded.Count == 1
+                && string.Equals(loaded[0], steamRoot, StringComparison.OrdinalIgnoreCase),
+                "W15.1 OOBE-1: TryAddCustomLibraryPath persists normalized root atomically and reloads cleanly");
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
     }
 
     private static void CheckSwitchHistoryCore(Action<bool, string> check)
@@ -225,6 +267,34 @@ internal static class W11FlagshipUxChecks
         check(biliNav.Contains("VisualTreeHelper.GetOpenPopupsForXamlRoot(activeRoot).Count > 0", StringComparison.Ordinal)
             && biliNav.Contains("ComboBoxItem or MenuFlyoutItemBase", StringComparison.Ordinal),
             "W14.1 P2: Bilibili 1-9/X/Space shortcuts suppress misfires when ComboBox/MenuFlyout popups are open");
+
+        // W15.1 OOBE source guards
+        string steamSvc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "SteamLibraryService.cs"));
+        check(steamSvc.Contains(@"SOFTWARE\WOW6432Node\Valve\Steam", StringComparison.Ordinal)
+            && steamSvc.Contains("LoadCustomLibraryPaths", StringComparison.Ordinal),
+            "W15.1 OOBE-1: SteamLibraryService probes WOW6432Node and loads persisted custom Steam libraries");
+
+        string mainPageCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.xaml.cs"));
+        check(mainPageCs.Contains("PickCustomSteamFolderAsync", StringComparison.Ordinal)
+            && mainPageCs.Contains("!ViewModel.HasDetectedSteamLibrary", StringComparison.Ordinal)
+            && mainXaml.Contains("EmptyText\" Grid.Row=\"4\" Visibility=\"Collapsed\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\"\r\n                                    CornerRadius=\"12\" Padding=\"28,22\" MaxWidth=\"440\"\r\n                                    Background=\"{StaticResource GlassInputBgBrush}\"", StringComparison.Ordinal),
+            "W15.1 OOBE-1/3: MainPage distinguishes missing Steam with FolderPicker and styles EmptyText with GlassInputBgBrush");
+
+        string biliXaml = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml"));
+        string biliAuth = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.AuthAndScan.cs"));
+        check(biliXaml.Contains("EmptyStateQrButton", StringComparison.Ordinal)
+            && biliXaml.Contains("EmptyStateAiButton", StringComparison.Ordinal)
+            && biliAuth.Contains("EmptyStateQrButton_Click", StringComparison.Ordinal)
+            && biliAuth.Contains("EmptyStateAiButton_Click", StringComparison.Ordinal),
+            "W15.1 OOBE-2: BilibiliHarvestWindow EmptyStatePanel provides direct QR and JSON import buttons");
+
+        string onboarding = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Onboarding.cs"));
+        string mainClass = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Classification.cs"));
+        check(onboarding.Contains("Space", StringComparison.Ordinal)
+            && onboarding.Contains("Ctrl+Shift+B", StringComparison.Ordinal)
+            && onboarding.Contains("Ctrl+V", StringComparison.Ordinal)
+            && mainClass.Contains("RequestedTheme = ThemeService.Active.Mode,", StringComparison.Ordinal),
+            "W15.1 OOBE-3: Onboarding highlights W11 shortcuts and AI export dialog sets RequestedTheme");
 
         string screenshotSvc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "ScreenshotOcrService.cs"));
         check(screenshotSvc.Contains("MaxBatchImageFiles = 16", StringComparison.Ordinal)

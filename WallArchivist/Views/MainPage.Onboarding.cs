@@ -278,7 +278,7 @@ public sealed partial class MainPage
             new(
                 Id: "filters-random-sort",
                 Title: UiText.Get("筛选、随机抽选与排序"),
-                Body: UiText.Get("在这里切换分级过滤、打开随机抽选卡组，或按时间与体积重排列表。"),
+                Body: UiText.Get("在这里切换分级过滤、打开随机抽选或按时间体积排序；选中壁纸按 Space 可看大图，手快切过头按 Ctrl+Shift+B 回到上一张。"),
                 ResolveTarget: () => FirstVisibleElement(AgeRatingButton, RandomSplitButton, GallerySortButton, ToolbarOverflowButton),
                 PreferredPlacement: TourPlacementSide.Bottom,
                 OnBeforeEnter: () =>
@@ -293,7 +293,7 @@ public sealed partial class MainPage
             new(
                 Id: "workshop-bilibili",
                 Title: UiText.Get("创意工坊与 B 站导入"),
-                Body: UiText.Get("支持从 B 站“稍后再看”与收藏夹批量比对找图，也支持截图或链接导入创意工坊壁纸。"),
+                Body: UiText.Get("支持从 B 站“稍后再看”与收藏夹批量找图；在主窗口直接按 Ctrl+V 或拖入截图即可搜工坊。"),
                 ResolveTarget: () => FirstVisibleElement(BilibiliHarvestButton, SubscribeWorkshopButton, MenuButton),
                 PreferredPlacement: TourPlacementSide.Right,
                 OnBeforeEnter: EnsureSidebarOpen,

@@ -1412,6 +1412,7 @@ public sealed partial class MainPage
             {
                 Title = UiText.Get("导出 AI 分类数据"),
                 XamlRoot = XamlRoot,
+                RequestedTheme = ThemeService.Active.Mode,
                 Content = body,
                 PrimaryButtonText = UiText.Get("下一步"),
                 CloseButtonText = UiText.Get("取消"),

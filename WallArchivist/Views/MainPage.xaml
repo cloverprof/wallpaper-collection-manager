@@ -922,8 +922,8 @@
 
                             <!-- 空状态：可读表面卡片 + 图标 + 文案 + 一键恢复按钮 -->
                             <Border x:Name="EmptyText" Grid.Row="4" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                    CornerRadius="14" Padding="28,22" MaxWidth="440"
-                                    Background="{ThemeResource SurfaceBrush}" BorderBrush="{ThemeResource BorderBrush}" BorderThickness="1">
+                                    CornerRadius="12" Padding="28,22" MaxWidth="440"
+                                    Background="{StaticResource GlassInputBgBrush}" BorderBrush="{StaticResource GlassInputBorderBrush}" BorderThickness="1">
                                 <StackPanel Spacing="10" HorizontalAlignment="Center">
                                     <Viewbox Width="44" Height="44">
                                         <Canvas Width="24" Height="24">

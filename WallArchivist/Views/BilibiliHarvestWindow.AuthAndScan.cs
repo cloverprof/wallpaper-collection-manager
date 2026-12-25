@@ -83,6 +83,31 @@ public sealed partial class BilibiliHarvestWindow
         UpdateSourcePanelVisibility();
     }
 
+    private void EmptyStateQrButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isScanning || _isExecuting) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _mode = HarvestMode.BuiltIn;
+        UpdateModeVisuals();
+        _sourcePanelExpanded = true;
+        CloseSpaceDrawer();
+        UpdateSourceOverlayBounds();
+        UpdateSourcePanelVisibility();
+    }
+
+    private void EmptyStateAiButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isScanning || _isExecuting) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _mode = HarvestMode.AiBridge;
+        StopQrPolling();
+        UpdateModeVisuals();
+        _sourcePanelExpanded = true;
+        CloseSpaceDrawer();
+        UpdateSourceOverlayBounds();
+        UpdateSourcePanelVisibility();
+    }
+
     private void SourceDrawerBackdrop_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
     {
         if (!_sourcePanelExpanded) return;
