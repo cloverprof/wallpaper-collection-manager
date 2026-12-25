@@ -745,7 +745,9 @@ internal sealed class BilibiliImagePipeline : IDisposable
                     if (TryGrantImmediateLocked(chosen.Priority, out var lease))
                     {
                         chosen.Completed = true;
-                        chosen.Ctr.Dispose();
+                        // Unregister() is non-blocking; NEVER call Ctr.Dispose() inside lock(_sync)
+                        // because Dispose() waits for any running CancelWaiter callback (UI thread), causing AB-BA deadlock!
+                        chosen.Ctr.Unregister();
                         toResume ??= [];
                         toResume.Add((chosen, lease));
                     }
@@ -756,6 +758,7 @@ internal sealed class BilibiliImagePipeline : IDisposable
             {
                 foreach (var (w, l) in toResume)
                 {
+                    w.Ctr.Dispose();
                     if (!w.Tcs.TrySetResult(l))
                         l.Dispose();
                 }

@@ -201,8 +201,6 @@ internal sealed partial class BilibiliHarvestCoordinator
                     return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.InvalidCandidate);
                 if (item.AlreadyOwnedWorkshopIds.Contains(workshopId.Value) || IsOwned(chosen.Item))
                     return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.AlreadyOwned);
-                if (chosen.HasTitleConflict)
-                    return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.TitleConflict);
 
                 entries[idx] = entry with { SelectedWorkshopId = workshopId.Value, IsExplicitlySkipped = false };
                 item.CompilationEntries = entries;

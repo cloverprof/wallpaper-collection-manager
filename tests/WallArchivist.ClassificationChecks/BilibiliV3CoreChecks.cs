@@ -387,12 +387,23 @@ internal static class BilibiliV3CoreChecks
         using var coord = new BilibiliHarvestCoordinator(bili, gw);
         coord.RestoreFromCheckpoint(MakeCheckpoint([okItem, failItem], visualScorerVersion: 1, visualCalibRev: 0));
 
+        using (var cancelCts = new CancellationTokenSource())
+        {
+            cancelCts.Cancel();
+            bool canceled = false;
+            try { await coord.RescoreCoversAsync(progress: null, cancelCts.Token); }
+            catch (OperationCanceledException) { canceled = true; }
+            check(canceled && coord.VisualScorerVersion == 1 && coord.VisualCalibrationRevision == 0,
+                "Cancelled RescoreCoversAsync leaves global VisualScorerVersion and VisualCalibrationRevision unchanged");
+        }
+
         var res = await coord.RescoreCoversAsync(progress: null, CancellationToken.None);
         check(!res.AllSucceeded && res.RescoredItems == 1 && res.FailedItems == 1
-            && coord.VisualScorerVersion == 1 && coord.VisualCalibrationRevision == 0
-            && coord.FindItemByKey("BV1rsOk")!.CoverScorerVersion == 2
+            && coord.VisualScorerVersion == BilibiliCoverMatcher.MatcherVersion
+            && coord.VisualCalibrationRevision == BilibiliCoverMatcher.CalibrationRevision
+            && coord.FindItemByKey("BV1rsOk")!.CoverScorerVersion == BilibiliCoverMatcher.MatcherVersion
             && coord.FindItemByKey("BV1rsFail")!.CoverScorerVersion is null,
-            "RescoreCoversAsync stamps succeeded item versions without prematurely bumping global version on partial failure");
+            "Non-cancelled RescoreCoversAsync upgrades global versions on partial failure while stamping only succeeded items");
     }
 
     private static void RunV3LayoutGridAndWheelMathChecks(Action<bool, string> check)

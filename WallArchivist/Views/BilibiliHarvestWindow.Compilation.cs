@@ -38,13 +38,22 @@ public sealed partial class BilibiliHarvestWindow
         {
             WorkspaceSearchHost.Visibility = Visibility.Visible;
             var stack = new StackPanel { Spacing = 10 };
+            bool hasNoListedItems = (item.ParsedCompilationItems is null || item.ParsedCompilationItems.Length == 0)
+                && item.DirectIds.AllIds.Length == 0;
+            string emptyMsg = item.NeedsCompilationResolution
+                ? UiText.Get("等待后台搜索合集条目…")
+                : hasNoListedItems
+                    ? (snap.CloudLinks.Length > 0
+                        ? UiText.Get("视频简介和置顶评论未列出壁纸清单（仅含网盘链接），可在上方搜索同主题壁纸")
+                        : UiText.Get("视频简介和置顶评论未列出壁纸清单，可在上方手动搜索"))
+                    : UiText.Get("没找到对应的工坊作品");
             stack.Children.Add(new TextBlock
             {
-                Text = item.NeedsCompilationResolution
-                    ? UiText.Get("等待后台搜索合集条目…")
-                    : UiText.Get("没找到对应的工坊作品"),
+                Text = emptyMsg,
                 FontSize = 14,
                 Foreground = _textSecondaryBrush,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 20, 0, 0)
             });
@@ -209,28 +218,56 @@ public sealed partial class BilibiliHarvestWindow
             Padding = new Thickness(8, 0, 8, 0),
             CornerRadius = new CornerRadius(6),
             FontSize = compact ? 11.5 : 12,
+            VerticalContentAlignment = VerticalAlignment.Center,
             IsEnabled = entry.LookupState != AlternativeLookupState.LookingUp && !_isScanning && !_isExecuting
         };
         altBtn.Click += (_, _) => OpenCompilationVersionFlyout(altBtn, item, entry);
 
-        var pickBtn = new Button
+        bool isOwned = active is not null && (item.AlreadyOwnedWorkshopIds.Contains(active.Item.Id) || _coordinator.IsOwned(active.Item));
+        FrameworkElement rightActionControl;
+        if (isOwned)
         {
-            Content = isSelected ? UiText.Get("✓ 已选") : UiText.Get("选择"),
-            Height = compact ? 30 : 34,
-            Padding = new Thickness(12, 0, 12, 0),
-            CornerRadius = new CornerRadius(6),
-            FontSize = compact ? 12 : 12.5,
-            Style = (Style)Application.Current.Resources[isSelected ? "AccentButtonStyle" : "DefaultButtonStyle"],
-            IsEnabled = active is not null && !_isScanning && !_isExecuting
-        };
-        pickBtn.Click += (_, _) =>
+            rightActionControl = new TextBlock
+            {
+                Text = UiText.Get("已在库中"),
+                FontSize = compact ? 12 : 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _dotExactBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 4, 0)
+            };
+        }
+        else
         {
-            if (active is null) return;
-            var res = _coordinator.SelectCompilationVersion(item.Key, entry.EntryId, isSelected ? null : active.Item.Id);
-            if (!res.Succeeded) return;
-            UiSoundService.Shared.Play(UiSoundCue.Tap);
-            AfterItemMutated(item);
-        };
+            var pickBtn = new Button
+            {
+                Content = isSelected ? UiText.Get("✓ 已选") : UiText.Get("选择"),
+                Height = compact ? 30 : 34,
+                Padding = new Thickness(12, 0, 12, 0),
+                CornerRadius = new CornerRadius(6),
+                FontSize = compact ? 12 : 12.5,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Style = (Style)Application.Current.Resources[isSelected ? "AccentButtonStyle" : "DefaultButtonStyle"],
+                IsEnabled = active is not null && !_isScanning && !_isExecuting
+            };
+            pickBtn.Click += (_, _) =>
+            {
+                if (active is null) return;
+                var res = _coordinator.SelectCompilationVersion(item.Key, entry.EntryId, isSelected ? null : active.Item.Id);
+                if (!res.Succeeded)
+                {
+                    if (res.Reason == WorkbenchActionReason.AlreadyOwned)
+                    {
+                        _options.ShowToast(UiText.Get("已在库中"), active.Item.Title);
+                        BindWorkspaceForItem(item);
+                    }
+                    return;
+                }
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                AfterItemMutated(item);
+            };
+            rightActionControl = pickBtn;
+        }
 
         cover.Frame.Tapped += (_, e) =>
         {
@@ -244,9 +281,9 @@ public sealed partial class BilibiliHarvestWindow
         var bottomRow = new Grid { ColumnSpacing = 6 };
         bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(pickBtn, 1);
+        Grid.SetColumn(rightActionControl, 1);
         bottomRow.Children.Add(altBtn);
-        bottomRow.Children.Add(pickBtn);
+        bottomRow.Children.Add(rightActionControl);
 
         var stack = new StackPanel { Spacing = 6 };
         stack.Children.Add(cover.Frame);
@@ -316,6 +353,7 @@ public sealed partial class BilibiliHarvestWindow
             {
                 var ws = cand.Item;
                 bool active = currentEntry.SelectedWorkshopId == ws.Id;
+                bool candOwned = item.AlreadyOwnedWorkshopIds.Contains(ws.Id) || _coordinator.IsOwned(ws);
                 string type = LocalizeWallpaperType(BilibiliCandidateRanker.NormalizeWallpaperType(ws.WallpaperType, ws.Tags));
                 string res = NormalizeResolution(ws.Resolution);
                 string sz = ws.FileSizeBytes > 0 ? FormatFileSize(ws.FileSizeBytes) : "—";
@@ -324,10 +362,12 @@ public sealed partial class BilibiliHarvestWindow
                 var row = new Grid { ColumnSpacing = 8, RowSpacing = 2 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                if (candOwned)
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-                var tCheck = new TextBlock { Text = active ? "✓" : "", Foreground = _dotExactBrush, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+                var tCheck = new TextBlock { Text = active ? "✓" : (candOwned ? "●" : ""), Foreground = _dotExactBrush, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetRowSpan(tCheck, 2);
                 row.Children.Add(tCheck);
 
@@ -338,10 +378,25 @@ public sealed partial class BilibiliHarvestWindow
                     FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
                     Foreground = _textPrimaryBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    MaxLines = 1
+                    MaxLines = 1,
+                    VerticalAlignment = VerticalAlignment.Center
                 };
                 Grid.SetColumn(tTitle, 1);
                 row.Children.Add(tTitle);
+
+                if (candOwned)
+                {
+                    var tOwned = new TextBlock
+                    {
+                        Text = UiText.Get("已在库中"),
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = _dotExactBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Grid.SetColumn(tOwned, 2);
+                    row.Children.Add(tOwned);
+                }
 
                 var metaRow = new Grid { ColumnSpacing = 8 };
                 metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -366,34 +421,58 @@ public sealed partial class BilibiliHarvestWindow
                 metaRow.Children.Add(tMeta);
                 metaRow.Children.Add(tSubs);
                 Grid.SetColumn(metaRow, 1);
+                if (candOwned)
+                    Grid.SetColumnSpan(metaRow, 2);
                 Grid.SetRow(metaRow, 1);
                 row.Children.Add(metaRow);
 
-                var btn = new Button
+                if (candOwned)
                 {
-                    Content = row,
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    Padding = new Thickness(8, 6, 8, 6),
-                    CornerRadius = new CornerRadius(6),
-                    Background = active ? _selectedTintBrush : _transparentBrush,
-                    BorderThickness = new Thickness(active ? 1 : 0),
-                    BorderBrush = _tabAccentLineBrush
-                };
-                ToolTipService.SetToolTip(btn, ws.Title);
-                ulong chosenId = ws.Id;
-                btn.Click += (_, _) =>
-                {
-                    var resMut = _coordinator.SelectCompilationVersion(item.Key, currentEntry.EntryId, chosenId);
-                    if (resMut.Succeeded)
+                    var ownedRow = new Border
                     {
-                        dirty = false;
-                        UiSoundService.Shared.Play(UiSoundCue.Tap);
-                        flyout.Hide();
-                        AfterItemMutated(item);
-                    }
-                };
-                listHost.Children.Add(btn);
+                        Child = row,
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        Padding = new Thickness(8, 6, 8, 6),
+                        CornerRadius = new CornerRadius(6),
+                        Background = active ? _selectedTintBrush : _transparentBrush,
+                        BorderThickness = new Thickness(active ? 1 : 0),
+                        BorderBrush = _tabAccentLineBrush
+                    };
+                    ToolTipService.SetToolTip(ownedRow, string.IsNullOrWhiteSpace(ws.Title) ? UiText.Get("已在库中") : $"{ws.Title} · {UiText.Get("已在库中")}");
+                    listHost.Children.Add(ownedRow);
+                }
+                else
+                {
+                    var btn = new Button
+                    {
+                        Content = row,
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                        Padding = new Thickness(8, 6, 8, 6),
+                        CornerRadius = new CornerRadius(6),
+                        Background = active ? _selectedTintBrush : _transparentBrush,
+                        BorderThickness = new Thickness(active ? 1 : 0),
+                        BorderBrush = _tabAccentLineBrush
+                    };
+                    ToolTipService.SetToolTip(btn, ws.Title);
+                    ulong chosenId = ws.Id;
+                    btn.Click += (_, _) =>
+                    {
+                        var resMut = _coordinator.SelectCompilationVersion(item.Key, currentEntry.EntryId, chosenId);
+                        if (resMut.Succeeded)
+                        {
+                            dirty = false;
+                            UiSoundService.Shared.Play(UiSoundCue.Tap);
+                            flyout.Hide();
+                            AfterItemMutated(item);
+                        }
+                        else if (resMut.Reason == WorkbenchActionReason.AlreadyOwned)
+                        {
+                            _options.ShowToast(UiText.Get("已在库中"), ws.Title);
+                        }
+                    };
+                    listHost.Children.Add(btn);
+                }
             }
         }
 
@@ -407,15 +486,19 @@ public sealed partial class BilibiliHarvestWindow
         {
             Content = UiText.Get("查找更多"),
             Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Center,
             IsEnabled = !_isScanning && !_isExecuting
         };
         var compareBtn = new Button
         {
             Content = UiText.Get("对比封面"),
             Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Center,
             IsEnabled = entry.Candidates.Count > 0
         };
         compareBtn.Click += (_, _) =>

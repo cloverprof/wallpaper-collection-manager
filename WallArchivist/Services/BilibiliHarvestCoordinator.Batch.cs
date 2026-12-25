@@ -26,7 +26,7 @@ internal sealed partial class BilibiliHarvestCoordinator
     {
         ArgumentNullException.ThrowIfNull(scope);
         var items = ResolveScopeItems(scope)
-            .Where(i => i.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper)
+            .Where(i => i.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly))
             .ToArray();
         var bucket = MapTabToBucket(scope.Tab) ?? BilibiliHarvestBucket.HighConfidence;
         if (items.Length == 0)
@@ -53,6 +53,67 @@ internal sealed partial class BilibiliHarvestCoordinator
         var result = BatchClearSubscriptionsOnItems(bucket, items);
         PushBatchUndo(result.UndoSnapshot);
         return result;
+    }
+
+    /// <summary>
+    /// Batch-toggles cleanup state for items inside <paramref name="scope"/> (Bug 9: used on
+    /// AlreadyOwned / SuspectedFakeCloudOnly / Unmatched tabs). Ignores IgnoredNonWallpaper,
+    /// already-cleaned, and non-cleanable items. Pushes a single atomic undo snapshot.
+    /// </summary>
+    public BucketBatchActionResult BatchSetCleanup(WorkbenchScope scope, bool shouldCleanup)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        var items = ResolveScopeItems(scope)
+            .Where(i => i.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper)
+            .ToArray();
+        var bucket = MapTabToBucket(scope.Tab) ?? BilibiliHarvestBucket.HighConfidence;
+        if (items.Length == 0)
+            return new BucketBatchActionResult(bucket, 0, 0, 0, 0, 0, new BucketSelectionUndoSnapshot(bucket, []));
+
+        var undo = CaptureBucketSnapshot(bucket, items);
+        int affected = 0;
+
+        lock (_itemsSync)
+        {
+            foreach (var item in items)
+            {
+                if (!item.CanCleanOnBilibili || item.CleanedInSession)
+                    continue;
+
+                if (shouldCleanup)
+                {
+                    item.ShouldCleanup = true;
+                    item.CleanupIntent = CleanupIntent.ExplicitRemoval;
+                    item.CleanupUserTouched = true;
+                }
+                else
+                {
+                    item.ShouldCleanup = false;
+                    item.CleanupIntent = CleanupIntent.ExplicitKeep;
+                    item.CleanupUserTouched = true;
+                    item.SelectedWorkshopIds.Clear();
+                    item.ShouldSubscribe = false;
+                    if (item.CompilationEntries is { Count: > 0 } entries)
+                    {
+                        var updated = new CompilationEntry[entries.Count];
+                        for (int i = 0; i < entries.Count; i++)
+                            updated[i] = entries[i] with { SelectedWorkshopId = null };
+                        item.CompilationEntries = updated;
+                    }
+                }
+                affected++;
+            }
+        }
+
+        PushBatchUndo(undo);
+        return new BucketBatchActionResult(
+            Bucket: bucket,
+            TotalItemsInBucket: items.Length,
+            EligibleItemCount: affected,
+            SelectedVideoCount: 0,
+            UniqueWorkshopIdCount: 0,
+            IneligibleItemCount: items.Length - affected,
+            UndoSnapshot: undo);
     }
 
     /// <summary>
@@ -458,6 +519,28 @@ internal sealed partial class BilibiliHarvestCoordinator
             if (eval.Eligible.Length > 0)
             {
                 eligibleItems++;
+                // Bug 6: never subscribe two Workshop IDs across duplicate-wallpaper peers in batch select.
+                // If a duplicate peer already has a selected Workshop ID (pre-existing or picked earlier
+                // in this batch), keep this video unsubscribed and optionally mark it cleanup-only.
+                if (GetSelectedDuplicatePeer(item.Key) is not null)
+                {
+                    item.ShouldSubscribe = false;
+                    item.ActiveWorkshopId = eval.Eligible[0].Item.Id;
+                    if (effectiveAutoCleanup
+                        && !item.CleanupUserTouched
+                        && item.CleanupIntent != CleanupIntent.ExplicitKeep
+                        && CanItemBeCleaned(item))
+                    {
+                        item.ShouldCleanup = true;
+                        item.CleanupIntent = CleanupIntent.ExplicitRemoval;
+                    }
+                    else
+                    {
+                        TransitionCleanupOnAutomaticUnselect(item);
+                    }
+                    continue;
+                }
+
                 ulong topId = eval.Eligible[0].Item.Id;
                 item.SelectedWorkshopIds.Add(topId);
                 item.ShouldSubscribe = true;

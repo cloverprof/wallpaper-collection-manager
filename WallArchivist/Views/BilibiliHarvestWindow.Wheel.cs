@@ -28,6 +28,7 @@ public sealed partial class BilibiliHarvestWindow
         public required FontIcon StateIcon;
         public int BoundItemIndex = int.MinValue;
         public string? BoundItemKey;
+        public bool HasDuplicateCue;
     }
 
     private readonly List<WheelSlotView> _wheelSlots = new(MinWheelPoolSize);
@@ -249,7 +250,11 @@ public sealed partial class BilibiliHarvestWindow
             slot.SubStatus.Foreground = _textSecondaryBrush;
             slot.Cover.Skeleton.Background = _skeletonBrush;
             if (slot.BoundItemIndex >= 0 && slot.BoundItemIndex < _currentBucketItems.Length)
-                ApplyWheelStateGlyph(slot, _currentBucketItems[slot.BoundItemIndex]);
+            {
+                var item = _currentBucketItems[slot.BoundItemIndex];
+                ApplyWheelStateGlyph(slot, item);
+                ApplyWheelSubStatus(slot, item);
+            }
         }
     }
 
@@ -448,7 +453,9 @@ public sealed partial class BilibiliHarvestWindow
                 continue;
             var item = _currentBucketItems[slot.BoundItemIndex];
             ApplyWheelStateGlyph(slot, item);
-            slot.SubStatus.Text = FormatWheelSubStatus(item);
+            ApplyWheelSubStatus(slot, item);
+            bool isSelected = Math.Abs(slot.BoundItemIndex - _wheelVisualIndex) < 0.45;
+            slot.SubStatus.Opacity = (isSelected || slot.HasDuplicateCue) ? 1.0 : 0.0;
         }
     }
 
@@ -537,7 +544,6 @@ public sealed partial class BilibiliHarvestWindow
             bool isSelected = Math.Abs(itemIdx - _wheelVisualIndex) < 0.45;
             slot.Title.MaxLines = isSelected ? 2 : 1;
             slot.Title.FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Normal;
-            slot.SubStatus.Opacity = isSelected ? 1.0 : 0.0;
 
             bool rebound = slot.BoundItemIndex != itemIdx || !string.Equals(slot.BoundItemKey, item.Key, StringComparison.Ordinal);
             if (rebound)
@@ -545,9 +551,10 @@ public sealed partial class BilibiliHarvestWindow
                 slot.BoundItemIndex = itemIdx;
                 slot.BoundItemKey = item.Key;
                 slot.Title.Text = string.IsNullOrWhiteSpace(item.Video.Title) ? item.Key : item.Video.Title;
-                slot.SubStatus.Text = FormatWheelSubStatus(item);
+                ApplyWheelSubStatus(slot, item);
                 ApplyWheelStateGlyph(slot, item);
             }
+            slot.SubStatus.Opacity = (isSelected || slot.HasDuplicateCue) ? 1.0 : 0.0;
 
             // Cover binding: cache-only during active rapid scroll, full decode on settle/idle.
             if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
@@ -562,7 +569,10 @@ public sealed partial class BilibiliHarvestWindow
                 if (rebound || allowHeavyDecode)
                 {
                     var target = new DecodeTarget(320, 180, PreviewPurpose.BiliList);
-                    _coordinator.TryGetDisplayCoverBytes(item.Video.CoverUrl, target.PixelWidth, out var bytes);
+                    bool scrollingCacheOnly = !allowHeavyDecode && isScrolling;
+                    byte[]? bytes = null;
+                    if (!scrollingCacheOnly)
+                        _coordinator.TryGetDisplayCoverBytes(item.Video.CoverUrl, target.PixelWidth, out bytes);
                     BindImageSlot(
                         slot.Cover,
                         isBiliCover: true,
@@ -571,7 +581,7 @@ public sealed partial class BilibiliHarvestWindow
                         url: item.Video.CoverUrl,
                         cachedBytes: bytes,
                         target: target,
-                        cacheOnly: !allowHeavyDecode && isScrolling,
+                        cacheOnly: scrollingCacheOnly,
                         priorityOverride: ImageFetchPriority.P1);
                 }
             }
@@ -647,6 +657,43 @@ public sealed partial class BilibiliHarvestWindow
             slot.StateGlyph.Foreground = _textSecondaryBrush;
             AutomationProperties.SetName(slot.Root, $"{item.Video.Title}, {UiText.Get("还没选")}");
         }
+    }
+
+    private void ApplyWheelSubStatus(WheelSlotView slot, BilibiliHarvestItem item)
+    {
+        string baseStatus = FormatWheelSubStatus(item);
+        if (item.Bucket is BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedCompilation)
+        {
+            slot.HasDuplicateCue = false;
+            slot.SubStatus.Text = baseStatus;
+            slot.SubStatus.Foreground = _textSecondaryBrush;
+            slot.SubStatus.FontWeight = FontWeights.Normal;
+            return;
+        }
+
+        var selectedPeer = _coordinator.GetSelectedDuplicatePeer(item.Key);
+        if (selectedPeer is { HasDifferentWorkshopId: true })
+        {
+            slot.HasDuplicateCue = true;
+            slot.SubStatus.Text = UiText.Get("重复版本") + " · " + baseStatus;
+            slot.SubStatus.Foreground = _dotPendingBrush;
+            slot.SubStatus.FontWeight = FontWeights.SemiBold;
+            return;
+        }
+
+        if (selectedPeer is not null || _coordinator.GetDuplicateWallpaperPeers(item.Key).Length > 0)
+        {
+            slot.HasDuplicateCue = true;
+            slot.SubStatus.Text = UiText.Get("同款重复") + " · " + baseStatus;
+            slot.SubStatus.Foreground = _dotPendingBrush;
+            slot.SubStatus.FontWeight = FontWeights.Normal;
+            return;
+        }
+
+        slot.HasDuplicateCue = false;
+        slot.SubStatus.Text = baseStatus;
+        slot.SubStatus.Foreground = _textSecondaryBrush;
+        slot.SubStatus.FontWeight = FontWeights.Normal;
     }
 
     private static string FormatWheelSubStatus(BilibiliHarvestItem item)

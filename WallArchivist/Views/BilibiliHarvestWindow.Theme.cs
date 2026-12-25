@@ -22,6 +22,7 @@ public sealed partial class BilibiliHarvestWindow
     private readonly SolidColorBrush _cardHoverBrush = new(Color.FromArgb(118, 34, 46, 63));
     private readonly SolidColorBrush _skeletonBrush = new(Color.FromArgb(52, 255, 255, 255));
     private readonly SolidColorBrush _selectedTintBrush = new(Color.FromArgb(0x1F, 96, 165, 250));
+    private readonly SolidColorBrush _dupAlertTintBrush = new(Color.FromArgb(0x22, 255, 198, 107));
     private readonly SolidColorBrush _selectionFrameBgBrush = new(Color.FromArgb(0x28, 96, 165, 250));
     private readonly SolidColorBrush _drawerBrush = new(Color.FromArgb(228, 20, 26, 36));
     private readonly SolidColorBrush _sourceOverlayBrush = new(Color.FromArgb(228, 20, 26, 36));
@@ -108,7 +109,22 @@ public sealed partial class BilibiliHarvestWindow
         WindowMaterialHelper.SetBrushColor(_railBrush, Color.FromArgb(railAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
         WindowMaterialHelper.SetBrushColor(_workspaceBrush, Color.FromArgb(wsAlpha, palette.Card.R, palette.Card.G, palette.Card.B));
         WindowMaterialHelper.SetBrushColor(_skeletonBrush, light ? Color.FromArgb(30, 15, 23, 42) : Color.FromArgb(34, 255, 255, 255));
-        WindowMaterialHelper.SetBrushColor(_selectedTintBrush, Color.FromArgb(light ? (byte)0x1E : (byte)0x20, accent.R, accent.G, accent.B));
+        byte selectedTintAlpha = highContrast
+            ? (byte)0x28
+            : light
+                ? (byte)0x1E
+                : darkLiveGlass
+                    ? (byte)Math.Round(palette.Panel.A * 0.25)
+                    : (byte)0x20;
+        byte dupAlertTintAlpha = highContrast
+            ? (byte)0x2A
+            : light
+                ? (byte)0x1E
+                : darkLiveGlass
+                    ? (byte)Math.Round(palette.Panel.A * 0.28)
+                    : (byte)0x22;
+        WindowMaterialHelper.SetBrushColor(_selectedTintBrush, Color.FromArgb(selectedTintAlpha, accent.R, accent.G, accent.B));
+        WindowMaterialHelper.SetBrushColor(_dupAlertTintBrush, Color.FromArgb(dupAlertTintAlpha, light ? (byte)180 : (byte)255, light ? (byte)96 : (byte)198, light ? (byte)0 : (byte)107));
         WindowMaterialHelper.SetBrushColor(_selectionFrameBgBrush, Color.FromArgb(highContrast ? (byte)0x42 : (light ? (byte)0x24 : (byte)0x2A), accent.R, accent.G, accent.B));
 
         // Dark live-glass strictly respects Surface=0 (alpha=0) for Drawer/SourceOverlay/Inspector too;

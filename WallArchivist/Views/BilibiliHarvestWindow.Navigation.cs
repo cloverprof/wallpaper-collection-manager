@@ -117,11 +117,21 @@ public sealed partial class BilibiliHarvestWindow
 
         RailSearchBox.TextChanged += (_, _) =>
         {
-            if (_isClosed) return;
+            if (_isClosed || _suppressRailSearchRebuild) return;
             _railSearchQuery = RailSearchBox.Text?.Trim() ?? "";
             UpdateBatchButtonLabels();
             RebuildCurrentBucketList(preserveSelection: false);
         };
+    }
+
+    private bool _suppressRailSearchRebuild;
+
+    private void ClearRailSearchWithoutRebuild()
+    {
+        _railSearchQuery = "";
+        _suppressRailSearchRebuild = true;
+        try { RailSearchBox.Text = ""; }
+        finally { _suppressRailSearchRebuild = false; }
     }
 
     private void SwitchBucket(BilibiliTabKey tab)
@@ -313,10 +323,15 @@ public sealed partial class BilibiliHarvestWindow
         if (_activeTab == BilibiliTabKey.History) return;
         bool filtered = !string.IsNullOrWhiteSpace(_railSearchQuery);
         int count = _currentBucketItems.Length;
-        BatchSelectGroupButton.Content = filtered
-            ? UiText.Format($"全选这{count}条")
-            : UiText.Get("全选本组");
-        BatchDeselectGroupButton.Content = UiText.Get("全不选");
+        bool cleanupMode = IsCleanupBatchTab(_activeTab);
+        BatchSelectGroupButton.Content = cleanupMode
+            ? UiText.Get("全选移出")
+            : filtered
+                ? UiText.Format($"全选这{count}条")
+                : UiText.Get("全选本组");
+        BatchDeselectGroupButton.Content = cleanupMode
+            ? UiText.Get("全不移出")
+            : UiText.Get("全不选");
         BatchLookupGroupButton.Content = UiText.Get("批量查找");
 
         bool interactive = !_isScanning && !_isExecuting && !_isBatchLookupRunning && count > 0
@@ -363,7 +378,7 @@ public sealed partial class BilibiliHarvestWindow
             return;
         }
 
-        if (ctrlDown && e.Key == VirtualKey.Z && !isTextInput && !_isSpaceDrawerOpen && !_sourcePanelExpanded)
+        if (ctrlDown && e.Key == VirtualKey.Z && !isTextInput && !_isInspectorOpen && !_isSpaceDrawerOpen && !_sourcePanelExpanded)
         {
             if (ExecuteUndo()) e.Handled = true;
             return;

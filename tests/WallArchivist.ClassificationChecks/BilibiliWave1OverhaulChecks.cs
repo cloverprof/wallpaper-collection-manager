@@ -20,6 +20,7 @@ internal static class BilibiliWave1OverhaulChecks
         await RunModuleBImagePipelineAndDiskCacheChecksAsync(check);
         RunModuleCCoverMatcherAndGroupingChecks(check);
         RunStaticRedlineAndBossKeyChecks(check);
+        await RunLiveInspectionBugfixRegressionChecksAsync(check);
         Console.WriteLine("Bilibili Wave 1 overhaul checks passed.");
     }
 
@@ -71,14 +72,21 @@ internal static class BilibiliWave1OverhaulChecks
         check(iItem.ShouldSubscribe && iItem.SelectedWorkshopIds.SequenceEqual([wsLow.Id]),
             "Module A: Inspector soft-override pick survives re-applying the same filter");
 
-        // 2. Cloud-only video MUST be rejected on BOTH Normal and SoftOverride modes (no '0 sub / 1 remove' contradiction!)
-        var rCloudNorm = coord.SelectCandidate("BV1w1cloud", wsCloud.Id, WorkbenchSelectionMode.Normal);
-        var rCloudSoft = coord.SelectCandidate("BV1w1cloud", wsCloud.Id, WorkbenchSelectionMode.SoftOverride);
+        // 2. Bug 8: Cloud-only video is NEVER auto-subscribed by SelectRecommended, but CAN be manually selected & counted!
+        var cloudAutoRec = coord.SelectRecommended(new WorkbenchScope(BilibiliTabKey.SuspectedFakeCloudOnly));
         var cloudItem = coord.FindItemByKey("BV1w1cloud")!;
-        check(!rCloudNorm.Succeeded && rCloudNorm.Reason == WorkbenchActionReason.CloudOnlyVideo
-            && !rCloudSoft.Succeeded && rCloudSoft.Reason == WorkbenchActionReason.CloudOnlyVideo
-            && !cloudItem.ShouldSubscribe && !cloudItem.ShouldCleanup,
-            "Module A: SuspectedFakeCloudOnly blocks Normal and SoftOverride selection at service layer");
+        bool cloudSkippedByAuto = cloudAutoRec.SelectedVideoCount == 0 && !cloudItem.ShouldSubscribe;
+        var rCloudNorm = coord.SelectCandidate("BV1w1cloud", wsCloud.Id, WorkbenchSelectionMode.Normal);
+        var cloudAfterManual = coord.GetExecutionSummary();
+        check(cloudSkippedByAuto
+            && rCloudNorm.Succeeded
+            && cloudItem.ShouldSubscribe
+            && cloudItem.SelectedWorkshopIds.SequenceEqual([wsCloud.Id])
+            && cloudAfterManual.PendingSubscriptionCount >= 1
+            && BilibiliCandidateDecision.Evaluate(cloudItem, cloudItem.Candidates[0], excludedInfo: null).Kind == CandidateActionKind.Select,
+            "Module A (Bug 8): SuspectedFakeCloudOnly skips SelectRecommended auto-subscribe while allowing manual SelectCandidate & execution summary counting");
+        // Clear cloud item selection again before subsequent assertions
+        coord.DeselectAll(new WorkbenchScope(BilibiliTabKey.SuspectedFakeCloudOnly));
 
         // 3. Compilation bucket SelectRecommended ("全选本组") syncs BOTH CompilationEntries AND SelectedWorkshopIds!
         coord.SetCandidatePreferences(BilibiliCandidatePreferences.Default with { AutoCleanupOnSelect = true });
@@ -560,6 +568,456 @@ internal static class BilibiliWave1OverhaulChecks
         }
     }
 
+    private static async Task RunLiveInspectionBugfixRegressionChecksAsync(Action<bool, string> check)
+    {
+        // Bug 1: PriorityChannelGate concurrent cancellation + release must never AB-BA deadlock.
+        using (var stressPipe = new BilibiliImagePipeline(
+            steamClientFactoryOverride: null,
+            connectTimeout: TimeSpan.FromSeconds(1),
+            bodyStallTimeout: TimeSpan.FromMilliseconds(250)))
+        {
+            var sw = Stopwatch.StartNew();
+            var stressTask = Task.Run(async () =>
+            {
+                for (int round = 0; round < 60; round++)
+                {
+                    var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var blockers = Enumerable.Range(0, 4).Select(i => stressPipe.RunOnChannelAsync<int>(
+                        ImageDownloadChannel.Bilibili,
+                        i == 0 ? ImageFetchPriority.P0 : ImageFetchPriority.P1,
+                        async _ => { await gate.Task; return i; },
+                        CancellationToken.None)).ToArray();
+
+                    using var ctsA = new CancellationTokenSource();
+                    using var ctsB = new CancellationTokenSource();
+                    var waiterA = stressPipe.RunOnChannelAsync<int>(
+                        ImageDownloadChannel.Bilibili, ImageFetchPriority.P1, _ => Task.FromResult(1), ctsA.Token);
+                    var waiterB = stressPipe.RunOnChannelAsync<int>(
+                        ImageDownloadChannel.Bilibili, ImageFetchPriority.P1, _ => Task.FromResult(2), ctsB.Token);
+
+                    // Race release against concurrent cancellation on thread-pool threads.
+                    var tCancel = Task.Run(() => { ctsA.Cancel(); ctsB.Cancel(); });
+                    gate.SetResult();
+                    await Task.WhenAll(blockers);
+                    await tCancel;
+                    try { await waiterA; } catch (OperationCanceledException) { }
+                    try { await waiterB; } catch (OperationCanceledException) { }
+                }
+            });
+            bool completedInTime = await Task.WhenAny(stressTask, Task.Delay(5000)) == stressTask;
+            if (completedInTime) await stressTask;
+            sw.Stop();
+            check(completedInTime, $"Bug 1 regression: PriorityChannelGate 60-round cancel/release stress completed without deadlock ({sw.ElapsedMilliseconds}ms)");
+        }
+
+        // Bug 3: Compilation selection allows TitleConflict candidates and rejects already-owned candidates cleanly.
+        {
+            var wsConflict = MakeWs(73001, "Different Title Alt", "scene", "3840 x 2160", 12_000_000);
+            var wsOwned = new WorkshopRemoteItem(
+                73002, "Already Owned Alt", "https://images.steamusercontent.com/ugc/73002/preview/",
+                0, 0, 0, 12_000_000, 10, 0, 0.9f, 500, 100, ["scene"], "",
+                WallpaperContentRating.Everyone, "scene", "3840 x 2160", null, IsInstalledOnSteam: true, IsSubscribedOnSteam: true);
+            var rankedConflict = new RankedCandidateResult(wsConflict, 0.72f, 0.40f, 0.80f, false, HasTitleConflict: true, true, ScreenshotMatchConfidence.Review, "");
+            var rankedOwned = MakeRanked(wsOwned, 0.85f);
+
+            var compItem = MakeItem("BV1bug3comp", 7301, BilibiliHarvestBucket.SuspectedCompilation, [rankedConflict, rankedOwned]);
+            compItem.ParsedCompilationItems = ["Slot Conflict", "Slot Owned"];
+            compItem.CompilationResolved = true;
+            compItem.CompilationEntries =
+            [
+                new CompilationEntry("BV1bug3comp#0", "Slot Conflict", [rankedConflict], null, false, AlternativeLookupState.Loaded),
+                new CompilationEntry("BV1bug3comp#1", "Slot Owned", [rankedOwned], null, false, AlternativeLookupState.Loaded)
+            ];
+
+            using var coord = new BilibiliHarvestCoordinator(new Wave1MockBilibili(), new Wave1MockGateway());
+            coord.RestoreFromCheckpoint(MakeCheckpoint([compItem]));
+            var resConflict = coord.SelectCompilationVersion("BV1bug3comp", "BV1bug3comp#0", wsConflict.Id);
+            var resOwned = coord.SelectCompilationVersion("BV1bug3comp", "BV1bug3comp#1", wsOwned.Id);
+            check(resConflict.Succeeded
+                && !resOwned.Succeeded && resOwned.Reason == WorkbenchActionReason.AlreadyOwned
+                && coord.IsOwned(wsOwned),
+                "Bug 3 regression: SelectCompilationVersion allows TitleConflict and rejects AlreadyOwned with explicit reason");
+        }
+
+        // Bug 4: onlyOutdated skips current items, upgrades global versions on non-cancelled completion
+        // even when a cover download fails (preventing banner loop on reopen), and leaves Needs*Rescore=false.
+        {
+            var ws1 = MakeWs(74001, "Fresh Item", "scene", "3840 x 2160", 10_000_000);
+            var ws2 = MakeWs(74002, "Stale Dead Cover Item", "scene", "3840 x 2160", 10_000_000);
+            var upToDate = MakeItem("BV1bug4fresh", 7401, BilibiliHarvestBucket.NeedsReview, [MakeRanked(ws1, 0.82f)]);
+            upToDate.CoverScorerVersion = BilibiliCoverMatcher.MatcherVersion;
+            upToDate.CoverCalibrationRevision = BilibiliCoverMatcher.CalibrationRevision;
+            var stale = MakeItem("BV1bug4stale", 7402, BilibiliHarvestBucket.NeedsReview, [MakeRanked(ws2, 0.70f)]);
+            stale.CoverScorerVersion = 1;
+            stale.CoverCalibrationRevision = 0;
+
+            using var coord = new BilibiliHarvestCoordinator(new Wave1MockBilibili(), new Wave1MockGateway());
+            coord.RestoreFromCheckpoint(MakeCheckpoint([upToDate, stale], visualScorerVersion: 1, visualCalibRev: 0));
+            int outdatedCount = coord.CountOutdatedRescoreTargets();
+            int eligibleCount = coord.CountEligibleRescoreTargets();
+
+            // Mid-way / pre-cancel must NOT bump global versions.
+            using (var cancelCts = new CancellationTokenSource())
+            {
+                cancelCts.Cancel();
+                bool threwCancel = false;
+                try { await coord.RescoreCoversAsync((IProgress<WorkbenchRescoreProgress>?)null, cancelCts.Token, onlyOutdated: true); }
+                catch (OperationCanceledException) { threwCancel = true; }
+                check(threwCancel && coord.VisualScorerVersion == 1 && coord.VisualCalibrationRevision == 0,
+                    "Bug 4 regression: Cancelled rescore leaves global VisualScorerVersion and VisualCalibrationRevision unchanged");
+            }
+
+            var rescoreRes = await coord.RescoreCoversAsync((IProgress<WorkbenchRescoreProgress>?)null, CancellationToken.None, onlyOutdated: true);
+            var savedCp = MakeCheckpoint(coord.Items.ToArray(), coord.VisualScorerVersion, coord.VisualCalibrationRevision);
+            bool stillNeedsCover = BilibiliHarvestCheckpointStore.NeedsCoverRescore(savedCp);
+            bool stillNeedsCalib = BilibiliHarvestCheckpointStore.NeedsCalibrationRescore(savedCp);
+            var fullRes = await coord.RescoreCoversAsync((IProgress<WorkbenchRescoreProgress>?)null, CancellationToken.None, onlyOutdated: false);
+            check(outdatedCount == 1 && eligibleCount == 2
+                && rescoreRes.TotalTargets == 1 && rescoreRes.FailedItems == 1 && !rescoreRes.AllSucceeded
+                && coord.VisualScorerVersion == BilibiliCoverMatcher.MatcherVersion
+                && coord.VisualCalibrationRevision == BilibiliCoverMatcher.CalibrationRevision
+                && !stillNeedsCover && !stillNeedsCalib
+                && fullRes.TotalTargets == 2,
+                $"Bug 4 regression: onlyOutdated skips current items ({rescoreRes.TotalTargets}/1), upgrades global versions despite dead cover failure (failed={rescoreRes.FailedItems}, needsCover={stillNeedsCover}, needsCalib={stillNeedsCalib}), and onlyOutdated:false targets all eligible ({fullRes.TotalTargets}/2)");
+        }
+
+        // Bug 5: ParseCompilationItemList falls back to pinned comment and returns empty for cloud-link-only videos.
+        {
+            string cloudOnlyDesc = "本期壁纸下载链接:\nhttps://pan.quark.cn/s/b43074351ec4\n壁纸均来自steam里的Wallpaper Engine";
+            string pinnedWithList = "本期壁纸：\n1. 加藤惠 樱花雨\n2. 惠 午后阳光\n3. 路人女主 4K动态";
+            var parsedFromPinned = BilibiliHarvestMatcher.ParseCompilationItemList(cloudOnlyDesc, pinnedWithList);
+            var parsedEmpty = BilibiliHarvestMatcher.ParseCompilationItemList(cloudOnlyDesc, "新人求支持，下载链接在简介");
+            check(parsedFromPinned.Length == 3 && parsedEmpty.Length == 0,
+                $"Bug 5 regression: ParseCompilationItemList falls back to pinned comment ({parsedFromPinned.Length}) and returns empty on cloud-only ({parsedEmpty.Length})");
+        }
+
+        // Bug 6: Cross-video duplicate-wallpaper detection & dedup in SelectRecommended + manual conflict reporting.
+        {
+            var wsFireflyA = MakeWs(76001, "Firefly 4K Scene", "scene", "3840 x 2160", 35_000_000);
+            var wsFireflyB = MakeWs(76002, "Firefly 4K Video", "video", "3840 x 2160", 42_000_000);
+            var wsOther = MakeWs(76003, "Unrelated Landscape", "scene", "3840 x 2160", 15_000_000);
+
+            // Two videos of the same Firefly wallpaper with DIFFERENT Top-1 IDs, sharing >=2 candidates with VisualScore >= 0.80.
+            var vid1 = MakeItem("BV1firefly1", 7601, BilibiliHarvestBucket.NeedsReview,
+                [MakeRanked(wsFireflyA, 0.91f), MakeRanked(wsFireflyB, 0.86f)]);
+            var vid2 = MakeItem("BV1firefly2", 7602, BilibiliHarvestBucket.NeedsReview,
+                [MakeRanked(wsFireflyB, 0.90f), MakeRanked(wsFireflyA, 0.84f)]);
+            var vidUnrel = MakeItem("BV1other76", 7603, BilibiliHarvestBucket.NeedsReview,
+                [MakeRanked(wsOther, 0.92f)]);
+
+            using var coord = new BilibiliHarvestCoordinator(new Wave1MockBilibili(), new Wave1MockGateway());
+            coord.RestoreFromCheckpoint(MakeCheckpoint([vid1, vid2, vidUnrel]));
+            coord.SetCandidatePreferences(BilibiliCandidatePreferences.Default with { AutoCleanupOnSelect = true });
+
+            var peers1 = coord.GetDuplicateWallpaperPeers("BV1firefly1");
+            var peers2 = coord.GetDuplicateWallpaperPeers("BV1firefly2");
+            var peersUnrel = coord.GetDuplicateWallpaperPeers("BV1other76");
+            check(peers1.Length == 1 && peers1[0].Key == "BV1firefly2"
+                && peers2.Length == 1 && peers2[0].Key == "BV1firefly1"
+                && peersUnrel.Length == 0,
+                "Bug 6 regression: GetDuplicateWallpaperPeers links two videos sharing >=2 high-visual candidates with different Top-1 IDs");
+
+            var recRes = coord.SelectRecommended(new WorkbenchScope(BilibiliTabKey.NeedsReview));
+            var stored1 = coord.FindItemByKey("BV1firefly1")!;
+            var stored2 = coord.FindItemByKey("BV1firefly2")!;
+            var storedUnrel = coord.FindItemByKey("BV1other76")!;
+            var selectedPeerFor2 = coord.GetSelectedDuplicatePeer("BV1firefly2");
+            check(stored1.ShouldSubscribe && stored1.SelectedWorkshopIds.SequenceEqual([wsFireflyA.Id])
+                && !stored2.ShouldSubscribe && stored2.SelectedWorkshopIds.Count == 0
+                && stored2.ShouldCleanup && stored2.CleanupIntent == CleanupIntent.ExplicitRemoval
+                && storedUnrel.ShouldSubscribe && storedUnrel.SelectedWorkshopIds.SequenceEqual([wsOther.Id])
+                && recRes.UniqueWorkshopIdCount == 2
+                && selectedPeerFor2 is { Peer.Key: "BV1firefly1", PeerWorkshopId: 76001, HasDifferentWorkshopId: false },
+                "Bug 6 regression: SelectRecommended subscribes only 1 Workshop ID across duplicate pair and marks second cleanup-only");
+
+            // Manual pick of a DIFFERENT Workshop ID on the second video reports a duplicate conflict!
+            var manualRes = coord.SelectCandidate("BV1firefly2", wsFireflyB.Id, WorkbenchSelectionMode.Normal);
+            var conflictOn1 = coord.GetSelectedDuplicatePeer("BV1firefly1");
+            var conflictOn2 = coord.GetSelectedDuplicatePeer("BV1firefly2");
+            check(manualRes.Succeeded
+                && conflictOn1 is { Peer.Key: "BV1firefly2", PeerWorkshopId: 76002, HasDifferentWorkshopId: true }
+                && conflictOn2 is { Peer.Key: "BV1firefly1", PeerWorkshopId: 76001, HasDifferentWorkshopId: true },
+                "Bug 6 regression: GetSelectedDuplicatePeer reports HasDifferentWorkshopId=true when two different IDs are manually picked");
+        }
+
+        // Bug 7: High-confidence owned detection (e.g. 97%-owned [1] behind 95%-unowned [0]) + auto-cleanup defaults + ReconcileRestoredAutoItems.
+        {
+            var wsUnowned95 = MakeWs(77001, "Shorekeeper Unowned", "scene", "3840 x 2160", 20_000_000);
+            var wsOwned97 = new WorkshopRemoteItem(
+                77002, "Shorekeeper Owned", "https://images.steamusercontent.com/ugc/77002/preview/",
+                0, 0, 0, 20_000_000, 10, 0, 0.9f, 500, 100, ["scene"], "",
+                WallpaperContentRating.Everyone, "scene", "3840 x 2160", null, IsInstalledOnSteam: true, IsSubscribedOnSteam: true);
+            var wsOwned14 = new WorkshopRemoteItem(
+                77003, "Different Wallpaper Owned", "https://images.steamusercontent.com/ugc/77003/preview/",
+                0, 0, 0, 20_000_000, 10, 0, 0.9f, 500, 100, ["scene"], "",
+                WallpaperContentRating.Everyone, "scene", "3840 x 2160", null, IsInstalledOnSteam: true, IsSubscribedOnSteam: true);
+            var wsUnowned70 = MakeWs(77004, "Candidate 70", "scene", "3840 x 2160", 20_000_000);
+
+            var noFake = new BilibiliFakeShareAssessment(false, [], [], null);
+            var cloudFake = new BilibiliFakeShareAssessment(true, ["https://pan.quark.cn/s/b7"], ["夸克"], "1 link");
+            bool IsOwnedWs(WorkshopRemoteItem w) => w.IsInstalledOnSteam || w.IsSubscribedOnSteam;
+
+            var rankedUnowned70 = new RankedCandidateResult(wsUnowned70, 0.70f, 0.70f, 0.70f, false, false, false, ScreenshotMatchConfidence.Review, "");
+            var rankedOwned14 = new RankedCandidateResult(wsOwned14, 0.14f, 0.50f, 0.14f, false, false, false, ScreenshotMatchConfidence.None, "");
+
+            var bucketOwnedBehind = BilibiliHarvestMatcher.ClassifyHarvestBucket(
+                BilibiliVideoClassification.GenuineSingleWallpaper, [], noFake,
+                [MakeRanked(wsUnowned95, 0.95f), MakeRanked(wsOwned97, 0.97f)], IsOwnedWs);
+            var bucketDiffOwned = BilibiliHarvestMatcher.ClassifyHarvestBucket(
+                BilibiliVideoClassification.GenuineSingleWallpaper, [], noFake,
+                [rankedUnowned70, rankedOwned14], IsOwnedWs);
+            var bucketCloudOwned = BilibiliHarvestMatcher.ClassifyHarvestBucket(
+                BilibiliVideoClassification.GenuineSingleWallpaper, [], cloudFake,
+                [MakeRanked(wsUnowned95, 0.95f), MakeRanked(wsOwned97, 0.97f)], IsOwnedWs);
+            check(bucketOwnedBehind == BilibiliHarvestBucket.AlreadyOwned
+                && bucketDiffOwned == BilibiliHarvestBucket.NeedsReview
+                && bucketCloudOwned == BilibiliHarvestBucket.AlreadyOwned,
+                $"Bug 7 regression: HasHighConfidenceOwnedMatch promotes 97%-owned [1] behind 95%-unowned [0] ({bucketOwnedBehind}/{bucketCloudOwned}) and ignores 14%-owned ({bucketDiffOwned})");
+
+            // ReconcileRestoredAutoItems: untouched auto items promoted & cleaned; CleanupUserTouched & parsed comp & Ignored stay untouched.
+            var recOwned = MakeItem("BV1b7owned", 7701, BilibiliHarvestBucket.NeedsReview,
+                [MakeRanked(wsUnowned95, 0.95f), MakeRanked(wsOwned97, 0.97f)]);
+            var recTouched = MakeItem("BV1b7touch", 7702, BilibiliHarvestBucket.Unmatched, []);
+            recTouched.CleanupUserTouched = true;
+            recTouched.CleanupIntent = CleanupIntent.ExplicitKeep;
+            var recCloud = MakeItem("BV1b7cloud", 7703, BilibiliHarvestBucket.SuspectedFakeCloudOnly, []);
+            var recUnmatched = MakeItem("BV1b7unm", 7704, BilibiliHarvestBucket.Unmatched, []);
+            var recEmptyComp = MakeItem("BV1b7ecomp", 7705, BilibiliHarvestBucket.SuspectedCompilation, []);
+            var recParsedComp = MakeItem("BV1b7pcomp", 7706, BilibiliHarvestBucket.SuspectedCompilation, []);
+            recParsedComp.ParsedCompilationItems = ["One", "Two", "Three"];
+            var recIgnored = MakeItem("BV1b7ign", 7707, BilibiliHarvestBucket.IgnoredNonWallpaper, []);
+            var recReview = MakeItem("BV1b7rev", 7708, BilibiliHarvestBucket.NeedsReview, [rankedUnowned70, rankedOwned14]);
+
+            using var coordOn = new BilibiliHarvestCoordinator(new Wave1MockBilibili(), new Wave1MockGateway());
+            coordOn.RestoreFromCheckpoint(MakeCheckpoint([recOwned, recTouched, recCloud, recUnmatched, recEmptyComp, recParsedComp, recIgnored, recReview]));
+            coordOn.SetCandidatePreferences(BilibiliCandidatePreferences.Default with { AutoCleanupOnSelect = true });
+            int countOn = coordOn.ReconcileRestoredAutoItems();
+            var dOwned = coordOn.FindItemByKey("BV1b7owned")!;
+            var dCloud = coordOn.FindItemByKey("BV1b7cloud")!;
+            var dUnm = coordOn.FindItemByKey("BV1b7unm")!;
+            var dEcomp = coordOn.FindItemByKey("BV1b7ecomp")!;
+            var dTouch = coordOn.FindItemByKey("BV1b7touch")!;
+            var dPcomp = coordOn.FindItemByKey("BV1b7pcomp")!;
+            var dIgn = coordOn.FindItemByKey("BV1b7ign")!;
+            var dRev = coordOn.FindItemByKey("BV1b7rev")!;
+            check(countOn == 4
+                && dOwned.Bucket == BilibiliHarvestBucket.AlreadyOwned
+                && dOwned.AlreadyOwnedWorkshopIds.Contains(wsOwned97.Id)
+                && dOwned.ShouldCleanup
+                && dOwned.CleanupIntent == CleanupIntent.ExplicitRemoval
+                && dCloud.ShouldCleanup
+                && dUnm.ShouldCleanup
+                && dEcomp.ShouldCleanup
+                && !dTouch.ShouldCleanup
+                && !dPcomp.ShouldCleanup
+                && !dIgn.ShouldCleanup
+                && dRev.Bucket == BilibiliHarvestBucket.NeedsReview
+                && !dRev.ShouldCleanup,
+                $"Bug 7 regression: ReconcileRestoredAutoItems promotes/cleans untouched auto items ({countOn}) while respecting CleanupUserTouched, parsed compilation, NeedsReview, and IgnoredNonWallpaper");
+
+            // With AutoCleanupOnSelect = false, NO items are marked ShouldCleanup.
+            using var coordOff = new BilibiliHarvestCoordinator(new Wave1MockBilibili(), new Wave1MockGateway());
+            coordOff.RestoreFromCheckpoint(MakeCheckpoint([recCloud, recUnmatched, recEmptyComp]));
+            coordOff.SetCandidatePreferences(BilibiliCandidatePreferences.Default with { AutoCleanupOnSelect = false });
+            coordOff.ReconcileRestoredAutoItems();
+            check(!coordOff.FindItemByKey("BV1b7cloud")!.ShouldCleanup
+                && !coordOff.FindItemByKey("BV1b7unm")!.ShouldCleanup
+                && !coordOff.FindItemByKey("BV1b7ecomp")!.ShouldCleanup,
+                "Bug 7 regression: AutoCleanupOnSelect=false leaves empty compilation/cloud/unmatched ShouldCleanup=false");
+        }
+
+        // Bug 9: BatchSetCleanup toggles cleanup on AlreadyOwned/Cloud/Unmatched tabs with atomic undo and ignores IgnoredNonWallpaper.
+        {
+            var wsCand = MakeWs(79001, "Cloud Cand", "scene", "3840 x 2160", 10_000_000);
+            var b9Owned = MakeItem("BV1b9owned", 7901, BilibiliHarvestBucket.AlreadyOwned, []);
+            var b9Cloud = MakeItem("BV1b9cloud", 7902, BilibiliHarvestBucket.SuspectedFakeCloudOnly, [MakeRanked(wsCand, 0.70f)]);
+            var b9Unm = MakeItem("BV1b9unm", 7903, BilibiliHarvestBucket.Unmatched, []);
+            var b9Ign = MakeItem("BV1b9ign", 7904, BilibiliHarvestBucket.IgnoredNonWallpaper, []);
+
+            using var coord = new BilibiliHarvestCoordinator(new Wave1MockBilibili(), new Wave1MockGateway());
+            coord.RestoreFromCheckpoint(MakeCheckpoint([b9Owned, b9Cloud, b9Unm, b9Ign]));
+            coord.SelectCandidate("BV1b9cloud", wsCand.Id, WorkbenchSelectionMode.Normal);
+
+            var rTrue = coord.BatchSetCleanup(new WorkbenchScope(BilibiliTabKey.AlreadyOwned), shouldCleanup: true);
+            var rCloudFalse = coord.BatchSetCleanup(new WorkbenchScope(BilibiliTabKey.SuspectedFakeCloudOnly), shouldCleanup: false);
+            coord.BatchSetCleanup(new WorkbenchScope(BilibiliTabKey.IgnoredNonWallpaper), shouldCleanup: true);
+
+            var sOwned = coord.FindItemByKey("BV1b9owned")!;
+            var sCloud = coord.FindItemByKey("BV1b9cloud")!;
+            var sIgn = coord.FindItemByKey("BV1b9ign")!;
+            check(rTrue.EligibleItemCount == 1
+                && sOwned.ShouldCleanup && sOwned.CleanupIntent == CleanupIntent.ExplicitRemoval && sOwned.CleanupUserTouched
+                && rCloudFalse.EligibleItemCount == 1
+                && !sCloud.ShouldCleanup && sCloud.CleanupIntent == CleanupIntent.ExplicitKeep && sCloud.CleanupUserTouched
+                && !sCloud.ShouldSubscribe && sCloud.SelectedWorkshopIds.Count == 0
+                && !sIgn.ShouldCleanup,
+                "Bug 9 regression: BatchSetCleanup(true/false) updates cleanup flags, clears selection on false, and ignores IgnoredNonWallpaper");
+
+            var undoRes = coord.UndoLastOperation(); // Undo IgnoredNonWallpaper (0 affected) -> pop next
+            if (undoRes.RestoredItemCount == 0) undoRes = coord.UndoLastOperation();
+            var sCloudAfterUndo = coord.FindItemByKey("BV1b9cloud")!;
+            check(undoRes.Succeeded && sCloudAfterUndo.ShouldSubscribe && sCloudAfterUndo.SelectedWorkshopIds.SequenceEqual([wsCand.Id]),
+                "Bug 9 regression: UndoLastOperation restores previous selection & cleanup state after BatchSetCleanup(false)");
+        }
+
+        // Bug 10 & Bug 11: Per-request timeout starts inside P3 pipeline delegate; strong rescored/restored ManualPick promotes out of Unmatched while preserving user selection & cleanup.
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Services", "BilibiliHarvestCoordinator.Covers.cs")))
+                dir = dir.Parent;
+            if (dir is not null)
+            {
+                string coversSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Services", "BilibiliHarvestCoordinator.Covers.cs"));
+                check(coversSrc.Contains("CreatePreviewTimeoutCts(slotCt)", StringComparison.Ordinal)
+                    && coversSrc.Contains("CreateStepTimeoutCts(slotCt)", StringComparison.Ordinal)
+                    && !coversSrc.Contains("                    stepCts.Token);", StringComparison.Ordinal)
+                    && !coversSrc.Contains("                        fallbackCts.Token);", StringComparison.Ordinal),
+                    "Bug 10 regression: P3 queue wait never burns per-request preview/cover timeout (timeouts created inside slotCt delegate)");
+            }
+
+            var wsStrong = MakeWs(81001, "终焉，于此降临", "scene", "3840 x 2160", 30_000_000);
+            var trappedManual = MakeItem("BV1b11manual", 8101, BilibiliHarvestBucket.Unmatched,
+                [MakeRanked(wsStrong, 0.99f)]);
+            trappedManual.CleanedTitle = new("终焉，于此降临", "终焉，于此降临", [], []);
+            trappedManual.SelectionIntent = CandidateSelectionIntent.ManualPick;
+            trappedManual.ManualWorkshopId = wsStrong.Id;
+            trappedManual.SelectedWorkshopIds.Add(wsStrong.Id);
+            trappedManual.ShouldSubscribe = true;
+            trappedManual.ShouldCleanup = true;
+            trappedManual.CleanupUserTouched = true;
+            trappedManual.CleanupIntent = CleanupIntent.AfterSuccessfulSubscription;
+
+            using var coord = new BilibiliHarvestCoordinator(new Wave1MockBilibili(), new Wave1MockGateway());
+            coord.RestoreFromCheckpoint(MakeCheckpoint([trappedManual]));
+            int promoted = coord.ReconcileRestoredAutoItems();
+            var after = coord.FindItemByKey("BV1b11manual")!;
+            check(promoted == 1
+                && after.Bucket == BilibiliHarvestBucket.HighConfidence
+                && after.SelectionIntent == CandidateSelectionIntent.ManualPick
+                && after.SelectedWorkshopIds.SequenceEqual([wsStrong.Id])
+                && after.ShouldSubscribe
+                && after.ShouldCleanup
+                && after.CleanupUserTouched
+                && after.CleanupIntent == CleanupIntent.AfterSuccessfulSubscription
+                && BilibiliHarvestCoordinator.ShouldPromoteBucket(BilibiliHarvestBucket.Unmatched, BilibiliHarvestBucket.HighConfidence)
+                && BilibiliHarvestCoordinator.ShouldPromoteBucket(BilibiliHarvestBucket.SuspectedFakeCloudOnly, BilibiliHarvestBucket.NeedsReview)
+                && !BilibiliHarvestCoordinator.ShouldPromoteBucket(BilibiliHarvestBucket.HighConfidence, BilibiliHarvestBucket.Unmatched),
+                "Bug 11 regression: ReconcileRestoredAutoItems promotes trapped 99% ManualPick out of Unmatched to HighConfidence while preserving selection & cleanup intent");
+        }
+
+        // Bug 12: CountUncomparedCoverTargets, RescoreSingleItemAsync, and RescoreUncomparedCoversAsync skip already-verified items.
+        {
+            var wsVerified = MakeWs(82001, "Verified Item", "scene", "3840 x 2160", 20_000_000);
+            var wsMissing = MakeWs(82002, "Missing Cover Item", "scene", "3840 x 2160", 20_000_000);
+            var verifiedItem = MakeItem("BV1b12ok", 8201, BilibiliHarvestBucket.NeedsReview, [MakeRanked(wsVerified, 0.72f)]);
+            verifiedItem.CoverScorerVersion = BilibiliCoverMatcher.MatcherVersion;
+            verifiedItem.CoverCalibrationRevision = BilibiliCoverMatcher.CalibrationRevision;
+            var missingItem = MakeItem("BV1b12miss", 8202, BilibiliHarvestBucket.Unmatched, [MakeRanked(wsMissing, null)]);
+            missingItem.CoverScorerVersion = BilibiliCoverMatcher.MatcherVersion;
+            missingItem.CoverCalibrationRevision = BilibiliCoverMatcher.CalibrationRevision;
+
+            using var coord = new BilibiliHarvestCoordinator(new Wave1MockBilibili(), new Wave1MockGateway());
+            coord.RestoreFromCheckpoint(MakeCheckpoint([verifiedItem, missingItem],
+                visualScorerVersion: BilibiliCoverMatcher.MatcherVersion,
+                visualCalibRev: BilibiliCoverMatcher.CalibrationRevision));
+
+            int outdated = coord.CountOutdatedRescoreTargets();
+            int uncompared = coord.CountUncomparedCoverTargets();
+            var uncompRes = await coord.RescoreUncomparedCoversAsync(null, CancellationToken.None);
+            bool singleOk = await coord.RescoreSingleItemAsync(coord.FindItemByKey("BV1b12miss")!, CancellationToken.None);
+            check(outdated == 0
+                && uncompared == 1
+                && uncompRes.TotalTargets == 1
+                && uncompRes.FailedItems == 1
+                && !singleOk,
+                $"Bug 12 regression: CountUncomparedCoverTargets ({uncompared}) & RescoreUncomparedCoversAsync ({uncompRes.TotalTargets}/1) skip verified items while keeping migration outdated count ({outdated}) at 0");
+        }
+
+        // Bug 13: Retry removal succeeds when SubscribedInSession==true and effectiveSubCount==0;
+        // cleanup retry recovers from transient failure; GetPendingRemovals lists all queued videos.
+        {
+            var ws13 = MakeWs(83001, "Retry Subscribed", "scene", "3840 x 2160", 15_000_000);
+            var itemRetry = MakeItem("BV1b13retry", 8301, BilibiliHarvestBucket.HighConfidence, [MakeRanked(ws13, 0.92f)]);
+            itemRetry.SubscribedInSession = true;
+            itemRetry.ShouldSubscribe = true;
+            itemRetry.SelectedWorkshopIds.Add(ws13.Id);
+            itemRetry.ShouldCleanup = true;
+            itemRetry.CleanupIntent = CleanupIntent.AfterSuccessfulSubscription;
+
+            var itemDirect = MakeItem("BV1b13direct", 8302, BilibiliHarvestBucket.Unmatched, []);
+            itemDirect.ShouldCleanup = true;
+            itemDirect.CleanupIntent = CleanupIntent.ExplicitRemoval;
+
+            var biliMock = new Wave1MockBilibili
+            {
+                FailOnceWatchLaterAid = 8301
+            };
+            using var coord = new BilibiliHarvestCoordinator(biliMock, new Wave1MockGateway())
+            {
+                CleanupCallSpacing = TimeSpan.Zero,
+                CleanupRetryBackoff = TimeSpan.Zero
+            };
+            coord.RestoreFromCheckpoint(MakeCheckpoint([itemRetry, itemDirect]));
+
+            var pendingRemovals = coord.GetPendingRemovals();
+            bool hasRetryReason = pendingRemovals.Any(r => r.ItemKey == "BV1b13retry" && r.SubscribedInSession && r.Tab == BilibiliTabKey.HighConfidence);
+            bool hasDirectReason = pendingRemovals.Any(r => r.ItemKey == "BV1b13direct" && !r.IsAfterSubscribe && r.Tab == BilibiliTabKey.Unmatched);
+
+            // Empty plan snapshot simulates retry where effectiveSubCount == 0 for the already-subscribed item.
+            var retryPlan = new BilibiliExecutionPlanSnapshot(
+                DateTimeOffset.UtcNow,
+                coord.GetExecutionSummary(),
+                [
+                    new BilibiliExecutionPlanItemSnapshot("BV1b13retry", BilibiliHarvestBucket.HighConfidence, [], true, CleanupIntent.AfterSuccessfulSubscription),
+                    new BilibiliExecutionPlanItemSnapshot("BV1b13direct", BilibiliHarvestBucket.Unmatched, [], true, CleanupIntent.ExplicitRemoval)
+                ],
+                HasFakeCloudCleanup: false,
+                HasAlreadyOwnedCleanup: false);
+
+            var execRes = await coord.ExecuteConfirmedActionsAsync(
+                new BilibiliExecutionOptions(IsDryRun: false, AllowCleanupWatchLater: true),
+                retryPlan,
+                null,
+                CancellationToken.None);
+
+            check(pendingRemovals.Length == 2
+                && hasRetryReason
+                && hasDirectReason
+                && execRes.CleanedWatchLaterCount == 2
+                && execRes.CleanupFailedCount == 0
+                && execRes.SkippedCleanupCount == 0
+                && biliMock.WatchLaterRemoveCalls.Count(a => a == 8301) == 2
+                && biliMock.WatchLaterRemoveCalls.Count(a => a == 8302) == 1,
+                $"Bug 13 regression: GetPendingRemovals ({pendingRemovals.Length}) accurate, retry skips SubscribedInSession guard when effectiveSubCount==0, and transient removal failure recovers on retry (cleaned={execRes.CleanedWatchLaterCount})");
+        }
+
+        // Bug 14: Pure Steam Workshop download progress & stall tracker transitions.
+        {
+            ulong[] ids = [84001, 84002, 84003];
+            var statusesActive = new Dictionary<ulong, WorkshopDownloadStatus>
+            {
+                [84001] = new(84001, true, true, false, false, 1000, 1000, @"C:\w\1"),
+                [84002] = new(84002, true, false, true, false, 500, 2000, null),
+                [84003] = new(84003, true, false, false, true, 0, 1500, null)
+            };
+            var active = BilibiliDownloadProgressTracker.Evaluate(ids, statusesActive, 0, 0, TimeSpan.FromSeconds(30));
+            var stalled = BilibiliDownloadProgressTracker.Evaluate(ids, statusesActive, 1, 1500, TimeSpan.FromSeconds(26));
+            var statusesDone = new Dictionary<ulong, WorkshopDownloadStatus>
+            {
+                [84001] = new(84001, true, true, false, false, 1000, 1000, @"C:\w\1"),
+                [84002] = new(84002, true, true, false, false, 2000, 2000, @"C:\w\2"),
+                [84003] = new(84003, true, true, false, false, 1500, 1500, @"C:\w\3")
+            };
+            var done = BilibiliDownloadProgressTracker.Evaluate(ids, statusesDone, 1, 1500, TimeSpan.FromSeconds(5));
+            check(!active.IsComplete && !active.IsStalled && active.ProgressAdvanced
+                && active.InstalledCount == 1 && active.DownloadingCount == 1 && active.PendingCount == 1
+                && active.RemainingIds.SequenceEqual([84002UL, 84003UL])
+                && stalled.IsStalled && !stalled.IsComplete && !stalled.ProgressAdvanced
+                && done.IsComplete && !done.IsStalled && done.InstalledCount == 3 && done.RemainingIds.Length == 0,
+                "Bug 14 regression: BilibiliDownloadProgressTracker classifies active, stalled (>=25s), and complete states accurately");
+        }
+    }
+
     private static byte[] BuildTinyValidPng() =>
         Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8L0AAAAASUVORK5CYII=");
 
@@ -579,10 +1037,15 @@ internal static class BilibiliWave1OverhaulChecks
             Candidates = cands
         };
 
-    private static BilibiliHarvestCheckpoint MakeCheckpoint(BilibiliHarvestItem[] items) =>
+    private static BilibiliHarvestCheckpoint MakeCheckpoint(
+        BilibiliHarvestItem[] items,
+        int? visualScorerVersion = null,
+        int? visualCalibRev = null) =>
         new(BilibiliHarvestCheckpointStore.CurrentVersion, 10001, BilibiliCheckpointMode.BuiltIn, DateTimeOffset.UtcNow, true,
             items.Length, items.Length, new BilibiliCheckpointSources(true, [], []), new BilibiliCheckpointFilterState(null, null, 0, false),
-            BilibiliTabKey.HighConfidence, [], items.Select(i => BilibiliHarvestCheckpointStore.ToSnapshot(i, 0)).ToArray());
+            BilibiliTabKey.HighConfidence, [], items.Select(i => BilibiliHarvestCheckpointStore.ToSnapshot(i, 0)).ToArray(),
+            VisualScorerVersion: visualScorerVersion,
+            VisualCalibrationRevision: visualCalibRev);
 
     private sealed class DelegateHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> fn) : HttpMessageHandler
     {
@@ -611,6 +1074,9 @@ internal static class BilibiliWave1OverhaulChecks
 
     private sealed class Wave1MockBilibili : IBilibiliApiClient
     {
+        public long FailOnceWatchLaterAid { get; set; }
+        public List<long> WatchLaterRemoveCalls { get; } = [];
+        private int _failedOnce;
         public bool IsLoggedIn => true;
         public bool HasSavedSession => true;
         public bool IsReplyRateLimited => false;
@@ -624,7 +1090,13 @@ internal static class BilibiliWave1OverhaulChecks
         public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) => Task.FromResult<string?>(null);
         public Task<string?> GetPinnedCommentTextAsync(long aid, long ownerMid, CancellationToken ct) => Task.FromResult<string?>(null);
         public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
-        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct) => Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
+        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct)
+        {
+            WatchLaterRemoveCalls.Add(aid);
+            if (FailOnceWatchLaterAid == aid && Interlocked.Exchange(ref _failedOnce, 1) == 0)
+                return Task.FromResult(new BilibiliCleanupResult(false, -412, "rate limited"));
+            return Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
+        }
         public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) => Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
         public void Logout() { }
     }

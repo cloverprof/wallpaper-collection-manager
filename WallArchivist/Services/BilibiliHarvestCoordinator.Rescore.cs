@@ -238,43 +238,141 @@ internal sealed partial class BilibiliHarvestCoordinator
             textProgress: progress,
             structuredProgress: null,
             onItemUpdated: onItemUpdated,
+            onlyOutdated: false,
             ct);
         return (result.RescoredItems, result.UpdatedRankings);
     }
 
     /// <summary>
     /// V3 unified contract (Astra Section 07.2 / 10.1): structured progress reporting with per-item
-    /// scorer/calibration version stamping. Global versions bump ONLY when every target succeeds.
+    /// scorer/calibration version stamping. Global versions bump on any non-cancelled completion
+    /// so dead/404 covers never trap the one-time migration banner in a re-prompt loop.
     /// </summary>
     public Task<WorkbenchRescoreResult> RescoreCoversAsync(
         IProgress<WorkbenchRescoreProgress>? progress,
-        CancellationToken ct) =>
+        CancellationToken ct,
+        bool onlyOutdated = true) =>
         RescoreCoversCoreAsync(
             textProgress: null,
             structuredProgress: progress,
             onItemUpdated: null,
+            onlyOutdated: onlyOutdated,
             ct);
 
-    private async Task<WorkbenchRescoreResult> RescoreCoversCoreAsync(
+    private static bool IsEligibleRescoreTarget(BilibiliHarvestItem i) =>
+        i.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedCompilation)
+        && i.Candidates.Count > 0;
+
+    private static bool IsOutdatedRescoreTarget(BilibiliHarvestItem i) =>
+        IsEligibleRescoreTarget(i)
+        && ((i.CoverScorerVersion ?? 1) < BilibiliCoverMatcher.MatcherVersion
+            || (i.CoverCalibrationRevision ?? 0) < BilibiliCoverMatcher.CalibrationRevision);
+
+    private static bool IsUncomparedRescoreTarget(BilibiliHarvestItem i) =>
+        IsEligibleRescoreTarget(i)
+        && ((i.CoverScorerVersion ?? 1) < BilibiliCoverMatcher.MatcherVersion
+            || (i.CoverCalibrationRevision ?? 0) < BilibiliCoverMatcher.CalibrationRevision
+            || i.Candidates.Any(c => !c.VisualScore.HasValue));
+
+    public int CountEligibleRescoreTargets()
+    {
+        lock (_itemsSync)
+        {
+            return _items.Count(IsEligibleRescoreTarget);
+        }
+    }
+
+    public int CountOutdatedRescoreTargets()
+    {
+        lock (_itemsSync)
+        {
+            return _items.Count(IsOutdatedRescoreTarget);
+        }
+    }
+
+    public int CountUncomparedCoverTargets()
+    {
+        lock (_itemsSync)
+        {
+            return _items.Count(IsUncomparedRescoreTarget);
+        }
+    }
+
+    /// <summary>
+    /// Targeted rescore for items that are outdated OR have any candidate with VisualScore == null.
+    /// Never touches already-verified items and never alters global migration version flags.
+    /// </summary>
+    public Task<WorkbenchRescoreResult> RescoreUncomparedCoversAsync(
+        IProgress<WorkbenchRescoreProgress>? progress,
+        CancellationToken ct) =>
+        RescoreTargetsCoreAsync(
+            textProgress: null,
+            structuredProgress: progress,
+            onItemUpdated: null,
+            targetPredicate: IsUncomparedRescoreTarget,
+            bumpGlobalVersionsOnComplete: false,
+            ct);
+
+    /// <summary>
+    /// Targeted rescore for a single video's candidates without triggering a full list rescan.
+    /// Preserves manual selection &amp; cleanup state while promoting bucket per Bug 11.
+    /// </summary>
+    public async Task<bool> RescoreSingleItemAsync(BilibiliHarvestItem item, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (!IsEligibleRescoreTarget(item))
+            return false;
+
+        ct.ThrowIfCancellationRequested();
+        var (rescored, _) = await RescoreSingleItemCoreAsync(item, ResolveCreatorNameForRescore, ct);
+        return rescored;
+    }
+
+    private string? ResolveCreatorNameForRescore(ulong ownerSteamId) =>
+        ownerSteamId == 0
+            ? null
+            : (_workshopGateway.GetCachedAuthorName(ownerSteamId)
+               ?? (SteamWorkshopCatalog.TryGetCachedAuthorName(ownerSteamId, out var cached) ? cached : null));
+
+    private Task<WorkbenchRescoreResult> RescoreCoversCoreAsync(
         IProgress<string>? textProgress,
         IProgress<WorkbenchRescoreProgress>? structuredProgress,
         Action<BilibiliHarvestItem>? onItemUpdated,
+        bool onlyOutdated,
+        CancellationToken ct) =>
+        RescoreTargetsCoreAsync(
+            textProgress,
+            structuredProgress,
+            onItemUpdated,
+            targetPredicate: onlyOutdated ? IsOutdatedRescoreTarget : IsEligibleRescoreTarget,
+            bumpGlobalVersionsOnComplete: true,
+            ct);
+
+    private async Task<WorkbenchRescoreResult> RescoreTargetsCoreAsync(
+        IProgress<string>? textProgress,
+        IProgress<WorkbenchRescoreProgress>? structuredProgress,
+        Action<BilibiliHarvestItem>? onItemUpdated,
+        Func<BilibiliHarvestItem, bool> targetPredicate,
+        bool bumpGlobalVersionsOnComplete,
         CancellationToken ct)
     {
         BilibiliHarvestItem[] targets;
         lock (_itemsSync)
         {
             targets = _items
-                .Where(i => i.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedCompilation)
-                    && i.Candidates.Count > 0)
+                .Where(targetPredicate)
                 .ToArray();
         }
 
+        ct.ThrowIfCancellationRequested();
         int total = targets.Length;
         if (total == 0)
         {
-            VisualScorerVersion = BilibiliCoverMatcher.MatcherVersion;
-            VisualCalibrationRevision = BilibiliCoverMatcher.CalibrationRevision;
+            if (bumpGlobalVersionsOnComplete)
+            {
+                VisualScorerVersion = BilibiliCoverMatcher.MatcherVersion;
+                VisualCalibrationRevision = BilibiliCoverMatcher.CalibrationRevision;
+            }
             return new WorkbenchRescoreResult(0, 0, 0, 0, true, VisualScorerVersion, VisualCalibrationRevision);
         }
 
@@ -282,12 +380,6 @@ internal sealed partial class BilibiliHarvestCoordinator
         int rescoredItems = 0;
         int updatedRankings = 0;
         int failedItems = 0;
-
-        string? ResolveCreatorName(ulong ownerSteamId) =>
-            ownerSteamId == 0
-                ? null
-                : (_workshopGateway.GetCachedAuthorName(ownerSteamId)
-                   ?? (SteamWorkshopCatalog.TryGetCachedAuthorName(ownerSteamId, out var cached) ? cached : null));
 
         await Parallel.ForEachAsync(targets, new ParallelOptions
         {
@@ -299,99 +391,15 @@ internal sealed partial class BilibiliHarvestCoordinator
             int seq = Interlocked.Increment(ref processed);
             textProgress?.Report(UiText.Format($"正在重算封面 ({seq}/{total})：{item.Video.Title}"));
 
-            var sourceFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: true, token);
-            if (sourceFeature is null)
+            var (rescored, rankingChanged) = await RescoreSingleItemCoreAsync(item, ResolveCreatorNameForRescore, token);
+            if (!rescored)
             {
                 int fails = Interlocked.Increment(ref failedItems);
                 structuredProgress?.Report(new WorkbenchRescoreProgress(seq, total, Volatile.Read(ref rescoredItems), fails, item.Key));
                 return;
-            }
-
-            var rawItems = item.Candidates.Select(c => c.Item).ToArray();
-            var candFeatures = await LoadCandidateFeaturesParallelAsync(
-                sourceFeature,
-                rawItems,
-                token,
-                maxParallelism: 2);
-            if (candFeatures.Count == 0)
-            {
-                int fails = Interlocked.Increment(ref failedItems);
-                structuredProgress?.Report(new WorkbenchRescoreProgress(seq, total, Volatile.Read(ref rescoredItems), fails, item.Key));
-                return;
-            }
-
-            var evidence = ComputeCoverEvidence(sourceFeature, candFeatures, item.Video.CoverUrl);
-            if (evidence.Count == 0)
-            {
-                int fails = Interlocked.Increment(ref failedItems);
-                structuredProgress?.Report(new WorkbenchRescoreProgress(seq, total, Volatile.Read(ref rescoredItems), fails, item.Key));
-                return;
-            }
-
-            var savedSelection = CaptureSingleItemSnapshot(item);
-            var oldBucket = item.Bucket;
-            ulong[] oldOrder = item.Candidates.Select(c => c.Item.Id).ToArray();
-
-            var exactIds = new HashSet<ulong>(item.DirectIds.ExplicitIds);
-            foreach (var old in item.Candidates)
-            {
-                if (old.IsExactIdMatch)
-                    exactIds.Add(old.Item.Id);
-            }
-
-            string queryText = !string.IsNullOrWhiteSpace(item.CleanedTitle.CleanedQuery)
-                ? item.CleanedTitle.CleanedQuery
-                : (item.Video.Title ?? "");
-            var analysis = ScreenshotTitleCleaner.Analyze(queryText);
-            var creatorHints = BilibiliHarvestMatcher.ExtractCreatorHints(item.Video.Description, item.Video.PinnedComment);
-
-            var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(
-                analysis,
-                rawItems,
-                evidence,
-                exactIds,
-                bilibiliOwnerName: item.Video.OwnerName,
-                creatorHints: creatorHints,
-                getCreatorName: ResolveCreatorName);
-
-            item.Candidates = ranking.Candidates.ToArray();
-            item.CoverScorerVersion = BilibiliCoverMatcher.MatcherVersion;
-            item.CoverCalibrationRevision = BilibiliCoverMatcher.CalibrationRevision;
-
-            bool hasUserSelection = savedSelection.SelectionIntent is CandidateSelectionIntent.ManualPick or CandidateSelectionIntent.ManualNone
-                || savedSelection.ManualSoftOverrides is { Count: > 0 };
-            bool hasUserCleanup = savedSelection.CleanupUserTouched
-                || savedSelection.CleanupIntent is CleanupIntent.ExplicitRemoval or CleanupIntent.ExplicitKeep;
-
-            if (hasUserSelection)
-            {
-                ApplyItemSnapshot(item, savedSelection);
-            }
-            else
-            {
-                var directResolved = item.Candidates
-                    .Where(c => exactIds.Contains(c.Item.Id) && !c.HasTitleConflict)
-                    .Select(c => c.Item)
-                    .ToArray();
-                item.Bucket = BilibiliHarvestMatcher.ClassifyHarvestBucket(
-                    item.SourceClassification,
-                    directResolved,
-                    item.FakeShare,
-                    ranking.Candidates,
-                    IsOwned,
-                    item.CleanedTitle.CleanedQuery);
-                ApplyDefaultSelections(item, directResolved);
-                if (hasUserCleanup)
-                {
-                    item.ShouldCleanup = savedSelection.ShouldCleanup;
-                    item.CleanupIntent = savedSelection.CleanupIntent;
-                    item.CleanupUserTouched = savedSelection.CleanupUserTouched;
-                }
             }
 
             int doneRescored = Interlocked.Increment(ref rescoredItems);
-            bool rankingChanged = oldBucket != item.Bucket
-                || !oldOrder.SequenceEqual(item.Candidates.Select(c => c.Item.Id));
             if (rankingChanged)
                 Interlocked.Increment(ref updatedRankings);
 
@@ -402,7 +410,7 @@ internal sealed partial class BilibiliHarvestCoordinator
         });
 
         bool allSucceeded = failedItems == 0;
-        if (allSucceeded)
+        if (bumpGlobalVersionsOnComplete && !ct.IsCancellationRequested)
         {
             VisualScorerVersion = BilibiliCoverMatcher.MatcherVersion;
             VisualCalibrationRevision = BilibiliCoverMatcher.CalibrationRevision;
@@ -417,6 +425,108 @@ internal sealed partial class BilibiliHarvestCoordinator
             VisualScorerVersion: VisualScorerVersion,
             VisualCalibrationRevision: VisualCalibrationRevision);
     }
+
+    private async Task<(bool Rescored, bool RankingChanged)> RescoreSingleItemCoreAsync(
+        BilibiliHarvestItem item,
+        Func<ulong, string?> resolveCreatorName,
+        CancellationToken token)
+    {
+        var sourceFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: true, token);
+        if (sourceFeature is null)
+            return (false, false);
+
+        var rawItems = item.Candidates.Select(c => c.Item).ToArray();
+        var candFeatures = await LoadCandidateFeaturesParallelAsync(
+            sourceFeature,
+            rawItems,
+            token,
+            maxParallelism: 2);
+        if (candFeatures.Count == 0)
+            return (false, false);
+
+        var evidence = ComputeCoverEvidence(sourceFeature, candFeatures, item.Video.CoverUrl);
+        if (evidence.Count == 0)
+            return (false, false);
+
+        var savedSelection = CaptureSingleItemSnapshot(item);
+        var oldBucket = item.Bucket;
+        ulong[] oldOrder = item.Candidates.Select(c => c.Item.Id).ToArray();
+
+        var exactIds = new HashSet<ulong>(item.DirectIds.ExplicitIds);
+        foreach (var old in item.Candidates)
+        {
+            if (old.IsExactIdMatch)
+                exactIds.Add(old.Item.Id);
+        }
+
+        string queryText = !string.IsNullOrWhiteSpace(item.CleanedTitle.CleanedQuery)
+            ? item.CleanedTitle.CleanedQuery
+            : (item.Video.Title ?? "");
+        var analysis = ScreenshotTitleCleaner.Analyze(queryText);
+        var creatorHints = BilibiliHarvestMatcher.ExtractCreatorHints(item.Video.Description, item.Video.PinnedComment);
+
+        var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(
+            analysis,
+            rawItems,
+            evidence,
+            exactIds,
+            bilibiliOwnerName: item.Video.OwnerName,
+            creatorHints: creatorHints,
+            getCreatorName: resolveCreatorName);
+
+        item.Candidates = ranking.Candidates.ToArray();
+        item.CoverScorerVersion = BilibiliCoverMatcher.MatcherVersion;
+        item.CoverCalibrationRevision = BilibiliCoverMatcher.CalibrationRevision;
+
+        bool hasUserSelection = savedSelection.SelectionIntent is CandidateSelectionIntent.ManualPick or CandidateSelectionIntent.ManualNone
+            || savedSelection.ManualSoftOverrides is { Count: > 0 };
+        bool hasUserCleanup = savedSelection.CleanupUserTouched
+            || savedSelection.CleanupIntent is CleanupIntent.ExplicitRemoval or CleanupIntent.ExplicitKeep;
+
+        var directResolved = item.Candidates
+            .Where(c => exactIds.Contains(c.Item.Id) && !c.HasTitleConflict)
+            .Select(c => c.Item)
+            .ToArray();
+        var effectiveClass = item.SourceClassification == BilibiliVideoClassification.IgnoredNonWallpaper
+            && item.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper
+            ? BilibiliVideoClassification.GenuineSingleWallpaper
+            : item.SourceClassification;
+        var rebucketed = BilibiliHarvestMatcher.ClassifyHarvestBucket(
+            effectiveClass,
+            directResolved,
+            item.FakeShare,
+            ranking.Candidates,
+            IsOwned,
+            item.CleanedTitle.CleanedQuery);
+
+        if (hasUserSelection)
+        {
+            if (ShouldPromoteBucket(item.Bucket, rebucketed))
+                item.Bucket = rebucketed;
+            ApplyItemSnapshot(item, savedSelection);
+        }
+        else
+        {
+            item.Bucket = rebucketed;
+            ApplyDefaultSelections(item, directResolved);
+            if (hasUserCleanup)
+            {
+                item.ShouldCleanup = savedSelection.ShouldCleanup;
+                item.CleanupIntent = savedSelection.CleanupIntent;
+                item.CleanupUserTouched = savedSelection.CleanupUserTouched;
+            }
+        }
+
+        bool rankingChanged = oldBucket != item.Bucket
+            || !oldOrder.SequenceEqual(item.Candidates.Select(c => c.Item.Id));
+        return (true, rankingChanged);
+    }
+
+    internal static bool ShouldPromoteBucket(BilibiliHarvestBucket current, BilibiliHarvestBucket candidate) =>
+        (current is BilibiliHarvestBucket.Unmatched or BilibiliHarvestBucket.SuspectedFakeCloudOnly
+            && candidate is BilibiliHarvestBucket.HighConfidence or BilibiliHarvestBucket.AlreadyOwned or BilibiliHarvestBucket.NeedsReview)
+        || (current == BilibiliHarvestBucket.NeedsReview
+            && candidate is BilibiliHarvestBucket.HighConfidence or BilibiliHarvestBucket.AlreadyOwned);
 
     private async Task HydrateShortlistedVoteCountsAsync(
         Action<BilibiliHarvestItem>? onItemUpdated,

@@ -43,7 +43,7 @@ internal sealed partial class BilibiliHarvestCoordinator
     public bool TrySelectCandidate(BilibiliHarvestItem item, ulong? workshopId, bool? autoCleanupOnSelect)
     {
         ArgumentNullException.ThrowIfNull(item);
-        if (item.Bucket is BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
+        if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
             return false;
 
         NormalizeLegacyCleanupIntent(item);
@@ -89,8 +89,7 @@ internal sealed partial class BilibiliHarvestCoordinator
         ArgumentNullException.ThrowIfNull(item);
         undoSnapshot = null;
 
-        if (workshopId == 0
-            || item.Bucket is BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
+        if (workshopId == 0 || item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
         {
             return false;
         }
@@ -156,8 +155,6 @@ internal sealed partial class BilibiliHarvestCoordinator
             return new WorkbenchMutationResult(false, itemKey, WorkbenchActionReason.InvalidItem);
         if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
             return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.IgnoredVideo);
-        if (item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly)
-            return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.CloudOnlyVideo);
 
         var eval = EvaluateItem(item);
         if (selectionMode == WorkbenchSelectionMode.Recommended)
@@ -270,6 +267,45 @@ internal sealed partial class BilibiliHarvestCoordinator
         item.ManualWorkshopId = null;
         item.IsManualPickFilteredOut = false;
         TransitionCleanupOnSkip(item);
+        PushSingleUndo(undo);
+        return new WorkbenchMutationResult(true, item.Key, WorkbenchActionReason.None, undo);
+    }
+
+    /// <summary>
+    /// Atomically clears any selected Workshop IDs and marks a duplicate-peer video as cleanup-only
+    /// with a single undo stack entry.
+    /// </summary>
+    public WorkbenchMutationResult SetDuplicatePeerCleanupOnly(string itemKey)
+    {
+        var item = FindItemByKey(itemKey);
+        if (item is null)
+            return new WorkbenchMutationResult(false, itemKey, WorkbenchActionReason.InvalidItem);
+        if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
+            return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.IgnoredVideo);
+
+        var undo = CaptureSingleItemSnapshot(item);
+        lock (_itemsSync)
+        {
+            item.SelectedWorkshopIds.Clear();
+            item.ShouldSubscribe = false;
+            item.SelectionIntent = CandidateSelectionIntent.ManualNone;
+            item.ManualWorkshopId = null;
+            item.IsManualPickFilteredOut = false;
+            if (item.CompilationEntries is { Count: > 0 } entries)
+            {
+                var updated = new CompilationEntry[entries.Count];
+                for (int i = 0; i < entries.Count; i++)
+                    updated[i] = entries[i] with { SelectedWorkshopId = null };
+                item.CompilationEntries = updated;
+            }
+            if (item.CanCleanOnBilibili && !item.CleanedInSession)
+            {
+                item.ShouldCleanup = true;
+                item.CleanupIntent = CleanupIntent.ExplicitRemoval;
+                item.CleanupUserTouched = true;
+            }
+        }
+
         PushSingleUndo(undo);
         return new WorkbenchMutationResult(true, item.Key, WorkbenchActionReason.None, undo);
     }
@@ -525,7 +561,7 @@ internal sealed partial class BilibiliHarvestCoordinator
 
     private bool CanSelectCandidate(BilibiliHarvestItem item, ulong id) =>
         id != 0
-        && item.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
+        && item.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper
         && !item.AlreadyOwnedWorkshopIds.Contains(id)
         && item.Candidates.FirstOrDefault(c => c.Item.Id == id) is { } candidate
         && !candidate.HasTitleConflict

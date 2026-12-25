@@ -76,8 +76,9 @@ public sealed partial class BilibiliHarvestWindow
         }
 
         // One-time V1/older cover-recognition banner (NEVER auto-fires network requests!).
-        bool needsRescore = BilibiliHarvestCheckpointStore.NeedsCoverRescore(cp)
-            || BilibiliHarvestCheckpointStore.NeedsCalibrationRescore(cp);
+        bool needsRescore = (BilibiliHarvestCheckpointStore.NeedsCoverRescore(cp)
+            || BilibiliHarvestCheckpointStore.NeedsCalibrationRescore(cp))
+            && _coordinator.CountOutdatedRescoreTargets() > 0;
         if (needsRescore && !_rescoreBannerDismissed && !_isRescoring)
             ShowRescorePromptBanner();
         else if (!_isRescoring)
@@ -110,10 +111,12 @@ public sealed partial class BilibiliHarvestWindow
         var runBtn = new Button
         {
             Content = UiText.Get("用新版算法重算封面"),
-            Height = 28,
+            Height = 30,
             Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(6),
             FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Foreground = _tabAccentLineBrush,
             Background = _transparentBrush,
             BorderBrush = _tabAccentLineBrush,
@@ -164,14 +167,27 @@ public sealed partial class BilibiliHarvestWindow
 
         if (_coordinator.Items.Count > 0)
         {
-            var rescore = new MenuFlyoutItem
+            int uncomparedCount = _coordinator.CountUncomparedCoverTargets();
+            if (uncomparedCount > 0)
             {
-                Text = UiText.Get("用新版算法重算封面"),
+                var rescoreMissing = new MenuFlyoutItem
+                {
+                    Text = UiText.Format($"补算未比对封面 ({uncomparedCount})"),
+                    Icon = new FontIcon { Glyph = "\uE91B" },
+                    IsEnabled = !busy && !_isRescoring
+                };
+                rescoreMissing.Click += (_, _) => _ = RunRescoreUncomparedCoversAsync();
+                flyout.Items.Add(rescoreMissing);
+            }
+
+            var rescoreAll = new MenuFlyoutItem
+            {
+                Text = UiText.Get("全部重新比对封面"),
                 Icon = new FontIcon { Glyph = "\uE91B" },
                 IsEnabled = !busy && !_isRescoring
             };
-            rescore.Click += (_, _) => _ = RunRescoreCoversAsync();
-            flyout.Items.Add(rescore);
+            rescoreAll.Click += (_, _) => _ = RunRescoreCoversAsync(onlyOutdated: false);
+            flyout.Items.Add(rescoreAll);
         }
 
         if (_account is { IsLoggedIn: true } && _mode == HarvestMode.BuiltIn)
@@ -197,7 +213,27 @@ public sealed partial class BilibiliHarvestWindow
         flyout.Items.Add(clear);
     }
 
-    private async Task RunRescoreCoversAsync()
+    private Task RunRescoreCoversAsync(bool onlyOutdated = true)
+    {
+        int initialTargets = onlyOutdated
+            ? _coordinator.CountOutdatedRescoreTargets()
+            : _coordinator.CountEligibleRescoreTargets();
+        return RunRescoreCoversCoreAsync(
+            (progress, ct) => _coordinator.RescoreCoversAsync(progress, ct, onlyOutdated),
+            initialTargets);
+    }
+
+    private Task RunRescoreUncomparedCoversAsync()
+    {
+        int initialTargets = _coordinator.CountUncomparedCoverTargets();
+        return RunRescoreCoversCoreAsync(
+            (progress, ct) => _coordinator.RescoreUncomparedCoversAsync(progress, ct),
+            initialTargets);
+    }
+
+    private async Task RunRescoreCoversCoreAsync(
+        Func<IProgress<WorkbenchRescoreProgress>, CancellationToken, Task<WorkbenchRescoreResult>> runner,
+        int initialTargets)
     {
         if (_isClosed || _isRescoring || _isScanning || _isExecuting || _coordinator.Items.Count == 0)
             return;
@@ -207,9 +243,30 @@ public sealed partial class BilibiliHarvestWindow
         _rescoreCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         var ct = _rescoreCts.Token;
 
-        var statusText = new TextBlock { FontSize = 12.5, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
-        var browseBtn = new Button { Content = UiText.Get("继续浏览"), Height = 26, CornerRadius = new CornerRadius(6), FontSize = 12, Visibility = Visibility.Collapsed };
-        var cancelBtn = new Button { Content = UiText.Get("取消"), Height = 26, CornerRadius = new CornerRadius(6), FontSize = 12 };
+        var statusText = new TextBlock { FontSize = 12.5, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var browseBtn = new Button
+        {
+            Content = UiText.Get("继续浏览"),
+            Height = 30,
+            MinWidth = 76,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed
+        };
+        var cancelBtn = new Button
+        {
+            Content = UiText.Get("取消"),
+            Height = 30,
+            MinWidth = 56,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
         cancelBtn.Click += (_, _) => CancelRescore();
 
         var bar = new Grid { ColumnSpacing = 10 };
@@ -220,18 +277,26 @@ public sealed partial class BilibiliHarvestWindow
         bar.Children.Add(statusText); bar.Children.Add(browseBtn); bar.Children.Add(cancelBtn);
         RescoreBannerHost.Child = bar;
         RescoreBannerHost.Visibility = Visibility.Visible;
-        statusText.Text = UiText.Format($"正在重新比较封面 {0}/{_coordinator.Items.Count}");
+        statusText.Text = UiText.Format($"正在重新比较封面 {0}/{initialTargets}");
 
+        int lastFlushedCompleted = 0;
         var progress = new Progress<WorkbenchRescoreProgress>(p =>
         {
             if (_isClosed || !_isRescoring) return;
             statusText.Text = UiText.Format($"正在重新比较封面 {p.Completed}/{p.Total}");
+            if (p.Completed - lastFlushedCompleted >= 10)
+            {
+                lastFlushedCompleted = p.Completed;
+                ScheduleBackgroundCheckpointFlush(isComplete: _scanCompletedCleanly);
+            }
         });
 
         try
         {
-            var result = await _coordinator.RescoreCoversAsync(progress, ct);
+            var result = await runner(progress, ct);
             if (_isClosed) return;
+            _isRescoring = false;
+            _rescoreBannerDismissed = true;
             _activeRestoredCheckpoint = PersistCheckpointSync(isComplete: _scanCompletedCleanly);
             RefreshAllViews(preserveSelection: true);
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
@@ -241,7 +306,15 @@ public sealed partial class BilibiliHarvestWindow
             _options.ShowToast(UiText.Get("重算完成"), summaryMsg);
             RescoreBannerHost.Visibility = Visibility.Collapsed;
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            _isRescoring = false;
+            if (!_isClosed)
+            {
+                _activeRestoredCheckpoint = PersistCheckpointSync(isComplete: _scanCompletedCleanly);
+                RefreshAllViews(preserveSelection: true);
+            }
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!_isClosed) _options.ShowToast(UiText.Get("封面重算失败"), ex.Message);
@@ -269,6 +342,7 @@ public sealed partial class BilibiliHarvestWindow
         };
         if (await TryShowDialogAsync(confirm) != ContentDialogResult.Primary || _isClosed) return;
         Interlocked.Increment(ref _checkpointWriteEpoch);
+        StopDownloadTracking();
         _checkpointStore.Delete();
         _activeRestoredCheckpoint = null;
         _scanCompletedCleanly = false;
@@ -294,6 +368,7 @@ public sealed partial class BilibiliHarvestWindow
     {
         ApplyRestoredFilterStateToUi(cp.FilterState);
         _coordinator.RestoreFromCheckpoint(cp);
+        _coordinator.ReconcileRestoredAutoItems();
         _rescoreBannerDismissed = false;
         _scanCompletedCleanly = cp.IsComplete;
         var summary = _coordinator.BuildSummary(isDryRunOverride: true);

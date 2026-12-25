@@ -54,6 +54,103 @@ internal sealed partial class BilibiliHarvestCoordinator
     }
 
     /// <summary>
+    /// Post-restore reconciliation for untouched auto items (Bug 7): promotes NeedsReview/HighConfidence
+    /// items with a high-confidence owned match to AlreadyOwned, and applies default auto-cleanup
+    /// to untouched AlreadyOwned, SuspectedFakeCloudOnly, Unmatched, and empty SuspectedCompilation items.
+    /// Intentionally kept separate from RestoreFromCheckpoint so unit tests see exact checkpoint state.
+    /// </summary>
+    public int ReconcileRestoredAutoItems()
+    {
+        bool autoCleanup = _activePreferences.AutoCleanupOnSelect;
+        int reconciled = 0;
+
+        lock (_itemsSync)
+        {
+            for (int i = 0; i < _items.Count; i++)
+            {
+                var item = _items[i];
+                bool changed = false;
+
+                // Bug 11: promote items trapped in Unmatched / SuspectedFakeCloudOnly / NeedsReview even when
+                // the user already manually picked a candidate, without overwriting selection or cleanup state.
+                if (item.Bucket is BilibiliHarvestBucket.Unmatched or BilibiliHarvestBucket.SuspectedFakeCloudOnly or BilibiliHarvestBucket.NeedsReview
+                    && item.Candidates.Count > 0)
+                {
+                    var exactIds = new HashSet<ulong>(item.DirectIds.ExplicitIds);
+                    for (int c = 0; c < item.Candidates.Count; c++)
+                    {
+                        if (item.Candidates[c].IsExactIdMatch)
+                            exactIds.Add(item.Candidates[c].Item.Id);
+                    }
+                    var directResolved = item.Candidates
+                        .Where(c => exactIds.Contains(c.Item.Id) && !c.HasTitleConflict)
+                        .Select(c => c.Item)
+                        .ToArray();
+                    var effectiveClass = item.SourceClassification == BilibiliVideoClassification.IgnoredNonWallpaper
+                        ? BilibiliVideoClassification.GenuineSingleWallpaper
+                        : item.SourceClassification;
+                    var rebucketed = BilibiliHarvestMatcher.ClassifyHarvestBucket(
+                        effectiveClass,
+                        directResolved,
+                        item.FakeShare,
+                        item.Candidates,
+                        IsOwned,
+                        item.CleanedTitle.CleanedQuery);
+                    if (ShouldPromoteBucket(item.Bucket, rebucketed))
+                    {
+                        item.Bucket = rebucketed;
+                        if (rebucketed == BilibiliHarvestBucket.AlreadyOwned)
+                        {
+                            var ownedHighIds = CollectHighConfidenceOwnedIds(item.Candidates, IsOwned);
+                            if (ownedHighIds.Length > 0)
+                                item.AlreadyOwnedWorkshopIds = ownedHighIds;
+                            else if (IsOwned(item.Candidates[0].Item))
+                                item.AlreadyOwnedWorkshopIds = [item.Candidates[0].Item.Id];
+                            if (item.SelectionIntent == CandidateSelectionIntent.Auto && item.SelectedWorkshopIds.Count == 0)
+                            {
+                                item.ShouldSubscribe = false;
+                                item.StatusNote = UiText.Get("壁纸已在本地库中，无需重复订阅（可按需勾选清理视频）");
+                            }
+                        }
+                        changed = true;
+                    }
+                }
+
+                // Bug 7: apply default cleanup only to untouched auto items.
+                if (!item.CleanupUserTouched
+                    && item.SelectionIntent == CandidateSelectionIntent.Auto
+                    && !item.CleanedInSession
+                    && item.SelectedWorkshopIds.Count == 0)
+                {
+                    bool isEmptyCompilation = item.Bucket == BilibiliHarvestBucket.SuspectedCompilation
+                        && item.ParsedCompilationItems.Length == 0
+                        && item.Candidates.Count == 0;
+                    bool eligibleForDefaultCleanup = item.Bucket is BilibiliHarvestBucket.AlreadyOwned
+                        or BilibiliHarvestBucket.SuspectedFakeCloudOnly
+                        or BilibiliHarvestBucket.Unmatched
+                        || isEmptyCompilation;
+
+                    if (eligibleForDefaultCleanup
+                        && autoCleanup
+                        && item.CleanupIntent == CleanupIntent.None
+                        && item.CanCleanOnBilibili
+                        && !item.CleanedInSession)
+                    {
+                        item.ShouldCleanup = true;
+                        item.CleanupIntent = CleanupIntent.ExplicitRemoval;
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                    reconciled++;
+            }
+        }
+
+        return reconciled;
+    }
+
+    /// <summary>
     /// V3 unified contract (Astra Section 10.1): returns a complete read-only workspace snapshot
     /// for the selected video without forcing Track B to derive business rules.
     /// </summary>
@@ -168,6 +265,53 @@ internal sealed partial class BilibiliHarvestCoordinator
     /// </summary>
     public PendingSubscriptionEntry[] GetPendingSubscriptions() =>
         GetExecutionSummary().SpaceSummary.ItemsLargestFirst;
+
+    /// <summary>
+    /// Unified list of all videos queued for Bilibili Watch Later / Favorite removal across all tabs.
+    /// </summary>
+    public PendingRemovalEntry[] GetPendingRemovals()
+    {
+        BilibiliHarvestItem[] snapshot;
+        lock (_itemsSync) snapshot = _items.ToArray();
+
+        var list = new List<PendingRemovalEntry>();
+        for (int i = 0; i < snapshot.Length; i++)
+        {
+            var item = snapshot[i];
+            if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper
+                || !item.ShouldCleanup
+                || item.CleanedInSession
+                || !item.CanCleanOnBilibili)
+            {
+                continue;
+            }
+
+            bool isRetry = item.SubscribedInSession && item.CleanupIntent == CleanupIntent.AfterSuccessfulSubscription;
+            bool isAfterSub = !item.SubscribedInSession
+                && item.CleanupIntent == CleanupIntent.AfterSuccessfulSubscription
+                && item.ShouldSubscribe
+                && item.SelectedWorkshopIds.Count > 0;
+            string reasonText = isRetry
+                ? UiText.Get("已订阅，待重试移出")
+                : isAfterSub
+                    ? UiText.Get("订阅成功后移出")
+                    : UiText.Get("不订阅，直接移出");
+
+            list.Add(new PendingRemovalEntry(
+                ItemKey: item.Key,
+                Tab: BilibiliHarvestSpaceStats.MapBucketToTab(item.Bucket),
+                Title: string.IsNullOrWhiteSpace(item.Video.Title) ? item.Key : item.Video.Title,
+                CoverUrl: item.Video.CoverUrl,
+                SourceName: item.Video.SourceName ?? "",
+                SourceKind: item.Video.SourceKind,
+                CleanupIntent: item.CleanupIntent,
+                SubscribedInSession: item.SubscribedInSession,
+                IsAfterSubscribe: isAfterSub,
+                ReasonText: reasonText));
+        }
+
+        return list.ToArray();
+    }
 
     public BilibiliTabCounts GetTabCounts(int cachedHistoryCount = 0) =>
         BilibiliTabCounts.FromSummary(BuildSummary(), cachedHistoryCount);

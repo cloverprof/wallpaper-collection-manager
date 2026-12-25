@@ -19,6 +19,12 @@ public sealed partial class BilibiliHarvestWindow
     private HyperlinkButton _wsOpenVideoBtn = null!;
     private StackPanel _wsCloudRow = null!;
     private TextBlock _wsStatusNote = null!;
+    private Border _wsDupAlertStrip = null!;
+    private FontIcon _wsDupAlertIcon = null!;
+    private TextBlock _wsDupAlertText = null!;
+    private Button _wsDupAlertActionBtn = null!;
+    private Button _wsDupAlertJumpBtn = null!;
+    private string? _wsDupAlertPeerKey;
     private CheckBox _wsCleanupCheck = null!;
     private Button _wsSkipButton = null!;
     private Button _wsMoreButton = null!;
@@ -51,6 +57,7 @@ public sealed partial class BilibiliHarvestWindow
         SourceInfoGrid.Children.Add(_wsSourceCoverFrame);
 
         var right = new Grid { RowSpacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -107,6 +114,79 @@ public sealed partial class BilibiliHarvestWindow
         Grid.SetRow(_wsStatusNote, 3);
         right.Children.Add(_wsStatusNote);
 
+        _wsDupAlertIcon = new FontIcon
+        {
+            Glyph = "\uE7BA",
+            FontSize = 14,
+            Foreground = _dotPendingBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _wsDupAlertText = new TextBlock
+        {
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _textPrimaryBrush,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _wsDupAlertActionBtn = new Button
+        {
+            Content = UiText.Get("设为只移出"),
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Foreground = _dotPendingBrush,
+            Background = _transparentBrush,
+            BorderBrush = _dotPendingBrush,
+            BorderThickness = new Thickness(1)
+        };
+        _wsDupAlertActionBtn.Click += (_, _) => OnDuplicateAlertSetCleanupOnlyClicked();
+        _wsDupAlertJumpBtn = new Button
+        {
+            Content = UiText.Get("跳到同款视频"),
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Background = _transparentBrush,
+            BorderBrush = _borderHairlineBrush,
+            BorderThickness = new Thickness(1)
+        };
+        _wsDupAlertJumpBtn.Click += (_, _) => OnDuplicateAlertJumpToPeerClicked();
+        var dupGrid = new Grid { ColumnSpacing = 8 };
+        dupGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        dupGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dupGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        dupGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_wsDupAlertIcon, 0);
+        Grid.SetColumn(_wsDupAlertText, 1);
+        Grid.SetColumn(_wsDupAlertActionBtn, 2);
+        Grid.SetColumn(_wsDupAlertJumpBtn, 3);
+        dupGrid.Children.Add(_wsDupAlertIcon);
+        dupGrid.Children.Add(_wsDupAlertText);
+        dupGrid.Children.Add(_wsDupAlertActionBtn);
+        dupGrid.Children.Add(_wsDupAlertJumpBtn);
+        _wsDupAlertStrip = new Border
+        {
+            Background = _dupAlertTintBrush,
+            BorderBrush = _dotPendingBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 6, 10, 6),
+            Margin = new Thickness(0, 2, 0, 2),
+            Visibility = Visibility.Collapsed,
+            Child = dupGrid
+        };
+        Grid.SetRow(_wsDupAlertStrip, 4);
+        right.Children.Add(_wsDupAlertStrip);
+
         var actionRow = new Grid { ColumnSpacing = 10, Margin = new Thickness(0, 4, 0, 0) };
         actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -127,6 +207,7 @@ public sealed partial class BilibiliHarvestWindow
             Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(6),
             FontSize = 12.5,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Background = _transparentBrush,
             BorderThickness = new Thickness(0)
         };
@@ -157,7 +238,7 @@ public sealed partial class BilibiliHarvestWindow
         actionRow.Children.Add(_wsCleanupCheck);
         actionRow.Children.Add(_wsSkipButton);
         actionRow.Children.Add(_wsMoreButton);
-        Grid.SetRow(actionRow, 4);
+        Grid.SetRow(actionRow, 5);
         right.Children.Add(actionRow);
 
         Grid.SetColumn(right, 1);
@@ -277,6 +358,9 @@ public sealed partial class BilibiliHarvestWindow
         {
             _wsStatusNote.Visibility = Visibility.Collapsed;
         }
+
+        // Prominent duplicate-wallpaper alert strip (amber bordered translucent strip + 1-click actions).
+        UpdateWorkspaceDuplicateAlertStrip(item, snap, isIgnored);
 
         UpdateWorkspaceCleanupControls(snap);
         UpdateWorkspaceToolbarForItem(item, snap);
@@ -418,7 +502,8 @@ public sealed partial class BilibiliHarvestWindow
                 Content = UiText.Get("清空历史"),
                 Height = 30,
                 Padding = new Thickness(12, 0, 12, 0),
-                CornerRadius = new CornerRadius(6)
+                CornerRadius = new CornerRadius(6),
+                VerticalContentAlignment = VerticalAlignment.Center
             };
             clearBtn.Click += (_, _) => _ = ConfirmAndClearHistoryAsync();
             Grid.SetColumn(clearBtn, 1);
@@ -567,5 +652,103 @@ public sealed partial class BilibiliHarvestWindow
         catch (Exception) { }
     }
 
+    private void UpdateWorkspaceDuplicateAlertStrip(BilibiliHarvestItem item, WorkbenchWorkspaceSnapshot snap, bool isIgnored)
+    {
+        if (isIgnored || snap.Bucket == BilibiliHarvestBucket.SuspectedCompilation)
+        {
+            _wsDupAlertStrip.Visibility = Visibility.Collapsed;
+            _wsDupAlertPeerKey = null;
+            return;
+        }
+
+        var selectedPeer = _coordinator.GetSelectedDuplicatePeer(item.Key);
+        var peers = selectedPeer is null ? _coordinator.GetDuplicateWallpaperPeers(item.Key) : [];
+
+        if (selectedPeer is null && peers.Length == 0)
+        {
+            _wsDupAlertStrip.Visibility = Visibility.Collapsed;
+            _wsDupAlertPeerKey = null;
+            return;
+        }
+
+        _wsDupAlertStrip.Visibility = Visibility.Visible;
+        _wsDupAlertStrip.Background = _dupAlertTintBrush;
+        _wsDupAlertStrip.BorderBrush = _dotPendingBrush;
+        _wsDupAlertIcon.Foreground = _dotPendingBrush;
+        _wsDupAlertActionBtn.IsEnabled = !_isScanning && !_isExecuting;
+        _wsDupAlertJumpBtn.IsEnabled = !_isScanning && !_isExecuting;
+        _wsDupAlertJumpBtn.Visibility = Visibility.Visible;
+
+        if (selectedPeer is { HasDifferentWorkshopId: true })
+        {
+            string peerTitle = FormatDuplicatePeerLabel(selectedPeer.Peer);
+            _wsDupAlertPeerKey = selectedPeer.Peer.Key;
+            _wsDupAlertIcon.Glyph = "\uE7BA";
+            _wsDupAlertText.Text = UiText.Format($"重复壁纸提醒：另一同款视频已选不同版本（{peerTitle}），可能重复下载");
+            _wsDupAlertText.Foreground = _dotPendingBrush;
+            _wsDupAlertActionBtn.Visibility = snap.CanCleanOnBilibili && !snap.CleanedInSession
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+        else if (selectedPeer is not null)
+        {
+            string peerTitle = FormatDuplicatePeerLabel(selectedPeer.Peer);
+            _wsDupAlertPeerKey = selectedPeer.Peer.Key;
+            _wsDupAlertIcon.Glyph = "\uE946";
+            _wsDupAlertText.Text = UiText.Format($"同款壁纸已在另一视频选定（{peerTitle}），可只移出本视频");
+            _wsDupAlertText.Foreground = _textPrimaryBrush;
+            bool alreadyCleanupOnly = !snap.ShouldSubscribe
+                && snap.ShouldCleanup
+                && snap.CleanupIntent == CleanupIntent.ExplicitRemoval;
+            _wsDupAlertActionBtn.Visibility = snap.CanCleanOnBilibili && !snap.CleanedInSession && !alreadyCleanupOnly
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+        else
+        {
+            var peer = peers[0];
+            string peerTitle = FormatDuplicatePeerLabel(peer);
+            _wsDupAlertPeerKey = peer.Key;
+            _wsDupAlertIcon.Glyph = "\uE7BA";
+            _wsDupAlertText.Text = UiText.Format($"检测到同款壁纸视频（{peerTitle}），只需在一个视频中订阅");
+            _wsDupAlertText.Foreground = _textPrimaryBrush;
+            _wsDupAlertActionBtn.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnDuplicateAlertSetCleanupOnlyClicked()
+    {
+        if (_isClosed || _isScanning || _isExecuting || CurrentItem is not { } item)
+            return;
+        var res = _coordinator.SetDuplicatePeerCleanupOnly(item.Key);
+        if (!res.Succeeded) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        AfterItemMutated(item);
+    }
+
+    private void OnDuplicateAlertJumpToPeerClicked()
+    {
+        if (_isClosed || string.IsNullOrWhiteSpace(_wsDupAlertPeerKey))
+            return;
+        var peer = _coordinator.FindItemByKey(_wsDupAlertPeerKey);
+        if (peer is null)
+            return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        ClearRailSearchWithoutRebuild();
+        _activeTab = BilibiliHarvestSpaceStats.MapBucketToTab(peer.Bucket);
+        _userSwitchedTab = true;
+        UpdateBucketVisuals();
+        RebuildCurrentBucketList(preserveSelection: false);
+        int idx = Array.FindIndex(_currentBucketItems, i => string.Equals(i.Key, peer.Key, StringComparison.Ordinal));
+        if (idx >= 0)
+            SelectWheelIndex(idx, animate: true, debounceWorkspace: false);
+    }
+
     private static string TruncateUrl(string url) => url.Length <= 42 ? url : url[..39] + "…";
+
+    private static string FormatDuplicatePeerLabel(BilibiliHarvestItem peer)
+    {
+        string raw = string.IsNullOrWhiteSpace(peer.Video.Title) ? peer.Key : peer.Video.Title.Trim();
+        return raw.Length <= 28 ? raw : raw[..25] + "…";
+    }
 }

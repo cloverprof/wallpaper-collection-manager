@@ -74,6 +74,7 @@ public sealed partial class BilibiliHarvestWindow
             Padding = new Thickness(10, 0, 10, 0),
             CornerRadius = new CornerRadius(6),
             FontSize = 12,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed
         };
         _inspRefToggleBtn.Click += (_, _) =>
@@ -81,7 +82,14 @@ public sealed partial class BilibiliHarvestWindow
             _inspectorNarrowShowSelectedRef = !_inspectorNarrowShowSelectedRef;
             RenderInspectorContent(resetZoom: false);
         };
-        _inspFitBtn = new Button { Content = UiText.Get("恢复原图比例"), Height = 30, CornerRadius = new CornerRadius(6) };
+        _inspFitBtn = new Button
+        {
+            Content = UiText.Get("恢复原图比例"),
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
         _inspFitBtn.Click += (_, _) => SetInspectorZoom(1.0);
         _inspCloseBtn = new Button { Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }, Width = 30, Height = 30, Padding = new Thickness(0), CornerRadius = new CornerRadius(6) };
         _inspCloseBtn.Click += (_, _) => CloseInspector();

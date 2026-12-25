@@ -2,6 +2,9 @@ namespace WallArchivist.Services;
 
 internal sealed partial class BilibiliHarvestCoordinator
 {
+    internal TimeSpan CleanupCallSpacing { get; set; } = TimeSpan.FromMilliseconds(350);
+    internal TimeSpan CleanupRetryBackoff { get; set; } = TimeSpan.FromMilliseconds(1500);
+
     /// <summary>
     /// Captures an immutable execution snapshot at confirmation time so concurrent background
     /// compilation resolution or state changes can never silently mutate what the user approved.
@@ -22,9 +25,7 @@ internal sealed partial class BilibiliHarvestCoordinator
                 continue;
 
             ulong[] subIds = [];
-            if (item.Bucket != BilibiliHarvestBucket.SuspectedFakeCloudOnly
-                && item.ShouldSubscribe
-                && item.SelectedWorkshopIds.Count > 0)
+            if (item.ShouldSubscribe && item.SelectedWorkshopIds.Count > 0)
             {
                 subIds = item.SelectedWorkshopIds
                     .Where(id => IsSelectedIdEligibleForExecution(item, id))
@@ -119,7 +120,7 @@ internal sealed partial class BilibiliHarvestCoordinator
         var idSeen = new HashSet<ulong>();
         foreach (var item in snapshot)
         {
-            if (item.Bucket is BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
+            if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
                 continue;
 
             IReadOnlyList<ulong> candidateIds;
@@ -184,6 +185,7 @@ internal sealed partial class BilibiliHarvestCoordinator
         int cleanedFav = 0;
         int cleanupFailed = 0;
         int skippedCleanup = 0;
+        int cleanupCallsMade = 0;
         var historyBatch = new List<BilibiliCleanupHistoryEntry>();
 
         try
@@ -236,8 +238,10 @@ internal sealed partial class BilibiliHarvestCoordinator
                 }
 
                 // P0 Cleanup Safety Guard: never remove if subscription intent is pending or failed/partial!
+                // When retrying a failed Watch Later removal after round 1 already subscribed,
+                // effectiveSubCount is 0 while item.SubscribedInSession is true -> allow retry!
                 if (effectiveIntent == CleanupIntent.AfterSuccessfulSubscription
-                    && !(effectiveSubCount > 0 && item.SubscribedInSession))
+                    && !item.SubscribedInSession)
                 {
                     skippedCleanup++;
                     string skipTitle = TruncateLabel(item.Video.Title, 24);
@@ -252,35 +256,46 @@ internal sealed partial class BilibiliHarvestCoordinator
                     continue;
                 }
 
+                if (item.Video.SourceKind != BilibiliSourceKind.WatchLater
+                    && !(item.Video.SourceKind == BilibiliSourceKind.FavoriteFolder && item.Video.FavoriteMediaId is not null))
+                {
+                    skippedCleanup++;
+                    continue;
+                }
+
                 string cleanTitle = TruncateLabel(item.Video.Title, 28);
                 progress?.Report(UiText.Format($"正在安全清理：{cleanTitle}"));
 
+                string actionLabel = item.Video.SourceKind == BilibiliSourceKind.WatchLater
+                    ? (item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly
+                        ? "RemoveWatchLater(FakeCloudShare)"
+                        : item.Bucket == BilibiliHarvestBucket.AlreadyOwned
+                            ? "RemoveWatchLater(AlreadyOwned)"
+                            : "RemoveWatchLater(Subscribed)")
+                    : (item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly
+                        ? "RemoveFavorite(FakeCloudShare)"
+                        : item.Bucket == BilibiliHarvestBucket.AlreadyOwned
+                            ? "RemoveFavorite(AlreadyOwned)"
+                            : "RemoveFavorite(Subscribed)");
+
+                Task<BilibiliCleanupResult> InvokeCleanupAsync() =>
+                    item.Video.SourceKind == BilibiliSourceKind.WatchLater
+                        ? _biliClient.RemoveFromWatchLaterAsync(item.Video.Aid, ct)
+                        : _biliClient.RemoveFromFavoriteFolderAsync(item.Video.Aid, item.Video.FavoriteMediaId!.Value, ct);
+
+                if (cleanupCallsMade > 0 && CleanupCallSpacing > TimeSpan.Zero)
+                    await Task.Delay(CleanupCallSpacing, ct);
+
                 BilibiliCleanupResult cleanResult;
-                string actionLabel;
                 try
                 {
-                    if (item.Video.SourceKind == BilibiliSourceKind.WatchLater)
+                    cleanupCallsMade++;
+                    cleanResult = await InvokeCleanupAsync();
+                    if (!cleanResult.Success && !ct.IsCancellationRequested)
                     {
-                        cleanResult = await _biliClient.RemoveFromWatchLaterAsync(item.Video.Aid, ct);
-                        actionLabel = item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly
-                            ? "RemoveWatchLater(FakeCloudShare)"
-                            : item.Bucket == BilibiliHarvestBucket.AlreadyOwned
-                                ? "RemoveWatchLater(AlreadyOwned)"
-                                : "RemoveWatchLater(Subscribed)";
-                    }
-                    else if (item.Video.SourceKind == BilibiliSourceKind.FavoriteFolder && item.Video.FavoriteMediaId is { } mediaId)
-                    {
-                        cleanResult = await _biliClient.RemoveFromFavoriteFolderAsync(item.Video.Aid, mediaId, ct);
-                        actionLabel = item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly
-                            ? "RemoveFavorite(FakeCloudShare)"
-                            : item.Bucket == BilibiliHarvestBucket.AlreadyOwned
-                                ? "RemoveFavorite(AlreadyOwned)"
-                                : "RemoveFavorite(Subscribed)";
-                    }
-                    else
-                    {
-                        skippedCleanup++;
-                        continue;
+                        if (CleanupRetryBackoff > TimeSpan.Zero)
+                            await Task.Delay(CleanupRetryBackoff, ct);
+                        cleanResult = await InvokeCleanupAsync();
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)

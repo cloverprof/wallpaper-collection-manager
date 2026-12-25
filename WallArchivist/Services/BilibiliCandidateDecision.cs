@@ -62,8 +62,7 @@ internal static class BilibiliCandidateDecision
         if (ws.Id == 0)
             return new CandidateDecision(0, CandidateActionKind.BlockedHard, [], [], UiText.Get("无效工坊 ID"));
 
-        bool bucketBlocked = item.Bucket is BilibiliHarvestBucket.IgnoredNonWallpaper
-            or BilibiliHarvestBucket.SuspectedFakeCloudOnly;
+        bool bucketBlocked = item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper;
 
         bool isOwned = ws.IsInstalledOnSteam
             || (ownedIds is not null && ownedIds.Contains(ws.Id))
@@ -108,12 +107,7 @@ internal static class BilibiliCandidateDecision
         }
 
         if (bucketBlocked)
-        {
-            string blockedLabel = item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly
-                ? UiText.Get("仅网盘链接，无法订阅")
-                : UiText.Get("已忽略");
-            return new CandidateDecision(ws.Id, CandidateActionKind.BlockedHard, soft.ToArray(), hard.ToArray(), blockedLabel);
-        }
+            return new CandidateDecision(ws.Id, CandidateActionKind.BlockedHard, soft.ToArray(), hard.ToArray(), UiText.Get("已忽略"));
 
         if (hard.Count > 0)
             return new CandidateDecision(ws.Id, CandidateActionKind.BlockedHard, soft.ToArray(), hard.ToArray(), primary ?? UiText.Get("不可订阅"));

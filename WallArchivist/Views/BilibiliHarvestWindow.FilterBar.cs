@@ -21,6 +21,7 @@ public sealed partial class BilibiliHarvestWindow
     private Button _tbSortBtn = null!;
     private Button _tbFilterBtn = null!;
     private Button _tbFindMoreBtn = null!;
+    private Button _tbRescoreItemBtn = null!;
     private Button _tbRetryFailedBtn = null!;
     private Button _tbLargeBtn = null!;
     private Border _tbLargeLine = null!;
@@ -57,6 +58,7 @@ public sealed partial class BilibiliHarvestWindow
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -71,7 +73,7 @@ public sealed partial class BilibiliHarvestWindow
         };
         Typography.SetNumeralAlignment(_tbResultCount, FontNumeralAlignment.Tabular);
 
-        _tbSortBtn = new Button { Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5 };
+        _tbSortBtn = new Button { Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center };
         var sortMenu = UiFlyouts.CreateMenu();
         sortMenu.Opening += (_, _) =>
         {
@@ -88,11 +90,23 @@ public sealed partial class BilibiliHarvestWindow
         };
         _tbSortBtn.Flyout = sortMenu;
 
-        _tbFilterBtn = new Button { Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, Content = UiText.Get("筛选") };
+        _tbFilterBtn = new Button { Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center, Content = UiText.Get("筛选") };
         _tbFilterBtn.Click += (_, _) => OpenFilter();
 
-        _tbFindMoreBtn = new Button { Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, Content = UiText.Get("查找更多") };
+        _tbFindMoreBtn = new Button { Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center, Content = UiText.Get("查找更多") };
         _tbFindMoreBtn.Click += (_, _) => _ = RunFindMoreForCurrentItemAsync();
+
+        _tbRescoreItemBtn = new Button
+        {
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12.5,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+            Content = UiText.Get("重比封面")
+        };
+        _tbRescoreItemBtn.Click += (_, _) => _ = RunRescoreSingleItemAsync();
 
         _tbRetryFailedBtn = new Button
         {
@@ -100,6 +114,7 @@ public sealed partial class BilibiliHarvestWindow
             Padding = new Thickness(10, 0, 10, 0),
             CornerRadius = new CornerRadius(6),
             FontSize = 12.5,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed,
             Content = UiText.Get("重试失败图片")
         };
@@ -117,6 +132,7 @@ public sealed partial class BilibiliHarvestWindow
             Padding = new Thickness(10, 0, 10, 0),
             CornerRadius = new CornerRadius(6),
             FontSize = 12.5,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Content = UiText.Get("对比封面 [Space]")
         };
         _tbCompareBtn.Click += (_, _) =>
@@ -129,13 +145,15 @@ public sealed partial class BilibiliHarvestWindow
         Grid.SetColumn(_tbSortBtn, 1);
         Grid.SetColumn(_tbFilterBtn, 2);
         Grid.SetColumn(_tbFindMoreBtn, 3);
-        Grid.SetColumn(_tbRetryFailedBtn, 4);
-        Grid.SetColumn(densityGroup, 6);
-        Grid.SetColumn(_tbCompareBtn, 7);
+        Grid.SetColumn(_tbRescoreItemBtn, 4);
+        Grid.SetColumn(_tbRetryFailedBtn, 5);
+        Grid.SetColumn(densityGroup, 7);
+        Grid.SetColumn(_tbCompareBtn, 8);
         _stdToolbar.Children.Add(_tbResultCount);
         _stdToolbar.Children.Add(_tbSortBtn);
         _stdToolbar.Children.Add(_tbFilterBtn);
         _stdToolbar.Children.Add(_tbFindMoreBtn);
+        _stdToolbar.Children.Add(_tbRescoreItemBtn);
         _stdToolbar.Children.Add(_tbRetryFailedBtn);
         _stdToolbar.Children.Add(densityGroup);
         _stdToolbar.Children.Add(_tbCompareBtn);
@@ -147,11 +165,11 @@ public sealed partial class BilibiliHarvestWindow
         _compToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _compToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _compSummaryText = new TextBlock { FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
-        _compSelectAllBtn = new Button { Height = 30, CornerRadius = new CornerRadius(6), FontSize = 12.5 };
+        _compSelectAllBtn = new Button { Height = 30, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center };
         _compSelectAllBtn.Click += (_, _) => { if (CurrentItem is { } c) _ = SelectAllCompilationEntriesAsync(c); };
-        _compDeselectAllBtn = new Button { Height = 30, CornerRadius = new CornerRadius(6), FontSize = 12.5, Content = UiText.Get("全不选") };
+        _compDeselectAllBtn = new Button { Height = 30, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center, Content = UiText.Get("全不选") };
         _compDeselectAllBtn.Click += (_, _) => { if (CurrentItem is { } c) DeselectAllCompilationEntries(c); };
-        _compLookupAltsBtn = new Button { Height = 30, CornerRadius = new CornerRadius(6), FontSize = 12.5, Content = UiText.Get("找其他版本") };
+        _compLookupAltsBtn = new Button { Height = 30, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center, Content = UiText.Get("找其他版本") };
         _compLookupAltsBtn.Click += (_, _) => { if (CurrentItem is { } c) _ = LookupAllCompilationAlternativesAsync(c); };
         Grid.SetColumn(_compSelectAllBtn, 1);
         Grid.SetColumn(_compDeselectAllBtn, 2);
@@ -181,7 +199,8 @@ public sealed partial class BilibiliHarvestWindow
             Padding = new Thickness(8, 0, 8, 0),
             Background = _transparentBrush,
             BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(6)
+            CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Stretch
         };
         btn.Click += (_, _) => onClick();
         return (btn, line);
@@ -231,7 +250,54 @@ public sealed partial class BilibiliHarvestWindow
         _tbSortBtn.IsEnabled = interactive;
         _tbFilterBtn.IsEnabled = interactive;
         _tbFindMoreBtn.IsEnabled = interactive && snap.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper;
+        bool hasUncompared = snap.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedCompilation)
+            && snap.Candidates.Any(c => !c.VisualScore.HasValue);
+        _tbRescoreItemBtn.Visibility = hasUncompared ? Visibility.Visible : Visibility.Collapsed;
+        _tbRescoreItemBtn.IsEnabled = interactive && !_isRescoring && hasUncompared;
         _tbCompareBtn.IsEnabled = snap.Candidates.Length > 0 && snap.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper;
+    }
+
+    private async Task RunRescoreSingleItemAsync()
+    {
+        if (_isClosed || _isScanning || _isExecuting || _isRescoring || CurrentItem is not { } item)
+            return;
+
+        _isRescoring = true;
+        _rescoreCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        var ct = _rescoreCts.Token;
+        _tbRescoreItemBtn.IsEnabled = false;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        try
+        {
+            bool ok = await _coordinator.RescoreSingleItemAsync(item, ct);
+            if (_isClosed) return;
+            _isRescoring = false;
+            ScheduleBackgroundCheckpointFlush(isComplete: _scanCompletedCleanly);
+            RefreshAllViews(preserveSelection: true);
+            if (ok)
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Confirm);
+                _options.ShowToast(UiText.Get("重算完成"), item.Video.Title);
+            }
+            else
+            {
+                _options.ShowToast(UiText.Get("封面重算失败"), UiText.Get("未能重新比对封面，请检查网络后重试"));
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed) _options.ShowToast(UiText.Get("封面重算失败"), ex.Message);
+        }
+        finally
+        {
+            _isRescoring = false;
+            _rescoreCts?.Dispose();
+            _rescoreCts = null;
+            if (!_isClosed && CurrentItem is { } cur)
+                _tbRescoreItemBtn.IsEnabled = !_isScanning && !_isExecuting && !_isRescoring
+                    && cur.Candidates.Any(c => !c.VisualScore.HasValue);
+        }
     }
 
     private static int CountActiveFilters(BilibiliCandidatePolicy policy, BilibiliHarvestBucket bucket)

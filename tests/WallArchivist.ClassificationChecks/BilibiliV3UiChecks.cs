@@ -136,7 +136,7 @@ internal static class BilibiliV3UiChecks
         string restoreSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Restore.cs"));
         check(restoreSrc.Contains("ShowRescorePromptBanner", StringComparison.Ordinal)
             && restoreSrc.Contains("VisualCalibrationRevision", StringComparison.Ordinal)
-            && restoreSrc.Contains("RescoreCoversAsync(progress, ct)", StringComparison.Ordinal),
+            && restoreSrc.Contains("RescoreCoversAsync(progress, ct, onlyOutdated)", StringComparison.Ordinal),
             "V3 Restore.cs shows explicit one-time rescore banner without auto-fetching and stamps calibration revision");
 
         string drawerSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.SpaceDrawer.cs"));
@@ -159,8 +159,9 @@ internal static class BilibiliV3UiChecks
             && inspSrc.Contains("WorkspaceBorder.Visibility = Visibility.Collapsed", StringComparison.Ordinal)
             && compUiSrc.Contains("var liveEntry = entry;", StringComparison.Ordinal)
             && compUiSrc.Contains("flyout.Closed += (_, _) =>", StringComparison.Ordinal)
-            && execSrc.Contains("订阅成功后移出视频", StringComparison.Ordinal)
-            && execSrc.Contains("订阅失败的视频会保留在原列表", StringComparison.Ordinal)
+            && drawerSrc.Contains("GetPendingRemovals()", StringComparison.Ordinal)
+            && drawerSrc.Contains("订阅失败的视频会保留在原列表", StringComparison.Ordinal)
+            && !drawerSrc.Contains("订阅失败的视频会保留在稍后再看", StringComparison.Ordinal)
             && !execSrc.Contains("订阅失败的视频会保留在稍后再看", StringComparison.Ordinal),
             "V3 SpaceDrawer/Inspector/Compilation/ExecutionBar satisfy anti-bleed, mutual exclusion, live-entry, deferred-rebind, compound undo, and source-agnostic copy contracts");
 

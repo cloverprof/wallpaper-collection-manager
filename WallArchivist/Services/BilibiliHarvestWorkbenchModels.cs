@@ -143,3 +143,97 @@ internal sealed record BilibiliExecutionPlanSnapshot(
     BilibiliExecutionPlanItemSnapshot[] Items,
     bool HasFakeCloudCleanup,
     bool HasAlreadyOwnedCleanup);
+
+internal sealed record PendingRemovalEntry(
+    string ItemKey,
+    BilibiliTabKey Tab,
+    string Title,
+    string? CoverUrl,
+    string SourceName,
+    BilibiliSourceKind SourceKind,
+    CleanupIntent CleanupIntent,
+    bool SubscribedInSession,
+    bool IsAfterSubscribe,
+    string ReasonText);
+
+internal sealed record BilibiliDownloadProgressSnapshot(
+    int TotalCount,
+    int InstalledCount,
+    int DownloadingCount,
+    int PendingCount,
+    ulong TotalBytesDownloaded,
+    bool IsComplete,
+    bool IsStalled,
+    bool ProgressAdvanced,
+    ulong[] RemainingIds);
+
+internal static class BilibiliDownloadProgressTracker
+{
+    internal static readonly TimeSpan DefaultStallThreshold = TimeSpan.FromSeconds(25);
+
+    public static BilibiliDownloadProgressSnapshot Evaluate(
+        IReadOnlyList<ulong> trackedIds,
+        IReadOnlyDictionary<ulong, WorkshopDownloadStatus> statuses,
+        int previousInstalledCount,
+        ulong previousTotalBytes,
+        TimeSpan idleDuration,
+        TimeSpan? stallThreshold = null)
+    {
+        ArgumentNullException.ThrowIfNull(trackedIds);
+        ArgumentNullException.ThrowIfNull(statuses);
+
+        int total = trackedIds.Count;
+        if (total == 0)
+            return new BilibiliDownloadProgressSnapshot(0, 0, 0, 0, 0, true, false, false, []);
+
+        int installed = 0;
+        int downloading = 0;
+        int pending = 0;
+        ulong totalBytes = 0;
+        var remaining = new List<ulong>(total);
+
+        for (int i = 0; i < total; i++)
+        {
+            ulong id = trackedIds[i];
+            if (statuses.TryGetValue(id, out var st))
+            {
+                totalBytes += st.BytesDownloaded;
+                if (st.IsInstalled && !st.IsDownloading && !st.IsDownloadPending)
+                {
+                    installed++;
+                }
+                else if (st.IsDownloading)
+                {
+                    downloading++;
+                    remaining.Add(id);
+                }
+                else
+                {
+                    pending++;
+                    remaining.Add(id);
+                }
+            }
+            else
+            {
+                pending++;
+                remaining.Add(id);
+            }
+        }
+
+        bool isComplete = installed >= total;
+        bool advanced = installed > previousInstalledCount || totalBytes > previousTotalBytes;
+        TimeSpan threshold = stallThreshold ?? DefaultStallThreshold;
+        bool isStalled = !isComplete && !advanced && idleDuration >= threshold;
+
+        return new BilibiliDownloadProgressSnapshot(
+            TotalCount: total,
+            InstalledCount: installed,
+            DownloadingCount: downloading,
+            PendingCount: pending,
+            TotalBytesDownloaded: totalBytes,
+            IsComplete: isComplete,
+            IsStalled: isStalled,
+            ProgressAdvanced: advanced,
+            RemainingIds: remaining.ToArray());
+    }
+}

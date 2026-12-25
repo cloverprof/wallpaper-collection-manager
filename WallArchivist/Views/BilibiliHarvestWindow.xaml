@@ -68,7 +68,7 @@
 
                 <Button x:Name="RestoreStatusButton" Grid.Column="2" Height="28" Padding="8,0"
                         Margin="0,0,6,0" CornerRadius="6" Background="Transparent" BorderThickness="0"
-                        VerticalAlignment="Center" Visibility="Collapsed">
+                        VerticalAlignment="Center" VerticalContentAlignment="Center" Visibility="Collapsed">
                     <TextBlock x:Name="RestoreStatusText" FontSize="12" VerticalAlignment="Center" />
                 </Button>
 
@@ -78,11 +78,11 @@
 
                 <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,6,0">
                     <Button x:Name="CompactRescanButton" Height="28" Padding="12,0" CornerRadius="6"
-                            FontSize="12" Visibility="Collapsed" Click="CompactRescanButton_Click">
+                            FontSize="12" VerticalContentAlignment="Center" Visibility="Collapsed" Click="CompactRescanButton_Click">
                         <TextBlock x:Name="CompactRescanLabel" FontSize="12" FontWeight="SemiBold" />
                     </Button>
                     <Button x:Name="CancelScanButton" Height="28" Padding="12,0" CornerRadius="6"
-                            FontSize="12" Visibility="Collapsed" Click="CancelScanButton_Click">
+                            FontSize="12" VerticalContentAlignment="Center" Visibility="Collapsed" Click="CancelScanButton_Click">
                         <TextBlock x:Name="CancelScanLabel" FontSize="12" />
                     </Button>
                 </StackPanel>
@@ -201,11 +201,11 @@
                         </Grid.RowDefinitions>
 
                         <!-- One-time V1 / Older Cover Rescore Banner (or Live Progress) -->
-                        <Border x:Name="RescoreBannerHost" Grid.Row="0" MinHeight="42" Padding="12,6"
+                        <Border x:Name="RescoreBannerHost" Grid.Row="0" MinHeight="46" Padding="12,6"
                                 CornerRadius="8" BorderThickness="1" Visibility="Collapsed" />
 
                         <!-- Inline Batch Lookup Progress Banner -->
-                        <Border x:Name="BatchProgressBanner" Grid.Row="1" MinHeight="38" Padding="12,6"
+                        <Border x:Name="BatchProgressBanner" Grid.Row="1" MinHeight="44" Padding="12,6"
                                 CornerRadius="8" BorderThickness="1" Visibility="Collapsed" />
 
                         <!-- Unified Source Video Info Area (16:9 Bilibili cover + metadata + cleanup toggle) -->
@@ -352,7 +352,7 @@
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <TextBlock x:Name="MaxScanLabel" FontSize="12" VerticalAlignment="Center" />
                             <ComboBox x:Name="MaxScanCombo" MinWidth="88" Height="30" FontSize="12"
-                                      IsEditable="True" TextSubmitted="MaxScanCombo_TextSubmitted" />
+                                      VerticalContentAlignment="Center" IsEditable="True" TextSubmitted="MaxScanCombo_TextSubmitted" />
                             <CheckBox x:Name="CoverOcrCheck" MinWidth="0" FontSize="12" VerticalAlignment="Center" IsChecked="True" />
                         </StackPanel>
                     </Grid>
@@ -375,7 +375,7 @@
                                     <TextBlock x:Name="QrLoginHeading" FontSize="15" FontWeight="SemiBold" />
                                     <TextBlock x:Name="QrStatusText" FontSize="12.5" TextWrapping="Wrap" Foreground="{StaticResource PrimaryBrush}" />
                                     <TextBlock x:Name="QrPrivacyHint" FontSize="12" TextWrapping="Wrap" />
-                                    <Button x:Name="RefreshQrButton" Height="30" Padding="12,0" CornerRadius="6" Click="RefreshQrButton_Click">
+                                    <Button x:Name="RefreshQrButton" Height="30" Padding="12,0" CornerRadius="6" VerticalContentAlignment="Center" Click="RefreshQrButton_Click">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <FontIcon Glyph="&#xE72C;" FontSize="12" />
                                             <TextBlock x:Name="RefreshQrLabel" FontSize="12" />
@@ -407,13 +407,13 @@
                                     </StackPanel>
                                     <TextBlock x:Name="SourceSelectionHint" FontSize="12" />
                                 </StackPanel>
-                                <Button x:Name="RefreshSourcesButton" Grid.Column="2" Height="30" Padding="10,0" CornerRadius="6" Click="RefreshSourcesButton_Click">
+                                <Button x:Name="RefreshSourcesButton" Grid.Column="2" Height="30" Padding="10,0" CornerRadius="6" VerticalContentAlignment="Center" Click="RefreshSourcesButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="5">
                                         <FontIcon Glyph="&#xE72C;" FontSize="12" />
                                         <TextBlock x:Name="RefreshSourcesLabel" FontSize="12" />
                                     </StackPanel>
                                 </Button>
-                                <Button x:Name="LogoutButton" Grid.Column="3" Height="30" Padding="10,0" CornerRadius="6" Click="LogoutButton_Click">
+                                <Button x:Name="LogoutButton" Grid.Column="3" Height="30" Padding="10,0" CornerRadius="6" VerticalContentAlignment="Center" Click="LogoutButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="5">
                                         <FontIcon Glyph="&#xF3B1;" FontSize="12" />
                                         <TextBlock x:Name="LogoutLabel" FontSize="12" />
@@ -439,7 +439,7 @@
                             <StackPanel Spacing="6">
                                 <TextBlock x:Name="AiStep1Title" FontSize="12.5" FontWeight="SemiBold" />
                                 <TextBlock x:Name="AiStep1Desc" FontSize="12" TextWrapping="Wrap" />
-                                <Button x:Name="CopyAiPromptButton" Height="30" Padding="12,0" CornerRadius="6" Click="CopyAiPromptButton_Click">
+                                <Button x:Name="CopyAiPromptButton" Height="30" Padding="12,0" CornerRadius="6" VerticalContentAlignment="Center" Click="CopyAiPromptButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon Glyph="&#xE8C8;" FontSize="12" />
                                         <TextBlock x:Name="CopyAiPromptLabel" FontSize="12" />
@@ -451,7 +451,7 @@
                             <StackPanel Spacing="6">
                                 <TextBlock x:Name="AiStep2Title" FontSize="12.5" FontWeight="SemiBold" />
                                 <TextBlock x:Name="AiStep2Desc" FontSize="12" TextWrapping="Wrap" />
-                                <Button x:Name="ExportPendingJsonButton" Height="30" Padding="12,0" CornerRadius="6" Click="ExportPendingJsonButton_Click">
+                                <Button x:Name="ExportPendingJsonButton" Height="30" Padding="12,0" CornerRadius="6" VerticalContentAlignment="Center" Click="ExportPendingJsonButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon Glyph="&#xEDE1;" FontSize="12" />
                                         <TextBlock x:Name="ExportPendingJsonLabel" FontSize="12" />
@@ -464,14 +464,14 @@
                                 <TextBlock x:Name="AiStep3Title" FontSize="12.5" FontWeight="SemiBold" />
                                 <TextBlock x:Name="AiStep3Desc" FontSize="12" TextWrapping="Wrap" />
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <Button x:Name="ImportAiClipboardButton" Height="30" Padding="12,0" CornerRadius="6"
+                                    <Button x:Name="ImportAiClipboardButton" Height="30" Padding="12,0" CornerRadius="6" VerticalContentAlignment="Center"
                                             Style="{StaticResource AccentButtonStyle}" Click="ImportAiClipboardButton_Click">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <FontIcon Glyph="&#xE77F;" FontSize="12" />
                                             <TextBlock x:Name="ImportAiClipboardLabel" FontSize="12" />
                                         </StackPanel>
                                     </Button>
-                                    <Button x:Name="ImportAiFileButton" Height="30" Padding="10,0" CornerRadius="6" Click="ImportAiFileButton_Click">
+                                    <Button x:Name="ImportAiFileButton" Height="30" Padding="10,0" CornerRadius="6" VerticalContentAlignment="Center" Click="ImportAiFileButton_Click">
                                         <FontIcon Glyph="&#xE8E5;" FontSize="12" />
                                     </Button>
                                 </StackPanel>

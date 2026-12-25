@@ -79,7 +79,7 @@ internal static class BilibiliHarvestSpaceStats
             var item = items[i];
             if (!item.ShouldSubscribe || item.SelectedWorkshopIds.Count == 0)
                 continue;
-            if (item.Bucket is BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
+            if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
                 continue;
 
             var tab = MapBucketToTab(item.Bucket);

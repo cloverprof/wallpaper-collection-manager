@@ -471,11 +471,11 @@ internal static class BilibiliHarvestChecks
             check(r3.Bucket == BilibiliHarvestBucket.HighConfidence && r3.MatchedTier == BilibiliMatchTier.Tier4CoverOcr
                 && r3.SelectedWorkshopIds.SequenceEqual([itemOcr.Id]),
                 "Tier 4 Cover OCR fallback extracts printed Workshop ID and promotes to HighConfidence");
-            check(r4.Bucket == BilibiliHarvestBucket.AlreadyOwned && !r4.ShouldSubscribe && !r4.ShouldCleanup,
-                "AlreadyOwned wallpaper is never re-subscribed and cleanup defaults to unchecked");
-            check(r5.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly && !r5.ShouldSubscribe && !r5.ShouldCleanup
+            check(r4.Bucket == BilibiliHarvestBucket.AlreadyOwned && !r4.ShouldSubscribe && r4.ShouldCleanup && r4.CleanupIntent == CleanupIntent.ExplicitRemoval,
+                "AlreadyOwned wallpaper is never re-subscribed and defaults to cleanup when AutoCleanupOnSelect is enabled");
+            check(r5.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly && !r5.ShouldSubscribe && r5.ShouldCleanup && r5.CleanupIntent == CleanupIntent.ExplicitRemoval
                 && r5.FakeShare.CloudLinks.Any(l => l.Contains("pan.quark.cn/s/fake999")),
-                "SuspectedFakeCloudOnly captures cloud links, never subscribes wrong wallpaper, and leaves cleanup unchecked");
+                "SuspectedFakeCloudOnly captures cloud links, never subscribes wrong wallpaper, and defaults to cleanup when AutoCleanupOnSelect is enabled");
             check(r6.Bucket == BilibiliHarvestBucket.NeedsReview && !r6.ShouldSubscribe && !r6.ShouldCleanup && r6.Candidates.Count == 3,
                 $"NeedsReview video stays unchecked with top-3 switchable candidates (bucket={r6.Bucket}, topVis={r6.Candidates.FirstOrDefault()?.VisualScore:F2}, cands={r6.Candidates.Count})");
 
@@ -486,8 +486,8 @@ internal static class BilibiliHarvestChecks
                 && BilibiliHarvestMatcher.ClassifyHarvestBucket(BilibiliVideoClassification.GenuineSingleWallpaper, [], noFake, [MakeRanked(1UL, "T", 0.55f)], _ => false) == BilibiliHarvestBucket.NeedsReview
                 && BilibiliHarvestMatcher.ClassifyHarvestBucket(BilibiliVideoClassification.GenuineSingleWallpaper, [], noFake, [MakeRanked(1UL, "T", 0.54f)], _ => false) == BilibiliHarvestBucket.Unmatched,
                 "Bucket assignment enforces exact visual thresholds (High>=0.78, NeedsReview 0.55..0.77, Unmatched<0.55)");
-            check(r7.Bucket == BilibiliHarvestBucket.SuspectedCompilation && !r7.ShouldSubscribe && !r7.ShouldCleanup,
-                "SuspectedCompilation leaves subscribe and auto-cleanup unchecked by default");
+            check(r7.Bucket == BilibiliHarvestBucket.SuspectedCompilation && !r7.ShouldSubscribe && r7.ShouldCleanup && r7.CleanupIntent == CleanupIntent.ExplicitRemoval,
+                "Empty SuspectedCompilation (no parsed items/candidates) leaves subscribe unchecked and defaults to cleanup when AutoCleanupOnSelect is enabled");
             check(r8.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper && !r8.ShouldSubscribe && !r8.ShouldCleanup,
                 "IgnoredNonWallpaper is never selected for subscribe or cleanup");
 
@@ -532,12 +532,12 @@ internal static class BilibiliHarvestChecks
                 && wsGateway.LastSubscribedIds.OrderBy(x => x).SequenceEqual([3100000001UL, 3100000002UL, 3100000003UL]),
                 $"Confirmed execution deduplicates Steam subscriptions across Watch Later & Favorites (got: {string.Join(",", wsGateway.LastSubscribedIds)})");
 
-            // Watch Later cleaned: 101, 102, 103, 104 (AlreadyOwned), 105 (FakeCloudOnly). Never 106/107/108!
-            check(liveExec.CleanedWatchLaterCount == 5
-                && biliMock.RemovedWatchLaterAids.OrderBy(x => x).SequenceEqual([101L, 102L, 103L, 104L, 105L])
-                && !biliMock.RemovedWatchLaterAids.Contains(107L)
+            // Watch Later cleaned: 101, 102, 103, 104 (AlreadyOwned), 105 (FakeCloudOnly), 107 (empty SuspectedCompilation). Never 106/108!
+            check(liveExec.CleanedWatchLaterCount == 6
+                && biliMock.RemovedWatchLaterAids.OrderBy(x => x).SequenceEqual([101L, 102L, 103L, 104L, 105L, 107L])
+                && !biliMock.RemovedWatchLaterAids.Contains(106L)
                 && !biliMock.RemovedWatchLaterAids.Contains(108L),
-                "Watch Later cleanup removes ONLY confirmed items and NEVER touches compilations or non-wallpaper videos");
+                "Watch Later cleanup removes ONLY confirmed items and NEVER touches NeedsReview or non-wallpaper videos");
 
             // Favorite cleaned: (109, 778899)
             check(liveExec.CleanedFavoriteCount == 1
@@ -546,10 +546,10 @@ internal static class BilibiliHarvestChecks
 
             // History store atomic round-trip
             var history = historyStore.LoadEntries();
-            check(history.Count == 6
+            check(history.Count == 7
                 && history.Any(h => h.Bvid == "BV1test000001" && h.VideoUrl == "https://www.bilibili.com/video/BV1test000001" && h.SubscribedWorkshopIds.Contains(3100000001UL))
                 && history.Any(h => h.Bvid == "BV1test000009" && h.FavoriteMediaId == 778899L),
-                $"Cleanup history persists all 6 removed videos atomically to bilibili-harvest-history.json (count={history.Count})");
+                $"Cleanup history persists all 7 removed videos atomically to bilibili-harvest-history.json (count={history.Count})");
         }
         finally
         {

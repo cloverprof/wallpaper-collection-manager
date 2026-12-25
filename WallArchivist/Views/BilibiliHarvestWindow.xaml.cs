@@ -475,6 +475,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         CancelBatchLookup();
         CancelRescore();
         CancelScan();
+        StopDownloadTracking();
         DisposePulseTimer();
         ClearDrawerThumbs();
         _wsSourceCover?.ClearAll();

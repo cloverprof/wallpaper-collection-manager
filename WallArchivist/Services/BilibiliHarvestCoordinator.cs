@@ -388,7 +388,7 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
             }
 
             if (item.ShouldSubscribe && item.SelectedWorkshopIds.Count > 0
-                && item.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly))
+                && item.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper)
             {
                 bool anyEligible = false;
                 foreach (ulong id in item.SelectedWorkshopIds)
@@ -463,7 +463,7 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
         lock (_undoSync) _undoStack.Clear();
     }
 
-    private bool IsOwned(WorkshopRemoteItem item) =>
+    internal bool IsOwned(WorkshopRemoteItem item) =>
         _workshopGateway.IsLocallyInstalled(item.Id)
         || item.IsInstalledOnSteam
         || item.IsSubscribedOnSteam

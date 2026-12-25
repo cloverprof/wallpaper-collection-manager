@@ -288,7 +288,10 @@ public sealed partial class BilibiliHarvestWindow
             card.MetaText.Foreground = _textSecondaryBrush;
             card.MetricRow.Visibility = Visibility.Collapsed;
             var vote = FormatVoteSummary(ws.VotesUp, ws.VotesDown, ws.HasVoteCounts);
-            string tip = string.Join(" · ", new[] { author, resText, subsStr, vote.IsRated ? vote.FullText : "" }.Where(s => s.Length > 0 && s != "—"));
+            string unverifiedTip = coverMetric.BarState == CoverBarState.Unverified
+                ? UiText.Get("扫描时预览图下载超时或解码失败，未能完成封面比对")
+                : "";
+            string tip = string.Join(" · ", new[] { unverifiedTip, author, resText, subsStr, vote.IsRated ? vote.FullText : "" }.Where(s => s.Length > 0 && s != "—"));
             ToolTipService.SetToolTip(card.Frame, string.IsNullOrWhiteSpace(tip) ? null : tip);
         }
         else
@@ -309,7 +312,11 @@ public sealed partial class BilibiliHarvestWindow
             card.CoverMetric.Foreground = coverMetric.BarState == CoverBarState.BelowThreshold
                 ? _dotPendingBrush
                 : (bestVis ? _metricSimBrush : _textPrimaryBrush);
-            ToolTipService.SetToolTip(card.CoverMetric, coverMetric.Tooltip);
+            ToolTipService.SetToolTip(
+                card.CoverMetric,
+                coverMetric.BarState == CoverBarState.Unverified
+                    ? UiText.Get("扫描时预览图下载超时或解码失败，未能完成封面比对")
+                    : coverMetric.Tooltip);
 
             bool bestSubs = subsStr != "—" && highlights.IsBestSubscriptions(ws.Id);
             card.SubsMetric.Text = subsStr == "—" ? "—" : $"{subsStr} {UiText.Get("订阅")}";

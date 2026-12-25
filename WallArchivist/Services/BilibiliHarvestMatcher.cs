@@ -528,6 +528,13 @@ internal static class BilibiliHarvestMatcher
         return items.Count >= 3 ? items.ToArray() : [];
     }
 
+    public static string[] ParseCompilationItemList(string? description, string? pinnedComment)
+    {
+        var fromDesc = ParseCompilationItemList(description);
+        if (fromDesc.Length > 0) return fromDesc;
+        return ParseCompilationItemList(pinnedComment);
+    }
+
     /// <summary>
     /// Extracts Steam creator / original author hints from description and pinned/UP comments
     /// (e.g. "作者：Ziyv梓雨", "steam名我有吉士先走了", "by b站 炑月烟火").
@@ -970,6 +977,35 @@ internal static class BilibiliHarvestMatcher
         return false;
     }
 
+    public static bool HasHighConfidenceOwnedMatch(
+        IReadOnlyList<RankedCandidateResult> rankedCandidates,
+        Func<WorkshopRemoteItem, bool> isAlreadyOwned)
+    {
+        if (rankedCandidates.Count == 0) return false;
+        int limit = Math.Min(5, rankedCandidates.Count);
+        float bestVisual = 0f;
+        for (int i = 0; i < limit; i++)
+        {
+            if (rankedCandidates[i].VisualScore is { } v && v > bestVisual)
+                bestVisual = v;
+        }
+        if (bestVisual < 0.85f) return false;
+
+        for (int i = 0; i < limit; i++)
+        {
+            var c = rankedCandidates[i];
+            if (isAlreadyOwned(c.Item)
+                && !c.HasTitleConflict
+                && c.IsHighConfidenceEligible != false
+                && c.VisualScore is >= 0.85f
+                && c.VisualScore.Value >= bestVisual - 0.05f)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// <summary>
     /// Assigns the final harvest bucket for a video given its source classification, direct IDs,
     /// fake/cloud-share assessment, top visual-ranked candidates, and local ownership check.
@@ -994,6 +1030,9 @@ internal static class BilibiliHarvestMatcher
             bool allOwned = directResolvedItems.All(isAlreadyOwned);
             return allOwned ? BilibiliHarvestBucket.AlreadyOwned : BilibiliHarvestBucket.HighConfidence;
         }
+
+        if (HasHighConfidenceOwnedMatch(rankedCandidates, isAlreadyOwned))
+            return BilibiliHarvestBucket.AlreadyOwned;
 
         var top1 = rankedCandidates.Count > 0 ? rankedCandidates[0] : null;
         float bestVisual = top1?.VisualScore ?? 0f;

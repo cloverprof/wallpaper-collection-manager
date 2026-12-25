@@ -279,7 +279,7 @@ internal sealed partial class BilibiliHarvestCoordinator
                 finalClass = prelimClass;
             item.SourceClassification = finalClass;
             if (finalClass == BilibiliVideoClassification.SuspectedCompilation)
-                item.ParsedCompilationItems = BilibiliHarvestMatcher.ParseCompilationItemList(enriched.Description);
+                item.ParsedCompilationItems = BilibiliHarvestMatcher.ParseCompilationItemList(enriched.Description, enriched.PinnedComment);
 
             var cleaned = BilibiliTitleCleaner.Clean(enriched.Title);
             item.CleanedTitle = cleaned;
@@ -575,7 +575,7 @@ internal sealed partial class BilibiliHarvestCoordinator
                     finalClass = prelimClass;
                 item.SourceClassification = finalClass;
                 if (finalClass == BilibiliVideoClassification.SuspectedCompilation)
-                    item.ParsedCompilationItems = BilibiliHarvestMatcher.ParseCompilationItemList(enriched.Description);
+                    item.ParsedCompilationItems = BilibiliHarvestMatcher.ParseCompilationItemList(enriched.Description, enriched.PinnedComment);
 
                 if (finalClass == BilibiliVideoClassification.IgnoredNonWallpaper)
                 {

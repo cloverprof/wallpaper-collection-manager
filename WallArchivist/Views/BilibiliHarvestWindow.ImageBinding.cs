@@ -45,8 +45,8 @@ public sealed partial class BilibiliHarvestWindow
         {
             var cts = Interlocked.Exchange(ref _cts, null);
             if (cts is null) return;
+            // Cancel only; LoadSlotAsync's finally always disposes its own localCts so rapid scroll never races disposal.
             try { cts.Cancel(); } catch (ObjectDisposedException) { }
-            try { cts.Dispose(); } catch (ObjectDisposedException) { }
         }
 
         public void DetachRetryHandler()
@@ -572,10 +572,8 @@ public sealed partial class BilibiliHarvestWindow
         finally
         {
             if (ReferenceEquals(slot.Cts, localCts))
-            {
                 slot.Cts = null;
-                try { localCts.Dispose(); } catch (ObjectDisposedException) { }
-            }
+            try { localCts.Dispose(); } catch (ObjectDisposedException) { }
         }
     }
 

@@ -323,8 +323,11 @@ internal static class BilibiliCoverV2WireChecks
 
         check(rAuto.Candidates[0].Item.Id == wsMatchA.Id && rAuto.SelectedWorkshopIds.SequenceEqual([wsMatchA.Id]),
             $"RescoreCoversAsync re-ranks Auto item to true V2 match (top={rAuto.Candidates[0].Item.Id}, vis={rAuto.Candidates[0].VisualScore:F2})");
-        check(rDemote.Bucket != BilibiliHarvestBucket.HighConfidence && !rDemote.ShouldSubscribe && !rDemote.ShouldCleanup,
-            $"RescoreCoversAsync demotes V1 false-positive Auto item and clears auto subscribe/cleanup (bucket={rDemote.Bucket})");
+        check(rDemote.Bucket == BilibiliHarvestBucket.Unmatched
+            && !rDemote.ShouldSubscribe
+            && rDemote.ShouldCleanup
+            && rDemote.CleanupIntent == CleanupIntent.ExplicitRemoval,
+            $"RescoreCoversAsync demotes V1 false-positive Auto item to Unmatched, clears subscribe, and applies default cleanup (bucket={rDemote.Bucket})");
         check(rManualPick.Candidates[0].Item.Id == wsMatchA.Id
             && rManualPick.SelectionIntent == CandidateSelectionIntent.ManualPick
             && rManualPick.ManualWorkshopId == wsWrongB.Id

@@ -341,7 +341,7 @@ namespace WallArchivist.ViewModels
                 ResumePendingPlaybackIfNeeded();
                 await InitializeClassificationAsync(libraryPaths);
                 FilterWallpapers();
-                return checkNewSubscriptions ? RefreshClassificationReviews(includeNewSubscriptions: true) : 0;
+                return RefreshClassificationReviews(includeNewSubscriptions: true);
             }
             catch (Exception ex)
             {

@@ -14,6 +14,7 @@ public sealed partial class BilibiliHarvestWindow
 {
     private CancellationTokenSource? _batchLookupCts;
     private bool _isBatchLookupRunning;
+    private bool _hasBatchLookupRetryBanner;
     private string[] _lastFailedLookupKeys = [];
 
     private void CancelBatchLookup()
@@ -29,12 +30,18 @@ public sealed partial class BilibiliHarvestWindow
 
     private void DisposeVoteHydration() { }
 
+    private static bool IsCleanupBatchTab(BilibiliTabKey tab) =>
+        tab is BilibiliTabKey.AlreadyOwned or BilibiliTabKey.SuspectedFakeCloudOnly or BilibiliTabKey.Unmatched;
+
     private void BatchSelectGroupButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isClosed || _isScanning || _isExecuting || _activeTab == BilibiliTabKey.History) return;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         var scope = new WorkbenchScope(_activeTab, _railSearchQuery);
-        _coordinator.SelectRecommended(scope);
+        if (IsCleanupBatchTab(_activeTab))
+            _coordinator.BatchSetCleanup(scope, shouldCleanup: true);
+        else
+            _coordinator.SelectRecommended(scope);
         RefreshVisibleWheelStates();
         if (CurrentItem is { } cur) BindWorkspaceForItem(cur);
         UpdateExecutionBar();
@@ -46,7 +53,10 @@ public sealed partial class BilibiliHarvestWindow
         if (_isClosed || _isScanning || _isExecuting || _activeTab == BilibiliTabKey.History) return;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         var scope = new WorkbenchScope(_activeTab, _railSearchQuery);
-        _coordinator.DeselectAll(scope);
+        if (IsCleanupBatchTab(_activeTab))
+            _coordinator.BatchSetCleanup(scope, shouldCleanup: false);
+        else
+            _coordinator.DeselectAll(scope);
         RefreshVisibleWheelStates();
         if (CurrentItem is { } cur) BindWorkspaceForItem(cur);
         UpdateExecutionBar();
@@ -63,12 +73,23 @@ public sealed partial class BilibiliHarvestWindow
     {
         CancelBatchLookup();
         _isBatchLookupRunning = true;
+        _hasBatchLookupRetryBanner = false;
         _batchLookupCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         var ct = _batchLookupCts.Token;
         UpdateBatchButtonLabels();
 
         var statusText = new TextBlock { FontSize = 12.5, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
-        var cancelBtn = new Button { Content = UiText.Get("取消"), Height = 26, CornerRadius = new CornerRadius(6), FontSize = 12 };
+        var cancelBtn = new Button
+        {
+            Content = UiText.Get("取消"),
+            Height = 30,
+            MinWidth = 56,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
         cancelBtn.Click += (_, _) => CancelBatchLookup();
         var row = new Grid { ColumnSpacing = 10 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -103,27 +124,53 @@ public sealed partial class BilibiliHarvestWindow
                 retryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 retryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var msg = new TextBlock { Text = $"{UiText.Get("已完成")} · {res.Succeeded}/{res.Requested}", FontSize = 12.5, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
-                var retryBtn = new Button { Content = UiText.Get("重试失败项"), Height = 26, CornerRadius = new CornerRadius(6), FontSize = 12 };
+                var retryBtn = new Button
+                {
+                    Content = UiText.Get("重试失败项"),
+                    Height = 30,
+                    Padding = new Thickness(12, 0, 12, 0),
+                    CornerRadius = new CornerRadius(6),
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    VerticalContentAlignment = VerticalAlignment.Center
+                };
                 var originTab = scope.Tab;
                 retryBtn.Click += (_, _) => _ = RunBatchLookupAsync(new WorkbenchScope(originTab, ItemKeys: _lastFailedLookupKeys));
-                var dismiss = new Button { Content = new FontIcon { Glyph = "\uE711", FontSize = 11 }, Width = 26, Height = 26, Padding = new Thickness(0), CornerRadius = new CornerRadius(6) };
-                dismiss.Click += (_, _) => BatchProgressBanner.Visibility = Visibility.Collapsed;
+                var dismiss = new Button
+                {
+                    Content = new FontIcon { Glyph = "\uE711", FontSize = 11 },
+                    Width = 26,
+                    Height = 26,
+                    Padding = new Thickness(0),
+                    Background = _transparentBrush,
+                    BorderThickness = new Thickness(0),
+                    CornerRadius = new CornerRadius(6)
+                };
+                dismiss.Click += (_, _) =>
+                {
+                    _hasBatchLookupRetryBanner = false;
+                    BatchProgressBanner.Visibility = Visibility.Collapsed;
+                };
                 Grid.SetColumn(retryBtn, 1); Grid.SetColumn(dismiss, 2);
                 retryRow.Children.Add(msg); retryRow.Children.Add(retryBtn); retryRow.Children.Add(dismiss);
+                _hasBatchLookupRetryBanner = true;
                 BatchProgressBanner.Child = retryRow;
             }
             else
             {
+                _hasBatchLookupRetryBanner = false;
                 BatchProgressBanner.Visibility = Visibility.Collapsed;
                 _options.ShowToast(UiText.Get("已完成"), $"{res.Succeeded}/{res.Requested}");
             }
         }
         catch (OperationCanceledException)
         {
+            _hasBatchLookupRetryBanner = false;
             if (!_isClosed) BatchProgressBanner.Visibility = Visibility.Collapsed;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            _hasBatchLookupRetryBanner = false;
             if (!_isClosed)
             {
                 BatchProgressBanner.Visibility = Visibility.Collapsed;

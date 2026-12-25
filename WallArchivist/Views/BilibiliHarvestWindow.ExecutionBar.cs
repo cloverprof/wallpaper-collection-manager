@@ -65,77 +65,24 @@ public sealed partial class BilibiliHarvestWindow
 
     private void FooterUndoButton_Click(object sender, RoutedEventArgs e) => ExecuteUndo();
 
-    private async void ExecuteActionsButton_Click(object sender, RoutedEventArgs e)
+    private void ExecuteActionsButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isScanning || _isExecuting || _isDialogOpen || _coordinator.Items.Count == 0) return;
-        // Capture an immutable execution plan snapshot BEFORE showing confirmation dialog.
-        var planSnapshot = _coordinator.CaptureExecutionPlanSnapshot();
-        var exec = planSnapshot.Summary;
+        var exec = _coordinator.GetExecutionSummary();
         if (!exec.CanExecute)
         {
             _options.ShowToast(UiText.Get("没有待执行操作"), UiText.Get("请至少勾选一项要订阅的壁纸或要清理的视频。"));
             return;
         }
 
-        CloseSpaceDrawer();
-        var sp = exec.SpaceSummary;
-        var body = new StackPanel { Spacing = 8, MaxWidth = 440 };
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        int initialTab = exec.PendingSubscriptionCount > 0 ? 0 : 1;
+        OpenSpaceDrawer(initialTab);
+    }
 
-        string sizeLine = sp.HasUnknownSizes
-            ? UiText.Format($"至少 {FormatFileSize(sp.KnownTotalBytes)}") + " · " + UiText.Format($"{sp.UnknownSizeCount}项大小未知")
-            : FormatFileSize(sp.KnownTotalBytes);
-        body.Children.Add(new TextBlock
-        {
-            Text = UiText.Format($"待订阅 {exec.PendingSubscriptionCount} 项") + $" · {sizeLine}",
-            TextWrapping = TextWrapping.Wrap,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
-        });
-        body.Children.Add(new TextBlock
-        {
-            Text = UiText.Get("订阅成功后移出视频") + $": {exec.RemoveAfterSubscribeVideoCount}",
-            TextWrapping = TextWrapping.Wrap
-        });
-        if (exec.DirectRemovalVideoCount > 0)
-        {
-            body.Children.Add(new TextBlock
-            {
-                Text = UiText.Format($"不订阅，直接移出") + $": {exec.DirectRemovalVideoCount}",
-                Foreground = _dotPendingBrush,
-                TextWrapping = TextWrapping.Wrap
-            });
-        }
-        body.Children.Add(new TextBlock
-        {
-            Text = UiText.Format($"保留 {exec.KeptVideoCount} 条"),
-            Foreground = _textSecondaryBrush,
-            TextWrapping = TextWrapping.Wrap
-        });
-        body.Children.Add(new TextBlock
-        {
-            Text = UiText.Get("订阅失败的视频会保留在原列表"),
-            FontSize = 12,
-            Foreground = _textSecondaryBrush,
-            TextWrapping = TextWrapping.Wrap
-        });
-
-        string primaryLabel = exec.PendingSubscriptionCount > 0 && exec.PendingRemovalVideoCount > 0
-            ? UiText.Get("开始订阅并移出")
-            : exec.PendingSubscriptionCount > 0
-                ? UiText.Get("开始订阅")
-                : UiText.Format($"移出{exec.PendingRemovalVideoCount}条视频");
-
-        var confirm = new ContentDialog
-        {
-            Title = UiText.Get("查看并执行"),
-            Content = body,
-            PrimaryButtonText = primaryLabel,
-            CloseButtonText = UiText.Get("返回检查"),
-            DefaultButton = ContentDialogButton.Close
-        };
-
-        var answer = await TryShowDialogAsync(confirm);
-        if (answer != ContentDialogResult.Primary || _isClosed || _isScanning || _isExecuting) return;
-
+    private async Task RunConfirmedExecutionAsync(BilibiliExecutionPlanSnapshot planSnapshot)
+    {
+        if (_isClosed || _isScanning || _isExecuting) return;
         bool hasFakeClean = planSnapshot.HasFakeCloudCleanup;
         bool hasOwnedClean = planSnapshot.HasAlreadyOwnedCleanup;
 
@@ -169,6 +116,9 @@ public sealed partial class BilibiliHarvestWindow
                 Volatile.Read(ref subscribedCount),
                 execResult.SubscribeResult.Succeeded.Union(execResult.SubscribeResult.DownloadTriggered).Count());
             int subFailedCount = execResult.SubscribeResult.Unconfirmed.Union(execResult.SubscribeResult.NotAttempted).Count();
+            ulong[] trackedIds = execResult.SubscribeResult.Succeeded
+                .Union(execResult.SubscribeResult.DownloadTriggered)
+                .ToArray();
 
             UpdateCheckpointAfterExecution();
 
@@ -180,6 +130,8 @@ public sealed partial class BilibiliHarvestWindow
             }
 
             if (_isClosed) return;
+            if (trackedIds.Length > 0)
+                StartTrackingSubscribedDownloads(trackedIds);
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             var parts = new List<string>
             {
