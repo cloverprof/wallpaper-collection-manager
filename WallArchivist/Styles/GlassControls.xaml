@@ -16,9 +16,6 @@
     <SolidColorBrush x:Key="GlassSegmentTrackBgBrush" Color="#24080D16" />
     <SolidColorBrush x:Key="GlassSeparatorBrush" Color="#24FFFFFF" />
 
-    <!-- Corner-radius 5-step scale (strictly no 999 pills) -->
-    <CornerRadius x:Key="ToolbarCornerRadius">8</CornerRadius>
-
     <!-- Override SplitButton default chrome so GlassSplitButtonStyle stays transparent at rest -->
     <StaticResource x:Key="SplitButtonBackground" ResourceKey="GlassToolbarBgBrush" />
     <StaticResource x:Key="SplitButtonBackgroundPointerOver" ResourceKey="GlassToolbarHoverBgBrush" />

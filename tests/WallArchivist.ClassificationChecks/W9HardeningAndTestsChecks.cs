@@ -139,6 +139,41 @@ internal static class W9HardeningAndTestsChecks
             && times.Contains("ReadSubscriptionTimes(CancellationToken cancellation = default)", StringComparison.Ordinal)
             && times.Contains("ReadSubscribedStats(CancellationToken cancellation = default)", StringComparison.Ordinal),
             "W9.1: WorkshopSubscriptions.Times threads caller CancellationToken through Steam paging");
+
+        // W10.1 guards
+        string wpLayout = File.ReadAllText(Path.Combine(viewsDir, "WallpaperItem.Layout.cs"));
+        check(wpLayout.Contains("CleanBrightCoverScrimBrush", StringComparison.Ordinal)
+            && wpLayout.Contains("_coverBottomLuma is >= 200", StringComparison.Ordinal),
+            "W10.1: WallpaperItem applies luminance-gated CleanBrightCoverScrimBrush only when _coverBottomLuma >= 200");
+
+        check(!File.Exists(Path.Combine(viewsDir, "EnginePlaylistEditorDialog.xaml"))
+            && !File.Exists(Path.Combine(viewsDir, "EnginePlaylistEditorDialog.xaml.cs")),
+            "W10.1: Orphaned EnginePlaylistEditorDialog files are removed");
+
+        string glassStyles = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Styles", "GlassControls.xaml"));
+        check(!glassStyles.Contains("ToolbarCornerRadius", StringComparison.Ordinal),
+            "W10.1: Unused ToolbarCornerRadius key removed from GlassControls.xaml");
+
+        string vaultSvc = File.ReadAllText(Path.Combine(servicesDir, "PersonalDataVaultService.cs"));
+        check(!vaultSvc.Contains("?? \"1.0.0\"", StringComparison.Ordinal)
+            && !vaultSvc.Contains("return \"1.0.0\";", StringComparison.Ordinal),
+            "W10.1: PersonalDataVaultService fallback version updated from stale 1.0.0");
+
+        string appRoot = Path.Combine(repoRoot, "WallArchivist");
+        var bannedHits = new List<string>();
+        foreach (string ext in new[] { "*.cs", "*.xaml", "*.json" })
+        {
+            foreach (string path in Directory.EnumerateFiles(appRoot, ext, SearchOption.AllDirectories))
+            {
+                if (path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                    || path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (File.ReadAllText(path).Contains("非工坊", StringComparison.Ordinal))
+                    bannedHits.Add(Path.GetRelativePath(repoRoot, path));
+            }
+        }
+        check(bannedHits.Count == 0,
+            "W10.1: Zero remaining banned term '非工坊' across WallArchivist/ (" + string.Join(", ", bannedHits) + ")");
     }
 
     private static string? FindRepoRoot()

@@ -26,6 +26,17 @@ public sealed partial class WallpaperItem
 
     private static readonly SolidColorBrush CleanTitleBrush = new(ToWinUiColor(CardLayoutSpec.CleanOverlayTitle));
     private static readonly SolidColorBrush CleanMetaBrush = new(ToWinUiColor(CardLayoutSpec.CleanOverlayMeta));
+    private static readonly LinearGradientBrush CleanBrightCoverScrimBrush = new()
+    {
+        StartPoint = new Point(0.5, 0),
+        EndPoint = new Point(0.5, 1),
+        GradientStops =
+        {
+            new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x00, 0x08, 0x0D, 0x16) },
+            new GradientStop { Offset = 0.35, Color = Color.FromArgb(0x52, 0x08, 0x0D, 0x16) },
+            new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x88, 0x08, 0x0D, 0x16) }
+        }
+    };
 
     private static readonly SolidColorBrush FooterDarkInkMetaBrush = new(ToWinUiColor(CardLayoutSpec.FooterDarkInkMeta));
     private static readonly SolidColorBrush FooterLightInkMetaBrush = new(ToWinUiColor(CardLayoutSpec.FooterLightInkMeta));
@@ -290,8 +301,9 @@ public sealed partial class WallpaperItem
 
     private void ApplyCleanOverlayBrushes(AppearanceSettings prefs)
     {
-        // Zero feathered scrim box, zero black text: unified white ink + TaskbarTextOutline-aligned tight glyph shadow.
-        MetaHost.Background = TransparentBrush;
+        // Normal covers stay completely transparent; only pure-white/very-bright bottom art (>=200 luma)
+        // gets a subtle shared luminance-gated gradient micro-scrim so white text stays crisp.
+        MetaHost.Background = _coverBottomLuma is >= 200 ? CleanBrightCoverScrimBrush : TransparentBrush;
         MetaHost.BorderBrush = TransparentBrush;
         MetaHost.BorderThickness = ZeroThickness;
         TitleText.Foreground = CleanTitleBrush;

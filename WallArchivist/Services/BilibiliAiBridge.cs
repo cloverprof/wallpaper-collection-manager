@@ -147,7 +147,7 @@ internal static class BilibiliAiBridge
 2. 逐条打开或读取视频的 **标题、简介（desc）和 UP 主置顶评论（pinned comment）**：
    - 提取所有明确的 Steam 创意工坊链接或 8~11 位工坊 ID（填入 `workshopIds`；支持单视频多 ID）。
    - 如果没有明确工坊 ID，请给出 1~3 个最干净的搜索候选标题（中/英文原名或角色名，去掉 `4K/60帧/动态壁纸分享/小红车` 等噪声词，填入 `candidateTitles`）。
-3. **非工坊来源识别**：
+3. **站外与网盘来源识别**：
    - 如果视频没有提供任何 Steam 创意工坊 ID，而简介或置顶评论只引导去夸克网盘（`pan.quark.cn`）、百度网盘（`pan.baidu.com`）、123云盘、阿里云盘、蓝奏云、私信领、公众号回复或群文件自取，请将 `isFakeShare` 设为 `true`，并将发现的网盘链接填入 `cloudLinks`（不要胡乱编造工坊 ID！）。
 4. 仅输出严格符合下方 Schema 的单个 JSON 代码块，方便我一键粘贴回 WallArchivist 自动做封面视觉校验、Steam 订阅与清理。
 

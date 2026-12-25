@@ -298,7 +298,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
         ToolTipService.SetToolTip(_hideInstalledCheck, UiText.Get("在候选列表中隐藏本地壁纸库里已经存在的项目。"));
 
-        ToolTipService.SetToolTip(_linksInput, UiText.Get("支持混合文本粘贴，自动过滤非工坊网址、分辨率和 17 位作者 ID，并自动展开工坊合集链接。"));
+        ToolTipService.SetToolTip(_linksInput, UiText.Get("支持混合文本粘贴，自动过滤站外无关网址、分辨率和 17 位作者 ID，并自动展开工坊合集链接。"));
         ToolTipService.SetToolTip(_pasteClipboardButton, UiText.Get("将剪贴板内容追加粘贴到输入框并立即统计工坊 ID。"));
         ToolTipService.SetToolTip(_importFileButton, UiText.Get("从本地 .txt / .md / .csv 文件读取壁纸链接列表。"));
         ToolTipService.SetToolTip(_openSharePackButton, UiText.Get("打开 .wallshare.json 壁纸分享包，下载并导入分类。"));

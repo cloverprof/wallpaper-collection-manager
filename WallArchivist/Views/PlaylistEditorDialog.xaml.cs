@@ -19,6 +19,23 @@ using Windows.UI.Core;
 
 namespace WallArchivist.Views
 {
+    public sealed class EnginePlaylistRow
+    {
+        internal EnginePlaylistRow(JsonNode? item, string title, string detail, string? previewPath = null)
+        {
+            Item = item;
+            Title = title;
+            Detail = detail;
+            PreviewPath = previewPath;
+        }
+
+        internal JsonNode? Item { get; }
+        internal string? PreviewPath { get; }
+        public string Title { get; }
+        public string Detail { get; }
+        public override string ToString() => Title;
+    }
+
     public sealed class PlaylistWallpaperRow
     {
         internal PlaylistWallpaperRow(WallpaperInfo wallpaper, string meta)
